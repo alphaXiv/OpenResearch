@@ -2,16 +2,13 @@ import { QueryClient, type QueryFilters, type QueryKey, type DataTag } from "@ta
 
 import { m } from "../paraglide/messages.js";
 
-/** The connection to orx up dropped before an answer arrived. */
 export class ConnectionLostError extends Error {}
 
-/** One cache for every machine; each workspace's keys start with its own scope. */
 export const createQueryClient = () =>
   new QueryClient({
     defaultOptions: {
       queries: {
         staleTime: 30_000,
-        // A hidden machine's screen stops observing, so this is how long switching back stays instant.
         gcTime: 3_600_000,
         retry: false,
         networkMode: "always",

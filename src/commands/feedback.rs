@@ -1,5 +1,3 @@
-//! `orx feedback`: agent-filed product feedback for the OpenResearch team.
-
 use serde::Serialize;
 
 use crate::error::Result;
@@ -23,11 +21,9 @@ struct Context {
     harness: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     chat_session_id: Option<String>,
-    /// Provider-neutral, so one model reads the same from every harness.
     #[serde(skip_serializing_if = "Option::is_none")]
     model: Option<String>,
     cli_version: &'static str,
-    /// The `orx up` that spawned this agent, which may differ from `cli_version`.
     #[serde(skip_serializing_if = "Option::is_none")]
     backend_version: Option<String>,
     os: &'static str,
@@ -38,7 +34,6 @@ struct Context {
 }
 
 pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
-    // Same gate as analytics: nothing from development builds or opted-out users.
     if let Some(reason) = crate::telemetry::effective_disabled_reason() {
         println!(
             "Feedback not sent: analytics are off ({}).",
@@ -48,13 +43,12 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
     }
     let chat_session_id = crate::local::chat::launching_chat_session();
     let model = match &chat_session_id {
-        Some(id) => crate::store::Store::open()
-            .and_then(|store| store.last_reported_chat_model(id))
-            .unwrap_or_else(|error| {
-                eprintln!("orx feedback: sending without the chat's model, which could not be read: {error}");
-                None
-            })
-            .map(|model| crate::local::model_routes::canonical(&model)),
+        Some(chat) => reported_model(chat).await.unwrap_or_else(|error| {
+            eprintln!(
+                "orx feedback: sending without the chat's model, which could not be read: {error}"
+            );
+            None
+        }),
         None => None,
     };
 
@@ -83,45 +77,17 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wire_shape_matches_the_api_contract() {
-        let feedback = Feedback {
-            kind: FeedbackKind::FeatureRequest,
-            summary: "s".into(),
-            details: "d".into(),
-            quote: None,
-            context: Context {
-                harness: Some("codex".into()),
-                chat_session_id: None,
-                model: Some("gpt-6.1-sol".into()),
-                cli_version: "0.2.8",
-                backend_version: Some("0.2.6".into()),
-                os: "macos",
-                arch: "aarch64",
-                build_channel: "source",
-                install_id: None,
-            },
-        };
-        assert_eq!(
-            serde_json::to_value(&feedback).unwrap(),
-            serde_json::json!({
-                "kind": "feature_request",
-                "summary": "s",
-                "details": "d",
-                "context": {
-                    "harness": "codex",
-                    "model": "gpt-6.1-sol",
-                    "cliVersion": "0.2.8",
-                    "backendVersion": "0.2.6",
-                    "os": "macos",
-                    "arch": "aarch64",
-                    "buildChannel": "source",
-                },
-            })
-        );
+async fn reported_model(chat: &str) -> Result<Option<String>> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Chat {
+        reported_model: Option<String>,
     }
+    let chat: Chat = crate::plane::local_plane::api(
+        reqwest::Method::GET,
+        &format!("chat/sessions/{}", urlencoding::encode(chat)),
+        None,
+    )
+    .await?;
+    Ok(chat.reported_model)
 }

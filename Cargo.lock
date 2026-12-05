@@ -2741,7 +2741,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openresearch-cli"
-version = "0.2.30"
+version = "0.2.32"
 dependencies = [
  "aes",
  "agent-client-protocol",
@@ -2841,11 +2841,9 @@ dependencies = [
  "cc",
  "fd-lock",
  "libc",
- "orx-host",
  "orx-host-proto",
  "orx-keep",
  "orx-signals",
- "orx-test-support",
  "serde",
  "serde_json",
  "sha2",
@@ -2890,7 +2888,6 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "libc",
- "sha2",
  "socket2",
  "tempfile",
 ]
@@ -3959,6 +3956,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha1_smol"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
+
+[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4747,6 +4750,7 @@ checksum = "d258b83ceec21034727ecee8c382cfa6c3e133699b0742c64571814fb420c9f7"
 dependencies = [
  "getrandom 0.4.2",
  "js-sys",
+ "sha1_smol",
  "wasm-bindgen",
 ]
 

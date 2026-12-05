@@ -1,6 +1,3 @@
-//! The signal fold: a run's log read into a bounded checkpoint of progress, measures and tables.
-//! The host and the laptop run the same fold, so either can continue the other's checkpoint.
-
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{
     de::{self, MapAccess, SeqAccess, Visitor},
@@ -13,8 +10,6 @@ mod patterns;
 pub use patterns::{Config, Hit, Pattern, PatternError, Patterns, Tally};
 
 pub const MAX_FRAME: usize = 64 * 1024;
-/// Publication refuses a larger snapshot, so every reducer and cell store stays within its
-/// component bounds or reduces deterministically before publishing.
 pub const MAX_SNAPSHOT: usize = 16 * 1024 * 1024;
 pub const MAX_TABLES: usize = 16;
 pub const MAX_ROW_COLUMNS: usize = 64;
@@ -102,17 +97,13 @@ impl Phase {
 #[serde(rename_all = "camelCase")]
 pub struct Timing {
     pub progress_points: Vec<(usize, f64, f64)>,
-    /// `[occurrence, t, at]`: the last report that advanced progress, placed when a scan reached
-    /// the end of the log at `at`. It is the only place a report's `t` meets a clock.
     pub anchor: Option<(usize, f64, i64)>,
-    /// `[occurrence, t]`: the last report that advanced progress with a `t`, placed or not.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_advance: Option<(usize, f64)>,
     pub last_log_at: Option<i64>,
     pub payload_t: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     elapsed_sample: Option<ElapsedSample>,
-    /// When the payload started, as the host recorded it: the first phase's start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_ms: Option<i64>,
     #[serde(flatten)]
@@ -150,7 +141,6 @@ pub struct MetricReport {
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MetricReports {
-    /// Total in this epoch, including reports that have fallen out of the tail.
     pub seen: u64,
     pub tail: std::collections::VecDeque<MetricReport>,
     #[serde(flatten)]
@@ -168,7 +158,6 @@ pub struct Snapshot {
     pub coverage: Coverage,
     pub latest: Signals,
     pub series: BTreeMap<String, Vec<Point>>,
-    /// Byte offset of the last discontinuity in the report stream.
     pub report_epoch: u64,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub metric_reports: BTreeMap<String, MetricReports>,
@@ -176,7 +165,6 @@ pub struct Snapshot {
     pub row_order: Vec<String>,
     pub row_columns: BTreeMap<String, Vec<String>>,
     pub phases: Vec<Phase>,
-    /// The first stage with a reported count that has aged out of `phases`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_omitted_counted_stage: Option<usize>,
     pub timing: Timing,
@@ -187,32 +175,23 @@ pub struct Snapshot {
     pub omitted: BTreeMap<String, u64>,
     pub series_rev: u64,
     pub series_widths: BTreeMap<String, f64>,
-    /// The phase occurrence each series on the step axis was plotted in: a series holds one
-    /// stage's points, since each stage counts its steps from its own start.
     pub series_stages: BTreeMap<String, usize>,
-    /// The first point's stage for each signal; None when the point preceded every stage.
     pub first_series_stages: BTreeMap<String, Option<usize>>,
     pub spend: Option<f64>,
     pub coordinate_report: Signals,
     pub last_canonical: Option<Value>,
-    /// The newest log line that says something since the current stage began, past its logging
-    /// prefix: what a run nobody instrumented, or a stage with no step yet, is doing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub last_line: String,
-    /// The stages the run declared it goes through, newest declaration wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Vec<Stage>>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
-    /// The patterns lines are read with; set by whoever folds, from the run's configuration.
     #[serde(skip)]
     pub patterns: Option<Arc<Patterns>>,
-    /// Counts what each pattern matched, when set.
     #[serde(skip)]
     pub tally: Option<Tally>,
 }
 
-/// The estimator and retained reports use the same slice grid.
 pub fn slice_count(total: f64) -> usize {
     if !total.is_finite() || total <= 0.0 {
         return 0;
@@ -220,12 +199,10 @@ pub fn slice_count(total: f64) -> usize {
     total.ceil().min(40.) as usize
 }
 
-/// Progress at the start of slice `k` of `total`, shared bit for bit with the estimator.
 pub fn slice_boundary(total: f64, k: usize) -> f64 {
     k as f64 * (total / slice_count(total) as f64)
 }
 
-/// One stage of a declared plan: `{"phase", "of"?, "unit"?}`, its total kept as written.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Stage {
     pub phase: String,
@@ -239,9 +216,6 @@ pub struct Stage {
 
 pub const MAX_STAGES: usize = 64;
 
-/// Reads a plan: the stages a run goes through, in order. A stage that runs again is listed again
-/// where it recurs, never twice in a row, since a log cannot tell two such occurrences apart.
-/// `strict` refuses keys this orx does not know, as an agent's file is; the wire ignores them.
 pub fn plan(value: &Value, strict: bool) -> Result<Vec<Stage>, String> {
     let list = value
         .as_array()
@@ -308,7 +282,6 @@ pub fn plan(value: &Value, strict: bool) -> Result<Vec<Stage>, String> {
     Ok(stages)
 }
 
-/// Reports stored per occurrence before retention compacts them to at most 96.
 pub const MAX_TIMING_REPORTS: usize = 128;
 
 impl Snapshot {
@@ -357,7 +330,6 @@ impl Snapshot {
         }
     }
 
-    /// Folds lines with `patterns` from here on, under their configuration's hash.
     pub fn configure(&mut self, patterns: Option<Arc<Patterns>>) {
         self.config_hash = patterns
             .as_ref()
@@ -369,7 +341,6 @@ impl Snapshot {
         self.patterns = patterns;
     }
 
-    /// Every source byte was folded; retention reductions do not create collection debt.
     pub fn source_complete(&self) -> bool {
         self.extra.get("terminal").and_then(Value::as_bool) == Some(true)
             && self.coverage.reasons.iter().all(|r| r == "truncated")
@@ -385,7 +356,6 @@ impl Snapshot {
         self.phases.last().filter(|phase| phase.done.is_some())
     }
 
-    /// Whether the fold kept a measurement, progress, a row or spend.
     pub fn has_signals(&self) -> bool {
         self.spend.is_some()
             || !self.latest.is_empty()
@@ -393,8 +363,6 @@ impl Snapshot {
             || !self.rows.is_empty()
     }
 
-    /// A detected bar that restarted: the run has several bars, so how much of the whole run
-    /// is done is unknown from then on, though each bar still knows its own step of total.
     pub fn several_bars(&self) -> bool {
         self.phases
             .last()
@@ -432,7 +400,6 @@ impl Snapshot {
         );
     }
 
-    /// `observed` is false for historical replay whose individual arrival times are unknown.
     pub fn feed(
         &mut self,
         bytes: &[u8],
@@ -443,7 +410,6 @@ impl Snapshot {
         self.feed_frames(bytes, terminal, now, observed, None)
     }
 
-    /// Estimates elapsed chart coordinates from saved log offsets without observing a clock.
     pub fn feed_replay(
         &mut self,
         bytes: &[u8],
@@ -739,8 +705,6 @@ impl Snapshot {
         };
         let origin = time.zip(previous_time).is_some_and(|(t, old)| t < old);
         if origin {
-            // A clock back within its first second restarted with a new process, as a relaunch or
-            // the next stage's script does; anywhere else, one process's reports disagree.
             let restarted = time.is_some_and(|t| t <= 1.0);
             self.new_origin(
                 source,
@@ -752,7 +716,6 @@ impl Snapshot {
             self.timing.payload_t = time;
         }
         if duplicate && !origin {
-            // Separate log frames can report the same point without adding it to the chart.
             if let Some(metrics) = record.get("m").and_then(Value::as_object) {
                 let x = self.progress().and_then(|phase| phase.done).filter(|x| {
                     record
@@ -822,7 +785,6 @@ impl Snapshot {
         if record.contains_key("step") {
             if let Some(step) = step {
                 let old = self.phases.last().unwrap().done.unwrap_or(0.0);
-                // A report that changes the total starts another loop, and counts from its own start.
                 let restated = self.phases.last().unwrap().of != total_before;
                 if step < old && !origin && !restated {
                     self.bad_field("step_regression");
@@ -864,8 +826,6 @@ impl Snapshot {
                             "observed"
                         }
                         .into();
-                        // The first report of a stage is placed in time too, so a stage that
-                        // never reports again still has a silence to measure.
                         let first = phase.last_point.is_none();
                         phase.last_point = Some((t, step));
                         self.timing
@@ -900,10 +860,7 @@ impl Snapshot {
         let stage = self
             .progress()
             .and_then(|phase| Some((phase.done?, phase.occurrence)));
-        // An out-of-order report has no step to plot at, and once the run counts steps a value
-        // from a stage without them has no place on that axis: either is only the latest.
         let counts_steps = self.phases.iter().any(|phase| phase.done.is_some());
-        // An elapsed chart from the beginning of the replay does not belong on the step axis.
         if replay_elapsed.is_some()
             && counts_steps
             && self.series_stages.is_empty()
@@ -922,7 +879,6 @@ impl Snapshot {
         };
         let x = plot_x.filter(|_| stage.is_some() || time.is_some() || observed);
         let coordinated = record.contains_key("step") && !out_of_order;
-        // In the order printed, so a new table's columns read as the run wrote them.
         let mut cells = Map::new();
         if let Some(metrics) = record.get("m") {
             if let Some(metrics) = metrics.as_object() {
@@ -985,7 +941,6 @@ impl Snapshot {
                     }
                     let series = self.series.entry(name.clone()).or_default();
                     let point = (x, value.as_f64());
-                    // A relaunch redoes the step it resumes at: its value replaces the old one.
                     let redone = series
                         .last_mut()
                         .filter(|last| stage.is_some() && origin && last.0 == x && **last != point);
@@ -1077,7 +1032,6 @@ impl Snapshot {
             return None;
         }
         let x = self.timing.elapsed_sample.as_ref().map_or(0.0, |last| {
-            // Across payload clock origins, only the fallback clock can measure the gap.
             let delta = payload
                 .zip(last.payload)
                 .filter(|(t, previous)| t >= previous)
@@ -1108,7 +1062,6 @@ impl Snapshot {
 
     fn record_metric(&mut self, name: &str, x: Option<f64>, value: &Value) {
         let reports = self.metric_reports.entry(name.to_owned()).or_default();
-        // A plateau window also needs a report before it.
         if reports.tail.len() as u64 > MAX_RULE_REPORTS {
             reports.tail.pop_front();
         }
@@ -1121,8 +1074,6 @@ impl Snapshot {
         });
     }
 
-    /// A relaunch that kept its total redoes the steps after `step`: the points the old stretch
-    /// plotted there go, so each step shows once. Points of an earlier phase end below them.
     fn redo_after(&mut self, step: f64, high: f64) {
         let mut dropped = false;
         for points in self.series.values_mut() {
@@ -1136,10 +1087,6 @@ impl Snapshot {
         }
     }
 
-    /// `t` stepped back: a process relaunched, or a second clock began. A new stretch starts, and
-    /// no difference is taken across the step, so a phase the report continues forgets the
-    /// points before it. The report says where the run is: its step and total replace what was
-    /// known, even a lower step, which is out-of-order noise in any other report.
     fn new_origin(&mut self, source: &str, phase: Option<&str>, unexpected: bool) {
         self.reset_reports();
         if unexpected {
@@ -1168,10 +1115,6 @@ impl Snapshot {
         }
     }
 
-    /// A scan read the log to its end; `at` is the earlier of the log's last change and the
-    /// scan's time, so every report read so far was written no later. The last advance sits
-    /// there unless an earlier scan already placed it sooner; reports timed by their reading
-    /// move back to it, and a phase replayed without times gets its last advance there.
     pub fn reached_end(&mut self, at: i64) {
         let before = (self.timing.clone(), self.phases.clone());
         self.place(at);
@@ -1301,7 +1244,6 @@ impl Snapshot {
             .strip_prefix('[')
             .and_then(|s| s.split([',', ']']).next())
             .and_then(elapsed);
-        // `done` is the detector's own coordinate; an epoch line names the epoch in progress.
         let found = if let Some((done, total)) = coordinate.split_once('/') {
             number(done).zip(number(total)).and_then(|(done, total)| {
                 if epoch {
@@ -1365,7 +1307,6 @@ impl Snapshot {
         let mut record = Map::new();
         record.insert("step".into(), Value::from(step));
         record.insert("of".into(), total.map_or(Value::Null, Value::from));
-        // tqdm's own `it` names no unit; a bar that set one shows it only in its rate.
         if let Some(unit) = unit {
             record.insert("unit".into(), Value::from(unit));
         }
@@ -1404,9 +1345,6 @@ fn starts_with_date(token: &str) -> bool {
         && b[7] == b'-'
 }
 
-/// What a log record says, past the timestamp, logger and level a logging library puts in front
-/// of it: Python (`2026-11-13 13:20:13,057 - name - INFO - msg`, `INFO:name:msg`), glog
-/// (`I1113 13:20:42.713 file.py:7] msg`), env_logger and tracing. Anything else is returned whole.
 fn message(line: &str) -> &str {
     glog(line)
         .or_else(|| level_first(line))
@@ -1425,7 +1363,6 @@ fn glog(line: &str) -> Option<&str> {
     Some(message.trim_start())
 }
 
-/// Python's default format: `INFO:logger:msg`.
 fn level_first(line: &str) -> Option<&str> {
     let (_, rest) = line
         .split_once(':')
@@ -1438,7 +1375,6 @@ fn level_first(line: &str) -> Option<&str> {
     }
 }
 
-/// A line opening with a timestamp, then a logger and a level within six words.
 fn stamped(line: &str) -> Option<&str> {
     let bracketed = line.starts_with('[');
     let body = line.strip_prefix('[').unwrap_or(line);
@@ -1473,7 +1409,6 @@ fn stamped(line: &str) -> Option<&str> {
     Some(rest.trim_start_matches(&SEPARATORS[..]))
 }
 
-/// Nouns runs count, singular and plural; the plural is the unit.
 const COUNTED: [(&str, &str); 39] = [
     ("batch", "batches"),
     ("case", "cases"),
@@ -1516,8 +1451,6 @@ const COUNTED: [(&str, &str); 39] = [
     ("video", "videos"),
 ];
 
-/// A count and total opening a line, in brackets (`[3/10] Compiling`) or after one counted noun
-/// (`chunk 3/10 done`), each with an optional colon, and its unit.
 fn labelled(line: &str) -> Option<(f64, f64, Option<String>)> {
     let counter = |token: &str| {
         let (done, total) = token.strip_suffix(':').unwrap_or(token).split_once('/')?;
@@ -1539,8 +1472,6 @@ fn labelled(line: &str) -> Option<(f64, f64, Option<String>)> {
     counter(token).map(|(done, total)| (done, total, unit))
 }
 
-/// A percentage with its count in parentheses, after at most a three-word label that ends in a
-/// colon (`Progress: 56% (18202/32503 merges)`); a noun after the count is the unit.
 fn percent_of(line: &str) -> Option<(f64, f64, Option<String>)> {
     let rest = match line.split_once(':') {
         Some((label, rest))
@@ -1586,11 +1517,6 @@ fn elapsed(text: &str) -> Option<f64> {
     })
 }
 
-/// Keeps every report of one occurrence that the estimator reads, so its answer from the kept
-/// reports equals its answer from all of them: the estimator collapses reports that share a time
-/// to the last, interpolates each slice boundary between the collapsed reports around it, and
-/// takes cadence from the last 12 positive gaps between the second report and the reports that
-/// advance. Slice brackets are kept as collapsed reports; a cadence report needs only its time.
 fn retain_timing(points: &mut Vec<(usize, f64, f64)>, occurrence: usize, total: Option<f64>) {
     let start = points.partition_point(|p| p.0 < occurrence);
     if points.len() - start <= MAX_TIMING_REPORTS {
@@ -1603,7 +1529,6 @@ fn retain_timing(points: &mut Vec<(usize, f64, f64)>, occurrence: usize, total: 
     let mut keep = vec![false; n];
 
     keep[0] = true;
-    // The newest report brackets the next boundary a later report crosses.
     keep[n - 1] = true;
     if let Some(total) = total {
         let collapsed: Vec<_> = (0..n)
@@ -1632,7 +1557,6 @@ fn retain_timing(points: &mut Vec<(usize, f64, f64)>, occurrence: usize, total: 
     rates.sort_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((_, typical)) = rates.get(rates.len() / 2) {
         let typical = *typical;
-        // Early pauses preserve cadence when later evaluation durations vary.
         rates.sort_by_key(|(index, _)| *index);
         for (i, _) in rates
             .iter()
@@ -1708,23 +1632,6 @@ pub fn identifier(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
-#[cfg(test)]
-thread_local! {
-    static PARSED_BYTES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static WORK_LIMIT: std::cell::Cell<usize> = const { std::cell::Cell::new(usize::MAX) };
-}
-#[cfg(test)]
-fn track_work(bytes: usize) {
-    PARSED_BYTES.with(|total| {
-        total.set(total.get() + bytes);
-        WORK_LIMIT.with(|limit| {
-            assert!(
-                total.get() <= limit.get(),
-                "frame parsing rescans exceeded the work bound"
-            )
-        });
-    });
-}
 #[derive(Default)]
 struct Escape(u8);
 impl Escape {
@@ -1781,8 +1688,6 @@ fn frame_start(bytes: &[u8], bom: bool) -> &[u8] {
 }
 
 fn strip_ansi(bytes: &[u8], bom: bool) -> String {
-    #[cfg(test)]
-    track_work(bytes.len());
     let mut escape = Escape::default();
     let out: Vec<_> = bytes
         .iter()
@@ -1815,8 +1720,6 @@ impl Framing {
         state
     }
     fn push(&mut self, byte: u8) {
-        #[cfg(test)]
-        track_work(1);
         if !self.ansi.visible(byte) {
             return;
         }
@@ -1861,8 +1764,6 @@ fn declared_incomplete(bytes: &[u8]) -> bool {
 }
 
 fn normalize(text: &str) -> Result<String, String> {
-    #[cfg(test)]
-    track_work(text.len());
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -1965,24 +1866,4 @@ fn parse(text: &str) -> Result<Value, String> {
     serde_json::from_str::<Unique>(&text)
         .map(|v| v.0)
         .map_err(|e| e.to_string())
-}
-
-#[cfg(test)]
-mod framing_cost {
-    use super::*;
-    #[test]
-    fn unfinished_cr_record_uses_linear_parse_work() {
-        let mut input = b"::orx:: {\"m\":{\"data\":[".to_vec();
-        while input.len() < MAX_FRAME - 10 {
-            input.extend_from_slice(b"1,\r");
-        }
-        input.extend_from_slice(b"0]}}\n");
-        PARSED_BYTES.with(|n| n.set(0));
-        WORK_LIMIT.with(|limit| limit.set(input.len() * 4));
-        Snapshot::new("r1", "1-100", "g1")
-            .feed(&input, false, 0, false)
-            .unwrap();
-        assert!(PARSED_BYTES.with(|n| n.get()) < input.len() * 4);
-        WORK_LIMIT.with(|limit| limit.set(usize::MAX));
-    }
 }

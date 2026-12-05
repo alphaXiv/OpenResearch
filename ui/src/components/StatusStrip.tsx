@@ -1,4 +1,4 @@
-import { memo, useContext, useState, type ReactNode } from "react";
+import { memo, useContext, useMemo, useState, type ReactNode } from "react";
 import { useMutate } from "@clo/react-mutation";
 import { useQuery } from "@tanstack/react-query";
 import { Popover } from "@base-ui/react/popover";
@@ -11,7 +11,9 @@ import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";
 import { appHotkeys } from "../hotkeys";
 import { mutRefreshUsage } from "../queries/settings";
-import { useWorkspace } from "../workspace";
+import { useWorkspace, WorkspaceContext } from "../workspace";
+import { useMachines } from "../machineSelection";
+import { usable } from "../RemoteRuntime";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { AccountChip } from "./AccountChip";
 import { BackendLogo, backendName } from "./BackendLogos";
@@ -20,29 +22,56 @@ import { cn } from "./ui/cn";
 import { fmtEstimate, fmtMoney, leftTone, lowestWindow, LOW_PERCENT, PLAN_GRID, PlanMark, PlanRows, planSummary, Ring, UsageGauge, usePlanAgent, useUpdateAgent } from "./Usage";
 import { useMachineState, WorkspaceConnection } from "./WorkspaceConnection";
 import { useLocale } from "../locale";
+import { errorText } from "../errorText";
 
-/** The sidebar's footer: you and your agents' plans, then the machine and Settings. */
-export const StatusStrip = memo(function StatusStrip({ runtime, onDetails, settingsOpen, onSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void }) {
+export const StatusStrip = memo(({ runtime, onDetails, settingsOpen, onSettings, onPreloadSettings }: { runtime: RuntimeInfo; onDetails: () => void; settingsOpen: boolean; onSettings: () => void; onPreloadSettings?: () => void }) => {
   useLocale();
+  const machines = useMachines();
+  const activeWorkspace = useWorkspace();
+  const [selectedUsageId, setSelectedUsageId] = useState<string | null>(null);
+  const connectedMachines = machines.machines.filter((entry) => !entry.session || usable(entry.session.status));
+  const selectedEntry = (selectedUsageId ? connectedMachines.find((entry) => entry.id === selectedUsageId) : null)
+    ?? machines.machines.find((entry) => entry.workspace === activeWorkspace)
+    ?? machines.machines[0];
+  const usageWorkspace = selectedEntry.workspace;
+  const usageSession = selectedEntry.session;
+  const usageScope = useMemo(
+    () => usageWorkspace === activeWorkspace ? activeWorkspace : { ...usageWorkspace, dialogs: activeWorkspace.dialogs },
+    [usageWorkspace, activeWorkspace],
+  );
   const { current, live } = useMachineState(runtime);
-  const usage = useQuery(useWorkspace().queries.getUsageQuery());
+  const usage = useQuery(usageWorkspace.queries.getUsageQuery());
   const report = usage.data;
   const hasUsage = report ? report.plans === null || report.plans.length > 0 || spendSeries(report, String).length > 0 || spendSeries(report).length > 0 : false;
-  // Failing to read usage is not having none, so the segment stays to say so; an older `orx up` has no route.
-  const shown = usage.error != null || hasUsage;
+  const shown = usage.error != null || hasUsage || connectedMachines.length > 1;
+  const usageMachine = autoDir(machines.machineName(usageSession
+    ? usageSession.host
+    : usageWorkspace === activeWorkspace && runtime.kind === "ssh"
+      ? runtime.session.host
+      : "local"));
+  const usageRemote = usageWorkspace !== activeWorkspace || runtime.kind === "ssh";
+  const usageStale = usageWorkspace === activeWorkspace
+    ? (!live || current?.state === "connecting" || current?.state === "disconnected")
+    : (usageSession !== null && !usable(usageSession.status));
 
   return <div className="@container flex shrink-0 flex-col gap-0.5 border-t border-border p-1">
     <div className="flex min-w-0 items-center gap-1">
       <AccountChip onDetails={onDetails} />
-      {shown && <UsageSegment
+      {shown && <WorkspaceContext value={usageScope}><UsageSegment
         report={report ?? undefined}
         error={usage.error}
         onOpen={() => void usage.refetch()}
-        machine={runtime.kind === "ssh" ? autoDir(runtime.session.host) : m.projects_local()}
-        remote={runtime.kind === "ssh"}
-        stale={!live || current?.state === "connecting" || current?.state === "disconnected"}
+        machine={usageMachine}
+        remote={usageRemote}
+        stale={usageStale}
         fetchedAt={usage.dataUpdatedAt}
-      />}
+        machines={connectedMachines.length > 1 ? connectedMachines.map((entry) => ({
+          id: entry.id,
+          label: machines.machineName(entry.session ? entry.session.host : "local"),
+        })) : undefined}
+        selectedMachineId={selectedEntry.id}
+        onSelectMachine={setSelectedUsageId}
+      /></WorkspaceContext>}
     </div>
     <div className="flex min-w-0 items-center gap-1">
       <WorkspaceConnection runtime={runtime} />
@@ -53,6 +82,8 @@ export const StatusStrip = memo(function StatusStrip({ runtime, onDetails, setti
           aria-label={m.settings_page_settings()}
           aria-current={settingsOpen ? "page" : undefined}
           aria-keyshortcuts="Meta+, Control+,"
+          onMouseEnter={onPreloadSettings}
+          onFocus={onPreloadSettings}
           onClick={onSettings}
         >
           <Settings size={17} aria-hidden="true" />
@@ -62,16 +93,17 @@ export const StatusStrip = memo(function StatusStrip({ runtime, onDetails, setti
   </div>;
 });
 
-function UsageSegment({ report, error, onOpen, machine, remote, stale, fetchedAt }: {
-  /** The last report read, if any. */
+function UsageSegment({ report, error, onOpen, machine, remote, stale, fetchedAt, machines, selectedMachineId, onSelectMachine }: {
   report: UsageReport | undefined;
-  /** Why the latest read failed; the panel then shows `report` as of its time. */
   error: Error | null;
   onOpen: () => void;
   machine: string;
   remote: boolean;
   stale: boolean;
   fetchedAt: number;
+  machines?: { id: string; label: string }[];
+  selectedMachineId: string;
+  onSelectMachine: (id: string) => void;
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
   const planAgent = usePlanAgent();
@@ -97,6 +129,23 @@ function UsageSegment({ report, error, onOpen, machine, remote, stale, fetchedAt
     <Popover.Portal container={portalContainer}>
       <Popover.Positioner side="top" align="start" sideOffset={6} collisionPadding={8} className="z-50">
         <Popover.Popup aria-label={m.usage_on({ machine })} className="outline-none w-80 max-w-[calc(100vw-1rem)] max-h-(--available-height) overflow-y-auto rounded-lg border border-border bg-background px-3 text-sm shadow-menu">
+          {machines && (
+            <div className="flex flex-wrap items-center gap-1 border-b border-border-variant py-2">
+              <div role="group" aria-label={m.machines_popover_label()} className={cn(SEGMENTED_CLASS_NAME, "w-full [&_button]:flex-1 [&_button]:truncate")}>
+                {machines.map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    aria-pressed={entry.id === selectedMachineId}
+                    className={entry.id === selectedMachineId ? "active" : undefined}
+                    onClick={() => onSelectMachine(entry.id)}
+                  >
+                    {entry.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {report
             ? <UsagePanel report={report} machine={machine} remote={remote} stale={stale || failed} fetchedAt={fetchedAt} failure={failed && <ReadFailed error={error} onRetry={onOpen} />} />
             : <div className="py-2.5">
@@ -111,7 +160,6 @@ function UsageSegment({ report, error, onOpen, machine, remote, stale, fetchedAt
 
 const MAX_RINGS = 3;
 
-/** One ring per plan around its mark; past three, or two in a narrow strip, the rest fold into "+n". */
 function PlanRings({ plans, planAgent }: { plans: PlanUsage[]; planAgent: (plan: PlanUsage) => Harness | undefined }) {
   return <span className="flex items-center gap-1">
     {plans.slice(0, MAX_RINGS).map((plan, index) => <span key={`${plan.harness}:${plan.profile ?? ""}`} className={index === MAX_RINGS - 1 ? "@max-[250px]:hidden" : undefined}>
@@ -136,14 +184,12 @@ function PlanRing({ plan, agent }: { plan: PlanUsage; agent: Harness | undefined
   </span>;
 }
 
-/** "Usage on <machine>": every plan in one grid, compute by backend, then the last seven days as a graph. */
 function UsagePanel({ report, machine, remote, stale, fetchedAt, failure }: {
   report: UsageReport;
   machine: string;
   remote: boolean;
   stale: boolean;
   fetchedAt: number;
-  /** Why the latest read failed, above the values it left showing. */
   failure: ReactNode;
 }) {
   const workspace = useWorkspace();
@@ -177,7 +223,7 @@ function UsagePanel({ report, machine, remote, stale, fetchedAt, failure }: {
       </span>
     </div>
     {failure}
-    {refresh.error != null && <p role="alert" dir="auto" className="mt-1 mb-0 text-xs text-accent-red">{refresh.error instanceof Error ? refresh.error.message : String(refresh.error)}</p>}
+    {refresh.error != null && <p role="alert" dir="auto" className="mt-1 mb-0 text-xs text-accent-red">{errorText(refresh.error)}</p>}
     {sections.map((section, index) => <div key={index} className={cn("py-2.5", index > 0 && "border-t border-border-variant")}>{section}</div>)}
   </div>;
 }
@@ -190,7 +236,6 @@ function ReadFailed({ error, onRetry }: { error: Error; onRetry: () => void }) {
   </div>;
 }
 
-/** One agent's or backend's spend in one currency over `UsageReport.days`. */
 interface Series {
   key: string;
   name: string;
@@ -198,19 +243,17 @@ interface Series {
   currency: string;
   days: number[];
   total: number;
-  /** Days or runs that cost something no one priced. */
   unpriced: number;
   color: string;
 }
 
-const AGENT_COLORS: Record<string, string> = { "claude-code": "bg-accent-orange", codex: "bg-accent-indigo", opencode: "bg-accent-teal", cursor: "bg-accent-blue" };
-const BACKEND_COLORS: Record<string, string> = { modal_job: "bg-accent-green", hf_job: "bg-accent-amber", openresearch_job: "bg-accent-pink", vercel_job: "bg-accent-purple", tinker_job: "bg-accent-blue" };
+const AGENT_COLORS: Partial<Record<string, string>> = { "claude-code": "bg-accent-orange", codex: "bg-accent-indigo", opencode: "bg-accent-teal", cursor: "bg-accent-blue" };
+const BACKEND_COLORS: Partial<Record<string, string>> = { modal_job: "bg-accent-green", hf_job: "bg-accent-amber", openresearch_job: "bg-accent-pink", vercel_job: "bg-accent-purple", tinker_job: "bg-accent-blue" };
 const SPARE_COLORS = ["bg-accent-purple", "bg-accent-pink", "bg-accent-green", "bg-accent-blue", "bg-accent-red", "bg-accent-amber"];
 
 const byTotal = (a: Series, b: Series) => b.total - a.total;
 const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
-/** The agents' spend, each named by `agentName` as Settings → Agents does; without it, compute's. */
 function spendSeries(report: UsageReport, agentName?: (harness: string) => string): Series[] {
   const rows = agentName
     ? report.agents.map((agent) => ({ ...agent, key: agent.harness, name: agentName(agent.harness), color: AGENT_COLORS[agent.harness], backend: undefined }))
@@ -227,7 +270,6 @@ function spendSeries(report: UsageReport, agentName?: (harness: string) => strin
   })).filter((series) => series.total > 0 || series.unpriced > 0).sort(byTotal);
 }
 
-/** Totals per currency, never converted into one. */
 function currencyTotals(series: Series[]) {
   const currencies = [...new Set(series.map((one) => one.currency))];
   return currencies.map((currency) => {
@@ -236,12 +278,10 @@ function currencyTotals(series: Series[]) {
   });
 }
 
-/** An agent's amount as its bill; a backend's, a rate times running time. */
 function amount(series: Series[], micros: number) {
   return (series[0]?.backend ? fmtEstimate : fmtMoney)(micros, series[0]?.currency ?? "USD");
 }
 
-/** A backend's amount counts its unpriced runs, so a partial total reads as partial. */
 function seriesAmount(series: Series) {
   if (series.total === 0) return m.usage_cost_unavailable();
   const spent = amount([series], series.total);
@@ -264,7 +304,6 @@ function ComputeList({ series }: { series: Series[] }) {
   </section>;
 }
 
-/** The last seven days as stacked daily bars: agents at API prices, or compute. */
 function SpendGraph({ days, ai, compute }: { days: string[]; ai: Series[]; compute: Series[] }) {
   const [mode, setMode] = useState<"ai" | "compute">(ai.length > 0 ? "ai" : "compute");
   const shown = mode === "ai" ? ai : compute;

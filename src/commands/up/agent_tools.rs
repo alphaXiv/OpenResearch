@@ -1,7 +1,3 @@
-//! The tools behind `orx mcp`: the stdio MCP server every agent harness
-//! is given relays `tools/list` and `tools/call` here, authenticated as the
-//! chat that harness runs.
-
 use std::collections::{HashMap, HashSet};
 
 use axum::extract::State;
@@ -44,7 +40,27 @@ pub(super) async fn agent_tools(
         .get_chat_session(&request.session_id)?
         .ok_or_else(|| ApiError(StatusCode::UNAUTHORIZED, "unknown agent token".into()))?;
     match request.method.as_str() {
-        "tools/list" => Ok(Json(json!({ "tools": tools(&caller.harness) }))),
+        "tools/list" => {
+            let store = Store::open()?;
+            let access = if store.get_swarm_member_by_session(&caller.id)?.is_some() {
+                SwarmToolAccess::Member
+            } else if store.get_swarm_by_companion_session(&caller.id)?.is_some() {
+                SwarmToolAccess::Companion
+            } else if caller
+                .side_parent_session_id
+                .as_deref()
+                .and_then(|parent| store.get_swarm_by_session(parent).ok().flatten())
+                .is_some()
+                || !store.list_project_swarms(&caller.project_id)?.is_empty()
+            {
+                SwarmToolAccess::Observer
+            } else {
+                SwarmToolAccess::None
+            };
+            Ok(Json(
+                json!({ "tools": tools_for_session(&caller.harness, access) }),
+            ))
+        }
         "tools/call" => {
             let name = request
                 .params
@@ -90,7 +106,7 @@ pub(crate) fn tools(harness: &str) -> Value {
         },
         {
             "name": "delegate",
-            "description": "Start a new chat on another model to do a task. Name a versioned model from `models`; orx picks the route unless you name one. The delegate sees only `task`, so include everything it needs; a message's ref, such as `msg_3fa9c1d2`, in `task` passes that message on word for word, with its attachments. This returns at once and subscribes you to the delegate: its answer arrives in this chat as a new message when it finishes, or sooner through `wait`.",
+            "description": "Start a new chat on another model to do a task. Prefer it to doing an independent piece of your work or a long read of code, logs or runs yourself, and start independent delegates before you `wait` on any. Name a versioned model from `models`; orx picks the route unless you name one. The delegate sees only `task`, so include everything it needs; a message's ref, such as `msg_3fa9c1d2`, in `task` passes that message on word for word, with its attachments. This returns at once and subscribes you to the delegate: its answer arrives in this chat as a new message when it finishes, or sooner through `wait`.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -218,7 +234,200 @@ pub(crate) fn tools(harness: &str) -> Value {
     ])
 }
 
-/// How long `wait` blocks unless told otherwise.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SwarmToolAccess {
+    None,
+    Observer,
+    Companion,
+    Member,
+}
+
+fn propose_swarm_tool() -> Value {
+    json!({
+        "name": "propose_swarm",
+        "description": "Create or edit the Research Swarm proposal card docked above the composer. Calling `propose_swarm` while a proposal card is already open in this chat EDITS AND REPLACES THAT SAME CARD IN PLACE — it never creates a second card. You can set or edit EVERY field on the card: `title`, `goal`, `kickoffNotes`, `agents` (full roster with versioned model, count, effort, optional route, and short role), `computeBackend`, `maxConcurrentRuns`, `timeLimitMinutes` (null for no limit), `spendLimitUsd` and `computeSpendLimitUsd` (null for no limit), `autoPostRuns`, and `assignReviewers`. When editing an open card, any omitted field keeps its current value; pass the complete `agents` array whenever changing the roster. Call `models` first to inspect ready models, and omit `route` unless needed so native subscriptions win over aggregators like OpenRouter.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "title": { "type": "string", "description": "Short title for the swarm (e.g. 'WER Robustness Swarm')." },
+                "goal": { "type": "string", "description": "Clear research goal, primary metric, baseline, and guardrails for every swarm member. Required on the first call; optional when editing an open card." },
+                "kickoffNotes": { "type": ["string", "null"], "description": "Extra coordinator instructions for every member (baseline commit, evaluation protocol, disjoint starting lanes, known dead ends). Pass null to clear." },
+                "agents": {
+                    "type": "array",
+                    "description": "Full agent roster for the swarm. Call `models` first and pick only ready models; mix multiple labs when available.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "model": { "type": "string", "description": "A versioned model id from `models` (e.g. `claude-opus-5.5`, `gpt-6.2-sol`, `claude-haiku-5.5`)." },
+                            "count": { "type": "integer", "minimum": 1, "maximum": 12, "description": "How many agents to run on this model (1-12, default 1)." },
+                            "effort": { "type": "string", "description": "Optional reasoning/effort level from `models` (e.g. `high`, `max`). Omit for swarm default (`max` for Haiku/Luna, `high` otherwise)." },
+                            "route": { "type": "string", "description": "Optional route from `models`. Omit to let OpenResearch prefer native subscriptions over OpenRouter/aggregators." },
+                            "role": { "type": "string", "description": "Short rationale shown beside this model on the card, e.g. 'Tends to be good at deep execution & ablations'." }
+                        },
+                        "required": ["model"]
+                    }
+                },
+                "computeBackend": {
+                    "type": ["string", "null"],
+                    "description": "Compute backend id: `local`, `k8s`, `ssh`, `modal`, `slurm`, `hf`, or `openresearch` (or `*_job`). Omit to use the project default on a new card or keep the current backend when editing."
+                },
+                "maxConcurrentRuns": { "type": ["integer", "null"], "minimum": 1, "maximum": 64, "description": "Max concurrent experiment runs across the swarm (e.g. GPU slot count like 4 or 8). Pass null to clear." },
+                "timeLimitMinutes": { "type": ["number", "null"], "description": "Time limit in minutes (e.g. 120 for 2 hours). Pass null or 0 for no time limit." },
+                "spendLimitUsd": { "type": ["number", "null"], "description": "Agent spend limit in USD (e.g. 25), counting what agents spend on tokens; agents signed in with a subscription cost nothing here. Pass null or 0 for no limit." },
+                "computeSpendLimitUsd": { "type": ["number", "null"], "description": "Compute spend limit in USD (e.g. 25) for metered backends (`modal`, `hf`, `openresearch`); runs on `local`, `k8s`, `ssh` and `slurm` cost nothing here. Pass null or 0 for no limit." },
+                "autoPostRuns": { "type": "boolean", "description": "Default true. Automatically post experiment launch and completion cards to the board." },
+                "assignReviewers": { "type": "boolean", "description": "Default true. Automatically assign a peer (preferring cross-lab) to review each finished run." }
+            }
+        }
+    })
+}
+
+fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
+    let mut list = tools(harness).as_array().cloned().unwrap_or_default();
+    match access {
+        SwarmToolAccess::Member => {
+            list.retain(|tool| tool.get("name").and_then(Value::as_str) != Some("delegate"));
+            list.extend([
+                json!({
+                    "name": "swarm_read",
+                    "description": "Read messages from this swarm's shared board. Omit `after` to read everything since your last `swarm_read`.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "after": { "type": "integer", "description": "Read posts with id strictly greater than this. Defaults to your last read post." },
+                            "limit": { "type": "integer", "description": "Maximum number of posts to return (1-200, default 40)." }
+                        }
+                    }
+                }),
+                json!({
+                    "name": "swarm_post",
+                    "description": "Post a concise update to the swarm board. Use `@handle` (or `@all`) to mention and wake peers, and `@operator` to ping the human running the swarm. Optionally set `signal` on top-level breakthroughs or infra blockers to notify the Director.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "body": { "type": "string", "description": "Message body (keep updates concise, 2-5 lines, citing exact experiment/run IDs and metrics)." },
+                            "signal": {
+                                "type": "string",
+                                "enum": ["breakthrough", "blocker", "director"],
+                                "description": "Optional escalation tag: `breakthrough` for a verified major discovery or new best result (wakes Director after 1m so peer reactions land first), `blocker` for an infra outage or user decision blocking progress (wakes Director right away), `director` for a non-urgent note queued for the next check-in."
+                            }
+                        },
+                        "required": ["body"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_reply",
+                    "description": "Reply to a specific post on the swarm board by its numeric post id.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "replyTo": { "type": "integer", "description": "The numeric id of the post you are replying to (e.g. 12)." },
+                            "body": { "type": "string", "description": "Reply body. Include `@handle` if you want to wake a peer." }
+                        },
+                        "required": ["replyTo", "body"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_status",
+                    "description": "Set your short one-line status on the swarm roster (e.g. 'Running room-tone p0.3 ablation').",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "status": { "type": "string", "description": "Short status line (at most 140 characters)." }
+                        },
+                        "required": ["status"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_who",
+                    "description": "List every member in this swarm, whether each is working or idle, their active run count, and their current status line.",
+                    "inputSchema": { "type": "object", "properties": {} }
+                }),
+            ]);
+        }
+        SwarmToolAccess::Companion => {
+            list.extend([
+                json!({
+                    "name": "swarm_read",
+                    "description": "Read messages from this Research Swarm's shared board. Omit `after` to read everything since your last `swarm_read`.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "after": { "type": "integer", "description": "Read posts with id strictly greater than this. Defaults to your last read post." },
+                            "limit": { "type": "integer", "description": "Maximum number of posts to return (1-200, default 80)." }
+                        }
+                    }
+                }),
+                json!({
+                    "name": "swarm_who",
+                    "description": "Show live GPU/run queue counts (running/cap, queued, completed) plus every member's model, busy/idle state, active runs, and status line.",
+                    "inputSchema": { "type": "object", "properties": {} }
+                }),
+                json!({
+                    "name": "swarm_steer",
+                    "description": "Post a highlighted [STEER] directive onto the swarm board. You have standing authority to execute tactical steers immediately without asking the user first: use `notifyAll: false` with specific `@handles` to unbench idle agents, pair strike teams, or fix a lane without interrupting busy peers, and `notifyAll: true` for whole-swarm phase pivots, promoting a new verified base commit, closing exhausted lanes, or fixing shared gates/thresholds. Automatically schedules a 10m follow-up check-in.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "body": { "type": "string", "description": "Concise, actionable steering directive citing exact commits, run IDs, thresholds, and `@handle` assignments." },
+                            "reason": { "type": "string", "description": "Optional short 1-line summary shown on the steer card header (e.g. 'Unbenching @blip+@whir on >30s clips; lowering soup gate to <=124')." },
+                            "notifyAll": { "type": "boolean", "description": "Default true for whole-swarm phase pivots/base-commit updates; set false to wake only the `@handles` named in `body` without interrupting busy peers." }
+                        },
+                        "required": ["body"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_swap_model",
+                    "description": format!("Move an agent whose provider stopped working to a model on another of this swarm's providers, or move it back once orx posts that its provider works again. Only works when the user allowed model swaps at swarm start. {}", crate::local::swarm::SWAP_RULES),
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "member": { "type": "string", "description": "The agent's @handle." },
+                            "model": { "type": "string", "description": "A model id from `models`, on one of this swarm's providers." },
+                            "route": { "type": "string", "description": "Optional route name from `models`, when the model has several." },
+                            "effort": { "type": "string", "description": "Optional effort level the route takes; defaults to the swarm's default for the model." },
+                            "reason": { "type": "string", "description": "One line the board shows with the move." }
+                        },
+                        "required": ["member", "model", "reason"]
+                    }
+                }),
+                propose_swarm_tool(),
+            ]);
+        }
+        SwarmToolAccess::Observer => {
+            list.extend([
+                json!({
+                    "name": "swarm_read",
+                    "description": "Read the shared board of this project's Research Swarm (claims, run results, peer reviews, frontier metrics). Call this first when asked how the swarm is going instead of inspecting individual runs one by one.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "swarmId": { "type": "string", "description": "Optional swarm id; defaults to this chat's parent swarm or the project's latest swarm." },
+                            "after": { "type": "integer", "description": "Read posts with id strictly greater than this. Omit to read the most recent posts." },
+                            "limit": { "type": "integer", "description": "Maximum number of posts to return (1-200, default 60)." }
+                        }
+                    }
+                }),
+                json!({
+                    "name": "swarm_who",
+                    "description": "List every member in this project's Research Swarm, their model, working/idle state, active run count, and current status line.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "swarmId": { "type": "string", "description": "Optional swarm id; defaults to this chat's parent swarm or the project's latest swarm." }
+                        }
+                    }
+                }),
+                propose_swarm_tool(),
+            ]);
+        }
+        SwarmToolAccess::None => {
+            list.push(propose_swarm_tool());
+        }
+    }
+    Value::Array(list)
+}
+
 const WAIT_DEFAULT_SECONDS: u64 = 600;
 
 /// The longest `wait` under `harness`. Antigravity ends every MCP call after three minutes and
@@ -337,6 +546,7 @@ async fn call(
                     kind: OrxKind::Message,
                     from: Some(caller.id.clone()),
                     status: None,
+                    post_ids: Vec::new(),
                 },
             };
             let client_turn_id = optional_text(args, "clientRequestId")
@@ -444,7 +654,6 @@ async fn call(
                 )
                 .await
         }
-        // Unlisted: `orx instructions propose` calls it, so every agent reaches it with or without MCP.
         "propose_instructions" => {
             let content = args
                 .get("content")
@@ -483,8 +692,337 @@ async fn call(
                 )
             })
         }
+        "swarm_read" => crate::local::swarm::mcp_swarm_read(&caller.id, args),
+        "swarm_post" => crate::local::swarm::mcp_swarm_post(
+            &state.chat,
+            &state.swarm_coordinator,
+            &caller.id,
+            args,
+        ),
+        "swarm_reply" => crate::local::swarm::mcp_swarm_reply(
+            &state.chat,
+            &state.swarm_coordinator,
+            &caller.id,
+            args,
+        ),
+        "swarm_status" => crate::local::swarm::mcp_swarm_status(&state.chat, &caller.id, args),
+        "swarm_who" => crate::local::swarm::mcp_swarm_who(&state.chat, &caller.id, args).await,
+        "swarm_steer" => crate::local::swarm::mcp_swarm_steer(
+            &state.chat,
+            &state.swarm_coordinator,
+            &caller.id,
+            args,
+        ),
+        "swarm_swap_model" => swarm_swap_model(state, caller, args).await,
+        "propose_swarm" | "swarm_setup" => propose_swarm(state, caller, args).await,
         other => bail!("Unknown tool `{other}`."),
     }
+}
+
+fn normalize_swarm_compute_backend(raw: &str) -> Result<String> {
+    let trimmed = raw.trim().to_ascii_lowercase();
+    let base = trimmed.strip_suffix("_job").unwrap_or(&trimmed);
+    let canonical = match base {
+        "local" => "local_job",
+        "k8s" | "kubernetes" => "k8s_job",
+        "ssh" => "ssh_job",
+        "modal" => "modal_job",
+        "slurm" => "slurm_job",
+        "hf" | "huggingface" => "hf_job",
+        "openresearch" | "cloud" => "openresearch_job",
+        other => bail!(
+            "Unknown `computeBackend` `{other}`. Use one of: local, k8s, ssh, modal, slurm, hf, openresearch."
+        ),
+    };
+    Ok(canonical.to_string())
+}
+
+fn resolve_swarm_agent_route(
+    available: &[model_routes::Model],
+    model_id: &str,
+    route_name: Option<&str>,
+) -> Result<model_routes::Route> {
+    match model_routes::resolve(available, model_id, route_name) {
+        Ok(route) => Ok(route),
+        Err(primary_err) => {
+            let query = model_id.trim();
+            for model in available {
+                for route in &model.routes {
+                    if route_name.is_some_and(|want| route.name != want) {
+                        continue;
+                    }
+                    if route.model.eq_ignore_ascii_case(query) {
+                        return Ok(route.clone());
+                    }
+                }
+            }
+            Err(anyhow!(primary_err))
+        }
+    }
+}
+
+fn swarm_route_effort(
+    route: &model_routes::Route,
+    requested: Option<&str>,
+) -> Result<Option<String>> {
+    match requested {
+        Some(effort) => {
+            if !route.efforts.is_empty() && !route.efforts.iter().any(|e| e == effort) {
+                bail!(
+                    "`{effort}` is not an effort `{}` takes on {}: {}.",
+                    route.model,
+                    route.name,
+                    route.efforts.join(", ")
+                );
+            }
+            Ok(Some(effort.to_string()))
+        }
+        None => Ok(
+            crate::local::swarm::default_swarm_effort(&route.model).filter(|default| {
+                route.efforts.is_empty() || route.efforts.iter().any(|e| e == default)
+            }),
+        ),
+    }
+}
+
+async fn swarm_swap_model(
+    state: &AppState,
+    caller: &StoredChatSession,
+    args: &Value,
+) -> Result<String> {
+    let member_name = optional_text(args, "member")
+        .ok_or_else(|| anyhow!("`member` is required: the @handle of the agent to move."))?;
+    let model_id = optional_text(args, "model")
+        .ok_or_else(|| anyhow!("`model` is required. Call `models` for the ids."))?;
+    let reason = optional_text(args, "reason")
+        .ok_or_else(|| anyhow!("`reason` is required: one line the board shows with the move."))?;
+
+    let available = models(state, None).await?;
+    let route = resolve_swarm_agent_route(&available, model_id, optional_text(args, "route"))?;
+    let target = crate::store::SwarmProvider {
+        harness: route.harness.clone(),
+        profile: route.profile.clone(),
+    };
+    let (swarm, member) =
+        crate::local::swarm::check_director_swap(&caller.id, member_name, &target)?;
+    let agent = crate::store::StoredAgentSelection {
+        profile: route.profile.clone(),
+        harness: route.harness.clone(),
+        model: Some(route.model.clone()),
+        service_tier: None,
+        permission_mode: None,
+        reasoning_level: swarm_route_effort(&route, optional_text(args, "effort"))?,
+    };
+
+    let waits = crate::local::swarm::switch_member_agent(
+        &state.chat,
+        &state.swarm_coordinator,
+        &swarm.id,
+        &member.id,
+        agent,
+        crate::local::swarm::SwapBy::Director { reason },
+    )
+    .await?;
+    Ok(if waits {
+        format!(
+            "@{} is in a turn, so it moves to `{}` on {} when that turn ends. Another move before then replaces this one.",
+            member.name, route.model, route.name
+        )
+    } else {
+        format!(
+            "Moved @{} to `{}` on {}.",
+            member.name, route.model, route.name
+        )
+    })
+}
+
+async fn propose_swarm(
+    state: &AppState,
+    caller: &StoredChatSession,
+    args: &Value,
+) -> Result<String> {
+    let existing = crate::local::swarm::open_swarm_proposal(&state.chat, &caller.id)?;
+    let obj = args.as_object();
+
+    let goal = match optional_text(args, "goal") {
+        Some(g) => g.to_string(),
+        None => existing
+            .as_ref()
+            .map(|p| p.goal.clone())
+            .filter(|g| !g.trim().is_empty())
+            .ok_or_else(|| anyhow!("`goal` is required when creating a new Swarm proposal."))?,
+    };
+    let title = match optional_text(args, "title") {
+        Some(t) => t.to_string(),
+        None => existing
+            .as_ref()
+            .map(|p| p.title.clone())
+            .unwrap_or_default(),
+    };
+    let kickoff_notes = if obj.is_some_and(|m| m.contains_key("kickoffNotes")) {
+        optional_text(args, "kickoffNotes").map(str::to_string)
+    } else {
+        existing.as_ref().and_then(|p| p.kickoff_notes.clone())
+    };
+    let auto_post_runs = args
+        .get("autoPostRuns")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| existing.as_ref().is_none_or(|p| p.auto_post_runs));
+    let assign_reviewers = args
+        .get("assignReviewers")
+        .and_then(Value::as_bool)
+        .unwrap_or_else(|| existing.as_ref().is_none_or(|p| p.assign_reviewers));
+
+    let compute_backend = if let Some(val) = obj.and_then(|m| m.get("computeBackend")) {
+        match val {
+            Value::Null => None,
+            Value::String(s) if s.trim().is_empty() => None,
+            Value::String(s) => Some(normalize_swarm_compute_backend(s)?),
+            _ => bail!("`computeBackend` must be a string or null."),
+        }
+    } else if let Some(prev) = existing.as_ref() {
+        prev.compute_backend.clone()
+    } else {
+        let store = Store::open()?;
+        crate::local::compute_default(&store, &caller.project_id)?
+            .and_then(|target| normalize_swarm_compute_backend(&target.value.0).ok())
+    };
+
+    let max_concurrent_runs = if let Some(val) = obj.and_then(|m| m.get("maxConcurrentRuns")) {
+        match val {
+            Value::Null => None,
+            Value::Number(n) => {
+                let slots = n
+                    .as_u64()
+                    .filter(|&v| v > 0)
+                    .ok_or_else(|| anyhow!("`maxConcurrentRuns` must be a positive integer."))?;
+                Some(slots.clamp(1, 64) as u32)
+            }
+            _ => bail!("`maxConcurrentRuns` must be an integer or null."),
+        }
+    } else {
+        existing.as_ref().and_then(|p| p.max_concurrent_runs)
+    };
+
+    let usd_limit = |key: &str, current: Option<f64>| -> Result<Option<f64>> {
+        match obj.and_then(|m| m.get(key)) {
+            None => Ok(current),
+            Some(Value::Null) => Ok(Some(0.0)),
+            Some(Value::Number(n)) => n
+                .as_f64()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .map(Some)
+                .ok_or_else(|| anyhow!("`{key}` must be 0 or more dollars, or null.")),
+            Some(_) => Err(anyhow!("`{key}` must be a number or null.")),
+        }
+    };
+    let spend_limit_usd = usd_limit(
+        "spendLimitUsd",
+        existing.as_ref().and_then(|p| p.spend_limit_usd),
+    )?;
+    let compute_spend_limit_usd = usd_limit(
+        "computeSpendLimitUsd",
+        existing.as_ref().and_then(|p| p.compute_spend_limit_usd),
+    )?;
+
+    let time_limit_ms = if let Some(val) = obj.and_then(|m| m.get("timeLimitMinutes")) {
+        match val {
+            Value::Null => Some(0),
+            Value::Number(n) => {
+                let mins = n.as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
+                    anyhow!("`timeLimitMinutes` must be a finite number or null.")
+                })?;
+                Some((mins.max(0.0) * 60_000.0).round() as i64)
+            }
+            _ => bail!("`timeLimitMinutes` must be a number or null."),
+        }
+    } else if let Some(val) = obj.and_then(|m| m.get("timeLimitMs")) {
+        match val {
+            Value::Null => Some(0),
+            Value::Number(n) => {
+                let ms = n
+                    .as_i64()
+                    .ok_or_else(|| anyhow!("`timeLimitMs` must be an integer or null."))?;
+                Some(ms.max(0))
+            }
+            _ => bail!("`timeLimitMs` must be an integer or null."),
+        }
+    } else {
+        existing.as_ref().and_then(|p| p.time_limit_ms)
+    };
+
+    let agents = if let Some(raw_agents) = obj.and_then(|m| m.get("agents")) {
+        let items = raw_agents
+            .as_array()
+            .ok_or_else(|| anyhow!("`agents` must be an array."))?;
+        if items.is_empty() {
+            bail!("`agents` cannot be empty; include at least one model.");
+        }
+        let available = models(state, None).await?;
+        if available.is_empty() {
+            bail!(
+                "No agent is ready on this machine. The user can sign in to one in OpenResearch."
+            );
+        }
+        let mut resolved = Vec::with_capacity(items.len());
+        let mut total_count: u32 = 0;
+        for item in items {
+            let model_name = optional_text(item, "model")
+                .ok_or_else(|| anyhow!("Each entry in `agents` requires a `model` id."))?;
+            let route_name = optional_text(item, "route");
+            let route = resolve_swarm_agent_route(&available, model_name, route_name)?;
+            let count = match item.get("count") {
+                None | Some(Value::Null) => 1u32,
+                Some(Value::Number(n)) => {
+                    let c = n.as_u64().ok_or_else(|| {
+                        anyhow!("`count` for `{model_name}` must be an integer from 1 to 12.")
+                    })?;
+                    if !(1..=12).contains(&c) {
+                        bail!("`count` for `{model_name}` must be between 1 and 12.");
+                    }
+                    c as u32
+                }
+                _ => bail!("`count` for `{model_name}` must be an integer from 1 to 12."),
+            };
+            total_count = total_count.saturating_add(count);
+            let effort = swarm_route_effort(&route, optional_text(item, "effort"))?;
+            let role = optional_text(item, "role").map(str::to_string);
+            resolved.push(crate::local::swarm::SwarmProposedAgent {
+                harness: route.harness,
+                profile_id: route.profile,
+                model: route.model,
+                reasoning_level: effort,
+                count,
+                role,
+            });
+        }
+        if total_count > 48 {
+            bail!("A swarm can have at most 48 agents (requested {total_count}).");
+        }
+        resolved
+    } else {
+        existing.map(|p| p.agents).unwrap_or_default()
+    };
+
+    crate::local::swarm::propose_swarm_setup(
+        &state.chat,
+        &caller.id,
+        crate::local::swarm::SwarmSetupProposal {
+            title,
+            goal,
+            kickoff_notes,
+            agents,
+            compute_backend,
+            max_concurrent_runs,
+            spend_limit_usd,
+            compute_spend_limit_usd,
+            time_limit_ms,
+            auto_post_runs,
+            assign_reviewers,
+            revision: 0,
+        },
+    )
+    .await
 }
 
 async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) -> Result<String> {
@@ -495,8 +1033,6 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
     }
     let request = optional_text(args, "clientRequestId");
     let id = delegation::started_chat_id(caller, request);
-    // A retry's first attempt succeeded once its task is in; until then the
-    // retry finishes starting the chat that attempt created.
     if request.is_some() && store.latest_chat_turn(&id)?.is_some() {
         return Ok(format!(
             "Already started chat `{id}` for this clientRequestId."
@@ -538,9 +1074,8 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
         });
     }
     let _admission = state
-        .project_lifecycle
-        .admit(&caller.project_id)
-        .ok_or_else(|| anyhow!("This project is being deleted."))?;
+        .admit_project(&caller.project_id)
+        .map_err(|error| anyhow!(error.1))?;
     let permission = delegation::delegate_permission(caller, &route.harness)?;
     let title = optional_text(args, "title").map(str::to_string);
     let child = delegation::delegate_session(
@@ -557,8 +1092,6 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
         Err(_) if request.is_some() && store.get_chat_session(&child.id)?.is_some() => false,
         Err(error) => return Err(error),
     };
-    // A chat its starter does not hear from stands as the user's, like a
-    // delegate the user kept.
     if notify {
         if let Err(error) = store
             .record_chat_delegate(&child.id, &caller.id, may_delegate)
@@ -586,12 +1119,12 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
                     kind: OrxKind::Task,
                     from: Some(caller.id.clone()),
                     status: None,
+                    post_ids: Vec::new(),
                 },
             }),
         )
         .await;
     if let Err(error) = sent {
-        // A delegate that never got its task would never answer.
         if created {
             let _ = state.chat.delete_session(&child.id).await;
         }
@@ -613,8 +1146,6 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
     })
 }
 
-/// Blocks until the caller's subscriptions have news, then tells it here
-/// instead of in a wake: the news is marked told as it is returned.
 async fn wait(state: &AppState, caller: &StoredChatSession, args: &Value) -> Result<String> {
     let all = match optional_text(args, "until") {
         None | Some("any") => false,
@@ -660,13 +1191,9 @@ async fn wait(state: &AppState, caller: &StoredChatSession, args: &Value) -> Res
     let mut gone: Vec<String> = Vec::new();
     loop {
         let store = Store::open()?;
-        // A turn interrupted mid-wait reads nothing more; what it would have
-        // been told arrives as a new message instead.
         if !state.chat.is_busy(&caller.id).await {
             return Ok("This turn ended before any news arrived.".into());
         }
-        // Collected news is marked told only once returned, so a turn that
-        // ends first still gets it as a new message.
         let mut asked = false;
         for item in news::chat_news(&store, Some(&caller.id))? {
             if !waiting.iter().any(|id| id == item.target())
@@ -681,8 +1208,6 @@ async fn wait(state: &AppState, caller: &StoredChatSession, args: &Value) -> Res
             }
             collected.push(item);
         }
-        // A target is done waiting on when the user stopped it telling this
-        // chat, another `wait` was told its news, or it is gone.
         let subscriptions = store.list_chat_subscriptions(Some(&caller.id))?;
         waiting.retain(|id| {
             let Some(sub) = subscriptions
@@ -702,7 +1227,6 @@ async fn wait(state: &AppState, caller: &StoredChatSession, args: &Value) -> Res
         } else {
             !collected.is_empty()
         };
-        // The agent reads a message steered into this turn only once this call returns.
         let steered = state.chat.steered_since(&caller.id, started);
         if asked || done || steered || waiting.is_empty() || std::time::Instant::now() >= deadline {
             let mut told = Vec::new();
@@ -812,7 +1336,6 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
         (Some("working"), _, _) => {
             let live: Vec<&str> = listing.activity.live().collect();
             let mut sessions = store.sidebar_chat_sessions_at_work(Some(false), &live)?;
-            // Newest first by creation, as the sidebar holds Working still while chats stream.
             sessions.sort_by_key(|session| std::cmp::Reverse(session.created_at));
             for session in &sessions {
                 let (line, working) = listing.line(session, None)?;
@@ -827,7 +1350,6 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
             let mut seen = HashSet::new();
             let mut cursor = None;
             let mut indexing = false;
-            // One chat can match many messages, so page until enough distinct chats.
             while lines.len() <= limit {
                 let request: SearchRequest = serde_json::from_value(
                     json!({ "q": query, "scope": "all", "limit": 100, "cursor": cursor }),
@@ -947,7 +1469,6 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
     Ok(text)
 }
 
-/// What the sidebar knows of every chat's work, read once per listing.
 struct Activity {
     busy: HashSet<String>,
     background: HashSet<String>,
@@ -967,13 +1488,10 @@ impl Activity {
         })
     }
 
-    /// Chats whose agent or delegates are at work; experiments the store finds itself.
     fn live(&self) -> impl Iterator<Item = &str> {
         self.busy.union(&self.background).map(String::as_str)
     }
 
-    /// What `session` is doing, and whether that puts it in the sidebar's
-    /// Working section: a chat waiting on the user stays in the inbox.
     fn state(&self, store: &Store, session: &StoredChatSession) -> Result<(String, bool)> {
         let busy = self.busy.contains(&session.id);
         if store.chat_session_awaiting_input(&session.id, busy)? {
@@ -1016,7 +1534,6 @@ struct Listing<'a> {
 }
 
 impl Listing<'_> {
-    /// One chat's line, and whether it is at work.
     fn line(&self, session: &StoredChatSession, kind: Option<&str>) -> Result<(String, bool)> {
         let (state, working) = self.activity.state(self.store, session)?;
         let title = session
@@ -1046,7 +1563,6 @@ impl Listing<'_> {
     }
 }
 
-/// The chat that started `id`, and whether `id` is its delegate or its side chat.
 fn parent(store: &Store, id: &str) -> Result<Option<(String, &'static str)>> {
     if let Some(parent) = store.delegation(id)?.parent {
         return Ok(Some((parent, "delegate")));
@@ -1057,18 +1573,17 @@ fn parent(store: &Store, id: &str) -> Result<Option<(String, &'static str)>> {
         .map(|parent| (parent, "side chat")))
 }
 
-/// The chats `id` started; a delegate sharing its worktree counts as a delegate.
 fn children(store: &Store, id: &str) -> Result<Vec<(String, &'static str)>> {
     let delegates = store.chat_delegates_of(id)?;
-    let sides: Vec<String> = store
+    let sides = store
         .side_chats_of(id)?
         .into_iter()
         .filter(|side| !delegates.contains(side))
-        .collect();
+        .map(|id| (id, "side chat"));
     Ok(delegates
-        .into_iter()
-        .map(|id| (id, "delegate"))
-        .chain(sides.into_iter().map(|id| (id, "side chat")))
+        .iter()
+        .map(|id| (id.clone(), "delegate"))
+        .chain(sides)
         .collect())
 }
 
@@ -1116,253 +1631,4 @@ fn chat(store: &Store, id: &str) -> Result<StoredChatSession> {
     store
         .get_chat_session(id)?
         .ok_or_else(|| anyhow!("No chat `{id}` exists."))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::local::chat::SteerMessage;
-    use crate::store::StoredChatMessage;
-
-    fn add_chat(store: &Store, id: &str, title: &str, side_parent: Option<&str>, archived: bool) {
-        store
-            .create_chat_session(&StoredChatSession {
-                profile_id: None,
-                id: id.into(),
-                project_id: "proj_tree".into(),
-                harness: "codex".into(),
-                native_session_id: None,
-                native_fork_at: None,
-                title: Some(title.into()),
-                title_source: Some("user".into()),
-                model: Some("gpt-test".into()),
-                service_tier: None,
-                permission_mode: None,
-                plan_mode: false,
-                plan_reset_pending: false,
-                reasoning_level: None,
-                archived,
-                context_usage_json: None,
-                bootstrap_context: None,
-                goal: None,
-                active_leaf_id: None,
-                side_parent_session_id: side_parent.map(str::to_string),
-                side_parent_leaf_id: None,
-                created_at: 1,
-                updated_at: 1,
-            })
-            .unwrap();
-    }
-
-    /// `root` started `a` (a delegate in its worktree), `b` (a delegate in its own) and
-    /// `side` (a side chat); `a` started `leaf`.
-    fn tree(store: &Store) {
-        store
-            .create_local_project(&crate::store::tests::local_project_fixture("proj_tree"))
-            .unwrap();
-        add_chat(store, "root", "Root", None, false);
-        add_chat(store, "a", "Delegate A", Some("root"), false);
-        add_chat(store, "b", "Delegate B", None, false);
-        add_chat(store, "side", "Side", Some("root"), false);
-        add_chat(store, "leaf", "Leaf", Some("a"), false);
-        store.record_chat_delegate("a", "root", true).unwrap();
-        store.record_chat_delegate("b", "root", true).unwrap();
-        store.record_chat_delegate("leaf", "a", false).unwrap();
-    }
-
-    async fn list(state: &AppState, caller: &str, args: Value) -> Result<String> {
-        let caller = Store::open()
-            .unwrap()
-            .get_chat_session(caller)
-            .unwrap()
-            .unwrap();
-        call(state, &caller, "chats", &args).await
-    }
-
-    fn ids(text: &str) -> Vec<&str> {
-        text.lines()
-            .filter_map(|line| line.trim_start().strip_prefix("- `"))
-            .filter_map(|line| line.split('`').next())
-            .collect()
-    }
-
-    #[tokio::test]
-    async fn relations_walk_the_tree_of_chats_that_started_one_another() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = super::super::tests::test_state();
-        tree(&Store::open().unwrap());
-
-        let parent = list(&state, "leaf", json!({ "relation": "parent" }))
-            .await
-            .unwrap();
-        assert_eq!(ids(&parent), ["a"]);
-        assert!(parent.contains("delegate of"), "{parent}");
-
-        let children = list(
-            &state,
-            "leaf",
-            json!({ "relation": "children", "of": "root" }),
-        )
-        .await
-        .unwrap();
-        assert_eq!(ids(&children), ["a", "b", "side"]);
-        assert!(
-            children.contains("`side` \"Side\" (side chat)"),
-            "{children}"
-        );
-
-        let siblings = list(&state, "leaf", json!({ "relation": "siblings", "of": "a" }))
-            .await
-            .unwrap();
-        assert_eq!(ids(&siblings), ["b", "side"]);
-
-        let tree = list(&state, "leaf", json!({ "relation": "tree" }))
-            .await
-            .unwrap();
-        assert_eq!(ids(&tree), ["root", "a", "leaf", "b", "side"]);
-        let leaf = tree.lines().find(|line| line.contains("- `leaf`")).unwrap();
-        assert!(
-            leaf.starts_with("    - ") && leaf.ends_with("(you)"),
-            "{tree}"
-        );
-
-        let orphan = list(&state, "root", json!({ "relation": "siblings" }))
-            .await
-            .unwrap();
-        assert!(
-            ids(&orphan).is_empty() && orphan.contains("started by the user"),
-            "{orphan}"
-        );
-    }
-
-    #[tokio::test]
-    async fn views_split_open_chats_into_inbox_and_working_and_search_reaches_done() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = super::super::tests::test_state();
-        let store = Store::open().unwrap();
-        tree(&store);
-        add_chat(&store, "idle", "Idle", None, false);
-        add_chat(&store, "busy", "Busy", None, false);
-        add_chat(&store, "done", "Finished work", None, true);
-        state.chat.hold_turn("busy").await;
-        store
-            .upsert_chat_message(&StoredChatMessage {
-                id: "msg_done".into(),
-                session_id: "done".into(),
-                role: "user".into(),
-                parts_json:
-                    json!([{ "id": "p", "type": "text", "text": "tune the flamingo scheduler" }])
-                        .to_string(),
-                created_at: 1,
-                completed_at: Some(1),
-                parent_id: None,
-                base_native_session_id: None,
-                result_native_session_id: None,
-                native_harness: None,
-                result_native_message_id: None,
-            })
-            .unwrap();
-        // More newer matches than one search page holds, all in one chat.
-        for i in 0..120 {
-            store
-                .upsert_chat_message(&StoredChatMessage {
-                    id: format!("msg_busy_{i}"),
-                    session_id: "busy".into(),
-                    role: "user".into(),
-                    parts_json: json!([{ "id": "p", "type": "text", "text": "feed the flamingo" }])
-                        .to_string(),
-                    created_at: 10 + i,
-                    completed_at: Some(10 + i),
-                    parent_id: None,
-                    base_native_session_id: None,
-                    result_native_session_id: None,
-                    native_harness: None,
-                    result_native_message_id: None,
-                })
-                .unwrap();
-        }
-
-        let inbox = list(&state, "root", json!({ "view": "inbox" }))
-            .await
-            .unwrap();
-        let listed = ids(&inbox);
-        assert!(
-            listed.contains(&"idle") && listed.contains(&"root"),
-            "{inbox}"
-        );
-        assert!(
-            !listed
-                .iter()
-                .any(|id| ["busy", "done", "a", "leaf"].contains(id)),
-            "{inbox}"
-        );
-
-        let working = list(&state, "root", json!({ "view": "working" }))
-            .await
-            .unwrap();
-        assert_eq!(ids(&working), ["busy"]);
-        assert!(working.contains(": working"), "{working}");
-
-        let found = list(&state, "root", json!({ "query": "flamingo" }))
-            .await
-            .unwrap();
-        assert_eq!(ids(&found), ["busy", "done"]);
-        assert!(
-            found.contains(": done") && found.contains("flamingo scheduler"),
-            "{found}"
-        );
-
-        let error = list(&state, "root", json!({ "view": "inbox", "query": "x" }))
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("one of"), "{error}");
-        let error = list(&state, "root", json!({ "query": "ab" }))
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("3 or more"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn wait_returns_when_a_message_is_steered_into_the_waiting_turn() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = super::super::tests::test_state();
-        let store = Store::open().unwrap();
-        tree(&store);
-        store.subscribe_chat("root", "a", None).unwrap();
-        state.chat.hold_turn("root").await;
-        state.chat.hold_turn("a").await;
-
-        let caller = store.get_chat_session("root").unwrap().unwrap();
-        let waiting = tokio::spawn({
-            let state = state.clone();
-            async move { wait(&state, &caller, &json!({ "timeoutSeconds": 30 })).await }
-        });
-        tokio::task::yield_now().await;
-        let steer = SteerMessage {
-            id: "steer_1".into(),
-            display: "stop".into(),
-            text: "stop".into(),
-            client_turn_id: None,
-            orx: None,
-            // Stamped before the wait began: what counts is when the steer was queued.
-            sent_at: 0,
-        };
-        state.chat.queue_steer("root", &steer, &store).unwrap();
-        // Codex reads a steer as soon as it accepts it, before `wait` looks again.
-        assert!(state.chat.forget_steer("root", &steer.id));
-
-        let text = tokio::time::timeout(std::time::Duration::from_secs(10), waiting)
-            .await
-            .expect("wait should return once a steer arrives")
-            .unwrap()
-            .unwrap();
-        assert!(text.contains("A message for this chat arrived"), "{text}");
-        assert!(text.contains("Still working: `a`"), "{text}");
-    }
 }

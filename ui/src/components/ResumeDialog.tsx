@@ -14,7 +14,7 @@ import { useWorkspace } from "../workspace";
 import { useQuery } from "@tanstack/react-query";
 
 import { timeAgo, type ChatSession, type NativeChat } from "../api";
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 
@@ -22,9 +22,6 @@ import { HarnessLogo } from "./HarnessLogo";
 import { harnessLabel } from "./ModelPicker";
 import { DialogContent, Input, LoadingRow, MenuItem, Spinner } from "./ui";
 
-/** The composer's `/resume` picker: every chat in every project, newest first. */
-/** The agents' own chats follow orx's, all under one labelled group so a
- * screen reader announces the heading once for the whole section. */
 function renderRows(
   matches: ResumeEntry[],
   firstNative: number,
@@ -43,13 +40,10 @@ function renderRows(
   ];
 }
 
-/** One row: a chat orx already has, or one still in an agent's own store. */
 type ResumeEntry =
   | { kind: "session"; key: string; session: ChatSession }
   | { kind: "native"; key: string; chat: NativeChat };
 
-/** The composer's `/resume` picker: every chat in every project, newest first,
- * plus the ones still in an agent's own CLI. */
 export function ResumeDialog({
   activeSessionId,
   cancel,
@@ -103,7 +97,6 @@ export function ResumeDialog({
     activeRef.current?.scrollIntoView({ block: "nearest" });
   }, [selected, matches]);
 
-  /** The tail of a path distinguishes chats; the shared prefix does not. */
   const folderName = (cwd: string | null) => cwd?.split("/").filter(Boolean).at(-1) ?? "";
 
   const pick = (entry: ResumeEntry) => {
@@ -133,7 +126,6 @@ export function ResumeDialog({
             setActiveIndex(0);
           }}
           onKeyDown={(event) => {
-            // Enter and the arrows belong to the IME while a candidate is open.
             if (event.nativeEvent.isComposing) return;
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();

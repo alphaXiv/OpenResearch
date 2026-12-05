@@ -3,7 +3,7 @@ import type { DialogContentProps } from "../dialog";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Terminal } from "lucide-react";
-import { type Harness } from "../api";
+import type { Harness } from "../api";
 
 import { m } from "../paraglide/messages.js";
 import { mutSetEnvVar } from "../queries/settings";
@@ -27,8 +27,6 @@ export function AcpAuthDialog({ cancel, isDisabled, ...props }: DialogContentPro
   </DialogContent>;
 }
 
-/** Signs an ACP agent in, by key or its own command. Without `close` it sits inside
- * another flow, which owns leaving; with `formId` that flow's button submits the key. */
 export function AcpAuth({ harness, remote = false, onReady, close, disabled = false, formId }: AuthProps & { close?: () => void; disabled?: boolean; formId?: string }) {
   const workspace = useWorkspace();
   const { getEnvVarsQuery, refreshHarnesses } = workspace.queries;
@@ -50,14 +48,18 @@ export function AcpAuth({ harness, remote = false, onReady, close, disabled = fa
     : harness.logo === "fx" ? ["fx login"]
     : harness.logo === "pi-acp" ? ["pi-acp --terminal-login"] : [];
 
+  const mountCommand = useRef(!harness.authEnvKey && commands.length === 1 ? commands[0] : null);
+
   useEffect(() => {
     cancelled.current = false;
-    if (!harness.authEnvKey && commands.length === 1) setCommand(commands[0]);
+    if (mountCommand.current !== null) setCommand(mountCommand.current);
     return () => { cancelled.current = true; };
   }, []);
 
+  const isCancelled = () => cancelled.current;
+
   async function verify(save = false) {
-    if (cancelled.current || busy || save && (!value.trim() || entry?.inProcessEnv)) return;
+    if (isCancelled() || busy || save && (!value.trim() || entry?.inProcessEnv)) return;
     setBusy(true);
     setError(null);
     try {
@@ -66,12 +68,12 @@ export function AcpAuth({ harness, remote = false, onReady, close, disabled = fa
         setValue("");
       }
       const current = (await refreshHarnesses(true, true)).find((item) => item.id === harness.id);
-      if (cancelled.current) return;
+      if (isCancelled()) return;
       if (current?.agentReady && !current.authCheckFailed) { onReady?.(current); close?.(); }
       else setError(current?.agentNote ?? m.harness_setup_not_ready());
     } catch (cause) {
-      if (!cancelled.current) setError(cause instanceof Error ? cause.message : String(cause));
-    } finally { if (!cancelled.current) setBusy(false); }
+      if (!isCancelled()) setError(cause instanceof Error ? cause.message : String(cause));
+    } finally { if (!isCancelled()) setBusy(false); }
   }
 
   return <>

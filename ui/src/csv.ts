@@ -1,7 +1,5 @@
 const CANDIDATE_DELIMITERS = [",", ";", "\t", "|"];
 
-/** `.tsv` is tab-separated; for anything else the header line's most frequent
- * unquoted candidate wins, with comma on ties. */
 export function detectDelimiter(path: string, text: string): string {
   if (/\.tsv$/i.test(path)) return "\t";
 
@@ -18,8 +16,6 @@ export function detectDelimiter(path: string, text: string): string {
   );
 }
 
-/** RFC 4180 records: quoted fields may hold delimiters, newlines, and `""`.
- * Blank lines are skipped and rows are not padded to a common width. */
 export function parseCsv(text: string, delimiter: string): string[][] {
   const rows: string[][] = [];
   let row: string[] = [];

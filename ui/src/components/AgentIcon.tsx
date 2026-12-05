@@ -13,13 +13,10 @@ import { LOGOS, logoMark } from "./HarnessLogo";
 import { Button, Input, SEGMENTED_CLASS_NAME, Tooltip } from "./ui";
 import { cn } from "./ui/cn";
 
-/** The plain outline a mark sits in without a colour, its logo in its own colours. */
 const PLAIN = { tile: "border-border text-text", cell: "aria-checked:border-border aria-checked:bg-hover-muted aria-checked:text-text" };
 
-/** A provider's own logo in the plain outline: every agent's mark until the user picks another. */
 export const BRAND_ICON: AgentIcon = { brand: true };
 
-/** Whole class strings so Tailwind sees them: `tile` tints a glyph or emoji, `fill` is the borderless tint, `solid` fills behind an image, `cell` marks the picked cell. */
 const COLORS: Record<AgentIconColor, { label: () => string; tile: string; fill: string; solid: string; cell: string }> = {
   gray: { label: m.icon_color_gray, tile: "border-muted/30 bg-muted/12 text-subtext", solid: "bg-muted", fill: "bg-muted/20 text-subtext", cell: "aria-checked:border-muted/40 aria-checked:bg-muted/14 aria-checked:text-text" },
   red: { label: m.icon_color_red, tile: "border-accent-red/25 bg-accent-red/12 text-accent-red", solid: "bg-accent-red", fill: "bg-accent-red/20 text-accent-red", cell: "aria-checked:border-accent-red/40 aria-checked:bg-accent-red/14 aria-checked:text-accent-red" },
@@ -32,6 +29,7 @@ const COLORS: Record<AgentIconColor, { label: () => string; tile: string; fill: 
   purple: { label: m.icon_color_purple, tile: "border-accent-purple/25 bg-accent-purple/12 text-accent-purple", solid: "bg-accent-purple", fill: "bg-accent-purple/20 text-accent-purple", cell: "aria-checked:border-accent-purple/40 aria-checked:bg-accent-purple/14 aria-checked:text-accent-purple" },
   pink: { label: m.icon_color_pink, tile: "border-accent-pink/25 bg-accent-pink/12 text-accent-pink", solid: "bg-accent-pink", fill: "bg-accent-pink/20 text-accent-pink", cell: "aria-checked:border-accent-pink/40 aria-checked:bg-accent-pink/14 aria-checked:text-accent-pink" },
 };
+const STORED_COLORS: Partial<Record<string, (typeof COLORS)[AgentIconColor]>> = COLORS;
 
 /** Stored by id, so an id once offered keeps its glyph. */
 const GLYPHS: [id: string, label: () => string, Icon: LucideIcon][] = [
@@ -64,10 +62,8 @@ export const TILE_SIZES = {
   lg: { box: "size-11 rounded-xl text-2xl", mark: 24 },
 } as const;
 
-/** Draws the provider logo or project initials at the requested size. */
 export type Logo = (size: number) => ReactNode;
 
-/** Resolves a project icon's repository image to a URL; agents have none. */
 export type FileUrl = (path: string) => string;
 
 function IconMark({ icon, brand, size, fileUrl }: { icon: ProjectIcon; brand: Logo; size: number; fileUrl?: FileUrl }) {
@@ -75,20 +71,16 @@ function IconMark({ icon, brand, size, fileUrl }: { icon: ProjectIcon; brand: Lo
   if ("file" in icon) return <img alt="" draggable={false} className="size-full object-cover" src={fileUrl?.(icon.file)} />;
   if ("image" in icon) return <img alt="" draggable={false} className="size-full object-cover" src={`data:${icon.image.type};base64,${icon.image.data}`} />;
   if ("brand" in icon) return brand(size);
-  // A glyph another version stored and this one doesn't draw is a box.
   const Glyph = GLYPHS.find(([id]) => id === icon.glyph)?.[2] ?? BoxIcon;
   return <Glyph size={size} aria-hidden="true" />;
 }
 
-/** An agent's mark in its tile: on its colour, or in a plain outline. */
 export function AgentIconTile({ icon, brand, size = "md", outline = true, fill = false, fileUrl }: {
   icon: ProjectIcon;
-  /** Tint a coloured glyph, emoji or brand on a stronger fill with no border. */
   fill?: boolean;
   brand: Logo;
   fileUrl?: FileUrl;
   size?: keyof typeof TILE_SIZES;
-  /** Whether an uncoloured icon draws its tile's border; without it, its mark grows into the space the border framed. */
   outline?: boolean;
 }) {
   const color = icon.color && COLORS[icon.color];
@@ -105,7 +97,6 @@ export function AgentIconTile({ icon, brand, size = "md", outline = true, fill =
 const GRID = "grid grid-cols-[repeat(auto-fill,minmax(2rem,1fr))] gap-1";
 const CELL = "grid h-8.5 place-items-center rounded-lg border border-transparent text-subtext outline-none hover:bg-hover-muted hover:text-text focus-visible:outline-2 focus-visible:outline-focus";
 
-/** A pick from the icon picker; `logo` is set when it pins a logo, and `null` when it goes back to the row's own. */
 export type IconPick = (icon: AgentIcon, logo?: string | null) => void;
 
 type PickerTab = "icons" | "logos" | "emoji" | "image" | "repo";
@@ -134,7 +125,7 @@ export function IconPicker({ value, brand, brandLabel, logo, tabs, repo, fileUrl
   const [imageError, setImageError] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const color = value?.color;
-  const cell = cn(CELL, (color && COLORS[color] || PLAIN).cell);
+  const cell = cn(CELL, (color && STORED_COLORS[color] || PLAIN).cell);
   const tint = (next?: AgentIconColor) => {
     if (!value) return;
     const { color: _, ...mark } = value;
@@ -231,7 +222,6 @@ export function IconPicker({ value, brand, brandLabel, logo, tabs, repo, fileUrl
   );
 }
 
-/** Every logo a row can wear, searchable by name; the first cell unpins, going back to the logo the row finds for itself. */
 function LogoPicker({ pinned, cell, onPick }: { pinned: string | undefined; cell: string; onPick: (slug: string | null) => void }) {
   const [query, setQuery] = useState("");
   const search = query.trim().toLowerCase();
@@ -277,7 +267,6 @@ const EMOJI_CATEGORIES: [category: string, label: () => string, Icon: LucideIcon
   ["Flags", m.icon_emoji_flags, Flag],
 ];
 
-/** The emoji data is large, so it loads the first time the Emoji tab opens. */
 const loadEmoji = () => import("gemoji").then((module) => module.gemoji);
 
 function EmojiPicker({ value, cell, onPick }: { value: string | null; cell: string; onPick: (emoji: string) => void }) {
@@ -338,7 +327,6 @@ function EmojiPicker({ value, cell, onPick }: { value: string | null; cell: stri
   );
 }
 
-/** The tile with a pencil badge, opening the picker; each pick reaches `onChange` at once. `logo` is the one pinned. */
 export function AgentIconButton({ value, brand, logo, onChange, disabled }: { value: AgentIcon; brand: Logo; logo?: string; onChange: IconPick; disabled?: boolean }) {
   return (
     <IconPickerButton tile={<AgentIconTile icon={value} brand={brand} size="lg" />} disabled={disabled}>
@@ -354,7 +342,6 @@ export function AgentIconButton({ value, brand, logo, onChange, disabled }: { va
   );
 }
 
-/** An icon tile that opens `children`, the picker, in a popover. Large ones carry a pencil badge; `compact` ones sit inline and take the hover. */
 export function IconPickerButton({ tile, disabled, compact, children }: { tile: ReactNode; disabled?: boolean; compact?: boolean; children: ReactNode }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
   return (
@@ -384,7 +371,6 @@ export function IconPickerButton({ tile, disabled, compact, children }: { tile: 
   );
 }
 
-/** Image icons are stored inline, so they are cropped square and kept small. */
 async function encodeIconImage(file: Blob): Promise<Extract<AgentIcon, { image: unknown }>["image"]> {
   const bitmap = await createImageBitmap(file);
   const side = Math.min(bitmap.width, bitmap.height);
@@ -393,7 +379,6 @@ async function encodeIconImage(file: Blob): Promise<Extract<AgentIcon, { image: 
     canvas.width = pixels;
     canvas.height = pixels;
     canvas.getContext("2d")!.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, pixels, pixels);
-    // Browsers without a WebP encoder return PNG, which is also accepted.
     const [header, data] = canvas.toDataURL("image/webp", 0.9).split(",", 2);
     return { type: header.includes("image/webp") ? "image/webp" as const : "image/png" as const, data };
   };

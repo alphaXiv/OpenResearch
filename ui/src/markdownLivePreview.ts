@@ -1,10 +1,3 @@
-/**
- * Markdown live preview for CodeMirror, ported from alphaXiv's editor. The
- * markdown text is the source of truth; formatting is a decoration layer that
- * hides syntax marks until the selection touches them.
- *
- * @module
- */
 import { insertNewlineContinueMarkup } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/language";
 import {
@@ -24,7 +17,6 @@ import katex from "katex";
 
 const setPointerSelecting = StateEffect.define<boolean>();
 
-/** True while the primary mouse button is down in the editor. */
 const pointerSelecting = StateField.define<boolean>({
   create: () => false,
   update: (value, transaction) => {
@@ -33,8 +25,6 @@ const pointerSelecting = StateField.define<boolean>({
   },
 });
 
-/** Tracks mouse drags so syntax reveals wait for the button to come up: marks
- * appearing mid-drag would shift the text out from under the pointer. */
 export const pointerSelection: Extension = [
   pointerSelecting,
   EditorView.domEventObservers({
@@ -56,25 +46,21 @@ export const pointerSelection: Extension = [
   }),
 ];
 
-/** The text between a formatted node's opening and closing marks. */
 function markedText(node: SyntaxNode): { from: number; to: number } | null {
   const markName = node.name === "Link" ? "LinkMark" : DELIMITED[node.name]?.mark;
   if (!markName) return null;
   const marks = node.getChildren(markName);
-  const [open, close] = node.name === "Link" ? marks : [marks[0], marks[marks.length - 1]];
+  const [open, close] = node.name === "Link" ? marks : [marks.at(0), marks.at(-1)];
   if (!open || !close || close === open || close.from <= open.to) return null;
   return { from: open.to, to: close.from };
 }
 
-/** Grows each range that covers a formatted span's text to take in its marks,
- * which were hidden while the range was drawn. */
 export function selectionOverMarks(state: EditorState): EditorSelection {
   const tree = syntaxTree(state);
   return EditorSelection.create(
     state.selection.ranges.map((range) => {
       if (range.empty) return range;
       let { from, to } = range;
-      // Children leave first, so a nested span's growth can cover its parent's text.
       tree.iterate({
         from,
         to,
@@ -92,19 +78,16 @@ export function selectionOverMarks(state: EditorState): EditorSelection {
   );
 }
 
-/** Whether selection-dependent decorations must be rebuilt for a transaction. */
 export function revealChanged(transaction: Transaction): boolean {
   if (transaction.docChanged) return true;
   if (transaction.effects.some((effect) => effect.is(setPointerSelecting) && !effect.value)) return true;
   return transaction.selection !== undefined && !transaction.state.field(pointerSelecting);
 }
 
-/** A range of the selection touches `[from, to]`. */
 export function revealedSpan(state: EditorState, from: number, to: number): boolean {
   return state.selection.ranges.some((range) => range.from <= to && range.to >= from);
 }
 
-/** A range of the selection touches any line `[from, to]` spans. */
 function revealedLines(state: EditorState, from: number, to: number): boolean {
   const { doc } = state;
   const first = doc.lineAt(from).number;
@@ -121,11 +104,6 @@ export interface MathToken {
   block: boolean;
 }
 
-/**
- * Inline `$...$` and block `$$...$$` spans. Escaped dollars are skipped and
- * unterminated spans ignored; an inline span with whitespace touching either
- * `$` is prose (`$5 and $10`), matching remark-math's Pandoc rule.
- */
 export function findMathTokens(text: string): MathToken[] {
   const tokens: MathToken[] = [];
   const n = text.length;
@@ -141,7 +119,6 @@ export function findMathTokens(text: string): MathToken[] {
       const latex = text.slice(i + 2, close).trim();
       const lineStart = text.lastIndexOf("\n", i - 1) + 1;
       const lineEnd = text.indexOf("\n", close + 2);
-      // Prose sharing a line with `$$` makes it inline math, as in remark-math.
       const block = !text.slice(lineStart, i).trim() && !text.slice(close + 2, lineEnd === -1 ? n : lineEnd).trim();
       if (latex) tokens.push({ from: i, to: close + 2, latex, block });
       i = close + 2;
@@ -161,7 +138,6 @@ export function findMathTokens(text: string): MathToken[] {
       continue;
     }
     const raw = text.slice(i + 1, close);
-    // remark-math still pairs both delimiters before rejecting, so skip past the close.
     if (/^\s|\s$/.test(raw)) {
       i = close + 1;
       continue;
@@ -194,7 +170,6 @@ class KatexWidget extends WidgetType {
     return element;
   }
 
-  // A click lands the caret on the token and reveals its source.
   override ignoreEvent() {
     return false;
   }
@@ -207,8 +182,6 @@ function inCode(tree: Tree, pos: number): boolean {
   return false;
 }
 
-/** Style the content between a node's delimiter marks, hiding the marks unless
- * the selection touches the node, where they are muted instead. */
 function decorateDelimited(
   state: EditorState,
   node: SyntaxNode,
@@ -217,8 +190,8 @@ function decorateDelimited(
   ranges: Range<Decoration>[],
 ): void {
   const marks = node.getChildren(markName);
-  const open = marks[0];
-  const close = marks[marks.length - 1];
+  const open = marks.at(0);
+  const close = marks.at(-1);
   const innerFrom = open ? open.to : node.from;
   const innerTo = close ? close.from : node.to;
   if (innerTo > innerFrom) ranges.push(Decoration.mark({ class: className }).range(innerFrom, innerTo));
@@ -229,7 +202,7 @@ function decorateDelimited(
   if (close && close !== open) ranges.push(decoration.range(close.from, close.to));
 }
 
-const DELIMITED: Record<string, { mark: string; className: string }> = {
+const DELIMITED: Record<string, { mark: string; className: string } | undefined> = {
   StrongEmphasis: { mark: "EmphasisMark", className: "cm-lp-strong" },
   Emphasis: { mark: "EmphasisMark", className: "cm-lp-em" },
   Strikethrough: { mark: "StrikethroughMark", className: "cm-lp-strike" },
@@ -262,9 +235,10 @@ function collectFormatting(state: EditorState, tree: Tree, ranges: Range<Decorat
         return;
       }
       if (name === "Link") {
-        // A reference link (`[a][b]`) has no definitions to resolve here, and adjacent attachment tokens parse as one.
         if (!nodeRef.node.getChild("URL")) return;
-        const [openBracket, closeBracket] = nodeRef.node.getChildren("LinkMark");
+        const linkMarks = nodeRef.node.getChildren("LinkMark");
+        const openBracket = linkMarks.at(0);
+        const closeBracket = linkMarks.at(1);
         if (!openBracket || !closeBracket) return;
         const textFrom = openBracket.to;
         const textTo = closeBracket.from;
@@ -315,9 +289,6 @@ function collectFormatting(state: EditorState, tree: Tree, ranges: Range<Decorat
         return;
       }
       if (name === "FencedCode" || name === "CodeBlock") {
-        // A bordered box like the rendered block. The ``` fences stay in the
-        // document, collapsed until the block holds the selection, so reveal
-        // shifts text only horizontally.
         const first = doc.lineAt(nodeRef.from).number;
         const last = doc.lineAt(nodeRef.to).number;
         const fenced = name === "FencedCode";
@@ -345,9 +316,8 @@ function collectFormatting(state: EditorState, tree: Tree, ranges: Range<Decorat
             Decoration.mark({ class: revealed ? "cm-lp-fencemark" : "cm-lp-fencemark-hidden" }).range(marks[0].from, marks[0].to),
           );
         }
-        const close = marks[marks.length - 1];
+        const close = marks.at(-1);
         if (closed && close) {
-          // Constant size in flow, toggled by opacity, so the foot row never changes height.
           const className = revealed ? "cm-lp-fencemark-foot cm-lp-fencemark-foot-shown" : "cm-lp-fencemark-foot";
           ranges.push(Decoration.mark({ class: className }).range(close.from, close.to));
         }
@@ -362,7 +332,7 @@ const TEX_TOKEN = /\\[a-zA-Z]+|\\.|[{}]|\$\$?/g;
 
 function highlightTex(source: string, offset: number, ranges: Range<Decoration>[]): void {
   for (const match of source.matchAll(TEX_TOKEN)) {
-    const start = offset + (match.index ?? 0);
+    const start = offset + match.index;
     const className = match[0][0] === "$" ? "cm-tex-dollar" : match[0][0] === "\\" ? "cm-tex-cmd" : "cm-tex-brace";
     ranges.push(Decoration.mark({ class: className }).range(start, start + match[0].length));
   }
@@ -397,8 +367,6 @@ function collectMath(state: EditorState, tree: Tree, tokens: MathToken[], ranges
   }
 }
 
-/** Decorations plus the math scan they were built from, which a
- * selection-only change reuses. */
 interface PreviewState {
   decorations: DecorationSet;
   tokens: MathToken[];
@@ -461,7 +429,6 @@ const livePreviewTheme = EditorView.theme({
   },
   ".cm-lp-codehdr": { paddingTop: "0.125rem", paddingBottom: "0.125rem", borderBottom: BOX_BORDER },
   ".cm-lp-code-lang": { color: "var(--subtext)", fontSize: "0.85em" },
-  // A fixed line height absorbs the closing fence's reveal, so the foot never changes height.
   ".cm-lp-codefoot": { fontFamily: "var(--mono)", fontSize: "13px", lineHeight: "0.85rem", padding: "0 0 0 0.75rem" },
   ".cm-lp-fencemark": { color: "var(--muted)", fontSize: "0.85em", verticalAlign: "middle" },
   ".cm-lp-fencemark-hidden": { fontSize: "0" },
@@ -479,7 +446,6 @@ const livePreviewTheme = EditorView.theme({
     textDecorationColor: "var(--link-underline)",
     textUnderlineOffset: "2px",
   },
-  // Zero line height keeps the marker from changing the heading's line box.
   ".cm-lp-headermark, .cm-lp-headermark-hidden": { color: "var(--muted)", fontWeight: "400", lineHeight: "0" },
   ".cm-lp-headermark-hidden": { fontSize: "0" },
   ".cm-lp-h1": { fontSize: "1.375em", fontWeight: "600" },
@@ -488,8 +454,6 @@ const livePreviewTheme = EditorView.theme({
   ".cm-lp-h4, .cm-lp-h5, .cm-lp-h6": { fontWeight: "600" },
 });
 
-/** When Up/Down would jump over a collapsed math block, land on its near
- * line instead, which reveals the source — matching a click into the block. */
 function stepIntoBlockMath(view: EditorView, forward: boolean): boolean {
   const { state } = view;
   const cursor = state.selection.main;
@@ -518,8 +482,6 @@ function enclosingCodeBlock(state: EditorState, pos: number): SyntaxNode | null 
   return null;
 }
 
-/** On the opening line of an unclosed, empty fence, scaffold the closing fence
- * and land on the blank line between. */
 function autoCloseFence(view: EditorView): boolean {
   const { state } = view;
   const cursor = state.selection.main;
@@ -539,7 +501,6 @@ function autoCloseFence(view: EditorView): boolean {
   return true;
 }
 
-/** Enter inside a code block is a newline, not a send. */
 function codeBlockEnter(view: EditorView): boolean {
   if (autoCloseFence(view)) return true;
   const { state } = view;
@@ -548,7 +509,6 @@ function codeBlockEnter(view: EditorView): boolean {
   return true;
 }
 
-/** Wrap each range in `mark`, or unwrap it when the mark already hugs it. */
 function toggleInlineMark(view: EditorView, mark: string): boolean {
   const { state } = view;
   const len = mark.length;
@@ -590,8 +550,6 @@ const codeHighlightStyle = HighlightStyle.define([
   },
 ]);
 
-/** Formatting, KaTeX math, and code highlighting over markdown source. Enter
- * inside a code block breaks the line; Shift+Enter continues a list or quote. */
 export const livePreview: Extension = [
   pointerSelection,
   decorationField,

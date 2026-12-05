@@ -15,7 +15,6 @@ export interface TabCloseTransition extends TabPreviewState {
   fallbackKey: string | null;
 }
 
-/** Open a content tab while preserving the single reusable preview slot. */
 export function openTab(
   state: TabPreviewState,
   key: string,
@@ -76,7 +75,6 @@ interface TabOpenGestureOptions {
   stopPropagation?: boolean;
 }
 
-/** Map click/Space to preview and double-click/middle-click/Enter to keep open. */
 export function tabOpenGestureHandlers<T extends HTMLElement>(
   open: (intent: TabOpenIntent) => void,
   options: TabOpenGestureOptions = {},

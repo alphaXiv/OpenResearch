@@ -11,16 +11,10 @@ import { Delta } from "../Delta";
 
 type Row = Record<string, SignalValue>;
 type TableBlock = { table: string; columns: string[]; last?: number; vs?: "parent" | VersusBy };
-/**
- * A row as the table draws it: `parent` is the parent's value of the compared column, `pending` a row the run hasn't
- * reached, and `id` the object whose identity keys it.
- */
 type Line = { id: object; row: Row; parent: SignalValue; pending: boolean };
 
-/** Rows a page shows when the view doesn't say. */
 const NEWEST = 10;
 
-/** Rows keep their identity while events append and slide them, so each keeps one key and redraws only when new. */
 const rowKeys = new WeakMap<object, number>();
 let nextKey = 0;
 const keyOf = (row: object) => {
@@ -29,7 +23,7 @@ const keyOf = (row: object) => {
   return key;
 };
 
-function cellText(signals: Signals, column: string, value: SignalValue | undefined) {
+function cellText(signals: Partial<Signals>, column: string, value: SignalValue | undefined) {
   const word = labelOf(signals[column], value);
   if (word !== undefined) return autoDir(word);
   return typeof value === "string" && !["NaN", "Infinity", "-Infinity"].includes(value) ? autoDir(value) : ltr(fmtSignal(signals[column], value));
@@ -37,7 +31,6 @@ function cellText(signals: Signals, column: string, value: SignalValue | undefin
 
 const count = (value: number) => ltr(fmtNumber(value));
 
-/** The rows of each value of the first column, in order. */
 function byKey(rows: Row[], key: string): Map<SignalValue, Row[]> {
   const keyed = new Map<SignalValue, Row[]>();
   for (const row of rows) {
@@ -48,11 +41,6 @@ function byKey(rows: Row[], key: string): Map<SignalValue, Row[]> {
   return keyed;
 }
 
-/**
- * Against the parent, a line for every row the parent has, matched by the first column: at a step, the run's nth row of
- * a key beside the parent's nth; at the end, the run's newest row of each key beside the parent's last. Rows the run
- * hasn't reached are pending; rows the parent never had come after.
- */
 function compared(rows: Row[], parentRows: Row[], key: string, column: string, by: VersusBy): Line[] {
   const own = byKey(rows, key);
   const seen = new Map<SignalValue, number>();
@@ -69,7 +57,6 @@ function compared(rows: Row[], parentRows: Row[], key: string, column: string, b
   return [...lines, ...extra.filter((row) => !matched.has(row)).map((row) => ({ id: row, row, parent: null, pending: false }))];
 }
 
-/** How many of `rows` came after `newest`, matched by value, since a reread brings the same rows as new objects. */
 function arrivedAfter(rows: Row[], newest: Row | undefined): number {
   if (!newest) return rows.length;
   const held = JSON.stringify(newest);
@@ -79,14 +66,14 @@ function arrivedAfter(rows: Row[], newest: Row | undefined): number {
   return rows.length;
 }
 
-type Columns = { columns: string[]; signals: Signals; vs: boolean };
+type Columns = { columns: string[]; signals: Partial<Signals>; vs: boolean; byNewest: boolean };
 type PageColumns = Columns & { showChange: boolean };
 
 function hasChange(lines: Line[], column: string) {
   return lines.some(({ row, parent }) => typeof row[column] === "number" && typeof parent === "number");
 }
 
-const PageRow = memo(function PageRow({ row, parent, pending, index, columns, signals, vs, showChange, measure }: Line & PageColumns & { index?: number; measure?: (row: HTMLTableRowElement | null) => void }) {
+const PageRow = memo(({ row, parent, pending, index, columns, signals, vs, showChange, measure }: Line & PageColumns & { index?: number; measure?: (row: HTMLTableRowElement | null) => void }) => {
   const compare = columns[1];
   const value = row[compare];
   const spec = signals[compare];
@@ -116,11 +103,11 @@ const PageRow = memo(function PageRow({ row, parent, pending, index, columns, si
   );
 });
 
-function Head({ columns, signals, vs, showChange, multiple }: PageColumns & { multiple: boolean }) {
+function Head({ columns, signals, vs, showChange, byNewest }: PageColumns) {
   const label = (column: string) => signals[column]?.label ?? column;
   return (
     <>
-      {!vs && multiple && <caption className="mb-1.5 text-start text-xs text-ink-subtext [.md_&]:px-3.5 [.md_&]:pt-1.5">{m.run_table_newest_first()}</caption>}
+      {byNewest && <caption className="sr-only">{m.run_table_newest_first()}</caption>}
       <thead className="sticky top-0 z-[1] bg-background">
         <tr className="text-xs text-ink-subtext" aria-rowindex={1}>
           {columns.map((column, index) => (
@@ -134,15 +121,14 @@ function Head({ columns, signals, vs, showChange, multiple }: PageColumns & { mu
   );
 }
 
-/** Height a row is guessed at before it is measured. */
+const parentRowsOf = (monitor: RunMonitor, block: TableBlock) => block.vs ? monitor.parent?.rows?.[block.table] ?? null : null;
+
+export const newestFirst = (monitor: RunMonitor, block: TableBlock) => parentRowsOf(monitor, block) === null && (monitor.rows[block.table] ?? []).length > 1;
+
 const ROW_HEIGHT = 37;
 
 type AllRowsProps = Columns & { lines: Line[]; rows: Row[]; title: string };
 
-/**
- * Every row, in a box of its own. While the reader is away from the newest row nothing in the box moves: arrivals are
- * held and counted in a control that returns to them, in a box drawn afresh at the top.
- */
 function AllRows(props: AllRowsProps) {
   const [returns, setReturns] = useState(0);
   return <RowBox key={returns} {...props} returned={returns > 0} onNewest={() => setReturns(returns + 1)} />;
@@ -173,8 +159,9 @@ function RowBox({ lines, rows, title, returned, onNewest, ...columns }: AllRowsP
     if (away && !held) setHeld({ lines, newest: rows.at(-1) });
     if (!away && held) setHeld(null);
   };
+  const returnedOnMount = useRef(returned);
   useEffect(() => {
-    if (returned) box.current?.focus();
+    if (returnedOnMount.current) box.current?.focus();
   }, []);
 
   return (
@@ -188,7 +175,7 @@ function RowBox({ lines, rows, title, returned, onNewest, ...columns }: AllRowsP
         className="max-h-96 overflow-y-auto rounded-sm [overflow-anchor:none] focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
       >
         <table className="w-full table-fixed border-collapse text-sm" aria-rowcount={shown.length + 1}>
-          <Head {...columns} showChange={showChange} multiple={shown.length > 1} />
+          <Head {...columns} showChange={showChange} />
           <tbody>
             {before > 0 && <tr aria-hidden="true" style={{ height: before }} />}
             {items.map((item) => <PageRow key={item.key} {...shown[item.index]} {...columns} showChange={showChange} index={item.index} measure={virtualizer.measureElement} />)}
@@ -210,15 +197,11 @@ function RowBox({ lines, rows, title, returned, onNewest, ...columns }: AllRowsP
   );
 }
 
-/**
- * A table of the rows a run reported. A strip shows the newest two and the first three columns. A page shows the
- * newest `last`, newest first, and all of them on request; against the parent, the parent's rows in its order.
- */
 export function Table({ monitor, block, size, live, title }: { monitor: RunMonitor; block: TableBlock; size: "strip" | "page"; live: boolean; title: string }) {
   const [all, setAll] = useState(false);
-  const { signals } = monitor.view;
+  const { signals }: { signals: Partial<Signals> } = monitor.view;
   const rows = monitor.rows[block.table] ?? [];
-  const parentRows = block.vs ? monitor.parent?.rows?.[block.table] ?? null : null;
+  const parentRows = parentRowsOf(monitor, block);
   const vs = parentRows !== null;
   const by: VersusBy = block.vs === "step" || block.vs === "final" ? block.vs : live ? "step" : "final";
   const lines: Line[] = vs ? compared(rows, parentRows, block.columns[0], block.columns[1], by)
@@ -253,12 +236,12 @@ export function Table({ monitor, block, size, live, title }: { monitor: RunMonit
   const newest = Math.max(1, block.last ?? NEWEST);
   const shown = lines.slice(0, newest);
   const showChange = hasChange(shown, block.columns[1]);
-  const columns = { columns: block.columns, signals, vs };
+  const columns = { columns: block.columns, signals, vs, byNewest: newestFirst(monitor, block) };
   return (
     <div>
       {all ? <AllRows lines={lines} rows={rows} title={title} {...columns} /> : (
         <table className="w-full table-fixed border-collapse text-sm">
-          <Head {...columns} showChange={showChange} multiple={shown.length > 1} />
+          <Head {...columns} showChange={showChange} />
           <tbody>
             {shown.map((line) => <PageRow key={keyOf(line.id)} {...line} {...columns} showChange={showChange} />)}
           </tbody>

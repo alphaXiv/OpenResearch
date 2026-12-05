@@ -15,11 +15,9 @@ import {
 
 export type ToolActivityKind = "skill" | "read" | "search" | "edit" | "web" | "agent" | "project" | "run" | "log" | "command";
 
-/** A file a step names, which its label links to. */
 export interface ActivityFile {
   name: string;
   path: string;
-  /** The revision it was read at, as in `git show <ref>:<path>`. */
   ref?: string;
 }
 
@@ -28,29 +26,23 @@ interface Target {
   file?: ActivityFile;
 }
 
-/** What a step did to its targets, finished and in progress. */
 interface Phrase {
   done: (target: string) => string;
   doing: (target: string) => string;
 }
 
-/** One thing a shell call did, such as reading a file or running tests. */
 export interface Step {
   kind: ToolActivityKind;
   icon: Glyph;
-  /** How much the step says about the call; the highest names it. */
   rank: number;
-  /** Steps sharing a phrase merge into one label naming every target. */
   phrase?: Phrase;
   targets?: Target[];
   label?: string;
   progress?: string;
-  /** A file the step executes, or writes, so writing a script and running it read as one step. */
   runs?: string;
   writes?: string;
 }
 
-/** A shell call as one row: the step that names it, and the others it also did. */
 export interface ShellSummary {
   kind: ToolActivityKind;
   icon: Glyph;
@@ -96,32 +88,27 @@ const READERS = new Set(["cat", "bat", "batcat", "less", "more", "nl", "head", "
 const SEARCHERS = new Set(["rg", "grep", "egrep", "fgrep", "ag", "ack", "git-grep"]);
 const IMAGE_FILE = /\.(?:apng|avif|bmp|gif|heic|ico|jpe?g|png|svg|tiff?|webp)$/i;
 
-/** The last path segment, for compact display ("src/a/b.rs" → "b.rs"). */
 export function baseName(path: string): string {
   const trimmed = path.replace(/[\\/]+$/, "");
   return trimmed.slice(Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\")) + 1) || trimmed;
 }
 
-/** Up to three names in the locale's list form, the rest counted: "a, b, c, and 2 more". */
 export function listNames(names: string[]): string {
   const shown = names.length > 3 ? [...names.slice(0, 3), m.activity_more_names({ count: fmtNumber(names.length - 3) })] : names;
   return new Intl.ListFormat(getLocale(), { type: "conjunction" }).format(shown);
 }
 
-/** The word after the first of `flags` in `args`, if any of them is there. */
 function optionValue(args: string[], ...flags: string[]): string | undefined {
   const at = args.findIndex((arg) => flags.includes(arg));
   return at < 0 ? undefined : args[at + 1];
 }
 
-/** A target a command names on its own line, never a flag, number, expansion or glob. */
 function plainTarget(value: string | undefined): string | null {
   const target = value?.replace(/[)'"]+$/, "");
   if (!target || target === "-" || /^\d+$/.test(target) || /[$`]/.test(target) || containsShellGlob(target)) return null;
   return target;
 }
 
-/** A target that looks like a file: it has a directory, a leading dot, an extension or a well-known name. */
 function fileLike(value: string | undefined): string | null {
   const target = plainTarget(value);
   if (!target) return null;
@@ -132,7 +119,6 @@ function fileLike(value: string | undefined): string | null {
     : null;
 }
 
-/** Claude Code keeps a background command's output, and a long tool result, in files of its own. */
 export function harnessOutputFile(path: string): boolean {
   return /[\\/]tasks[\\/][\w-]+\.output$/.test(path) || /[\\/]tool-results[\\/][^\\/]+$/.test(path);
 }
@@ -162,7 +148,6 @@ const phrases = {
 const plain = (kind: ToolActivityKind, icon: Glyph, rank: number, label: string, progress: string): Step =>
   ({ kind, icon, rank, label, progress });
 
-/** Steps a shell script took, in order, with filters and bookkeeping left out. */
 export function shellSteps(command: string, bodies: string[], workdir: string | null): Step[] {
   const segments = shellSegments(command, bodies);
   const context: StepContext = { segments, workdir };
@@ -203,15 +188,11 @@ function segmentStep(segment: ShellSegment, at: number, context: StepContext): S
   }
   if (name === "tee" && segment.piped) {
     const target = args.find((arg) => !arg.startsWith("-") && !arg.startsWith("/dev/"));
-    // It saves what the command before it printed: a lesser step than that command.
     return target ? { ...writeStep(target, at, context), rank: RANK.files } : null;
   }
-  // A filter shapes the output of the command before it; it is not a step of its own.
-  // `xargs` hands the piped text to its command as arguments, so that command is a step.
   if (segment.piped && !/^xargs\b/.test(segment.code.trimStart()) && !["sh", "bash", "zsh", "sqlite3", "python", "python3"].includes(name)) return null;
   if (segment.piped && (name === "python" || name === "python3") && !args.some((arg) => /\.py$/.test(arg))) return null;
   if (NOISE.has(name)) {
-    // A wait with nothing else to show is the step.
     if (name === "sleep" && context.segments.every((other) => other === segment || NOISE.has(shellInvocation(other.raw)?.name ?? ":"))) {
       const seconds = durationSeconds(args[0]);
       return seconds === null
@@ -235,7 +216,6 @@ function segmentStep(segment: ShellSegment, at: number, context: StepContext): S
     ?? devStep(invocation)
     ?? scriptStep(invocation, segment, at, context)
     ?? systemStep(invocation, at, context)
-    // A command inside `$(…)` computes a value; unless it is a step worth naming, it is plumbing.
     ?? (segment.nested ? null : unknownStep(segment));
 }
 
@@ -244,7 +224,6 @@ function writeStep(target: string, at: number, context: StepContext): Step {
   return { kind: "edit", icon: "file-pen", rank: RANK.edit, phrase: phrases.wrote, targets: [resolved], writes: resolved.file?.path };
 }
 
-/** A path or URL with each variable in it shown as `*`, the files it may stand for. */
 function withoutVariables(value: string): string {
   return value.replace(/\$\{?[A-Za-z_][A-Za-z0-9_]*\}?/g, "*");
 }
@@ -268,7 +247,6 @@ function readStep(invocation: ShellInvocation, segment: ShellSegment, at: number
   if (name === "cat" && segment.heredoc !== undefined) return null;
   const files: string[] = [];
   const valued = new Set(["-n", "--lines", "-c", "--bytes", "--pid", "-s", "-v", "-F", "-f", "-d", "-k", "-t", "-w", "-o", "--arg", "--argjson", "--slurpfile", "--rawfile"]);
-  // `jq` and `awk` take their program first.
   let program = name === "jq" || name === "yq" || name === "awk" || name === "gawk";
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
@@ -315,20 +293,16 @@ function readFiles(candidates: string[], at: number, context: StepContext): Step
   return { kind: "read", icon: images ? "image" : fileGlyph(read[0].name), rank: RANK.read, phrase: images ? phrases.viewed : phrases.read, targets: read };
 }
 
-/** A path a command names, as a file to open, or, behind a glob or a variable, a name to show. */
 function looseTarget(value: string, at: number, context: StepContext): Target | null {
   if (!value || value.startsWith("-") || /^\d+$/.test(value)) return null;
   const plainPath = plainTarget(value);
   if (plainPath) return fileTarget(plainPath, at, context);
-  // A loop's `$id.txt` stands for many files, as a glob does.
   const segments = withoutVariables(value).replace(/[\\/]+$/, "").split(/[\\/]/);
   const last = segments.at(-1) ?? value;
-  // `skills/{a,b}/SKILL.md` keeps the part that varies.
   const name = /[*?[\]{}$]/.test(last) || segments.length < 2 ? last : segments.slice(-2).join("/");
   return { name };
 }
 
-/** The icon of a file by what it holds: prose, data, an image or code. */
 export function fileGlyph(name: string): Glyph {
   if (IMAGE_FILE.test(name)) return "image";
   if (/\.(?:md|markdown|mdx|txt|rst|tex|log|out|err|pdf)$/i.test(name)) return "file-text";
@@ -358,14 +332,12 @@ function editStep(invocation: ShellInvocation, segment: ShellSegment, at: number
   return null;
 }
 
-/** The files a patch touches, in apply_patch's or unified diff's headers. */
 export function patchFiles(patch: string): string[] {
   const files = new Set<string>();
   for (const match of patch.matchAll(/^(?:\*\*\* (?:Add|Update|Delete) File: |\+\+\+ b\/)(.+)$/gm)) files.add(match[1].trim());
   return [...files];
 }
 
-/** The pattern a search looks for, and the one path it searches when it names a single one. */
 function searchStep(invocation: ShellInvocation, at: number, context: StepContext): Step | null {
   const { name, args } = invocation;
   if (name === "ls" || name === "tree" || name === "exa" || name === "eza" || (name === "rg" && args.includes("--files")) || name === "fd" || name === "find" || (name === "git" && args[0] === "ls-files") || (name === "jj" && args[0] === "file" && args[1] === "list")) {
@@ -441,7 +413,6 @@ function listedDirectory(directory: string | null): Step {
   return { kind: "search", icon: "folder-search", rank: RANK.list, phrase: phrases.listed, targets: [{ name: baseName(directory) || directory }] };
 }
 
-/** A commit or change description's first line, short enough for a row. */
 function messageLine(message: string | undefined): string | null {
   const line = message?.split("\n").map((value) => value.trim()).find(Boolean);
   if (!line) return null;
@@ -452,9 +423,8 @@ function commitMessage(args: string[], segment: ShellSegment, at: number, contex
   for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "-m" || arg === "--message") {
-      const value = args[index + 1];
+      const value = args.at(index + 1);
       if (value !== undefined && !value.includes("$(")) return messageLine(value);
-      // `-m "$(cat <<'EOF' … EOF)"` reads the here-document of the `cat` just before it.
       return messageLine(context.segments.slice(0, at).reverse().find((previous) => previous.heredoc !== undefined)?.heredoc);
     }
     if (arg.startsWith("--message=")) return messageLine(arg.slice("--message=".length));
@@ -469,7 +439,6 @@ function vcsStep(invocation: ShellInvocation, segment: ShellSegment, at: number,
   if (name !== "git" && name !== "jj") return null;
   const tool = name === "git" ? "Git" : "jj";
   let index = 0;
-  // Global options before the subcommand: `git -C dir status`, `jj --no-pager log`.
   while (args[index]?.startsWith("-")) {
     if (["-C", "-c", "-R", "--repository", "--git-dir", "--work-tree", "--at-op", "--config"].includes(args[index])) index++;
     index++;
@@ -496,7 +465,6 @@ function vcsStep(invocation: ShellInvocation, segment: ShellSegment, at: number,
   const restored = (paths: string[]): Step => paths.length > 0
     ? { kind: "edit", icon: "undo", rank: RANK.vcsWrite, phrase: phrases.restored, targets: paths.map((path) => fileTarget(path, at, context)) }
     : vcs("undo", RANK.vcsWrite, m.activity_restored_changes(), m.activity_restoring_changes());
-  // A path at a revision is from the repository's root, whatever the working directory.
   const readAt = (ref: string, path: string): Step | null => {
     const file = fileLike(path);
     if (!file) return null;
@@ -516,7 +484,7 @@ function vcsStep(invocation: ShellInvocation, segment: ShellSegment, at: number,
       case "blame":
         return history();
       case "show": {
-        const object = positional[0];
+        const object = positional.at(0);
         const separator = object?.indexOf(":") ?? -1;
         if (object && separator > 0) return readAt(object.slice(0, separator), object.slice(separator + 1));
         const rev = plainTarget(object) ?? "HEAD";
@@ -668,7 +636,6 @@ function githubStep({ name, args }: ShellInvocation): Step | null {
   return null;
 }
 
-/** Tests, type checks, lints, formatting, builds and installs, by the tool or the package script that runs them. */
 function devStep(invocation: ShellInvocation): Step | null {
   const { name, args } = invocation;
   const tests = () => plain("command", "tests", RANK.test, m.chat_panel_ran_tests(), m.activity_running_tests());
@@ -682,7 +649,6 @@ function devStep(invocation: ShellInvocation): Step | null {
       ? { kind: "command", icon: "package", rank: RANK.install, phrase: phrases.installed, targets: names.map((value) => ({ name: value })) }
       : plain("command", "package", RANK.install, m.activity_installed_dependencies(), m.activity_installing_dependencies());
   };
-  /** A package script by its name: `test`, `test:unit`, `typecheck`, `lint:i18n`. */
   const script = (value: string | undefined): Step | null => {
     const base = value?.split(":")[0];
     if (base === "test" || base === "e2e" || base === "spec") return tests();
@@ -714,7 +680,6 @@ function devStep(invocation: ShellInvocation): Step | null {
       if (["install", "i", "ci"].includes(sub) || (name === "yarn" && words.length === 0)) return install();
       if (sub === "add") return install(words.slice(1));
       if (sub === "run" || sub === "run-script") return script(next);
-      // `pnpm --dir ui exec vite build` runs a tool of its own.
       if (sub === "exec" || sub === "dlx" || sub === "x") return next ? devStep({ name: next, path: next, args: words.slice(2) }) : null;
       if (name === "bun" && sub && /\.[mc]?[jt]sx?$/.test(sub)) return null;
       return script(sub);
@@ -811,7 +776,6 @@ const INLINE_LANGUAGE: Record<string, string> = {
   bash: "Bash", sh: "shell", zsh: "zsh", swift: "Swift",
 };
 
-/** Interpreter options that take the next word, which is never the script. */
 const INTERPRETER_VALUES: Record<string, Set<string>> = {
   python: new Set(["-X", "-W", "-Q"]),
   node: new Set(["--import", "--require", "-r", "--loader", "--experimental-loader", "--env-file", "-C", "--conditions"]),
@@ -819,7 +783,6 @@ const INTERPRETER_VALUES: Record<string, Set<string>> = {
   perl: new Set(["-I", "-M", "-m"]),
 };
 
-/** Programs run from a file or as inline code; inline Python that writes files reads as editing them. */
 function scriptStep(invocation: ShellInvocation, segment: ShellSegment, at: number, context: StepContext): Step | null {
   const { name, path, args } = invocation;
   const interpreter = /^python[\d.]*$/.test(name) ? "python" : name;
@@ -837,7 +800,6 @@ function scriptStep(invocation: ShellInvocation, segment: ShellSegment, at: numb
       ? args[inline] === "-" ? segment.heredoc : args[inline + 1]
       : segment.heredoc !== undefined && !positional ? segment.heredoc : undefined;
     if (code !== undefined) {
-      // `bash -c "<script>"` runs one more script: describe that instead.
       if ((interpreter === "bash" || interpreter === "sh" || interpreter === "zsh") && args[inline] === "-c") {
         const inner = shellSteps(code, [], null);
         if (inner.length > 0) return inner.reduce((best, step) => step.rank > best.rank ? step : best);
@@ -861,19 +823,15 @@ function scriptStep(invocation: ShellInvocation, segment: ShellSegment, at: numb
     const file = args.find((arg) => !arg.startsWith("-") && arg !== "run");
     return file && fileLike(file) ? ran(file) : null;
   }
-  // A script run by its path: `./scripts/check.sh`, `.venv/bin/train`.
   if (path.includes("/") && fileLike(path) && !path.startsWith("/usr/") && !path.startsWith("/bin/") && !path.startsWith("/opt/homebrew/")) {
     return ran(path);
   }
   return null;
 }
 
-/** The files inline Python writes with `Path(…).write_text`, `open(…, "w")` or a variable holding such a path. */
 function pythonWrites(code: string): string[] {
-  // A string literal; its text is in whichever of the two groups matched.
   const literal = String.raw`(?:"([^"\n]+)"|'([^'\n]+)')`;
   const text = (match: RegExpMatchArray, group: number) => match[group] ?? match[group + 1];
-  // What each name may hold: a literal path, `Path(<literal>)`, the values a loop gives it, or what calls pass a function's first parameter.
   const values = new Map<string, string[]>();
   const hold = (name: string, held: string[]) => {
     const known = values.get(name);
@@ -905,7 +863,6 @@ function pythonWrites(code: string): string[] {
   for (const expression of writtenTo) {
     const quoted = new RegExp(`^${literal}$`).exec(expression);
     for (const file of quoted ? [text(quoted, 1)] : values.get(expression) ?? []) {
-      // Only what reads as a path: a name with an extension or a directory, no spaces or markup.
       if (/^[\w.~/@+-]+$/.test(file) && (/\.[A-Za-z0-9]+$/.test(file) || file.includes("/"))) files.add(file);
     }
   }
@@ -1031,7 +988,6 @@ function systemStep(invocation: ShellInvocation, at: number, context: StepContex
   }
 }
 
-/** Seconds in a `sleep` argument: `240`, `1.5`, `5m`, `1h`. */
 function durationSeconds(value: string | undefined): number | null {
   const match = /^(\d+(?:\.\d+)?)([smhd]?)$/.exec(value ?? "");
   if (!match) return null;
@@ -1039,9 +995,7 @@ function durationSeconds(value: string | undefined): number | null {
   return Number(match[1]) * unit;
 }
 
-/** The call as one row: steps with a shared phrase merged, a script written then run as one, the most telling step first. */
 export function summarizeSteps(input: Step[]): ShellSummary | null {
-  // Pair each write with its run before merging, which keeps only the first write's path.
   const runs = new Set(input.flatMap((step) => step.runs ? [step.runs] : []));
   const ran = new Set(input.flatMap((step) => step.writes && runs.has(step.writes) ? [step.writes] : []));
   const steps = mergeSteps(input.flatMap((step): Step[] => {

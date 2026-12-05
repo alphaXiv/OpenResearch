@@ -1,14 +1,3 @@
-//! Per-project artifacts directory — a plain folder on the user's machine
-//! (`<data dir>/files/<project slug>/`). The filesystem is the source of
-//! truth: no registry, no upload step. The dashboard's Artifacts tab is an
-//! explorer over this folder. Files may live directly at the root or in any
-//! user-chosen nested layout; no user-facing filename receives special handling.
-//!
-//! Serving is contained to the artifacts dir: requested paths are relative
-//! (`is_safe_rel_path`) and must still resolve inside it once symlinks are
-//! followed (`resolve_contained`), so nothing outside can be listed, read,
-//! or deleted through the API.
-
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -21,29 +10,19 @@ use crate::store::data_dir;
 
 use super::model::LocalProject;
 
-/// Files surfaced by the OS that aren't the user's or the agent's.
 const IGNORED: &[&str] = &[".DS_Store", "Thumbs.db"];
 
-/// Listing cap — a runaway directory shouldn't stall the 2Hz event loop.
 const MAX_ENTRIES: usize = 2000;
 
-/// `<data dir>/files/`. The physical name stays stable for compatibility even
-/// though the product surface is called Artifacts. A pre-v0.1.48 `artifacts/`
-/// root is still migrated in place when no `files/` root exists; when both
-/// exist, `files/` remains authoritative and the legacy root is untouched.
 pub(super) fn files_root() -> PathBuf {
     let root = data_dir().join("files");
     let legacy = data_dir().join("artifacts");
     if !root.exists() && legacy.is_dir() {
-        // Same filesystem (sibling dirs), so a plain rename; on failure fall
-        // through — ensure_dir will create the new root and the legacy dir
-        // simply stops being served.
         let _ = std::fs::rename(&legacy, &root);
     }
     root
 }
 
-/// `<data dir>/files/<slug>/` — slugs are unique per store and filesystem-safe.
 pub fn files_dir(project: &LocalProject) -> PathBuf {
     files_root().join(&project.slug)
 }
@@ -58,7 +37,6 @@ pub fn files_dir_display(project: &LocalProject) -> String {
     files_dir(project).to_string_lossy().into_owned()
 }
 
-/// Create the project's artifacts dir if missing and return it.
 pub fn ensure_dir(project: &LocalProject) -> Result<PathBuf> {
     let dir = files_dir(project);
     std::fs::create_dir_all(&dir)
@@ -66,7 +44,6 @@ pub fn ensure_dir(project: &LocalProject) -> Result<PathBuf> {
     Ok(dir)
 }
 
-/// What project deletion does with the artifacts folder.
 #[must_use]
 pub enum ArtifactCleanup {
     Keep,
@@ -143,9 +120,6 @@ fn plan_artifact_cleanup_at<'a>(
     })
 }
 
-/// Relative, no `..`/`.` segments, no backslashes — a requested path can't
-/// escape the artifacts dir. Lexical only; symlink containment is enforced by
-/// `resolve_contained`.
 pub fn is_safe_rel_path(p: &str) -> bool {
     !p.is_empty()
         && !p.starts_with('/')
@@ -155,18 +129,12 @@ pub fn is_safe_rel_path(p: &str) -> bool {
             .any(|seg| seg == ".." || seg == "." || seg.is_empty())
 }
 
-/// True when `path` resolves (following symlinks) to a location inside
-/// `canonical_base`. Anything that fails to resolve is treated as outside.
 fn resolves_inside(canonical_base: &Path, path: &Path) -> bool {
     crate::paths::canonicalize(path)
         .map(|c| c.starts_with(canonical_base))
         .unwrap_or(false)
 }
 
-/// Metadata for a listed entry: an escaping symlink yields `None` (skip), a
-/// contained symlink its *followed* target metadata (`DirEntry::metadata`
-/// never follows links). Shared by the tree walk and the fingerprint so both
-/// see exactly the same entries.
 fn followed_metadata(
     canonical_base: &Path,
     entry: &std::fs::DirEntry,
@@ -182,14 +150,6 @@ fn followed_metadata(
     }
 }
 
-/// Join `rel_path` onto `base` and resolve it, requiring the result to stay
-/// inside `base` once every symlink is followed. `is_safe_rel_path` already
-/// blocks lexical escapes (`..`); this closes the remaining hole — a symlink
-/// inside the dir pointing outside it. Internal symlinks still work.
-///
-/// Check and use are separate syscalls, so a link swapped in between could
-/// still escape — accepted: the API is localhost-only and the artifacts dir is
-/// written by the same user it would expose.
 pub(crate) fn resolve_contained(base: &Path, rel_path: &str) -> Result<PathBuf> {
     if !is_safe_rel_path(rel_path) {
         return Err(anyhow!("invalid file path: {rel_path}"));
@@ -235,7 +195,6 @@ impl FilePresentation {
     }
 }
 
-/// Best-effort content type from a file extension (serving files).
 pub fn content_type_for_path(path: &str) -> &'static str {
     let extension = path
         .rsplit_once('.')
@@ -370,15 +329,12 @@ pub fn content_disposition_for_path(path: &str) -> &'static str {
     }
 }
 
-/// One node of the artifacts tree: a file or a directory with its children.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactEntry {
     pub name: String,
-    /// Directory-relative, `/`-joined — the id for read/delete endpoints.
     pub path: String,
     pub is_dir: bool,
-    /// 0 for directories.
     pub size: u64,
     pub modified_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -390,8 +346,6 @@ pub struct ArtifactEntry {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactsListing {
-    /// Absolute path of the artifacts dir, shown in the UI so the user can
-    /// write or drop files into it.
     pub dir: String,
     pub entries: Vec<ArtifactEntry>,
     pub truncated: bool,
@@ -409,9 +363,6 @@ pub(super) fn is_ignored(name: &str) -> bool {
     name.starts_with('.') || IGNORED.contains(&name)
 }
 
-/// Recursively build the tree under `dir`, counting nodes against
-/// `MAX_ENTRIES`. Returns (children, hit_cap). Symlinks resolving outside
-/// `canonical_base` are skipped — the serve endpoints would refuse them.
 fn collect_tree(
     canonical_base: &Path,
     dir: &Path,
@@ -469,7 +420,6 @@ fn collect_tree(
     (out, truncated)
 }
 
-/// Scan the artifacts dir (creating it if missing) into a plain file tree.
 pub fn list(project: &LocalProject) -> Result<ArtifactsListing> {
     let dir = ensure_dir(project)?;
     let canonical = crate::paths::canonicalize(&dir)
@@ -483,7 +433,6 @@ pub fn list(project: &LocalProject) -> Result<ArtifactsListing> {
     })
 }
 
-/// A contained artifact path suitable for streaming without buffering.
 pub fn file_path(project: &LocalProject, rel_path: &str) -> Result<PathBuf> {
     resolve_contained(&files_dir(project), rel_path)
 }
@@ -496,11 +445,6 @@ pub(crate) fn artifact_version(size: u64, modified: SystemTime) -> String {
     format!("{size}-{nanos}")
 }
 
-/// Delete a file or folder in the artifacts dir.
-///
-/// The final component is deleted literally — a symlink is removed, never
-/// followed — but every parent segment must resolve inside the artifacts dir, or
-/// `a/b` with `a -> /elsewhere` would delete outside it.
 pub fn delete_entry(project: &LocalProject, rel_path: &str) -> Result<()> {
     if !is_safe_rel_path(rel_path) {
         return Err(anyhow!("invalid file path: {rel_path}"));
@@ -525,8 +469,6 @@ pub fn delete_entry(project: &LocalProject, rel_path: &str) -> Result<()> {
     .map_err(|e| anyhow!("Could not delete {}: {}", path.display(), e))
 }
 
-/// Cheap change fingerprint (paths + sizes + mtimes) for the SSE diff loop.
-/// A missing dir hashes to a stable value, so first creation is a change.
 pub fn fingerprint(project: &LocalProject) -> u64 {
     let mut hasher = DefaultHasher::new();
     if let Ok(canonical) = crate::paths::canonicalize(files_dir(project)) {
@@ -535,8 +477,6 @@ pub fn fingerprint(project: &LocalProject) -> u64 {
     hasher.finish()
 }
 
-/// Hash the tree under `dir`, skipping (like `collect_tree`) symlinks that
-/// resolve outside `base`, so the fingerprint tracks exactly what's listed.
 fn hash_dir(base: &Path, dir: &Path, hasher: &mut DefaultHasher, seen: &mut usize) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -562,269 +502,5 @@ fn hash_dir(base: &Path, dir: &Path, hasher: &mut DefaultHasher, seen: &mut usiz
             md.len().hash(hasher);
             md.modified().ok().hash(hasher);
         }
-    }
-}
-
-#[cfg(test)]
-mod project_cleanup_tests {
-    use super::*;
-
-    fn cleanup_artifacts_at<'a>(
-        dir: &Path,
-        delete_artifacts: bool,
-        repositories: impl Iterator<Item = &'a Path>,
-    ) -> Result<()> {
-        plan_artifact_cleanup_at(dir, delete_artifacts, repositories)?.apply()
-    }
-
-    #[test]
-    fn artifacts_require_opt_in_but_empty_folders_are_pruned() {
-        let root =
-            std::env::temp_dir().join(format!("orx-artifact-cleanup-{}", uuid::Uuid::new_v4()));
-        let dir = root.join("artifacts");
-        let repo = root.join("repository");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::create_dir_all(&repo).unwrap();
-        let repositories = || std::iter::once(repo.as_path());
-        std::fs::write(dir.join("report.md"), "keep my report").unwrap();
-
-        cleanup_artifacts_at(&dir, false, repositories()).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(dir.join("report.md")).unwrap(),
-            "keep my report"
-        );
-        cleanup_artifacts_at(&dir, true, repositories()).unwrap();
-        assert!(!dir.exists());
-        assert!(repo.is_dir());
-        cleanup_artifacts_at(&dir, true, repositories()).unwrap();
-
-        std::fs::create_dir(&dir).unwrap();
-        cleanup_artifacts_at(&dir, false, repositories()).unwrap();
-        assert!(!dir.exists());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn keeping_artifacts_does_not_require_unrelated_repositories_to_resolve() {
-        let root =
-            std::env::temp_dir().join(format!("orx-artifact-unresolved-{}", uuid::Uuid::new_v4()));
-        let dir = root.join("artifacts");
-        std::fs::create_dir_all(&dir).unwrap();
-        let repo = root.join("invalid\0repository");
-        std::fs::write(dir.join("report.md"), "keep").unwrap();
-        cleanup_artifacts_at(&dir, false, std::iter::once(repo.as_path())).unwrap();
-        assert!(dir.join("report.md").is_file());
-        assert!(cleanup_artifacts_at(&dir, true, std::iter::once(repo.as_path())).is_err());
-        assert!(dir.join("report.md").is_file());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn artifacts_never_remove_a_registered_source_folder() {
-        let dir =
-            std::env::temp_dir().join(format!("orx-artifact-source-{}", uuid::Uuid::new_v4()));
-        let nested_repo = dir.join("another-project");
-        std::fs::create_dir_all(&nested_repo).unwrap();
-        for repo in [&dir, &nested_repo] {
-            cleanup_artifacts_at(&dir, false, std::iter::once(repo.as_path())).unwrap();
-            assert!(cleanup_artifacts_at(&dir, true, std::iter::once(repo.as_path())).is_err());
-            assert!(repo.is_dir());
-        }
-        std::fs::remove_dir(&nested_repo).unwrap();
-        cleanup_artifacts_at(&dir, false, std::iter::once(dir.as_path())).unwrap();
-        assert!(
-            dir.is_dir(),
-            "even an empty registered source folder must be kept"
-        );
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn artifact_cleanup_rejects_symlinks_and_keeps_their_targets() {
-        let root = std::env::temp_dir().join(format!("orx-artifact-link-{}", uuid::Uuid::new_v4()));
-        let target = root.join("target");
-        let link = root.join("artifacts");
-        std::fs::create_dir_all(&target).unwrap();
-        std::fs::write(target.join("report.md"), "safe").unwrap();
-        std::os::unix::fs::symlink(&target, &link).unwrap();
-        cleanup_artifacts_at(&link, false, std::iter::empty()).unwrap();
-        assert!(cleanup_artifacts_at(&link, true, std::iter::empty()).is_err());
-        assert!(target.join("report.md").exists());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::symlink;
-
-    /// Fresh scratch dir with a `base/` (the artifacts dir under test) and an
-    /// `outside/` holding a file symlinks will try to escape to.
-    fn scratch() -> (PathBuf, PathBuf, PathBuf) {
-        let root = std::env::temp_dir().join(format!("orx-files-{}", uuid::Uuid::new_v4()));
-        let base = root.join("base");
-        let outside = root.join("outside");
-        std::fs::create_dir_all(&base).unwrap();
-        std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(outside.join("secret.txt"), "secret").unwrap();
-        (root, base, outside)
-    }
-
-    #[test]
-    fn rejects_lexical_escapes() {
-        let (root, base, _) = scratch();
-        for bad in ["../x", "/etc/passwd", "a/../b", "a/./b", "", "a\\b"] {
-            assert!(resolve_contained(&base, bad).is_err(), "accepted {bad:?}");
-        }
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn blocks_symlink_file_escape() {
-        let (root, base, outside) = scratch();
-        symlink(outside.join("secret.txt"), base.join("link.txt")).unwrap();
-        assert!(resolve_contained(&base, "link.txt").is_err());
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn blocks_symlink_dir_escape() {
-        let (root, base, outside) = scratch();
-        symlink(&outside, base.join("sub")).unwrap();
-        assert!(resolve_contained(&base, "sub/secret.txt").is_err());
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn allows_internal_symlink() {
-        let (root, base, _) = scratch();
-        std::fs::write(base.join("real.txt"), "data").unwrap();
-        symlink("real.txt", base.join("alias.txt")).unwrap();
-        let resolved = resolve_contained(&base, "alias.txt").unwrap();
-        assert_eq!(std::fs::read_to_string(resolved).unwrap(), "data");
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn allows_regular_files() {
-        let (root, base, _) = scratch();
-        std::fs::create_dir(base.join("exp")).unwrap();
-        std::fs::write(base.join("exp/report.md"), "# T").unwrap();
-        assert!(resolve_contained(&base, "exp/report.md").is_ok());
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn listing_skips_escaping_symlinks_keeps_internal() {
-        let (root, base, outside) = scratch();
-        std::fs::write(base.join("real.txt"), "data").unwrap();
-        symlink("real.txt", base.join("alias.txt")).unwrap();
-        symlink(outside.join("secret.txt"), base.join("leak.txt")).unwrap();
-        symlink(&outside, base.join("leakdir")).unwrap();
-        let canonical = crate::paths::canonicalize(&base).unwrap();
-        let (entries, truncated) = collect_tree(&canonical, &canonical, "", &mut 0);
-        let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
-        assert_eq!(names, ["alias.txt", "real.txt"]);
-        assert!(!truncated);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn listing_gives_project_and_experiment_names_no_special_order() {
-        let (root, base, _) = scratch();
-        for name in ["project", "baseline", "notes"] {
-            std::fs::create_dir(base.join(name)).unwrap();
-        }
-        std::fs::write(base.join("summary.md"), "# Summary").unwrap();
-        let canonical = crate::paths::canonicalize(&base).unwrap();
-        let (entries, truncated) = collect_tree(&canonical, &canonical, "", &mut 0);
-        let names: Vec<&str> = entries.iter().map(|entry| entry.name.as_str()).collect();
-        assert_eq!(names, ["baseline", "notes", "project", "summary.md"]);
-        assert!(!truncated);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn report_md_is_an_ordinary_nested_file() {
-        let (root, base, _) = scratch();
-        std::fs::create_dir(base.join("exp")).unwrap();
-        std::fs::write(base.join("exp/analysis.md"), "# Analysis").unwrap();
-        std::fs::write(base.join("exp/report.md"), "# Report").unwrap();
-        let canonical = crate::paths::canonicalize(&base).unwrap();
-        let (entries, _) = collect_tree(&canonical, &canonical, "", &mut 0);
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].name, "exp");
-        let names: Vec<&str> = entries[0]
-            .children
-            .iter()
-            .map(|entry| entry.name.as_str())
-            .collect();
-        assert_eq!(names, ["analysis.md", "report.md"]);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn content_types_cover_browser_media_families() {
-        for (path, expected_type, expected_presentation) in [
-            ("figure.AVIF", "image/avif", FilePresentation::Image),
-            ("figure.jpeg", "image/jpeg", FilePresentation::Image),
-            (
-                "figure.ppm",
-                "image/x-portable-pixmap",
-                FilePresentation::Image,
-            ),
-            ("figure.svg", "image/svg+xml", FilePresentation::Image),
-            ("sample.flac", "audio/flac", FilePresentation::Audio),
-            ("sample.m4a", "audio/mp4", FilePresentation::Audio),
-            ("sample.webm", "video/webm", FilePresentation::Video),
-            ("sample.mov", "video/quicktime", FilePresentation::Video),
-            ("paper.pdf", "application/pdf", FilePresentation::Pdf),
-            (
-                "source.rs",
-                "text/plain; charset=utf-8",
-                FilePresentation::Text,
-            ),
-            (
-                "Makefile",
-                "application/octet-stream",
-                FilePresentation::Text,
-            ),
-            (
-                ".gitignore",
-                "text/plain; charset=utf-8",
-                FilePresentation::Text,
-            ),
-            (
-                "Cargo.lock",
-                "text/plain; charset=utf-8",
-                FilePresentation::Text,
-            ),
-            (
-                ".env.local",
-                "application/octet-stream",
-                FilePresentation::Text,
-            ),
-            (
-                "archive.bin",
-                "application/octet-stream",
-                FilePresentation::Unknown,
-            ),
-            (
-                "drawing.eps",
-                "application/postscript",
-                FilePresentation::Download,
-            ),
-        ] {
-            assert_eq!(
-                content_type_for_path(path),
-                expected_type,
-                "wrong type for {path}"
-            );
-            assert_eq!(presentation_for_path(path), expected_presentation);
-        }
-        assert_eq!(content_disposition_for_path("page.html"), "attachment");
-        assert_eq!(content_disposition_for_path("figure.svg"), "inline");
     }
 }

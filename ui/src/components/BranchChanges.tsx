@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
-import { type Experiment } from "../api";
+import type { Experiment } from "../api";
 import { GitDiffExplorer, TruncatedDiffNotice } from "./GitDiff";
 import { CodeTabBody, CodeTabNote } from "./layout/TabBody";
 

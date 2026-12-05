@@ -1,20 +1,3 @@
-//! `orx serve` — loopback HTTP/SSE surface over the local run store.
-//!
-//! The jobs sibling of `opencode serve`: orx owns external-run truth (SQLite
-//! store + run-log files) and this daemon makes it observable. Locally a UI
-//! hits it directly; on an agent box the api SSH-tunnels to it and re-streams
-//! (the same lens pattern as opencode's port 4779).
-//!
-//! Routes:
-//!   GET /health                       {"ok":true}
-//!   GET /runs                         run list (newest first)
-//!   GET /runs/{id}                    one run
-//!   GET /runs/{id}/logs[?offset=N]    raw log bytes from offset
-//!   GET /event                        SSE: run.updated + run.log events
-//!
-//! Hand-rolled HTTP/1.1 on a tokio TcpListener (the login.rs idiom) — no
-//! framework dependency for a single-tenant loopback daemon.
-
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -23,13 +6,14 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::error::{anyhow, Result};
 use crate::local::is_terminal;
-use crate::store::{Store, StoredRun};
+use crate::plane::local_plane::ApiClient;
+use serde::Deserialize as _;
 
 pub async fn run(args: crate::ServeArgs) -> Result<()> {
     let port = args.port.unwrap_or(4790);
     let listener = TcpListener::bind(("127.0.0.1", port))
         .await
-        .map_err(|e| anyhow!("Could not bind 127.0.0.1:{}: {}", port, e))?;
+        .map_err(|e| anyhow!("Could not bind 127.0.0.1:{port}: {e}"))?;
     eprintln!("orx serve: listening on http://127.0.0.1:{port}");
 
     loop {
@@ -49,7 +33,6 @@ pub async fn run(args: crate::ServeArgs) -> Result<()> {
 }
 
 async fn handle(mut stream: TcpStream) -> Result<()> {
-    // Read the head (requests are header-only GETs; 8 KB is plenty).
     let mut buf = vec![0u8; 8192];
     let mut len = 0;
     loop {
@@ -98,7 +81,10 @@ async fn handle(mut stream: TcpStream) -> Result<()> {
             respond(&mut stream, 200, "application/json", body.as_bytes()).await
         }
         "/runs" => {
-            let runs = Store::open()?.list_runs(200)?;
+            let runs = match listed(None).await {
+                Ok(runs) => runs,
+                Err(error) => return unavailable(&mut stream, &error).await,
+            };
             let body = serde_json::to_vec(&serde_json::json!({ "runs": runs }))?;
             respond(&mut stream, 200, "application/json", &body).await
         }
@@ -107,7 +93,11 @@ async fn handle(mut stream: TcpStream) -> Result<()> {
             if let Some(rest) = path.strip_prefix("/runs/") {
                 match rest.split_once('/') {
                     None => {
-                        let Some(run) = Store::open()?.get_run(rest)? else {
+                        let runs = match listed(Some(rest)).await {
+                            Ok(runs) => runs,
+                            Err(error) => return unavailable(&mut stream, &error).await,
+                        };
+                        let Some(run) = runs.into_iter().next() else {
                             return respond(
                                 &mut stream,
                                 404,
@@ -169,6 +159,7 @@ async fn respond(
         200 => "OK",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        503 => "Service Unavailable",
         _ => "",
     };
     let head = format!(
@@ -181,41 +172,55 @@ async fn respond(
     Ok(())
 }
 
-/// SSE loop: every 500ms diff the store (status changes → `run.updated`) and
-/// each live run's log file (appended bytes → `run.log`). A comment ping every
-/// ~15s keeps intermediaries from timing the stream out. Ends when the client
-/// disconnects (write fails).
+async fn unavailable(stream: &mut TcpStream, error: &crate::error::Error) -> Result<()> {
+    let body = serde_json::to_vec(&serde_json::json!({ "error": format!("{error:#}") }))?;
+    respond(stream, 503, "application/json", &body).await
+}
+
+async fn listed(id: Option<&str>) -> Result<Vec<serde_json::Value>> {
+    runs(&ApiClient::discover().await?, id).await
+}
+
 async fn serve_events(stream: &mut TcpStream) -> Result<()> {
+    let first = async {
+        let client = ApiClient::discover().await?;
+        let runs = runs(&client, None).await?;
+        Ok::<_, crate::error::Error>((client, runs))
+    };
+    let (client, initial) = match first.await {
+        Ok(first) => first,
+        Err(error) => return unavailable(stream, &error).await,
+    };
+    let mut client = Some(client);
     stream
         .write_all(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
         )
         .await?;
 
-    // Baseline: emit current runs once so a fresh subscriber can render
-    // without a separate /runs fetch, then only diffs.
     let mut known: HashMap<String, (String, i64)> = HashMap::new();
     let mut log_offsets: HashMap<String, (u64, String)> = HashMap::new();
     {
-        let runs = Store::open()?.list_runs(200)?;
-        for run in &runs {
-            known.insert(run.id.clone(), (run.status.clone(), run.updated_at));
-            // Live runs replay their WHOLE log from byte 0 through this stream
-            // (chunked per tick), so a subscriber needs no separate backfill
-            // fetch and byte offsets make reconnect dedup exact. Terminal runs
-            // start at EOF — their history lives in R2 via the run's logKey.
-            let snapshot = crate::jobs::ssh::service::logs::read(&run.id, 0, 0, None)?;
-            let start = if is_terminal(&run.status) {
+        for run in &initial {
+            let Listed {
+                id,
+                status,
+                updated_at,
+            } = Listed::deserialize(run)?;
+            known.insert(id.clone(), (status.clone(), updated_at));
+            let snapshot = crate::jobs::ssh::service::logs::read(&id, 0, 0, None)?;
+            let start = if is_terminal(&status) {
                 snapshot.size
             } else {
                 0
             };
-            log_offsets.insert(run.id.clone(), (start, snapshot.generation));
+            log_offsets.insert(id, (start, snapshot.generation));
             write_event(stream, "run.updated", &serde_json::json!({ "run": run })).await?;
         }
     }
 
     let mut ticks: u32 = 0;
+    let mut last_error: Option<String> = None;
     loop {
         tokio::time::sleep(Duration::from_millis(500)).await;
         ticks += 1;
@@ -223,37 +228,83 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
             stream.write_all(b": keep-alive\n\n").await?;
         }
 
-        let runs = match Store::open().and_then(|s| s.list_runs(200)) {
-            Ok(r) => r,
-            Err(_) => continue,
+        let listing = match &client {
+            Some(client) => runs(client, None).await,
+            None => match ApiClient::discover().await {
+                Ok(found) => runs(client.insert(found), None).await,
+                Err(error) => Err(error),
+            },
+        };
+        let runs = match listing {
+            Ok(runs) => {
+                last_error = None;
+                runs
+            }
+            Err(error) => {
+                client = None;
+                let message = format!("{error:#}");
+                if last_error.as_ref() != Some(&message) {
+                    eprintln!("orx serve: could not list runs: {message}");
+                    last_error = Some(message);
+                }
+                continue;
+            }
         };
         for run in &runs {
-            let changed = match known.get(&run.id) {
+            let Listed {
+                id,
+                status,
+                updated_at,
+            } = Listed::deserialize(run)?;
+            let changed = match known.get(&id) {
                 None => true,
-                Some((status, updated)) => *status != run.status || *updated != run.updated_at,
+                Some((known_status, known_updated)) => {
+                    *known_status != status || *known_updated != updated_at
+                }
             };
             if changed {
-                known.insert(run.id.clone(), (run.status.clone(), run.updated_at));
+                known.insert(id.clone(), (status, updated_at));
                 write_event(stream, "run.updated", &serde_json::json!({ "run": run })).await?;
             }
-            emit_log_delta(stream, run, &mut log_offsets).await?;
+            emit_log_delta(stream, &id, &mut log_offsets).await?;
         }
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Listed {
+    id: String,
+    status: String,
+    updated_at: i64,
+}
+
+#[derive(serde::Deserialize)]
+struct Listing {
+    runs: Vec<serde_json::Value>,
+}
+
+async fn runs(client: &ApiClient, id: Option<&str>) -> Result<Vec<serde_json::Value>> {
+    let path = match id {
+        Some(id) => format!("runs?run={}", urlencoding::encode(id)),
+        None => "runs".to_owned(),
+    };
+    let listing: Listing = client.call(reqwest::Method::GET, &path, None).await?;
+    Ok(listing.runs)
+}
+
 async fn emit_log_delta(
     stream: &mut TcpStream,
-    run: &StoredRun,
+    id: &str,
     offsets: &mut HashMap<String, (u64, String)>,
 ) -> Result<()> {
-    let (offset, generation) = offsets.get(&run.id).cloned().unwrap_or_default();
-    let snapshot =
-        crate::jobs::ssh::service::logs::read(&run.id, offset, 4_000_000, Some(&generation))?;
+    let (offset, generation) = offsets.get(id).cloned().unwrap_or_default();
+    let snapshot = crate::jobs::ssh::service::logs::read(id, offset, 4_000_000, Some(&generation))?;
     if snapshot.bytes.is_empty() && snapshot.generation == generation && snapshot.offset == offset {
         return Ok(());
     }
     offsets.insert(
-        run.id.clone(),
+        id.to_owned(),
         (
             snapshot.offset + snapshot.bytes.len() as u64,
             snapshot.generation.clone(),
@@ -264,7 +315,7 @@ async fn emit_log_delta(
         stream,
         "run.log",
         &serde_json::json!({
-            "runId": run.id,
+            "runId": id,
             "generation": snapshot.generation,
             "offset": snapshot.offset,
             "chunkB64": base64::engine::general_purpose::STANDARD.encode(&snapshot.bytes),
@@ -274,7 +325,6 @@ async fn emit_log_delta(
 }
 
 async fn write_event(stream: &mut TcpStream, event: &str, data: &serde_json::Value) -> Result<()> {
-    // SSE data must be newline-free per line; JSON-encode guarantees that.
     let frame = format!("event: {event}\ndata: {data}\n\n");
     stream.write_all(frame.as_bytes()).await?;
     stream.flush().await?;

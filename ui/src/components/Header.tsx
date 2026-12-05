@@ -19,7 +19,6 @@ import { BuildNotes, describeChanges, holdUpdateBanner, releaseNotesUrl, useRest
 import { BrandMark } from "./Wordmark";
 import { Badge, Button, IconButton, Switch, Tooltip } from "./ui";
 
-/** The same box whether the sidebar is open or closed, so the toggle never moves under the pointer. */
 export function SidebarToggle({ open, onClick, className }: { open: boolean; onClick: () => void; className?: string }) {
   const label = open ? m.header_hide_sidebar() : m.chat_panel_show_sidebar();
   return (
@@ -41,7 +40,6 @@ export function RailHeader({ onCollapse }: { onCollapse?: () => void }) {
   );
 }
 
-/** The logo and name, marked when this isn't a stable release; hovering shows the version and its update state. */
 function Brand() {
   const { portalContainer } = useContext(WorkspaceDomContext);
 
@@ -54,7 +52,6 @@ function Brand() {
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
-  // Hidden while the window screenshots itself for a bug report.
   const [capturing, setCapturing] = useState(false);
   const canary = status?.current.startsWith("canary-") ?? false;
   const dev = !canary && runtime.buildChannel === "development";
@@ -141,7 +138,6 @@ function Brand() {
 function ReportBug({ version, onCapturing, onReported }: { version: string; onCapturing: (capturing: boolean) => void; onReported: () => void }) {
   const workspace = useWorkspace();
   const queryClient = useQueryClient();
-  // Fetched ahead, since probing the machine and looking up the pull request take a moment.
   useQuery(workspace.queries.getLocalMachineQuery());
   useQuery({ ...devCheckoutQuery, enabled: import.meta.env.DEV });
   const [busy, setBusy] = useState(false);
@@ -151,7 +147,6 @@ function ReportBug({ version, onCapturing, onReported }: { version: string; onCa
     setError(null);
     setBusy(true);
     const failure = (e: unknown) => e instanceof Error ? e : new Error(String(e));
-    // Read fresh: another checkout may have just flipped the shared switch.
     const settings = await queryClient.fetchQuery({ ...workspace.queries.getBugReportsQuery(), staleTime: 0 }).catch(failure);
     if (settings instanceof Error) {
       setBusy(false);
@@ -163,7 +158,6 @@ function ReportBug({ version, onCapturing, onReported }: { version: string; onCa
       import.meta.env.DEV ? queryClient.fetchQuery(devCheckoutQuery).catch(failure) : null,
     ]);
 
-    // Only the macOS window takes screenshots and opens links for the page; the team reports from Macs.
     const macWindow = window.ipc && navigator.platform.startsWith("Mac") ? window.ipc : null;
     let screenshot: Screenshot = { copied: false, error: null };
     if (macWindow) {
@@ -219,13 +213,12 @@ function DevtoolsSwitch() {
 
 type Commit = { id: string; ref: string; description: string };
 
-/** The dev server's checkout, so windows launched from different worktrees can be told apart. */
 function DevCommit() {
   const commit = useQuery({
     queryKey: ["dev-commit"],
     queryFn: async (): Promise<Commit> => {
       const res = await fetch("/__dev/commit", { headers: { accept: "application/json" } });
-      const body = await res.json();
+      const body = (await res.json()) as Commit & { error?: string };
       if (!res.ok) throw new Error(body.error);
       return body;
     },
@@ -242,7 +235,7 @@ function DevCommit() {
       <div className="flex items-center gap-3">
         <span className="text-subtext">{m.header_dev_commit()}</span>
         {commit.data && <span className="min-w-0 truncate font-mono text-xs text-subtext">{ltr([commit.data.id, commit.data.ref].filter(Boolean).join(" "))}</span>}
-        <IconButton size="small" className="ms-auto" aria-label={refreshLabel} disabled={commit.isFetching} onClick={() => commit.refetch()}>
+        <IconButton size="small" className="ms-auto" aria-label={refreshLabel} disabled={commit.isFetching} onClick={() => { void commit.refetch(); }}>
           <RefreshCw size={14} className={commit.isFetching ? "animate-spin" : undefined} />
         </IconButton>
       </div>

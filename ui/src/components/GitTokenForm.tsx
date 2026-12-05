@@ -2,8 +2,6 @@ import { m } from "../paraglide/messages.js";
 import { useState } from "react";
 import { Button } from "./ui";
 
-/** Paste a secret with a link to where it comes from — an Overleaf Git token
- * by default, or whatever `createLabel` names. */
 export function TokenForm<T>({
   save,
   onSaved,
@@ -37,7 +35,7 @@ export function TokenForm<T>({
   }
 
   return (
-    <form className="onb-token-form flex items-center flex-wrap gap-2 mt-2 [&_input]:flex-1 [&_input]:min-w-55 [&_input]:text-sm [&_a]:text-sm [&_a]:text-subtext [&_a]:whitespace-nowrap [&_.error]:basis-full [&_.error]:text-accent-red [&_.error]:text-sm [&_.error]:whitespace-pre-wrap" onSubmit={submit}>
+    <form className="onb-token-form flex items-center flex-wrap gap-2 mt-2 [&_input]:flex-1 [&_input]:min-w-55 [&_input]:text-sm [&_a]:text-sm [&_a]:text-subtext [&_a]:whitespace-nowrap [&_.error]:basis-full [&_.error]:text-accent-red [&_.error]:text-sm [&_.error]:whitespace-pre-wrap" onSubmit={(e) => { void submit(e); }}>
       <input
         type="password"
         value={token}

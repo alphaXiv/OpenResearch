@@ -1,29 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type Bounds = { x: number; y: number; width: number; height: number } | null;
 
 export type TourAnchor = "above" | "below" | "left" | "right";
 
-/**
- * Tracks the bounding box (in viewport coordinates) of one or more elements
- * tagged with `data-onboarding="<selector>"`. Follows them across scroll,
- * resize, and DOM mutations so the tour spotlight stays glued to a target
- * even if it mounts after the step activates. Ported from the openresearch.sh
- * onboarding system; multi-selector union-rect support is retained for parity
- * with it even though every current step tracks a single selector.
- */
 export function useTourBounds(selectors: string[]): Bounds {
   const [tracker, setTracker] = useState<null | Tracker>(null);
   const [, setRerender] = useState({});
-  // Intentionally render-phase: setTracked diffs by selector and no-ops on
-  // repeats, so this is idempotent and never calls setState.
   tracker?.setTracked(selectors);
+  const mountSelectors = useRef(selectors);
   useEffect(() => {
     const instance = new Tracker(() => setRerender({}));
-    instance.setTracked(selectors);
+    instance.setTracked(mountSelectors.current);
     setTracker(instance);
     return () => instance.dispose();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   return tracker?.bounds ?? null;
 }
@@ -145,11 +135,6 @@ class Tracker {
   }
 }
 
-/**
- * Tracks the rendered size of an element via a ref callback, re-rendering when
- * it resizes or its subtree mutates. Used to position the tour card once its
- * real dimensions are known.
- */
 export function useMeasure() {
   const [offsetWidth, setWidth] = useState(0);
   const [offsetHeight, setHeight] = useState(0);
@@ -185,13 +170,6 @@ export function useMeasure() {
 
 const VIEWPORT_GAP = 8;
 
-/**
- * Computes the position of a popover so it points at a rectangle from the
- * given side, clamped to the viewport. `arrowAdjustment` is how far the
- * popover was nudged to stay on-screen, so an arrow can shift back to keep
- * pointing at the target. (Named to avoid colliding with the open/close
- * `usePopover` in ModelPicker.tsx.)
- */
 export function usePopoverPosition(
   target: {
     x: number;
@@ -246,8 +224,6 @@ export function usePopoverPosition(
     x = Math.min(Math.max(x, VIEWPORT_GAP), viewWidth - width - VIEWPORT_GAP);
     y = Math.min(Math.max(y, VIEWPORT_GAP), viewHeight - height - VIEWPORT_GAP);
 
-    // How far the clamp moved the card along its cross axis; the arrow shifts
-    // back by this amount so it keeps pointing at the target.
     arrowAdjustment =
       target.anchor === "left" || target.anchor === "right" ? unclampedY - y : unclampedX - x;
   }

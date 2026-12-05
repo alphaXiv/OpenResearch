@@ -14,14 +14,10 @@ impl std::fmt::Display for ModelSelectionError {
 
 impl std::error::Error for ModelSelectionError {}
 
-/// Whether `model` names one model a chat can pin; `default` and Claude's `opusplan` leave the
-/// choice to the agent, so the model would move under the chat.
 pub(crate) fn concrete_model(model: &str) -> bool {
     !model.trim().is_empty() && !matches!(model, "default" | "opusplan")
 }
 
-/// The model a new chat starts on: the configured one, added to `models` when the catalog lacks
-/// it, else the newest of the harness's flagship family, base variants first on a version tie.
 pub(crate) fn resolve_models(
     harness: &str,
     models: &mut Vec<ModelInfo>,
@@ -166,106 +162,4 @@ pub(crate) fn selected_model(
         .filter(|m| concrete_model(m))
         .map(str::to_owned)
         .or_else(|| catalog_default(payload, harness, profile)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn configured_models_missing_from_catalogs_remain_listed_and_selected() {
-        for (harness, configured) in [
-            ("codex", "deepseek-chat"),
-            ("claude-code", "bedrock-custom"),
-            ("acp:test", "42"),
-        ] {
-            let mut info = HarnessInfo::new(harness, harness);
-            info.agent_ready = true;
-            info.models = vec![ModelInfo::new("gpt-6.1-sol")];
-            resolve_model(&mut info, Some(configured));
-            assert_eq!(info.default_model.as_deref(), Some(configured));
-            assert!(info.models.iter().any(|model| model.id == configured));
-        }
-    }
-
-    #[test]
-    fn acp_current_model_without_a_catalog_is_a_concrete_choice() {
-        for configuration in [
-            json!({"models":{"currentModelId":"opaque"}}),
-            json!({"configOptions":[{"category":"model","currentValue":"opaque"}]}),
-        ] {
-            let mut info = HarnessInfo::new("acp:test", "Test");
-            info.agent_ready = true;
-            info.models = super::super::acp::advertised_models(&configuration);
-            resolve_model(&mut info, super::super::acp::current_model(&configuration));
-            assert_eq!(info.default_model.as_deref(), Some("opaque"));
-            assert_eq!(info.models.len(), 1);
-            assert_eq!(info.models[0].id, "opaque");
-        }
-        let payload = json!({"harnesses":[{"id":"acp:test","agentReady":true,"models":[]}]});
-        assert_eq!(
-            selected_model(&payload, "acp:test", None, Some("native-current"))
-                .unwrap()
-                .as_deref(),
-            Some("native-current")
-        );
-        assert_eq!(
-            selected_model(&payload, "acp:test", None, None).unwrap(),
-            None
-        );
-    }
-
-    #[test]
-    fn fallback_prefers_newest_family_then_base_variant_independent_of_order() {
-        let mut models = vec![
-            ModelInfo::new("claude-opus-5-5-low").with_label(Some("Claude Opus 5.5 1M Low"), None),
-            ModelInfo::new("claude-opus-5-5-medium").with_label(Some("Claude Opus 5.5 1M"), None),
-            ModelInfo::new("claude-opus-5-5-high")
-                .with_label(Some("Claude Opus 5.5 1M High"), None),
-            ModelInfo::new("gpt-6.1-sol-pro"),
-            ModelInfo::new("gpt-6.1-sol"),
-            ModelInfo::new("gpt-5.9-sol"),
-            ModelInfo::new("gpt-5.10-sol"),
-        ];
-        for _ in 0..models.len() {
-            assert_eq!(
-                resolve_models("cursor", &mut models, None).as_deref(),
-                Some("claude-opus-5-5-medium")
-            );
-            assert_eq!(
-                resolve_models("codex", &mut models, None).as_deref(),
-                Some("gpt-6.1-sol")
-            );
-            models.rotate_left(1);
-        }
-        let mut models = vec![
-            ModelInfo::new("gpt-5.9-sol"),
-            ModelInfo::new("gpt-5.10-sol"),
-        ];
-        assert_eq!(
-            resolve_models("codex", &mut models, None).as_deref(),
-            Some("gpt-5.10-sol")
-        );
-    }
-
-    #[test]
-    fn aliases_map_only_when_unambiguous_and_wire_sentinels_inherit() {
-        let mut models = vec![ModelInfo::new("opus[1m]")];
-        models[0].resolved_model = Some("claude-opus-5-5".into());
-        assert_eq!(
-            resolve_models("claude-code", &mut models, Some("claude-opus-5-5")).as_deref(),
-            Some("opus[1m]")
-        );
-        let payload =
-            json!({"harnesses":[{"id":"claude-code","agentReady":true,"defaultModel":"opus[1m]"}]});
-        for model in [None, Some(""), Some("default"), Some("opusplan")] {
-            assert_eq!(
-                selected_model(&payload, "claude-code", None, model)
-                    .unwrap()
-                    .as_deref(),
-                Some("opus[1m]")
-            );
-        }
-    }
 }

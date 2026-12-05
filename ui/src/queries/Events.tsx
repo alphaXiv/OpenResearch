@@ -5,11 +5,11 @@ import { markLiveUpdate } from "./live";
 
 import { inputSummaryChanged } from "./chatState";
 import { useEffect, useMemo } from "react";
+import type { QueryKey } from "@tanstack/react-query";
 
 import { artifactFamilies, streamsSidebarRows } from "./invalidation";
 import { applySidebarCards, editSidebarLists } from "./chat";
 
-/** The cached monitor with `event` applied, or null when the event can't be applied to it and the run must be read again. */
 export function applyMonitorEvent(cached: RunMonitor, event: RunMonitorEvent): RunMonitor | null {
   if (event.reset || event.generation !== cached.generation) return null;
   if (event.rev <= cached.rev) return cached;
@@ -22,7 +22,10 @@ export function applyMonitorEvent(cached: RunMonitor, event: RunMonitorEvent): R
   const series = { ...cached.series };
   for (const [name, points] of appends) series[name] = [...(series[name] ?? []), ...points];
   const rows = { ...cached.rows };
-  for (const [name, left] of rowDrops) if (rows[name]) rows[name] = rows[name].slice(left);
+  for (const [name, left] of rowDrops) {
+    const table = rows[name] as RunMonitor["rows"][string] | undefined;
+    if (table) rows[name] = table.slice(left);
+  }
   for (const [name, added] of rowAppends) rows[name] = [...(rows[name] ?? []), ...added];
   return { ...body, view: cached.view, parent: cached.parent, series, rows };
 }
@@ -75,13 +78,12 @@ export function QueryEvents() {
       },
       dispose() { clearTimeout(timer); timer = undefined; },
     };
-  }, [scope[1]]);
+  }, [invalidateFamilies, scope]);
   useEffect(() => () => sessionExperiments.dispose(), [sessionExperiments]);
-  // Events are not replayed after a gap, so a turn that ended while the stream was down shows only in the lists read after it.
   useEffect(() => {
     const busyByList = new Map<string, Set<string>>();
     return queryClient.getQueryCache().subscribe((event) => {
-      const key = event.query.queryKey;
+      const key = event.query.queryKey as QueryKey;
       if (event.type !== "updated" || !isCurrentScope(key) || key[2] !== "listSidebarChatSessions") return;
       const data = event.query.state.data as { pages: { sessions: ChatSession[] }[] } | undefined;
       const sessions = data?.pages.flatMap((page) => page.sessions) ?? [];
@@ -89,7 +91,7 @@ export function QueryEvents() {
       for (const session of sessions) if (!session.busy && wasBusy?.has(session.id)) unread.finished(session.id);
       busyByList.set(event.query.queryHash, new Set(sessions.filter((session) => session.busy).map((session) => session.id)));
     });
-  }, [scope[1]]);
+  }, [isCurrentScope, queryClient, unread]);
   useOrxEventStream({
     onRun(run) {
       if (!isCurrentScope(scope)) return;
@@ -110,7 +112,6 @@ export function QueryEvents() {
     },
     onRunMonitor(event) {
       if (!isCurrentScope(scope)) return;
-      // A look newer than its chat's summary may have written a new one, which rides on the shown runs.
       const looked = event.watch?.looks.filter((look) => look.said !== "error" && look.said !== "interrupted").at(-1)?.id;
       const shown = queryClient.getQueryData(listChatShownRunsQuery().queryKey)?.runs.find((item) => item.run.id === event.runId);
       if (looked !== undefined && shown && Number(looked) > Number(shown.watch?.lookId ?? 0)) {
@@ -168,7 +169,6 @@ export function QueryEvents() {
     let activityTimer: ReturnType<typeof setTimeout> | undefined;
     let sidebarTimer: ReturnType<typeof setTimeout> | undefined;
     const promptStates = new Map<string, string>();
-    // A server that streams sidebar cards keeps the sidebar's lists current itself.
     const chatLists = () => streamsSidebarRows(queryClient, scope) ? ["listChatSessions"] : ["listSidebarChatSessions", "listChatSessions"];
     const refreshSidebar = () => {
       sidebarTimer ??= setTimeout(() => {
@@ -184,6 +184,22 @@ export function QueryEvents() {
     };
     const offActivity = onProjectActivityEvent(refreshActivity);
     const offMove = onDataDirMove((event) => { if (event.type === "done") invalidateFamilies(["getDataDir"], scope); });
+    let swarmTimer: ReturnType<typeof setTimeout> | undefined;
+    let swarmIncludeList = false;
+    const refreshSwarm = (includeList: boolean) => {
+      if (includeList) swarmIncludeList = true;
+      if (swarmTimer) return;
+      swarmTimer = setTimeout(() => {
+        const withList = swarmIncludeList;
+        swarmTimer = undefined;
+        swarmIncludeList = false;
+        if (!isCurrentScope(scope)) return;
+        invalidateFamilies(
+          withList ? ["getSessionSwarm", "getSwarm", "listProjectSwarms"] : ["getSessionSwarm", "getSwarm"],
+          scope,
+        );
+      }, 250);
+    };
     const offChat = onChatEvent((event) => {
       if (!isCurrentScope(scope)) return;
       if (event.type === "sidebar") applySidebarCards(queryClient, scope, event);
@@ -206,9 +222,14 @@ export function QueryEvents() {
         markLiveUpdate(queryClient, queryKey);
         queryClient.setQueryData(queryKey, (report) => report === undefined ? undefined : event.report);
       }
+      if (event.type === "swarmUpdated") {
+        refreshSwarm(true);
+      }
+      if (event.type === "busy" || event.type === "runsChanged") {
+        refreshSwarm(false);
+      }
       if (event.type === "session" && !deletedSessionIds.has(event.session.id)) {
         queryClient.setQueryData(getChatSessionQuery(event.session.id).queryKey, (old) => old === undefined ? undefined : event.session);
-        // A chat that moved into another project leaves its old project's list.
         let moved = false;
         for (const [key, rows] of queryClient.getQueriesData<ChatSession[]>({ queryKey: [...scope, "listChatSessions"] })) {
           if (key[3] !== event.session.projectId && rows?.some((row) => row.id === event.session.id)) {
@@ -216,7 +237,6 @@ export function QueryEvents() {
             moved = true;
           }
         }
-        // A chat without a project that leaves takes its emptied project with it.
         if (moved) invalidateFamilies(["listProjects"], scope);
         queryClient.setQueryData(listChatSessionsQuery(event.session.projectId).queryKey, (rows) => {
           if (!rows) return undefined;
@@ -237,7 +257,6 @@ export function QueryEvents() {
     });
     const offAuth = onHarnessAuth(({ harness }) => {
       if (!isCurrentScope(scope)) return;
-      // Re-probe only the harness whose sign-in changed; a full sweep waits on the slowest CLI.
       void (harness === "*" ? refreshHarnesses(true) : refreshHarness(harness)).catch(() => {});
     });
     // The catalog fill already ran server-side; a plain read serves the
@@ -249,7 +268,7 @@ export function QueryEvents() {
       markLiveUpdate(queryClient, getUpdateStatusQuery().queryKey);
       queryClient.setQueryData(getUpdateStatusQuery().queryKey, status);
     });
-    return () => { clearTimeout(activityTimer); clearTimeout(sidebarTimer); offActivity(); offMove(); offChat(); offAuth(); offCatalog(); offUpdate(); };
-  }, [scope[1]]);
+    return () => { clearTimeout(activityTimer); clearTimeout(sidebarTimer); clearTimeout(swarmTimer); offActivity(); offMove(); offChat(); offAuth(); offCatalog(); offUpdate(); };
+  }, [scope, getChatReportQuery, getChatSessionQuery, listChatSessionsQuery, refreshHarnesses, onProjectActivityEvent, getHarnessesQuery, refreshHarness, getUpdateStatusQuery, invalidateFamilies, deletedSessionIds, dispatchChat, unread, removeSession, isCurrentScope, queryClient, onHarnessAuth, onDataDirMove, onUpdateStatus, onHarnessCatalog, listChatShownRunsQuery, onChatEvent]);
   return null;
 }

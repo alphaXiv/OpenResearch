@@ -41,6 +41,7 @@ import {
   type OpenCodeProvider,
   type OptionChoice,
   type AgentSelection,
+  type UiState,
 } from "../api";
 import type { NativeOption } from "../acp";
 import { HarnessLogo, LABS, ModelGlyph, ModelMark } from "./HarnessLogo";
@@ -49,7 +50,7 @@ import { Button, IconButton, MENU_LABEL, MENU_POPUP, MENU_SEPARATOR, MenuItem, S
 import { cn } from "./ui/cn";
 
 import { harnessDisplayName, harnessKey, selectionHarness } from "../modelSelection";
-import { defaultOffer, localDay, newLines, VARIANT_EFFORTS, variantOffer } from "../modelLines";
+import { dayPassed, defaultOffer, localDay, newLines, VARIANT_EFFORTS, variantOffer } from "../modelLines";
 import { AgentIconTile } from "./AgentIcon";
 import { feedLine, lineLab, lineName, lineSection, ModelList, offerOn, type PickedFrom, type PickerLine } from "./ModelList";
 import { harnessMark, listedSignedOut, pickerLines, type PickerAgent } from "./pickerAgents";
@@ -81,8 +82,6 @@ export function harnessLabel(id: HarnessId, name?: string | null): string {
   return name || HARNESS_LABELS[id] || (id.startsWith("acp:") ? "ACP" : id);
 }
 
-/** The first agent with a model to start on, the fallback when nothing is picked.
- * Seeds mode/reasoning from that agent's advertised defaults. */
 export function defaultSelection(harnesses: Harness[]): ModelSelection | null {
   const ready = harnesses.find((h) => h.defaultModel);
   const model = ready?.defaultModel;
@@ -97,8 +96,6 @@ export function defaultSelection(harnesses: Harness[]): ModelSelection | null {
   };
 }
 
-/** Close-on-outside-click + open state shared by the composer dropdowns (and
- * the session-rail menus). */
 export function usePopover(triggerRef?: RefObject<HTMLButtonElement | null>) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -118,8 +115,7 @@ export function usePopover(triggerRef?: RefObject<HTMLButtonElement | null>) {
 const PILL =
   "composer-pill inline-flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-md px-2 text-sm text-subtext whitespace-nowrap transition-[background,color] duration-150 ease-standard hover:bg-hover-muted hover:text-text data-[popup-open]:bg-hover-muted data-[popup-open]:text-text";
 
-/** Effort tiers fill more of a 3×3 grid; ids the grid does not know stay empty. */
-const EFFORT_DOTS: Record<string, { dots: number[]; tone: string }> = {
+const EFFORT_DOTS: Partial<Record<string, { dots: number[]; tone: string }>> = {
   minimal: { dots: [4], tone: "text-muted" },
   low: { dots: [4], tone: "text-accent-green" },
   medium: { dots: [3, 4, 5], tone: "text-accent-amber" },
@@ -128,7 +124,6 @@ const EFFORT_DOTS: Record<string, { dots: number[]; tone: string }> = {
   max: { dots: [0, 1, 2, 3, 4, 5, 6, 7, 8], tone: "text-accent-purple" },
 };
 
-/** Claude's `ultracode` is a session mode, `xhigh` plus dynamic workflows, so it toggles on top of the effort levels. */
 const ULTRACODE = "ultracode";
 
 function EffortIcon({ id }: { id: string | null | undefined }) {
@@ -153,7 +148,6 @@ function EffortIcon({ id }: { id: string | null | undefined }) {
   );
 }
 
-/** Icons follow the shared policy behind each provider's permission id (`PermissionMode::from_id`). */
 const PERMISSION_ICONS: Record<string, { icon: LucideIcon; tone: string }> = {
   ask: { icon: Lock, tone: "text-accent-amber" },
   manual: { icon: Lock, tone: "text-accent-amber" },
@@ -195,7 +189,6 @@ function DescribedRadioItem({ choice, icon, isDefault }: { choice: OptionChoice;
   );
 }
 
-/** Speed tiers slowest first, as the Speed control offers them; null is the standard tier. */
 const SPEEDS = ["flex", null, "fast", "ultrafast"] as const;
 const SPEED_ICONS: Record<string, LucideIcon> = { flex: Turtle, fast: Zap, ultrafast: Rocket };
 
@@ -215,7 +208,6 @@ const SPEED_SEGMENT =
   "inline-flex h-6 w-7 cursor-default items-center justify-center rounded-sm text-subtext outline-none transition-[background,color] duration-120 ease-standard data-[highlighted]:text-text data-[checked]:bg-background data-[checked]:text-text data-[checked]:shadow-segment focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus";
 
 const SETTINGS_ROW =
-  // Inset, so a scrolling menu never clips the focus ring.
   "flex min-h-8 w-full items-center justify-between gap-2 rounded-sm px-2 py-1.5 text-start text-sm text-text outline-none transition-[background,color] duration-120 ease-standard data-[highlighted]:bg-surface data-[popup-open]:bg-surface focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:-outline-offset-2";
 
 function SettingsSubmenu({
@@ -245,7 +237,7 @@ function SettingsSubmenu({
         <ChevronRight size={14} aria-hidden="true" className="shrink-0 text-muted rtl:rotate-180" />
       </Menu.SubmenuTrigger>
       <Menu.Portal container={portalContainer}>
-        <Menu.Positioner className="z-50" alignOffset={-6} collisionPadding={8} positionMethod="fixed">
+        <Menu.Positioner className="z-70" alignOffset={-6} collisionPadding={8} positionMethod="fixed">
           <Menu.Popup
             aria-label={label}
             className="overflow-y-auto rounded-lg border border-border bg-background p-1.5 shadow-dropdown outline-none"
@@ -295,7 +287,6 @@ function SettingsSubmenu({
   );
 }
 
-/** Composer selector for the chat's harness and model. */
 export function ModelPicker({
   value,
   onSelect,
@@ -331,11 +322,8 @@ export function ModelPicker({
   sessionHarness?: Harness;
   nativeOptions?: NativeOption[];
   onSelectNativeOption?: (optionId: string, value: string) => void;
-  /** Whether this composer shows the model feed's nudge: the open chat's does. */
   canNudge?: boolean;
-  /** Lists only the models this accepts, and no agent to sign in to. */
   only?: (harness: Harness, model: string) => boolean;
-  /** Stands in for the pill that names the picked model. */
   trigger?: ReactElement;
 }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
@@ -368,12 +356,10 @@ export function ModelPicker({
   }, [catalog, providers, endpoints, uiState?.hiddenModels, pickedHarness, pickedProfile, pickedModel, sessionHarness, only]);
   const favorites = useMemo(() => new Set(uiState?.favoriteModels ?? []), [uiState]);
   const releases = feed?.releases ?? NO_RELEASES;
-  // Not memoized: a model stops being new as time passes, with nothing else changing.
   const released = newLines(lines, releases, Date.now());
   const [menu, setMenu] = useState<"model" | "effort" | "permissions" | null>(null);
   const [filter, setFilter] = useState("");
   const signIn = useAgentSignIn();
-  // An agent signed out of research it ran keeps a row here, so signing in again is one click away.
   const signedOut = catalog.filter((h) => !only && listedSignedOut(h) && !h.off).flatMap((h) => {
     const name = h.profile?.name ?? harnessDisplayName(h);
     const open = signIn(h);
@@ -390,9 +376,6 @@ export function ModelPicker({
     modelTriggerRef.current?.focus();
   };
 
-  // The open chat's model button points at one model at a time, once each: the newest release an agent offers, then
-  // the feed's nudge toward a free model while free models are on. After one is dismissed, the next waits for a reload.
-  // None in a development build.
   const nudge = feed?.nudge;
   const nudgeLine = nudge && uiState?.opencodeFreeModels ? feedLine(lines, nudge.model) : undefined;
   const nudgeText = nudge && nudgeLine && nudgeMessage(nudge);
@@ -402,7 +385,6 @@ export function ModelPicker({
     (line) =>
       !line.offers[0].model.free &&
       FRONTIER_LABS.includes(lineLab(line) as never) &&
-      // A model that came out before the day before this copy was installed isn't news to its user.
       !(installedDayBefore && localDay(releases[line.key]).getTime() < installedDayBefore),
   );
   const callouts: Callout[] = [
@@ -428,13 +410,13 @@ export function ModelPicker({
   const leaving = useRef<number>(undefined);
   useEffect(() => () => clearTimeout(leaving.current), []);
 
-  /** Records the callout as seen, keeping the newest ids since only a recent one returns; `expand` also opens the picker section it points into. */
   const dismissCallout = (expand = false) => {
     clearTimeout(leaving.current);
     if (!callout || !seenNudges) return;
     calledOut.add(workspace);
     reportCallout(callout, expand ? "opened" : "dismissed");
-    const collapsed = uiState?.collapsedModelSections ?? EMPTY_IDS;
+    const saved: Partial<Pick<UiState, "collapsedModelSections">> = uiState;
+    const collapsed = saved.collapsedModelSections ?? EMPTY_IDS;
     const section = lineSection(callout.line);
     mutUpdateUiState.run(workspace, {
       seenNudges: [...seenNudges, callout.id].slice(-20),
@@ -446,13 +428,14 @@ export function ModelPicker({
     workspace.api.captureUiEvent({ name: "model_callout", kind, action, model: offer.model.id, harness: offer.tile.harness.id });
   };
   const showing = callout && menu === null ? callout : undefined;
-  useEffect(() => {
+  const reportShown = useRef(() => {});
+  reportShown.current = () => {
     if (!showing || shownCallouts.has(showing.id)) return;
     shownCallouts.add(showing.id);
     reportCallout(showing, "shown");
-  }, [showing?.id]);
+  };
+  useEffect(() => { reportShown.current(); }, [showing?.id]);
 
-  // Moving from the button to the callout crosses a gap, so leaving either waits before dismissing.
   const calloutHover = { onMouseEnter: () => clearTimeout(leaving.current), onMouseLeave: () => { leaving.current = window.setTimeout(dismissCallout, 200); } };
 
   const openModels = () => {
@@ -467,7 +450,6 @@ export function ModelPicker({
     openModels();
   };
 
-  // The picker opens on the model a callout pointed at, else on the newest release; typing still searches.
   const [pointAt, setPointAt] = useState<string>();
   const landOn = () => {
     const key = pointAt ?? released[0]?.key;
@@ -475,11 +457,13 @@ export function ModelPicker({
     return row || searchRef.current;
   };
 
+  const dismissLatest = useRef(dismissCallout);
+  dismissLatest.current = dismissCallout;
   useEffect(() => {
     if (openRequest === handledOpenRequest.current) return;
     handledOpenRequest.current = openRequest;
     if (disabled) return;
-    dismissCallout();
+    dismissLatest.current();
     openModels();
   }, [openRequest, disabled]);
 
@@ -522,19 +506,15 @@ export function ModelPicker({
   const toggleFavorite = (family: string) =>
     mutUpdateUiState.run(workspace, { favoriteModels: favorites.has(family) ? [...favorites].filter((item) => item !== family) : [...favorites, family] });
 
-  // A saved model keeps its name while its agent's models load; once they have, only a listed one does.
   const loading = catalogLoading || Boolean(selectedHarness?.catalogPending);
   const label = selectedLine
     ? lineName(selectedLine)
     : loading
       ? value?.model ? modelLabel(value.model) : m.model_picker_model()
       : m.model_picker_choose_model();
-  // A model only one agent offers names no agent.
   const agentShown = selectedAgent && new Set(selectedLine?.offers.map((offer) => offer.tile)).size > 1 ? selectedAgent : undefined;
   const hint = agentShown ? `${label} — ${agentShown.name}` : label;
 
-  // Catalogs list speed and thinking tiers as models, Cursor and Antigravity each effort too, and Claude
-  // Code its long context: the Effort menu moves between the siblings of the picked one.
   const siblings = selectedLine?.offers.filter((offer) => offer.tile === selectedAgent) ?? [];
   const variant = selectedOffer?.model.parsed.variant;
   const varies = (field: keyof ModelVariant) => new Set(siblings.map((offer) => offer.model.parsed.variant[field])).size > 1;
@@ -561,21 +541,18 @@ export function ModelPicker({
   const effectiveServiceTier = reconcileServiceTier(selectedHarness, value?.model, value?.serviceTier);
   const fastChoice = serviceTiersFor(selectedHarness, value?.model).find((choice) => choice.id === "priority");
   const effortLabel = variant && variantEfforts.length ? effortName(variant.effort) : reasoningLabel;
-  // Codex's Fast is a service tier of the same model; elsewhere each speed is a sibling model.
   const speeds: (string | null)[] = variantSpeeds.length ? variantSpeeds : fastChoice ? [null, "fast"] : [];
   const speed = variant?.speed ?? (fastChoice && effectiveServiceTier === fastChoice.id ? "fast" : null);
   const pickSpeed = (next: string | null) => {
     if (variantSpeeds.length) pickVariant({ speed: next });
     else if (value && fastChoice) onSelect({ ...value, serviceTier: next ? fastChoice.id : SERVICE_TIER_DEFAULT_ID });
   };
-  // One tier beside the standard one is a switch; more are a choice.
   const switchTier = speeds.length === 2 && speeds.includes(null) ? speeds.find((tier) => tier !== null) : undefined;
   const speedLabel = (tier: string) => (tier === "fast" ? m.model_picker_fast_mode() : speedName(tier));
   const permissionSummary = permissionLabel ? `${m.model_picker_permissions()}: ${permissionLabel}` : m.model_picker_permissions();
   const moveFocus = (event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
 
-    // Typing anywhere in the picker continues the search.
     const typed = event.key.length === 1 && event.key !== " " ? filter + event.key : event.key === "Backspace" ? filter.slice(0, -1) : undefined;
     if (typed !== undefined && event.target !== searchRef.current && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
@@ -591,14 +568,12 @@ export function ModelPicker({
     if (!items.length) return;
 
     event.preventDefault();
-    // From one of a row's agents, Up and Down still move by row.
     const active = document.activeElement?.closest("[data-row]")?.querySelector("[data-nav]") ?? document.activeElement;
     const index = items.findIndex((item) => item === active);
-    // Down from the search enters the list where it's scrolled to, below the sticky section header.
     const list = event.currentTarget.querySelector(".model-menu-list");
     const top = list ? list.getBoundingClientRect().top + parseFloat(getComputedStyle(list).scrollPaddingTop) : 0;
     const shown = active === searchRef.current && event.key === "ArrowDown" ? items.find((item) => item !== active && item.getBoundingClientRect().top >= top) : undefined;
-    (shown ?? items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length])?.focus();
+    (shown ?? items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]).focus();
   };
 
   return (
@@ -641,7 +616,7 @@ export function ModelPicker({
           </Tooltip>}
           <Popover.Portal container={portalContainer}>
             <Popover.Positioner
-              className="z-50"
+              className="z-70"
               side="top"
               align="end"
               sideOffset={8}
@@ -734,7 +709,7 @@ export function ModelPicker({
         >
           <Popover.Portal container={portalContainer}>
             <Popover.Positioner
-              className="z-50"
+              className="z-70"
               anchor={modelTriggerRef}
               side="top"
               sideOffset={10}
@@ -797,7 +772,7 @@ export function ModelPicker({
               </Menu.Trigger>
             </Tooltip>
             <Menu.Portal container={portalContainer}>
-              <Menu.Positioner className="z-50" side="top" align="end" sideOffset={8} collisionPadding={8} positionMethod="fixed">
+              <Menu.Positioner className="z-70" side="top" align="end" sideOffset={8} collisionPadding={8} positionMethod="fixed">
                 <Menu.Popup aria-label={m.model_picker_effort_options()} className={MENU_POPUP} style={{ width: "min(240px, calc(100vw - 16px))", maxHeight: "min(400px, var(--available-height))" }}>
                   {effortChoices.length > 0 && (
                     <Menu.Group>
@@ -940,7 +915,7 @@ export function ModelPicker({
               </Menu.Trigger>
             </Tooltip>
             <Menu.Portal container={portalContainer}>
-              <Menu.Positioner className="z-50" side="top" align="end" sideOffset={8} collisionPadding={8} positionMethod="fixed">
+              <Menu.Positioner className="z-70" side="top" align="end" sideOffset={8} collisionPadding={8} positionMethod="fixed">
                 <Menu.Popup
                   aria-label={m.model_picker_permissions()}
                   className={MENU_POPUP}
@@ -970,10 +945,6 @@ export function ModelPicker({
   );
 }
 
-/** A compact single-axis dropdown (permission mode or reasoning level). Renders
- * nothing when the harness advertises no choices for this axis. Mirrors the
- * Claude Code composer menu: a header, the current-default row pinned at top
- * with a "· Default" note, then the full numbered list. */
 export function OptionPicker({
   triggerIcon,
   triggerLabel,
@@ -1005,22 +976,15 @@ export function OptionPicker({
   menuAction?: { label: string; onSelect: () => void };
   choices: OptionChoice[];
   value: string | null;
-  /** The harness's default id — pinned at top of the menu and used when
-   * `value` is null. */
   defaultId?: string | null;
-  /** Shown when no choice is selected instead of falling back to the first choice. */
   placeholder?: string;
-  /** Id of an external label element paired with the trigger's value for screen readers. */
   ariaLabelledBy?: string;
-  /** Group header (e.g. "Mode"). */
   header?: string;
   align?: "left" | "right";
   dropDown?: boolean;
   disabled?: boolean;
-  /** `pill` = compact composer control; `bare` = text-only; `field` = settings input. */
   variant?: "pill" | "bare" | "field";
   title?: string;
-  /** Show 1-based number hints on the right (like the mode menu). */
   numbered?: boolean;
   searchPlaceholder?: string;
   renderIcon?: (choice: OptionChoice) => ReactNode;
@@ -1072,18 +1036,13 @@ export function OptionPicker({
   const effectiveId = value ?? defaultId ?? (placeholder !== undefined ? null : choices[0]?.id ?? null);
   const current = choices.find((c) => c.id === effectiveId);
   const defaultChoice = choices.find((c) => c.id === defaultId);
-  // Only the `default` sentinel gets pinned above a separator — it isn't a
-  // point on the tier ramp, it's a different kind of choice (Claude's Adaptive,
-  // opencode's "let the model decide"). A *concrete* default (codex's resolved
-  // tier, a permission mode) stays inline in its natural position with just
-  // the "· Default" marker, so the ramp reads in order.
   const pinned =
     variant === "bare" && defaultChoice?.id === REASONING_DEFAULT_ID
       ? defaultChoice
       : undefined;
   const rest = pinned ? choices.filter((c) => c.id !== pinned.id) : choices;
   const visible = rest.filter((c) => `${c.label} ${c.id}`.toLowerCase().includes(filter.toLowerCase()));
-  const label = current?.label ?? placeholder ?? choices[0]?.label ?? "";
+  const label = current?.label ?? placeholder ?? choices.at(0)?.label ?? "";
 
   const activateTrigger = () => {
     openedByHover.current = false;
@@ -1248,25 +1207,17 @@ const EMPTY_PROVIDERS: OpenCodeProvider[] = [];
 const EMPTY_ENDPOINTS: LocalModelConnection[] = [];
 const EMPTY_IDS: string[] = [];
 
-/** What the model button points at: a model, the line under its name, and its look. */
 interface Callout {
   kind: "release" | "free";
-  /** What dismissing it records. */
   id: string;
   line: PickerLine;
   text: string;
-  /** CSS colors its gradient runs between. */
   colors: { from: string; to: string };
   mark: ReactNode;
 }
 
-/** The labs whose releases the model button points at. */
 const FRONTIER_LABS = ["claude", "openai", "gemini"] as const;
 
-/**
- * Each lab's colors: Claude's orange, Gemini's blue to violet. OpenAI's tiers are named for the sky, so each takes
- * its own: Sol the sun, Luna the moon, Terra the earth, Astra the stars; any other is neutral.
- */
 function releaseColors(line: PickerLine) {
   const lab = lineLab(line);
   const words = line.family.split(" ");
@@ -1280,7 +1231,6 @@ function releaseColors(line: PickerLine) {
   return { from: "var(--muted)", to: "var(--border)" };
 }
 
-/** Narrows balanced text to its widest line, which `text-wrap: balance` leaves at the width it had unbalanced. */
 function fitBalanced(text: HTMLElement | null) {
   if (!text) return;
   text.style.width = "";
@@ -1290,27 +1240,24 @@ function fitBalanced(text: HTMLElement | null) {
   if (lines.length > 1) text.style.width = `${Math.ceil(Math.max(...lines.map((line) => line.width)))}px`;
 }
 
-/** The workspaces whose model button dismissed a callout since the app loaded. */
 const calledOut = new WeakSet<object>();
-/** The callouts reported shown since the app loaded. */
 const shownCallouts = new Set<string>();
 
 const NO_RELEASES: Record<string, string> = {};
 
 const shortDay = (day: Date) => new Intl.DateTimeFormat(getLocale(), { month: "short", day: "numeric" }).format(day);
 
-/** What the nudge says under its model's name; nothing once its free days are over, or for a kind this version doesn't know. */
-function nudgeMessage({ kind, until, message }: ModelNudge) {
+function nudgeMessage({ kind: known, until, message }: ModelNudge) {
+  const kind: string = known;
   if (kind !== "new" && kind !== "trial") return undefined;
+  if (until && dayPassed(until)) return undefined;
   const last = until ? localDay(until) : undefined;
-  if (last && Date.now() >= new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1).getTime()) return undefined;
   if (message) return message;
   if (kind === "new") return m.model_picker_nudge_new();
   if (!last) return m.model_picker_nudge_trial();
   return m.model_picker_nudge_trial_until({ date: shortDay(last) });
 }
 
-/** What the release callout says under its model's name: who made it and when, within the week it's new. */
 function releaseText(line: PickerLine, day: string) {
   const lab = LABS.find((entry) => entry.lab === lineLab(line))!.name;
   const today = new Date();
@@ -1320,7 +1267,7 @@ function releaseText(line: PickerLine, day: string) {
   return m.model_picker_released_this_week({ lab });
 }
 
-const EFFORT_NAMES: Record<string, () => string> = {
+const EFFORT_NAMES: Partial<Record<string, () => string>> = {
   none: m.model_picker_effort_none,
   minimal: m.model_picker_effort_minimal,
   low: m.model_picker_effort_low,
@@ -1330,7 +1277,6 @@ const EFFORT_NAMES: Record<string, () => string> = {
   max: m.model_picker_effort_max,
 };
 
-/** A variant's effort; Cursor's plain variant has none of its own. */
 function effortName(effort: string | null) {
   return effort ? (EFFORT_NAMES[effort]?.() ?? effort) : m.model_picker_effort_default();
 }

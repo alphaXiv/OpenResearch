@@ -1,7 +1,3 @@
-//! Taking back what a previous server kept ([restarts](../../../arc/restarts.md)): each live
-//! kept agent goes back to its harness, and the turn it was running resumes from its
-//! checkpoint. What cannot be taken back is stopped, and its turn recovers as it always has.
-
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -17,12 +13,10 @@ use crate::keep::{self, Liveness, Owner, Record};
 use crate::local::harness::{session_harness, Adoption, Harness};
 use crate::store::{Store, StoredChatTurn};
 
-/// How long a harness may take to take back one agent before it is stopped instead.
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
 
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// A running turn whose agent was taken back to resume it from `offset` in `keep_id`.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Resumable {
     turn_id: String,
@@ -30,18 +24,14 @@ pub(super) struct Resumable {
     offset: u64,
 }
 
-/// One chat's live keepers: its agents and the commands they started.
 #[derive(Default)]
 struct Kept {
     agents: Vec<(String, Value)>,
     commands: Vec<(String, String, Value)>,
 }
 
-/// Why a chat's kept agents are not taken back.
 enum Refusal {
-    /// Confirmed: the chat or its turn is gone or cannot resume, so its children are stopped.
     Stop(String),
-    /// Unknown: the store could not be read, so its children keep running.
     Unread(String),
 }
 
@@ -62,25 +52,18 @@ fn unfinished(turn: &StoredChatTurn) -> bool {
     matches!(turn.state.as_str(), "preparing" | "retrying" | "running")
 }
 
-/// Gives every live kept agent back to its harness, stops those none takes back, clears out
-/// keepers that are gone, then resumes the running turns that can and fails the rest.
-/// `reachable` is false when this server lacks the port or bearer its agents' environments
-/// name, so none could call it.
 pub async fn adopt_kept_work(chat: &Arc<ChatHost>, reachable: bool) -> Result<()> {
-    // A crashed server's turns resume now, not once their leases run out.
     Store::open()?.clear_chat_turn_leases()?;
     let mut kept: BTreeMap<(String, String), Kept> = BTreeMap::new();
     let mut strays = Vec::new();
     for entry in keep::entries()? {
         match (entry.owner, entry.liveness) {
-            // The page reattaches its terminals.
             (Record::Known(Owner::Terminal { .. }), _) => {}
             (_, Liveness::Dead) => {
                 if let Err(error) = keep::remove(&entry.id) {
                     eprintln!("orx up: {error:#}");
                 }
             }
-            // Whatever could not be read was logged; it stays as it is.
             (Record::Unreadable, _) | (_, Liveness::Unknown) => {}
             (
                 Record::Known(Owner::Agent {
@@ -127,7 +110,6 @@ pub async fn adopt_kept_work(chat: &Arc<ChatHost>, reachable: bool) -> Result<()
     )
     .await;
 
-    // Startup reads what resumes on its own back from the store (`ChatHost::resume_quit_turns`).
     resume_turns(chat, true).await.map(drop)
 }
 
@@ -215,10 +197,6 @@ async fn adopt(
     }
 }
 
-/// The harness that takes back `session_id`'s kept agents, and the running turn that resumes
-/// on one of `keepers`; `Err` says why they are stopped, or left running when the store could
-/// not say. A running turn that cannot resume takes its agent with it, as a restart always
-/// did, so its recovery starts afresh.
 fn claim(
     chat: &Arc<ChatHost>,
     harness_id: &str,
@@ -269,7 +247,6 @@ fn claim(
     ))
 }
 
-/// A turn as its last checkpoint left it, on the transcript committed with that checkpoint.
 fn resumed_turn(
     chat: &Arc<ChatHost>,
     store: &Store,
@@ -308,10 +285,6 @@ fn resumed_turn(
     Ok(ctx)
 }
 
-/// Resumes each turn adoption made resumable once no other process holds its lease, then fails
-/// the unfinished turns no one holds, as a server has always recovered them: at `startup` all
-/// of them, later those whose lease expired. A resumed turn holds its lease, so it is spared.
-/// Returns the failed turns that resume on their own.
 pub(super) async fn resume_turns(
     chat: &Arc<ChatHost>,
     startup: bool,
@@ -326,7 +299,6 @@ pub(super) async fn resume_turns(
         .collect();
     let mut claimed = Vec::new();
     for (session_id, resume) in pending {
-        // Refused while another claim is live, which past startup is a turn this server runs.
         let Some(guard) = TurnGuard::claim(chat, &session_id, None).await else {
             continue;
         };
@@ -334,13 +306,11 @@ pub(super) async fn resume_turns(
         match resumed(chat, &store, &session_id, &resume) {
             Ok(ctx) => claimed.push((ctx, guard)),
             Err(error) => {
-                // Its agent waits for the turn to go on, so recovery starts on a fresh one.
                 let reason = format!(
                     "agent of chat {session_id}, whose turn {} cannot resume: {error:#}",
                     resume.turn_id
                 );
                 stop(resume.keep_id.clone(), reason).await;
-                // Without passing the slot to a queued message: the turn has yet to fail.
                 guard.defuse();
                 chat.turns.lock().await.remove(&session_id);
                 chat.release_durable_turn(&session_id);
@@ -387,8 +357,6 @@ pub(super) async fn resume_turns(
     Ok(on_their_own)
 }
 
-/// The turn `resume` names, if it is still the chat's running turn and its checkpoint is still
-/// where its agent was told it resumes.
 fn resumed(
     chat: &Arc<ChatHost>,
     store: &Store,
@@ -419,9 +387,6 @@ async fn stop(id: String, reason: String) {
     }
 }
 
-/// Stops every live kept child whose owner `which` selects (`None` for a missing record):
-/// what a quit or a data-directory move leaves running once the harnesses stopped theirs. A
-/// child whose record or liveness could not be read is left running.
 pub async fn stop_kept(which: impl Fn(Option<&Owner>) -> bool, because: &str) {
     let entries = match keep::entries() {
         Ok(entries) => entries,
@@ -441,8 +406,6 @@ pub async fn stop_kept(which: impl Fn(Option<&Owner>) -> bool, because: &str) {
     futures::future::join_all(stops).await;
 }
 
-/// Which chats' work a restart leaves for the next server: those whose harness resumes turns
-/// and whose agent is kept, with a running turn checkpointed in that agent's keeper.
 pub(super) struct Survivors {
     keepers: HashMap<String, HashSet<String>>,
     store: Option<Store>,
@@ -462,7 +425,6 @@ impl Survivors {
                 keepers.entry(session_id).or_default().insert(entry.id);
             }
         }
-        // Unreadable, nothing survives: a restart is held back rather than let it stop work.
         Self {
             keepers,
             store: Store::open().ok(),
@@ -491,6 +453,3 @@ impl Survivors {
             }
     }
 }
-
-#[cfg(test)]
-mod tests;

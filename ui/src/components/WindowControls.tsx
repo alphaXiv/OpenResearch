@@ -1,9 +1,7 @@
 import { WindowMenu } from "./WindowMenu";
-import { useEffect, useSyncExternalStore, type MouseEvent } from "react";
+import { useEffect, useRef, useSyncExternalStore, type MouseEvent } from "react";
 import { m } from "../paraglide/messages.js";
 
-// ChromeMinimize, ChromeMaximize, ChromeRestore, ChromeClose: shared by Segoe Fluent
-// Icons (Windows 11) and Segoe MDL2 Assets (Windows 10).
 const GLYPH = { minimize: "\uE921", maximize: "\uE922", restore: "\uE923", close: "\uE8BB" };
 
 function subscribeMaximized(onChange: () => void) {
@@ -19,7 +17,6 @@ function send(message: string) {
 function resizeFrom(edge: string) {
   return (event: MouseEvent) => {
     if (event.button !== 0) return;
-    // Keeps desktopTitlebar.ts from also starting a window drag.
     event.preventDefault();
     send(`resize:${edge}`);
   };
@@ -29,7 +26,6 @@ function CaptionButton({ label, glyph, message, className }: { label: string; gl
   return (
     <button
       className={`inline-flex h-8 w-11.5 items-center justify-center text-xs text-text font-['Segoe_Fluent_Icons','Segoe_MDL2_Assets'] ${className}`}
-      // Native caption buttons aren't in the Tab order.
       tabIndex={-1}
       title={label}
       aria-label={label}
@@ -40,14 +36,14 @@ function CaptionButton({ label, glyph, message, className }: { label: string; gl
   );
 }
 
-/** The Windows app's caption buttons and top resize edge, which its frameless window lacks. */
 export function WindowControls() {
   const maximized = useSyncExternalStore(subscribeMaximized, () =>
     document.documentElement.hasAttribute("data-maximized"),
   );
   const labels = { minimize: m.window_minimize(), maximize: m.window_maximize(), restore: m.window_restore(), close: m.window_close() };
-  // The update overlay covers these and draws its own, which the next page's draws too before it loads.
-  useEffect(() => window.orxUpdateOverlay?.captions(labels), [labels.minimize, labels.maximize, labels.restore, labels.close]);
+  const labelsRef = useRef(labels);
+  labelsRef.current = labels;
+  useEffect(() => window.orxUpdateOverlay?.captions(labelsRef.current), [labels.minimize, labels.maximize, labels.restore, labels.close]);
   return (
     <div className="native-window-controls fixed inset-x-0 top-0 z-300 h-0 pointer-events-none [&_button]:pointer-events-auto [&_.fixed]:pointer-events-auto">
       <WindowMenu />

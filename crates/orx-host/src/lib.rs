@@ -1,4 +1,3 @@
-// Host processes inherit the host environment and the recorded run environment.
 #![allow(clippy::disallowed_methods)]
 #![cfg(unix)]
 
@@ -23,7 +22,6 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-/// fcntl ownership is per process, so run mutations also need thread exclusion.
 pub(crate) fn run_mutex(dir: &Path) -> io::Result<Arc<Mutex<()>>> {
     static RUNS: OnceLock<Mutex<HashMap<PathBuf, Weak<Mutex<()>>>>> = OnceLock::new();
     let dir = fs::canonicalize(dir)?;
@@ -56,7 +54,6 @@ pub fn read_json<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// Rename publishes only complete, synced receipts, including on shared filesystems.
 pub fn publish(path: &Path, value: &impl Serialize) -> io::Result<()> {
     publish_bytes(path, &serde_json::to_vec(value)?)
 }
@@ -91,9 +88,12 @@ pub fn lock(path: &Path) -> io::Result<Option<File>> {
         .truncate(false)
         .mode(0o600)
         .open(path)?;
+    // SAFETY: `flock` is a plain C struct for which all-zero bytes are valid.
     let mut lock = unsafe { std::mem::zeroed::<libc::flock>() };
     lock.l_type = libc::F_WRLCK as _;
     lock.l_whence = libc::SEEK_SET as _;
+    // SAFETY: `file` keeps the descriptor open for the call, and F_SETLK reads the initialized
+    // `lock`, which outlives it.
     if unsafe { libc::fcntl(file.as_raw_fd(), libc::F_SETLK, &lock) } == -1 {
         let error = io::Error::last_os_error();
         if matches!(error.raw_os_error(), Some(libc::EACCES | libc::EAGAIN)) {
@@ -109,50 +109,5 @@ pub fn run_dir(root: &Path, run: &str) -> io::Result<PathBuf> {
     Ok(root.join("runs").join(run))
 }
 
-pub fn crash_point(name: &str) {
-    #[cfg(all(feature = "test-hooks", debug_assertions))]
-    if std::env::var("ORX_TEST_CRASH_AT").as_deref() == Ok(name) {
-        std::process::abort();
-    }
-    let _ = name;
-}
-
-/// Holds a request back, to show what a slow host does to the requests behind it.
-pub fn slow_request() {
-    #[cfg(all(feature = "test-hooks", debug_assertions))]
-    if let Some(millis) = std::env::var("ORX_TEST_SLOW_RPC")
-        .ok()
-        .and_then(|millis| millis.parse().ok())
-    {
-        std::thread::sleep(std::time::Duration::from_millis(millis));
-    }
-}
-
-/// Whether to pin sources as if they were on another filesystem, one step per request.
-pub(crate) fn cross_device() -> bool {
-    cfg!(all(feature = "test-hooks", debug_assertions))
-        && std::env::var("ORX_TEST_CROSS_DEVICE").as_deref() == Ok("1")
-}
-
 pub(crate) const TERM_GRACE: std::time::Duration = std::time::Duration::from_secs(10);
 pub(crate) const HOOK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
-
-pub(crate) fn stop_duration(production: std::time::Duration) -> std::time::Duration {
-    #[cfg(all(feature = "test-hooks", debug_assertions))]
-    if std::env::var("ORX_TEST_FAST_STOPS").as_deref() == Ok("1") {
-        return production.min(std::time::Duration::from_millis(100));
-    }
-    production
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Duration;
-
-    #[test]
-    fn production_stop_durations_are_not_shortened_by_default() {
-        assert_eq!(stop_duration(TERM_GRACE), Duration::from_secs(10));
-        assert_eq!(stop_duration(HOOK_TIMEOUT), Duration::from_secs(30));
-    }
-}

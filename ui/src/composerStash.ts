@@ -1,8 +1,6 @@
 import type { ChatTextAnnotation, TurnOptions } from "./api";
 
-/** Per-chat stash for unsent composer content (draft, attachments, annotations). */
 export interface ComposerAttachment {
-  /** Unique across composers; the draft cites it as `[Image #id]`, `[PDF #id]` or `[File #id]`. */
   id: number;
   dataUrl: string;
   mediaType: string;
@@ -16,10 +14,8 @@ export function nextAttachmentId(): number {
   return ++lastAttachmentId;
 }
 
-/** The image types agents read as pictures; any other file attaches as a file. */
 export const isPictureType = (mediaType: string) => /^image\/(png|jpeg|gif|webp)$/.test(mediaType);
 
-/** An attachment read as text, or null when its bytes aren't text. `limit` reads only that many leading bytes. */
 export function attachmentText({ dataUrl }: Pick<ComposerAttachment, "dataUrl">, limit = Infinity): string | null {
   const base64 = dataUrl.slice(dataUrl.indexOf(",") + 1).slice(0, Math.ceil(limit / 3) * 4);
   const bytes = Uint8Array.from(atob(base64), (char) => char.charCodeAt(0));
@@ -32,7 +28,6 @@ export function attachmentText({ dataUrl }: Pick<ComposerAttachment, "dataUrl">,
   }
 }
 
-/** A saved attachment's file name, by the extensions the server gives pictures. */
 export const PICTURE_FILE = /\.(png|jpg|gif|webp)$/i;
 
 export function attachmentToken(attachment: Pick<ComposerAttachment, "id" | "mediaType">): string {
@@ -44,16 +39,11 @@ export const ATTACHMENT_KINDS = "Image|PDF|File";
 
 export const ATTACHMENT_TOKEN = new RegExp(String.raw`\[(?:${ATTACHMENT_KINDS}) #(\d+)\]`, "g");
 
-/** A message as its bubble shows it beside the attachments: each token goes, with one space beside it. */
 export function withoutAttachmentTokens(text: string): string {
   const token = ATTACHMENT_TOKEN.source;
-  // Lines the tokens leave empty at the start go, but the first kept line keeps its indentation.
   return text.replace(new RegExp(`${token} ?| ?${token}`, "g"), "").replace(/^(?:[ \t]*\n)+/, "").trimEnd();
 }
 
-/** The attachments a draft cites, in order of first mention, with each token
- * renumbered from 1 so the text and the attachment list agree. Uncited
- * attachments were deleted from the text and are dropped. */
 export function citedAttachments(
   draft: string,
   attachments: ComposerAttachment[],
@@ -89,7 +79,6 @@ export const EMPTY_COMPOSER_STASH: ComposerStash = {
   pendingClientTurn: null,
 };
 
-/** Annotation Ranges reference transcript DOM that won't exist on return. */
 export function composerStashContent(
   live: ComposerStash,
   prefillDraft: string | null,
@@ -104,12 +93,11 @@ export function composerStashContent(
   };
 }
 
-/** A failed send's content returned to a composer that may have moved on: the failed draft leads. */
 export function mergeFailedComposer(current: ComposerStash, failed: ComposerStash): ComposerStash {
   const annotations = [...current.annotations];
   for (const annotation of failed.annotations) {
     if (annotations.some((item) => item.id === annotation.id && item.text === annotation.text)) continue;
-    let id = annotation.id;
+    let { id } = annotation;
     while (annotations.some((item) => item.id === id)) id += ":recovered";
     annotations.unshift(id === annotation.id ? annotation : { ...annotation, id });
   }
@@ -127,7 +115,6 @@ export function createComposerState() {
   return {
     composerStashes: new Map<string, ComposerStash>(),
     mountedComposers: new Map<string, (failed: ComposerStash) => void>(),
-    /** A seed is text only, so the attachments it cites stay behind and their tokens go. */
     seedComposer(projectId: string, prompt: string) {
       const text = prompt.replace(ATTACHMENT_TOKEN, "");
       if (text.trim()) composerSeeds.set(projectId, text);

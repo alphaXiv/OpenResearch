@@ -1,10 +1,8 @@
 use crate::error::{anyhow, Result};
 use crate::local::agent_skills::{self, SkillSet};
 
-// Bundled top-level overview, embedded from the repository root.
 pub(crate) const SKILL_MD: &str = include_str!("../../SKILL.md");
 
-/// Which bundled skill set this invocation serves.
 fn current_skill_set() -> SkillSet {
     if crate::local::chat::in_local_session() {
         SkillSet::Local
@@ -40,7 +38,7 @@ pub async fn run(args: crate::SkillArgs) -> Result<()> {
         ));
     }
 
-    println!("{}", SKILL_MD);
+    println!("{SKILL_MD}");
 
     println!("\nBundled modules (orx skill <name>):");
     for s in agent_skills::skills(current_skill_set()) {

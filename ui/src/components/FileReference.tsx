@@ -4,8 +4,9 @@ import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Menu } from "@base-ui/react/menu";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronDown, FileCode } from "lucide-react";
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { ltr } from "../i18n";
+import { RuntimeContext } from "../RemoteRuntime";
 import { ARTIFACTS_PREFIX, artifactFiles, GLOB_CHARS, resolveArtifactReference, resolveFileReference, type FileResolution } from "../fileReferences";
 import { splitMentionPath } from "../fileMentions";
 import { isWindowsDrivePath, splitLineSuffix } from "../markdownTarget";
@@ -13,7 +14,8 @@ import { m } from "../paraglide/messages.js";
 import type { ProjectArtifacts } from "../api";
 
 import { tabOpenGestureHandlers, type TabOpenIntent } from "../tabPreview";
-import { MenuItem } from "./ui";
+import { copyPathText, filePathIn, FileContextMenu, fileContextMenuTarget, type FileContextMenuEvent, type FileContextMenuTarget } from "./FileTreeActions";
+import { MenuItem, showAlert } from "./ui";
 
 export type OpenFile = (
   path: string,
@@ -23,34 +25,115 @@ export type OpenFile = (
   intent: TabOpenIntent,
 ) => void;
 
-/** The checkout a chat's file references are checked against. */
 export const FileScopeContext = createContext<{ projectId: string; sessionId?: string | null } | undefined>(undefined);
+
+type ChipLocation =
+  | { kind: "checkout"; path: string }
+  | { kind: "artifact"; path: string }
+  | { kind: "absolute"; path: string };
+
+function chipLocation(path: string, exp: string | undefined): ChipLocation | null {
+  if (exp != null) return null;
+  const file = splitLineSuffix(path).path;
+  if (!file || GLOB_CHARS.test(file)) return null;
+  if (ARTIFACTS_PREFIX.test(file)) return { kind: "artifact", path: file.replace(ARTIFACTS_PREFIX, "") };
+  if (file.startsWith("/") || isWindowsDrivePath(file)) return { kind: "absolute", path: file };
+  if (file.startsWith("~")) return null;
+  return { kind: "checkout", path: file };
+}
+
+function useChipFileActions(path: string, exp: string | undefined) {
+  const workspace = useWorkspace();
+  const { queryClient } = workspace;
+  const { getCodeTreeQuery, getArtifactsQuery } = workspace.queries;
+  const { revealFileInManager, revealArtifactInManager } = workspace.api;
+  const scope = useContext(FileScopeContext);
+  const runtime = useContext(RuntimeContext);
+  const location = chipLocation(path, exp);
+  if (!location) return null;
+  if (location.kind === "absolute") return { copyPath: () => copyPathText(location.path), reveal: undefined };
+  if (!scope) return null;
+  const { projectId } = scope;
+  const sessionId = scope.sessionId ?? undefined;
+  const fail = (error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error");
+  return {
+    copyPath: () => {
+      const root = location.kind === "artifact"
+        ? queryClient.fetchQuery(getArtifactsQuery(projectId)).then((data) => data.dir)
+        : queryClient.fetchQuery(getCodeTreeQuery(projectId, sessionId ? { sessionId } : {})).then((data) => data.path);
+      copyPathText(root.then((dir) => {
+        if (!dir) throw new Error(m.file_viewer_os_action_not_on_disk());
+        return filePathIn(dir, location.path);
+      }));
+    },
+    reveal: runtime?.kind === "local"
+      ? () => {
+        void (location.kind === "artifact"
+          ? revealArtifactInManager(projectId, location.path)
+          : revealFileInManager(projectId, location.path, { sessionId })
+        ).catch(fail);
+      }
+      : undefined,
+  };
+}
 
 export function FileChip({ path, line, exp, onOpenFile }: {
   path: string;
   line?: number;
-  /** Experiment id this file was cited from, if any (`<file exp=…>`). */
   exp?: string;
   onOpenFile?: OpenFile;
 }) {
   const name = path.split("/").pop() || path;
   const label = line != null ? `${name}:${line}` : name;
+  if (onOpenFile) return <OpenableFileChip path={path} line={line} exp={exp} label={label} onOpenFile={onOpenFile} />;
   return (
-    <button
-      className="file-chip"
-      title={onOpenFile ? m.a11y_open_file_in_panel({ path: ltr(path) }) : path}
-      {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
-        onOpenFile?.(path, line, exp, undefined, intent),
-      )}
-      disabled={!onOpenFile}
-    >
+    <button className="file-chip" title={path} disabled>
       <FileCode size={12} />
       <span className="file-chip-label">{label}</span>
     </button>
   );
 }
 
-/** A reference that is not certain to be one file: the reader picks the match. */
+function OpenableFileChip({ path, line, exp, label, onOpenFile }: {
+  path: string;
+  line?: number;
+  exp?: string;
+  label: string;
+  onOpenFile: OpenFile;
+}) {
+  const actions = useChipFileActions(path, exp);
+  const [menu, setMenu] = useState<FileContextMenuTarget | null>(null);
+  return (
+    <>
+      <button
+        className="file-chip"
+        title={m.a11y_open_file_in_panel({ path: ltr(path) })}
+        {...tabOpenGestureHandlers<HTMLButtonElement>((intent) =>
+          onOpenFile(path, line, exp, undefined, intent),
+        )}
+        onContextMenu={actions
+          ? (event: FileContextMenuEvent) => {
+            event.preventDefault();
+            setMenu(fileContextMenuTarget(event, path));
+          }
+          : undefined}
+      >
+        <FileCode size={12} />
+        <span className="file-chip-label">{label}</span>
+      </button>
+      {menu && actions && (
+        <FileContextMenu
+          target={menu}
+          onOpen={() => onOpenFile(path, line, exp, undefined, "keepOpen")}
+          onReveal={actions.reveal}
+          onCopyPath={actions.copyPath}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </>
+  );
+}
+
 function FileChoices({ label, paths, total, line, onOpenFile }: {
   label: string;
   paths: string[];
@@ -102,17 +185,6 @@ const NO_MATCH: FileResolution = { kind: "none" };
 
 const artifactListing = (data: ProjectArtifacts) => ({ files: artifactFiles(data.entries), truncated: data.truncated });
 
-/**
- * A reference to a project file, checked against the chat's checkout and the
- * project's artifacts so it never looks clickable and fails: an exact path
- * opens, a fuzzy or glob match asks which file, and a path that names nothing
- * renders as `fallback`.
- * The checkout listing omits gitignored files and caps out on huge repos, so a
- * path it lacks is read directly before the artifacts are searched; an
- * `artifacts/` citation skips that listing and prefers an exact artifact.
- * An `optimistic` citation (a `<file>` tag or link) shows as a chip until
- * verification says otherwise; inferred ones (code spans) stay `fallback` until verified.
- */
 export function FileReference({ path, line, exp, optimistic, fallback, onOpenFile }: {
   path: string;
   line?: number;
@@ -124,12 +196,10 @@ export function FileReference({ path, line, exp, optimistic, fallback, onOpenFil
   const { getCodeTreeQuery, getProjectFileQuery, getArtifactsQuery, getArtifactFileMetadataQuery } = useWorkspace().queries;
 
   const scope = useContext(FileScopeContext);
-  // An experiment's file lives on its own branch, which this listing does not cover.
   const checkable = scope != null && exp == null && isProjectRelative(path);
   const citesArtifact = ARTIFACTS_PREFIX.test(path);
   const tree = useQuery({
     ...getCodeTreeQuery(scope?.projectId ?? "", scope?.sessionId ? { sessionId: scope.sessionId } : {}),
-    // The agent cites files it just wrote; a long-cached listing would miss them.
     staleTime: 5_000,
     enabled: checkable && !citesArtifact,
   });
@@ -139,7 +209,6 @@ export function FileReference({ path, line, exp, optimistic, fallback, onOpenFil
     [citesArtifact, entries, path],
   );
   const unlisted = resolution?.kind === "none" && !GLOB_CHARS.test(path);
-  // An `artifacts/` citation may name a checkout folder of that name, which the viewer also opens.
   const read = useQuery({
     ...getProjectFileQuery(scope?.projectId ?? "", splitLineSuffix(path).path, scope?.sessionId ? { sessionId: scope.sessionId } : {}),
     enabled: checkable && unlisted,
@@ -155,7 +224,6 @@ export function FileReference({ path, line, exp, optimistic, fallback, onOpenFil
   });
   const files = artifacts.data?.files;
   const artifactMatch = useMemo(() => (files ? resolveArtifactReference(files, path) : null), [files, path]);
-  // The listing skips dotfiles without saying so, so a complete listing can't rule out an exact citation.
   const artifactPath = splitLineSuffix(path).path.replace(ARTIFACTS_PREFIX, "");
   const hidden = useQuery({
     ...getArtifactFileMetadataQuery(scope?.projectId ?? "", artifactPath),
@@ -164,7 +232,6 @@ export function FileReference({ path, line, exp, optimistic, fallback, onOpenFil
   const chip = <FileChip path={citesArtifact ? path.replace(ARTIFACTS_PREFIX, "artifacts/") : path} line={line} exp={exp} onOpenFile={onOpenFile} />;
 
   if (!checkable || !resolution) return optimistic ? chip : fallback;
-  // The checkout read decides first: it may name a different file than a listed artifact would.
   const match = resolution.kind !== "none" ? resolution
     : !readSettled ? null
     : citesArtifact && artifactMatch?.kind === "exact" ? artifactMatch
@@ -175,8 +242,7 @@ export function FileReference({ path, line, exp, optimistic, fallback, onOpenFil
     return <FileChoices label={path} paths={match.paths} total={match.total} line={match.line ?? line} onOpenFile={onOpenFile} />;
   }
   if (onDisk || hidden.data) return chip;
-  // A truncated or failed artifacts listing can't rule the file out.
   const unsure = (unlisted && read.isPending) || hidden.isLoading || hidden.isError ||
-    (searchArtifacts && (artifacts.isPending || artifacts.isError || artifacts.data?.truncated === true));
+    (searchArtifacts && (artifacts.isPending || artifacts.isError || artifacts.data.truncated));
   return optimistic && unsure ? chip : fallback;
 }

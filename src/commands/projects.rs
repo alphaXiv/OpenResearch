@@ -1,15 +1,14 @@
-//! Lists projects registered by `orx up` in the local store.
-
 use crate::error::Result;
-use crate::store::Store;
+use crate::local::model::LocalProject;
 
 pub async fn run(args: crate::ProjectsArgs) -> Result<()> {
-    // Chats without a project are not projects the user made.
-    let projects = Store::open_for_reading()?
-        .list_local_projects()?
-        .into_iter()
-        .filter(|project| !project.is_scratch())
-        .collect::<Vec<_>>();
+    #[derive(serde::Deserialize)]
+    struct Listed {
+        projects: Vec<LocalProject>,
+    }
+    let Listed { mut projects } =
+        crate::plane::local_plane::api(reqwest::Method::GET, "projects", None).await?;
+    projects.retain(|project| !project.is_scratch());
 
     if args.json {
         let rows = projects

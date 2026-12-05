@@ -1,10 +1,10 @@
-import type { ChatActiveRun, ChatSession } from "./api";
+import type { ChatActiveRun, ChatSession, Swarm } from "./api";
 import { isUsageLimitError } from "./chatRendering";
 import { runActive } from "./runDisplay";
 
-/** What a chat is doing, as the inbox sidebar shows it. `since` is when the state began. */
 export type ChatStatus =
   | { kind: "input" }
+  | { kind: "swarm"; running: boolean; endsAt: number | null; since: number }
   | { kind: "queued"; since: number; runs: number }
   | { kind: "running"; since: number; runs: number }
   | { kind: "working"; since: number | null }
@@ -13,13 +13,31 @@ export type ChatStatus =
   | { kind: "failed"; error: string | null }
   | { kind: "done"; since: number };
 
-/** Whether a status belongs in the inbox's Working section; a chat waiting on the user stays in the inbox. */
 export const chatStatusWorking = (status: ChatStatus) =>
-  status.kind === "queued" || status.kind === "running" || status.kind === "working" || status.kind === "background";
+  (status.kind === "swarm" && status.running)
+  || status.kind === "queued"
+  || status.kind === "running"
+  || status.kind === "working"
+  || status.kind === "background";
 
-/** A running experiment outranks the agent's own work: it is what the chat waits on. Ended `runs` count for nothing. */
-export function chatStatus(session: ChatSession, busy: boolean, waiting: boolean, runs: readonly ChatActiveRun[]): ChatStatus {
+export function chatStatus(
+  session: ChatSession,
+  busy: boolean,
+  waiting: boolean,
+  runs: readonly ChatActiveRun[],
+  swarm?: Swarm | null,
+): ChatStatus {
   if (waiting) return { kind: "input" };
+
+  if (swarm) {
+    const running = swarm.status === "running";
+    return {
+      kind: "swarm",
+      running,
+      endsAt: running ? (swarm.endsAt ?? null) : null,
+      since: running ? swarm.startedAt : (swarm.endedAt ?? swarm.updatedAt),
+    };
+  }
 
   const live = runs.filter((item) => runActive(item.run.status));
   const running = live.filter((item) => item.run.status === "running");

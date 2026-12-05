@@ -18,7 +18,6 @@ const SCOPE_LABELS = {
   global: { inline: m.chat_env_all_projects, menu: m.chat_env_save_for_all_projects },
 };
 
-/** The card an agent's `request_env` call shows: one field per variable, saved straight to the environment. */
 export function EnvRequestCard({
   part,
   done,
@@ -128,7 +127,7 @@ function EnvRequestForm({
                 type={variable.secret ? "password" : "text"}
                 value={value}
                 onChange={(event) => {
-                  const value = event.currentTarget.value;
+                  const { value } = event.currentTarget;
                   setValues((all) => new Map(all).set(variable.name, value));
                 }}
                 placeholder={variable.example}
@@ -211,7 +210,6 @@ function EnvRequestForm({
   );
 }
 
-/** What an answered env card leaves in the transcript. */
 function EnvRequestRecord({ variables, approved }: { variables: EnvRequestVar[]; approved?: boolean }) {
   const line = (variable: EnvRequestVar) => {
     const name = ltr(variable.name);
@@ -224,7 +222,7 @@ function EnvRequestRecord({ variables, approved }: { variables: EnvRequestVar[];
     <div className="flex flex-col gap-1 py-1 text-base text-subtext">
       {approved === undefined ? (
         <div className="flex items-center gap-2"><KeyRound size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />{m.chat_env_ended()}</div>
-      ) : approved === false ? (
+      ) : ! approved ? (
         <div className="flex items-center gap-2"><KeyRound size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />{m.chat_env_declined()}</div>
       ) : lines.map((text) => (
         <div key={text} className="flex items-center gap-2"><KeyRound size={16} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />{text}</div>

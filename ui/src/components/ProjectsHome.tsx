@@ -4,14 +4,13 @@ import { useQuery } from "@tanstack/react-query";
 import { m } from "../paraglide/messages.js";
 import { useRef, useState } from "react";
 import { FileArchive, FolderOpen, Plus } from "lucide-react";
-import { type AgentSelection, type Project, type SharedSource } from "../api";
+import type { AgentSelection, Project, SharedSource } from "../api";
 
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { NewProjectForm } from "./NewProjectForm";
 import { OpenSharedProjectForm, reportMissingBranches } from "./OpenSharedProject";
 import { Button, DialogContent, DialogTitle } from "./ui";
 
-/** The projects home once every project is gone; onboarding must not replay here. */
 export function ProjectsEmptyState({
   remote = false,
   preferredAgent,
@@ -55,9 +54,7 @@ export function NewProjectDialog({
   remote?: boolean;
   preferredAgent: AgentSelection | null;
   initialPaperId?: string;
-  /** A shared project to open instead of creating one. */
   initialShared?: SharedSource;
-  /** Opened from a new project's composer: start from a paper, a folder or an .orx file; a blank project is what it already is. */
   importing?: boolean;
 }) {
   const { getUiStateQuery } = useWorkspace().queries;

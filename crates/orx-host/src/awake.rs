@@ -1,7 +1,3 @@
-//! Keeps this machine from sleeping while a local run's payload runs. The operating system
-//! drops the prevention when the wrapper exits, however it exits.
-
-/// Held until dropped. Failing to take it is logged and never fails the run.
 pub(crate) fn hold(run: &str) -> Option<os::Held> {
     match os::hold(run) {
         Ok(held) => Some(held),
@@ -73,7 +69,6 @@ mod os {
         }
     }
 
-    /// Idle sleep only, as Chromium's app-suspension blocker takes: closing the lid still sleeps.
     pub(super) fn hold(run: &str) -> io::Result<Held> {
         let name = CfString::new(&format!("OpenResearch experiment run {run}"))?;
         let kind = CfString::new("PreventUserIdleSystemSleep")?;
@@ -94,8 +89,6 @@ mod os {
     use std::io;
     use std::process::{ChildStdin, Command, Stdio};
 
-    /// logind holds the inhibitor while `systemd-inhibit` runs, and `cat` runs until this end
-    /// of its stdin closes.
     pub(crate) type Held = ChildStdin;
 
     /// Sleep only, never `handle-lid-switch`: logind's default `LidSwitchIgnoreInhibited=yes`

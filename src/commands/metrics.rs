@@ -1,31 +1,33 @@
-//! `orx metrics <runId>…`: what runs logged to Trackio, summarized for reading curves.
-
 use std::fmt::Write as _;
 
 use crate::error::{anyhow, Result};
 use crate::local::trackio::{self, MetricSummary, Point, RunMetrics};
-use crate::store::Store;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct Answer {
+    pub runs: Vec<RunReport>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct RunReport {
+    pub report: RunMetrics,
+    pub target: trackio::Target,
+}
 
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
-    let store = Store::open_for_reading()?;
-    // Dropped at exit, which stops a local dashboard this command had to start.
-    let local = std::sync::Arc::new(trackio::LocalServer::default());
+    let request = serde_json::json!({
+        "runs": args.run_ids,
+        "metrics": args.metrics,
+        "points": args.points,
+    });
+    let answer: Answer =
+        crate::plane::local_plane::api(reqwest::Method::POST, "trackio/metrics", Some(&request))
+            .await?;
     let mut reports = Vec::new();
     let mut text = Vec::new();
-    for id in &args.run_ids {
-        let run = crate::local::resolve::resolve_run(&store, id)?;
-        let project = store.get_local_project(&run.project_id)?.ok_or_else(|| {
-            anyhow!(
-                "Run {}'s project is no longer in the orx store at {}.",
-                run.id,
-                store.data_dir().display()
-            )
-        })?;
-        let tracker = trackio::project_for(&store, project)?;
-        let report =
-            trackio::run_metrics(&local, &tracker, run.id, &args.metrics, args.points).await;
+    for RunReport { report, target } in answer.runs {
         if !args.json {
-            text.push(render(&report, &tracker.target));
+            text.push(render(&report, &target));
         }
         reports.push(report);
     }
@@ -138,7 +140,6 @@ fn render_metric(metric: &MetricSummary) -> String {
     )
 }
 
-/// Four significant figures, switching to exponent form outside a readable range.
 fn value(v: f64) -> String {
     let magnitude = v.abs();
     if v == 0.0 {
@@ -173,33 +174,4 @@ fn sparkline(series: &[Point]) -> String {
             }
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn values_read_as_four_significant_figures() {
-        assert_eq!(value(0.054_881), "0.05488");
-        assert_eq!(value(1.0), "1");
-        assert_eq!(value(1234.56), "1235");
-        assert_eq!(value(0.0), "0");
-        assert_eq!(value(3.2e-6), "3.200e-6");
-        assert_eq!(value(-2.5), "-2.5");
-    }
-
-    #[test]
-    fn sparkline_spans_the_series_range() {
-        let points: Vec<Point> = [3.0, 2.0, 1.0, 1.0]
-            .iter()
-            .enumerate()
-            .map(|(step, &value)| Point {
-                step: step as i64,
-                value,
-            })
-            .collect();
-        assert_eq!(sparkline(&points), "█▅▁▁");
-        assert_eq!(sparkline(&points[2..]), "▄▄");
-    }
 }

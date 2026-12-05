@@ -1,7 +1,3 @@
-//! What a chat has not been told yet: a finished turn or a question from a
-//! chat it subscribes to. Each idle chat's next turn starts with all of its news at once, unless the agent
-//! collected chat news first with `wait`.
-
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -17,7 +13,6 @@ use super::{
 use crate::error::Result;
 use crate::store::{ReadyChatSubscription, Store, ToldEvent};
 
-/// How much of a message the user wrote in a subscribed chat its news quotes.
 const USER_PREVIEW_CHARS: usize = 300;
 
 pub enum News {
@@ -37,7 +32,6 @@ impl News {
         }
     }
 
-    /// The chat the news is about.
     pub fn target(&self) -> &str {
         match self {
             News::Answer(ready) => &ready.target_session_id,
@@ -45,8 +39,6 @@ impl News {
         }
     }
 
-    /// Lease the news for telling, unless it was told already or another
-    /// sweep holds it.
     pub fn claim(&self, store: &Store) -> Result<Option<String>> {
         match self {
             News::Answer(ready) => store.claim_chat_subscription(
@@ -62,8 +54,6 @@ impl News {
         }
     }
 
-    /// Release a claim. `told` records the news as told; without it the news
-    /// is offered again on a later sweep.
     pub fn settle(&self, store: &Store, token: &str, told: bool) -> Result<()> {
         match self {
             News::Answer(ready) => {
@@ -81,9 +71,6 @@ impl News {
     }
 }
 
-/// Everything subscriptions owe, or owe one subscriber. A chat waiting on a
-/// question an agent may answer owes the question, not the turn that ended
-/// asking it.
 pub fn chat_news(store: &Store, subscriber: Option<&str>) -> Result<Vec<News>> {
     let mut prompts: BTreeMap<String, Option<PendingPrompt>> = BTreeMap::new();
     let mut pending = |target: &str| -> Result<Option<PendingPrompt>> {
@@ -134,9 +121,6 @@ pub fn chat_news(store: &Store, subscriber: Option<&str>) -> Result<Vec<News>> {
     Ok(news)
 }
 
-/// Whether the target's turn only answered being told the subscriber's own
-/// news. That is no news to the subscriber, and telling it would wake two
-/// chats subscribed to each other in turn forever.
 fn echoes_its_subscriber(store: &Store, ready: &ReadyChatSubscription) -> Result<bool> {
     let Some(turn) = store.get_chat_turn(&ready.target_session_id, &ready.turn_id)? else {
         return Ok(false);
@@ -159,8 +143,6 @@ fn echoes_its_subscriber(store: &Store, ready: &ReadyChatSubscription) -> Result
         }))
 }
 
-/// What a chat is told about its news, each piece as its agent reads it and
-/// as the transcript shows it.
 pub fn messages<'a>(
     store: &Store,
     news: impl IntoIterator<Item = &'a News>,
@@ -192,11 +174,10 @@ fn source(kind: OrxKind, from: Option<&str>, status: Option<&str>) -> OrxSource 
         kind,
         from: from.map(str::to_string),
         status: status.map(str::to_string),
+        post_ids: Vec::new(),
     }
 }
 
-/// The answer leads, right after the line naming its chat; the transcript
-/// shows the answer, or the error when there is none.
 fn answer_text(
     store: &Store,
     ready: &ReadyChatSubscription,
@@ -274,8 +255,6 @@ fn answer_text(
     Ok((text.trim_end().to_string(), shown))
 }
 
-/// Record `target`'s latest turn as told to `subscriber`, as when it stops
-/// the target itself: the stop is no news to it.
 pub fn mark_told(store: &Store, subscriber: &str, target: &str) -> Result<()> {
     let Some(turn) = store.latest_chat_turn(target)? else {
         return Ok(());
@@ -287,7 +266,6 @@ pub fn mark_told(store: &Store, subscriber: &str, target: &str) -> Result<()> {
     Ok(())
 }
 
-/// Claims, renders, and delivers `items` to `session_id` under `guard`.
 async fn deliver_claimed_news(
     chat: &Arc<ChatHost>,
     session_id: &str,
@@ -342,8 +320,6 @@ async fn deliver_claimed_news(
     Ok(())
 }
 
-/// Re-reads and delivers all news currently owed to `session_id` after a
-/// background compaction finishes.
 async fn deliver_session_news(
     chat: &Arc<ChatHost>,
     session_id: &str,
@@ -363,9 +339,6 @@ async fn deliver_session_news(
     deliver_claimed_news(chat, session_id, items, guard).await
 }
 
-/// Starts each idle chat's next turn with all the news it is owed. A busy
-/// chat keeps its news until it is idle. Nothing is told while the data
-/// directory moves.
 pub(super) async fn deliver_news(
     chat: &Arc<ChatHost>,
     store: Store,
@@ -377,7 +350,6 @@ pub(super) async fn deliver_news(
     }
     let mut by_chat: BTreeMap<String, Vec<News>> = BTreeMap::new();
     for item in chat_news(&store, None)? {
-        // A turn's end races the host's own bookkeeping; tell it once quiet.
         if matches!(item, News::Answer(_)) && chat.is_busy(item.target()).await {
             continue;
         }

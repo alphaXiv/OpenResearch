@@ -23,8 +23,6 @@ use windows_sys::Win32::System::Threading::{
     CREATE_NEW_PROCESS_GROUP, PROCESS_TERMINATE,
 };
 
-/// The keeper's own Job Object. Its handle closes only when the keeper exits, which ends
-/// every process the keeper started, so a child never outlives the keeper holding it.
 static JOB: OnceLock<usize> = OnceLock::new();
 
 /// Keeps this process's standard handles out of the processes it starts. `CreateProcess`
@@ -106,12 +104,10 @@ pub fn spawn(spec: &Spec) -> io::Result<Spawned> {
                     None
                 }
             };
-            // Its own group, so an interrupt reaches the child and not the keeper.
             let mut child = command
                 .stdin(std::process::Stdio::piped())
                 .creation_flags(CREATE_NEW_PROCESS_GROUP)
                 .spawn()?;
-            // The pipe's write ends must close here, or reading never ends.
             drop(command);
             let pid = child.id();
             let input = child.stdin.take().map(|stdin| Box::new(stdin) as _);
@@ -236,7 +232,6 @@ impl Process for Tree {
         }
     }
 
-    /// Every member of the keeper's job but the keeper: the child and all it started.
     fn kill_tree(&self) {
         let Some(job) = JOB.get().map(|job| *job as HANDLE) else {
             return;

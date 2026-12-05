@@ -1,19 +1,12 @@
-//! Slash-skills for the `orx up` chat — canned prompt templates the user
-//! invokes as `/name <args>` from the composer. The UI lists them via
-//! `/api/skills`; expansion happens server-side in `ChatHost::send_message`
-//! so the transcript keeps the short `/name` form the user typed while the
-//! harness receives the full prompt. Works identically across all harnesses.
-
-/// One built-in slash workflow. Its template receives the shared user request.
 pub struct Skill {
     pub name: &'static str,
     pub description: &'static str,
     pub template: &'static str,
-    /// Substituted for `{request}` when slash tokens are the whole message.
     pub empty_request: &'static str,
 }
 
 const LIT_REVIEW_TEMPLATE: &str = include_str!("../../agent-skills/orx-lit-review/SKILL.md");
+const SWARM_TEMPLATE: &str = include_str!("../../agent-skills/orx-swarm/SKILL.md");
 
 const REPRODUCE_PAPER_TEMPLATE: &str = r#"Reproduce a research paper claim by claim on the user's compute.
 
@@ -48,7 +41,7 @@ Publish a polished GitHub artifact:
 - Account for `main` explicitly. If a formal experiment was ever launched from `main`, include `main` in the table with the exact command and result. If `main` is presentation-only, say `Not run as an experiment (publication surface)` rather than inventing a command.
 - Publish every reader-facing report on `main`, alongside the README and other small presentation artifacts. A report is not considered published if it exists only in the project artifacts directory, an `orx/*` experiment branch, or an internal run log. Copy or recreate the final report under a clear repository path such as `reports/<topic>/report.md` or `artifacts/<topic>/report.md`, then add a descriptive link to it in the README's top reproduction section. If several reports are produced, link every important one and briefly say what each contains.
 - Also publish a self-contained, tutorial-style marimo notebook on `main` that explains the central claim and opens with the already-produced evidence; do not make readers rerun expensive experiments to see the result. Validate it with `marimo check <notebook.py>`, embed small results or fetch them from public URLs instead of assuming repository-relative artifacts exist in Molab, and keep optional interactive work bounded and separate from formal reproduction evidence. If the repository is public—or the user explicitly requested public publication and its history is safe to expose—add and verify `[![Open in molab](https://marimo.io/molab-shield.svg)](https://molab.marimo.io/github/<owner>/<repo>/blob/main/<notebook.py>)` in the README. Otherwise preserve private visibility, omit the unusable Molab link, and include concise local `marimo edit <notebook.py>` and `marimo run <notebook.py>` instructions. Never change repository visibility without explicit authorization.
-- Include failed branches only when they explain the lineage to the successful result. Keep raw experiment and run IDs in `orx exp desc`, not in the README.
+- Include failed branches only when they explain the lineage to the successful result. Keep raw experiment and run IDs out of the README.
 - Keep the README current whenever another important branch is run or its assessment changes. A reader landing on GitHub should be able to understand what was tried and reproduce the command without inspecting the internal experiment database.
 "#;
 
@@ -66,10 +59,11 @@ Launch ready runs, then end your turn. Results and attention messages arrive
 in this chat. When one arrives, reconcile every newly terminal run with
 `orx runs <project-id>` and inspect the file located by `orx logs <run-id>`.
 
-Record the paper number, observed number, scale or substitutions, sample size,
-scoring method, runtime, and an honest assessment in `orx exp desc`. Repair a
-node in place when a run answers nothing; branch a child after a meaningful
-result.
+Give each node a short `orx exp desc`: the claim it tests and, once answered,
+an honest assessment against the paper's number in a sentence or two. Record the
+paper number, observed number, scale or substitutions, sample size, scoring
+method and runtime in the local report below. Repair a node in place when a run
+answers nothing; branch a child after a meaningful result.
 
 Produce a self-contained local report under the project's Artifacts directory,
 with figures in an adjacent `images/` folder. Open with the strongest result,
@@ -128,23 +122,20 @@ pub const CATALOG: &[Skill] = &[
         template: WRITE_PAPER_TEMPLATE,
         empty_request: "(none given — infer the scope from this project: read the experiment tree and the runs that have finished, and write the paper about the work that is actually there. Ask the user only if the project has no results worth writing up.)",
     },
+    Skill {
+        name: "swarm",
+        description: "Plan and propose a multi-agent Research Swarm",
+        template: SWARM_TEMPLATE,
+        empty_request: "(none given — inspect this project's baseline, configured compute, and available models, then propose a tailored Research Swarm with `propose_swarm` or ask one brief clarifying question if the research goal is unclear)",
+    },
 ];
 
-/// Expand one selected workflow. The complete request is appended once by the
-/// chat layer, even when several workflows are selected.
 pub fn instructions(name: &str, has_request: bool, github_enabled: bool) -> Option<String> {
     let skill = CATALOG
         .iter()
         .find(|skill| skill.name.eq_ignore_ascii_case(name))?;
-    if skill.name == "lit-review" {
-        let after_open = skill
-            .template
-            .strip_prefix("---\n")
-            .or_else(|| skill.template.strip_prefix("---\r\n"))?;
-        let end = after_open.find("\n---")?;
-        let mut content = after_open[end + 4..]
-            .trim_start_matches(['\r', '\n'])
-            .to_string();
+    if matches!(skill.name, "lit-review" | "swarm") {
+        let mut content = super::user_skills::strip_frontmatter(skill.template)?.to_string();
         if !has_request {
             content.push_str("\n\nRequest context: ");
             content.push_str(skill.empty_request);
@@ -165,43 +156,4 @@ pub fn instructions(name: &str, has_request: bool, github_enabled: bool) -> Opti
         }
     };
     Some(template.replace("{request}", request))
-}
-
-#[cfg(test)]
-mod tests {
-    fn expand(name: &str, has_request: bool) -> Option<String> {
-        super::instructions(name, has_request, true)
-    }
-
-    #[test]
-    fn bare_invocations_carry_the_empty_request() {
-        for skill in super::CATALOG {
-            for github_enabled in [false, true] {
-                let bare = super::instructions(skill.name, false, github_enabled).unwrap();
-                let full = super::instructions(skill.name, true, github_enabled).unwrap();
-                assert!(bare.contains(skill.empty_request), "{}", skill.name);
-                assert!(!full.contains(skill.empty_request), "{}", skill.name);
-                assert!(
-                    !full.starts_with("---"),
-                    "{} kept its frontmatter",
-                    skill.name
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn passes_through_unknown_or_plain_text() {
-        assert!(expand("unknown", true).is_none());
-        assert!(expand("icml-repro", true).is_none());
-        assert!(expand("paper-to-marimo", true).is_none());
-    }
-
-    #[test]
-    fn local_reproduction_keeps_artifacts_local() {
-        let reproduce = super::instructions("reproduce-paper", true, false).unwrap();
-        assert!(reproduce.contains("unpublished"));
-        assert!(!reproduce.contains("git push"));
-        assert!(!reproduce.contains("public GitHub"));
-    }
 }

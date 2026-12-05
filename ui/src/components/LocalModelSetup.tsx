@@ -18,9 +18,7 @@ type Server = {
   label: string;
   icon: string | null;
   url: string;
-  /** The `owned_by` its model list names, which tells it from another server at the same address. */
   owner?: string;
-  /** A one-colour logo, drawn light in dark mode. */
   invert?: boolean;
 };
 
@@ -33,7 +31,6 @@ const SERVERS: Server[] = [
   { id: "openai-compatible", label: "Custom Endpoint", icon: null, url: "http://127.0.0.1:8000/v1" },
 ];
 
-/** The server a connection was made for: by the name it was given, else by its port. */
 export function endpointServer(connection: Pick<LocalModelConnection, "name" | "baseUrl">): Server | undefined {
   const port = (url: string) => { try { return new URL(url).port; } catch { return null; } };
   return SERVERS.find((item) => item.label === connection.name || (item.id === "openai-compatible" && ["OpenAI-compatible server", "Custom endpoint"].includes(connection.name)))
@@ -49,16 +46,13 @@ const CUSTOM = SERVERS[SERVERS.length - 1];
 
 const sameAddress = (a: string, b: string) => a.trim().replace(/\/+$/, "") === b.replace(/\/+$/, "");
 
-/** The known server at `url`; where several share the address, the one whose models `owner` names. */
 function serverAt(url: string, owner?: string | null) {
   const here = SERVERS.filter((server) => server.icon && sameAddress(url, server.url));
   if (!owner || here.every((server) => !server.owner)) return here[0];
   return here.find((server) => server.owner === owner);
 }
-/** A model server found answering where orx runs: the models it lists and who it says owns them, or that it wants a key first. */
 export type LocalServer = { server: Server; models: string[]; ownedBy: string | null; needsKey: boolean };
 
-/** Why a server listed no models; an orx from before the codes says so only in these messages. */
 function unlisted(error: unknown) {
   if (error instanceof UnlistedError) return error.code;
   const message = error instanceof Error ? error.message : "";
@@ -68,7 +62,6 @@ function unlisted(error: unknown) {
   return null;
 }
 
-/** Asks each model server's usual address where orx runs; a failure other than nothing answering fails the check. */
 export function useLocalServers() {
   const { api, workspaceKey } = useWorkspace();
   return useQuery({
@@ -78,7 +71,6 @@ export function useLocalServers() {
       const answers = await Promise.all(addresses.map(async (url): Promise<LocalServer | null> => {
         try {
           const { models, ownedBy } = await api.discoverLocalModels({ baseUrl: url, apiKey: "" });
-          // Another app at a shared address is still a server answering, just one without a name here.
           return { server: serverAt(url, ownedBy) ?? { ...CUSTOM, url }, models, ownedBy: ownedBy ?? null, needsKey: false };
         } catch (error) {
           const code = unlisted(error);
@@ -94,7 +86,6 @@ export function useLocalServers() {
   });
 }
 
-/** The custom endpoint form's state and fields: an address first, then its key if the server asks for one. */
 export function useLocalModelForm(disabled: boolean) {
   const { getHarnessesQuery } = useWorkspace().queries;
   const { discoverLocalModels } = useWorkspace().api;
@@ -116,7 +107,6 @@ export function useLocalModelForm(disabled: boolean) {
   const [model, setModel] = useState<string | null>(null);
   const [contextWindow, setContextWindow] = useState("32768");
   const [error, setError] = useState<string | null>(null);
-  /** Who the listed models say owns them, which names a server sharing its address with another. */
   const [owner, setOwner] = useState<string | null>(null);
   const server = serverAt(baseUrl, owner) ?? CUSTOM;
 
@@ -125,7 +115,6 @@ export function useLocalModelForm(disabled: boolean) {
     setModel(found[0] ?? null);
     setOwner(ownedBy);
   };
-  /** A new address starts over: its models, its key and any error belonged to the last one. */
   const address = (value: string) => {
     setBaseUrl(value);
     setApiKey("");
@@ -133,7 +122,6 @@ export function useLocalModelForm(disabled: boolean) {
     list([]);
     setError(null);
   };
-  /** Takes up a server found running, with the models it listed or its ask for a key. */
   const adopt = (found: LocalServer) => {
     address(found.server.url);
     setAskKey(found.needsKey);
@@ -157,7 +145,6 @@ export function useLocalModelForm(disabled: boolean) {
       else setError(e instanceof Error ? e.message : String(e));
     }
   };
-  /** Back from the key to the address; false when there's nowhere to go back to here. */
   const back = () => {
     if (!askKey) return false;
     setAskKey(false);
@@ -214,28 +201,24 @@ export function useLocalModelForm(disabled: boolean) {
   return { fields, server, installed, found, canSubmit, busy, check, back, adopt, request, error, setError };
 }
 
-/** The runtimes the guide walks through; the MLX ones only where MLX runs, on Apple silicon. */
 const RUNTIMES = SERVERS.filter((server) => server.id === "lmstudio" || server.id === "ollama");
 const MLX_RUNTIMES = SERVERS.filter((server) => server.id === "omlx" || server.id === "rapid-mlx");
 
-/** The model size a machine's memory runs comfortably, quantized the way local runtimes ship models. */
 function modelSize(memBytes: number) {
   const gb = memBytes / 2 ** 30;
   return gb < 12 ? "4B" : gb < 24 ? "8B" : gb < 48 ? "30B" : gb < 96 ? "70B" : "120B";
 }
 
-/**
- * Finds a local model server running where orx runs and hands it to `onFound`; with none running, walks through
- * installing one, picking the one already running without models, else LM Studio on macOS and Ollama elsewhere.
- */
 export function LocalModelGuide({ disabled, onFound }: { disabled: boolean; onFound: (found: LocalServer) => void }) {
   const { getLocalMachineQuery } = useWorkspace().queries;
   const machine = useQuery(getLocalMachineQuery());
   const [picked, setPicked] = useState<string | null>(null);
   const detect = useLocalServers();
   const ready = detect.data?.find((answer) => answer.models.length > 0 || answer.needsKey);
+  const onFoundRef = useRef(onFound);
+  onFoundRef.current = onFound;
   useEffect(() => {
-    if (ready) onFound(ready);
+    if (ready) onFoundRef.current(ready);
   }, [ready]);
 
   if (detect.isPending || ready) {

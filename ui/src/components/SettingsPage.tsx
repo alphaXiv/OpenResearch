@@ -3,25 +3,28 @@ import { useMachines } from "../machineSelection";
 import { useSignIn } from "./AccountChip";
 import { confirmOpenResearchSignOut } from "./confirmOpenResearchSignOut";
 import {
+  Fragment,
   useContext,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import { WorkspaceDomContext } from "../WorkspaceDom";
-import { useWorkspace } from "../workspace";
+import { useWorkspace, WorkspaceContext, type Workspace } from "../workspace";
 import { cn } from "./ui/cn";
-import { type DialogContentProps } from "../dialog";
+import { createDialogs, type DialogContentProps } from "../dialog";
 import { DialogContent, DialogTitle } from "./ui";
 import { SkillsTab } from "./SkillsTab";
 import { confirmDeleteProject } from "./ProjectInfoCard";
 import { useFileManagerLabel } from "./useFileManagerLabel";
 import { mutUpdateProject } from "../queries/projects";
-import { ProjectIconButton } from "./ProjectIcon";
+import { ProjectIconButton, ProjectIconTile } from "./ProjectIcon";
 import { formatAcpCommand } from "../acp";
 import { TARGET_LABELS } from "../computeTargets";
 import { AcpAuthDialog } from "./AcpAuthDialog";
@@ -31,7 +34,7 @@ import { HarnessSetupDialog, useAgentSignIn } from "./HarnessSetupDialog";
 import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { AcpHarnessDialog } from "./AcpHarnessDialog";
 import { AddAgentDialog, canConfigureHarness, ChoiceGrid, keyKind, OpenCodeSignInDialog, opencodeVersion, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent } from "./AddAgentDialog";
-import { AgentIconButton, AgentIconTile, type Logo } from "./AgentIcon";
+import { AgentIconButton, AgentIconTile, BRAND_ICON, type Logo } from "./AgentIcon";
 import type { SetupAction } from "./harnessSetupState";
 import { OpenCodeKeyDialog } from "./OpenCodeKeyDialog";
 
@@ -75,17 +78,20 @@ import { runActive, runDisplay } from "../runDisplay";
 
 import {
   ArrowLeft,
-  ArrowRight,
+  Check,
   ChevronDown,
+  ChevronRight,
   ExternalLink,
   Info,
   Link2,
   MessageSquare,
   Monitor,
   Moon,
+  Plug,
   Plus,
   RefreshCw,
   RotateCcw,
+  Server,
   Settings,
   SquareTerminal,
   Sun,
@@ -140,9 +146,13 @@ import { selectionHarness } from "../modelSelection";
 
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "./UpdateBanner";
 import { bugReportsOffered } from "../bugReport";
-import { useRuntime } from "../RemoteRuntime";
+import { RuntimeContext, usable, useRuntime } from "../RemoteRuntime";
 import { useColoredMarkdown, useThemePreference, type ThemePreference } from "../theme";
 import { useChatWidth, type ChatWidth } from "../chatWidth";
+import { useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type WorkingPlace } from "../sidebarPrefs";
+import { MachineIcon } from "./RemoteIcon";
+import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
+import { remoteConnection } from "./WorkspaceConnection";
 import { m } from "../paraglide/messages.js";
 import { autoDir, fmtBytes, fmtClock, ltr } from "../i18n";
 import { setLocale, useLocale } from "../locale";
@@ -156,6 +166,7 @@ import { ModelPicker, OptionPicker } from "./ModelPicker";
 import { LIT_SOURCES, LitSourcesList, useProjectLitSources } from "./LitSourcesPicker";
 import { LIT_SOURCE_NAME } from "./LitSourceLogo";
 import { useDebouncedValue } from "./NewProjectForm";
+import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { endpointMark, foundProviderMark, FREE_MODELS_MARK, harnessMark, listedSignedOut, pickerAgents, providerMark } from "./pickerAgents";
@@ -164,7 +175,7 @@ import { agentModelLines, harnessKey, keptInstall, modelsAvailable } from "../mo
 import { ModelSettings } from "./ModelSettings";
 import { StatusBadge } from "./StatusBadge";
 import { SettingsCommandTerminal, SshConnectTerminal, SshTerminalTranscript } from "./SshConnectTerminal";
-import { AddSshHost, SshExecutionSettings, SshDefaultHost } from "./SshExecutionSettings";
+import { SshExecutionSettings, SshDefaultHost } from "./SshExecutionSettings";
 import { showSshConfigDialog } from "./SshConfigDialog";
 import {
   Badge,
@@ -174,10 +185,13 @@ import {
   IconButtonLink,
   Input,
   LoadingRow,
+  MENU_POPUP,
+  MENU_SEPARATOR,
   MenuItem,
   SEGMENTED_CLASS_NAME,
   showAlert,
   Spinner,
+  StatusIndicator,
   Switch,
   Textarea,
   Tooltip,
@@ -193,7 +207,6 @@ const SETTINGS_CARD_CLASS_NAME = [
   "[&_>_.project-default-row:first-child]:pt-0 [&_>_.project-default-row:first-child]:border-t-0",
 ].join(" ");
 
-/** An agent row, its icon as far from the side as from the top. */
 const AGENT_ROW_CLASS_NAME = "flex min-h-15.5 items-center gap-3 rounded-lg px-3.75 py-2";
 const AGENT_CARD_CLASS_NAME = cn(SETTINGS_CARD_CLASS_NAME, "mb-3 p-0");
 
@@ -312,10 +325,6 @@ const SETTINGS_STACK_SECTION_CLASS_NAME = [
 export type SettingsTab = import("../workspaceState").SettingsSection;
 type Tab = SettingsTab;
 
-// --- runnable notes ----------------------------------------------------------
-
-/** Commands the server's settings allowlist accepts; keep in sync with
- * `SETTINGS_COMMANDS` in `src/commands/up.rs`. */
 const SETTINGS_COMMANDS = new Set(["gh auth login", "hf auth login", "claude auth status"]);
 
 function settingsCommandPath(command: string) {
@@ -324,8 +333,6 @@ function settingsCommandPath(command: string) {
 
 type CommandRun = { command: string; path: string; attempt: number; owner?: string };
 
-/** The run outlives the note that started it: a successful sign-in removes
- * the note (and often its whole card section), and the terminal must stay. */
 function useCommandRun() {
   const [run, setRun] = useState<CommandRun | null>(null);
   const start = (command: string, path: string, owner?: string) =>
@@ -333,9 +340,6 @@ function useCommandRun() {
   return { run, start, clear: () => setRun(null) };
 }
 
-/** A note whose backticked commands get a play button when `resolve` maps
- * them to a terminal route. `disabled` hides every button: remote workspaces
- * (the routes are local) or a tool that is not installed yet. */
 function RunnableNote({ note, className, disabled, resolve = settingsCommandPath, onRun }: {
   note: string | undefined;
   className: string;
@@ -375,8 +379,6 @@ function CommandRunTerminal({ run, onComplete, onClose }: {
   );
 }
 
-// --- harnesses ---------------------------------------------------------------
-
 function harnessStatus(h: Harness): { cls: string; variant: BadgeVariant; label: string } {
   if (h.catalogPending) return { cls: "warn", variant: "warning", label: m.onboarding_checking() };
   if (h.authCheckFailed) return { cls: "warn", variant: "warning", label: m.settings_page_unable_to_verify() };
@@ -384,13 +386,9 @@ function harnessStatus(h: Harness): { cls: string; variant: BadgeVariant; label:
   if (h.id.startsWith("acp:") && h.authState === "ready") return { cls: "ok", variant: "success", label: h.authEnvKey ? m.onboarding_api_key() : m.settings_page_ready_to_use() };
   if (h.agentReady && !h.authenticated && h.authMethod !== "local") return { cls: "warn", variant: "warning", label: m.onboarding_not_signed_in() };
   if (h.agentReady) return { cls: "ok", variant: "success", label: h.authMethod === "thirdParty" || claudeProviderLabel(h) ? m.settings_page_ready_to_use() : h.authMethod === "local" ? m.onboarding_ready() : m.settings_page_signed_in() };
-  // Not installed — the same blocker whether or not there's saved auth: the
-  // CLI has to be installed before anything can run. Amber "action needed".
   if (!h.installed) return { cls: "warn", variant: "warning", label: m.settings_page_not_installed() };
   if (h.installBroken) return { cls: "warn", variant: "warning", label: m.settings_page_install_broken() };
   if (h.authMethod === "local") return { cls: "warn", variant: "warning", label: m.onboarding_server_unavailable() };
-  // A config fault reports `unsupported`, but no update repairs it; the note
-  // carries the actual repair, so the badge must not promise an update.
   if (h.needsConfigRepair || h.authState === "unknown") return { cls: "warn", variant: "warning", label: m.settings_page_unable_to_verify() };
   if (h.authState === "unsupported") return { cls: "warn", variant: "warning", label: m.settings_page_update_required() };
   return { cls: "warn", variant: "warning", label: m.settings_page_not_signed_in() };
@@ -406,9 +404,6 @@ function AuthLabel({ h }: { h: Harness }) {
   return <>{h.authMethod === "oauth" ? m.settings_oauth_login() : m.onboarding_api_key()}</>;
 }
 
-/** A note command that is one of the harness's setup commands runs through the
- * setup route, which owns install/login/update semantics (telemetry, OpenCode's
- * isolated store, verification); `shell` keeps the terminal open afterwards. */
 export function harnessSetupPath(h: Harness, setup: HarnessSetupCommands | undefined, command: string) {
   if (!setup) return undefined;
   // Install notes quote the vendor one-liner (`curl … | bash`) while the shown
@@ -433,20 +428,13 @@ function AgentsTab({ remote, onOpenEnvVar }: { remote: boolean; onOpenEnvVar: (n
   );
 }
 
-/**
- * Settings → Agents' rows, one list led by OpenCode's free models: agents and accounts, then the providers OpenCode
- * runs, whether OpenResearch keeps them or the user set them up in OpenCode. Each has a switch, and Remove where it can
- * go. The onboarding also offers the recommended agents not set up yet.
- */
-export function AgentList({ remote, onboarding, onOpenEnvVar }: {
+export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
   remote: boolean;
-  /** Opens the Environment tab on a variable; none where that tab isn't reachable. */
+  host?: string;
   onOpenEnvVar?: (name: string) => void;
   onboarding?: {
-    /** The remote machine being set up, which warns before a Claude sign-in there. */
     host?: string;
     onAdded: (added: AddedAgent) => void;
-    /** OpenCode's own install, which the onboarding runs for the free models while OpenCode is missing. */
     freeModels: FreeModelsInstall & { installing: boolean };
   };
 }) {
@@ -466,7 +454,6 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
   const endpoints = useQuery(endpointsOptions);
   const envVars = useQuery({ ...workspace.queries.getEnvVarsQuery(), enabled: Boolean(onOpenEnvVar) });
   const [active, setActive] = useState<string | null>(null);
-  /** The row an open Add agent dialog set up, which lists once the dialog finishes. */
   const [adding, setAdding] = useState<string | null>(null);
   const setupRun = useCommandRun();
   const signIn = useAgentSignIn();
@@ -486,10 +473,7 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
   const orderedHarnesses = sortHarnesses(harnesses ?? []);
   const opencode = orderedHarnesses.find((h) => h.id === "opencode");
   const records = [...(providers.data ?? [])].sort((a, b) => providerRank(a) - providerRank(b));
-  // What was added here shows with whatever is wrong with it; an agent merely found on this computer shows only while
-  // it works, and Add agent sets up the rest. OpenCode stands behind its providers, showing only for a fault they hit.
   const works = (h: Harness) => h.agentReady && !h.authCheckFailed;
-  // A server from before found providers names them only in OpenCode's account line and model ids.
   const recorded = (id: string) => id === "opencode"
     || records.some((record) => record.id === id || record.canonical === id)
     || Boolean(endpoints.data?.some((connection) => connection.id === id));
@@ -497,8 +481,6 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
   const found: FoundProvider[] = !opencode?.installed ? []
     : opencode.foundProviders ?? [...new Set(signIns)].filter((id) => id && !recorded(id)).map((id) => ({ id, sources: ["catalog"], removable: false }));
   const kept = (h: Harness) => Boolean(h.profile || keptInstall(h) || definitions.data?.some((definition) => definition.id === h.id));
-  // An account, or an agent research ran on here, stays while signed out with a way to sign in again. One that never
-  // ran any shows once Add agent signs it in.
   const signedIn = (h: Harness) => !(h.profile || keptInstall(h)) || h.authState !== "needsLogin" || listedSignedOut(h);
   const rows = orderedHarnesses
     .filter((h) => harnessKey(h) !== adding && signedIn(h))
@@ -507,7 +489,6 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
     .filter((h, index, all) => h.profile || !h.setupUrl || all.findIndex((other) => other.setupUrl === h.setupUrl) === index);
   const offersFreeModels = opencode?.installed && !opencode.installBroken;
   const freeModels = opencode?.models.filter((model) => model.id.startsWith("opencode/")) ?? [];
-  /** Whether an OpenCode provider or endpoint lists: not while the Add agent dialog that set it up is open. */
   const listed = (provider: string) => `opencode:${provider}` !== adding;
   const empty = rows.length === 0 && !records.length && !endpoints.data?.length && !found.length && !offersFreeModels;
 
@@ -570,26 +551,21 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
     onConfirm: async () => { await action(); },
     onCancel: "close",
   });
-  // Leaving goes only through its Cancel button, so a stray Escape or click loses no sign-in.
   const openAdd = (tile?: string) => showCustomDialog({
     component: AddAgentDialog,
-    props: { remote, host: onboarding?.host, tile, hideRecommended: Boolean(onboarding), onCustomAcp: () => openAcp(), onEditAcp: openAcp, onAdding: setAdding },
+    props: { remote, host: onboarding?.host ?? host, tile, hideRecommended: Boolean(onboarding), onCustomAcp: () => openAcp(), onEditAcp: openAcp, onAdding: setAdding },
     onConfirm: (added) => onboarding?.onAdded(added),
     onCancel: "disable",
   });
-  /** Saves, then waits for the list that shows it, so an edit never flickers back. */
   const saver = (write: (changes: RecordChanges) => Promise<unknown>, queryKey: readonly unknown[]) => async (changes: RecordChanges) => {
     await write(changes);
     await queryClient.refetchQueries({ queryKey });
   };
 
   const hidden = uiState?.hiddenAgents ?? [];
-  // `opencode` turned off every provider found in OpenCode at once, before each had its own switch.
   const legacyFound = hidden.includes("opencode") ? found.map((provider) => `opencode:${provider.id}`) : [];
   const turnedOff = new Set([...hidden, ...legacyFound]);
-  /** Whether an agent besides the free models can start a chat, counting `turningOff` as off already. */
   const othersOn = (turningOff?: string) => {
-    // By the switches as they stand, since the agents' own `off` trails a switch until they reload.
     const agents = pickerAgents((harnesses ?? []).map((h) => ({ ...h, off: false, offProviders: [] })), records, endpoints.data ?? []);
     return agents.some((agent) => agent.provider !== "opencode" && agent.key !== turningOff && !turnedOff.has(agent.key));
   };
@@ -598,14 +574,11 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
     const current = [...hidden.filter((id) => id !== "opencode" || !key.startsWith("opencode:")), ...(key.startsWith("opencode:") ? legacyFound : [])];
     const hiddenAgents = on ? current.filter((id) => id !== key) : [...new Set([...current, key])];
 
-    // Something always runs a chat: turning off the last other agent turns the free models back on.
     const freeModelsBack = !on && !othersOn(key) && !uiState.opencodeFreeModels;
-    // The agents say which are off, and the free models' list depends on their switch, so both reload.
     const reload = freeModelsBack ? () => load() : () => void queryClient.invalidateQueries({ queryKey: getHarnessesQuery().queryKey });
     mutUpdateUiState.runWithOptions(workspace, { hiddenAgents, ...(freeModelsBack ? { opencodeFreeModels: true } : {}) }, { onSuccessData: reload });
   };
   const freeModelsLocked = !othersOn();
-  /** A row's switch, once the switches have loaded. */
   const agentSwitch = (key: string, name: string) => uiState && (
     <Switch type="button" checked={!turnedOff.has(key)} aria-label={m.settings_agent_use({ name })} onClick={() => switchAgent(key, turnedOff.has(key))} />
   );
@@ -617,7 +590,6 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
     controls: elementId(`agent-details-${id}`),
     onToggle: () => setActive((current) => current === id ? null : id),
   });
-  /** A name the same as the agent's own is no name of the user's, so it clears. */
   const saveLabel = (key: string, ownName: string, queryKey: readonly unknown[], definition?: AcpDefinition) => saver(async ({ name, icon, logo }) => {
     if (definition && name !== undefined) {
       const { id, ...fields } = definition;
@@ -641,7 +613,7 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
       <Button size="small" onClick={openSignIn} aria-haspopup="dialog">{m.harness_setup_login()}</Button>
     );
     if (h.profile) {
-      const profile = h.profile;
+      const { profile } = h;
       const remove = () => confirmRemove(profile.name, () => api.removeAgentProfile(profile.id));
       const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || status.label;
       return (
@@ -686,7 +658,6 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
         : `${account} · ${available}`;
     const ownName = presets.data?.find((preset) => preset.setupUrl === h.setupUrl)?.name ?? h.name;
     const name = h.label?.name ?? ownName;
-    // OpenCode's own row stands for a fault its providers hit; their rows carry the switches.
     const switchable = h.id !== "opencode";
     const replaceKey = h.id.startsWith("acp:") && Boolean(h.authEnvKey) && h.agentReady && !h.catalogPending;
     const remove = acp ? () => confirmRemove(name, () => mutRemoveAcpHarness.runAsHeadlessPromise(workspace, acp.id, {}))
@@ -906,7 +877,6 @@ export function AgentList({ remote, onboarding, onOpenEnvVar }: {
 
   const addButton = <Button onClick={() => openAdd()} disabled={!harnesses} aria-haspopup="dialog"><Plus size={14} />{m.harness_add()}</Button>;
   const anyAdded = rows.length > 0 || records.length > 0 || Boolean(endpoints.data?.length) || found.length > 0;
-  // A few of the providers Other providers offers, stacked like avatars.
   const otherProviders = (
     <span aria-hidden="true" className="flex shrink-0">
       {(["deepseek", "kimi", "grok"] as const).map((brand) => (
@@ -996,7 +966,6 @@ function AgentRowButton({ expanded, controls, onToggle, mark, name, detail, warn
 
 type RecordChanges = { name?: string; icon?: AgentIcon; logo?: string | null };
 
-/** How many models an agent offers, as the model picker counts them; hovering lists them. */
 function ModelCount({ harness, models }: { harness: string; models: HarnessModel[] }) {
   const lines = agentModelLines(harness, models);
   const shown = lines.slice(0, 15).map((line) => tidyModelName(line.label));
@@ -1008,30 +977,23 @@ function ModelCount({ harness, models }: { harness: string; models: HarnessModel
   );
 }
 
-/** An agent OpenResearch keeps: its icon and name, which its details edit in place. */
 function RecordRow({ expandable, expanded, controls, onToggle, icon, brand, logo, name, detail, off = false, warn, action, onRemove, onSave, children }: {
-  /** Whether the row opens its details, or shows only its name and action unless it needs attention. */
   expandable: boolean;
   expanded: boolean;
   controls: string;
   onToggle: () => void;
   icon: AgentIcon;
   brand: Logo;
-  /** The logo pinned on this row. */
   logo?: string;
   name: string;
   detail: ReactNode;
-  /** Turned off, which its detail says in place of the rest. */
   off?: boolean;
   warn: boolean;
-  /** What the row needs first, beside its chevron. */
   action: ReactNode;
-  /** Removes the agent after a confirm; a row that doesn't open its details offers it beside the action. */
   onRemove?: () => void;
   onSave: (changes: RecordChanges) => Promise<void>;
   children: ReactNode;
 }) {
-  // Shown while a save is on its way, so a pick or a rename holds instead of flickering back.
   const [picked, setPicked] = useState<{ icon: AgentIcon; logo?: string | null } | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
   const latestIcon = useRef(0);
@@ -1052,7 +1014,7 @@ function RecordRow({ expandable, expanded, controls, onToggle, icon, brand, logo
           <AgentIconTile icon={icon} brand={brand} outline={false} />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="font-medium">{name}</span>
-            <span dir="auto" className={cn("wrap-anywhere text-sm", warn ? "text-accent-amber" : "text-subtext")}>{shownDetail}</span>
+            <span dir="auto" className="wrap-anywhere text-sm text-subtext">{shownDetail}</span>
           </span>
           {(action || onRemove) && (
             <div className="flex shrink-0 items-center gap-2">
@@ -1166,17 +1128,13 @@ function EndpointRow({ connection, harnessReady, availableModels, checking, unkn
   );
 }
 
-/** Labs whose free models the Free Models row names before others'. */
 const FEATURED_FREE_LABS: readonly string[] = ["deepseek", "thinkingmachines"];
 
-/** OpenCode's install for the free models while OpenCode is missing: what stopped it, and how to start it again. */
 type FreeModelsInstall = { error: string | null; onInstall: () => void };
 
-/** OpenCode's free models: on until switched off here, or as OpenCode Go is added. Until OpenCode is installed, `install` stands in for the switch. */
 function FreeModelsRow({ expandable = true, models, locked, install, onChange }: {
   expandable?: boolean;
   models: HarnessModel[];
-  /** Nothing else can start a chat, so the free models stay on. */
   locked: boolean;
   install?: FreeModelsInstall;
   onChange: () => void;
@@ -1184,10 +1142,8 @@ function FreeModelsRow({ expandable = true, models, locked, install, onChange }:
   const workspace = useWorkspace();
   const { data: uiState } = useQuery(workspace.queries.getUiStateQuery());
   if (!uiState) return null;
-  // Lines up with the switches of rows that also have a chevron.
   const end = expandable ? "me-6.5" : undefined;
 
-  // Two the user may know by their lab, featured labs first, named inline in the sentence the message words around them.
   const labRank = (model: HarnessModel) => {
     const rank = FEATURED_FREE_LABS.indexOf(modelLab(model, "opencode") ?? "");
     return rank < 0 ? FEATURED_FREE_LABS.length : rank;
@@ -1199,7 +1155,7 @@ function FreeModelsRow({ expandable = true, models, locked, install, onChange }:
   const slot = "\u0000";
   const sentence = m.settings_free_models_list({ first: slot, second: slot }).split(slot);
   const description = named.length === 2 ? sentence.flatMap((text, index) => {
-    const line = named[index];
+    const line = named.at(index);
     const model = line && (
       <span key={line.key} className="inline-flex items-center gap-1 align-bottom text-text">
         <ModelMark model={line.offers[0].model} harness="opencode" size={12} />{tidyModelName(line.label)}
@@ -1218,7 +1174,6 @@ function FreeModelsRow({ expandable = true, models, locked, install, onChange }:
         {install ? (
           <Button size="small" className={end} onClick={install.onInstall}>{install.error ? m.app_retry() : m.harness_setup_install()}</Button>
         ) : locked && uiState.opencodeFreeModels ? (
-          // Focusable and hoverable while it can't change, so the reason reaches the user.
           <Tooltip interactive content={m.settings_free_models_locked()} className={cn("rounded-full", end)}>
             <Switch type="button" className="cursor-default opacity-45" checked aria-disabled aria-label={m.settings_free_models()} aria-description={m.settings_free_models_locked()} />
           </Tooltip>
@@ -1256,7 +1211,6 @@ function NestedDelegationRow() {
   );
 }
 
-/** Whether a cheap model watches runs and keeps chats' status, and whether new chats keep one; an older server has neither row. */
 export function RunWatchingRow() {
   const workspace = useWorkspace();
   const { data: uiState } = useQuery(workspace.queries.getUiStateQuery());
@@ -1295,7 +1249,6 @@ export function RunWatchingRow() {
   );
 }
 
-/** The model that reviews OpenCode's Auto requests; the chat's own until one is picked. */
 function AutoReviewerRow() {
   const workspace = useWorkspace();
   const { data: uiState } = useQuery(workspace.queries.getUiStateQuery());
@@ -1337,8 +1290,6 @@ function AutoReviewerRow() {
   );
 }
 
-// --- compute (kubernetes) -------------------------------------------------------
-
 function K8sHealthBadge({ s }: { s: K8sSettings }) {
   const p = s.preflight;
   if (!p.kubectlFound) return <Badge variant="error">{m.settings_page_kubectl_not_found()}</Badge>;
@@ -1374,7 +1325,7 @@ function K8sSection({
       context === (previous.context ?? "") && namespace.trim() === previous.namespace
     ))) {
       setContext(settings.context ?? "");
-      setNamespace(settings.namespace ?? "");
+      setNamespace(settings.namespace);
     }
   }, [settings, context, namespace]);
 
@@ -1441,7 +1392,7 @@ function K8sSection({
           {unchanged && !checking && !saving && settings.preflight.error && (
             <p className={`${COMPUTE_DIAGNOSTIC_CLASS_NAME} break-words`}>{settings.preflight.error}</p>
           )}
-          <form className="mt-5 flex flex-col gap-4" onSubmit={submit}>
+          <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
             <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
               {m.settings_page_context()}
               <OptionPicker
@@ -1489,8 +1440,6 @@ function K8sSection({
     </>
   );
 }
-
-// --- compute (modal) ------------------------------------------------------------
 
 function ModalSection() {
   const workspace = useWorkspace();
@@ -1553,7 +1502,7 @@ function ModalSection() {
         </dl>
       )}
       {s?.processEnv && <p className="mt-2 mb-0 text-sm text-subtext">{m.settings_modal_env_override()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={submit}>
+      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {s?.tokenConfigured ? m.settings_modal_replace_id() : m.settings_modal_token_id()}
           <Input type="password" value={tokenId} onChange={(event) => setTokenId(event.target.value)}
@@ -1581,9 +1530,6 @@ function ModalSection() {
   );
 }
 
-// --- compute (vercel) ------------------------------------------------------------
-
-/** Offered when the team has no project by this name; orx creates it on save. */
 const VERCEL_NEW_PROJECT = "openresearch";
 
 const VERCEL_PLAN_LIMITS: Record<VercelPlan, () => string> = {
@@ -1685,7 +1631,7 @@ function VercelSection() {
       </dl>
       {locked && <p className={SETTINGS_NOTE_CLASS_NAME}>{m.settings_vercel_env_override()}</p>}
       {!locked && s.oidc && <p className={SETTINGS_NOTE_CLASS_NAME}>{m.settings_vercel_replaces_oidc()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={submit}>
+      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {s.maskedToken ? m.settings_replace_token() : m.settings_vercel_access_token()}
           <Input
@@ -1751,8 +1697,6 @@ function VercelSection() {
   );
 }
 
-// --- compute (ssh) ---------------------------------------------------------------
-
 const CONNECTION_BADGE_IDLE_CLASS = "rounded-sm border-border-strong bg-surface text-subtext";
 const CONNECTION_BADGE_CONNECTING_CLASS = "rounded-sm border-accent-blue bg-accent-blue-subtle text-accent-blue";
 const SSH_MASTER_POLL_MS = 5_000;
@@ -1771,7 +1715,6 @@ function useSshMasterStatuses(hosts: string[]) {
   return [statuses, markRunning] as const;
 }
 
-/** The run engine's view of a host, when it has one worth showing over the last manual check. */
 function EngineHostCell({ host }: { host: EngineHost }) {
   let badge = <Badge className="rounded-sm" variant="success">{m.settings_host_connected()}</Badge>;
   let note: string | null = null;
@@ -1838,8 +1781,8 @@ function SshSection() {
   const hostsOptions = getSshSettingsQuery();
   const hostsQuery = useQuery(hostsOptions);
   const hosts = hostsQuery.data?.hosts ?? (hostsQuery.isError ? [] : null);
-  const [tests, setTests] = useState<Record<string, SshExecutionPreflight>>({});
-  const [drafts, setDrafts] = useState<Record<string, string | null>>({});
+  const [tests, setTests] = useState<Partial<Record<string, SshExecutionPreflight>>>({});
+  const [drafts, setDrafts] = useState<Partial<Record<string, string | null>>>({});
   const activeAttempt = useRef(0);
   const [probing, setProbing] = useState(false);
   const [expandedHosts, setExpandedHosts] = useState<Record<string, boolean>>({});
@@ -1867,7 +1810,6 @@ function SshSection() {
     setExpandedHosts((expanded) => ({ ...expanded, [host]: true }));
   }
 
-  // A run's Connect lands here: start that host's flow and bring its row into view.
   useEffect(() => {
     const take = () => {
       const host = takeHostConnect();
@@ -1877,9 +1819,8 @@ function SshSection() {
     };
     take();
     return onHostConnectRequest(take);
-  }, []);
+  }, [takeHostConnect, onHostConnectRequest, elementId]);
 
-  /** Retry and Test on key hosts: one request, its error shown under the host's row. */
   async function hostAction(host: string, action: () => Promise<void>) {
     setBusyHost(host);
     setHostError(null);
@@ -1913,13 +1854,15 @@ function SshSection() {
   return (
     <>
       {hostsQuery.error && <p className="text-sm text-accent-red">{hostsQuery.error.message}</p>}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        {hostsQuery.data && <SshDefaultHost settings={hostsQuery.data} />}
-        <Button variant="ghost" className="ms-auto" onClick={() => showSshConfigDialog(dialogs)}>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Button onClick={() => showRemoteHostDialog(dialogs, { forCompute: true })} aria-haspopup="dialog">
+          <Plus size={14} />{m.compute_add_ssh_machine()}
+        </Button>
+        <Button variant="ghost" onClick={() => showSshConfigDialog(dialogs)}>
           <Settings size={14} /> {m.ssh_configure_hosts()}
         </Button>
       </div>
-      <AddSshHost />
+      {hostsQuery.data && <div className="mb-3"><SshDefaultHost settings={hostsQuery.data} /></div>}
       {hosts === null ? (
         <LoadingRow>
           <Spinner /> {m.settings_page_reading_ssh_config()}
@@ -1929,8 +1872,8 @@ function SshSection() {
       ) : (
         <div className="border-y border-border-variant divide-y divide-border-variant">
           {hosts.map((h) => {
-            // Session-local result wins; the persisted one covers restarts.
-            const reference = drafts[h.host] === undefined ? h.container ?? null : drafts[h.host];
+            const draft = drafts[h.host];
+            const reference = draft === undefined ? h.container ?? null : draft;
             const executionTest = tests[h.host];
             const containerTest = reference !== null && executionTest?.container?.reference === reference.trim()
               ? executionTest : undefined;
@@ -1941,11 +1884,9 @@ function SshSection() {
             const connectionError = hostTest?.error || containerError;
             const connecting = connectingHost === h.host;
             const engine = engineByAlias.get(h.host);
-            // A Test run this session speaks for a connected host; trouble on the host outranks it.
             const engineShown = !connecting && engine !== undefined && ENGINE_HOST_SHOWN.has(engine.status)
               && !(engine.status === "live" && executionTest) ? engine : null;
             const keyHost = engine?.class === "key" && !engine.connectRequired;
-            // Key hosts need no Connect: Retry while backing off, otherwise Test.
             const keyAction = !keyHost || engineShown?.status === "needs_auth" ? null : engineShown?.status === "backoff" ? "retry" : "test";
             const open = expandedHosts[h.host] ?? false;
             const hasTerminal = connecting || Boolean(connectionError);
@@ -2095,9 +2036,6 @@ function SshSection() {
   );
 }
 
-// --- compute (slurm) --------------------------------------------------------------
-
-/** First failing check wins, like K8sHealthBadge. */
 function SlurmTestBadge({ test, connecting, masterRunning }: { test: SlurmPreflight | null; connecting: boolean; masterRunning: boolean | null | undefined }) {
   if (connecting) return <Badge className={CONNECTION_BADGE_CONNECTING_CLASS}>{m.settings_connecting()}</Badge>;
   if (test === null) return <Badge className={CONNECTION_BADGE_IDLE_CLASS}>{m.settings_page_not_checked()}</Badge>;
@@ -2108,10 +2046,8 @@ function SlurmTestBadge({ test, connecting, masterRunning }: { test: SlurmPrefli
   return <Badge className="rounded-sm" variant="success">{m.settings_page_ready()}</Badge>;
 }
 
-/** Save-request fields the Slurm form shows rejections under; any other goes by Save. */
 const SLURM_FIELDS_WITH_ERRORS = ["qos", "timeLimit", "mem", "sbatchArgs"];
 
-/** Not translated: an sbatch option is written the same in every language. */
 const SBATCH_OPTION_EXAMPLE = "--rsc p=1:g=1";
 
 function SlurmSection() {
@@ -2133,7 +2069,7 @@ function SlurmSection() {
   const [requestOneTask, setRequestOneTask] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<string, string[]>>>({});
   const [test, setTest] = useState<SlurmPreflight | null>(null);
   const [connecting, setConnecting] = useState(false);
   const [connectionFailed, setConnectionFailed] = useState(false);
@@ -2187,10 +2123,11 @@ function SlurmSection() {
   const launchOptions = settings?.sbatchArgs !== undefined;
 
   const previousSettings = useRef<SlurmSettings | null>(null);
+  const editsMatch = useEffectEvent(matchesSaved);
   useEffect(() => {
     const previous = previousSettings.current;
     previousSettings.current = settings;
-    if (settings && (!previous || matchesSaved(previous))) showSaved(settings);
+    if (settings && (!previous || editsMatch(previous))) showSaved(settings);
   }, [settings]);
 
   const unchanged = settings !== null && matchesSaved(settings);
@@ -2207,7 +2144,6 @@ function SlurmSection() {
         partition: partition.trim(),
         account: account.trim(),
         timeLimit: timeLimit.trim(),
-        // Blank means "clear it"; the API reads 0 as back-to-partition-default.
         cpusPerTask: Number(cpusPerTask.trim()) || 0,
         mem: mem.trim(),
         ...(launchOptions && { qos: qos.trim(), sbatchArgs: sbatchArgList, requestOneTask }),
@@ -2235,7 +2171,7 @@ function SlurmSection() {
       ) : (
         <>
           {!connecting && test?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{test.error}</p>}
-          <form className={FORM_CLASS_NAME} onSubmit={submit}>
+          <form className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
             <div className="max-w-xl">
               <label>
                 {m.settings_page_login_node()}
@@ -2517,7 +2453,7 @@ function RaySection() {
       ) : (
         <>
           {preflight?.error && <p className={COMPUTE_DIAGNOSTIC_CLASS_NAME}>{preflight.error}</p>}
-          <form className={FORM_CLASS_NAME} onSubmit={submit}>
+          <form className={FORM_CLASS_NAME} onSubmit={(e) => void submit(e)}>
             <label>
               {m.settings_page_jobs_dashboard_url()}
               <Input
@@ -2569,8 +2505,6 @@ function PreflightBadge({ test }: { test: "testing" | { reachable: boolean } | n
   return <Badge variant="error">{m.settings_page_failed()}</Badge>;
 }
 
-// --- compute (openresearch) ---------------------------------------------------------
-
 function OpenResearchSection({ remote }: { remote: boolean }) {
   const { getOpenResearchSettingsQuery } = useWorkspace().queries;
 
@@ -2579,7 +2513,6 @@ function OpenResearchSection({ remote }: { remote: boolean }) {
   const { useOpenResearchAccount, useAlphaXivFolders } = owner.queries;
   const openSignIn = useSignIn();
   const accountQuery = useOpenResearchAccount();
-  // A remote workspace's settings come from the remote host but its account from this machine; don't pair them.
   const account = remote ? undefined : accountQuery.data;
   const accountFailed = !remote && accountQuery.isError;
   const folders = useAlphaXivFolders();
@@ -2699,8 +2632,6 @@ function OpenResearchSection({ remote }: { remote: boolean }) {
   );
 }
 
-// --- compute -----------------------------------------------------------------
-
 const TARGET_CARD_DESCRIPTIONS: Record<ComputeTargetId, () => string> = {
   local: m.compute_description_local,
   ssh: m.compute_description_ssh,
@@ -2714,7 +2645,6 @@ const TARGET_CARD_DESCRIPTIONS: Record<ComputeTargetId, () => string> = {
   openresearch: m.compute_description_openresearch,
 };
 
-/** Kind strings from the runs table — reuses the instances-table logos. */
 const TARGET_KIND: Record<ComputeTargetId, string> = {
   local: "local_job",
   tinker: "tinker_job",
@@ -2728,7 +2658,6 @@ const TARGET_KIND: Record<ComputeTargetId, string> = {
   openresearch: "openresearch_job",
 };
 
-/** Backends whose launches take --flavor; mirrors the server's validation. */
 const FLAVORED_TARGETS: ComputeTargetId[] = [
   "hf",
   "modal",
@@ -2737,7 +2666,6 @@ const FLAVORED_TARGETS: ComputeTargetId[] = [
   "vercel",
   "openresearch",
 ];
-/** Of those, the ones where a launch *requires* a flavor. */
 const FLAVOR_REQUIRED: ComputeTargetId[] = ["hf", "modal", "openresearch"];
 
 const FLAVOR_SUGGESTIONS: Partial<Record<ComputeTargetId, string[]>> = {
@@ -2771,12 +2699,33 @@ function machineDefault(settings: ComputeSettings): ComputeDefault {
   };
 }
 
-function computeLabel(target: ComputeDefault) {
-  const destination = TARGET_LABELS[target.backend]();
+function useTargetHost() {
+  const machines = useMachines();
+  const { identity } = useWorkspace();
+  const runtime = useContext(RuntimeContext);
+  const session = machines.machines.find((entry) => entry.workspace.identity === identity)?.session;
+  const standaloneHost = !machines.canSwitch && runtime?.kind === "ssh" ? runtime.session.host : null;
+  return session?.host ?? standaloneHost;
+}
+
+function useTargetLabel() {
+  const machine = useMachines().machineName(useTargetHost() ?? "local");
+  return (id: ComputeTargetId) => id === "local" ? machine : TARGET_LABELS[id]();
+}
+
+function TargetLogo({ id, size }: { id: ComputeTargetId; size: number }) {
+  const { LocalIcon } = useMachines();
+  const host = useTargetHost();
+  if (id !== "local") return <BackendLogo kind={TARGET_KIND[id]} size={size} />;
+  const Icon = host ? Server : LocalIcon;
+  return <Icon size={size} strokeWidth={1.5} aria-hidden="true" />;
+}
+
+function computeLabel(target: ComputeDefault, targetLabel: (id: ComputeTargetId) => string) {
+  const destination = targetLabel(target.backend);
   return target.flavor ? `${destination} · ${target.flavor}` : destination;
 }
 
-/** A project setting that follows the default until the project sets its own. */
 function ProjectSettingRow({
   title,
   own,
@@ -2786,7 +2735,6 @@ function ProjectSettingRow({
 }: {
   title: string;
   own: boolean;
-  /** How the default reads, for the line under an overridden setting. */
   defaultValue: string;
   onReset: () => void;
   children: ReactNode;
@@ -2814,12 +2762,13 @@ function ProjectSettingRow({
 
 function ProjectComputeDefault({ settings, project, title }: { settings: ComputeSettings; project: Project; title: string }) {
   const workspace = useWorkspace();
+  const targetLabel = useTargetLabel();
   const own = settings.projectDefault ?? null;
   const fallback = machineDefault(settings);
   const save = (compute: ComputeDefault | null) =>
     mutUpdateProjectSettings.runAsHeadlessPromise(workspace, project.id, { compute }, {});
   return (
-    <ProjectSettingRow title={title} own={own !== null} defaultValue={computeLabel(fallback)} onReset={() => void save(null).catch(showSaveError)}>
+    <ProjectSettingRow title={title} own={own !== null} defaultValue={computeLabel(fallback, targetLabel)} onReset={() => void save(null).catch(showSaveError)}>
       <DestinationPicker settings={settings} value={own} fallback={fallback} label={title} onSave={save} />
     </ProjectSettingRow>
   );
@@ -2829,7 +2778,6 @@ function showSaveError(error: unknown) {
   showAlert(error instanceof Error ? error.message : String(error), "error");
 }
 
-/** Where new runs go: the project's own default when one is open, then the one for all projects. */
 function DefaultComputeSection({ settings, project }: { settings: ComputeSettings; project: Project | null }) {
   const workspace = useWorkspace();
   const saveMachine = (target: ComputeDefault | null) =>
@@ -2855,10 +2803,6 @@ function DefaultComputeSection({ settings, project }: { settings: ComputeSetting
 
 const DEFAULT_TARGET_ID = "__default__";
 
-/**
- * Picks a default compute target. With `fallback`, the first choice follows it and
- * saves as `null`; `value` is null while it does.
- */
 function DestinationPicker({
   settings,
   value,
@@ -2879,12 +2823,13 @@ function DestinationPicker({
   const [customFlavor, setCustomFlavor] = useState(isCustomFlavor(savedBackend, savedFlavor));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const targetLabel = useTargetLabel();
   const target = settings.targets.find((candidate) => candidate.id === backend);
   const targetChoices = settings.targets
     .filter((candidate) => candidate.configured || candidate.id === savedBackend)
-    .map((choice) => ({ id: choice.id, label: TARGET_LABELS[choice.id]() }));
+    .map((choice) => ({ id: choice.id, label: targetLabel(choice.id) }));
   const choices = fallback
-    ? [{ id: DEFAULT_TARGET_ID, label: m.project_setting_default_choice({ value: computeLabel(fallback) }) }, ...targetChoices]
+    ? [{ id: DEFAULT_TARGET_ID, label: m.project_setting_default_choice({ value: computeLabel(fallback, targetLabel) }) }, ...targetChoices]
     : targetChoices;
   const picked = backend === DEFAULT_TARGET_ID ? null : backend;
   const flavored = picked !== null && FLAVORED_TARGETS.includes(picked);
@@ -2892,7 +2837,7 @@ function DestinationPicker({
   const flavorSuggestions = picked ? FLAVOR_SUGGESTIONS[picked] ?? [] : [];
   const unchanged =
     backend === savedBackend && (!flavored || flavor.trim() === savedFlavor);
-  const destination = picked ? TARGET_LABELS[picked]() : "";
+  const destination = picked ? targetLabel(picked) : "";
   const usage = picked ? TARGET_USAGE[picked] : undefined;
   const helperText =
     saving
@@ -2975,7 +2920,7 @@ function DestinationPicker({
             disabled={saving}
             renderIcon={(choice) => {
               const id = choice.id === DEFAULT_TARGET_ID ? fallback?.backend : choice.id;
-              return id ? <BackendLogo kind={TARGET_KIND[id as ComputeTargetId]} size={16} /> : null;
+              return id ? <TargetLogo id={id as ComputeTargetId} size={16} /> : null;
             }}
             onSelect={changeBackend}
           />
@@ -3054,89 +2999,69 @@ function DestinationPicker({
   );
 }
 
-function TargetTile({
+function ComputeRow({
   target,
+  name,
   isDefault,
-  summary,
+  detail,
   attention,
   onOpen,
   onOpenEnvironment,
 }: {
   target: ComputeTargetSummary;
+  name: string;
   isDefault: boolean;
-  summary?: string;
-  /** A problem on this target that needs the user, such as a host waiting for Connect. */
+  detail: string;
   attention?: string;
   onOpen?: () => void;
   onOpenEnvironment: () => void;
 }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
 
-  const summaryId = elementId(`compute-${target.id}-summary`);
-  const setupLabel = target.unverified
-    ? m.settings_check_setup()
-    : target.id === "openresearch" && !target.signedIn
-      ? m.settings_sign_in()
-      : target.id === "ray"
-        ? m.settings_connect()
-        : m.settings_set_up();
+  const detailId = elementId(`compute-${target.id}-detail`);
+  const openable = Boolean(onOpen) && target.enabled;
 
   return (
-    <div
-      className={`group relative flex min-h-41 w-full flex-col items-start rounded-lg border border-border bg-background p-5 text-start font-sans ${onOpen && target.enabled ? "transition-colors duration-120 ease-standard hover:border-border-hover-strong hover:bg-surface" : ""} ${!target.enabled ? "opacity-52" : ""}`}
-    >
+    <div className={cn(AGENT_CARD_CLASS_NAME, "relative", openable && "transition-colors duration-120 ease-standard hover:bg-surface", !target.enabled && "opacity-52")}>
       {onOpen && (
         <button
           type="button"
-          className="absolute inset-0 z-10 rounded-lg focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-2 disabled:cursor-default"
+          className="absolute inset-0 z-10 rounded-lg focus-visible:outline-2 focus-visible:outline-focus focus-visible:outline-offset-[-2px] disabled:cursor-default"
           onClick={onOpen}
           disabled={!target.enabled}
-          aria-label={TARGET_LABELS[target.id]()}
-          aria-describedby={summaryId}
+          aria-label={name}
+          aria-describedby={detailId}
           aria-haspopup={QUICK_SETUP_TARGETS.includes(target.id) ? "dialog" : undefined}
         />
       )}
-      <span className="flex h-16 w-40 flex-none items-center justify-start">
-        <BackendLogo kind={TARGET_KIND[target.id]} size={48} />
-      </span>
-      <span className="mt-5 text-lg font-semibold text-text">{TARGET_LABELS[target.id]()}</span>
-      <span className="mt-1 line-clamp-2 min-h-9 text-sm leading-normal text-text">
-        {TARGET_CARD_DESCRIPTIONS[target.id]()}
-      </span>
-      <span id={summaryId} className="mt-2 line-clamp-2 min-h-8 text-xs leading-normal text-subtext">
-        {target.fromEnvironmentTab ? (
-          <>
-            {target.id === "tinker" ? m.settings_key_from() : m.settings_token_from()}{" "}
-            <button
-              type="button"
-              className="relative z-20 text-accent-blue-strong underline-offset-2 hover:underline"
-              onClick={onOpenEnvironment}
-            >
-              {m.settings_environment_tab()}
-            </button>
-          </>
-        ) : summary ?? target.summary}
-      </span>
-      {attention && <span className="mt-1 text-xs font-medium text-accent-amber">{attention}</span>}
-      <span className="mt-auto flex w-full items-center justify-between gap-3 pt-3 text-sm">
-        <span className={isDefault ? "font-medium text-text" : "text-subtext"}>
-          {isDefault
-            ? m.settings_page_default_808d7dc()
-            : target.configured
-              ? !onOpen || QUICK_SETUP_TARGETS.includes(target.id)
-                ? m.settings_page_ready_to_use()
-                : m.settings_view_settings()
-              : setupLabel}
-        </span>
-        {onOpen && (
-          <span className="text-subtext transition-transform duration-120 ease-standard group-hover:translate-x-0.5" aria-hidden="true">
-            <ArrowRight size={16} />
+      <div className={AGENT_ROW_CLASS_NAME}>
+        <AgentIconTile icon={BRAND_ICON} brand={(size) => <TargetLogo id={target.id} size={size} />} outline={false} />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span dir="auto" className="font-medium">{name}</span>
+          <span id={detailId} dir="auto" className="wrap-anywhere text-sm text-subtext">
+            {target.fromEnvironmentTab ? (
+              <>
+                {target.id === "tinker" ? m.settings_key_from() : m.settings_token_from()}{" "}
+                <button
+                  type="button"
+                  className="relative z-20 text-accent-blue-strong underline-offset-2 hover:underline"
+                  onClick={onOpenEnvironment}
+                >
+                  {m.settings_environment_tab()}
+                </button>
+              </>
+            ) : target.enabled ? detail : target.disabledReason ?? detail}
           </span>
-        )}
-      </span>
+          {attention && <span className="text-sm text-accent-amber">{attention}</span>}
+        </span>
+        {isDefault && <Badge size="small" className="shrink-0">{m.settings_page_default_808d7dc()}</Badge>}
+        {onOpen && <ChevronRight size={16} aria-hidden="true" className="shrink-0 text-muted rtl:rotate-180" />}
+      </div>
     </div>
   );
 }
+
+const BACKEND_SECTION_CLASS_NAME = "font-sans text-base text-text [&_.settings-card]:mb-0 [&_.settings-form]:mt-6 [&_.settings-form]:border-t-0 [&_.settings-form]:pt-0 [&>.settings-form:first-child]:mt-0 [&>div:first-child]:border-t-0";
 
 function BackendDetailPage({
   target,
@@ -3161,7 +3086,7 @@ function BackendDetailPage({
       <div className="flex items-center justify-between gap-6">
         <div className="flex min-w-0 items-center gap-3">
           <span className="flex h-10 w-10 flex-none items-center justify-center">
-            <BackendLogo kind={TARGET_KIND[target.id]} size={36} />
+            <TargetLogo id={target.id} size={36} />
           </span>
           <h2 className="m-0 min-w-0 text-2xl">{TARGET_LABELS[target.id]()}</h2>
         </div>
@@ -3171,7 +3096,7 @@ function BackendDetailPage({
           </Badge>
         )}
       </div>
-      <div className="mt-6 font-sans text-base text-text [&_.settings-card]:mb-0 [&_.settings-form]:mt-6 [&_.settings-form]:border-t-0 [&_.settings-form]:pt-0 [&>.settings-form:first-child]:mt-0 [&>div:first-child]:border-t-0">
+      <div className={cn("mt-6", BACKEND_SECTION_CLASS_NAME)}>
         {target.id === "ssh" && <SshSection />}
         {target.id === "slurm" && <SlurmSection />}
         {target.id === "openresearch" && <OpenResearchSection remote={remote} />}
@@ -3180,44 +3105,124 @@ function BackendDetailPage({
   );
 }
 
-function QuickSetupDialog({ targetId, projectId, remote, cancel, isDisabled, onEditState }: DialogContentProps<void> & {
-  targetId: ComputeTargetId;
+const COMPUTE_CATALOG: { heading: () => string; targets: ComputeTargetId[] }[] = [
+  { heading: m.compute_catalog_own, targets: ["ssh", "slurm", "k8s", "ray"] },
+  { heading: m.compute_catalog_cloud, targets: ["openresearch", "modal", "hf", "vercel", "tinker"] },
+];
+
+type EditState = { dirty: boolean; saving: boolean };
+
+function ComputeSetupDialog({ targetId: openedTarget, projectId, remote, cancel, isDisabled, onEditState }: DialogContentProps<void> & {
+  targetId: ComputeTargetId | null;
   projectId: string | undefined;
   remote: boolean;
-  onEditState: (state: { dirty: boolean; saving: boolean }) => void;
+  onEditState: (state: EditState) => void;
 }) {
-  const { getComputeSettingsQuery } = useWorkspace().queries;
+  const workspace = useWorkspace();
+  const { dialogs } = workspace;
 
-  const { data: settings } = useQuery(getComputeSettingsQuery(projectId));
+  const settingsQuery = useQuery(workspace.queries.getComputeSettingsQuery(projectId));
+  const settings = settingsQuery.data ?? null;
+  const [targetId, setTargetId] = useState(openedTarget);
+  const [editState, setEditState] = useState<EditState>({ dirty: false, saving: false });
   const target = settings?.targets.find((item) => item.id === targetId);
-  const [editState, setEditState] = useState({ dirty: false, saving: false });
 
-  const updateEditState = useCallback((state: { dirty: boolean; saving: boolean }) => {
+  const updateEditState = useCallback((state: EditState) => {
     setEditState(state);
     onEditState(state);
   }, [onEditState]);
 
-  return <DialogContent className="w-140 max-h-[calc(100vh_-_40px)] overflow-y-auto p-5">
-      <div className="mb-5 flex items-center justify-between gap-4">
-        <div className="flex min-w-0 items-center gap-3">
-          <BackendLogo kind={TARGET_KIND[targetId]} size={32} />
-          <DialogTitle>
-            {TARGET_LABELS[targetId]()}
-          </DialogTitle>
-        </div>
-        <Tooltip interactive content={m.app_close_panel()}>
-          <IconButton aria-label={m.app_close_panel()} onClick={cancel} disabled={isDisabled || editState.saving}>
-            <X size={14} />
-          </IconButton>
-        </Tooltip>
+  const pick = (id: ComputeTargetId) => {
+    if (id === "ssh") {
+      cancel();
+      showRemoteHostDialog(dialogs, { forCompute: true });
+      return;
+    }
+    setTargetId(id);
+  };
+
+  const back = () => {
+    const leave = () => {
+      updateEditState({ dirty: false, saving: false });
+      setTargetId(null);
+    };
+    if (!editState.dirty) {
+      leave();
+      return;
+    }
+    dialogs.showConfirmDialog({
+      title: TARGET_LABELS.k8s(),
+      description: m.settings_k8s_discard_changes(),
+      destructive: true,
+      onConfirm: leave,
+      onCancel: "close",
+    });
+  };
+
+  const catalog = settings && COMPUTE_CATALOG.map((group) => {
+    const choices = group.targets.flatMap((id) => {
+      const candidate = settings.targets.find((item) => item.id === id);
+      if (!candidate || (candidate.configured && id !== "ssh")) return [];
+      return [{
+        key: id,
+        name: id === "ssh" ? m.compute_ssh_machine() : TARGET_LABELS[id](),
+        blurb: candidate.enabled ? TARGET_CARD_DESCRIPTIONS[id]() : candidate.disabledReason ?? TARGET_CARD_DESCRIPTIONS[id](),
+        mark: <TargetLogo id={id} size={24} />,
+        unavailable: !candidate.enabled,
+        select: () => pick(id),
+      }];
+    });
+    if (choices.length === 0) return null;
+    return (
+      <section key={group.targets[0]} className="mt-5 first:mt-0">
+        <h3 className="mt-0 mb-2 text-sm font-medium text-subtext">{group.heading()}</h3>
+        <ChoiceGrid choices={choices} columns={2} />
+      </section>
+    );
+  });
+
+  return (
+    <DialogContent className={cn("flex max-h-[calc(100vh_-_40px)] max-w-full flex-col p-0 text-text", openedTarget ? "w-140" : "w-180")}>
+      <div className="shrink-0 border-b border-border px-5 pt-5 pb-4">
+        <DialogTitle className="m-0 flex items-center gap-2.5 text-xl font-medium">
+          {targetId && <TargetLogo id={targetId} size={24} />}
+          {targetId ? TARGET_LABELS[targetId]() : m.compute_add()}
+        </DialogTitle>
       </div>
-      {targetId === "tinker" && target && <TinkerSection target={target} />}
-      {targetId === "hf" && <HfSection remote={remote} />}
-      {targetId === "modal" && <ModalSection />}
-      {targetId === "ray" && <RaySection />}
-      {targetId === "k8s" && <K8sSection onEditState={updateEditState} />}
-      {targetId === "vercel" && <VercelSection />}
-    </DialogContent>;
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+        {settingsQuery.error && !settings ? (
+          <p role="alert" className="m-0 text-sm text-accent-red">{settingsQuery.error.message}</p>
+        ) : !settings ? (
+          <LoadingRow><Spinner /> {m.settings_page_checking_compute_targets()}</LoadingRow>
+        ) : targetId === null ? catalog : (
+          <>
+            {targetId === "tinker" && target && <TinkerSection target={target} />}
+            {targetId === "hf" && <HfSection remote={remote} />}
+            {targetId === "modal" && <ModalSection />}
+            {targetId === "ray" && <RaySection />}
+            {targetId === "k8s" && <K8sSection onEditState={updateEditState} />}
+            {targetId === "vercel" && <VercelSection />}
+            {targetId === "slurm" && <div className={BACKEND_SECTION_CLASS_NAME}><SlurmSection /></div>}
+            {targetId === "openresearch" && <div className={BACKEND_SECTION_CLASS_NAME}><OpenResearchSection remote={remote} /></div>}
+          </>
+        )}
+      </div>
+      <div className="flex shrink-0 items-center gap-2 border-t border-border px-5 py-3">
+        {targetId && !openedTarget && (
+          <Button variant="ghost" onClick={back} disabled={isDisabled || editState.saving}>
+            <ArrowLeft size={14} />{m.onboarding_back()}
+          </Button>
+        )}
+        <div className="ms-auto flex gap-2">
+          {targetId ? (
+            <Button variant="primary" onClick={cancel} disabled={isDisabled || editState.saving}>{m.status_done()}</Button>
+          ) : (
+            <Button onClick={cancel} disabled={isDisabled}>{m.settings_page_cancel()}</Button>
+          )}
+        </div>
+      </div>
+    </DialogContent>
+  );
 }
 
 function ComputeTab({
@@ -3236,6 +3241,7 @@ function ComputeTab({
   const { showCustomDialog, showConfirmDialog } = useWorkspace().dialogs;
 
   const { getComputeSettingsQuery, getLocalMachineQuery } = useWorkspace().queries;
+  const targetLabel = useTargetLabel();
 
   const settingsQuery = useQuery(getComputeSettingsQuery(project?.id));
   const settings = settingsQuery.data ?? null;
@@ -3250,61 +3256,41 @@ function ComputeTab({
     const open = () => { if (pendingHostConnect()) setSelectedTarget("ssh"); };
     open();
     return onHostConnectRequest(open);
-  }, []);
+  }, [pendingHostConnect, onHostConnectRequest]);
   const needsConnect = [...worstPerAlias(useEngineHosts() ?? []).values()].filter((host) => host.status === "needs_auth");
 
-  // Preserve server order except for the selected default, which leads its section.
-  const targets = settings ? settings.targets : null;
   const defaultBackend = settings ? (settings.projectDefault ?? machineDefault(settings)).backend : undefined;
-  const orderedTargets = targets
-    ? [...targets].sort(
-      (a, b) => Number(b.id === defaultBackend) - Number(a.id === defaultBackend),
-    )
-    : null;
-  const configuredTargets = orderedTargets?.filter((target) => target.configured) ?? [];
-  const availableTargets = orderedTargets?.filter((target) => !target.configured) ?? [];
-  const renderTarget = (target: ComputeTargetSummary) => (
-    <TargetTile
-      key={`${project?.id ?? "none"}:${target.id}`}
-      target={target}
-      isDefault={defaultBackend === target.id}
-      summary={target.id === "local" ? localMachine ? localMachineSummary(localMachine) : localMachineError ?? m.settings_page_detecting_hardware() : undefined}
-      attention={target.id !== "ssh" || needsConnect.length === 0
-        ? undefined
-        : needsConnect.length === 1
-          ? m.settings_ssh_host_needs_connect({ host: ltr(needsConnect[0].alias) })
-          : m.settings_ssh_hosts_need_connect({ count: fmtNumber(needsConnect.length) })}
-      onOpen={target.id === "local" ? undefined : () => {
-        if (!QUICK_SETUP_TARGETS.includes(target.id)) {
-          setSelectedTarget(target.id);
-          return;
-        }
-        let editState = { dirty: false, saving: false };
-        showCustomDialog({
-          component: QuickSetupDialog,
-          props: {
-            targetId: target.id,
-            projectId: project?.id,
-            remote,
-            onEditState: (state) => { editState = state; },
-          },
-          onConfirm: () => {},
-          onCancel: () => {
-            if (editState.saving) return Promise.reject();
-            if (!editState.dirty) return;
-            return new Promise<void>((resolve, reject) => showConfirmDialog({
-              title: TARGET_LABELS[target.id](),
-              description: m.settings_k8s_discard_changes(),
-              destructive: true,
-              onConfirm: resolve,
-              onCancel: reject,
-            }));
-          },
-        });
-      }}
-      onOpenEnvironment={onOpenEnvironment}
-    />
-  );
+  const listed = settings
+    ? settings.targets
+      .filter((target) => target.configured || target.unverified)
+      .sort((a, b) => Number(b.id === defaultBackend) - Number(a.id === defaultBackend))
+    : [];
+
+  const openSetup = (targetId: ComputeTargetId | null) => {
+    let editState: EditState = { dirty: false, saving: false };
+    showCustomDialog({
+      component: ComputeSetupDialog,
+      props: {
+        targetId,
+        projectId: project?.id,
+        remote,
+        onEditState: (state) => { editState = state; },
+      },
+      onConfirm: () => {},
+      onCancel: () => {
+        if (editState.saving) return Promise.reject(new Error("Compute setup is still saving"));
+        if (!editState.dirty) return;
+        return new Promise<void>((resolve, reject) => showConfirmDialog({
+          title: TARGET_LABELS.k8s(),
+          description: m.settings_k8s_discard_changes(),
+          destructive: true,
+          onConfirm: resolve,
+          onCancel: reject,
+        }));
+      },
+    });
+  };
+
   const selected = selectedTarget
     ? settings?.targets.find((target) => target.id === selectedTarget)
     : null;
@@ -3336,26 +3322,38 @@ function ComputeTab({
         <>
           <DefaultComputeSection settings={settings} project={project} />
           <section className="mb-8">
-            <h2 className="mt-0 mx-0 mb-2 text-lg">{m.settings_page_ready_to_use()}</h2>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {configuredTargets.map(renderTarget)}
+            <div className="mb-3 flex items-center justify-between gap-3">
+              <h2 className="m-0 text-lg">{m.settings_page_ready_to_use()}</h2>
+              <Button onClick={() => openSetup(null)} aria-haspopup="dialog"><Plus size={14} />{m.compute_add()}</Button>
             </div>
+            {listed.map((target) => (
+              <ComputeRow
+                key={`${project?.id ?? "none"}:${target.id}`}
+                target={target}
+                name={targetLabel(target.id)}
+                isDefault={defaultBackend === target.id}
+                detail={target.id === "local"
+                  ? localMachine ? localMachineSummary(localMachine) : localMachineError ?? m.settings_page_detecting_hardware()
+                  : target.summary}
+                attention={target.unverified
+                  ? m.settings_check_setup()
+                  : target.id !== "ssh" || needsConnect.length === 0
+                    ? undefined
+                    : needsConnect.length === 1
+                      ? m.settings_ssh_host_needs_connect({ host: ltr(needsConnect[0].alias) })
+                      : m.settings_ssh_hosts_need_connect({ count: fmtNumber(needsConnect.length) })}
+                onOpen={target.id === "local" ? undefined : QUICK_SETUP_TARGETS.includes(target.id)
+                  ? () => openSetup(target.id)
+                  : () => setSelectedTarget(target.id)}
+                onOpenEnvironment={onOpenEnvironment}
+              />
+            ))}
           </section>
-          {availableTargets.length > 0 && (
-            <section className="mb-3.5">
-              <h2 className="mt-0 mx-0 mb-2 text-lg">{m.settings_page_more_compute_options()}</h2>
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                {availableTargets.map(renderTarget)}
-              </div>
-            </section>
-          )}
         </>
       )}
     </>
   );
 }
-
-// --- compute (tinker) ----------------------------------------------------------
 
 function TinkerSection({ target }: { target: ComputeTargetSummary }) {
   const workspace = useWorkspace();
@@ -3419,7 +3417,7 @@ function TinkerSection({ target }: { target: ComputeTargetSummary }) {
         </p>
       )}
       {settings?.processEnv && <p className="mt-2 mb-0 text-sm text-subtext">{m.settings_tinker_env_override()}</p>}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={submit}>
+      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {target.configured || (settings !== null && settings.validationStatus !== "missing") ? m.settings_replace_key() : m.onboarding_api_key()}
           <Input
@@ -3443,8 +3441,6 @@ function TinkerSection({ target }: { target: ComputeTargetSummary }) {
     </>
   );
 }
-
-// --- environment ---------------------------------------------------------------
 
 function HfStatusBadge({ settings }: { settings: HfSettings }) {
   if (settings.validationStatus === "missing") return <Badge variant="warning">{m.settings_page_not_configured()}</Badge>;
@@ -3618,7 +3614,7 @@ export function HfSection({ remote }: { remote: boolean }) {
           <CommandRunTerminal run={login.run} onComplete={() => void settingsQuery.refetch()} onClose={login.clear} />
         </>
       )}
-      <form className="mt-5 flex flex-col gap-4" onSubmit={submit}>
+      <form className="mt-5 flex flex-col gap-4" onSubmit={(e) => void submit(e)}>
         <label className="flex flex-col gap-2 text-sm font-medium text-subtext">
           {settings?.configured ? m.settings_replace_token() : m.settings_new_token()}
           <Input
@@ -3643,12 +3639,8 @@ export function HfSection({ remote }: { remote: boolean }) {
   );
 }
 
-// HF user access tokens are `hf_` + alphanumeric. Compute runs resolve the
-// token strictly by the name HF_TOKEN, so an hf_… value saved under any other
-// key is invisible to them — worth a (non-blocking) warning.
 const HF_TOKEN_RE = /^hf_[A-Za-z0-9]{10,}$/;
 
-/** The wrong-key warning shown when an hf_… value is headed somewhere else. */
 function HfHintRow() {
   return (
     <tr>
@@ -3663,8 +3655,6 @@ function HfHintRow() {
   );
 }
 
-// Keys runs typically need (HF_TOKEN is also read by orx itself), always
-// shown as rows alongside custom variables.
 const RECOMMENDED_ENV_KEYS = ["TINKER_API_KEY", "HF_TOKEN", "WANDB_API_KEY"];
 
 function showEnvError(name: string, err: unknown) {
@@ -3672,7 +3662,6 @@ function showEnvError(name: string, err: unknown) {
   showAlert(message.includes(name) ? message : `${name}: ${message}`, "error");
 }
 
-/** A saved variable's description, edited in place. */
 function EnvDescription({ name, description, projectId }: { name: string; description: string; projectId?: string }) {
   const workspace = useWorkspace();
 
@@ -3708,19 +3697,14 @@ function EnvDescription({ name, description, projectId }: { name: string; descri
   );
 }
 
-/** One variable row. Set: masked value + delete. Unset: inline value input. */
 function EnvRow({
   name,
   entry,
   projectId,
-  setInProject = false,
 }: {
   name: string;
   entry: EnvVar | undefined;
-  /** The project this row's variable belongs to; none for every project's. */
   projectId?: string;
-  /** The open project saves its own value under this name. */
-  setInProject?: boolean;
 }) {
   const workspace = useWorkspace();
   const { id: elementId } = useContext(WorkspaceDomContext);
@@ -3743,7 +3727,6 @@ function EnvRow({
     setSaving(true);
     try {
       const saved = await mutSetEnvVar.runAsHeadlessPromise(workspace, { key: name, value: value.trim(), projectId }, {});
-      // The server may normalize a plain value back to what was already stored.
       const vars = projectId ? saved.projectVars : saved.vars;
       setValue(plain ? vars?.find((v) => v.key === name)?.value ?? "" : "");
     } catch (err) {
@@ -3770,7 +3753,6 @@ function EnvRow({
             <>
               {entry.maskedValue}
               {entry.inProcessEnv && <Badge>{m.settings_page_overridden_by_env()}</Badge>}
-              {!entry.inProcessEnv && setInProject && <Badge>{m.settings_env_set_in_project()}</Badge>}
             </>
           ) : (
             <Input
@@ -3792,8 +3774,7 @@ function EnvRow({
               disabled={saving}
             />
           )}
-          {plain && entry?.inProcessEnv && <Badge>{m.settings_page_overridden_by_env()}</Badge>}
-          {plain && !entry?.inProcessEnv && setInProject && <Badge>{m.settings_env_set_in_project()}</Badge>}
+          {plain && entry.inProcessEnv && <Badge>{m.settings_page_overridden_by_env()}</Badge>}
         </td>
         <td>
           {entry && !(plain && dirty && value.trim()) ? (
@@ -3821,7 +3802,6 @@ function EnvRow({
   );
 }
 
-/** The in-table row for a new custom variable (opened by "Add variable"). */
 function AddVarRow({ projectId, onDone }: { projectId?: string; onDone: () => void }) {
   const workspace = useWorkspace();
 
@@ -3909,7 +3889,6 @@ function AddVarRow({ projectId, onDone }: { projectId?: string; onDone: () => vo
 
 const ENV_TABLE_CLASS_NAME = "env-table w-full table-fixed border-collapse text-base [&_td:first-child]:w-[32%] [&_td:first-child]:wrap-anywhere [&_.badge]:ms-2 [&_td]:h-12 [&_td]:pt-0 [&_td]:pe-2.5 [&_td]:pb-0 [&_td]:ps-0 [&_td]:align-middle [&_td]:border-b [&_td]:border-b-border-variant [&_tr:last-child_td]:border-b-0 [&_td:last-child]:w-29 [&_td:last-child]:whitespace-nowrap [&_td:last-child]:text-end [&_td[colspan]]:whitespace-normal [&_td[colspan]]:text-start [&_.icon-btn]:ms-2 [&_.icon-btn]:align-middle";
 
-/** The variable an agent row opened Environment for, until its row takes focus. Each tab mounts its own view. */
 let pendingEnvFocus: string | null = null;
 
 function EnvVarsSection({ project }: { project: Project | null }) {
@@ -3925,13 +3904,11 @@ function EnvVarsSection({ project }: { project: Project | null }) {
     pendingEnvFocus = null;
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: "center" });
-  }, [loaded]);
+  }, [loaded, elementId]);
   const projectVars = settings?.projectVars ?? [];
   const loadError = settings ? null : varsQuery.error?.message ?? null;
   const [adding, setAdding] = useState(false);
-  const [addingToProject, setAddingToProject] = useState(false);
 
-  // Recommended keys first (fixed order), then custom variables in file order.
   const customKeys =
     vars === null ? [] : vars.map((v) => v.key).filter((k) => !RECOMMENDED_ENV_KEYS.includes(k));
   const names = [...RECOMMENDED_ENV_KEYS, ...customKeys];
@@ -3940,7 +3917,7 @@ function EnvVarsSection({ project }: { project: Project | null }) {
     <>
       <div className="mb-4.5 flex items-center justify-between gap-4">
         <p className="m-0 text-base leading-relaxed text-text">
-          {m.settings_page_variables_available_to_runs_and_the_research_agent()}
+          {project ? m.settings_env_project_scope_note() : m.settings_page_variables_available_to_runs_and_the_research_agent()}
         </p>
         <Button size="small" className="shrink-0"
           onClick={() => setAdding(true)}
@@ -3956,58 +3933,27 @@ function EnvVarsSection({ project }: { project: Project | null }) {
           <LoadingRow>
             <Spinner /> {m.settings_page_loading()}
           </LoadingRow>
+        ) : project && projectVars.length === 0 && !adding ? (
+          <p className="m-0 text-base text-subtext">{m.settings_env_project_empty()}</p>
         ) : (
           <table className={ENV_TABLE_CLASS_NAME}>
             <tbody>
-              {names.map((name) => (
-                <EnvRow
-                  key={name}
-                  name={name}
-                  entry={vars.find((v) => v.key === name)}
-                  setInProject={projectVars.some((v) => v.key === name)}
-                />
-              ))}
+              {project
+                ? projectVars.map((entry) => <EnvRow key={entry.key} name={entry.key} entry={entry} projectId={project.id} />)
+                : names.map((name) => <EnvRow key={name} name={name} entry={vars.find((v) => v.key === name)} />)}
               {adding && (
-                <AddVarRow onDone={() => setAdding(false)} />
+                <AddVarRow projectId={project?.id} onDone={() => setAdding(false)} />
               )}
             </tbody>
           </table>
         )}
-        {vars?.some((v) => v.key === "TRACKIO_SERVER_URL" || v.key === "TRACKIO_SPACE_ID") && (
-          // Any change to the saved Trackio values, from here or elsewhere, resets an old result.
+        {!project && vars?.some((v) => v.key === "TRACKIO_SERVER_URL" || v.key === "TRACKIO_SPACE_ID") && (
           <TrackioCheck
             key={vars.filter((v) => v.key.startsWith("TRACKIO_")).map((v) => `${v.key}=${v.value ?? v.maskedValue}`).join()}
             space={vars.some((v) => v.key === "TRACKIO_SPACE_ID")}
           />
         )}
       </div>
-      {project && settings && (
-        <>
-          <h2 dir="auto" className="mt-8">{m.settings_env_project_heading({ project: autoDir(project.name) })}</h2>
-          <div className="mb-4.5 flex items-center justify-between gap-4">
-            <p className="m-0 text-base leading-relaxed text-text">{m.settings_env_project_note()}</p>
-            <Button size="small" className="shrink-0" onClick={() => setAddingToProject(true)} disabled={addingToProject}>
-              <Plus size={12} /> {m.settings_page_add_variable()}
-            </Button>
-          </div>
-          <div className={SETTINGS_CARD_CLASS_NAME}>
-            {projectVars.length === 0 && !addingToProject ? (
-              <p className="m-0 text-base text-subtext">{m.settings_env_project_empty()}</p>
-            ) : (
-              <table className={ENV_TABLE_CLASS_NAME}>
-                <tbody>
-                  {projectVars.map((entry) => (
-                    <EnvRow key={entry.key} name={entry.key} entry={entry} projectId={project.id} />
-                  ))}
-                  {addingToProject && (
-                    <AddVarRow projectId={project.id} onDone={() => setAddingToProject(false)} />
-                  )}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </>
-      )}
     </>
   );
 }
@@ -4049,8 +3995,6 @@ function TrackioCheck({ space }: { space: boolean }) {
   );
 }
 
-// --- appearance ----------------------------------------------------------------
-
 const THEME_OPTIONS: {
   value: ThemePreference;
   label: () => string;
@@ -4088,9 +4032,9 @@ function AppearanceTab() {
   const [preference, setPreference] = useThemePreference();
   const [coloredMarkdown, setColoredMarkdown] = useColoredMarkdown();
   const [chatWidth, setChatWidth] = useChatWidth();
+  const [sidebarGrouping, setSidebarGrouping] = useSidebarGrouping();
+  const [workingPlace, setWorkingPlace] = useWorkingPlace();
 
-  // Arrow keys move selection relative to the focused radio, with focus
-  // following the new choice (WAI-ARIA radio pattern).
   const onKeyDown = (e: React.KeyboardEvent) => {
     const dir =
       e.key === "ArrowRight" || e.key === "ArrowDown"
@@ -4111,89 +4055,152 @@ function AppearanceTab() {
     radios[next]?.focus();
   };
 
+  const groupingOptions: { value: SidebarGrouping; label: () => string }[] = [
+    { value: "inbox", label: m.sidebar_one_list },
+    { value: "projects", label: m.projects_home_projects },
+  ];
+  const workingPlaceOptions: { value: WorkingPlace; label: () => string }[] = [
+    { value: "above", label: m.sidebar_working_above },
+    { value: "below", label: m.sidebar_working_below },
+    { value: "bottom", label: m.sidebar_working_bottom },
+  ];
+
   return (
-    <>
-      <h2>{m.settings_appearance_heading()}</h2>
-      <div className={`${SETTINGS_CARD_CLASS_NAME} mt-3`}>
-        <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`}>
-          <div className="project-default-title text-base font-medium">{m.settings_theme_heading()}</div>
-          <div
-            className={`${SEGMENTED_CLASS_NAME} theme-segmented flex-none`}
-            role="radiogroup"
-            aria-label={m.settings_theme_heading()}
-            onKeyDown={onKeyDown}
-          >
-            {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
-              <button
-                key={value}
-                type="button"
-                role="radio"
-                aria-checked={preference === value}
-                tabIndex={preference === value ? 0 : -1}
-                className={`theme-segment ${preference === value ? "active" : ""}`}
-                onClick={() => setPreference(value)}
-              >
-                <Icon size={14} />
-                {label()}
-              </button>
-            ))}
+    <div className="settings-stack">
+      <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+        <h2>{m.settings_appearance_heading()}</h2>
+        <div className={`${SETTINGS_CARD_CLASS_NAME} mt-3`}>
+          <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`}>
+            <div className="project-default-title text-base font-medium">{m.settings_theme_heading()}</div>
+            <div
+              className={`${SEGMENTED_CLASS_NAME} theme-segmented flex-none`}
+              role="radiogroup"
+              aria-label={m.settings_theme_heading()}
+              onKeyDown={onKeyDown}
+            >
+              {THEME_OPTIONS.map(({ value, label, icon: Icon }) => (
+                <button
+                  key={value}
+                  type="button"
+                  role="radio"
+                  aria-checked={preference === value}
+                  tabIndex={preference === value ? 0 : -1}
+                  className={`theme-segment ${preference === value ? "active" : ""}`}
+                  onClick={() => setPreference(value)}
+                >
+                  <Icon size={14} />
+                  {label()}
+                </button>
+              ))}
+            </div>
           </div>
-        </div>
-        <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`}>
-          <div>
-            <div className="project-default-title text-base font-medium">{m.settings_chat_width_heading()}</div>
-            <p>{m.settings_chat_width_description()}</p>
+          <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`}>
+            <div>
+              <div className="project-default-title text-base font-medium">{m.settings_chat_width_heading()}</div>
+              <p>{m.settings_chat_width_description()}</p>
+            </div>
+            <div
+              className={`${SEGMENTED_CLASS_NAME} flex-none`}
+              role="group"
+              aria-label={m.settings_chat_width_heading()}
+            >
+              {CHAT_WIDTH_OPTIONS.map(({ value, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={chatWidth === value}
+                  className={chatWidth === value ? "active" : ""}
+                  onClick={() => setChatWidth(value)}
+                >
+                  {label()}
+                </button>
+              ))}
+            </div>
           </div>
-          <div
-            className={`${SEGMENTED_CLASS_NAME} flex-none`}
-            role="group"
-            aria-label={m.settings_chat_width_heading()}
-          >
-            {CHAT_WIDTH_OPTIONS.map(({ value, label }) => (
-              <button
-                key={value}
-                type="button"
-                aria-pressed={chatWidth === value}
-                className={chatWidth === value ? "active" : ""}
-                onClick={() => setChatWidth(value)}
-              >
-                {label()}
-              </button>
-            ))}
-          </div>
-        </div>
-        <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
-          <div>
-            <div className="project-default-title text-base font-medium">{m.settings_colored_markdown_heading()}</div>
-            <p>{m.settings_colored_markdown_description()}</p>
-          </div>
-          <Switch
-            type="button"
-            checked={coloredMarkdown}
-            aria-label={m.settings_colored_markdown_heading()}
-            onClick={() => setColoredMarkdown(!coloredMarkdown)}
-          />
-        </div>
-        <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
-          <div className="project-default-title text-base font-medium">{m.settings_language_heading()}</div>
-          <div className="w-52 flex-none">
-            <OptionPicker
-              choices={LOCALE_CHOICES}
-              value={locale}
-              variant="field"
-              dropDown
-              onSelect={(next) => {
-                if (isLocale(next)) setLocale(next);
-              }}
+          <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
+            <div>
+              <div className="project-default-title text-base font-medium">{m.settings_colored_markdown_heading()}</div>
+              <p>{m.settings_colored_markdown_description()}</p>
+            </div>
+            <Switch
+              type="button"
+              checked={coloredMarkdown}
+              aria-label={m.settings_colored_markdown_heading()}
+              onClick={() => setColoredMarkdown(!coloredMarkdown)}
             />
           </div>
+          <div className={PROJECT_DEFAULT_ROW_CLASS_NAME}>
+            <div className="project-default-title text-base font-medium">{m.settings_language_heading()}</div>
+            <div className="w-52 flex-none">
+              <OptionPicker
+                choices={LOCALE_CHOICES}
+                value={locale}
+                variant="field"
+                dropDown
+                onSelect={(next) => {
+                  if (isLocale(next)) setLocale(next);
+                }}
+              />
+            </div>
+          </div>
         </div>
-      </div>
-    </>
+      </section>
+      <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+        <h2>{m.settings_sidebar_heading()}</h2>
+        <div className={`${SETTINGS_CARD_CLASS_NAME} mt-3`}>
+          <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`}>
+            <div>
+              <div className="project-default-title text-base font-medium">{m.sidebar_group_by()}</div>
+              <p>{m.settings_sidebar_grouping_description()}</p>
+            </div>
+            <div
+              className={`${SEGMENTED_CLASS_NAME} flex-none`}
+              role="group"
+              aria-label={m.sidebar_group_by()}
+            >
+              {groupingOptions.map(({ value, label }) => (
+                <button
+                  key={value}
+                  type="button"
+                  aria-pressed={sidebarGrouping === value}
+                  className={sidebarGrouping === value ? "active" : ""}
+                  onClick={() => setSidebarGrouping(value)}
+                >
+                  {label()}
+                </button>
+              ))}
+            </div>
+          </div>
+          {sidebarGrouping === "inbox" && (
+            <div className={`${PROJECT_DEFAULT_ROW_CLASS_NAME} flex-wrap gap-y-2`}>
+              <div>
+                <div className="project-default-title text-base font-medium">{m.sidebar_working_section()}</div>
+                <p>{m.settings_sidebar_working_description()}</p>
+              </div>
+              <div
+                className={`${SEGMENTED_CLASS_NAME} flex-none`}
+                role="group"
+                aria-label={m.sidebar_working_section()}
+              >
+                {workingPlaceOptions.map(({ value, label }) => (
+                  <button
+                    key={value}
+                    type="button"
+                    aria-pressed={workingPlace === value}
+                    className={workingPlace === value ? "active" : ""}
+                    onClick={() => setWorkingPlace(value)}
+                  >
+                    {label()}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </section>
+    </div>
   );
 }
-
-// --- updates -----------------------------------------------------------------
 
 const CHANNEL_LABELS: Record<InstallChannel, () => string> = {
   installer: m.updates_channel_installer,
@@ -4206,7 +4213,6 @@ const CHANNEL_LABELS: Record<InstallChannel, () => string> = {
   unknown: m.updates_channel_unknown,
 };
 
-/** What to do about updates when orx can't do them itself. */
 const MANUAL_UPDATE_HINT: Partial<Record<InstallChannel, () => string>> = {
   cargo: m.updates_hint_cargo,
   homebrew: m.updates_hint_homebrew,
@@ -4219,8 +4225,6 @@ function UpdatesTab() {
 
   const { status, error: loadError } = useUpdateStatus();
   const runtime = useRuntime();
-  // Per-action only so the right button reads "Working…"; installing locks the
-  // switches too, since its answer replaces the whole status.
   const [busy, setBusy] = useState<"apply" | "cli" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const channelGroupRef = useRef<HTMLDivElement>(null);
@@ -4304,7 +4308,7 @@ function UpdatesTab() {
               <p>
                 {restart.error
                   ? m.update_banner_restart_failed({ error: restart.error })
-                  : m.settings_restart_version({ installed: ltr(status.installedVersion ?? "—"), current: ltr(status.current ?? status.installedVersion ?? "—") })}
+                  : m.settings_restart_version({ installed: ltr(status.installedVersion ?? "—"), current: ltr(status.current) })}
               </p>
             </div>
             {status.canRestart && (
@@ -4429,7 +4433,8 @@ function BugReportsRow() {
   const workspace = useWorkspace();
   const settings = useQuery(workspace.queries.getBugReportsQuery());
   const save = useMutate(mutSetBugReports);
-  const failure = save.error ?? settings.error;
+  const failure: unknown = save.error ?? settings.error;
+  const failureText = failure instanceof Error ? failure.message : String(failure);
   const label = m.settings_bug_reports_linear();
 
   return (
@@ -4437,7 +4442,7 @@ function BugReportsRow() {
       <div>
         <div className="project-default-title text-base font-medium">{label}</div>
         <p>{m.settings_bug_reports_linear_description()}</p>
-        {failure && <div className="error">{failure instanceof Error ? failure.message : String(failure)}</div>}
+        {failure ? <div className="error">{failureText}</div> : null}
       </div>
       <Switch
         type="button"
@@ -4456,8 +4461,9 @@ function TelemetryTab() {
   const settingsQuery = useQuery(workspace.queries.getTelemetryQuery());
   const settings = settingsQuery.data ?? null;
   const save = useMutate(mutSetTelemetry);
-  const failure = save.error ?? settingsQuery.error;
-  const error = failure ? (failure instanceof Error ? failure.message : String(failure)) : null;
+  const failure: unknown = save.error ?? settingsQuery.error;
+  const failureText = failure instanceof Error ? failure.message : String(failure);
+  const error = failure ? failureText : null;
 
   return (
     <>
@@ -4496,8 +4502,6 @@ function TelemetryTab() {
   );
 }
 
-/** Offered only inside the macOS app: the bundle carries an `orx` its owner's
- *  terminal can't see until it's linked onto PATH. */
 function InstallCliRow({
   busy,
   disabled,
@@ -4510,8 +4514,6 @@ function InstallCliRow({
   const workspace = useWorkspace();
 
   const [result, setResult] = useState<InstalledCli | null>(null);
-  // Set once a plain install was refused for an existing orx on PATH; the retry
-  // is what makes the backend's "re-run with --force" reachable from here.
   const [needsForce, setNeedsForce] = useState(false);
 
   const install = (force: boolean) =>
@@ -4521,10 +4523,9 @@ function InstallCliRow({
           setResult(r);
           setNeedsForce(false);
         })
-        .catch((e) => {
-          // Only the PATH-collision refusal is retryable with force; an
-          // unrelated failure must not relabel the button "Replace anyway".
-          setNeedsForce(!force && String(e?.message ?? e).includes("--force"));
+        .catch((e: unknown) => {
+          const message: unknown = typeof e === "object" && e !== null && "message" in e ? e.message : undefined;
+          setNeedsForce(!force && String(message ?? e).includes("--force"));
           throw e;
         }),
     );
@@ -4560,8 +4561,6 @@ function InstallCliRow({
   );
 }
 
-// --- project defaults ----------------------------------------------------------
-
 function GithubSettings({ remote }: { remote: boolean }) {
   const workspace = useWorkspace();
   const {
@@ -4576,8 +4575,9 @@ function GithubSettings({ remote }: { remote: boolean }) {
   useQuery({ ...githubAccountQuery(), enabled: Boolean(settings?.githubAuthenticated) });
   useQuery({ ...githubOrganizationsQuery(), enabled: Boolean(settings?.githubAuthenticated) });
   const save = useMutate(mutSetGithubForNewProjects);
-  const failure = save.error ?? settingsQuery.error;
-  const error = failure ? (failure instanceof Error ? failure.message : String(failure)) : null;
+  const failure: unknown = save.error ?? settingsQuery.error;
+  const failureText = failure instanceof Error ? failure.message : String(failure);
+  const error = failure ? failureText : null;
 
   const load = async () => {
     await settingsQuery.refetch({ cancelRefetch: false });
@@ -4765,8 +4765,6 @@ function OverleafCard() {
   );
 }
 
-// --- git -----------------------------------------------------------------------
-
 export function GitTab({ project }: { project: Project }) {
   const { portalContainer } = useContext(WorkspaceDomContext);
 
@@ -4801,7 +4799,6 @@ export function GitTab({ project }: { project: Project }) {
 
   const syncErrorMessage = (err: unknown) => {
     const message = err instanceof Error ? err.message : String(err);
-    // Repository creation names the organization and how to regain access.
     if (message.startsWith("GitHub denied repository creation")) {
       return message;
     }
@@ -4919,8 +4916,6 @@ export function GitTab({ project }: { project: Project }) {
   );
 }
 
-// --- storage (data directory) ------------------------------------------------
-
 const DATA_DIR_SOURCE_LABEL: Record<DataDirSettings["source"], () => string> = {
   env: m.storage_source_env,
   config: m.storage_source_saved,
@@ -4928,7 +4923,7 @@ const DATA_DIR_SOURCE_LABEL: Record<DataDirSettings["source"], () => string> = {
   default: m.storage_source_default,
 };
 
-const MOVE_PHASE_LABELS: Record<string, () => string> = {
+const MOVE_PHASE_LABELS: Partial<Record<string, () => string>> = {
   preparing: m.storage_preparing,
   copying: m.storage_copying,
   verifying: m.storage_verifying,
@@ -4963,12 +4958,9 @@ function StorageTab() {
     if (settings) setPath((current) => current || settings.current);
   }, [settings]);
 
-  // Subscribe to move progress streamed over the shared SSE.
   useEffect(() => {
     return onDataDirMove((ev) => {
       if (ev.type === "progress") {
-        // The "preparing" tick reports total 0 (sized after the checkpoint);
-        // keep the last known non-zero total so the bar doesn't flicker to 0.
         setMove((m) => {
           const prevTotal = m.kind === "moving" ? m.total : 0;
           return {
@@ -4981,13 +4973,12 @@ function StorageTab() {
       } else if (ev.type === "done") {
         setMove({ kind: "done", oldPathLeft: ev.oldPathLeft });
         setValidation(null);
-        // The acknowledged snapshot seeds the new path.
         setPath("");
-      } else if (ev.type === "error") {
+      } else {
         setMove({ kind: "error", message: ev.error });
       }
     });
-  }, []);
+  }, [onDataDirMove]);
 
   const envForced = settings?.source === "env";
   const trimmed = path.trim();
@@ -5007,7 +4998,7 @@ function StorageTab() {
     }
   }
 
-  async function startMove(e: React.FormEvent) {
+  function startMove(e: React.FormEvent) {
     e.preventDefault();
     if (move.kind === "moving" || !trimmed || unchanged) return;
     setError(null);
@@ -5080,7 +5071,7 @@ function StorageTab() {
                   {validation.sameFilesystem ? m.storage_same_disk() : ""}.
                 </p>
               )}
-              {validation && validation.ok === false && validation.error && (
+              {validation && ! validation.ok && validation.error && (
                 <div className="error">{validation.error}</div>
               )}
               {error && <div className="error">{error}</div>}
@@ -5116,7 +5107,7 @@ function StorageTab() {
                 <Button
                   type="button"
 
-                  onClick={check}
+                  onClick={() => void check()}
                   disabled={checking || !trimmed || unchanged || move.kind === "moving"}
                 >
                   {checking ? m.common_checking() : m.settings_check()}
@@ -5137,19 +5128,13 @@ function StorageTab() {
   );
 }
 
-// --- instances ---------------------------------------------------------------
 
-
-/** Runtime: live instances show elapsed-so-far, finished ones total duration.
- *  Both start at submission time, so provisioning/queue time is included —
- *  that's the span the provider bills for. */
 function runtimeLabel(inst: Run): string {
   if (runActive(inst.status)) return fmtDuration(Date.now() - inst.createdAt);
   if (inst.endedAt) return fmtDuration(inst.endedAt - inst.createdAt);
   return "—";
 }
 
-/** One section's table: backend (logo + flavor), status, started, runtime. */
 function InstancesTable({ instances, emptyLabel }: { instances: Run[]; emptyLabel: string }) {
   if (instances.length === 0) {
     return <p className="instances-empty m-0 rounded-lg border border-border bg-background py-3.5 px-4 text-base text-subtext">{emptyLabel}</p>;
@@ -5167,7 +5152,6 @@ function InstancesTable({ instances, emptyLabel }: { instances: Run[]; emptyLabe
         </thead>
         <tbody>
           {instances.map((inst) => {
-            // HF jobs carry their dashboard URL; Modal stores only a sandbox id.
             const url = typeof inst.backend?.url === "string" ? inst.backend.url : undefined;
             return (
               <tr key={inst.id}>
@@ -5211,8 +5195,6 @@ function ComputeActivity({ projectId, onViewHistory }: { projectId?: string; onV
   const error = query.error?.message;
   const refreshing = query.isFetching;
 
-  // Re-render every 30s so live rows' Runtime keeps counting (client-side
-  // only — the minute-level display doesn't warrant a refetch).
   const [, setTick] = useState(0);
   useEffect(() => {
     const t = setInterval(() => setTick((n) => n + 1), 30_000);
@@ -5290,25 +5272,25 @@ function InstanceHistory({ projectId, onBack }: { projectId?: string; onBack: ()
   );
 }
 
-// --- embedded view -----------------------------------------------------------
-
 type SettingsTabItem = {
   id: Tab;
   label: () => string;
   activeTabs: Tab[];
+  scope: "app" | "machine";
 };
 
 const SETTINGS_TABS: SettingsTabItem[] = [
-  { id: "settings", label: m.settings_page_settings, activeTabs: ["settings", "storage"] },
-  { id: "agents", label: m.settings_page_harnesses, activeTabs: ["agents"] },
-  { id: "compute", label: m.settings_page_compute, activeTabs: ["compute", "openresearch", "instances"] },
-  { id: "integrations", label: m.settings_page_integrations, activeTabs: ["integrations"] },
-  { id: "environment", label: m.settings_page_environment, activeTabs: ["environment"] },
+  { id: "general", label: m.settings_page_general, activeTabs: ["general", "settings", "storage"], scope: "app" },
+  { id: "appearance", label: m.settings_appearance_heading, activeTabs: ["appearance"], scope: "app" },
+  { id: "agents", label: m.settings_page_harnesses, activeTabs: ["agents"], scope: "machine" },
+  { id: "compute", label: m.settings_page_compute, activeTabs: ["compute", "openresearch", "instances"], scope: "machine" },
+  { id: "integrations", label: m.settings_page_integrations, activeTabs: ["integrations"], scope: "machine" },
+  { id: "environment", label: m.settings_page_environment, activeTabs: ["environment"], scope: "machine" },
 ];
 
-export function SettingsHeader({ active, onSelect, leading }: { active: Tab; onSelect: (tab: Tab) => void; leading: ReactNode }) {
+export function SettingsHeader({ active, onSelect, onPreload, leading }: { active: Tab; onSelect: (tab: Tab) => void; onPreload?: (tab: Tab) => void; leading: ReactNode }) {
   return (
-    <header className="mx-auto flex w-full max-w-readable shrink-0 flex-col gap-2 px-8 pt-2">
+    <header className="mx-auto flex w-full max-w-readable shrink-0 flex-col gap-2 px-8 pt-8">
       <div className="flex items-center gap-2">
         {leading}
         <h1 tabIndex={-1} className="m-0 text-3xl font-semibold text-text">{m.settings_page_settings()}</h1>
@@ -5319,21 +5301,26 @@ export function SettingsHeader({ active, onSelect, leading }: { active: Tab; onS
         className="flex items-center gap-1 overflow-x-auto border-b border-border py-1 [scrollbar-width:none]"
         onKeyDown={navigateKeyboardRow}
       >
-        {SETTINGS_TABS.map((item) => {
+        {SETTINGS_TABS.map((item, index) => {
           const selected = item.activeTabs.includes(active);
+          const startsMachineGroup = index > 0 && item.scope === "machine" && SETTINGS_TABS[index - 1].scope === "app";
           return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              tabIndex={selected ? 0 : -1}
-              data-keyboard-horizontal-item
-              className={cn("relative inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-md px-3 text-sm hover:text-text focus-visible:outline-2 focus-visible:outline-focus focus-visible:-outline-offset-2", selected ? "font-medium text-text after:absolute after:inset-x-3 after:-bottom-1.25 after:h-0.5 after:bg-text" : "text-subtext")}
-              onClick={() => onSelect(item.id)}
-            >
-              {item.label()}
-            </button>
+            <div key={item.id} className="contents">
+              {startsMachineGroup && <span aria-hidden="true" className="mx-1 h-4 w-px shrink-0 bg-border-variant" />}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                tabIndex={selected ? 0 : -1}
+                data-keyboard-horizontal-item
+                className={cn("relative inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-md px-3 text-sm hover:text-text focus-visible:outline-2 focus-visible:outline-focus focus-visible:-outline-offset-2", selected ? "font-medium text-text after:absolute after:inset-x-3 after:-bottom-1.25 after:h-0.5 after:bg-text" : "text-subtext")}
+                onMouseEnter={() => onPreload?.(item.id)}
+                onFocus={() => onPreload?.(item.id)}
+                onClick={() => onSelect(item.id)}
+              >
+                {item.label()}
+              </button>
+            </div>
           );
         })}
       </div>
@@ -5341,8 +5328,6 @@ export function SettingsHeader({ active, onSelect, leading }: { active: Tab; onS
   );
 }
 
-/** One project's name, folder, GitHub publishing and deletion. */
-/** A text setting saved when it loses focus or on Enter; empty follows the default the placeholder shows. */
 function DefaultedInput({ label, value, placeholder, onCommit }: { label: string; value: string; placeholder: string; onCommit: (value: string) => void }) {
   const [draft, setDraft] = useState(value);
   useEffect(() => setDraft(value), [value]);
@@ -5371,14 +5356,10 @@ const SLURM_FIELDS = [
   { key: "qos", label: m.settings_slurm_qos },
 ] as const;
 
-/**
- * The project's own `#SBATCH` defaults and Kubernetes namespace, shown once its runs go
- * to that backend, or while it still holds values for one.
- */
 function ProjectClusterDefaults({ compute, settings, save }: { compute: ComputeSettings; settings: ProjectSettings; save: (edit: ProjectSettingsEdit) => void }) {
   const { getSlurmSettingsQuery, getK8sSettingsQuery } = useWorkspace().queries;
   const own = settings.slurm ?? {};
-  const backend = (compute.projectDefault ?? machineDefault(compute)).backend;
+  const { backend } = (compute.projectDefault ?? machineDefault(compute));
   const showSlurm = backend === "slurm" || Object.keys(own).length > 0;
   const showK8s = backend === "k8s" || settings.k8sNamespace !== undefined;
   const slurm = useQuery({ ...getSlurmSettingsQuery(), enabled: showSlurm });
@@ -5400,7 +5381,7 @@ function ProjectClusterDefaults({ compute, settings, save }: { compute: ComputeS
                 key={key}
                 label={label()}
                 value={own[key] ?? ""}
-                placeholder={slurm.data?.[key] ?? m.settings_page_cluster_default()}
+                placeholder={slurm.data[key] ?? m.settings_page_cluster_default()}
                 onCommit={(value) => save({ slurm: { ...own, [key]: value || undefined } })}
               />
             ))}
@@ -5428,7 +5409,6 @@ function ProjectClusterDefaults({ compute, settings, save }: { compute: ComputeS
   );
 }
 
-/** What new chats and runs in the project start with; each follows the default until the project sets its own. */
 function ProjectDefaults({ project, onOpenAgents }: { project: Project; onOpenAgents: () => void }) {
   const workspace = useWorkspace();
   const { getComputeSettingsQuery, getProjectSettingsQuery, getUiStateQuery, getHarnessesQuery } = workspace.queries;
@@ -5573,7 +5553,224 @@ function ProjectSettings({ project, onRemoved, onOpenAgents }: { project: Projec
   );
 }
 
-/** One settings section's content, shown in the middle pane in place of chat. */
+function ScopedSettingsWorkspace({ workspace: target, children }: { workspace: Workspace; children: ReactNode }) {
+  const activeWorkspace = useWorkspace();
+  const activeRuntime = useRuntime();
+  const same = target === activeWorkspace;
+  const targetRuntimeQuery = useQuery({ ...target.queries.getRuntimeQuery(), enabled: !same });
+  const [dialogs] = useState(() => createDialogs());
+  const scoped = useMemo(() => (same ? activeWorkspace : { ...target, dialogs }), [same, activeWorkspace, target, dialogs]);
+  if (same) return <>{children}</>;
+  const targetRuntime = targetRuntimeQuery.data ?? activeRuntime;
+  const { DialogManager } = dialogs;
+  return (
+    <WorkspaceContext value={scoped}>
+      <RuntimeContext value={targetRuntime}>
+        {children}
+        <DialogManager />
+      </RuntimeContext>
+    </WorkspaceContext>
+  );
+}
+
+type SettingsScope = "agents" | "compute" | "integrations" | "environment";
+
+const MACHINE_SLOT = "\u0000";
+const PROJECTS_SLOT = "\u0001";
+
+function SettingsScopeBanner({ scope, projects }: {
+  scope: SettingsScope;
+  projects?: { value: string | null; choices: Project[]; onChange: (id: string | null) => void };
+}) {
+  const machines = useMachines();
+  const { dialogs } = useWorkspace();
+  const { portalContainer } = useContext(WorkspaceDomContext);
+  if (!machines.canSwitch && scope !== "environment") return null;
+
+  const options = [
+    { key: "local", host: null, workspace: machines.owner, connected: true },
+    ...machines.savedHosts.map((saved) => {
+      const session = machines.sessions.find((entry) => entry.host === saved.host) ?? null;
+      const machine = machines.machines.find((entry) => entry.id === session?.id) ?? null;
+      return {
+        key: saved.host,
+        host: saved.host,
+        workspace: machine?.workspace ?? null,
+        connected: session !== null && usable(session.status),
+      };
+    }),
+  ];
+  const selected = options.find((option) => option.host === machines.settingsMachine) ?? options[0];
+  const mark = (option: typeof selected) => {
+    const fallback = option.host === null
+      ? <machines.LocalIcon size={14} className="shrink-0 text-subtext" aria-hidden="true" />
+      : <Server size={14} className="shrink-0 text-subtext" aria-hidden="true" />;
+    return option.workspace
+      ? <MachineIcon workspace={option.workspace} host={machines.machineName(option.key)} size="xs" fallback={fallback} />
+      : fallback;
+  };
+  const menuPopup = cn(MENU_POPUP, "max-h-(--available-height) w-64 max-w-(--available-width)");
+  const menuItem = <MenuItem size="compact" className="min-h-8 justify-start gap-2 text-sm data-highlighted:bg-surface" />;
+  const chip = "max-w-72 gap-1.5 font-medium";
+
+  const machinePicker = (
+    <Menu.Root modal={false}>
+      <Menu.Trigger
+        render={<Button size="small" className={chip} aria-label={m.settings_machine_choose({ machine: autoDir(machines.machineName(selected.key)) })} />}
+      >
+        {mark(selected)}
+        <span dir="auto" className="min-w-0 truncate">{machines.machineName(selected.key)}</span>
+        {!selected.connected && <span className="shrink-0 text-xs font-normal text-muted">{m.remote_machine_disconnected()}</span>}
+        <ChevronDown size={12} className="shrink-0 text-subtext" aria-hidden="true" />
+      </Menu.Trigger>
+      <Menu.Portal container={portalContainer}>
+        <Menu.Positioner className="z-50" side="bottom" align="start" sideOffset={6} collisionPadding={16}>
+          <Menu.Popup className={menuPopup}>
+            {options.map((option) => (
+              <Menu.Item key={option.key} nativeButton render={menuItem} onClick={() => machines.setSettingsMachine(option.host)}>
+                {mark(option)}
+                <span dir="auto" className="min-w-0 flex-1 truncate">{machines.machineName(option.key)}</span>
+                {!option.connected && <span className="shrink-0 text-xs text-muted">{m.remote_machine_disconnected()}</span>}
+                {option === selected && <Check size={14} className="shrink-0 text-subtext" aria-hidden="true" />}
+              </Menu.Item>
+            ))}
+            <Menu.Separator className={MENU_SEPARATOR} />
+            <Menu.Item
+              nativeButton
+              render={menuItem}
+              onClick={() => showRemoteHostDialog(dialogs, { onConnected: (session) => machines.setSettingsMachine(session.host) })}
+            >
+              <Plus size={14} className="shrink-0 text-subtext" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">{m.settings_connect_more()}</span>
+            </Menu.Item>
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+
+  const chosenProject = projects?.choices.find((project) => project.id === projects.value) ?? null;
+  const projectsLabel = chosenProject ? chosenProject.name : m.settings_compute_all_projects();
+  const projectPicker = !projects ? (
+    <Button size="small" className={chip} disabled>{projectsLabel}<ChevronDown size={12} className="shrink-0 text-subtext" aria-hidden="true" /></Button>
+  ) : (
+    <Menu.Root modal={false}>
+      <Menu.Trigger render={<Button size="small" className={chip} aria-label={m.settings_env_choose_projects({ projects: autoDir(projectsLabel) })} />}>
+        {chosenProject && <ProjectIconTile project={chosenProject} />}
+        <span dir="auto" className="min-w-0 truncate">{projectsLabel}</span>
+        <ChevronDown size={12} className="shrink-0 text-subtext" aria-hidden="true" />
+      </Menu.Trigger>
+      <Menu.Portal container={portalContainer}>
+        <Menu.Positioner className="z-50" side="bottom" align="start" sideOffset={6} collisionPadding={16}>
+          <Menu.Popup className={menuPopup}>
+            <Menu.Item nativeButton render={menuItem} onClick={() => projects.onChange(null)}>
+              <span className="min-w-0 flex-1 truncate">{m.settings_compute_all_projects()}</span>
+              {!chosenProject && <Check size={14} className="shrink-0 text-subtext" aria-hidden="true" />}
+            </Menu.Item>
+            {projects.choices.length > 0 && <Menu.Separator className={MENU_SEPARATOR} />}
+            {projects.choices.map((project) => (
+              <Menu.Item key={project.id} nativeButton render={menuItem} onClick={() => projects.onChange(project.id)}>
+                <ProjectIconTile project={project} />
+                <span dir="auto" className="min-w-0 flex-1 truncate">{project.name}</span>
+                {project === chosenProject && <Check size={14} className="shrink-0 text-subtext" aria-hidden="true" />}
+              </Menu.Item>
+            ))}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+
+  const sentence = !machines.canSwitch
+    ? m.settings_scope_environment_projects({ projects: PROJECTS_SLOT })
+    : scope === "environment"
+      ? m.settings_scope_environment({ machine: MACHINE_SLOT, projects: PROJECTS_SLOT })
+      : scope === "agents"
+        ? m.settings_scope_agents({ machine: MACHINE_SLOT })
+        : scope === "compute"
+          ? m.settings_scope_compute({ machine: MACHINE_SLOT })
+          : m.settings_scope_integrations({ machine: MACHINE_SLOT });
+  const parts: ReactNode[] = [];
+  let text = "";
+  for (const char of sentence) {
+    const slot = char === MACHINE_SLOT ? machinePicker : char === PROJECTS_SLOT ? projectPicker : null;
+    if (slot === null) {
+      text += char;
+      continue;
+    }
+    parts.push(text, slot);
+    text = "";
+  }
+  parts.push(text);
+
+  return (
+    <div className="mb-6 flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-border bg-surface px-4 py-2.5 text-base text-text">
+      {parts.map((part, index) => <Fragment key={index}>{part}</Fragment>)}
+    </div>
+  );
+}
+
+function DisconnectedMachineSettings({ host }: { host: string }) {
+  const machines = useMachines();
+  const workspace = useWorkspace();
+  const session = machines.sessions.find((entry) => entry.host === host) ?? null;
+  const [connecting, setConnecting] = useState(false);
+  const needsSetup = sessionNeedsSetup(session);
+  const status = connecting ? "connecting" : (session?.status ?? "disconnected");
+  const { state, label } = remoteConnection(status);
+
+  const handleConnect = async () => {
+    if (connecting) return;
+    if (needsSetup) {
+      showRemoteHostDialog(workspace.dialogs, { initialHost: host });
+      return;
+    }
+    setConnecting(true);
+    try {
+      const connected = await machines.connectBackground(host);
+      if (sessionNeedsSetup(connected)) {
+        showRemoteHostDialog(workspace.dialogs, { initialHost: host });
+      }
+    } catch (error) {
+      showAlert(error instanceof Error ? error.message : String(error), "error");
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  return (
+    <div className={SETTINGS_CARD_CLASS_NAME}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid size-9 shrink-0 place-items-center rounded-md border border-border bg-surface text-subtext">
+            <Server size={16} aria-hidden="true" />
+          </span>
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span dir="auto" className="truncate text-base font-medium text-text">{machines.machineName(host)}</span>
+              <StatusIndicator
+                tone={needsSetup ? "warning" : state === "connected" ? "success" : state === "disconnected" ? "neutral" : "info"}
+                live={!needsSetup && state === "connecting"}
+                stale={!needsSetup && state === "disconnected"}
+                className="text-xs text-subtext"
+              >
+                {needsSetup ? m.remote_machine_needs_setup() : label}
+              </StatusIndicator>
+            </div>
+            <p className="mt-0.5 mb-0 text-sm text-subtext">
+              {m.settings_machine_connect_description({ host: autoDir(machines.machineName(host)) })}
+            </p>
+          </div>
+        </div>
+        <Button type="button" variant="primary" disabled={connecting} onClick={() => void handleConnect()}>
+          {connecting ? <Spinner /> : <Plug size={14} aria-hidden="true" />}
+          {needsSetup ? m.settings_set_up() : m.settings_connect()}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 export function SettingsView({
   tab,
   project,
@@ -5587,14 +5784,18 @@ export function SettingsView({
   onProjectRemoved: () => void;
   remote?: boolean;
 }) {
-  const showsSettings = tab === "settings" || tab === "storage";
+  const machines = useMachines();
+  const activeWorkspace = useWorkspace();
+  const showsGeneral = tab === "general" || tab === "settings" || tab === "storage";
+  const showsAppearance = tab === "appearance";
+  const isFunctional = tab === "agents" || tab === "compute" || tab === "openresearch" || tab === "instances" || tab === "integrations" || tab === "environment";
   const sectionRef = useRef<HTMLElement>(null);
+  const [envProjectId, setEnvProjectId] = useState<string | null>(null);
   useLayoutEffect(() => {
     const section = sectionRef.current;
     const stack = section?.parentElement;
     if (!section || !stack) return;
     const reveal = () => section.scrollIntoView({ block: "start" });
-    // Earlier sections load asynchronously; keep the target visible until the user interacts.
     const observer = new ResizeObserver(reveal);
     observer.observe(stack);
     reveal();
@@ -5607,76 +5808,115 @@ export function SettingsView({
     };
   }, [tab, project?.id]);
 
+  const ownerIsRemote = !machines.canSwitch && remote;
+
+  const targetHost = machines.canSwitch ? machines.settingsMachine : null;
+  const targetSession = targetHost ? machines.sessions.find((entry) => entry.host === targetHost) ?? null : null;
+  const targetMachine = targetHost
+    ? machines.machines.find((entry) => entry.id === targetSession?.id) ?? null
+    : machines.machines.find((entry) => entry.id === "local") ?? null;
+  const targetConnected = targetHost === null || Boolean(targetSession && targetMachine && usable(targetSession.status));
+  const targetWorkspace = targetHost === null
+    ? (machines.canSwitch ? machines.owner : activeWorkspace)
+    : targetMachine?.workspace ?? null;
+  const targetRemote = targetHost !== null || ownerIsRemote;
+  const targetProject = targetWorkspace === activeWorkspace ? project : null;
+
+  const projectsWorkspace = (targetConnected ? targetWorkspace : null) ?? activeWorkspace;
+  const listedProjects = useQuery(
+    { ...projectsWorkspace.queries.listProjectsQuery(), enabled: tab === "environment" && targetConnected && targetWorkspace !== null },
+    projectsWorkspace.queryClient,
+  ).data;
+  const envProjects = targetConnected && listedProjects
+    ? listedProjects.filter((entry) => !entry.unnamed).sort((a, b) => a.name.localeCompare(b.name, getLocale()))
+    : null;
+  const envProject = envProjects?.find((entry) => entry.id === envProjectId) ?? null;
+  const scope: SettingsScope = tab === "agents" || tab === "integrations" || tab === "environment" ? tab : "compute";
+
   return (
     <div className="settings-view max-w-readable my-0 mx-auto pt-4 px-8 pb-15 [&_h1]:mt-0 [&_h1]:mx-0 [&_h1]:mb-1.5 [&_h1]:text-3xl [&_>_.error]:text-accent-red [&_>_.error]:text-base [&_>_.error]:whitespace-pre-wrap [&_>_.error]:mt-0 [&_>_.error]:mx-0 [&_>_.error]:mb-3">
-      {showsSettings && (
-        <div className="settings-stack">
-          <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-            <AppearanceTab />
-          </section>
-          {!remote && (
-            <section ref={tab === "storage" ? sectionRef : undefined} className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-              <StorageTab />
-            </section>
-          )}
-          <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-            <TelemetryTab />
-          </section>
-          {!remote && (
+      {showsGeneral && (
+        <ScopedSettingsWorkspace workspace={machines.canSwitch ? machines.owner : activeWorkspace}>
+          <div className="settings-stack">
+            {!ownerIsRemote && (
+              <section ref={tab === "storage" ? sectionRef : undefined} className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+                <StorageTab />
+              </section>
+            )}
             <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-              <UpdatesTab />
+              <TelemetryTab />
             </section>
-          )}
-        </div>
+            {!ownerIsRemote && (
+              <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+                <UpdatesTab />
+              </section>
+            )}
+          </div>
+        </ScopedSettingsWorkspace>
       )}
+      {showsAppearance && <AppearanceTab />}
       {tab === "project" && project && <ProjectSettings key={project.id} project={project} onRemoved={onProjectRemoved} onOpenAgents={() => onSelectTab("agents")} />}
-      {tab === "agents" && (
+      {isFunctional && (
         <>
-          <p className="mt-0 mx-0 mb-5 text-base leading-relaxed text-text">{m.settings_agents_intro()}</p>
-          <div className="settings-stack mt-4.5">
-            <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-              <AgentsTab remote={remote} onOpenEnvVar={(name) => { pendingEnvFocus = name; onSelectTab("environment"); }} />
-            </section>
-            <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-              <h2>{m.skills_tab_customize()}</h2>
-              <p className="mt-0 mx-0 mb-5 text-base leading-relaxed text-text">{m.skills_overview_description()}</p>
-              <SkillsTab />
-            </section>
-          </div>
+          <SettingsScopeBanner
+            scope={scope}
+            projects={envProjects ? { value: envProject?.id ?? null, choices: envProjects, onChange: setEnvProjectId } : undefined}
+          />
+          {!targetConnected || !targetWorkspace ? (
+            <DisconnectedMachineSettings host={targetHost!} />
+          ) : (
+            <ScopedSettingsWorkspace key={targetWorkspace.identity} workspace={targetWorkspace}>
+              {tab === "agents" && (
+                <>
+                  <p className="mt-0 mx-0 mb-5 text-base leading-relaxed text-text">{m.settings_agents_intro()}</p>
+                  <div className="settings-stack mt-4.5">
+                    <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+                      <AgentsTab remote={targetRemote} onOpenEnvVar={(name) => { pendingEnvFocus = name; setEnvProjectId(null); onSelectTab("environment"); }} />
+                    </section>
+                    <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+                      <h2>{m.skills_tab_customize()}</h2>
+                      <p className="mt-0 mx-0 mb-5 text-base leading-relaxed text-text">{m.skills_overview_description()}</p>
+                      <SkillsTab />
+                    </section>
+                  </div>
+                </>
+              )}
+              {tab === "integrations" && (
+                <>
+                  <p className="mt-0 mx-0 mb-5 text-base leading-relaxed text-text">{m.settings_integrations_intro()}</p>
+                  <div className="settings-stack mt-4.5">
+                    <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+                      <GithubSettings remote={targetRemote} />
+                    </section>
+                    <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
+                      <OverleafCard />
+                    </section>
+                  </div>
+                </>
+              )}
+              {tab === "compute" && (
+                <ComputeTab
+                  project={targetProject}
+                  onViewHistory={() => onSelectTab("instances")}
+                  onOpenEnvironment={() => onSelectTab("environment")}
+                  remote={targetRemote}
+                />
+              )}
+              {tab === "openresearch" && (
+                <>
+                  <button type="button" className="settings-back mb-6 inline-flex items-center gap-2 text-sm font-medium text-subtext hover:text-text" onClick={() => onSelectTab("compute")}><ArrowLeft size={16} /> {m.settings_page_back_to_compute()}</button>
+                  <h2>OpenResearch</h2>
+                  <div className="mt-6 font-sans text-base text-text"><OpenResearchSection remote={targetRemote} /></div>
+                </>
+              )}
+              {tab === "instances" && (
+                <InstanceHistory projectId={targetProject?.id} onBack={() => onSelectTab("compute")} />
+              )}
+              {tab === "environment" && <EnvVarsSection key={envProject?.id} project={envProject} />}
+            </ScopedSettingsWorkspace>
+          )}
         </>
       )}
-      {tab === "integrations" && (
-        <>
-          <p className="mt-0 mx-0 mb-5 text-base leading-relaxed text-text">{m.settings_integrations_intro()}</p>
-          <div className="settings-stack mt-4.5">
-            <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-              <GithubSettings remote={remote} />
-            </section>
-            <section className={SETTINGS_STACK_SECTION_CLASS_NAME}>
-              <OverleafCard />
-            </section>
-          </div>
-        </>
-      )}
-      {tab === "compute" && (
-        <ComputeTab
-          project={project}
-          onViewHistory={() => onSelectTab("instances")}
-          onOpenEnvironment={() => onSelectTab("environment")}
-          remote={remote}
-        />
-      )}
-      {tab === "openresearch" && (
-        <>
-          <button type="button" className="settings-back mb-6 inline-flex items-center gap-2 text-sm font-medium text-subtext hover:text-text" onClick={() => onSelectTab("compute")}><ArrowLeft size={16} /> {m.settings_page_back_to_compute()}</button>
-          <h2>OpenResearch</h2>
-          <div className="mt-6 font-sans text-base text-text"><OpenResearchSection remote={remote} /></div>
-        </>
-      )}
-      {tab === "instances" && (
-        <InstanceHistory projectId={project?.id} onBack={() => onSelectTab("compute")} />
-      )}
-      {tab === "environment" && <EnvVarsSection project={project} />}
     </div>
   );
 }

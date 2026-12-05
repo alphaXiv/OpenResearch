@@ -34,10 +34,10 @@ export type IconButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   variant?: IconButtonVariant;
 };
 
-export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(
+export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>((
   { active = false, shape = "rounded", size = "default", variant = "default", className, ...props },
   ref,
-) {
+) => {
   return <button ref={ref} className={classes(variant, size, active, shape, className)} {...props} title="" />;
 });
 

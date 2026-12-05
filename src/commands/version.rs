@@ -1,10 +1,3 @@
-//! The `version` command — print the CLI version, optionally comparing it to
-//! the latest GitHub release.
-//!
-//! `--json` (which implies `--check`) is the agent-facing form: one stable
-//! JSON object on stdout, exit 0 whether or not an update is available, so
-//! harnesses can poll deliberately instead of scraping the stderr warning.
-
 use std::time::Duration;
 
 use crate::error::Result;
@@ -28,24 +21,21 @@ pub async fn run(args: crate::VersionArgs) -> Result<()> {
     }
 
     let current = updates::current_version();
-    let current_display =
-        if updates::current_channel().is_ok_and(|channel| channel.has_release_channels()) {
-            updates::current_build_id().to_string()
-        } else {
-            current.to_string()
-        };
+    let current_display = if updates::current_channel()
+        .is_ok_and(super::super::updates::InstallChannel::has_release_channels)
+    {
+        updates::current_build_id().to_string()
+    } else {
+        current.to_string()
+    };
 
     if !args.check && !args.json {
-        println!("orx {}", current_display);
+        println!("orx {current_display}");
         return Ok(());
     }
 
-    // Channel-aware: the macOS app installs from a different manifest than the
-    // CLI, and reporting a version this install cannot move to would have a
-    // harness chase an update that never lands.
     let latest = updates::fetch_latest_for_channel(Duration::from_secs(10)).await?;
     if let Some(latest) = &latest {
-        // Keep the update-check cache in sync with this explicit check.
         updates::record_checked_release(latest);
     }
     let update_available = latest.as_ref().is_some_and(|latest| {
@@ -60,9 +50,6 @@ pub async fn run(args: crate::VersionArgs) -> Result<()> {
                 "current": current_display,
                 "latest": latest.as_ref().map(|release| if release.tag.starts_with("canary-") { release.tag.clone() } else { release.version.to_string() }),
                 "updateAvailable": update_available,
-                // How this copy was installed, and whether it keeps itself
-                // current — so a harness can tell "will fix itself" from
-                // "needs a human to run brew upgrade".
                 "channel": status.channel,
                 "autoUpdate": status.self_updates && status.auto_update,
             })
@@ -70,7 +57,7 @@ pub async fn run(args: crate::VersionArgs) -> Result<()> {
         return Ok(());
     }
 
-    println!("orx {}", current_display);
+    println!("orx {current_display}");
     match latest.as_ref() {
         Some(latest) if update_available => println!(
             "A new release is available: {} → {}. Run `{} update` to upgrade. Release notes: {}/releases/tag/{}",

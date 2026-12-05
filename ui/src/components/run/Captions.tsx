@@ -1,7 +1,6 @@
 import type { RunModel } from "../../runMonitor/model";
 import { Sentence } from "./Sentence";
 
-/** Under the strip: how far, the time left and its range, what it has cost. */
 export function Captions({ model }: { model: RunModel }) {
   return (
     <div className="flex flex-wrap justify-between gap-x-5 gap-y-0.5 text-xs tabular-nums text-ink-subtext">

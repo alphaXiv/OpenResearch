@@ -1,17 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
-import { Copy, Cpu, Download, FoldVertical, Goal, History, ListChecks, MessagesSquare, SquarePen, WandSparkles, type LucideIcon } from "lucide-react";
+import { BookOpen, Copy, Cpu, Download, FoldVertical, Goal, History, ListChecks, MessagesSquare, SquarePen, WandSparkles, type LucideIcon } from "lucide-react";
 
 import { m } from "../paraglide/messages.js";
 import { Fragment, useContext, useLayoutEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace } from "../workspace";
 import { createPortal } from "react-dom";
-import { type SkillInfo } from "../api";
+import type { SkillInfo } from "../api";
 import { CITED_ID } from "../agentMessages";
 import { PAPER_LINK } from "../fileMentions";
 import { CitedRef, PaperPill } from "./ChatLinks";
 import { commandDisplayName, isComposerCommand, splitCommandTokens, type ComposerCommandName } from "../composerCommands";
 import { Md } from "./Md";
+import { SwarmIcon } from "./swarm/SwarmIcon";
 import { Badge } from "./ui";
 
 const COMMAND_ICONS: Record<ComposerCommandName, LucideIcon> = {
@@ -26,8 +27,13 @@ const COMMAND_ICONS: Record<ComposerCommandName, LucideIcon> = {
   side: MessagesSquare,
 };
 
-/** Skills never share a command's name (see `commandsForHarness`), so the name alone picks the icon. */
 export function CommandIcon({ name, className }: { name: string; className?: string }) {
+  if (name === "swarm") {
+    return <SwarmIcon size={15} className={className} />;
+  }
+  if (name === "lit-review") {
+    return <BookOpen size={15} strokeWidth={1.75} className={className} aria-hidden="true" />;
+  }
   const Icon = isComposerCommand(name) ? COMMAND_ICONS[name] : WandSparkles;
   return <Icon size={16} strokeWidth={1.5} className={className} aria-hidden="true" />;
 }
@@ -43,7 +49,6 @@ function SkillLabel({ name }: { name: string }) {
 
 const CITED_CONTEXT = new RegExp(`${PAPER_LINK.source}|${CITED_ID.source}`, "g");
 
-/** Papers, message refs and chat ids in a user's message, as links to them. */
 function withCitedContext(text: string): ReactNode[] {
   const nodes: ReactNode[] = [];
   let last = 0;
@@ -77,7 +82,6 @@ function chipSegments(text: string, isCommand: (name: string) => boolean): React
   });
 }
 
-/** A skill's instructions, previewed beside the composer chip `anchor`. */
 export function SkillPreviewCard({
   id,
   anchor,
@@ -150,7 +154,6 @@ export function SkillPreviewCard({
   );
 }
 
-/** A sent message's text with every known `/command` rendered as a chip. */
 export function MessageWithChips({
   text,
   isCommand,

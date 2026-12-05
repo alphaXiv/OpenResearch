@@ -21,22 +21,21 @@ import { useRunMonitors } from "./useRunMonitor";
 
 type OpenRun = (runId: string, intent: TabOpenIntent, seek?: LogSeek) => void;
 
-/** How long an announcement stays in the live region: long enough to be read out, too short to be read later as current. */
 const ANNOUNCED_MS = 2_000;
 
-/** What a screen reader hears when a run's words, state or freshness change; a number refilling is never news. */
+type Announced = { tone: string; words: string; stale: string | null; waiting: string | null };
+
 function useAnnouncement(models: RunModel[], names: string[] | null): string {
-  const seen = useRef<Map<string, { tone: string; words: string; stale: string | null; waiting: string | null }> | null>(null);
+  const seen = useRef<Map<string, Announced> | null>(null);
   const [announcement, setAnnouncement] = useState("");
   useEffect(() => {
     const first = seen.current === null;
-    const previous = seen.current ?? new Map();
+    const previous = seen.current ?? new Map<string, Announced>();
     const news: string[] = [];
     for (const [index, model] of models.entries()) {
       const before = previous.get(model.run.id);
       const prefix = names ? `${names[index]}: ` : "";
       const stale = model.stale?.state ?? null;
-      // A finished run's own words already say it finished.
       const change = model.sentence.key === "end:done" ? "" : `${model.status}. `;
       const text = plainSentence([model.sentence.text, !model.live && model.sentence.watcher ? model.eta : ""].filter(Boolean).join(" · "));
       if (first) continue;
@@ -58,7 +57,7 @@ function useAnnouncement(models: RunModel[], names: string[] | null): string {
     const left = [...previous.keys()].some((id) => !seen.current?.has(id));
     if (news.length > 0) setAnnouncement(news.join(" "));
     else if (left) setAnnouncement("");
-  });
+  }, [models, names]);
   useEffect(() => {
     if (!announcement) return;
     const timer = window.setTimeout(() => setAnnouncement(""), ANNOUNCED_MS);
@@ -87,7 +86,7 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => {
     try {
       const stored: unknown = JSON.parse(sessionStorage.getItem(collapseKey) ?? "[]");
-      if (Array.isArray(stored)) return new Set(stored.filter((id): id is string => typeof id === "string"));
+      if (Array.isArray(stored)) return new Set(stored.filter((id: unknown): id is string => typeof id === "string"));
     } catch {}
     return new Set();
   });
@@ -95,19 +94,16 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
   const [now, setNow] = useState(Date.now);
   const [visible, setVisible] = useState<ReadonlySet<string>>(() => new Set());
 
-  // In the order they were launched, so a sweep reads as the agent started it and a new run joins at the end.
   const runs = (list.data?.runs ?? []).filter((item) => item.sessionId === sessionId).sort((a, b) => a.run.createdAt - b.run.createdAt);
   const shown = list.data?.source === "shown";
   const single = runs.length === 1;
   const live = runs.some((item) => runActive(item.run.status));
-  // A run waiting for the user opens its strip by itself, by the same pick of source as everything the banner shows.
   const waiting = runs.filter((item) => {
     const cached = shown && item.run.monitor ? workspace.queryClient.getQueryData(getRunMonitorQuery(item.run.id).queryKey) ?? null : null;
     const flag = statedFlag(item.run, cached);
     return flag?.state === "waiting";
   }).map((item) => item.run.id);
   const singleLevel = level ?? (waiting.length > 0 ? "strip" : remembered);
-  // The remembered level says whether a summary opens to its rows.
   const rows = listed ?? (waiting.length > 0 || remembered === "strip");
   const isOpen = (id: string) => !collapsed.has(id) && (!single || singleLevel === "strip");
 
@@ -163,8 +159,11 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
   }, [live]);
 
   const waitingKey = waiting.join(" ");
+  const waitingRef = useRef(waiting);
+  waitingRef.current = waiting;
   useEffect(() => {
     if (!waitingKey) return;
+    const waiting = waitingRef.current;
     setLevel(null);
     setListed(null);
     setCollapsed((ids) => waiting.some((id) => ids.has(id)) ? new Set([...ids].filter((id) => !waiting.includes(id))) : ids);
@@ -209,7 +208,6 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
 
   function onKeyDown(event: KeyboardEvent) {
     if (event.key !== "Escape" || event.defaultPrevented || runs.length === 0) return;
-    // Escape folds the open card the focus is in, then the summary.
     const row = single ? section.current : (event.target as HTMLElement).closest("[data-run]");
     const id = row?.querySelector<HTMLElement>('[data-run-toggle][aria-expanded="true"]')?.dataset.runToggle;
     const step = id ? () => toggle(id) : !single && rows ? toggleRows : null;

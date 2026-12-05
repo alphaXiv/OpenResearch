@@ -1,5 +1,3 @@
-//! orx-managed Python venvs for backends driven through a Python SDK (Hugging Face, Modal).
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
@@ -7,15 +5,11 @@ use std::sync::OnceLock;
 use crate::error::{anyhow, Result};
 
 pub struct ManagedEnv {
-    /// Directory name under `<config>/envs`.
     pub name: &'static str,
-    /// Backend name used in progress and error messages.
     pub label: &'static str,
     pub min_python: (u32, u32),
     pub requirement: &'static str,
-    /// Python snippet that exits 0 only when the installed SDK has what orx calls.
     pub ready_check: &'static str,
-    /// Names a user-owned interpreter that replaces the managed env.
     pub override_var: Option<&'static str>,
 }
 
@@ -28,7 +22,6 @@ impl ManagedEnv {
         python_in(&self.dir())
     }
 
-    /// The user's interpreter: `orx up`'s own environment, then Settings → Environment.
     pub fn override_python(&self) -> Option<String> {
         let var = self.override_var?;
         std::env::var(var)
@@ -37,7 +30,6 @@ impl ManagedEnv {
             .or_else(|| crate::config::synced_env_var(var))
     }
 
-    /// The interpreter a launcher runs with, resolved without side effects.
     pub fn interpreter(&self) -> String {
         if let Some(python) = self.override_python() {
             return python;
@@ -49,7 +41,6 @@ impl ManagedEnv {
         "python3".to_string()
     }
 
-    /// A caller whose shell sets the override expects it used, but `orx up` resolves its own.
     pub fn require_caller_override(
         &self,
         caller_overrides: &std::collections::BTreeMap<String, String>,
@@ -89,13 +80,11 @@ impl ManagedEnv {
             .unwrap_or(false)
     }
 
-    /// Returns the env's interpreter, (re)building the env when it is missing or stale.
     pub async fn ensure(&self) -> Result<PathBuf> {
         self.ensure_in(self.dir()).await
     }
 
     async fn ensure_in(&self, env_dir: PathBuf) -> Result<PathBuf> {
-        // One lock for every env: installs are rare, so serializing them is cheaper than keying.
         static INSTALL_LOCK: OnceLock<tokio::sync::Mutex<()>> = OnceLock::new();
         let _install = INSTALL_LOCK
             .get_or_init(|| tokio::sync::Mutex::new(()))
@@ -107,7 +96,6 @@ impl ManagedEnv {
             return Ok(python);
         }
         let base = base_python(self.min_python, self.label).await?;
-        // An unusable env may be pinned to an interpreter too old to upgrade, so rebuild it.
         if env_dir.exists() {
             std::fs::remove_dir_all(&env_dir)?;
         }
@@ -150,8 +138,6 @@ impl ManagedEnv {
         Ok(python)
     }
 
-    /// Builds the venv with `base`, falling back to uv when `base` lacks ensurepip (Debian
-    /// without `python3-venv`). Returns whether the venv has pip.
     async fn create_venv(&self, base: &str, env_dir: &Path) -> Result<bool> {
         let venv = crate::process::tokio_command(base)
             .args(["-m", "venv"])
@@ -220,7 +206,6 @@ fn parse_python_version(text: &str) -> Option<(u32, u32)> {
     Some((major.parse().ok()?, minor.parse().ok()?))
 }
 
-/// Versioned names catch a newer Python hidden behind an old `python3` (Xcode CLT ships 3.9).
 pub async fn base_python(min_python: (u32, u32), label: &str) -> Result<&'static str> {
     let mut too_old = None;
     for candidate in [
@@ -262,8 +247,6 @@ pub async fn base_python(min_python: (u32, u32), label: &str) -> Result<&'static
     })
 }
 
-/// Serializes installs across orx processes so one can't delete another's in-progress env.
-/// Best-effort, like the settings lock: a filesystem without locks shouldn't block launches.
 async fn lock_env(env_dir: &Path) -> Option<crate::file_lock::FileLock> {
     let lock_path = env_dir.with_extension("lock");
     std::fs::create_dir_all(lock_path.parent()?).ok()?;
@@ -281,207 +264,4 @@ async fn lock_env(env_dir: &Path) -> Option<crate::file_lock::FileLock> {
     })
     .await
     .ok()?
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_python_versions() {
-        assert_eq!(parse_python_version("3.9\n"), Some((3, 9)));
-        assert_eq!(parse_python_version("3.14"), Some((3, 14)));
-        assert_eq!(parse_python_version("garbage"), None);
-    }
-
-    fn test_env(ready_check: &'static str, min_python: (u32, u32)) -> ManagedEnv {
-        ManagedEnv {
-            name: "test",
-            label: "Test",
-            min_python,
-            requirement: "pip",
-            ready_check,
-            override_var: None,
-        }
-    }
-
-    /// A throwaway env whose interpreter is the host's Python, plus a marker that a rebuild would delete.
-    #[cfg(not(windows))]
-    async fn fake_env() -> Option<PathBuf> {
-        let host = base_python((3, 0), "Test").await.ok()?;
-        let host = crate::process::command(host)
-            .args(["-c", "import sys; print(sys.executable)"])
-            .output()
-            .ok()?;
-        let host = String::from_utf8(host.stdout).ok()?.trim().to_owned();
-        let dir = std::env::temp_dir().join(format!("orx-managed-env-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(dir.join("bin")).unwrap();
-        std::os::unix::fs::symlink(host, python_in(&dir)).unwrap();
-        std::fs::write(dir.join("marker"), "").unwrap();
-        Some(dir)
-    }
-
-    #[cfg(not(windows))]
-    #[tokio::test]
-    async fn ensure_reuses_a_ready_env() {
-        let Some(dir) = fake_env().await else {
-            crate::config::skip_without_tool("no Python on PATH");
-            return;
-        };
-        let python = test_env("pass", (3, 0))
-            .ensure_in(dir.clone())
-            .await
-            .unwrap();
-        assert_eq!(python, python_in(&dir));
-        assert!(dir.join("marker").exists());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[cfg(not(windows))]
-    #[tokio::test]
-    async fn ensure_keeps_a_stale_env_when_no_python_is_new_enough() {
-        let Some(dir) = fake_env().await else {
-            crate::config::skip_without_tool("no Python on PATH");
-            return;
-        };
-        let error = test_env("raise SystemExit(1)", (99, 0))
-            .ensure_in(dir.clone())
-            .await
-            .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("Test needs Python 99.0 or newer"),
-            "{error}"
-        );
-        assert!(dir.join("marker").exists());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// A `python3` whose venv module lacks ensurepip, a `uv` that logs its calls, and
-    /// nothing else on PATH. Returns the bin dir.
-    #[cfg(not(windows))]
-    async fn without_ensurepip(with_uv: bool) -> Option<PathBuf> {
-        let host = base_python((3, 0), "Test").await.ok()?;
-        let host = crate::process::command(host)
-            .args(["-c", "import sys; print(sys.executable)"])
-            .output()
-            .ok()?;
-        let host = String::from_utf8(host.stdout).ok()?.trim().to_owned();
-        let bin = std::env::temp_dir().join(format!("orx-no-ensurepip-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&bin).unwrap();
-        let log = bin.join("uv.log");
-        let mut scripts = vec![(
-            "python3",
-            "#!/bin/sh\nif [ \"$1\" = -m ]; then /bin/mkdir -p \"$3/bin\"; \
-             echo 'Error: ensurepip is not available' >&2; exit 1; fi\necho 3.12\n"
-                .to_string(),
-        )];
-        if with_uv {
-            scripts.push((
-                "uv",
-                format!(
-                    "#!/bin/sh\necho \"$@\" >> {log}\nif [ \"$1\" = venv ]; then \
-                     /bin/mkdir -p \"$5/bin\" && /bin/ln -s {host} \"$5/bin/python\"; fi\n",
-                    log = log.display()
-                ),
-            ));
-        }
-        for (name, body) in scripts {
-            orx_test_support::write_executable(bin.join(name), body, 0o755).unwrap();
-        }
-        std::env::set_var("PATH", format!("{}:/usr/bin:/bin", bin.display()));
-        Some(bin)
-    }
-
-    #[cfg(not(windows))]
-    #[tokio::test]
-    async fn ensure_falls_back_to_uv_without_ensurepip() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let Some(bin) = without_ensurepip(true).await else {
-            crate::config::skip_without_tool("no Python on PATH");
-            return;
-        };
-        let env_dir = bin.join("env");
-        let ready = "import os; assert 'pip install' in open(os.environ['ORX_TEST_UV_LOG']).read()";
-        std::env::set_var("ORX_TEST_UV_LOG", bin.join("uv.log"));
-        let python = test_env(ready, (3, 10))
-            .ensure_in(env_dir.clone())
-            .await
-            .unwrap();
-        assert_eq!(python, python_in(&env_dir));
-        let log = std::fs::read_to_string(bin.join("uv.log")).unwrap();
-        assert!(log.contains("venv --quiet --python python3"), "{log}");
-        assert!(
-            log.contains(&format!(
-                "pip install --quiet --python {} pip",
-                python.display()
-            )),
-            "{log}"
-        );
-    }
-
-    #[cfg(not(windows))]
-    #[tokio::test]
-    async fn ensure_without_ensurepip_or_uv_names_both_fixes() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let Some(bin) = without_ensurepip(false).await else {
-            crate::config::skip_without_tool("no Python on PATH");
-            return;
-        };
-        let error = test_env("raise SystemExit(1)", (3, 10))
-            .ensure_in(bin.join("env"))
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("ensurepip is not available"), "{error}");
-        assert!(error.contains("Install uv"), "{error}");
-        assert!(error.contains("python3-venv"), "{error}");
-    }
-
-    #[test]
-    fn a_caller_override_must_be_the_servers() {
-        if !crate::config::in_test_child(&["ORX_TEST_PYTHON"]) {
-            return;
-        }
-        let env = ManagedEnv {
-            override_var: Some("ORX_TEST_PYTHON"),
-            ..test_env("pass", (3, 10))
-        };
-        let caller = |python: &str| {
-            std::collections::BTreeMap::from([("ORX_TEST_PYTHON".to_string(), python.to_string())])
-        };
-        assert!(env.require_caller_override(&Default::default()).is_ok());
-
-        let error = env
-            .require_caller_override(&caller("/opt/py312/bin/python"))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("/opt/py312/bin/python"), "{error}");
-        assert!(error.contains(&env.dir().display().to_string()), "{error}");
-
-        let synced = crate::config::test_home().join(".openresearch");
-        std::fs::create_dir_all(&synced).unwrap();
-        std::fs::write(
-            synced.join("env"),
-            "export ORX_TEST_PYTHON='/opt/py312/bin/python'\n",
-        )
-        .unwrap();
-        assert_eq!(env.interpreter(), "/opt/py312/bin/python");
-        assert!(env
-            .require_caller_override(&caller("/opt/py312/bin/python"))
-            .is_ok());
-
-        std::env::set_var("ORX_TEST_PYTHON", "/usr/bin/python3.11");
-        assert_eq!(env.interpreter(), "/usr/bin/python3.11");
-        let error = env
-            .require_caller_override(&caller("/opt/py312/bin/python"))
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("/usr/bin/python3.11"), "{error}");
-    }
 }

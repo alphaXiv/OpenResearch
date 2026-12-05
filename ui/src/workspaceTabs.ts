@@ -43,7 +43,7 @@ export function rememberWorkspace(state: RightPaneSessionState, scroll: TaskWork
   return { tabs, active: state.panelOpen ? tabPane(state.rightTab, state.selectedRunId) : null,
     previewKey: state.previewTab ? rightTabKey(state.previewTab) : null,
     history: state.tabHistory.map(rightTabKey),
-    expanded: Object.fromEntries([["files", [...state.filesToggled]], ...state.codeTabs.map((tab) => [rightTabKey(tab), [...tab.toggled]])]),
+    expanded: Object.fromEntries([["files", [...state.filesToggled]], ...state.codeTabs.map((tab): [string, string[]] => [rightTabKey(tab), [...tab.toggled]])]),
     scroll, sourceModes, filesView: state.filesView, scope: state.scope, panelMax: state.panelMax,
     treeViewport: state.treeViewport, ...(state.terminalTabOpen && state.terminalId ? { terminalId: state.terminalId } : {}) };
 }
@@ -52,7 +52,7 @@ export function restoreWorkspace(saved: TaskWorkspace | undefined, pane: Pane | 
   const state = initialRightPaneSessionState();
   if (saved) {
     state.filesView = saved.filesView;
-    state.filesToggled = new Set(saved.expanded.files ?? []);
+    state.filesToggled = new Set(saved.expanded.files);
     state.scope = saved.scope;
     state.panelMax = saved.panelMax;
     state.treeViewport = saved.treeViewport ?? null;
@@ -91,7 +91,6 @@ export function restoreWorkspace(saved: TaskWorkspace | undefined, pane: Pane | 
   return applyPane(state, pane);
 }
 
-/** An experiment view open as a right-panel tab. */
 export interface ExpViewDef {
   id: string;
   view: ExperimentView;
@@ -100,32 +99,13 @@ export interface ExpViewDef {
 
 export const sameExpTab = (a: ExpViewDef, b: ExpViewDef) => a.id === b.id && a.view === b.view;
 
-/** A project file open as a right-panel tab (clicked in chat tool rows or the
- * code browser). */
 export interface FileViewDef {
   path: string;
-  /** Which backend serves this file. Absent/"repo" → the repo `/file`
-   * endpoint (worktree/clone/branch), falling back to artifacts when a
-   * non-ref path misses the checkout; "artifacts" → the project's durable
-   * output directory through the compatibility `/files/file` endpoint;
-   * "abs" → an absolute path on disk outside both (the `/files/abs`
-   * endpoint), for files an agent references anywhere on the machine. */
   source?: "repo" | "artifacts" | "abs";
-  /** Chat session whose worktree holds the file (absent → hub clone).
-   * Artifact and absolute-path tabs never carry this. */
   sessionId?: string;
-  /** Branch whose committed copy to show (code browser in branch mode);
-   * overrides the live checkout. */
   ref?: string;
-  /** Branch to show in the header chip when the file is read from a checkout
-   * (no `ref`) whose branch isn't the baseline — e.g. an experiment's worktree.
-   * Display-only, so it's kept out of tab identity. */
   branchLabel?: string;
-  /** 1-based line to scroll to and highlight on open (from a `file:line`
-   * evidence chip). Not part of tab identity — reopening at a new line updates
-   * the same tab. */
   line?: number;
-  /** One-shot generation for explicit line navigation; omitted on stored tabs. */
   lineScrollRequest?: number;
 }
 
@@ -152,43 +132,30 @@ export function persistentRightTab(tab: RightTab): RightTab {
     : tab;
 }
 
-/** A proposed plan open as a right-panel tab (from the chat plan strip/card).
- * The markdown is already client-side (it rode the prompt part), so the tab
- * renders it directly — no fetch. Deliberately has neither a `view` nor a
- * `path` field: the other tab kinds discriminate on those. */
 export interface PlanViewDef {
   kind: "plan";
   sessionId: string;
-  /** The prompt part the plan came from — one tab per plan card. */
   promptId: string;
   plan: string;
 }
 
-/** A sub-agent's transcript, opened from a chat spawn row's "view" button. One
- * tab per spawn part; its parts stream live off the session's chat message. */
 export interface SubagentViewDef {
   kind: "subagent";
   sessionId: string;
-  /** The `subagent` spawn part whose `children` are the sub-agent transcript. */
   spawnPartId: string;
-  /** The spawn row's activity label at open time — the tab title. */
   label?: string;
 }
 
-/** A side-chat tab; a null session ID is an unsaved draft. */
 export interface SideChatViewDef {
   kind: "side";
   sessionId: string | null;
 }
 
-/** One committed code-browser tab per experiment branch. Source, selected
- * view, and expansion state live here so they survive tab switches. */
 export interface CodeTabDef {
   code: true;
   experimentId: string;
   branch: string;
   view: CodeView;
-  /** Dirs the user flipped away from their depth default. */
   toggled: ReadonlySet<string>;
 }
 
@@ -219,8 +186,6 @@ export function rightTabKey(tab: RightTab): string {
   return `experiment:${tab.id}:${tab.view}`;
 }
 
-/** Drop `key`'s tab from one strip list, keeping the array identity (and so the
- * effects keyed on it) when the tab doesn't live in this list. */
 export function withoutTab<T extends RightTab>(tabs: T[], key: string): T[] {
   const next = tabs.filter((tab) => rightTabKey(tab) !== key);
   return next.length === tabs.length ? tabs : next;
@@ -237,7 +202,6 @@ export interface RightPaneSessionState {
   filesTabOpen: boolean;
   artifactsTabOpen: boolean;
   terminalTabOpen: boolean;
-  /** The server's id for the terminal tab's shell, while the tab is open. */
   terminalId: string | null;
   expTabs: ExpViewDef[];
   fileTabs: FileViewDef[];
@@ -245,9 +209,7 @@ export interface RightPaneSessionState {
   subagentTabs: SubagentViewDef[];
   sideTabs: SideChatViewDef[];
   codeTabs: CodeTabDef[];
-  /** Stable strip order for content tabs; home tabs keep their fixed leading slots. */
   contentTabOrder: string[];
-  /** The reusable preview tab, replaced by the next preview open. */
   previewTab: RightTab | null;
   filesView: WorktreeView;
   filesToggled: ReadonlySet<string>;
@@ -287,8 +249,6 @@ export function initialRightPaneSessionState(
     treeViewport: null,
   };
   if (sessionId === DEMO_MAIN_SESSION_ID && firstDemoOpen) {
-    // First demo open shows only the experiments tab so the idle follow-ups
-    // sit next to the prefilled prompt that runs one of them.
     const experimentsTab: RightTab = "experiments";
     return {
       ...initial,

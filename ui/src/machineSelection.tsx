@@ -1,22 +1,29 @@
 import { createContext, useContext } from "react";
-import type { RemoteSessionInfo } from "./api";
+import type { LucideIcon } from "lucide-react";
+import type { RemoteSessionInfo, SshHost } from "./api";
+import type { SettingsSection } from "./workspaceState";
 import type { Workspace } from "./workspace";
 
 export interface MachineSelection {
   owner: Workspace;
   activeId: string;
   sessions: RemoteSessionInfo[];
-  /** Saved remotes, connected or not. */
+  savedHosts: SshHost[];
   hosts: string[];
-  /** Why the saved remotes couldn't be read; `hosts` is then empty, not known to be. */
+  machineName: (key: string) => string;
+  LocalIcon: LucideIcon;
   hostsError: string | null;
   canSwitch: boolean;
-  /** Every machine with a workspace in this window, this computer first; `session` is null for this computer. */
   machines: { id: string; workspace: Workspace; session: RemoteSessionInfo | null }[];
+  hiddenMachines: ReadonlySet<string>;
+  isMachineVisible: (key: string) => boolean;
+  setMachineVisible: (key: string, visible: boolean) => Promise<void>;
+  showAllMachines: () => void;
+  settingsMachine: string | null;
+  setSettingsMachine: (host: string | null) => void;
+  openMachineSettings: (host: string | null, section?: SettingsSection) => void;
   selectLocal: () => void;
-  /** Starts or resumes the host's session and shows its workspace, at `href` when given. */
-  connect: (host: string, href?: string) => Promise<void>;
-  /** Shows `href` on the machine, connecting to its host first when it was disconnected. */
+  connectBackground: (host: string, href?: string) => Promise<RemoteSessionInfo>;
   open: (id: string, href: string) => Promise<void>;
 }
 

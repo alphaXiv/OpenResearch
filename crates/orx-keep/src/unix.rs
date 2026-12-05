@@ -7,7 +7,6 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::Command;
 use std::time::Duration;
 
-/// Leaves the server's process tree and session, so neither its exit nor its terminal ends this.
 pub fn detach() -> io::Result<()> {
     // SAFETY: runs before any thread exists, so the child is a whole copy of this process.
     match unsafe { libc::fork() } {
@@ -28,7 +27,6 @@ pub fn detach() -> io::Result<()> {
     Ok(())
 }
 
-/// Stdout carried only the ready line; a server that stops reading it must not see writes later.
 pub fn silence_stdout() {
     if let Ok(null) = File::options().write(true).open("/dev/null") {
         // SAFETY: both descriptors are open; dup2 replaces fd 1 atomically.
@@ -106,7 +104,6 @@ pub fn spawn(spec: &Spec) -> io::Result<Spawned> {
                 command.pre_exec(move || child_setup(keeper, false));
             }
             let mut child = command.spawn()?;
-            // The pipe's write ends must close here, or reading never ends.
             drop(command);
             let pid = child.id();
             let input = child.stdin.take().map(|stdin| Box::new(stdin) as _);
@@ -134,7 +131,6 @@ pub fn spawn(spec: &Spec) -> io::Result<Spawned> {
                 command.pre_exec(move || child_setup(keeper, true));
             }
             let mut child = command.spawn()?;
-            // The slave copies must close here, or reading the master never ends.
             drop(command);
             let pid = child.id();
             let output = PtyReader(File::from(master.try_clone()?));
@@ -155,7 +151,6 @@ pub fn spawn(spec: &Spec) -> io::Result<Spawned> {
     }
 }
 
-/// The keeper ignores hangups and interrupts; its child must not inherit that.
 fn child_setup(keeper: libc::pid_t, pty: bool) -> io::Result<()> {
     // SAFETY: async-signal-safe syscalls on this process only.
     unsafe {
@@ -273,7 +268,6 @@ impl Process for Group {
 
     fn kill_tree(&self) {
         if self.pty.is_some() {
-            // A terminal's programs get the hangup a closed window would send them first.
             self.send(libc::SIGHUP);
             std::thread::sleep(Duration::from_millis(200));
         }
@@ -284,8 +278,6 @@ impl Process for Group {
     }
 }
 
-/// Kills `root` and every process descending from it, including ones that moved to a session
-/// of their own. Each is stopped as it is found, so none forks away while the tree is read.
 fn kill_descendants(root: libc::pid_t) {
     // SAFETY: the keeper's own child; stopping it holds its tree still.
     if unsafe { libc::kill(root, libc::SIGSTOP) } != 0 {

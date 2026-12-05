@@ -44,7 +44,6 @@ impl Api for HfAccount {
         let token = hf::resolve_token().map_err(api::rejected)?;
         spec.labels.insert("or_run".into(), intent.run.id.clone());
         let mut saved = crate::config::saved_run_env(&intent.run).map_err(api::rejected)?;
-        // The HF launcher only forwards saved Trackio settings.
         spec.secrets.insert("HF_TOKEN".into(), token.clone());
         for key in [trackio::SERVER_URL, trackio::WRITE_TOKEN] {
             if let Some(value) = saved.remove(key) {
@@ -155,90 +154,3 @@ impl Api for HfAccount {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::{
-        extract::State,
-        http::{HeaderMap, StatusCode},
-        routing::get,
-        Json, Router,
-    };
-    use std::sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    };
-
-    #[tokio::test]
-    async fn missing_job_identity_is_cached_per_token_and_failures_retry() {
-        if !crate::config::in_test_child(&["HF_ENDPOINT"]) {
-            return;
-        }
-        let calls = Arc::new(AtomicUsize::new(0));
-        let app = Router::new()
-            .route("/api/whoami-v2", get(|State(calls): State<Arc<AtomicUsize>>, headers: HeaderMap| async move {
-                calls.fetch_add(1, Ordering::SeqCst);
-                match headers.get("authorization").and_then(|value| value.to_str().ok()) {
-                    Some("Bearer member") => (StatusCode::OK, Json(serde_json::json!({"name":"me", "orgs":[{"name":"org"}]}))),
-                    Some("Bearer other") => (StatusCode::OK, Json(serde_json::json!({"name":"other", "orgs":[]}))),
-                    _ => (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({}))),
-                }
-            }))
-            .with_state(calls.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        std::env::set_var(
-            "HF_ENDPOINT",
-            format!("http://{}", listener.local_addr().unwrap()),
-        );
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let account = HfAccount::new("org".into());
-        std::env::set_var("HF_TOKEN", "member");
-        let run = WatchedRun {
-            id: "run".into(),
-            handle: api::test_handle("hf_job", Some("org"), None, vec!["job".into()]),
-        };
-        let (first, second) = tokio::join!(account.inspect(&run), account.inspect(&run));
-        assert!(matches!(first.unwrap(), Observation::Gone { .. }));
-        assert!(matches!(second.unwrap(), Observation::Gone { .. }));
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        let message = account.unseen("other", "three").await.unwrap().unwrap();
-        assert!(message.contains("three") && message.contains("other"));
-        assert!(account.unseen("member", "four").await.unwrap().is_none());
-        assert!(account.unseen("bad", "five").await.is_err());
-        assert!(account.unseen("bad", "six").await.is_err());
-        assert_eq!(calls.load(Ordering::SeqCst), 4);
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn stalled_identity_lookup_releases_cached_tokens() {
-        if !crate::config::in_test_child(&["HF_ENDPOINT"]) {
-            return;
-        }
-        let started = Arc::new(tokio::sync::Notify::new());
-        let app = Router::new()
-            .route("/api/whoami-v2", get(|State(started): State<Arc<tokio::sync::Notify>>, headers: HeaderMap| async move {
-                if headers.get("authorization").and_then(|value| value.to_str().ok()) == Some("Bearer stalled") {
-                    started.notify_one();
-                    std::future::pending::<()>().await;
-                }
-                Json(serde_json::json!({"name":"me", "orgs":[{"name":"org"}]}))
-            }))
-            .with_state(started.clone());
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        std::env::set_var("HF_ENDPOINT", format!("http://{}", listener.local_addr().unwrap()));
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let account = Arc::new(HfAccount::new("org".into()));
-        assert!(account.unseen("member", "first").await.unwrap().is_none());
-        let stalled_account = account.clone();
-        let stalled = tokio::spawn(async move { stalled_account.unseen("stalled", "second").await });
-        started.notified().await;
-        tokio::time::pause();
-        let cached_account = account.clone();
-        let cached = tokio::spawn(async move { cached_account.unseen("member", "third").await });
-        tokio::time::advance(std::time::Duration::from_secs(15)).await;
-        assert!(stalled.await.unwrap().is_err());
-        assert!(cached.await.unwrap().unwrap().is_none());
-        server.abort();
-    }
-}

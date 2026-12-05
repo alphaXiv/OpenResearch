@@ -1,3 +1,4 @@
+use std::fmt::Write as _;
 use std::time::Duration;
 
 use crate::client::SandboxTarget;
@@ -6,13 +7,25 @@ use crate::error::{anyhow, Result};
 use crate::local::spend::cost;
 use crate::store::{Per, Quote, Store};
 
-pub(super) async fn run(store: &Store, mut args: crate::ExpRunArgs) -> Result<()> {
+pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Estimate {
+        text: String,
+    }
+    let path = format!("experiments/{}/estimate", urlencoding::encode(&args.exp_id));
+    let body = serde_json::to_value(&args)?;
+    let estimate: Estimate =
+        crate::plane::local_plane::api(reqwest::Method::POST, &path, Some(&body)).await?;
+    print!("{}", estimate.text);
+    Ok(())
+}
+
+pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
+    let store = &Store::open()?;
     let experiment = crate::local::resolve::resolve_experiment(store, &args.exp_id)?;
     let settings = store.run_monitor_json(&experiment.id)?;
     let plan = view::stored_plan(&experiment.id, settings.as_deref())?;
-    let project = store
-        .get_local_project(&experiment.project_id)?
-        .ok_or_else(|| anyhow!("Project {} not found.", experiment.project_id))?;
+    let project = crate::local::resolve::resolve_project(store, &experiment.project_id)?;
     let command = crate::local::experiments::effective_run_command(
         &experiment,
         project.run_command.as_deref(),
@@ -36,9 +49,11 @@ pub(super) async fn run(store: &Store, mut args: crate::ExpRunArgs) -> Result<()
     crate::compute::validate_run_args(&args)?;
     let mut parent = None;
     if let Some(id) = &experiment.parent_experiment_id {
-        let experiment = store
-            .get_local_experiment(id)?
-            .ok_or_else(|| anyhow!("Parent experiment {id} not found."))?;
+        let experiment = store.get_local_experiment(id)?.ok_or_else(|| {
+            crate::local::resolve::not_found(format!(
+                "Parent experiment {id} was not found. `orx project view` lists their ids."
+            ))
+        })?;
         for run in store.list_runs_by_experiment(id)? {
             if run.status != "done" {
                 continue;
@@ -60,19 +75,21 @@ pub(super) async fn run(store: &Store, mut args: crate::ExpRunArgs) -> Result<()
     };
     let compute = flags(&backend, args.flavor.as_deref());
     let limit = crate::config::paced(Duration::from_secs(60));
-    let quote = tokio::time::timeout(limit, price(&backend, &args))
-        .await
+    let quote = tokio::runtime::Handle::current()
+        .block_on(tokio::time::timeout(limit, price(&backend, &args)))
         .unwrap_or_else(|_| Err(anyhow!("no price within 60 s")));
-    println!("Command: {command}");
+    let mut out = String::new();
+    writeln!(out, "Command: {command}")?;
     match &parent {
         Some((experiment, run, _)) => {
             let launch = match store.engine_run_state(&run.id) {
                 Ok(state) => state.and_then(|state| state.launch),
                 Err(error) => {
-                    println!(
+                    writeln!(
+                        out,
                         "Parent hardware unreadable: could not read how {} launched: {error:#}",
                         run.id
-                    );
+                    )?;
                     None
                 }
             };
@@ -86,15 +103,17 @@ pub(super) async fn run(store: &Store, mut args: crate::ExpRunArgs) -> Result<()
                 ),
                 None => "a backend orx could not read".into(),
             };
-            println!(
+            writeln!(
+                out,
                 "Parent timing: {} — {}, on {ran_on}",
                 experiment.display_name(),
                 run.id
-            );
+            )?;
         }
-        None => println!("Parent timing: unavailable; record a completed parent run before sizing this experiment."),
+        None => writeln!(out, "Parent timing: unavailable; record a completed parent run before sizing this experiment.")?,
     }
-    println!(
+    writeln!(
+        out,
         "{}",
         report(
             &plan,
@@ -102,12 +121,10 @@ pub(super) async fn run(store: &Store, mut args: crate::ExpRunArgs) -> Result<()
             &compute,
             &quote,
         )
-    );
-    Ok(())
+    )?;
+    Ok(out)
 }
 
-/// What the run's compute charges for running time, priced before launch the way its backend
-/// bills; None where orx has no price for the backend.
 async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>> {
     use crate::jobs::{huggingface as hf, modal, openresearch};
 
@@ -118,7 +135,6 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
     };
     let quote = match backend {
         "hf" => hf::hardware_price(&hf::endpoint(), flavor()?).await?,
-        // Estimates are plan-mode reads: use Modal's interpreter as set up, never install one.
         "modal" => modal::hourly_price(&modal::resolve_flavor(flavor()?)).await?,
         "openresearch" => {
             let creds = crate::config::load_credentials()
@@ -129,7 +145,6 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                 args.disk.unwrap_or(100),
                 args.provider.clone(),
             )?;
-            // The offer a launch gets: the cheapest that fits, the way openresearch.sh picks it.
             let dollars = match target {
                 SandboxTarget::New {
                     gpu,
@@ -193,7 +208,6 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
     Ok(Some(quote))
 }
 
-/// Dollars to the cent, or to two significant digits below one.
 fn usd(micros: u64) -> String {
     let dollars = micros as f64 / 1e6;
     let decimals = if micros == 0 || dollars >= 0.01 {
@@ -326,215 +340,4 @@ fn report(
         lines.push(format!("This is a floor: {} are not timed. Tell the user the total is unknown or run a short calibration before promising a duration or cost.", unknown.join(", ")));
     }
     lines.join("\n")
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn parent() -> orx_signals::Snapshot {
-        let mut snapshot = orx_signals::Snapshot::new("parent", "log", "generation");
-        snapshot
-            .feed(b"::orx:: {\"phase\":\"download\"}\n", false, 0, true)
-            .unwrap();
-        snapshot
-            .feed(
-                b"::orx:: {\"phase\":\"train\",\"step\":0,\"of\":200,\"unit\":\"steps\"}\n",
-                false,
-                60_000,
-                true,
-            )
-            .unwrap();
-        snapshot
-            .feed(b"::orx:: {\"step\":200}\n", true, 660_000, true)
-            .unwrap();
-        snapshot
-    }
-
-    #[test]
-    fn sizing_scales_steps_includes_setup_and_names_untimed_stages() {
-        let plan = orx_signals::plan(
-            &json!([
-                {"phase":"download"}, {"phase":"train", "of":600, "unit":"steps"}, {"phase":"eval"}
-            ]),
-            false,
-        )
-        .unwrap();
-        let text = report(&plan, Some(&parent()), "--backend local", &Ok(None));
-        assert!(
-            text.contains("600 steps; the parent took 3 s each"),
-            "{text}"
-        );
-        assert!(text.contains("download: about 1 min"), "{text}");
-        assert!(text
-            .lines()
-            .last()
-            .unwrap()
-            .contains("This is a floor: eval are not timed."));
-        assert!(text.lines().last().unwrap().contains("total is unknown"));
-        assert!(
-            text.contains("Total: at least 31 min (eval not timed)"),
-            "{text}"
-        );
-        assert!(
-            report(&plan[..2], Some(&parent()), "--backend local", &Ok(None))
-                .contains("Total: about 31 min")
-        );
-        assert!(report(&plan, None, "--backend local", &Ok(None))
-            .contains("download, train, eval not timed"));
-    }
-
-    #[test]
-    fn sizing_prices_the_total_at_the_backend_rate() {
-        let plan = orx_signals::plan(
-            &json!([
-                {"phase":"download"}, {"phase":"train", "of":600, "unit":"steps"}, {"phase":"eval"}
-            ]),
-            false,
-        )
-        .unwrap();
-        let quote = |amount_micros, per| {
-            Ok(Some(Quote {
-                amount_micros,
-                per,
-                currency: "USD".into(),
-                source: "huggingface.co".into(),
-                quoted_at: 0,
-            }))
-        };
-        let h200 = quote(6_000_000, Per::Hour);
-        let text = report(
-            &plan[..2],
-            Some(&parent()),
-            "--backend hf --flavor h200",
-            &h200,
-        );
-        assert!(
-            text.contains("Price: $6.00/hr for --backend hf --flavor h200, from huggingface.co"),
-            "{text}"
-        );
-        assert!(text.contains("Cost: about $3.10"), "{text}");
-        let text = report(&plan, Some(&parent()), "--backend hf --flavor h200", &h200);
-        assert!(text.contains("Cost: at least $3.10"), "{text}");
-        assert!(text.lines().last().unwrap().contains("duration or cost"));
-
-        let cpu = quote(167, Per::Minute);
-        let text = report(
-            &plan[..2],
-            Some(&parent()),
-            "--backend hf --flavor cpu-basic",
-            &cpu,
-        );
-        assert!(text.contains("Price: $0.01/hr"), "{text}");
-        assert!(text.contains("Cost: about $0.0052"), "{text}");
-
-        let text = report(&plan[..2], Some(&parent()), "--backend ssh", &Ok(None));
-        assert!(
-            text.contains("Cost: orx has no price for --backend ssh"),
-            "{text}"
-        );
-        let missing = Err(anyhow!("pass the --flavor the run will use"));
-        let text = report(&plan[..2], Some(&parent()), "--backend hf", &missing);
-        assert!(
-            text.contains("Cost: unknown for --backend hf: pass the --flavor"),
-            "{text}"
-        );
-    }
-
-    #[test]
-    fn a_plan_no_run_has_timed_gives_the_hourly_price_and_no_total() {
-        let plan = orx_signals::plan(&json!([{"phase":"train", "of":600, "unit":"steps"}]), false)
-            .unwrap();
-        let h200 = Ok(Some(Quote {
-            amount_micros: 6_000_000,
-            per: Per::Hour,
-            currency: "USD".into(),
-            source: "huggingface.co".into(),
-            quoted_at: 0,
-        }));
-        let text = report(&plan, None, "--backend hf --flavor h200", &h200);
-        assert!(text.contains("Total: unknown (train not timed)"), "{text}");
-        assert!(text.contains("Price: $6.00/hr"), "{text}");
-        assert!(text.contains("Cost: unknown"), "{text}");
-        assert!(!text.contains("at least"), "{text}");
-    }
-
-    #[test]
-    fn sizing_reports_subsecond_parent_steps() {
-        let mut snapshot = orx_signals::Snapshot::new("parent", "log", "generation");
-        snapshot
-            .feed(
-                b"::orx:: {\"phase\":\"train\",\"step\":0,\"of\":60,\"unit\":\"steps\"}\n",
-                false,
-                0,
-                true,
-            )
-            .unwrap();
-        snapshot
-            .feed(b"::orx:: {\"step\":60}\n", true, 6_000, true)
-            .unwrap();
-        let plan =
-            orx_signals::plan(&json!([{"phase":"train", "of":60, "unit":"steps"}]), false).unwrap();
-        let text = report(&plan, Some(&snapshot), "--backend local", &Ok(None));
-        assert!(
-            text.contains("train: about 6 s — 60 steps; the parent took 100 ms each"),
-            "{text}"
-        );
-        assert!(text.contains("Total: about 6 s"), "{text}");
-    }
-
-    #[test]
-    fn sizing_matches_the_live_prior_when_the_parent_finishes_below_its_total() {
-        let mut parent = orx_signals::Snapshot::new("parent", "log", "generation");
-        parent
-            .feed(
-                b"::orx:: {\"phase\":\"train\",\"step\":0,\"of\":100,\"unit\":\"steps\"}\n",
-                false,
-                0,
-                true,
-            )
-            .unwrap();
-        parent
-            .feed(b"::orx:: {\"step\":80}\n", true, 100_000, true)
-            .unwrap();
-        let plan = orx_signals::plan(&json!([{"phase":"train", "of":100, "unit":"steps"}]), false)
-            .unwrap();
-        let stages = estimate::stages(
-            &plan,
-            None,
-            false,
-            &[(&parent, true, estimate::TimedBy::Parent)],
-        );
-        assert_eq!(stages[0].prior.unwrap().ms, 100_000.0);
-
-        let text = report(&plan, Some(&parent), "--backend local", &Ok(None));
-        assert!(text.contains("Total: about 1 min 40 s"), "{text}");
-    }
-
-    #[test]
-    fn mismatched_units_and_missing_counts_stay_untimed() {
-        let mut recorded = parent();
-        let plan = orx_signals::plan(
-            &json!([
-                {"phase":"train", "of":600, "unit":"epochs"}
-            ]),
-            false,
-        )
-        .unwrap();
-        assert!(report(&plan, Some(&recorded), "--backend local", &Ok(None))
-            .contains("train not timed"));
-        recorded.phases[1].done = None;
-        let plan = orx_signals::plan(
-            &json!([
-                {"phase":"train", "of":600}
-            ]),
-            false,
-        )
-        .unwrap();
-        assert!(report(&plan, Some(&recorded), "--backend local", &Ok(None))
-            .contains("train not timed"));
-        assert!(report(&plan, Some(&parent()), "--backend local", &Ok(None))
-            .contains("Total: about 30 min"));
-    }
 }

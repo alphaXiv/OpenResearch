@@ -2,7 +2,6 @@ import type { OverleafResolution, OverleafSettings, OverleafState } from "../api
 import type { Workspace } from "../workspace";
 import { mutations } from "./mutations";
 
-/** The token and cookie are machine-wide, so every paper's state shows them as Settings does. */
 function showCredentials(ws: Workspace, credentials: Partial<OverleafSettings>) {
   ws.setScopedQueryData(ws.queries.getOverleafSettingsQuery().queryKey, (settings) => settings && { ...settings, ...credentials });
   ws.queryClient.setQueriesData<OverleafState>(

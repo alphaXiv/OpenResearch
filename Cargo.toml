@@ -1,6 +1,6 @@
 [package]
 name = "openresearch-cli"
-version = "0.2.30"
+version = "0.2.32"
 edition = "2021"
 description = "OpenResearch CLI (orx) — Rust port"
 repository = "https://github.com/alphaXiv/OpenResearch"
@@ -10,6 +10,51 @@ license = "MIT"
 members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals"]
 exclude = ["windows/launcher"]
 default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals"]
+
+# Unfinished work belongs in a Linear issue, not in a panic waiting to ship.
+[workspace.lints.clippy]
+todo = "deny"
+unimplemented = "deny"
+await_holding_lock = "deny"
+disallowed_methods = "deny"
+identity_op = "deny"
+manual_clamp = "deny"
+manual_filter = "deny"
+manual_find = "deny"
+manual_flatten = "deny"
+manual_map = "deny"
+manual_memcpy = "deny"
+manual_non_exhaustive = "deny"
+manual_ok_or = "deny"
+manual_range_contains = "deny"
+manual_retain = "deny"
+manual_strip = "deny"
+manual_try_fold = "deny"
+manual_unwrap_or = "deny"
+missing_safety_doc = "deny"
+needless_borrow = "deny"
+needless_borrowed_reference = "deny"
+needless_collect = "deny"
+needless_late_init = "deny"
+needless_option_as_deref = "deny"
+needless_question_mark = "deny"
+needless_update = "deny"
+redundant_clone = "deny"
+redundant_closure = "deny"
+redundant_closure_for_method_calls = "deny"
+redundant_static_lifetimes = "deny"
+trivially_copy_pass_by_ref = "deny"
+undocumented_unsafe_blocks = "deny"
+uninlined_format_args = "deny"
+unnecessary_filter_map = "deny"
+unnecessary_lazy_evaluations = "deny"
+unnecessary_safety_comment = "deny"
+unnecessary_safety_doc = "deny"
+unnecessary_sort_by = "deny"
+unnecessary_to_owned = "deny"
+
+[lints]
+workspace = true
 
 [target.'cfg(unix)'.dev-dependencies]
 orx-test-support = { path = "tests/support" }
@@ -56,7 +101,7 @@ urlencoding = "2"
 # Parses openresearch: links (src/commands/app.rs); already in the tree via reqwest.
 url = "2"
 httpdate = "1"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v5"] }
 semver = "1"
 fd-lock = "4"
 # Splits a pasted `ssh …` command (src/jobs/ssh/hosts.rs); already in the tree via portable-pty.
@@ -184,22 +229,6 @@ debug = "line-tables-only"
 # Third-party crates need no line info; saves another ~0.2 GiB per build.
 [profile.dev.package."*"]
 debug = false
-
-# Large-page tests need native JSON and SSH proxy throughput.
-[profile.test.package.orx-host]
-opt-level = 3
-
-[profile.test.package.orx-host-proto]
-opt-level = 3
-
-[profile.test.package.serde_json]
-opt-level = 3
-
-[profile.test.package.sha2]
-opt-level = 3
-
-[profile.test.package.orx-test-support]
-opt-level = 3
 
 [profile.host]
 inherits = "release"

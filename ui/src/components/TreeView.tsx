@@ -52,7 +52,6 @@ const NODE_H = 132;
 const GAP_X = 44;
 const GAP_Y = 72;
 const MAX_SQUARES = 8;
-// Keep in sync with the inline `.elided-node` classes below.
 const ELIDED_W = 148;
 const ELIDED_H = 44;
 const ARCHIVED_W = 160;
@@ -74,7 +73,7 @@ type ExpNodeData = {
     intent: TabOpenIntent,
   ) => void;
   onArchive: (id: string, direction: "ancestors" | "descendants" | "only", archived: boolean) => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => void | Promise<void>;
   actions: ArchiveActions;
 };
 type ExpFlowNode = Node<ExpNodeData, "exp">;
@@ -98,7 +97,6 @@ interface TreeNode {
   children: TreeNode[];
 }
 
-/** What the layout draws: experiment cards and hidden-region pills. */
 type DisplayNode =
   | { kind: "exp"; exp: Experiment; children: DisplayNode[] }
   | { kind: "archived"; id: string; rootId: string; count: number; children: DisplayNode[] }
@@ -123,11 +121,7 @@ function buildForest(experiments: Experiment[]): TreeNode[] {
   return roots;
 }
 
-/** Keep the nodes `mine` accepts, collapse each maximal rejected region on the
- * path to them into one "…" pill, and drop rejected subtrees that lead
- * nowhere. Elided ids key off the region root, so they're stable across renders. */
 function elideHiddenRegions(roots: TreeNode[], mine: (n: TreeNode) => boolean): DisplayNode[] {
-  // Memoized so the pass stays linear on deep chains.
   const sizes = new Map<TreeNode, number>();
   const size = (n: TreeNode): number => {
     const memo = sizes.get(n) ?? 1 + n.children.reduce((s, c) => s + size(c), 0);
@@ -148,8 +142,6 @@ function elideHiddenRegions(roots: TreeNode[], mine: (n: TreeNode) => boolean): 
         if (hasMine(c)) children.push(...visit(c));
         else foreignCount += size(c);
       }
-      // The pill goes after the real children (not createdAt-sorted) so the
-      // placeholder stays out of the chronological left-to-right reading.
       if (foreignCount > 0)
         children.push({
           kind: "elided",
@@ -162,9 +154,6 @@ function elideHiddenRegions(roots: TreeNode[], mine: (n: TreeNode) => boolean): 
     if (!hasMine(node)) return [];
     let count = 0;
     const mineChildren: DisplayNode[] = [];
-    // Walk the foreign region rooted here, tallying every node in it and
-    // recursing out through each kept descendant; `size(c)` swallows whole
-    // foreign subtrees that contain nothing kept.
     (function absorb(n: TreeNode) {
       count += 1;
       for (const c of n.children) {
@@ -209,11 +198,17 @@ function nodeId(node: DisplayNode): string {
   return node.kind === "exp" ? node.exp.id : node.id;
 }
 
-function subtreeWidth(node: DisplayNode): number {
-  if (node.children.length === 0) return nodeWidth(node);
-  const cw =
-    node.children.reduce((s, c) => s + subtreeWidth(c), 0) + GAP_X * (node.children.length - 1);
-  return Math.max(nodeWidth(node), cw);
+function subtreeWidth(node: DisplayNode, cache: Map<DisplayNode, number>): number {
+  const cached = cache.get(node);
+  if (cached !== undefined) return cached;
+  const width = node.children.length === 0
+    ? nodeWidth(node)
+    : Math.max(
+        nodeWidth(node),
+        node.children.reduce((s, c) => s + subtreeWidth(c, cache), 0) + GAP_X * (node.children.length - 1),
+      );
+  cache.set(node, width);
+  return width;
 }
 
 function runSquareClass({ status, stale }: RunDisplay): string {
@@ -225,7 +220,7 @@ function runSquareClass({ status, stale }: RunDisplay): string {
   return "other";
 }
 
-const ExpNode = memo(function ExpNode({ data }: NodeProps<ExpFlowNode>) {
+const ExpNode = memo(({ data }: NodeProps<ExpFlowNode>) => {
   const { useTrackioRuns } = useWorkspace().queries;
   const { trackioRunUrl } = useWorkspace().api;
 
@@ -238,10 +233,6 @@ const ExpNode = memo(function ExpNode({ data }: NodeProps<ExpFlowNode>) {
   const trackio = useTrackioRuns(exp.projectId, live).data;
   const hasTrackio = latestRun !== null && trackioRunUrl(trackio, latestRun.id) !== null;
 
-  // `data` is rebuilt on every experiments/runs change (a superset of the
-  // re-layouts that matter), so it doubles as the hover card's re-measure
-  // key. Canvas pan/zoom dismissal arrives via dismissTreeHoverCards, wired
-  // to the ReactFlow onMoveStart prop below.
   const rootRef = useRef<HTMLDivElement>(null);
   const hover = useHoverIntent(rootRef, data);
 
@@ -366,7 +357,7 @@ const ExpNode = memo(function ExpNode({ data }: NodeProps<ExpFlowNode>) {
   );
 });
 
-const ArchivedNode = memo(function ArchivedNode({ data }: NodeProps<ArchivedFlowNode>) {
+const ArchivedNode = memo(({ data }: NodeProps<ArchivedFlowNode>) => {
   const { portalContainer } = useContext(WorkspaceDomContext);
 
   useLocale();
@@ -404,7 +395,7 @@ const ArchivedNode = memo(function ArchivedNode({ data }: NodeProps<ArchivedFlow
   );
 });
 
-const ElidedNode = memo(function ElidedNode({ data }: NodeProps<ElidedFlowNode>) {
+const ElidedNode = memo(({ data }: NodeProps<ElidedFlowNode>) => {
   useLocale();
   const { count, onShowProjectScope } = data;
   // A div, not a <button>: ReactFlow's <Handle> renders divs, which are
@@ -467,11 +458,8 @@ export function TreeView({
   archiveActions: Map<string, ArchiveActions>;
   showArchived: boolean;
   runs: Run[];
-  /** Owning project — supplies owner/repo for the GitHub branch links. */
   project: Project;
-  /** Open an experiment view as a right-pane tab (card shortcut buttons). */
   onOpenView: (id: string, view: ExperimentView, intent: TabOpenIntent) => void;
-  /** Browse an experiment branch's code in the project-level Code tab. */
   onOpenCode: (
     experimentId: string,
     branch: string,
@@ -479,14 +467,10 @@ export function TreeView({
     intent: TabOpenIntent,
   ) => void;
   onArchive: (id: string, direction: "ancestors" | "descendants" | "only", archived: boolean) => void;
-  onDelete: (id: string) => void;
-  /** Current task scope: show only this chat session's experiments, eliding the rest.
-   * Null = Entire project scope (the whole forest). */
+  onDelete: (id: string) => void | Promise<void>;
   agentSessionId: string | null;
-  /** Leave Current task scope from an elided pill. */
   onShowProjectScope: () => void;
   onRestoreRegion: (id: string) => void;
-  /** Preserve the canvas transform while the experiments pane is unmounted. */
   viewport: Viewport | null;
   onViewportChange: (viewport: Viewport) => void;
 }) {
@@ -508,6 +492,7 @@ export function TreeView({
     const roots = showArchived ? scopedRoots : collapseArchivedRegions(scopedRoots);
     const slugById = new Map(experiments.map((e) => [e.id, e.slug]));
 
+    const widthCache = new Map<DisplayNode, number>();
     function layout(node: DisplayNode, cx: number, y: number) {
       const x = cx - nodeWidth(node) / 2;
       if (node.kind === "exp") {
@@ -550,11 +535,11 @@ export function TreeView({
       }
       if (node.children.length === 0) return;
       const totalW =
-        node.children.reduce((s, c) => s + subtreeWidth(c), 0) +
+        node.children.reduce((s, c) => s + subtreeWidth(c, widthCache), 0) +
         GAP_X * (node.children.length - 1);
       let childX = cx - totalW / 2;
       for (const child of node.children) {
-        const cw = subtreeWidth(child);
+        const cw = subtreeWidth(child, widthCache);
         const elided = node.kind !== "exp" || child.kind !== "exp" || node.exp.archived || child.exp.archived;
         edges.push({
           id: `e-${nodeId(node)}-${nodeId(child)}`,
@@ -569,7 +554,7 @@ export function TreeView({
 
     let rx = 0;
     for (const root of roots) {
-      const w = subtreeWidth(root);
+      const w = subtreeWidth(root, widthCache);
       layout(root, rx + w / 2, 0);
       rx += w + GAP_X;
     }
@@ -600,7 +585,6 @@ export function TreeView({
     );
   }
 
-  // Only Current task scope can filter a non-empty forest down to nothing.
   if (nodes.length === 0 && agentSessionId) {
     return (
       <div className={EMPTY_STATE_CLASS_NAME}>
@@ -614,7 +598,6 @@ export function TreeView({
     <ReactFlow
       data-keyboard-list
       className="@container [&_.react-flow\_\_node.react-flow\_\_node-exp.selectable]:cursor-default [&_.react-flow\_\_node.react-flow\_\_node-archived.selectable]:cursor-pointer [&_.react-flow\_\_node.react-flow\_\_node-elided.selectable]:cursor-pointer [&_.react-flow\_\_handle]:opacity-0 [&_.react-flow\_\_handle]:pointer-events-none [&_.react-flow\_\_attribution]:hidden!"
-      // Saved viewports initialize on mount; a new scope needs its own canvas.
       key={agentSessionId ?? "project"}
       nodes={nodes}
       edges={edges}
@@ -625,7 +608,7 @@ export function TreeView({
       nodesFocusable={false}
       onInit={(flow) => { flowRef.current = flow; }}
       onFocusCapture={(event) => {
-        const target = event.target;
+        const { target } = event;
         if (!(target instanceof HTMLElement) || !target.hasAttribute("data-keyboard-item") || !target.matches(":focus-visible")) return;
         const nodeElement = target.closest<HTMLElement>(".react-flow__node");
         const node = nodeElement?.dataset.id ? flowRef.current?.getNode(nodeElement.dataset.id) : undefined;

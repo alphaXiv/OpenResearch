@@ -5,13 +5,12 @@ import { m } from "../../../paraglide/messages.js";
 import { getLocale } from "../../../paraglide/runtime.js";
 import { fmtMagnitude, fmtMeasure, fmtSignal } from "../../../runMonitor/format";
 import { versusOf } from "../../../runMonitor/model";
-import type { ChartBlock, Point, RunMonitor, SignalSpec, ViewBlock } from "../../../runMonitor/types";
+import type { ChartBlock, Point, RunMonitor, Signals, SignalSpec, ViewBlock } from "../../../runMonitor/types";
 import { useBoxSize } from "../useBoxSize";
 import { chartOf, type ChartData, type Series } from "./series";
 import { ChartMenu } from "./ChartMenu";
 import { midSentence } from "./Stats";
 
-/** Path segments for one line; a missing value (NaN on the wire) breaks it. */
 function pathOf(points: Point[], x: (value: number) => number, y: (value: number) => number): string {
   let path = "";
   let pen = "M";
@@ -23,13 +22,11 @@ function pathOf(points: Point[], x: (value: number) => number, y: (value: number
   return path;
 }
 
-/** A value with its signal's unit, as a readout or a description says it. */
 function withUnit(spec: SignalSpec | undefined, value: number | null): string {
   const shown = fmtSignal(spec, value);
   return spec?.unit && spec.unit !== "%" && value !== null ? `${shown} ${spec.unit}` : shown;
 }
 
-/** The latest value of each line and how it compares with the parent, for a screen reader. */
 function describe(monitor: RunMonitor, series: Series[], live: boolean): string {
   return series.filter((line) => !line.ghost).map((line) => {
     const spec = monitor.view.signals[line.name];
@@ -42,7 +39,6 @@ function describe(monitor: RunMonitor, series: Series[], live: boolean): string 
   }).join("; ");
 }
 
-/** What a chart of a table's rows shows, line by line, for a screen reader: each category's value, or how many points span what. */
 function describeRows(monitor: RunMonitor, { series, categories, notes }: ChartData): string {
   const lines = series.filter((line) => !line.ghost).flatMap((line) => {
     const spec = monitor.view.signals[line.y];
@@ -58,12 +54,11 @@ function describeRows(monitor: RunMonitor, { series, categories, notes }: ChartD
   return [lines.join("; "), ...notes].filter(Boolean).join(". ");
 }
 
-/** The stretch of a line between `lo` and `hi`, ending where it crosses either edge. */
 function clip(points: Point[], lo: number, hi: number): Point[] {
   const at = (a: Point, b: Point, edge: number): Point => [edge, a[1] === null || b[1] === null ? null : a[1] + ((b[1] - a[1]) * (edge - a[0])) / (b[0] - a[0])];
   const out: Point[] = [];
   points.forEach((point, index) => {
-    const before = points[index - 1];
+    const before = index > 0 ? points[index - 1] : undefined;
     if (before && before[0] < lo && point[0] > lo) out.push(at(before, point, lo));
     if (point[0] >= lo && point[0] <= hi) out.push(point);
     if (before && before[0] < hi && point[0] > hi) out.push(at(before, point, hi));
@@ -71,7 +66,6 @@ function clip(points: Point[], lo: number, hi: number): Point[] {
   return out;
 }
 
-/** Round values for an axis between `lo` and `hi`, about `count` of them. */
 function ticks(lo: number, hi: number, count: number): number[] {
   const rough = (hi - lo || 1) / count;
   const magnitude = 10 ** Math.floor(Math.log10(rough));
@@ -82,7 +76,6 @@ function ticks(lo: number, hi: number, count: number): number[] {
   return out;
 }
 
-/** Ticks on a log axis: 1, 2 and 5 of each power of ten while they fit, then powers of ten, then every few; round linear ticks across less than a doubling. */
 function logTicks(lo: number, hi: number, count: number): number[] {
   const within = (multiples: number[], stride: number) => {
     const out: number[] = [];
@@ -101,11 +94,9 @@ function logTicks(lo: number, hi: number, count: number): number[] {
   return within([1], Math.max(1, Math.ceil(decades / (count * 2))));
 }
 
-/** Where `value` falls between `lo` and `hi`, from 0 to 1, along a linear or a log scale. */
 const along = (value: number, lo: number, hi: number, log: boolean) =>
   log ? (Math.log(value) - Math.log(lo)) / (Math.log(hi) - Math.log(lo) || 1) : (value - lo) / (hi - lo || 1);
 
-/** The range a chart of rows spans, padded so no point sits on an edge. */
 function span(values: number[], log: boolean): [number, number] {
   const lo = Math.min(...values);
   const hi = Math.max(...values);
@@ -117,7 +108,6 @@ function span(values: number[], log: boolean): [number, number] {
   return [lo - pad, hi + pad];
 }
 
-/** The point of `points` nearest `x`, by binary search over a series ordered by x. */
 function nearest(points: Point[], x: number): Point | undefined {
   let lo = 0;
   let hi = points.length - 1;
@@ -126,29 +116,24 @@ function nearest(points: Point[], x: number): Point | undefined {
     if (points[mid][0] < x) lo = mid + 1;
     else hi = mid;
   }
-  const after = points[lo];
-  const before = points[lo - 1];
+  const after = lo < points.length ? points[lo] : undefined;
+  const before = lo > 0 ? points[lo - 1] : undefined;
   return before && after && Math.abs(before[0] - x) <= Math.abs(after[0] - x) ? before : after;
 }
 
 const extent = (values: number[]): [number, number] => [Math.min(...values), Math.max(...values)];
 
-/** An axis in a line: its name, the span it covers and whether it is log. */
 function rangeLine(name: string | null | undefined, lo: number, hi: number, label: (value: number) => string, log: boolean): string {
   const span = lo === hi ? label(lo) : `${label(lo)} → ${label(hi)}`;
   return [name && autoDir(name), span, log ? m.run_chart_log() : null].filter(Boolean).join(" ");
 }
 
-/** Wide enough apart to mark each point, as a run that reports once a round or an eval is. */
 const DOT_SPACING = 14;
 
-/** How near a landmark, in pixels along each axis, the pointer reads it out instead of the step beneath it. */
 const SNAP = 12;
 
-/** About how wide a character of an axis label is, to thin labels that would collide. */
 const CHAR_WIDTH = 6.5;
 
-/** A readout beside the pointer, in the top layer so no card around the chart clips it; `outside` floats it under the chart's box, over the box only where the screen has no room below, rather than inside it. */
 function Readout({ at, width, outside, onDismiss, children }: { at: number; width: number; outside: boolean; onDismiss: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -178,12 +163,6 @@ function Readout({ at, width, outside, onDismiss, children }: { at: number; widt
   );
 }
 
-/**
- * A chart block. In a strip it is the marks and one line under them naming each axis and the range it spans; on a page
- * it has axes and a dot per point when they are far enough apart. Both give a readout under the pointer, or at the
- * point an arrow key has reached. Over steps, each line ends in its latest value; from a table's rows, the axes name
- * their measures and anything left out of the picture is said under it.
- */
 export function Chart({ monitor, block, title, size, live, height = 160 }: { monitor: RunMonitor; block: ChartBlock & Pick<ViewBlock, "phase">; title: string; size: "strip" | "page"; live: boolean; height?: number }) {
   const [ref, box] = useBoxSize<HTMLDivElement>();
   const [pointer, setPointer] = useState<{ at: number; y: number | null; keyboard: boolean } | null>(null);
@@ -193,9 +172,9 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   const { categories, notes, rows } = data;
   const table = rows !== null;
   const page = size === "page";
-  const width = box.width;
+  const { width } = box;
   const boxHeight = page ? height : box.height;
-  const { signals } = monitor.view;
+  const { signals }: { signals: Partial<Signals> } = monitor.view;
   const xLog = !categories && block.xScale === "log";
   const yLog = block.yScale === "log";
   const mark = categories ? "bars" : block.mark === "points" ? "points" : "line";
@@ -203,7 +182,6 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   const current = monitor.phases[monitor.progress?.phase ?? monitor.stageOrder.index ?? -1];
   const phase = block.phase === undefined ? current : monitor.phases.find((one) => one.name === block.phase);
   const ours = block.phase === undefined || phase === current;
-  /** The steps the chart's stage counts; the run's total is the current stage's, never another's. */
   const total = ours ? monitor.x.max : monitor.x.name === "step" ? phase?.of ?? null : null;
   const unstarted = !ours && phase !== undefined && phase.startedAt === null && !phase.skipped;
   const known = (points: Point[]) => points.filter((point): point is [number, number] => point[1] !== null && Number.isFinite(point[1]));
@@ -214,7 +192,6 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   if (categories) [x0, x1] = [-0.5, categories.length - 0.5];
   else if (table) [x0, x1] = reported.length > 0 ? span(reported.map((point) => point[0]), xLog) : [xLog ? 1 : 0, xLog ? 10 : 1];
   else {
-    // Over steps the axis spans the run's own total, or what it has reached; the parent's line is cut at its edge.
     const own = known(data.series.filter((line) => !line.ghost).flatMap((line) => line.points)).map((point) => point[0]);
     const theirs = known(data.series.filter((line) => line.ghost).flatMap((line) => line.points)).map((point) => point[0]);
     const reach = total !== null ? Math.max(total, ...own) : own.length > 0 ? Math.max(1, ...own) : null;
@@ -226,7 +203,6 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
     ...line,
     points: line.points.filter(([at]) => at >= x0 && at <= x1),
   }));
-  /** A noisy signal's own curve is drawn smoothed, its reports faint beneath. */
   const smoothOf = (line: Series) => table || mark !== "line" || line.ghost ? undefined : signals[line.y]?.smooth;
   const series = table || mark !== "line" ? samples : data.series.map((line) => {
     const smooth = smoothOf(line);
@@ -242,15 +218,16 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   const visible = samples === series ? drawn : known(samples.flatMap((line) => line.points));
   const nothing = unstarted ? (live ? m.run_block_stage_not_started({ stage: autoDir(phase.name) }) : m.run_block_stage_never_started({ stage: autoDir(phase.name) }))
     : rows === 0 ? (live ? m.run_block_no_rows() : m.run_block_no_rows_ended()) : live ? m.run_block_no_points() : m.run_block_no_points_ended();
-  /** Nothing of this run's own to draw; a table's chart may still show the parent's under the words that say so. */
   const blank = table ? !series.some((line) => !line.ghost && line.points.some((point) => point[1] !== null)) : drawn.length === 0;
   const empty = blank && notes.length > 0 && rows !== 0 ? notes.join(" ") : nothing;
   const shownNotes = blank ? [] : notes;
   const owned = series.filter((line) => !line.ghost);
-  const lead = owned[0];
-  /** What an axis reads by: the first signal its lines declare, unless two declare different units. */
+  const lead = owned.at(0);
   const axisSpec = (column: (line: Series) => string) => {
-    const specs = series.flatMap((line) => !line.ghost && signals[column(line)] ? [signals[column(line)]] : []);
+    const specs = series.flatMap((line) => {
+      const spec = line.ghost ? undefined : signals[column(line)];
+      return spec ? [spec] : [];
+    });
     return new Set(specs.map((spec) => spec.unit)).size <= 1 ? specs[0] : undefined;
   };
   const xSpec = table ? axisSpec((line) => line.x) : undefined;
@@ -260,7 +237,6 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   const compact = new Intl.NumberFormat(getLocale(), { notation: "compact", maximumFractionDigits: 1 });
   const elapsed = !table && (monitor.x.name === "elapsed" || (monitor.x.name === "step" && /^(s|sec|secs|second|seconds)$/i.test(phase?.unit ?? "")));
   const coordinate = elapsed ? m.run_chart_elapsed() : monitor.x.name;
-  /** A tick on a table's axis reads as its signal does, scaled and in percent, at the size of the tick. */
   const tick = (spec: SignalSpec | undefined, value: number) => Math.abs(value * (spec?.scale ?? 1)) >= 10_000
     ? compact.format(value * (spec?.scale ?? 1))
     : fmtSignal(spec && { label: spec.label, unit: spec.unit, scale: spec.scale, as: spec.as }, value);
@@ -268,13 +244,11 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   const yLabel = (value: number) => table ? tick(ySpec, value) : Math.abs(value) >= 10_000 ? compact.format(value) : fmtMeasure(value);
   const xName = (line: Series) => signals[line.x]?.label ?? line.x;
   const yNames = new Set(owned.map((line) => signals[line.y]?.label ?? line.y));
-  /** The one measure a table's chart plots, which a readout names beside a value when its line is labelled by something else. */
   const yName = table && yNames.size === 1 ? [...yNames][0] : null;
   const ys = (visible === drawn ? drawn : [...drawn, ...visible]).map((point) => point[1]);
   const [xLo, xHi] = table && drawn.length > 0 ? extent(drawn.map((point) => point[0])) : [x0, x1];
   const xRange = !page && !categories && drawn.length > 0 ? rangeLine(table ? lead && xName(lead) : coordinate, xLo, xHi, xLabel, xLog) : "";
   const yRange = !page && drawn.length > 0 ? rangeLine(yName, Math.min(...ys), Math.max(...ys), yLabel, yLog) : "";
-  /** A strip with room for its axes in a line under the plot, the two ranges at full length. */
   const rangeWidth = (xRange + yRange).replace(/[\u2066-\u2069]/g, "").length * CHAR_WIDTH + 12;
   const ranged = !page && boxHeight >= 44 && !blank && rangeWidth <= width;
   const margin = page ? { start: 38, end: categories ? 6 : 48, top: yCaption ? 22 : 8, bottom: 22 } : { start: 5, end: 5, top: 5, bottom: ranged ? 17 : 5 };
@@ -313,7 +287,6 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
     }
     return [line, groups];
   }));
-  /** Each category gives a series its own band, divided among its reported rows. */
   const bars = (strip: boolean) => [...owned, ...series.filter((line) => line.ghost)].map((line) => {
     const index = line.ghost ? owned.findIndex((one) => `parent ${one.name}` === line.name) : owned.indexOf(line);
     return (
@@ -340,10 +313,9 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
       : <circle key={index} cx={x(px)} cy={y(py)} r={radius} fill={line.color} stroke="var(--base)" strokeWidth={radius > 3 ? 2 : 1} />
   ));
 
-  /** Each own line's first report and its best one, where the line has no parent to read against. */
   const landmarks = mark === "line" && !table && !series.some((line) => line.ghost) ? samples.flatMap((line) => {
     const values = known(line.points);
-    const first = values[0];
+    const first = values.at(0);
     if (!first) return [];
     const better = signals[line.y]?.better;
     const best = better && values.reduce((best, point) => (better === "lower" ? point[1] < best[1] : point[1] > best[1]) ? point : best, first);
@@ -364,7 +336,7 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
     const height = pointer?.y ?? null;
     const reach = (one: (typeof landmarks)[number]) => [Math.abs(x(one.point[0]) - hover), Math.abs(y(one.point[1]) - height!)];
     const near = height === null ? [] : landmarks.filter((one) => reach(one).every((offset) => offset <= SNAP));
-    const landmark = near.sort((a, b) => Math.hypot(...reach(a)) - Math.hypot(...reach(b)))[0];
+    const landmark = near.sort((a, b) => Math.hypot(...reach(a)) - Math.hypot(...reach(b))).at(0);
     const target = landmark?.point[0] ?? at ?? (xLog ? Math.exp(Math.log(x0) + position * (Math.log(x1) - Math.log(x0))) : x0 + position * (x1 - x0));
     const hits = samples.flatMap((line, index) => {
       const point = landmark?.line === line ? landmark.point : at === null ? nearest(line.points, target) : barsBySeries.get(line)?.get(at)?.[0];
@@ -379,7 +351,6 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
     const mine = hits.filter((hit) => !hit.line.ghost);
     const anchor = hits.find((hit) => hit.point === landmark?.point)
       ?? (mine.length > 0 ? mine : hits).reduce((best, hit) => Math.abs(x(hit.point[0]) - hover) < Math.abs(x(best.point[0]) - hover) ? hit : best);
-    /** The landmarks at the readout's step, on lines that report there. */
     const named = landmarks.filter((one) => one.point[0] === anchor.point[0] && hits.some((hit) => hit.point === one.point));
     return { hits, anchor, named };
   })();
@@ -446,7 +417,6 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
     />
   );
 
-  /** The cursor stands at the step the readout reads, never between reports. */
   const cursorAt = readout && x(readout.anchor.point[0]);
   const cursor = readout && <>
     <line x1={cursorAt!} x2={cursorAt!} y1={margin.top} y2={margin.top + innerHeight} stroke="var(--border)" />
@@ -521,7 +491,6 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
   const xCaption = table ? [xSpec?.unit ?? (lead ? xName(lead) : null), xLog ? m.run_chart_log() : null].filter(Boolean).join(", ") : xLog ? `${coordinate}, ${m.run_chart_log()}` : coordinate;
   const dotted = (line: Series) => !line.ghost && !smoothOf(line) && line.points.length > 0 && line.points.length * DOT_SPACING <= innerWidth;
   const captionStart = margin.start + innerWidth + margin.end - 2 - xCaption.length * CHAR_WIDTH;
-  /** Over steps the ticks are as they always were; elsewhere a tick whose label would run into another or the caption goes. */
   const spaced = (values: number[]) => {
     if (!table && !xLog && !elapsed) return values;
     let reach = -Infinity;
@@ -532,9 +501,7 @@ export function Chart({ monitor, block, title, size, live, height = 160 }: { mon
       return true;
     });
   };
-  /** An axis with nothing on it and no total to span reads no steps. */
   const xTicks = categories || (drawn.length === 0 && (table || total === null)) ? [] : spaced(xLog ? logTicks(x0, x1, width < 420 ? 3 : 5) : ticks(x0, x1, width < 420 ? 3 : 5));
-  /** A table's line keeps its full ink under its points, which are its data, not samples along it. */
   const dim = (line: Series) => !table && dotted(line);
   const yTicks = yLog ? logTicks(y0, y1, 4) : ticks(y0, y1, 4);
 

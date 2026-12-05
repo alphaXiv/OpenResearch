@@ -21,7 +21,6 @@ import { Sentence } from "./Sentence";
 import { useRunMonitors } from "./useRunMonitor";
 import { Watch } from "./Watch";
 
-/** The agent of the chat that launched the run, else of the chat that created its experiment, by name; null when neither is known. */
 function useChatAgent(run: Run, experimentChat: string | null | undefined): string | null {
   const chat = run.chatSessionId ?? experimentChat;
   const sessions = useQuery({ ...useWorkspace().queries.listChatSessionsQuery(run.projectId), enabled: Boolean(chat) }).data;
@@ -29,10 +28,6 @@ function useChatAgent(run: Run, experimentChat: string | null | undefined): stri
   return session ? harnessLabel(session.harness, session.harnessName) : null;
 }
 
-/**
- * A run in full: the sentence, stages, bar and captions, then every block
- * of the view in the agent's order. A failed run can say why even without a monitor.
- */
 export function RunPage({ run, name, chatSessionId, now }: { run: Run; name: string; chatSessionId?: string | null; now: number }) {
   const agent = useChatAgent(run, chatSessionId);
   const [monitor] = useRunMonitors([run], () => true);
@@ -61,7 +56,7 @@ export function RunPage({ run, name, chatSessionId, now }: { run: Run; name: str
     : m.run_page_no_signals_ended();
 
   return (
-    <div role="group" aria-label={name} className="mt-5">
+    <div role="group" aria-label={name}>
       {model.notice ? <RunContactNotice run={run} /> : (
         <p className="m-0 flex items-baseline gap-2 text-base leading-relaxed">
           <span className="flex h-[1.625em] shrink-0 items-center self-start"><Mark tone={model.tone} live={model.live} label={model.status} /></span>
@@ -75,6 +70,7 @@ export function RunPage({ run, name, chatSessionId, now }: { run: Run; name: str
       {stale && !failed && <p className="m-0 mt-1.5 text-xs text-ink-subtext">{stale}</p>}
       {incomplete && <p role="status" className="m-0 mt-1.5 text-sm text-ink-subtext">{m.run_page_collection_incomplete()}</p>}
       {model.note && <p className="m-0 mt-1.5 text-sm text-ink-subtext">{model.note}</p>}
+      {!model.notice && runNotice(run) && <RunContactNotice run={run} className="mt-3" />}
       {model.flag?.record && <Issue model={model} flag={model.flag.record} agent={run.chatSessionId ? agent : null} />}
       {failed && (
         <div className="mt-2 flex items-center gap-2 text-xs text-ink-subtext">
@@ -82,17 +78,18 @@ export function RunPage({ run, name, chatSessionId, now }: { run: Run; name: str
           <Button size="small" variant="ghost" onClick={monitor.retry}><RefreshCw size={13} />{m.app_retry()}</Button>
         </div>
       )}
-      {model.neverStarted ? <p className="m-0 mt-1.5 text-sm text-ink-subtext">{m.run_page_never_started()}</p> : <>
-        {!model.pre && data && namedStages(data) && <div className="mt-5"><Phases model={model} phases={data.phases} current={model.live ? data.progress?.phase ?? data.stageOrder.index : data.stageOrder.index} /></div>}
-        <div className="mt-3"><Rail model={model} kind="bar" hover /></div>
-        <div className="mt-1.5"><Captions model={model} /></div>
-      </>}
-      {!model.notice && runNotice(run) && <RunContactNotice run={run} className="mt-4" />}
-      {model.pre && (model.headline || monitor?.status === "loading") && <div className="mt-7"><HeadlineStat model={model} /></div>}
+      {model.neverStarted ? <p className="m-0 mt-1.5 text-sm text-ink-subtext">{m.run_page_never_started()}</p> : (
+        <div className="mt-4">
+          {!model.pre && data && namedStages(data) && <div className="mb-2"><Phases model={model} phases={data.phases} current={model.live ? data.progress?.phase ?? data.stageOrder.index : data.stageOrder.index} /></div>}
+          <Rail model={model} kind="bar" hover />
+          <div className="mt-1.5"><Captions model={model} /></div>
+        </div>
+      )}
+      {model.pre && (model.headline || monitor?.status === "loading") && <div className="mt-6"><HeadlineStat model={model} /></div>}
       {monitor && !model.pre && !model.neverStarted && (!incomplete || blocks.length > 0) && (
-        <div className={cn("mt-7 flex flex-col gap-8", !data && "min-h-40")} aria-busy={monitor.status === "loading"}>
+        <div className={cn("mt-6 flex flex-col gap-6", !data && "min-h-40")} aria-busy={monitor.status === "loading"}>
           {!data && monitor.status === "loading" && <HeadlineStat model={model} />}
-          {data && blocks.map((block, index) => <Block key={index} monitor={data} block={block} size="page" tone={model.tone} live={model.live} />)}
+          {data && blocks.map((block, index) => <Block key={index} monitor={data} block={block} size="page" tone={model.tone} live={model.live} wholeView />)}
           {empty && <p className="m-0 text-sm text-ink-subtext">{empty}</p>}
         </div>
       )}
@@ -100,14 +97,9 @@ export function RunPage({ run, name, chatSessionId, now }: { run: Run; name: str
   );
 }
 
-/**
- * The experiment page's Watch section, from the monitor its `RunPage` keeps current, once that has
- * said how the run is watched.
- */
 export function WatchSection({ run, chatSessionId, now, className }: { run: Run; chatSessionId?: string | null; now: number; className: string }) {
   const agent = useChatAgent(run, chatSessionId);
   const { getRunMonitorQuery } = useWorkspace().queries;
-  // Only what the watch says: the section redraws when a look lands, not with every new point.
   const monitor = useQuery({ ...getRunMonitorQuery(run.id), enabled: false, select: (data) => ({ watch: data.watch, view: data.view, flags: data.flags }) }).data;
   const quiet = monitor?.watch.state === "none" && monitor.watch.looks.length === 0 && !monitor.flags.length;
   if (!monitor || quiet) return null;

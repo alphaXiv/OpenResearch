@@ -4,7 +4,6 @@ import { BRAND_ICON, type Logo } from "./AgentIcon";
 import { labNamed, LOGOS, logoMark, squashName } from "./HarnessLogo";
 import { EndpointMark, endpointServer } from "./LocalModelSetup";
 
-/** Names that point at a logo no lab pattern knows them by. */
 const ALIASES: [pattern: RegExp, slug: string][] = [
   [/tinker|thinking-?machines/, "thinkingmachines"],
   [/azure|foundry/, "microsoft"],
@@ -28,7 +27,6 @@ const ALIASES: [pattern: RegExp, slug: string][] = [
   [/anthropic/, "anthropic"],
 ];
 
-/** The logo a name, id, slug or key variable points at: `thinking-machines`, `TINKER_API_KEY`, `Azure work`. */
 export function guessLogo(text: string): string | undefined {
   const words = text.toLowerCase().replace(/_api_key$|_key$|_token$/, "").replace(/[_\s]+/g, "-");
   const squashed = squashName(words);
@@ -41,7 +39,6 @@ export function guessLogo(text: string): string | undefined {
   return lab === "claude" ? "claude" : lab;
 }
 
-/** API hosts by the logo of whoever runs them. */
 const HOSTS: [pattern: RegExp, slug: string][] = [
   [/(^|\.)openai\.com$/, "openai"],
   [/(^|\.)azure\.com$|(^|\.)microsoft\.com$/, "microsoft"],
@@ -101,7 +98,6 @@ const HOSTS: [pattern: RegExp, slug: string][] = [
   [/(^|\.)opencode\.ai$/, "opencode"],
 ];
 
-/** AI SDK packages tied to one vendor; the protocol packages others reuse count only without an address. */
 const PACKAGES: [pattern: RegExp, slug: string][] = [
   [/^@ai-sdk\/anthropic$/, "anthropic"],
   [/^@ai-sdk\/openai$/, "openai"],
@@ -131,13 +127,11 @@ function host(url: string | undefined) {
 
 const isLoopback = (hostname: string) => hostname === "localhost" || hostname === "::1" || hostname === "[::1]" || hostname.startsWith("127.");
 
-/** The logo an endpoint's address points at. */
 export function hostLogo(url: string | undefined): string | undefined {
   const hostname = host(url);
   return hostname ? HOSTS.find(([pattern]) => pattern.test(hostname))?.[1] : undefined;
 }
 
-/** Glyphs a provider no logo knows wears, by what its name or address suggests. */
 const GLYPHS: [pattern: RegExp, Glyph: LucideIcon][] = [
   [/local|localhost|127\.0\.0\.1|\blan\b|home/, Laptop],
   [/rout|gateway|proxy|relay|\bhub\b|llmtr|litellm/, Route],
@@ -148,14 +142,12 @@ const GLYPHS: [pattern: RegExp, Glyph: LucideIcon][] = [
 ];
 const GENERATED_COLORS: AgentIconColor[] = ["blue", "teal", "green", "amber", "orange", "red", "pink", "purple", "indigo"];
 
-/** A glyph and colour for a provider no logo knows, the same each time for the same provider. */
 function generatedMark(id: string, hints: string): { brand: Logo; color: AgentIconColor } {
   const Glyph = GLYPHS.find(([pattern]) => pattern.test(hints))?.[1] ?? Bot;
-  const hash = [...id].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7);
+  const hash = Array.from(id).reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) >>> 0, 7);
   return { brand: (size) => <Glyph size={size} aria-hidden="true" />, color: GENERATED_COLORS[hash % GENERATED_COLORS.length] };
 }
 
-/** Whether `short` spells `long` in order from its first letter, as `or` does OpenRouter and `tinker` doesn't Thinking Machines. */
 function abbreviates(short: string, long: string) {
   let at = 0;
   for (const char of short) {
@@ -165,12 +157,10 @@ function abbreviates(short: string, long: string) {
   return short[0] === long[0];
 }
 
-/** `my-router` as a name: `My Router`. */
 function titleCase(id: string) {
   return id.split(/[-_\s]+/).filter(Boolean).map((word) => word[0].toUpperCase() + word.slice(1)).join(" ");
 }
 
-/** How a provider found in the user's OpenCode presents: its name, logo, and the icon it wears until the user picks one. */
 export function foundProviderLook(provider: FoundProvider, known?: { name: string; logo: Logo }) {
   const label = provider.label ?? {};
   const pinned = logoMark(label.logo);
@@ -184,7 +174,6 @@ export function foundProviderLook(provider: FoundProvider, known?: { name: strin
   const guessed = logoMark(slug);
   const generated = generatedMark(provider.id, `${provider.id} ${provider.name ?? ""} ${provider.baseUrl ?? ""}`.toLowerCase());
 
-  // An id that spells the logo's own name reads as that name; any other id is the user's own word for it.
   const logoName = LOGOS.find((logo) => logo.slug === slug)?.name;
   const ownName = logoName && abbreviates(squashName(provider.id), squashName(logoName)) ? logoName : titleCase(provider.id);
   const name = label.name ?? provider.name ?? known?.name ?? ownName;

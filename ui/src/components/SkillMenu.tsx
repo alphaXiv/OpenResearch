@@ -4,8 +4,6 @@ import { commandLabel } from "../composerCommands";
 import { CommandIcon } from "./SkillChips";
 import { m } from "../paraglide/messages.js";
 
-/** Slash-skill dropdown above the composer. Open/filter/keyboard state lives
- * in ChatPanel (it's derived from the draft); this just renders the matches. */
 export function SkillMenu({
   skills,
   activeIndex,
@@ -33,7 +31,6 @@ export function SkillMenu({
           disabled={s.disabled}
           title={s.disabled ? s.description : undefined}
           className={`skill-item flex items-center gap-2 w-full text-start py-1 px-2 rounded-sm text-sm font-normal text-text/80 disabled:opacity-50 disabled:cursor-not-allowed [&.active]:bg-hover-muted [&.active]:text-text ${i === activeIndex ? "active" : ""}`}
-          // mousedown + preventDefault keeps the textarea focused.
           onMouseDown={(e) => {
             e.preventDefault();
             onPick(s);

@@ -15,11 +15,11 @@ import { Button, IconButton, Spinner } from "./ui";
 
 const RESULT_HEIGHT = 76;
 
-const SearchSnippet = memo(function SearchSnippet({ hit }: { hit: ChatSearchHit }) {
+const SearchSnippet = memo(({ hit }: { hit: ChatSearchHit }) => {
   return <span className="chat-search-snippet">{chatSearchSnippet(hit.snippet)}</span>;
 });
 
-export const ChatSearch = memo(function ChatSearch({ projectId, sessionId, projects, assistantLabel, focusRequest, onOpen, onClose, branchReturn, pendingMessageId, embedded = false }: {
+export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel, focusRequest, onOpen, onClose, branchReturn, pendingMessageId, embedded = false }: {
   projectId: string;
   sessionId: string | null;
   projects: Project[];
@@ -30,7 +30,7 @@ export const ChatSearch = memo(function ChatSearch({ projectId, sessionId, proje
   branchReturn?: () => void;
   pendingMessageId?: string;
   embedded?: boolean;
-}) {
+}) => {
   const locale = useLocale();
   const time = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), [locale]);
   const [value, setValue] = useState(() => window.getSelection()?.toString().trim().slice(0, 256) ?? "");
@@ -76,21 +76,22 @@ export const ChatSearch = memo(function ChatSearch({ projectId, sessionId, proje
     if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true });
   }, []);
 
-  // Enter pressed while results catch up with typing opens the first one when it arrives.
   const queuedOpen = useRef(false);
   const settling = waiting || Boolean(query) && results.isPending;
   const open = (index: number) => {
     if (settling) { queuedOpen.current = true; return; }
-    const hit = hits[index];
+    const hit = hits.at(index);
     if (!hit) return;
     setSelectedId(hit.messageId);
     setExpanded(false);
     onOpen(hit, query);
   };
+  const openSelected = useRef(() => {});
+  openSelected.current = () => open(selected);
   useEffect(() => {
     if (settling || !queuedOpen.current) return;
     queuedOpen.current = false;
-    open(selected);
+    openSelected.current();
   }, [settling]);
   const move = async (direction: number, navigate: boolean) => {
     if (waiting || results.isFetchingNextPage || hits.length === 0) return;
@@ -100,7 +101,7 @@ export const ChatSearch = memo(function ChatSearch({ projectId, sessionId, proje
       const loaded = await results.fetchNextPage({ cancelRefetch: false });
       if (liveRequest.current !== requestKey) return;
       const updated = loaded.data?.pages.flatMap((page) => page.hits) ?? [];
-      const hit = updated[next] ?? (!loaded.hasNextPage ? updated[0] : undefined);
+      const hit = updated.at(next) ?? (!loaded.hasNextPage ? updated[0] : undefined);
       if (hit) { setSelectedId(hit.messageId); if (navigate) { setExpanded(false); onOpen(hit, query); } }
       return;
     }
@@ -132,7 +133,7 @@ export const ChatSearch = memo(function ChatSearch({ projectId, sessionId, proje
     };
     document.addEventListener("keydown", navigate, true);
     return () => document.removeEventListener("keydown", navigate, true);
-  }, [embedded, expanded, selected, open, move]);
+  });
   const status = !expanded && pendingMessageId && hits[selected]?.messageId === pendingMessageId ? m.chat_search_waiting_for_turn()
     : waiting || results.isPending && query ? m.chat_search_searching()
     : results.isError ? m.chat_search_failed()

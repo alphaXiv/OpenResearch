@@ -1,35 +1,25 @@
 import { shellWords, unwrapShellBody } from "../orxCommand";
 
-/** One simple command of a shell script, split at `;`, `&&`, `||`, `|`, `&`, parentheses and newlines. */
 export interface ShellSegment {
-  /** The command as written, quotes kept. */
   raw: string;
-  /** Its unquoted characters, where operators and redirections show. */
   code: string;
-  /** Reads the previous command's output through a pipe. */
   piped: boolean;
-  /** Runs inside `$(…)` or backticks to compute a value. */
   nested: boolean;
-  /** The body of the here-document it opens. */
   heredoc?: string;
 }
 
-/** A command's executable and arguments, past keywords, assignments and wrappers like `env` or `timeout`. */
 export interface ShellInvocation {
   name: string;
-  /** The executable as written, for scripts run by path. */
   path: string;
   args: string[];
 }
 
-/** The script a harness ran: Codex reports `/bin/zsh -lc '<script>'`, and that wrapper is plumbing. */
 export function shellBody(command: string): string {
   const trimmed = command.trim();
   const wrapped = trimmed.match(/^\/bin\/(?:ba|z)?sh\s+-lc\s+([\s\S]+)$/);
   return unwrapShellBody((wrapped?.[1] ?? trimmed).trim());
 }
 
-/** The script with each here-document's body cut out, in the order they open. */
 export function extractHeredocs(script: string): { text: string; bodies: string[] } {
   const lines = script.split("\n");
   const kept: string[] = [];
@@ -37,15 +27,13 @@ export function extractHeredocs(script: string): { text: string; bodies: string[
   for (let index = 0; index < lines.length; index++) {
     const line = lines[index];
     kept.push(line);
-    // `<<` inside quotes or a comment is text; a quoted delimiter right after `<<` stays.
     const code = line
       .replace(/(<<-?\s*)?('[^']*'|"(?:\\.|[^"\\])*")/g, (quoted, opener?: string) => opener ? quoted : '""')
       .replace(/(^|\s)#.*$/, "$1");
     const marker = /(?:^|[^<])<<(-?)\s*(?:'([^'\n]+)'|"([^"\n]+)"|\\?([A-Za-z_][^\s;&|<>()'"]*))/.exec(code);
     if (!marker) continue;
     const [, stripTabs] = marker;
-    const delimiter = marker[2] ?? marker[3] ?? marker[4];
-    // Unterminated, `<<` was a shift or text, not a here-document.
+    const delimiter = marker.at(2) ?? marker.at(3) ?? marker[4];
     const end = lines.findIndex((candidate, at) =>
       at > index && (stripTabs ? candidate.replace(/^\t+/, "") : candidate).trimEnd() === delimiter);
     if (end < 0) continue;
@@ -55,33 +43,27 @@ export function extractHeredocs(script: string): { text: string; bodies: string[
   return { text: kept.join("\n"), bodies };
 }
 
-/** A script on one line: here-document bodies dropped and runs of spaces collapsed, as labels quote it. */
 export function meaningfulCommand(command: string): string {
   return extractHeredocs(shellBody(command)).text.replace(/[\t\r ]+/g, " ").trim();
 }
 
-/** The script with each variable a literal assignment set replaced by its value until the next assignment to it:
- * `ORX="$ORX_BIN_DIR/OpenResearch"; "$ORX" exp status` reads as running orx. */
 export function withVariables(command: string): string {
   const assignment = /(?:^|[\s;&|(])(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(?:"([^"]*)"|'([^']*)'|([^\s;&|()"'`]*))(?=[\s;&|)]|$)/g;
   let result = command;
   let from = 0;
-  // Each substitution rescans the rest of the script; real scripts set a handful, and none should grow it much.
   for (let count = 0; count < 64 && result.length <= command.length * 2 + 4096; count++) {
     assignment.lastIndex = from;
     const match = assignment.exec(result);
     if (!match) break;
     const [, name] = match;
-    const value = match[2] ?? match[3] ?? match[4] ?? "";
+    const value = match.at(2) ?? match.at(3) ?? match.at(4) ?? "";
     const end = match.index + match[0].length;
     from = end;
     const reference = `\\$(?:\\{${name}\\}|${name}(?![A-Za-z0-9_]))`;
-    // Shell syntax in a value would read as commands once substituted; a value naming itself never settles.
     if (/[`"'\\;&|<>()\n]|\$\(/.test(value) || new RegExp(reference).test(value)) continue;
     const next = new RegExp(`(?:^|[\\s;&|(])(?:export\\s+)?${name}=`).exec(result.slice(end));
     const until = next ? end + next.index : result.length;
     const scoped = result.slice(end, until).replace(new RegExp(`(")?${reference}(")?`, "g"), (use, open?: string, close?: string) =>
-      // Unquoted, a value with spaces would split into words.
       /\s/.test(value) && !(open && close) ? use : `${open ?? ""}${value}${close ?? ""}`);
     result = result.slice(0, end) + scoped + result.slice(until);
   }
@@ -97,7 +79,6 @@ export function shellSegments(command: string, bodies: string[] = []): ShellSegm
   return segments;
 }
 
-/** Substitutions nest no deeper than this before their text is taken as is. */
 const MAX_NESTING = 8;
 
 function splitSegments(command: string, depth: number): ShellSegment[] {
@@ -212,13 +193,11 @@ function splitSegments(command: string, depth: number): ShellSegment[] {
       index = end;
       continue;
     }
-    // `>&` and `&>` redirect; they do not end a command.
     if (char === "&" && (command[index - 1] === ">" || command[index + 1] === ">")) {
       raw += char;
       code += char;
       continue;
     }
-    // Parentheses group commands only at a command's start; inside a word (`f()`, zsh's `*(N)`) they are text.
     if ((char === "(" && !/^(?:do|then|else|elif|if|while|until|!|time|\{)?$/.test(raw.trim())) || (char === ")" && groups === 0)) {
       raw += char;
       code += char;
@@ -226,7 +205,6 @@ function splitSegments(command: string, depth: number): ShellSegment[] {
     }
     if (char === "(") groups++;
     if (char === ")") groups--;
-    // A comment runs to the end of its line; operators in it are text.
     if (char === "#" && (raw === "" || /\s/.test(raw.at(-1) ?? ""))) {
       while (index + 1 < command.length && command[index + 1] !== "\n") index++;
       continue;
@@ -236,7 +214,6 @@ function splitSegments(command: string, depth: number): ShellSegment[] {
         const pipe = command[index - 1] !== "|" && command[index + 1] !== "|";
         if (command[index - 1] !== "|") nextPiped = pipe;
       } else if (char === "\n" ? raw.trim() !== "" : char !== "&" || command[index - 1] !== "|") {
-        // A pipe at the end of a line feeds the command on the next.
         nextPiped = false;
       }
       push();
@@ -255,7 +232,6 @@ function nestedSegments(command: string, depth: number): ShellSegment[] {
   return splitSegments(command, depth + 1).map((segment) => ({ ...segment, nested: true }));
 }
 
-/** Wrappers that run the command after their own options, with the options that take a value. */
 const WRAPPERS = new Map<string, { values?: string[]; skipsOne?: boolean }>(Object.entries({
   env: { values: ["-u", "-C", "-S", "--unset", "--chdir"] },
   command: {},
@@ -275,7 +251,6 @@ const WRAPPERS = new Map<string, { values?: string[]; skipsOne?: boolean }>(Obje
   npx: { values: ["-p", "--package"] },
   bunx: {},
   uvx: { values: ["--from", "--with", "--python", "-p"] },
-  // `uv run` and the package runners are stripped by their own two-word rules below.
 }));
 
 const UV_RUN_VALUES = new Set([
@@ -283,7 +258,6 @@ const UV_RUN_VALUES = new Set([
   "--env-file", "--package", "--index", "--index-url", "--extra-index-url", "--only-group", "--no-group", "-w",
 ]);
 
-/** The executable of a simple command, past keywords, assignments, comments and wrappers. */
 export function shellInvocation(command: string): ShellInvocation | null {
   let words = shellWords(withoutSubstitutions(command));
   const comment = words.findIndex((word) => word.startsWith("#"));
@@ -293,7 +267,7 @@ export function shellInvocation(command: string): ShellInvocation | null {
   for (;;) {
     while (["do", "then", "else", "elif", "if", "while", "until", "!", "{", "}"].includes(words[index])) index++;
     while (/^[A-Za-z_][A-Za-z0-9_]*\+?=/.test(words[index] ?? "")) index++;
-    const word = words[index];
+    const word = words.at(index);
     if (word === undefined) return null;
     const name = executableName(word);
     const wrapper = WRAPPERS.get(name);
@@ -310,8 +284,7 @@ export function shellInvocation(command: string): ShellInvocation | null {
         index++;
       }
       if (wrapper.skipsOne) index++;
-      // `env` alone prints the environment; it wraps nothing.
-      if (words[index] === undefined) return { name, path: word, args: words.slice(start + 1) };
+      if (words.at(index) === undefined) return { name, path: word, args: words.slice(start + 1) };
       continue;
     }
     if (name === "uv" && words[index + 1] === "run") {
@@ -338,12 +311,11 @@ export function shellInvocation(command: string): ShellInvocation | null {
     }
     break;
   }
-  const path = words[index];
+  const path = words.at(index);
   if (path === undefined) return null;
   return { name: executableName(path), path, args: words.slice(index + 1) };
 }
 
-/** The command with each `$(…)` and backtick substitution reduced to one word, which segments describe on their own. */
 function withoutSubstitutions(command: string): string {
   let result = "";
   let quote: "\"" | "'" | null = null;
@@ -385,7 +357,6 @@ function executableName(word: string): string {
   return word.split("/").pop() || word;
 }
 
-/** Arguments without input redirections or the descriptor a stopped `2>` left behind. */
 function withoutRedirections(words: string[], command: string): string[] {
   const kept: string[] = [];
   for (let index = 0; index < words.length; index++) {
@@ -401,7 +372,6 @@ function withoutRedirections(words: string[], command: string): string[] {
   return kept;
 }
 
-/** The file a command's output is written to with `>` or `>>`, skipping `/dev/null` and descriptors. */
 export function redirectTarget(segment: ShellSegment): string | null {
   const { raw } = segment;
   let quote: "\"" | "'" | null = null;
@@ -445,7 +415,6 @@ function resolvePosixPath(base: string, target: string): string | null {
   return resolved || (absolute ? "/" : null);
 }
 
-/** Where a path in segment `at` points, following the `cd`s before it from the call's working directory. */
 export function segmentFilePath(
   target: string,
   segments: ShellSegment[],

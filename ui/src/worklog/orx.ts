@@ -10,7 +10,6 @@ export const TOOL_TARGET_INSPECTION_LIMIT = 1_024;
 const TOOL_OUTPUT_SCAN_LIMIT = 20_000;
 
 const UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-/** Chat ids as orx prints them, so a row can link to the chat a call started. The id is only in the output, never the command. */
 const SPAWNED_SESSION_PATTERN = new RegExp(`\\bchat_(${UUID_PATTERN})\\b`, "gi");
 const RUN_TARGET_PATTERN = `(?:${UUID_PATTERN}|[0-9a-f]{8})`;
 
@@ -93,8 +92,8 @@ function assignedIdsBefore(command: string, variable: string, before: number, id
   );
   let resolved = "";
   for (const match of command.matchAll(assignment)) {
-    if ((match.index ?? 0) >= before) break;
-    resolved = match[1] ?? match[2] ?? match[3] ?? "";
+    if (match.index >= before) break;
+    resolved = match.at(1) ?? match.at(2) ?? match.at(3) ?? "";
   }
   return [...resolved.matchAll(new RegExp(idPattern, "gi"))].map((match) => match[0]);
 }
@@ -103,7 +102,7 @@ function loopIdsBefore(command: string, variable: string, before: number, idPatt
   const loop = new RegExp(`\\bfor\\s+${variable}\\s+in\\s+([\\s\\S]*?)(?:;|\\n)\\s*do\\b`, "gi");
   let values = "";
   for (const match of command.matchAll(loop)) {
-    const start = match.index ?? 0;
+    const start = match.index;
     if (start >= before) break;
     const headerEnd = start + match[0].length;
     if (headerEnd <= before && /\bdone\b/.test(command.slice(headerEnd, before))) continue;
@@ -223,7 +222,6 @@ interface OrxShellCall {
   legacyIds: string[];
 }
 
-/** What an `orx` call did to the research: papers, projects, experiments and runs. Null when the script runs no `orx` command orx describes. */
 export function orxShellActivity({ command, commandArgv, output, completed, runIds: resourceRunIds, experimentIds: resourceExperimentIds, legacyIds }: OrxShellCall): ToolActivity | null {
   const proposed = (proposal: ProjectProposal): ToolActivity => ({
     kind: "project",
@@ -251,7 +249,7 @@ export function orxShellActivity({ command, commandArgv, output, completed, runI
     projectMoveProposal: completed ? move : undefined,
   };
   const litCalls = literatureInputs.flatMap((input) => parseOrxLit(input) ?? []);
-  const litCall = litCalls[0] ?? null;
+  const litCall = litCalls.at(0) ?? null;
   const hasNonLiteratureOrx = literatureInputs.some((input) => {
     const argv = orxArgv(input);
     return argv !== null && argv[0] !== "discover" && argv[0] !== "paper";
@@ -375,7 +373,6 @@ export function orxShellActivity({ command, commandArgv, output, completed, runI
       choice: argv.includes("--stop") ? "stop" as const : argv.includes("--ask") ? "ask" as const : "keep" as const,
       runIds: normalizedTargetIds(argv.slice(2).filter((word, index, words) => !word.startsWith("-") && !["--flag", "--reason"].includes(words[index - 1]))),
     }));
-    // The row names the first flag's run; flags settled on other runs follow it.
     const [first, ...others] = settled;
     return {
       kind: "run",

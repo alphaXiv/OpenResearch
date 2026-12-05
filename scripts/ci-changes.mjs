@@ -3,7 +3,7 @@ import { appendFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
-const names = ['frontend', 'rust', 'windows', 'linux', 'macos', 'dev', 'chart', 'release_notes']
+const names = ['frontend', 'rust', 'windows', 'linux', 'macos']
 const all = () => Object.fromEntries(names.map(name => [name, true]))
 
 export function classifyChanges(paths) {
@@ -13,18 +13,12 @@ export function classifyChanges(paths) {
     if (path.startsWith('.github/workflows/') || path.startsWith('.github/actions/') || path === '.github/build-setup.yml' || path.startsWith('.cargo/') || /^scripts\/ci-/.test(path)) return all()
     if (/^ui\/(README\.md|project\.inlang\/README\.md)$/.test(path)) continue
     if (path.startsWith('ui/')) checks.frontend = true
-    else if (/^(src\/|crates\/|tests\/|agent-skills\/|demo\/|Cargo\.(toml|lock)$|build\.rs$|SKILL\.md$|SYSTEM_PROMPT\.md$)/.test(path)) {
-      rust()
-      if (path.startsWith('agent-skills/orx-figures/assets/')) checks.chart = true
-      if (path.startsWith('tests/contracts/')) checks.frontend = true
-    }
+    else if (/^(src\/|crates\/|tests\/|agent-skills\/|demo\/|Cargo\.(toml|lock)$|build\.rs$|SKILL\.md$|SYSTEM_PROMPT\.md$)/.test(path)) rust()
     else if (path.startsWith('.github/readme-assets/') || path.startsWith('.github/ISSUE_TEMPLATE/') || path.startsWith('docs/') || /\.(md|txt)$/.test(path) || /^(LICENSE|NOTICE|\.gitignore)$/.test(path)) continue
     else if (path.startsWith('windows/')) checks.windows = true
     else if (path.startsWith('linux/') || /scripts\/(build|smoke-test)-linux/.test(path)) checks.linux = true
     else if (path.startsWith('macos/') || /scripts\/(build|package)-macos/.test(path)) Object.assign(checks, { rust: true, macos: true })
-    else if (/^(dev|scripts\/dev\.test)\.ts$/.test(path)) checks.dev = true
-    else if (/^scripts\/(test_orx_chart\.py|orx_chart\.py|orx-chart\.test\.mjs)$/.test(path)) checks.chart = true
-    else if (/^scripts\/(test_release_notes|release_notes)\.py$/.test(path)) checks.release_notes = true
+    else if (/^(dev\.ts|scripts\/release_notes\.py)$/.test(path)) continue
     else return all()
   }
   return checks

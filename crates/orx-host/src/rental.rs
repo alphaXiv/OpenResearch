@@ -4,8 +4,6 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// The longest a box keeps billing after its payload exits, waiting for the laptop to collect;
-/// the laptop's lease reserves the same.
 const COLLECTION_GRACE: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Deserialize)]
@@ -70,7 +68,7 @@ impl Duty {
             let mut heartbeat = Instant::now();
             let mut ended = None;
             loop {
-                if heartbeat.elapsed() >= crate::stop_duration(Duration::from_secs(30)) {
+                if heartbeat.elapsed() >= Duration::from_secs(30) {
                     if let Err(error) = config.rental.operation("heartbeat") {
                         eprintln!("{error}");
                     }
@@ -80,7 +78,7 @@ impl Duty {
                 if ended.is_none() && (finished || dir.join("exit.json").exists()) {
                     ended = Some(Instant::now());
                 }
-                if ended.is_some_and(|at| at.elapsed() >= crate::stop_duration(COLLECTION_GRACE))
+                if ended.is_some_and(|at| at.elapsed() >= COLLECTION_GRACE)
                     || ended.is_some() && dir.join("final_collected").exists()
                 {
                     break;
@@ -91,7 +89,7 @@ impl Duty {
                     Ok(()) => break,
                     Err(error) => eprintln!("{error}"),
                 }
-                std::thread::sleep(crate::stop_duration(Duration::from_secs(5)));
+                std::thread::sleep(Duration::from_secs(5));
             }
         });
         Ok(Some(Self {

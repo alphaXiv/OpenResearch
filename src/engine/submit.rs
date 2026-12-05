@@ -1,5 +1,3 @@
-//! §2: submission with fences and recovery, cancel at every point of it, and Abandon.
-
 use super::clock::backoff;
 use super::reconcile::{is_tombstone, Change, ABANDONED};
 use super::{
@@ -9,9 +7,6 @@ use super::{
 use crate::error::{anyhow, Result};
 use crate::store::{Contact, EngineRunState, SubmissionFence, SubmittingRun};
 
-/// For an attempt that provably launched nothing, if it is still the current one: Cancelled
-/// when a cancel was accepted, else Failed with `rejected`, and an abandoned run has nothing
-/// left to stop. A superseded attempt's result changes nothing.
 fn end_attempt(
     attempt: u32,
     phase: Phase,
@@ -35,19 +30,8 @@ fn end_attempt(
 }
 
 impl Engine {
-    /// Commits the intent before any side effect, then launches attempt 1.
-    #[cfg(test)]
-    pub async fn submit(&self, backend: &dyn Backend, run: SubmittingRun<'_>) -> Result<()> {
-        let run_id = run.id.to_string();
-        self.insert(run)?;
-        self.launch_inserted(backend, &run_id).await
-    }
-
-    /// The durable half of [`Self::submit`]: from here recovery owns the run.
     pub fn insert(&self, run: SubmittingRun<'_>) -> Result<()> {
         self.store().insert_submitting_run(run)?;
-        #[cfg(all(test, unix))]
-        super::runtime::chaos::crash_point("engine_intent");
         Ok(())
     }
 
@@ -63,8 +47,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Fences and launches one attempt; the launch error when its outcome is unknown and needs
-    /// recovery.
     async fn launch(
         &self,
         backend: &dyn Backend,
@@ -77,8 +59,6 @@ impl Engine {
             submitter: None,
         };
         if !self.store().set_submission_fence(run_id, attempt, &fence)? {
-            // An accepted cancel ends an attempt never fenced; a fence another task set means a
-            // launch may exist, which only recovery can rule out.
             self.commit(run_id, |phase, state| {
                 if state.submission_fence.is_some() {
                     return Change::default();
@@ -87,8 +67,6 @@ impl Engine {
             })?;
             return Ok(None);
         }
-        #[cfg(all(test, unix))]
-        super::runtime::chaos::crash_point("engine_fence");
         let (run, state) = self.load(run_id)?;
         let intent = RunIntent::new(run, &state)?;
         let fence = Fence {
@@ -99,8 +77,6 @@ impl Engine {
         };
         match backend.launch(&intent, &fence).await {
             Ok(handle) => {
-                #[cfg(all(test, unix))]
-                super::runtime::chaos::crash_point("engine_response");
                 self.found(backend, run_id, attempt, handle).await?;
             }
             Err(LaunchError::Rejected { reason }) => {
@@ -139,14 +115,9 @@ impl Engine {
             contact: (!is_tombstone(phase, &state.contact)).then_some(Contact::Live),
             ..Change::default()
         })?;
-        #[cfg(all(test, unix))]
-        super::runtime::chaos::crash_point("engine_handle");
         self.deliver_cancel(backend, run_id).await
     }
 
-    /// §2 recovery a–c for a submitting run, or an abandoned one that never got a handle.
-    /// Unknown leaves it Unreconciled and retries with backoff; it is never failed for it.
-    /// A run another task is already working on is left to it.
     pub async fn recover(&self, backend: &dyn Backend, run_id: &str) -> Result<()> {
         let Some(_gate) = self.try_gate(run_id) else {
             return Ok(());
@@ -154,7 +125,6 @@ impl Engine {
         self.recover_gated(backend, run_id, None).await
     }
 
-    /// A relaunch after Absent that is interrupted again backs off rather than looping.
     async fn recover_gated(
         &self,
         backend: &dyn Backend,
@@ -183,7 +153,6 @@ impl Engine {
             let attempt = state.submission_attempt;
 
             let Some(fence) = &state.submission_fence else {
-                // The fence precedes every side effect, so this attempt never launched.
                 if tombstone {
                     return self.commit(run_id, |_, _| Change::contact(Contact::Live));
                 }
@@ -268,12 +237,10 @@ impl Engine {
         })
     }
 
-    /// Before the fence cancel is immediate; after it, the backend's stop proof decides the result.
     pub async fn cancel(&self, backend: &dyn Backend, run_id: &str, reason: &str) -> Result<bool> {
         self.stop(backend, run_id, reason, None).await
     }
 
-    /// [`Self::cancel`], recording who stopped the run.
     pub async fn stop(
         &self,
         backend: &dyn Backend,
@@ -290,9 +257,6 @@ impl Engine {
         Ok(true)
     }
 
-    /// The half of [`Self::cancel`] that needs no backend: records the intent that `accept`
-    /// gives the store, which returns when the run's cancel was accepted, and ends a run that
-    /// never launched.
     pub fn accept_stop(
         &self,
         run_id: &str,
@@ -301,10 +265,7 @@ impl Engine {
         if !self.own(run_id)? || accept(&self.store())?.is_none() {
             return Ok(false);
         }
-        // Recovery decides a fenced launch with the cancel in hand, so it does not wait out a
-        // backoff earned before it.
         self.memory().retries.remove(run_id);
-        // A busy gate means a launch or recovery is running; it will see the accepted cancel.
         if let Some(_gate) = self.try_gate(run_id) {
             self.commit(run_id, |phase, state| {
                 if phase == Phase::Submitting && state.submission_fence.is_none() {
@@ -327,7 +288,6 @@ impl Engine {
         Ok(true)
     }
 
-    /// Lost now, with the chat told; the fence and the cancel stay alive for if the job returns.
     pub fn abandon(&self, run_id: &str) -> Result<bool> {
         if !self.own(run_id)?
             || self

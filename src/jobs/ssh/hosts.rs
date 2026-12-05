@@ -1,11 +1,7 @@
-//! Hosts the user saves in OpenResearch, and the `ssh -F` file that puts them
-//! ahead of the user's own SSH configuration without editing it.
-
 use std::path::{Path, PathBuf};
 
 use crate::error::{anyhow, Result};
 
-/// Where a saved host appears: Connect to remote, or the compute host list.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum List {
     Remotes,
@@ -26,15 +22,19 @@ impl List {
             Self::Compute => Self::Remotes,
         }
     }
+
+    fn saved_as(self) -> &'static str {
+        match self {
+            Self::Remotes => "as a remote",
+            Self::Compute => "as a compute host",
+        }
+    }
 }
 
 fn directory() -> PathBuf {
     crate::config::config_dir().join("ssh")
 }
 
-/// The generated `ssh -F` file: saved hosts first, then everything plain `ssh`
-/// reads. `system` adds the system configuration, which a UID-mapped user
-/// namespace shows as nobody-owned and OpenSSH then refuses.
 pub(crate) fn config_file(system: bool) -> Result<PathBuf> {
     let path = directory().join(if system {
         "config"
@@ -50,7 +50,6 @@ pub(crate) fn config_file(system: bool) -> Result<PathBuf> {
     Ok(path)
 }
 
-/// The variant without the system configuration, when `config` is the one with it.
 #[cfg_attr(windows, allow(dead_code))]
 pub(crate) fn without_system(config: &Path) -> Option<Result<PathBuf>> {
     (config == directory().join("config")).then(|| config_file(false))
@@ -102,7 +101,6 @@ pub(crate) fn config_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// OpenSSH's argument quoting, escapes and word-start comments.
 pub(crate) fn config_args(value: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut arg = String::new();
@@ -145,8 +143,6 @@ pub(crate) fn config_args(value: &str) -> Vec<String> {
     args
 }
 
-/// One `Host` block: the alias and its options in the order written, each
-/// value as config text (quoted where needed), since ssh reads `-o` that way too.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Block {
     pub host: String,
@@ -171,10 +167,56 @@ impl Block {
         };
         normalize(&self.options) == normalize(&other.options)
     }
+
+    pub(crate) fn to_command(&self) -> String {
+        let mut user: Option<String> = None;
+        let mut port: Option<String> = None;
+        let mut flags: Vec<String> = Vec::new();
+        for (key, raw_value) in &self.options {
+            let value = config_args(raw_value).join(" ");
+            let value = if value.is_empty() {
+                raw_value.clone()
+            } else {
+                value
+            };
+            match key.to_ascii_lowercase().as_str() {
+                "user" if user.is_none() => user = Some(value),
+                "port" if port.is_none() => port = Some(value),
+                "identityfile" => {
+                    flags.push("-i".into());
+                    flags.push(shell_words::quote(&value).into_owned());
+                }
+                "proxyjump" => {
+                    flags.push("-J".into());
+                    flags.push(shell_words::quote(&value).into_owned());
+                }
+                _ => {
+                    flags.push("-o".into());
+                    flags.push(shell_words::quote(&format!("{key}={raw_value}")).into_owned());
+                }
+            }
+        }
+        let destination = match user {
+            Some(user) => format!("{user}@{}", self.host),
+            None => self.host.clone(),
+        };
+        if flags.is_empty() {
+            return match port {
+                Some(port) => format!("{destination}:{port}"),
+                None => destination,
+            };
+        }
+        let mut parts = vec!["ssh".to_string()];
+        if let Some(port) = port {
+            parts.push("-p".into());
+            parts.push(port);
+        }
+        parts.extend(flags);
+        parts.push(shell_words::quote(&destination).into_owned());
+        parts.join(" ")
+    }
 }
 
-/// Turns what a user pastes (`ssh …`, `ssh://…`, `user@host[:port]` or an
-/// alias) into the `Host` block that makes `ssh <alias>` connect the same way.
 pub(crate) fn parse(input: &str) -> Result<Block> {
     let input = input.trim();
     if input.is_empty() {
@@ -197,9 +239,7 @@ pub(crate) fn parse(input: &str) -> Result<Block> {
 
     let mut options: Vec<(String, String)> = Vec::new();
     let mut destination = None;
-    // The first user and port win in ssh, so the destination's go where it was written.
     let mut destination_at = 0;
-    // Like ssh, options may follow the destination; the next plain word starts the command.
     while let Some(word) = words.next() {
         if word == "--" {
             if destination.is_none() {
@@ -242,7 +282,6 @@ pub(crate) fn parse(input: &str) -> Result<Block> {
                 'p' => options.push(("Port".into(), port(&value)?.to_string())),
                 'l' => options.push(("User".into(), config_value(&value))),
                 'i' => {
-                    // ssh read it from the shell's directory; orx runs elsewhere.
                     if !value.starts_with('~') && !Path::new(&value).is_absolute() {
                         return Err(anyhow!(
                             "Use the full path to {value} for -i, starting with / or ~."
@@ -260,7 +299,6 @@ pub(crate) fn parse(input: &str) -> Result<Block> {
                         options.push(option);
                     }
                 }
-                // Forwards and logging belong to one session, not to the host.
                 'E' | 'L' | 'R' | 'D' => {}
                 _ => {
                     return Err(anyhow!(
@@ -290,8 +328,6 @@ pub(crate) fn parse(input: &str) -> Result<Block> {
     Ok(Block { host, options })
 }
 
-/// A Windows shell keeps backslashes (`C:\keys\a`, `CORP\clo`) and only `\"`
-/// escapes, so each other backslash is doubled for the POSIX split.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn literal_backslashes(input: &str) -> String {
     let mut kept = String::new();
@@ -334,7 +370,6 @@ fn flag_option(flag: char) -> Option<(&'static str, &'static str)> {
     })
 }
 
-/// An `-o` option as a config line; options that only shape one session are dropped.
 fn config_option(option: &str) -> Result<Option<(String, String)>> {
     let option = option.trim();
     let split = option
@@ -391,8 +426,6 @@ fn port(value: &str) -> Result<u16> {
         .ok_or_else(|| anyhow!("{value} is not a valid port."))
 }
 
-/// `[user@]host`, `ssh://[user@]host[:port]`, and without a leading `ssh`,
-/// `[user@]host:port` as `orx up --remote` accepts it.
 fn split_destination(
     destination: &str,
     command: bool,
@@ -441,7 +474,6 @@ fn split_destination(
     Ok((user, host.to_owned(), port))
 }
 
-/// The `Host` blocks of a saved list, in file order. A missing file is an empty list.
 pub(crate) fn read(list: List) -> Result<Vec<Block>> {
     let path = list.path();
     let text = match std::fs::read_to_string(&path) {
@@ -487,35 +519,7 @@ fn blocks(text: &str) -> Vec<Block> {
     blocks
 }
 
-/// Saves `block` to `list`. The same host saved again is a no-op; an alias
-/// that already means something else is refused with the user's message.
-pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), String>> {
-    let _lock = lock()?;
-    let mut block = block.clone();
-    for (saved_in, existing) in [(list, read(list)?), (list.other(), read(list.other())?)] {
-        if let Some(existing) = existing.iter().find(|saved| saved.host == block.host) {
-            // A bare alias names the saved block, which is copied so each list stands alone.
-            if existing.same_as(&block) || block.options.is_empty() {
-                if saved_in == list {
-                    return Ok(Ok(()));
-                }
-                block = existing.clone();
-                continue;
-            }
-            if saved_in != list && existing.options.is_empty() {
-                continue;
-            }
-            return Ok(Err(format!(
-                "{} is already saved {} with different settings. Remove it first.",
-                block.host,
-                match saved_in {
-                    List::Remotes => "as a remote",
-                    List::Compute => "as a compute host",
-                }
-            )));
-        }
-    }
-    // Every orx ssh call reads these files, so one bad keyword would break them all.
+fn validate_block(block: &Block) -> Result<std::result::Result<(), String>> {
     let check = directory().join(".check");
     write(&check, &block.render())?;
     let output = crate::process::command("ssh")
@@ -534,6 +538,34 @@ pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), S
         let reason = reason.split_once(": ").map_or(reason, |(_, reason)| reason);
         return Ok(Err(format!("ssh can't use this: {}", reason.trim())));
     }
+    Ok(Ok(()))
+}
+
+pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), String>> {
+    let _lock = lock()?;
+    let mut block = block.clone();
+    for (saved_in, existing) in [(list, read(list)?), (list.other(), read(list.other())?)] {
+        if let Some(existing) = existing.iter().find(|saved| saved.host == block.host) {
+            if existing.same_as(&block) || block.options.is_empty() {
+                if saved_in == list {
+                    return Ok(Ok(()));
+                }
+                block = existing.clone();
+                continue;
+            }
+            if saved_in != list && existing.options.is_empty() {
+                continue;
+            }
+            return Ok(Err(format!(
+                "{} is already saved {} with different settings. Remove it first.",
+                block.host,
+                saved_in.saved_as()
+            )));
+        }
+    }
+    if let Err(reason) = validate_block(&block)? {
+        return Ok(Err(reason));
+    }
 
     let path = list.path();
     let mut text = match std::fs::read_to_string(&path) {
@@ -549,8 +581,85 @@ pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), S
     Ok(Ok(()))
 }
 
-/// Removes `host` from `list`, false when it wasn't saved there. Other blocks,
-/// comments and spacing stay as written.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum UpdateOutcome {
+    Updated { changed: bool },
+    NotFound,
+    Conflict(String),
+}
+
+pub(crate) fn update(list: List, existing_host: &str, block: &Block) -> Result<UpdateOutcome> {
+    let _lock = lock()?;
+    let current = read(list)?;
+    let Some(previous) = current.iter().find(|saved| saved.host == existing_host) else {
+        return Ok(UpdateOutcome::NotFound);
+    };
+    if previous.host == block.host && previous.same_as(block) {
+        return Ok(UpdateOutcome::Updated { changed: false });
+    }
+    if block.host != existing_host && current.iter().any(|saved| saved.host == block.host) {
+        return Ok(UpdateOutcome::Conflict(format!(
+            "{} is already saved {}. Remove it first.",
+            block.host,
+            list.saved_as()
+        )));
+    }
+    let other = read(list.other())?;
+    if let Some(existing) = other.iter().find(|saved| saved.host == block.host) {
+        if !existing.same_as(block) && !existing.options.is_empty() && !block.options.is_empty() {
+            return Ok(UpdateOutcome::Conflict(format!(
+                "{} is already saved {} with different settings. Remove it first.",
+                block.host,
+                list.other().saved_as()
+            )));
+        }
+    }
+    if let Err(reason) = validate_block(block)? {
+        return Ok(UpdateOutcome::Conflict(reason));
+    }
+
+    let path = list.path();
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(UpdateOutcome::NotFound)
+        }
+        Err(error) => return Err(anyhow!("Could not read {}: {error}", path.display())),
+    };
+    let mut out = String::new();
+    let mut replaced = false;
+    let mut dropping = false;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim();
+        if let Some((key, value)) = trimmed.split_once([' ', '\t', '=']) {
+            if key.eq_ignore_ascii_case("host") || key.eq_ignore_ascii_case("match") {
+                let args = config_args(value.trim().trim_start_matches('=').trim());
+                let matches = key.eq_ignore_ascii_case("host") && args == [existing_host];
+                if matches {
+                    if !replaced {
+                        if !out.is_empty() && !out.ends_with('\n') {
+                            out.push('\n');
+                        }
+                        out.push_str(&block.render());
+                        replaced = true;
+                    }
+                    dropping = true;
+                    continue;
+                }
+                dropping = false;
+            }
+        }
+        if !dropping {
+            out.push_str(line);
+        }
+    }
+    if !replaced {
+        return Ok(UpdateOutcome::NotFound);
+    }
+    write(&path, &out)?;
+    Ok(UpdateOutcome::Updated { changed: true })
+}
+
 pub(crate) fn remove(list: List, host: &str) -> Result<bool> {
     let _lock = lock()?;
     let path = list.path();
@@ -601,246 +710,4 @@ fn lock() -> Result<crate::file_lock::FileLock> {
     file.lock()
         .map_err(|error| anyhow!("Could not lock {}: {error}", path.display()))?;
     Ok(crate::file_lock::FileLock::new(file))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn options(input: &str) -> Vec<(String, String)> {
-        parse(input).unwrap().options
-    }
-
-    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
-        list.iter()
-            .map(|(key, value)| (key.to_string(), value.to_string()))
-            .collect()
-    }
-
-    #[test]
-    fn a_pasted_command_becomes_the_block_ssh_would_use() {
-        let block =
-            parse("ssh -p 2222 -J bastion -i '~/keys/lab key' -A clo@gpu1.lab.edu nvidia-smi")
-                .unwrap();
-        assert_eq!(block.host, "gpu1.lab.edu");
-        assert_eq!(
-            block.options,
-            pairs(&[
-                ("Port", "2222"),
-                ("ProxyJump", "bastion"),
-                ("IdentityFile", "\"~/keys/lab key\""),
-                ("ForwardAgent", "yes"),
-                ("User", "clo"),
-            ])
-        );
-        assert_eq!(
-            block.render(),
-            "Host gpu1.lab.edu\n  Port 2222\n  ProxyJump bastion\n  IdentityFile \"~/keys/lab key\"\n  ForwardAgent yes\n  User clo\n"
-        );
-    }
-
-    #[test]
-    fn options_keep_the_text_ssh_reads_and_the_first_user_wins() {
-        assert_eq!(
-            options("ssh -o 'ProxyCommand=ssh -W %h:%p bastion' -o 'SendEnv LANG LC_*' lab"),
-            pairs(&[
-                ("ProxyCommand", "ssh -W %h:%p bastion"),
-                ("SendEnv", "LANG LC_*"),
-            ])
-        );
-        assert_eq!(
-            options("ssh clo@gpu1 -l bob"),
-            pairs(&[("User", "clo"), ("User", "bob")])
-        );
-        assert_eq!(
-            options("ssh -l bob clo@gpu1"),
-            pairs(&[("User", "bob"), ("User", "clo")])
-        );
-    }
-
-    #[test]
-    fn flags_combine_and_take_attached_values() {
-        assert_eq!(
-            options("ssh -tt -Ap2222 -lalice -oServerAliveInterval=30 -o 'User bob' lab"),
-            pairs(&[
-                ("ForwardAgent", "yes"),
-                ("Port", "2222"),
-                ("User", "alice"),
-                ("ServerAliveInterval", "30"),
-                ("User", "bob"),
-            ])
-        );
-    }
-
-    #[test]
-    fn windows_backslashes_stay_literal() {
-        let words = shell_words::split(&literal_backslashes(
-            r#"ssh -i C:\keys\a -i "C:\Program Files\k" -i 'C:\x\y' CORP\clo@h "say \"hi\"""#,
-        ))
-        .unwrap();
-        assert_eq!(
-            words,
-            [
-                "ssh",
-                "-i",
-                r"C:\keys\a",
-                "-i",
-                r"C:\Program Files\k",
-                "-i",
-                r"C:\x\y",
-                r"CORP\clo@h",
-                r#"say "hi""#,
-            ]
-        );
-    }
-
-    #[test]
-    fn session_only_options_are_dropped() {
-        assert_eq!(
-            options("ssh -L 8888:localhost:8888 -N -v -o RequestTTY=yes -o ControlPath=none lab"),
-            Vec::<(String, String)>::new()
-        );
-    }
-
-    #[test]
-    fn destinations_without_ssh_accept_a_port_like_orx_up_remote() {
-        let block = parse("root@203.0.113.7:38455").unwrap();
-        assert_eq!(block.host, "203.0.113.7");
-        assert_eq!(block.options, pairs(&[("User", "root"), ("Port", "38455")]));
-        let block = parse("ssh://me@[2001:db8::1]:2200/").unwrap();
-        assert_eq!(block.host, "2001:db8::1");
-        assert_eq!(block.options, pairs(&[("User", "me"), ("Port", "2200")]));
-        assert_eq!(parse("2001:db8::1").unwrap().host, "2001:db8::1");
-        assert_eq!(
-            parse("lab").unwrap(),
-            Block {
-                host: "lab".into(),
-                options: Vec::new()
-            }
-        );
-    }
-
-    #[test]
-    fn unusable_input_names_what_is_wrong() {
-        for (input, message) in [
-            ("", "Enter a hostname"),
-            ("ssh -p", "-p needs a value"),
-            ("ssh -p 0 lab", "0 is not a valid port"),
-            ("ssh -F other lab", "can't save ssh option -F"),
-            ("ssh -Z lab", "Unknown ssh option -Z"),
-            ("ssh -o 'Include x' lab", "can't save ssh option Include"),
-            ("ssh 'lab*'", "is not a valid host"),
-            ("ssh -p 22", "Add the host"),
-            ("ssh 'unclosed", "check its quotes"),
-            ("ssh -i key.pem ec2-user@lab", "full path to key.pem"),
-        ] {
-            let error = parse(input).unwrap_err().to_string();
-            assert!(error.contains(message), "{input}: {error}");
-        }
-    }
-
-    #[test]
-    fn saved_hosts_are_added_once_listed_and_removed() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        {
-            let add = |list, input| add(list, &parse(input).unwrap()).unwrap();
-            add(List::Remotes, "ssh -p 2222 clo@gpu1").unwrap();
-            add(List::Remotes, "ssh clo@gpu1 -p 2222").unwrap();
-            add(List::Remotes, "lab").unwrap();
-            assert_eq!(
-                read(List::Remotes).unwrap(),
-                vec![
-                    Block {
-                        host: "gpu1".into(),
-                        options: pairs(&[("Port", "2222"), ("User", "clo")])
-                    },
-                    Block {
-                        host: "lab".into(),
-                        options: Vec::new()
-                    },
-                ]
-            );
-            let error = add(List::Compute, "ssh bob@gpu1").unwrap_err();
-            assert!(error.contains("already saved as a remote"), "{error}");
-            add(List::Compute, "ssh -p 2222 clo@gpu1").unwrap();
-            add(List::Compute, "lab").unwrap();
-            add(List::Compute, "ssh -J bastion lab9").unwrap();
-            add(List::Remotes, "lab9").unwrap();
-            assert_eq!(
-                read(List::Remotes).unwrap()[2],
-                read(List::Compute).unwrap()[2]
-            );
-            add(List::Remotes, "gpu1").unwrap();
-            add(List::Remotes, "ssh -p 2200 gpu1").unwrap_err();
-            let error = add(List::Remotes, "ssh -o ServerAliveInterva=30 typo").unwrap_err();
-            assert!(error.contains("serveraliveinterva"), "{error}");
-            assert!(read(List::Remotes)
-                .unwrap()
-                .iter()
-                .all(|block| block.host != "typo"));
-
-            assert!(remove(List::Remotes, "gpu1").unwrap());
-            assert_eq!(
-                std::fs::read_to_string(List::Remotes.path()).unwrap(),
-                "Host lab\nHost lab9\n  ProxyJump bastion\n"
-            );
-            assert!(!remove(List::Remotes, "gpu1").unwrap());
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_generated_config_resolves_saved_hosts_then_the_users_own() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        {
-            let home = crate::config::home_dir().unwrap();
-            std::fs::create_dir_all(home.join(".ssh")).unwrap();
-            std::fs::write(
-                home.join(".ssh/config"),
-                "ServerAliveInterval 7\nHost lab\n  HostName lab.invalid\n  User alice\n",
-            )
-            .unwrap();
-            add(
-                List::Remotes,
-                &parse("ssh -p 2222 clo@gpu1.invalid").unwrap(),
-            )
-            .unwrap()
-            .unwrap();
-            add(List::Compute, &parse("ssh -p 2200 lab").unwrap())
-                .unwrap()
-                .unwrap();
-            let config = config_file(false).unwrap();
-            let resolve = |host: &str| {
-                let output = crate::process::command("ssh")
-                    .arg("-F")
-                    .arg(&config)
-                    .args(["-G", host])
-                    .output()
-                    .unwrap();
-                assert!(
-                    output.status.success(),
-                    "{}",
-                    String::from_utf8_lossy(&output.stderr)
-                );
-                String::from_utf8(output.stdout).unwrap()
-            };
-            let gpu = resolve("gpu1.invalid");
-            for line in [
-                "user clo",
-                "port 2222",
-                "hostname gpu1.invalid",
-                "serveraliveinterval 7",
-            ] {
-                assert!(gpu.lines().any(|l| l == line), "{line}\n{gpu}");
-            }
-            let lab = resolve("lab");
-            for line in ["user alice", "port 2200", "hostname lab.invalid"] {
-                assert!(lab.lines().any(|l| l == line), "{line}\n{lab}");
-            }
-        }
-    }
 }

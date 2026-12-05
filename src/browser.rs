@@ -1,18 +1,9 @@
-//! Cross-platform "open URL in browser".
-
 use std::process::{Child, Command, Stdio};
 
-/// Opens `url` in the user's default browser. Best-effort and non-fatal: errors
-/// (e.g. no browser, headless) are swallowed, since the caller is expected to
-/// have already printed the URL for manual opening. The child is detached so the
-/// CLI does not block on it.
 pub fn open_browser(url: &str, activation_token: Option<&str>) {
     launch(url, activation_token);
 }
 
-/// [`open_browser`] for `orx up`, reporting an opener that fails to spawn or
-/// exits non-zero (e.g. `xdg-open` without a display) to telemetry.
-/// Returns the watcher so a command about to exit can await it.
 pub fn open_dashboard(
     url: &str,
     mode: crate::telemetry::UpLaunchMode,
@@ -21,7 +12,6 @@ pub fn open_dashboard(
         crate::telemetry::capture_browser_open_failed(mode);
         return None;
     };
-    // Openers that run the browser in the foreground never exit; stop watching then.
     Some(tokio::spawn(async move {
         for _ in 0..50 {
             match child.try_wait() {
@@ -49,9 +39,6 @@ fn launch(url: &str, activation_token: Option<&str>) -> Option<Child> {
     })
 }
 
-/// The open commands to try, in order. On WSL the URL goes to the Windows
-/// host's browser through interop; `xdg-open` stays last for distros with a
-/// Linux browser or wslu wired into it.
 fn openers(url: &str) -> Vec<Command> {
     #[cfg(target_os = "macos")]
     {
@@ -86,9 +73,6 @@ fn openers(url: &str) -> Vec<Command> {
     }
 }
 
-/// `url.dll,FileProtocolHandler` opens the default browser with the URL as a
-/// plain argv element — no shell re-parses it, so '&' in query strings
-/// survives. Works on Windows and on WSL through interop.
 #[cfg(not(target_os = "macos"))]
 fn rundll(program: &str, url: &str) -> Command {
     let mut c = crate::process::command(program);
@@ -96,8 +80,6 @@ fn rundll(program: &str, url: &str) -> Command {
     c
 }
 
-/// WSL sets `WSL_INTEROP`/`WSL_DISTRO_NAME` and stamps "microsoft" into the
-/// kernel release.
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn is_wsl() -> bool {
     std::env::var_os("WSL_INTEROP").is_some()

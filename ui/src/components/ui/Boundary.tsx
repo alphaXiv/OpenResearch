@@ -1,19 +1,18 @@
 import { Component, type ReactNode } from "react";
 
-/** Shows `fallback` where `children` threw while drawing, so the rest of the page keeps drawing; a new `rev` tries them again. */
-export class Boundary extends Component<{ name: string; rev: unknown; fallback: ReactNode; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
+export class Boundary extends Component<{ name: string; rev: unknown; fallback: ReactNode; children: ReactNode }, { failed: boolean; rev: unknown }> {
+  state = { failed: false, rev: this.props.rev };
 
   static getDerivedStateFromError() {
     return { failed: true };
   }
 
-  componentDidCatch(error: unknown) {
-    console.error(`${this.props.name} failed to draw`, error);
+  static getDerivedStateFromProps(props: { rev: unknown }, state: { rev: unknown }) {
+    return props.rev === state.rev ? null : { failed: false, rev: props.rev };
   }
 
-  componentDidUpdate(previous: { rev: unknown }) {
-    if (previous.rev !== this.props.rev && this.state.failed) this.setState({ failed: false });
+  componentDidCatch(error: unknown) {
+    console.error(`${this.props.name} failed to draw`, error);
   }
 
   render() {

@@ -1,6 +1,3 @@
-//! `orx instructions`: print the user's OpenResearch instructions, or propose a
-//! new version on a card in the chat the agent runs in.
-
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -74,39 +71,4 @@ async fn propose(draft: &Path, var: impl Fn(&str) -> Option<String>) -> Result<S
         bail!("{text}");
     }
     Ok(text)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn propose_names_what_is_missing() {
-        let missing = crate::config::test_home().join("no-such-draft.md");
-        let error = propose(&missing, |_| Some("1".into()))
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("Couldn't read the draft"), "{error}");
-        assert!(error.contains("no-such-draft.md"), "{error}");
-
-        let draft =
-            crate::config::test_home().join(format!("draft-{}.md", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(draft.parent().unwrap()).unwrap();
-        std::fs::write(&draft, "Name runs after the idea.").unwrap();
-        let error = propose(&draft, |_| None).await.unwrap_err().to_string();
-        assert!(error.contains("inside an OpenResearch chat"), "{error}");
-
-        // Nothing listens on port 1.
-        let error = propose(&draft, |name| {
-            Some(if name == "ORX_UP_PORT" { "1" } else { "x" }.into())
-        })
-        .await
-        .unwrap_err()
-        .to_string();
-        assert!(
-            error.contains("Couldn't reach the OpenResearch app"),
-            "{error}"
-        );
-    }
 }

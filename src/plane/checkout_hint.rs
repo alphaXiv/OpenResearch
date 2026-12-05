@@ -40,7 +40,7 @@ impl ShellKind {
     }
 }
 
-pub(super) fn print(path: &str, branch: &str) {
+pub(crate) fn print(path: &str, branch: &str) {
     let shell = parent_shell().unwrap_or_else(|| {
         if cfg!(windows) {
             ShellKind::Cmd

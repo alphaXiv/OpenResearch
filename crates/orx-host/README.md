@@ -36,16 +36,3 @@ cleanup after wrapper death without treating an empty scan as containment proof.
 The source and launch locks use fcntl across sessions. A process-wide mutex per
 run directory serializes launch, cancel, and cleanup, since fcntl ownership is
 shared by threads. Source uploads have their own thread mutex.
-
-`test-hooks` in debug builds enables `ORX_TEST_CRASH_AT`: `before_launch`, `launch_published`,
-`wrapper_locked`, `wrapper_identity`, `wrapper_started`, `wrapper_spawned`,
-`wrapper_before_receipt`, `wrapper_receipt`. `ORX_TEST_HIDDEN_TAG=1` makes tag
-scans count as blind, as on macOS. Normal test runs cover the crash
-states; feature-enabled tests also abort actual wrappers at every wrapper hook.
-
-Tests enable `test-hooks` through a dev dependency. `ORX_TEST_FAST_STOPS=1`
-caps stop delays and hook budgets in debug builds; release builds ignore it.
-The default-duration test checks the production grace and hook budget.
-Large-page tests optimize the protocol, host, JSON and SSH proxy in the test
-profile while still checking all 256 MiB, with a distinct header on each page
-and four requests in flight to overlap encoding and decoding.

@@ -1,6 +1,3 @@
-//! Whether the webview can play media, checked in a disposable child so a broken GStreamer
-//! install turns media off instead of taking the app down.
-
 use crate::error::{anyhow, Result};
 use std::process::Stdio;
 use std::time::Duration;
@@ -31,7 +28,6 @@ pub fn check() -> Result<()> {
 
 pub async fn available() -> bool {
     let result = async {
-        // Preserve the selected runtime, unlike commands launched for the user's tools.
         let mut command = crate::process::tokio_command(std::env::current_exe()?);
         match std::env::var_os("LD_LIBRARY_PATH") {
             Some(path) => command.env("LD_LIBRARY_PATH", path),
@@ -39,7 +35,6 @@ pub async fn available() -> bool {
         };
         let mut child = command
             .arg("check-media")
-            // Plugin scanning belongs to this disposable child, not an orphanable helper.
             .env("GST_REGISTRY_FORK", "no")
             .stdin(Stdio::null())
             .stdout(Stdio::null())

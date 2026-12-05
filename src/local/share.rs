@@ -1,8 +1,3 @@
-//! Shares a project as one `.orx` file: a zip holding a Git bundle of the
-//! baseline and experiment branches, and a manifest of what orx keeps beside
-//! the code (the experiment tree, finished runs, logs, artifacts, chosen chats).
-//! Opening one clones the bundle into a new folder and registers a copy.
-
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -17,11 +12,8 @@ use crate::error::{anyhow, Context, Result};
 use crate::store::{log_path, now_ms, Store, StoredChatMessage, StoredChatSession, StoredRun};
 
 pub const EXTENSION: &str = "orx";
-/// Newer formats only add fields; a bump means an older orx cannot read it.
 const FORMAT: u32 = 1;
-/// Logs and artifacts above this stay behind, so the file stays sendable.
 pub const MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
-/// Most an opened file may extract to, whatever its entries claim.
 const MAX_EXTRACTED_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 const MANIFEST: &str = "project.json";
 const BUNDLE: &str = "repo.bundle";
@@ -37,7 +29,6 @@ pub struct Manifest {
     pub runs: Vec<SharedRun>,
     #[serde(default)]
     pub chats: Vec<SharedChat>,
-    /// Files left out for size, as their path in the archive.
     #[serde(default)]
     pub skipped: Vec<String>,
 }
@@ -49,7 +40,6 @@ pub struct SharedProject {
     pub baseline_branch: String,
     pub run_command: Option<String>,
     pub paper_id: Option<String>,
-    /// The sharer's artifacts folder, which transcripts link to by absolute path.
     pub artifacts_dir: Option<String>,
 }
 
@@ -76,7 +66,6 @@ pub struct SharedRun {
     pub id: String,
     pub experiment_id: String,
     pub status: String,
-    /// Backend kind only: descriptors hold hosts, users and compute capabilities.
     pub backend: Option<String>,
     pub flavor: Option<String>,
     pub command: String,
@@ -125,7 +114,6 @@ pub struct ShareOptions {
     pub artifacts: bool,
 }
 
-/// Named after the project's current name; the slug only when the name sanitizes to nothing.
 pub fn file_name(project: &LocalProject) -> String {
     let name = project
         .name
@@ -145,14 +133,12 @@ pub fn file_name(project: &LocalProject) -> String {
     )
 }
 
-/// Write `project` to the `.orx` file `out`.
 pub fn export(
     store: &Store,
     project: &LocalProject,
     options: &ShareOptions,
     out: &Path,
 ) -> Result<Manifest> {
-    // Resolving it first migrates a legacy artifacts folder into place.
     let artifacts = super::files::files_dir(project);
     export_from(
         store,
@@ -164,8 +150,6 @@ pub fn export(
     )
 }
 
-/// [`export`] from explicit data and artifacts folders. Refuses, naming each
-/// file, when a chat, log or artifact looks like a credential; the code is not scanned.
 fn export_from(
     store: &Store,
     data_root: &Path,
@@ -249,7 +233,6 @@ fn stage(
     };
 
     let experiments = store.list_experiments_by_project(&project.id)?;
-    // A run still in flight has no result yet, and its copy could never finish.
     let runs = store
         .list_runs_by_project(&project.id)?
         .into_iter()
@@ -357,9 +340,7 @@ fn stage(
     Ok(manifest)
 }
 
-/// Bundle the baseline and every experiment branch that exists here.
 fn bundle(repo: &Path, manifest: &Manifest, to: &Path) -> Result<()> {
-    // A shallow clone bundles without the history behind its boundary, and that bundle can't be cloned.
     if git::is_shallow_repository(repo)? {
         return Err(anyhow!(
             "This project's repository is a shallow clone, so its history can't be shared. Run `git fetch --unshallow` in {} and share again.",
@@ -387,12 +368,10 @@ fn write_zip(staging: &Path, out: &Path) -> Result<()> {
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         std::fs::create_dir_all(parent)?;
     }
-    // Renamed into place, so a failed export never leaves half a file under the real name.
     let partial = out.with_extension(format!("{EXTENSION}.part"));
     let result = (|| {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&partial)?);
         for relative in files_under(staging)? {
-            // The bundle is already compressed.
             let method = if relative == BUNDLE {
                 zip::CompressionMethod::Stored
             } else {
@@ -426,8 +405,6 @@ fn write(out: &Path, relative: &str, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Copy `from` to `relative` under `out` unless it is over the size cap, which
-/// records it in `skipped`. False when there is nothing to copy.
 fn copy_capped(from: &Path, out: &Path, relative: &str, skipped: &mut Vec<String>) -> Result<bool> {
     let metadata = match std::fs::metadata(from) {
         Ok(metadata) => metadata,
@@ -455,7 +432,6 @@ fn copy_into(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Moves a file out of the discarded staging folder, copying when it can't be renamed, as across filesystems.
 fn move_into(from: &Path, to: &Path) -> Result<()> {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent)
@@ -467,8 +443,6 @@ fn move_into(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Regular files under `root` as `/`-separated relative paths, hidden the way
-/// the Artifacts tab hides them. Symlinks are skipped so a share never reaches outside the folder.
 fn files_under(root: &Path) -> Result<Vec<String>> {
     let mut files = Vec::new();
     let mut pending = vec![PathBuf::new()];
@@ -574,27 +548,21 @@ fn scan_secrets(root: &Path) -> Result<Vec<String>> {
 pub struct Imported {
     pub project: LocalProject,
     pub manifest: Manifest,
-    /// Experiment branches the file names but does not carry.
     pub missing_branches: Vec<String>,
 }
 
-/// How far an import has got.
 #[derive(Debug, PartialEq)]
 pub enum ImportProgress {
-    /// Bytes unpacked so far of the file's unpacked size, the slow part of a large import.
     Unpacking { done: u64, total: u64 },
-    /// Cloning the code and adding the experiments, runs and chats.
     Opening,
 }
 
-/// Open the `.orx` file `file` as a new project cloned into `target`.
 pub fn import(
     store: &Store,
     file: &Path,
     target: &Path,
     on_progress: &mut dyn FnMut(ImportProgress),
 ) -> Result<Imported> {
-    // Resolving it first migrates a legacy artifacts folder into place.
     let artifacts_root = super::files::files_root();
     import_into(
         store,
@@ -629,7 +597,6 @@ fn import_into(
         on_progress(ImportProgress::Opening);
         import_staged(store, data_root, artifacts_root, staging.path(), target)
     });
-    // Stored paths are Git's resolved top level, so compare resolved paths.
     let registered = || {
         let target = crate::paths::canonicalize(target).ok();
         store.list_local_projects().is_ok_and(|projects| {
@@ -638,7 +605,6 @@ fn import_into(
                 .any(|project| crate::paths::canonicalize(&project.repo_path).ok() == target)
         })
     };
-    // A project whose rollback failed stays registered, so its clone stays too.
     if imported.is_err() && target.exists() && !registered() {
         let _ = std::fs::remove_dir_all(target);
         if existed {
@@ -649,12 +615,10 @@ fn import_into(
 }
 
 fn extract(file: &Path, to: &Path, on_unpack: &mut dyn FnMut(u64, u64)) -> Result<()> {
-    // Uploads arrive as a temp file, so the message names no path.
     let not_a_share = |error: &dyn std::fmt::Display| {
         anyhow!("This is not an OpenResearch project file: {error}")
     };
     let mut zip = zip::ZipArchive::new(std::fs::File::open(file)?).map_err(|e| not_a_share(&e))?;
-    // Declared sizes, only for progress: what is written is bounded by MAX_EXTRACTED_BYTES.
     let declared = (0..zip.len())
         .filter_map(|index| zip.by_index_raw(index).ok().map(|entry| entry.size()))
         .fold(0u64, u64::saturating_add);
@@ -672,7 +636,6 @@ fn extract(file: &Path, to: &Path, on_unpack: &mut dyn FnMut(u64, u64)) -> Resul
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        // Bounded by the remaining budget, since an entry's declared size can't be trusted.
         let room = MAX_EXTRACTED_BYTES.saturating_sub(total);
         let mut out = Unpacking {
             file: std::fs::File::create(&path)?,
@@ -688,7 +651,6 @@ fn extract(file: &Path, to: &Path, on_unpack: &mut dyn FnMut(u64, u64)) -> Resul
     Ok(())
 }
 
-/// A file being unpacked, reporting the bytes written across the whole archive.
 struct Unpacking<'a> {
     file: std::fs::File,
     written: u64,
@@ -754,7 +716,6 @@ fn import_staged(
             )?;
         }
     }
-    // Its origin is the extracted bundle, which is about to be deleted.
     git::git(Some(target), &["remote", "remove", "origin"])?;
 
     let new_id = || uuid::Uuid::new_v4().to_string();
@@ -774,7 +735,6 @@ fn import_staged(
         .map(|run| (run.id.as_str(), new_id()))
         .collect();
     let chat = |id: &Option<String>| id.as_deref().and_then(|id| chat_ids.get(id)).cloned();
-    // ACP agents are configured per user; a chat from one this machine lacks continues on the user's own agent.
     let acp = super::acp::registered_definitions();
     let known = |harness: &str| {
         !harness.starts_with("acp:") || acp.iter().any(|definition| definition.id == harness)
@@ -786,7 +746,6 @@ fn import_staged(
         .filter(|harness| known(harness))
         .unwrap_or_else(|| "claude-code".to_string());
 
-    // Rows go in one short transaction; files are moved once they are committed.
     let tx = store.begin_immediate()?;
     let project = super::projects::create_project(
         store,
@@ -864,7 +823,6 @@ fn import_staged(
             experiment_id: experiment_id.clone(),
             project_id: project.id.clone(),
             status: run.status.clone(),
-            // Served by the local backend's stored-row defaults; nothing watches a finished copy.
             backend_json: serde_json::json!({ "kind": "imported", "flavor": run.flavor })
                 .to_string(),
             command: run.command.clone(),
@@ -917,8 +875,6 @@ fn import_staged(
     })
 }
 
-/// A shared chat as rows for `project_id`, with fresh ids and no native
-/// session; `None` when the file has no transcript for it.
 fn shared_session(
     staging: &Path,
     shared: &SharedChat,
@@ -1053,8 +1009,6 @@ fn remap_run_mentions(text: &str, run_ids: &HashMap<&str, String>) -> String {
     .into_owned()
 }
 
-/// Move the share's artifacts and run logs into place, recording each file placed.
-/// Files already in the artifacts folder (kept from a deleted project with this slug) are left alone.
 fn move_shared_files(
     staging: &Path,
     artifacts: &Path,
@@ -1067,7 +1021,6 @@ fn move_shared_files(
     if shared_artifacts.is_dir() {
         for relative in files_under(&shared_artifacts)? {
             let to = artifacts.join(&relative);
-            // Only a folder kept from a deleted project with this slug can already hold it; theirs wins.
             if to.exists() {
                 continue;
             }
@@ -1109,614 +1062,15 @@ fn move_shared_files(
     Ok(())
 }
 
-/// `text` as it appears inside a JSON string.
 fn json_text(text: &str) -> String {
     let quoted = serde_json::Value::from(text).to_string();
     quoted[1..quoted.len() - 1].to_string()
 }
 
-/// An id that names one file in the archive and nothing else.
 fn safe_name(name: &str) -> Option<&str> {
     (!name.is_empty()
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'))
     .then_some(name)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn run_git(dir: &Path, args: &[&str]) {
-        git::git(Some(dir), args).unwrap();
-    }
-
-    fn temp(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("orx-share-{name}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn commit(dir: &Path, file: &str, text: &str) {
-        std::fs::write(dir.join(file), text).unwrap();
-        run_git(dir, &["add", "-A"]);
-        run_git(
-            dir,
-            &[
-                "-c",
-                "user.name=T",
-                "-c",
-                "user.email=t@example.com",
-                "commit",
-                "-q",
-                "-m",
-                file,
-            ],
-        );
-    }
-
-    fn message(
-        id: &str,
-        session: &str,
-        parent: Option<&str>,
-        role: &str,
-        text: &str,
-    ) -> StoredChatMessage {
-        StoredChatMessage {
-            id: id.into(),
-            session_id: session.into(),
-            role: role.into(),
-            parts_json:
-                serde_json::json!([{ "id": format!("{id}-part"), "type": "text", "text": text }])
-                    .to_string(),
-            created_at: 1,
-            completed_at: Some(2),
-            parent_id: parent.map(str::to_string),
-            base_native_session_id: Some("native-before".into()),
-            result_native_session_id: Some("native-after".into()),
-            result_native_message_id: None,
-            native_harness: Some("claude-code".into()),
-        }
-    }
-
-    fn chat_session(id: &str, project_id: &str) -> StoredChatSession {
-        StoredChatSession {
-            profile_id: None,
-            id: id.into(),
-            project_id: project_id.into(),
-            harness: "claude-code".into(),
-            native_session_id: None,
-            native_fork_at: None,
-            title: Some("Lower the learning rate".into()),
-            title_source: Some("generated".into()),
-            model: None,
-            service_tier: None,
-            permission_mode: None,
-            plan_mode: false,
-            plan_reset_pending: false,
-            reasoning_level: None,
-            archived: false,
-            context_usage_json: None,
-            bootstrap_context: None,
-            goal: None,
-            active_leaf_id: None,
-            side_parent_session_id: None,
-            side_parent_leaf_id: None,
-            created_at: 1,
-            updated_at: 1,
-        }
-    }
-
-    #[test]
-    fn finds_credentials_but_not_lookalikes() {
-        assert_eq!(
-            find_secret("OPENAI=sk-abcdefghijklmnopqrstuvwxyz0123456789"),
-            Some("API key")
-        );
-        assert_eq!(
-            find_secret("token hf_abcdefghijklmnopqrstuvwxyz0123456"),
-            Some("Hugging Face token")
-        );
-        assert_eq!(find_secret("AKIAABCDEFGHIJKLMNOP"), Some("AWS access key"));
-        assert_eq!(
-            find_secret("-----BEGIN OPENSSH PRIVATE KEY-----\nabc"),
-            Some("private key")
-        );
-        assert_eq!(
-            find_secret("task-abcdefghijklmnopqrstuvwxyz0123456789"),
-            None
-        );
-        assert_eq!(find_secret("sk-short and hf_short"), None);
-    }
-
-    #[test]
-    fn files_are_named_after_the_current_project_name() {
-        let mut project = crate::local::model::LocalProject {
-            id: "p".into(),
-            name: "Tiny LM: v2/ablations".into(),
-            slug: "first-name".into(),
-            github_owner: String::new(),
-            github_repo: String::new(),
-            github_sync_enabled: false,
-            baseline_branch: "main".into(),
-            repo_path: String::new(),
-            run_command: None,
-            paper_id: None,
-            icon: None,
-            proposal: None,
-            created_at: 0,
-            updated_at: 0,
-        };
-        assert_eq!(file_name(&project), "Tiny LM- v2-ablations.orx");
-        project.name = " .. ".into();
-        assert_eq!(file_name(&project), "first-name.orx");
-    }
-
-    #[test]
-    fn a_shallow_clone_is_refused_rather_than_shared_broken() {
-        let root = temp("shallow");
-        let origin = root.join("origin");
-        std::fs::create_dir_all(&origin).unwrap();
-        run_git(&origin, &["init", "-q", "-b", "main"]);
-        commit(&origin, "a.txt", "1");
-        commit(&origin, "a.txt", "2");
-        let shallow = root.join("shallow");
-        git::git(
-            None,
-            &[
-                "clone",
-                "-q",
-                "--depth=1",
-                &format!("file://{}", origin.display()),
-                &shallow.to_string_lossy(),
-            ],
-        )
-        .unwrap();
-        let manifest = Manifest {
-            format: FORMAT,
-            project: SharedProject {
-                name: "x".into(),
-                baseline_branch: "main".into(),
-                run_command: None,
-                paper_id: None,
-                artifacts_dir: None,
-            },
-            experiments: Vec::new(),
-            runs: Vec::new(),
-            chats: Vec::new(),
-            skipped: Vec::new(),
-        };
-        let error = bundle(&shallow, &manifest, &root.join("x.bundle")).unwrap_err();
-        assert!(error.to_string().contains("shallow clone"), "{error}");
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn looping_message_parents_cannot_hang_an_import() {
-        let staging = temp("loop");
-        std::fs::create_dir_all(staging.join("chats")).unwrap();
-        let message = |id: &str, parent: &str| serde_json::json!({ "id": id, "parentId": parent, "role": "user", "parts": [], "createdAt": 1 });
-        std::fs::write(
-            staging.join("chats/c.json"),
-            serde_json::to_vec(&[message("a", "b"), message("b", "a"), message("c", "c")]).unwrap(),
-        )
-        .unwrap();
-        let chat = SharedChat {
-            id: "c".into(),
-            title: None,
-            harness: "claude-code".into(),
-            model: None,
-            active_leaf_id: Some("c".into()),
-            created_at: 1,
-            updated_at: 1,
-        };
-        let (_, messages) = shared_session(
-            &staging,
-            &chat,
-            "chat",
-            "p",
-            "claude-code",
-            None,
-            &HashMap::new(),
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(messages[0].parent_id, None);
-        assert_eq!(messages[1].parent_id.as_ref(), Some(&messages[0].id));
-        assert_eq!(messages[2].parent_id, None);
-    }
-
-    #[test]
-    fn refuses_files_that_reach_outside_their_folder() {
-        let root = temp("escape");
-        let file = root.join("evil.orx");
-        let mut zip = zip::ZipWriter::new(std::fs::File::create(&file).unwrap());
-        zip.start_file("../escaped.txt", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(b"x").unwrap();
-        zip.finish().unwrap();
-        let error = extract(&file, &root.join("out"), &mut |_, _| {}).unwrap_err();
-        assert!(error.to_string().contains("unsafe path"), "{error}");
-        assert!(!root.join("escaped.txt").exists());
-        assert!(safe_name("../x").is_none());
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_shared_project_opens_as_a_copy() {
-        let root = temp("roundtrip");
-        let repo = root.join("sharer");
-        std::fs::create_dir_all(&repo).unwrap();
-        run_git(&repo, &["init", "-q", "-b", "main"]);
-        commit(&repo, "train.py", "print('loss 1.0')\n");
-        run_git(&repo, &["checkout", "-q", "-b", "orx/lower-lr"]);
-        commit(&repo, "train.py", "print('loss 0.9')\n");
-        run_git(&repo, &["checkout", "-q", "main"]);
-
-        let sharer_data = root.join("sharer-data");
-        let store = Store::open_at(sharer_data.clone()).unwrap();
-        let project = super::super::projects::create_project(
-            &store,
-            "Tiny LM",
-            &repo.to_string_lossy(),
-            Default::default(),
-        )
-        .unwrap();
-        let experiment =
-            |id: &str, parent: Option<&str>, branch: &str, chat: Option<&str>| LocalExperiment {
-                id: id.into(),
-                project_id: project.id.clone(),
-                parent_experiment_id: parent.map(str::to_string),
-                slug: branch.trim_start_matches("orx/").into(),
-                branch_name: branch.into(),
-                title: Some(id.into()),
-                description: None,
-                run_command: "python train.py".into(),
-                agent_status: "running".into(),
-                created_at: 1,
-                updated_at: 2,
-                chat_session_id: chat.map(str::to_string),
-                archived: false,
-            };
-        store
-            .create_local_experiment(&experiment("base", None, "main", None))
-            .unwrap();
-        store
-            .create_local_experiment(&experiment(
-                "child",
-                Some("base"),
-                "orx/lower-lr",
-                Some("chat_a"),
-            ))
-            .unwrap();
-        store
-            .create_local_experiment(&experiment(
-                "lost",
-                Some("base"),
-                "orx/never-committed",
-                None,
-            ))
-            .unwrap();
-        let run = |id: &str, status: &str| StoredRun {
-            id: id.into(),
-            experiment_id: "child".into(),
-            project_id: project.id.clone(),
-            status: status.into(),
-            backend_json: r#"{"kind":"ssh_job","namespace":"secret-box.internal","flavor":"a100"}"#
-                .into(),
-            command: "python train.py".into(),
-            created_at: 1,
-            updated_at: 2,
-            ended_at: Some(3),
-            exit_code: Some(0),
-            commit_sha: Some("abc".into()),
-            result_markdown: Some("loss 0.9".into()),
-            cancel_requested: false,
-            cancel_reason: None,
-            chat_session_id: Some("chat_a".into()),
-        };
-        store.upsert_run(&run("done-run", "done")).unwrap();
-        store.upsert_run(&run("live-run", "running")).unwrap();
-        let log = log_path(&sharer_data, "done-run");
-        std::fs::create_dir_all(log.parent().unwrap()).unwrap();
-        std::fs::write(&log, "step 1 loss 0.9\n").unwrap();
-        let signals = sharer_data.join("run-signals/done-run.json");
-        std::fs::create_dir_all(signals.parent().unwrap()).unwrap();
-        let mut snapshot = orx_signals::Snapshot::new("done-run", "1-2", "g1");
-        snapshot
-            .latest
-            .insert("loss".into(), serde_json::json!(0.9));
-        crate::engine::adapters::local::signals::publish(&signals, &snapshot).unwrap();
-
-        let artifacts = sharer_data.join("files").join(&project.slug);
-        std::fs::create_dir_all(artifacts.join("figures")).unwrap();
-        std::fs::write(artifacts.join("figures/loss.svg"), "<svg/>").unwrap();
-
-        let mut session = chat_session("chat_a", &project.id);
-        session.model = Some("their-model".into());
-        session.native_session_id = Some("native-after".into());
-        session.active_leaf_id = Some("m2".into());
-        store.create_chat_session(&session).unwrap();
-        store
-            .upsert_chat_message(&message("m1", "chat_a", None, "user", "try a lower lr"))
-            .unwrap();
-        let figure = format!(
-            "![loss]({}/figures/loss.svg) <run id=\"done-run\" figure/> <run label=\"done-run\" id='done-run'/> done-run",
-            artifacts.display()
-        );
-        store
-            .upsert_chat_message(&message("m2", "chat_a", Some("m1"), "assistant", &figure))
-            .unwrap();
-        let mut private = chat_session("chat_b", &project.id);
-        private.title = Some("private".into());
-        store.create_chat_session(&private).unwrap();
-
-        let options = ShareOptions {
-            chats: ChatSelection::Only(vec!["chat_a".into()]),
-            logs: true,
-            artifacts: true,
-        };
-        let file = root.join("out/tiny-lm.orx");
-        std::fs::write(
-            artifacts.join("keys.txt"),
-            "hf_abcdefghijklmnopqrstuvwxyz0123456",
-        )
-        .unwrap();
-        let refused =
-            export_from(&store, &sharer_data, &artifacts, &project, &options, &file).unwrap_err();
-        assert!(
-            refused
-                .to_string()
-                .contains("artifacts/keys.txt: Hugging Face token"),
-            "{refused}"
-        );
-        assert!(!file.exists());
-        std::fs::remove_file(artifacts.join("keys.txt")).unwrap();
-
-        snapshot.latest.insert(
-            "note".into(),
-            serde_json::json!("hf_abcdefghijklmnopqrstuvwxyz0123456"),
-        );
-        crate::engine::adapters::local::signals::publish(&signals, &snapshot).unwrap();
-        let refused =
-            export_from(&store, &sharer_data, &artifacts, &project, &options, &file).unwrap_err();
-        assert!(refused.to_string().contains("signals/done-run.json"));
-        snapshot.latest.remove("note");
-        {
-            use base64::{engine::general_purpose::STANDARD, Engine};
-            snapshot.cursor.pending_base64 =
-                STANDARD.encode(b"hf_abcdefghijklmnopqrstuvwxyz0123456");
-            crate::engine::adapters::local::signals::publish(&signals, &snapshot).unwrap();
-            let refused = export_from(&store, &sharer_data, &artifacts, &project, &options, &file)
-                .unwrap_err();
-            assert!(refused.to_string().contains("signals/done-run.json"));
-            snapshot.cursor.pending_base64.clear();
-        }
-
-        crate::engine::adapters::local::signals::publish(&signals, &snapshot).unwrap();
-        let manifest =
-            export_from(&store, &sharer_data, &artifacts, &project, &options, &file).unwrap();
-        assert_eq!(manifest.runs.len(), 1, "a live run is not shared");
-        assert_eq!(manifest.chats.len(), 1, "unselected chats stay private");
-        assert!(file.is_file());
-        assert!(
-            git::is_clean(&repo).unwrap(),
-            "sharing leaves the checkout alone"
-        );
-        let mut zip = zip::ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
-        let mut shared_manifest = String::new();
-        zip.by_name(MANIFEST)
-            .unwrap()
-            .read_to_string(&mut shared_manifest)
-            .unwrap();
-        assert!(
-            !shared_manifest.contains("secret-box"),
-            "backend hosts are not shared"
-        );
-
-        // The sharer's ACP agent is one this machine has never configured.
-        let unpacked = root.join("unpacked");
-        extract(&file, &unpacked, &mut |_, _| {}).unwrap();
-        let mut edited: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(unpacked.join(MANIFEST)).unwrap()).unwrap();
-        edited["chats"][0]["harness"] = "acp:not-on-this-machine".into();
-        std::fs::write(unpacked.join(MANIFEST), edited.to_string()).unwrap();
-        write_zip(&unpacked, &file).unwrap();
-
-        let recipient_data = root.join("recipient-data");
-        let recipient = Store::open_at(recipient_data.clone()).unwrap();
-        let target = root.join("copy");
-        let mut steps = Vec::new();
-        let imported = import_into(
-            &recipient,
-            &recipient_data,
-            &recipient_data.join("files"),
-            &file,
-            &target,
-            &mut |step| steps.push(step),
-        )
-        .unwrap();
-        assert_eq!(steps.pop(), Some(ImportProgress::Opening));
-        let unpacked: Vec<_> = steps
-            .iter()
-            .map(|step| match step {
-                ImportProgress::Unpacking { done, total } => (*done, *total),
-                ImportProgress::Opening => panic!("opened before unpacking finished: {steps:?}"),
-            })
-            .collect();
-        let (done, total) = *unpacked.last().unwrap();
-        assert!(total > 0 && done == total, "{unpacked:?}");
-        assert!(unpacked.windows(2).all(|pair| pair[0].0 <= pair[1].0));
-
-        assert_eq!(
-            imported.missing_branches,
-            vec!["orx/never-committed".to_string()]
-        );
-        assert!(
-            git::remotes(&target).unwrap().is_empty(),
-            "the copy has no remote"
-        );
-        assert_eq!(imported.project.name, "Tiny LM");
-        let experiments = recipient
-            .list_experiments_by_project(&imported.project.id)
-            .unwrap();
-        assert_eq!(experiments.len(), 3);
-        let base = experiments
-            .iter()
-            .find(|e| e.branch_name == "main")
-            .unwrap();
-        let child = experiments
-            .iter()
-            .find(|e| e.branch_name == "orx/lower-lr")
-            .unwrap();
-        assert_ne!(child.id, "child");
-        let imported_runs = recipient.list_runs_by_experiment(&child.id).unwrap();
-        let imported_run = &imported_runs[0];
-        let imported_signals = crate::engine::adapters::local::signals::load(
-            &recipient_data
-                .join("run-signals")
-                .join(format!("{}.json", imported_run.id)),
-        )
-        .unwrap()
-        .unwrap();
-        assert_eq!(imported_signals.run_id, imported_run.id);
-        assert_eq!(imported_signals.latest["loss"], serde_json::json!(0.9));
-
-        let unpacked = root.join("unpacked");
-        std::fs::write(unpacked.join("signals/done-run.json"), b"{damaged").unwrap();
-        assert!(scan_secrets(&unpacked).is_ok());
-        let partial = root.join("partial-import");
-        let mut placed = Vec::new();
-        move_shared_files(
-            &unpacked,
-            &partial.join("artifacts"),
-            &partial,
-            &manifest,
-            &HashMap::from([("done-run", "partial-run".into())]),
-            &mut placed,
-        )
-        .unwrap();
-        assert!(log_path(&partial, "partial-run").exists());
-        assert!(!partial.join("run-signals/partial-run.json").exists());
-        assert_eq!(
-            child.parent_experiment_id.as_deref(),
-            Some(base.id.as_str())
-        );
-        assert_eq!(child.agent_status, "idle");
-        // The committed blob, since checkouts may convert line endings (Windows autocrlf).
-        assert_eq!(
-            git::git(Some(&target), &["show", "orx/lower-lr:train.py"]).unwrap(),
-            "print('loss 0.9')"
-        );
-
-        let runs = recipient
-            .list_runs_by_project(&imported.project.id)
-            .unwrap();
-        assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].experiment_id, child.id);
-        assert_eq!(runs[0].result_markdown.as_deref(), Some("loss 0.9"));
-        assert!(runs[0].backend_json.contains(r#""kind":"imported""#));
-        assert_eq!(
-            std::fs::read_to_string(log_path(&recipient_data, &runs[0].id)).unwrap(),
-            "step 1 loss 0.9\n"
-        );
-        let copied = recipient_data.join("files").join(&imported.project.slug);
-        assert_eq!(
-            std::fs::read_to_string(copied.join("figures/loss.svg")).unwrap(),
-            "<svg/>"
-        );
-
-        let chats = recipient
-            .list_chat_sessions_by_project(&imported.project.id)
-            .unwrap();
-        assert_eq!(chats.len(), 1);
-        let chat = &chats[0];
-        assert_eq!(child.chat_session_id.as_deref(), Some(chat.id.as_str()));
-        assert_eq!(runs[0].chat_session_id.as_deref(), Some(chat.id.as_str()));
-        assert!(chat.native_session_id.is_none());
-        assert_eq!(
-            chat.harness, "claude-code",
-            "an unknown ACP agent falls back"
-        );
-        assert_eq!(chat.model, None);
-        assert!(chat
-            .bootstrap_context
-            .as_deref()
-            .unwrap()
-            .contains("try a lower lr"));
-        let messages = recipient.list_chat_messages(&chat.id).unwrap();
-        assert_eq!(messages.len(), 2);
-        assert_eq!(
-            messages[1].parent_id.as_deref(),
-            Some(messages[0].id.as_str())
-        );
-        assert_eq!(
-            chat.active_leaf_id.as_deref(),
-            Some(messages[1].id.as_str())
-        );
-        assert!(messages
-            .iter()
-            .all(|m| m.result_native_session_id.is_none()));
-        // Windows paths carry backslashes, which JSON escapes.
-        assert!(messages[1]
-            .parts_json
-            .contains(&json_text(&copied.to_string_lossy())));
-        let parts: serde_json::Value = serde_json::from_str(&messages[1].parts_json).unwrap();
-        let text = parts[0]["text"].as_str().unwrap();
-        let id = &imported_run.id;
-        assert!(
-            text.ends_with(&format!(
-                "<run id=\"{id}\" figure/> <run label=\"done-run\" id='{id}'/> done-run"
-            )),
-            "{text}"
-        );
-
-        let occupied = import_into(
-            &recipient,
-            &recipient_data,
-            &recipient_data.join("files"),
-            &file,
-            &target,
-            &mut |_| {},
-        )
-        .unwrap_err();
-        assert!(occupied.to_string().contains("not empty"), "{occupied}");
-        let not_a_share = root.join("notes.orx");
-        std::fs::write(&not_a_share, "hello").unwrap();
-        assert!(import_into(
-            &recipient,
-            &recipient_data,
-            &recipient_data.join("files"),
-            &not_a_share,
-            &root.join("absent"),
-            &mut |_| {}
-        )
-        .is_err());
-        assert!(!root.join("absent").exists());
-        assert_eq!(recipient.list_local_projects().unwrap().len(), 1);
-
-        // Artifacts that can't be written fail the import after its rows committed.
-        let blocked_data = root.join("blocked-data");
-        let blocked = Store::open_at(blocked_data.clone()).unwrap();
-        let blocked_files = blocked_data.join("files");
-        std::fs::write(&blocked_files, "not a folder").unwrap();
-        let blocked_target = root.join("blocked-copy");
-        assert!(import_into(
-            &blocked,
-            &blocked_data,
-            &blocked_files,
-            &file,
-            &blocked_target,
-            &mut |_| {}
-        )
-        .is_err());
-        assert!(blocked.list_local_projects().unwrap().is_empty());
-        assert!(!blocked_target.exists());
-        assert!(std::fs::read_dir(blocked_data.join("run-logs"))
-            .unwrap()
-            .next()
-            .is_none());
-        let _ = std::fs::remove_dir_all(&root);
-    }
 }

@@ -20,7 +20,6 @@ function spawn(z = Math.random()): Star {
   return { x: Math.random() * 2 - 1, y: Math.random() * 2 - 1, z: Math.max(z, 0.02), tinted: Math.random() < 0.18 };
 }
 
-// Light-speed starfield: streaks accelerate out from the centre, then settle into a slow drift.
 export function Hyperspace({ className }: { className?: string }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -47,7 +46,6 @@ export function Hyperspace({ className }: { className?: string }) {
     let last = start;
     let frame = 0;
     const draw = (now: number) => {
-      // Once settled, drift at ~30fps so an idle welcome screen stays cheap.
       if (now - start > WARP_MS + SETTLE_MS && now - last < 33) {
         frame = requestAnimationFrame(draw);
         return;
@@ -55,7 +53,6 @@ export function Hyperspace({ className }: { className?: string }) {
       const dt = Math.min(now - last, 50) / 1000;
       last = now;
       const speed = speedAt(now - start);
-      // Read per frame so an OS theme flip mid-intro recolours the stars.
       const root = getComputedStyle(document.documentElement);
       const textColor = root.getPropertyValue("--text");
       const primaryColor = root.getPropertyValue("--primary");

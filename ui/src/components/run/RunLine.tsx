@@ -12,15 +12,13 @@ import { Mark } from "./Mark";
 import { Rail } from "./Rail";
 import { RunStatus } from "./RunStatus";
 
-/** The frame a lone line or strip sits in; amber while it waits for the user. */
 export const runFrame = (model: RunModel) => cn(
   "@container relative mb-2.5 overflow-hidden rounded-lg border text-sm text-text",
   model.needsChoice ? "border-accent-amber/45 bg-accent-amber-subtle" : "border-border bg-surface",
 );
 
-/** The run's one number once it has one, unless the sentence already says it; then only how it compares. */
 function Headline({ model }: { model: RunModel }) {
-  const headline = model.headline;
+  const { headline } = model;
   if (!headline?.known || (model.tone !== "starting" && model.tone !== "running" && model.tone !== "done")) return null;
   const { delta } = headline;
   if (headline.inSentence) {
@@ -35,13 +33,11 @@ function Headline({ model }: { model: RunModel }) {
   );
 }
 
-/** How a run among several is named: what sets it apart from the others, and its experiment's whole title. */
 export interface RunLabel {
   text: string;
   title: string;
 }
 
-/** The collapsed run: one sentence, how it compares, the time left. The bar is its underline. A `label` puts it among several. */
 export function RunLine({ model, agent, label, actions, error, onToggle, onOpenRunPage, expanded = false, expandable = true, children }: { actions?: ReactNode; error?: string | null; expandable?: boolean; expanded?: boolean; children?: ReactNode; model: RunModel; agent: string | null; label?: RunLabel; onToggle: () => void; onOpenRunPage?: (run: Run, intent: TabOpenIntent) => void }) {
   const state = expanded && model.flag?.record ? null : model.flag?.state;
   const editing = model.tone === "revising";
@@ -52,14 +48,12 @@ export function RunLine({ model, agent, label, actions, error, onToggle, onOpenR
     : state === "raised" || state === "asking" ? m.chat_queued() : null;
   const whyId = useId();
   const { stale } = model;
-  // The time slot explains itself: why the view stopped, or what the time means.
   const time = expanded && stale ? null
     : stale?.age ? { text: stale.age, why: stale.why, tip: `${stale.why} · ${stale.age}` }
     : stale ? { text: stale.why, why: "", tip: "" }
     : model.eta ? { text: model.eta, why: model.etaDetail, tip: `${model.eta} · ${model.etaDetail}` }
     : null;
   const { text, title } = label ?? { text: model.name, title: model.name };
-  // Under the sentence, the time starts where the sentence does: past the mark and the gap.
   const under = cn("@max-[30rem]:order-last", model.tone === "flag" ? "@max-[30rem]:ms-[22px]" : "@max-[30rem]:ms-[15px]");
   const besideMark = model.tone === "flag" ? "ms-[22px]" : "ms-[15px]";
   return (

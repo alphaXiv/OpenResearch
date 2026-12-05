@@ -2,10 +2,6 @@ import { m } from "../../paraglide/messages.js";
 import type { Delta as DeltaValue } from "../../runMonitor/model";
 import { cn } from "../ui/cn";
 
-/**
- * Better or worse than the parent at the same point; the arrow is the way the number moved. `said` writes better or
- * worse out where there is room, instead of leaving it to the colour.
- */
 export function Delta({ delta, said = false, className }: { delta: DeltaValue; said?: boolean; className?: string }) {
   const words = delta.good ? m.run_vs_better({ delta: delta.magnitude }) : m.run_vs_worse({ delta: delta.magnitude });
   if (delta.flat) return <span className={cn("text-ink-subtext", className)}>{m.run_level_with_parent()}</span>;

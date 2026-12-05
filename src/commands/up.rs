@@ -1,17 +1,4 @@
-//! `orx up` — the local autoresearch dashboard server.
-//!
-//! One axum process on 127.0.0.1 that owns the run engine and serves:
-//!   /            embedded SPA (rust-embed over ui/dist, index.html fallback)
-//!   /api/*       JSON over the local SQLite store + run-log files
-//!   /api/v2/*    the engine's API for the CLI and agents (`api_v2`)
-//!   /api/events  SSE: run changes from the engine, a 500ms diff for everything else
-//!
-//! Fully local: no OpenResearch api anywhere on these paths (the /api/papers
-//! routes proxy alphaXiv's public, token-free endpoints — needed because the
-//! browser can't call api.alphaxiv.org cross-origin). The normal dashboard is
-//! loopback-only; the hidden persistent-host mode also requires a session bearer.
-
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::IsTerminal as _;
 use std::net::SocketAddr;
@@ -36,7 +23,7 @@ use tokio::sync::{broadcast, mpsc};
 
 use crate::commands::remote_host::{DashboardLock, HostDescriptor, RemoteAuth};
 use crate::commands::up_remote::{self, RemoteSessionStatus};
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context as _, Result};
 use crate::local;
 use crate::local::chat::project_move::ProjectHold;
 use crate::local::chat::ChatHost;
@@ -50,13 +37,19 @@ use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 use crate::{browser, UpArgs};
 
 pub(crate) mod agent_tools;
+pub(crate) mod announcement;
 pub(crate) mod api_v2;
+pub(crate) mod caller;
 pub(crate) mod compute_settings;
+mod gpus;
 mod harness_setup;
 pub(crate) mod model_feed;
 mod network;
 mod project_settings;
+mod public_feed;
 mod search;
+mod swarm;
+mod system_metrics;
 mod terminals;
 mod usage;
 use compute_settings::*;
@@ -67,7 +60,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
             eprintln!("orx up: could not relay stderr to the app window: {error}");
         }
     }
-    // orx's own clients reach the server on 127.0.0.1, which both of these binds serve.
     let reach = match args.host {
         std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST) => up_remote::Reach::Loopback,
         std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED) => up_remote::Reach::Lan,
@@ -100,28 +92,28 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let port = args.port;
     let persistent_host = args.remote_host;
     let data_dir = crate::commands::remote_host::canonical_data_dir()?;
-    // The engine lock: one engine per data directory.
     let dashboard_lock = DashboardLock::acquire(&data_dir)?;
-    // A laptop attached to an earlier host may have signed out since.
+    let _store_owner = crate::store::claim_owner();
     if persistent_host {
         if let Err(error) = crate::alphaxiv::forget_forwarded() {
             eprintln!("orx up: could not forget the alphaXiv sign-in forwarded to the previous host: {error}");
         }
     }
-    // Blocks only for a relaunched server, whose predecessor still holds the port.
     updates::await_replaced_parent();
-    let backend_lock = tokio::task::spawn_blocking(updates::BackendLock::acquire)
-        .await
-        .ok()
-        .flatten();
-    // An install that finished while this process waited replaced the image it was started from.
+    let backend_lock_path = updates::backend_lock_path();
+    let backend_lock = tokio::task::spawn_blocking({
+        let path = backend_lock_path.clone();
+        move || updates::BackendLock::acquire(path)
+    })
+    .await
+    .ok()
+    .flatten();
     if backend_lock.is_some() && updates::updated_exe_on_disk().await {
         drop(backend_lock);
         let err = updates::relaunch();
         return Err(anyhow!("orx up: could not restart: {err}"));
     }
     let inherited = Lineage::inherited()?;
-    // The desktop app chose its port already, preferring this one.
     let recorded = inherited
         .as_ref()
         .map(|lineage| lineage.port)
@@ -154,22 +146,18 @@ pub async fn run(args: UpArgs) -> Result<()> {
             })?,
     };
     let actual_port = listener.local_addr()?.port();
-    // Kept agents call the port and bearer in their environment, so only their own lineage reaches them.
     let inherited = inherited.filter(|lineage| lineage.port == actual_port);
     let reachable = inherited.is_some();
     let lineage = inherited.unwrap_or_else(|| Lineage::fresh(actual_port));
     if let Err(error) = lineage.record() {
         eprintln!("orx up: agents started now will not survive a restart: {error:#}");
     }
-    // Agent sessions and the CLI present this bearer to the server's API.
     let token = lineage.token.clone();
     local::chat::set_up_auth_token(token.clone());
     local::chat::delegation::set_agent_key(lineage.agent_key);
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
-    // Open early so the schema exists before any request or agent spawn.
     {
         let store = Store::open()?;
-        // Under the engine lock, before any notice can be produced.
         store.migrate_run_wakeups()?;
     }
     let clock: Arc<dyn crate::engine::clock::Clock> =
@@ -186,8 +174,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let data_dir_move_in_progress = Arc::new(AtomicBool::new(false));
     let stopping = Arc::new(AtomicBool::new(false));
 
-    // Harnesses spawn lazily on the first message to one of their sessions;
-    // no eager agent bring-up. (--no-agent is now a no-op kept for compat.)
     let agent = Arc::new(AgentHost::new(args.model.clone()));
     agent.start_reaper();
     let codex = Arc::new(local::codex::CodexHost::new());
@@ -231,16 +217,21 @@ pub async fn run(args: UpArgs) -> Result<()> {
         dashboard_locks: Arc::new(std::sync::Mutex::new(vec![dashboard_lock])),
         restart: Arc::new(tokio::sync::Notify::new()),
         app_window: args.app_window,
+        headless: args.headless,
         reopen: Arc::default(),
         trackio: Arc::default(),
         opencode_signins: Arc::default(),
         terminals: Arc::default(),
+        swarm_coordinator: local::swarm::SwarmCoordinatorHandle::new(),
     };
     state.terminals.adopt(crate::keep::entries()?).await;
     if let Err(error) = state.remote_sessions.restore().await {
         eprintln!("orx up: {error:#}");
     }
-    // Plan-mode turns hand this port to the `orx mcp` permission bridge.
+    if !persistent_host {
+        let remote_sessions = state.remote_sessions.clone();
+        tokio::spawn(async move { remote_sessions.update_saved_remotes().await });
+    }
     state.chat.set_up_port(actual_port);
     end_terminals_with_their_chats(&state);
     {
@@ -251,14 +242,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
             .set_project_change_guard(Box::new(move |project, hold| {
                 let change: Box<dyn Send> = match hold {
                     ProjectHold::Change => Box::new(lifecycle.begin_delete(project)?),
-                    ProjectHold::Receive => Box::new(lifecycle.admit(project)?),
+                    ProjectHold::Receive => Box::new(lifecycle.admit(project).ok()?),
                 };
-                // Checked after claiming: a move that raised its flag first counts this change.
                 let moving = moving.load(Ordering::SeqCst);
                 (!moving).then_some(change)
             }));
     }
-    // One dashboard owns the data directory, so any move still recorded was cut short.
     let recovered = tokio::task::spawn_blocking(|| match Store::open() {
         Ok(store) => local::projects::recover_project_moves(&store),
         Err(error) => {
@@ -268,9 +257,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Err(error) = recovered.await {
         eprintln!("orx up: recovering interrupted project moves stopped: {error}");
     }
-    // Before serving: agents' calls must find their chats and turns taken back.
     local::chat::adopt_kept_work(&state.chat, reachable).await?;
-    // Before any queue, notice or lease sweep can take a quit turn's slot.
     state.chat.resume_quit_turns().await;
     {
         let chat = state.chat.clone();
@@ -291,7 +278,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
                 if let Err(err) = chat.reconcile_expired_turn_leases().await {
                     eprintln!("orx up: could not reconcile expired chat turns: {err}");
                 }
-                // Also picks up moves waiting from before a restart.
                 chat.apply_project_moves().await;
             }
         });
@@ -300,13 +286,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
     spawn_agent_preflight(state.clone());
     spawn_agent_updates(state.clone());
     model_feed::spawn_refresh(state.clone());
+    announcement::spawn_refresh();
     search::spawn_backfill(state.clone());
-    // A fresh install's demo worktree takes ~15 sequential git spawns — build
-    // it while the onboarding screen is up instead of inside the confirm click.
-    // On Windows those spawns run at idle priority (see `demo::prewarm`) so
-    // they only take cores the catalog fill's probes leave free. The data-dir
-    // gate keeps it from racing a mid-flight directory move.
-    if !persistent_host {
+    let skip_demo_prewarm = cfg!(debug_assertions)
+        && std::env::var_os("ORX_SKIP_DEMO_PREWARM")
+            .is_some_and(|value| !value.is_empty() && value != "0");
+    if !persistent_host && !skip_demo_prewarm {
         let move_in_progress = state.data_dir_move_in_progress.clone();
         let gate = state.data_dir_gate.clone();
         tokio::task::spawn_blocking(move || local::demo::prewarm(move_in_progress, gate));
@@ -323,6 +308,13 @@ pub async fn run(args: UpArgs) -> Result<()> {
     ));
     tokio::spawn(local::chat::watch_run_notices(
         state.chat.clone(),
+        engine.bus.subscribe(),
+        state.data_dir_move_in_progress.clone(),
+        state.data_dir_gate.clone(),
+    ));
+    tokio::spawn(local::swarm::run_coordinator(
+        state.chat.clone(),
+        state.swarm_coordinator.clone(),
         engine.bus.subscribe(),
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
@@ -350,7 +342,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         live_events.emit_event(name, data)
     }));
 
-    let app = router(state.clone(), remote_auth.clone(), reach)
+    let app = router(state.clone(), api.clone(), remote_auth.clone(), reach)
         .into_make_service_with_connect_info::<SocketAddr>();
     let url = format!("http://127.0.0.1:{actual_port}");
     crate::commands::remote_host::ServerDescriptor {
@@ -370,7 +362,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
             let started = tokio::time::Instant::now();
             loop {
                 tokio::time::sleep(Duration::from_secs(30)).await;
-                // An unreadable store is not proof of idleness.
                 if idle.check(&api, started.elapsed()).await.unwrap_or(false)
                     && stop_admitting_if_idle(&api).await.unwrap_or(false)
                 {
@@ -405,9 +396,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     } else {
         None
     };
-    // In an SSH session the loopback URL only works on the remote box and there's
-    // no local browser to open — print forwarding guidance instead of the bare
-    // URL, and skip the (futile) browser-open. Otherwise, today's local flow.
     if let up_remote::Reach::Lan = reach {
         eprintln!(
             "orx up: serving your private network on port {actual_port}; it has no login, so anyone there can use it"
@@ -472,7 +460,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
                         .map(|(_, payload)| payload.clone());
                     match cached {
                         Some(payload) => payload,
-                        // Nothing detected yet, as when no page has opened: this starts detection.
                         None => detected_harnesses(&state, &HarnessQuery::default()).await,
                     }
                 }
@@ -481,7 +468,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         stop,
     ));
     let mut restarting = false;
-    // A development rebuild, or a window gone without quitting, hands off like an update and exits.
     let mut handing_off = false;
     let mut explicit_stop = false;
     let served = tokio::select! {
@@ -502,12 +488,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
             }
         } => Ok(()),
     };
-    // Reopening into another data directory leaves no successor to take its children back.
     let hand_off = handing_off || restarting && !state.reopen.load(Ordering::SeqCst);
     if persistent_host {
         stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-    // Before agents go down: a turn their shutdown ends must not start the next queued message.
     state.chat.stop_admitting();
     drop(stop_monitoring);
     for (name, task) in [
@@ -536,7 +520,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.chat.acp.shutdown().await;
         local::chat::stop_kept(|_| true, "orx up stopped").await;
     }
-    // At once, so the next server resumes the turns this one let go.
     state.chat.release_turn_leases();
     if let Some(server) = control_server {
         server.shutdown().await;
@@ -565,17 +548,26 @@ pub async fn run(args: UpArgs) -> Result<()> {
         if !state.reopen.load(Ordering::SeqCst) && !updates::updated_exe_on_disk().await {
             eprintln!("orx up: installing the update before restarting");
             let failures = updates::failure_count();
-            if let Err(err) = updates::apply_now().await {
+            if let Err(err) = updates::apply_now(false).await {
                 eprintln!("orx up: {err} Restarting on this version.");
             }
-            // Unless the updater counted it or still will, back off (deferred again, or it
-            // never started), or the relaunch restarts straight back into this.
             if !updates::updated_exe_on_disk().await
                 && updates::failure_count() == failures
                 && !updates::updater_running()
             {
                 updates::record_attempt(false);
             }
+        }
+        let swap_settled =
+            tokio::task::spawn_blocking(move || updates::BackendLock::acquire(backend_lock_path))
+                .await
+                .ok()
+                .flatten();
+        if swap_settled.is_none() {
+            eprintln!(
+                "orx up: could not lock the install to wait out an update in progress; \
+                 restarting anyway"
+            );
         }
         eprintln!("orx up: restarting");
         let err = updates::relaunch();
@@ -584,13 +576,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
     Ok(())
 }
 
-/// What a server's agents carry in their environment to call it, kept per data directory
-/// beside its keepers so the successor that takes the agents back is the server they name.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Lineage {
     token: String,
-    /// What `orx mcp` tokens derive from (`delegation::agent_token`).
     agent_key: String,
     port: u16,
 }
@@ -609,8 +598,6 @@ impl Lineage {
         }
     }
 
-    /// The lineage the kept agents still running were started under, if any runs. A keeper
-    /// that might be an agent still running counts: drawing a fresh lineage would cut it off.
     fn inherited() -> Result<Option<Self>> {
         use crate::keep::{Liveness, Owner, Record};
         let survives = crate::keep::entries()?.into_iter().any(|entry| {
@@ -634,7 +621,6 @@ impl Lineage {
                 );
                 return Ok(None);
             }
-            // Starting without it would stop agents that may still be working.
             Err(error) => {
                 return Err(anyhow!(
                     "Could not read {}, which agents still running need to reach OpenResearch: {error}. Fix its permissions and start again.",
@@ -666,7 +652,6 @@ impl Lineage {
     }
 }
 
-/// A chat deleted from anywhere (its page, its parent's deletion, an agent) takes its terminals.
 fn end_terminals_with_their_chats(state: &AppState) {
     let terminals = state.terminals.clone();
     state.chat.set_session_teardown(Box::new(move |session_id| {
@@ -680,7 +665,6 @@ fn end_terminals_with_their_chats(state: &AppState) {
     }));
 }
 
-/// The port kept agents call, for the desktop app to serve on while any survives.
 #[cfg(desktop_app)]
 pub(crate) fn kept_agents_port() -> Option<u16> {
     Lineage::inherited()
@@ -691,14 +675,8 @@ pub(crate) fn kept_agents_port() -> Option<u16> {
         .map(|lineage| lineage.port)
 }
 
-/// A quit from the desktop window or an idle headless server. A stored permit covers a
-/// quit that lands before the server is waiting for one.
 static SHUTDOWN_REQUESTED: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
-/// Resolves when the process is asked to stop: SIGINT everywhere; on Unix also
-/// SIGTERM and SIGHUP (SIGHUP is what an SSH tunnel delivers on disconnect, so
-/// a `--remote`-launched server exits with its tunnel instead of leaking); and
-/// [`SHUTDOWN_REQUESTED`].
 async fn shutdown_signal() {
     tokio::select! {
         _ = SHUTDOWN_REQUESTED.notified() => {}
@@ -710,8 +688,6 @@ async fn os_shutdown_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{signal, Signal, SignalKind};
-        // If a signal stream can't be installed, that arm simply never fires —
-        // fall back to whatever handlers do register rather than aborting.
         async fn wait(s: &mut Option<Signal>) {
             match s {
                 Some(s) => {
@@ -734,8 +710,6 @@ async fn os_shutdown_signal() {
     }
 }
 
-/// Resolves once the desktop window that started this server is gone: it holds the other end of
-/// stdin and never writes, so end of input, or a broken pipe, is its exit.
 async fn window_closed() {
     let (closed, gone) = tokio::sync::oneshot::channel();
     std::thread::spawn(move || {
@@ -748,20 +722,15 @@ async fn window_closed() {
     let _ = gone.await;
 }
 
-/// A `--app-window` server's stderr, which the window reads.
 struct StderrRelay {
-    /// The window's end, which a successor inherits in place of the relay's pipe.
     window: std::fs::File,
-    /// The relay's end, which fd 2 is again after a failed exec.
     #[cfg(unix)]
     writer: std::io::PipeWriter,
-    /// How many [`FLUSH`] markers the relay has passed.
     flushed: std::sync::Arc<(std::sync::Mutex<u64>, std::sync::Condvar)>,
 }
 
 static STDERR_RELAY: std::sync::OnceLock<StderrRelay> = std::sync::OnceLock::new();
 
-/// Written by [`flush_stderr`]; the relay drops it once all written before it is passed on.
 const FLUSH: &[u8] = b"\0orx: stderr flushed\n";
 
 /// Points stderr at a pipe of this process's own and relays it to the window's until a write
@@ -781,7 +750,6 @@ fn relay_stderr() -> std::io::Result<()> {
     let window = std::fs::File::from(window);
     let flushed = std::sync::Arc::<(std::sync::Mutex<u64>, std::sync::Condvar)>::default();
 
-    // Before stderr is the pipe: until then a failure leaves stderr as it was.
     let mut to = Some(window.try_clone()?);
     let passed = flushed.clone();
     std::thread::Builder::new().spawn(move || {
@@ -848,8 +816,6 @@ fn relay_stderr() -> std::io::Result<()> {
     Ok(())
 }
 
-/// Waits, up to a second, for the relay to pass on what stderr has had so far, which an exit or
-/// an exec would lose.
 pub(crate) fn flush_stderr() {
     use std::io::Write as _;
 
@@ -868,8 +834,6 @@ pub(crate) fn flush_stderr() {
     }
 }
 
-/// Execs `command` in place with the window's stderr, as the relay ends with this process; a
-/// failed exec leaves stderr the relay's again.
 #[cfg(unix)]
 pub(crate) fn exec(command: &mut std::process::Command) -> std::io::Error {
     use std::os::unix::process::CommandExt as _;
@@ -888,7 +852,6 @@ pub(crate) fn exec(command: &mut std::process::Command) -> std::io::Error {
     error
 }
 
-/// The stderr for a successor this server starts: the window's, which outlives the relay.
 pub(crate) fn successor_stderr() -> std::process::Stdio {
     STDERR_RELAY
         .get()
@@ -896,7 +859,6 @@ pub(crate) fn successor_stderr() -> std::process::Stdio {
         .map_or_else(std::process::Stdio::inherit, std::process::Stdio::from)
 }
 
-/// `node dev.ts restart` asks with SIGUSR2 for its next build to take this server's work back.
 async fn hand_off_signal() {
     #[cfg(unix)]
     if let Ok(mut signal) =
@@ -938,38 +900,27 @@ struct AppState {
     agent: Arc<AgentHost>,
     chat: Arc<ChatHost>,
     claude: Arc<local::claude::ClaudeHost>,
-    /// Harness detection cache — detection shells out to CLIs, so it's rate-
-    /// limited to once per TTL unless the UI asks for a refresh.
     harnesses: Arc<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>>,
     project_lifecycle: Arc<ProjectLifecycle>,
     project_creation_lock: Arc<tokio::sync::Mutex<()>>,
     operations: Operations,
     publication_locks: Arc<tokio::sync::Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
-    /// Single-flight guard for the background catalog fill: without it every
-    /// expired read would start its own full detection sweep.
     harness_fill_in_flight: Arc<std::sync::atomic::AtomicBool>,
     claude_catalog_queue: Arc<std::sync::Mutex<ClaudeCatalogQueue>>,
-    /// Set while a data-dir move is running. New chat turns and run launches
-    /// check it and refuse (409) so nothing starts writing the store mid-move —
-    /// closing the window between the move's in-flight check and its completion.
     data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
-    /// Serializes wake-up store writes with a live data-directory move.
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
     remote_sessions: crate::commands::up_remote::RemoteSessionManager,
     remote_instance_id: Option<String>,
     stopping: Arc<AtomicBool>,
-    /// Both directories stay locked through the worker shutdown after a switch.
     dashboard_locks: Arc<std::sync::Mutex<Vec<DashboardLock>>>,
-    /// Fired by `POST /api/update/restart`; the serve loop relaunches on it.
     restart: Arc<tokio::sync::Notify>,
-    /// Serving a desktop window, which controls it through `/api/app-window`.
     app_window: bool,
-    /// Set with `restart` when the data directory changed: the engine reopens there, and no
-    /// update is installed first.
+    headless: bool,
     reopen: Arc<AtomicBool>,
     trackio: Arc<crate::local::trackio::LocalServer>,
     opencode_signins: Arc<local::opencode_signin::SignIns>,
     terminals: Arc<terminals::Terminals>,
+    swarm_coordinator: local::swarm::SwarmCoordinatorHandle,
 }
 
 async fn project_publication_lock(
@@ -1026,15 +977,22 @@ impl Drop for ProjectDeletionLease {
 }
 
 impl ProjectLifecycle {
-    fn admit(&self, project_id: &str) -> Option<ProjectAdmissionLease> {
+    fn admit(&self, project_id: &str) -> std::result::Result<ProjectAdmissionLease, ApiError> {
         let mut state = self.inner.lock().unwrap();
-        if state.deleting.contains(project_id)
-            || (project_id == "__project_create__" && !state.deleting.is_empty())
-        {
-            return None;
+        if project_id == "__project_create__" && !state.deleting.is_empty() {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "A project is being deleted. Try again once it is gone.".into(),
+            ));
+        }
+        if state.deleting.contains(project_id) {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "This project is being deleted, so it can't start anything new.".into(),
+            ));
         }
         *state.admissions.entry(project_id.to_string()).or_default() += 1;
-        Some(ProjectAdmissionLease {
+        Ok(ProjectAdmissionLease {
             inner: self.inner.clone(),
             project_id: project_id.to_string(),
         })
@@ -1071,7 +1029,6 @@ impl ProjectLifecycle {
     }
 }
 
-/// Admits a launch the way the dashboard admits every project operation.
 fn launch_admission(
     lifecycle: Arc<ProjectLifecycle>,
     moving: Arc<AtomicBool>,
@@ -1081,20 +1038,24 @@ fn launch_admission(
         if stopping.load(Ordering::SeqCst) {
             return Err(anyhow!("The persistent OpenResearch host is stopping."));
         }
-        let admission = lifecycle
-            .admit(project)
-            .ok_or_else(|| anyhow!("project deletion is in progress"))?;
-        // Checked after admitting: a move that raised its flag first counts this admission.
+        let admission = lifecycle.admit(project)?;
         if moving.load(Ordering::SeqCst) {
-            return Err(anyhow!(
-                "A data-directory move is in progress. Try again once it finishes."
-            ));
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "A data-directory move is in progress. Try again once it finishes.".into(),
+            )
+            .into());
         }
         Ok(Box::new(admission))
     })
 }
 
-fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Reach) -> Router {
+fn router(
+    state: AppState,
+    api: Arc<api_v2::Api>,
+    remote_auth: Option<RemoteAuth>,
+    reach: up_remote::Reach,
+) -> Router {
     let app = Router::new()
         .route("/api/health", get(health))
         .route("/api/search", get(search::search))
@@ -1149,13 +1110,16 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             get(github_project_repo_preview),
         )
         .route("/api/github/repo-access", get(github_repo_access))
-        .route("/api/projects/{id}/experiments", get(list_experiments))
+        .route(
+            "/api/projects/{id}/experiments",
+            get(list_experiments).post(create_experiment),
+        )
         .route("/api/projects/{id}/runs", get(list_project_runs))
         .route("/api/papers/search", get(search_papers_api))
         .route("/api/papers/resolve", get(resolve_paper_api))
         .route("/api/compute/backends", get(compute_backends))
-        .route("/api/runs", post(create_run))
         .route("/api/runs/{id}", get(get_run))
+        .route("/api/runs/{id}/tensorboard", get(run_tensorboard))
         .route("/api/instances", get(list_instances))
         .route("/api/runs/{id}/cancel", post(cancel_run))
         .route("/api/runs/{id}/logs", get(run_logs))
@@ -1163,7 +1127,9 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .route("/api/experiments/{id}/diff", get(experiment_diff))
         .route(
             "/api/experiments/{id}",
-            axum::routing::delete(delete_experiment),
+            get(get_experiment)
+                .patch(update_experiment)
+                .delete(delete_experiment),
         )
         .route(
             "/api/experiments/{id}/archive",
@@ -1308,6 +1274,11 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .route("/api/settings/ui-state", get(ui_state).post(set_ui_state))
         .route("/api/settings/network", get(network::public_network))
         .route("/api/model-feed", get(model_feed::model_feed))
+        .route("/api/announcement", get(announcement::announcement))
+        .route(
+            "/api/announcement/dismiss",
+            post(announcement::dismiss_announcement),
+        )
         .route(
             "/api/projects/{id}/ui-state",
             get(project_ui_state).post(set_project_ui_state),
@@ -1317,6 +1288,11 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             get(ssh_settings).post(save_ssh_settings),
         )
         .route("/api/settings/ssh/default", post(save_ssh_default))
+        .route(
+            "/api/compute/configure/{backend}",
+            post(compute_settings::configure),
+        )
+        .route("/api/ssh-service/active-runs", get(ssh_service_active_runs))
         .route("/api/settings/ssh/master", get(ssh_master_status))
         .route("/api/settings/ssh/preflight", post(ssh_preflight))
         .route("/api/settings/ssh/connect", get(ssh_connect))
@@ -1328,7 +1304,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         .route("/api/remote/hosts", get(remote_hosts).post(add_remote_host))
         .route(
             "/api/remote/hosts/{host}",
-            axum::routing::delete(remove_remote_host),
+            axum::routing::put(update_remote_host).delete(remove_remote_host),
         )
         .route(
             "/api/remote/sessions",
@@ -1363,6 +1339,7 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
         )
         .route("/api/settings/ray/preflight", post(ray_preflight))
         .route("/api/trackio/projects/{id}/runs", get(trackio_project_runs))
+        .route("/api/trackio/metrics", post(trackio_metrics))
         .route(
             "/api/trackio/projects/{id}/runs/{run}/metrics",
             get(trackio_run_metrics),
@@ -1391,10 +1368,18 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             "/api/settings/lit-sources",
             get(lit_sources_settings).post(set_lit_sources_settings),
         )
+        .route(
+            "/api/settings/lit-sources/effective",
+            get(effective_lit_sources),
+        )
         .route("/api/harnesses", get(list_harnesses))
         .route("/api/usage", get(usage::usage))
         .route("/api/usage/refresh", post(usage::refresh))
         .route("/api/usage/reset", post(usage::reset))
+        .route(
+            "/api/usage/antigravity-invocations",
+            post(usage::record_antigravity_invocation),
+        )
         .route("/api/agents/{key}", axum::routing::patch(edit_agent))
         .route("/api/agent-profiles", post(create_agent_profile))
         .route(
@@ -1581,35 +1566,63 @@ fn router(state: AppState, remote_auth: Option<RemoteAuth>, reach: up_remote::Re
             "/api/chat/sessions/{id}/queue/{itemId}",
             axum::routing::delete(cancel_queued_chat).post(retry_queued_chat),
         )
+        .route(
+            "/api/chat/sessions/{id}/queue/{itemId}/steer",
+            post(steer_queued_chat),
+        )
         .route("/api/chat/sessions/{id}/respond", post(respond_chat))
-        // Internal: the `orx mcp` permission bridge's long-poll (plan
-        // mode). Token-authenticated in the handler; blocks until the surfaced
-        // card is answered.
+        .route(
+            "/api/chat/sessions/{id}/swarm",
+            get(swarm::get_session_swarm),
+        )
+        .route(
+            "/api/projects/{id}/swarms",
+            get(swarm::list_project_swarms).post(swarm::create_swarm),
+        )
+        .route("/api/swarms/{id}", get(swarm::get_swarm))
+        .route("/api/swarms/{id}/posts", post(swarm::post_swarm_message))
+        .route("/api/swarms/{id}/read", post(swarm::mark_swarm_read))
+        .route("/api/swarms/{id}/control", post(swarm::control_swarm))
+        .route(
+            "/api/swarms/{id}/members/{member_id}/agent",
+            post(swarm::switch_member_agent),
+        )
+        .route(
+            "/api/swarms/{id}/checkin",
+            post(swarm::control_swarm_checkin),
+        )
+        .route(
+            "/api/system/metrics",
+            get(system_metrics::get_system_metrics),
+        )
+        .route("/api/compute/gpus", get(gpus::get_compute_gpus))
         .route("/api/internal/permissions", post(bridge_permission))
-        // Internal: the orchestration tools `orx mcp` relays for an agent,
-        // authenticated in the handler by that chat's agent token.
         .route("/api/internal/mcp", post(agent_tools::agent_tools))
         .route("/api/chat/attachments/{*name}", get(chat_attachment))
         .route("/api/agent/status", get(agent_status));
-    // The window's control API, a contract with every window shipped (src/commands/app/FROZEN.md).
     let app = if state.app_window {
         app.route("/api/app-window", get(app_window_state))
             .route("/api/app-window/quit", post(quit_app_window))
     } else {
         app
     };
+    let app = if state.headless {
+        let api = api.clone();
+        app.route(
+            "/api/headless/stop-if-idle",
+            post(move || stop_headless_if_idle(api)),
+        )
+    } else {
+        app
+    };
     let app = app
         .fallback(spa)
-        // Chat attachments (PDFs, images) ride as base64 in the send-message
-        // JSON body; the 2 MB axum default rejects any real paper. Cap it well
-        // above the client-side per-file limit so a full message still fits.
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state);
-    server_router(app.merge(api_v2::router()), remote_auth, reach)
+    server_router(app.merge(api_v2::routes(api)), remote_auth, reach)
 }
 
 fn server_router(app: Router, remote_auth: Option<RemoteAuth>, reach: up_remote::Reach) -> Router {
-    // Outside `/api`, so no gateway forwards a browser's request to it.
     let forwarded_alphaxiv = axum::routing::put(keep_forwarded_alphaxiv)
         .delete(forget_forwarded_alphaxiv)
         .layer(DefaultBodyLimit::max(16 * 1024));
@@ -1617,7 +1630,12 @@ fn server_router(app: Router, remote_auth: Option<RemoteAuth>, reach: up_remote:
         Some(_) => app.route("/_orx/alphaxiv", forwarded_alphaxiv),
         None => app,
     };
+    let app = Router::new().fallback_service(tower::Layer::layer(
+        &middleware::from_fn(caller::resolve_current_project),
+        app,
+    ));
     let app = app
+        .layer(middleware::from_fn(caller::refuse_other_versions))
         .layer(middleware::from_fn(track_active))
         .layer(middleware::from_fn_with_state(
             reach,
@@ -1642,7 +1660,6 @@ async fn require_remote_auth(
         )
         .into_response();
     }
-    // V2 checks its descriptor credential at the route layer, including the hello challenge.
     if path.starts_with("/api/v2/")
         || path == "/api/internal/permissions"
         || path == "/api/internal/mcp"
@@ -1655,14 +1672,23 @@ async fn require_remote_auth(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .map(|value| Sha256::digest(value.as_bytes()));
-    let session = provided
+    let attachment = provided
         .as_ref()
         .is_some_and(|digest| auth.matches_attachment(digest));
-    let callback = is_remote_callback_route(request.method(), path)
-        && provided
+    if attachment && path.starts_with("/api/") && path != "/api/health" {
+        let laptop = request
+            .headers()
+            .get(up_remote::BUILD_HEADER)
+            .map(|value| value.to_str().unwrap_or_default());
+        if let Some(refusal) = laptop_build_mismatch(laptop) {
+            return ApiError(StatusCode::CONFLICT, refusal).into_response();
+        }
+    }
+    let session = attachment
+        || provided
             .as_ref()
             .is_some_and(|digest| auth.matches_callback(digest));
-    if session || callback {
+    if session {
         next.run(request).await
     } else {
         ApiError(
@@ -1673,7 +1699,19 @@ async fn require_remote_auth(
     }
 }
 
-/// An attached laptop's alphaXiv access token, for this host's agents and CLI.
+fn laptop_build_mismatch(laptop: Option<&str>) -> Option<String> {
+    let ours = crate::updates::current_build_id();
+    match laptop {
+        Some(laptop) if laptop == ours => None,
+        Some(laptop) => Some(format!(
+            "This machine runs OpenResearch {ours}, but the computer opening it runs {laptop}, and they must match. Reconnect to it from that computer to bring them to the same version."
+        )),
+        None => Some(format!(
+            "This machine runs OpenResearch {ours}, newer than the computer opening it. Update OpenResearch on that computer, then reconnect."
+        )),
+    }
+}
+
 async fn keep_forwarded_alphaxiv(body: axum::body::Bytes) -> Result<StatusCode, ApiError> {
     crate::alphaxiv::keep_forwarded(&body).map_err(|error| {
         match error.downcast_ref::<crate::alphaxiv::HttpFailure>() {
@@ -1719,27 +1757,6 @@ fn remote_route_forbidden(path: &str) -> bool {
                 || path.ends_with("/files/reveal")))
 }
 
-fn is_remote_callback_route(method: &Method, path: &str) -> bool {
-    if method == Method::GET {
-        // Older `orx agent spawn` clients' install preflight (read-only).
-        return path
-            .strip_prefix("/api/harnesses/")
-            .and_then(|path| path.strip_suffix("/snapshot"))
-            .is_some_and(|id| !id.is_empty() && !id.contains('/'));
-    }
-    if method != Method::POST {
-        return false;
-    }
-    path == "/api/runs"
-        || path
-            .strip_prefix("/api/runs/")
-            .and_then(|path| path.strip_suffix("/cancel"))
-            .is_some_and(|id| !id.is_empty() && !id.contains('/'))
-}
-
-// --- error plumbing -------------------------------------------------------
-
-/// JSON error responses: `{"error": "..."}` with an explicit status.
 #[derive(Debug)]
 pub(crate) struct ApiError(StatusCode, String);
 
@@ -1749,19 +1766,41 @@ impl IntoResponse for ApiError {
     }
 }
 
+impl std::fmt::Display for ApiError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.1)
+    }
+}
+
+impl std::error::Error for ApiError {}
+
 const DB_BUSY: &str = "OpenResearch's database is busy. Try again in a moment.";
 
 impl From<crate::error::Error> for ApiError {
     fn from(err: crate::error::Error) -> Self {
+        let err = match err.downcast::<ApiError>() {
+            Ok(error) => return error,
+            Err(err) => err,
+        };
         if crate::store::is_db_locked(&err) {
             return Self(StatusCode::SERVICE_UNAVAILABLE, DB_BUSY.into());
         }
-        Self(StatusCode::INTERNAL_SERVER_ERROR, err.to_string())
+        if err.is::<local::resolve::NotFound>() {
+            return Self(StatusCode::NOT_FOUND, format!("{err:#}"));
+        }
+        Self(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
     }
 }
 
 fn bad_request(err: impl std::fmt::Display) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, err.to_string())
+}
+
+fn refused(err: crate::error::Error) -> ApiError {
+    match ApiError::from(err) {
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, message) => bad_request(message),
+        error => error,
+    }
 }
 
 fn not_found(what: &str) -> ApiError {
@@ -1770,41 +1809,18 @@ fn not_found(what: &str) -> ApiError {
 
 type ApiResult = std::result::Result<Json<Value>, ApiError>;
 
-// --- wire types -----------------------------------------------------------
-
-#[derive(Deserialize, Serialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ApiRun {
-    id: String,
-    experiment_id: String,
+    #[serde(flatten)]
+    run: crate::plane::Run,
     project_id: String,
-    status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     backend: Option<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    commit_sha: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    result_markdown: Option<String>,
-    created_at: i64,
-    updated_at: i64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    started_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    ended_at: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    exit_code: Option<i64>,
-    contact: Option<crate::store::Contact>,
-    cancelling: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    cancel_error: Option<String>,
-    cancel_unconfirmed: Option<Vec<u32>>,
-    waiting_reason: Option<String>,
     lost_reason: Option<String>,
-    host: Option<String>,
     notice_error: Option<String>,
-    /// The chat that launched the run; absent for a run the CLI started outside a chat.
     #[serde(skip_serializing_if = "Option::is_none")]
     chat_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1834,44 +1850,16 @@ pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>>
 
 impl ApiRun {
     fn new(store: &Store, run: &StoredRun) -> Result<Self> {
-        let state = store.engine_run_state(&run.id)?;
-        let state = state.filter(|_| crate::engine::is_engine_row(run));
-        let accepted = state
-            .as_ref()
-            .is_some_and(|state| state.cancel_accepted_at.is_some());
-        let launch = state.as_ref().and_then(|state| state.launch.as_ref());
+        let launch = store
+            .engine_run_state(&run.id)?
+            .filter(|_| crate::engine::is_engine_row(run))
+            .and_then(|state| state.launch);
         let collection = store.log_collection(&run.id)?;
         Ok(Self {
-            id: run.id.clone(),
-            experiment_id: run.experiment_id.clone(),
+            run: crate::plane::Run::new(store, run)?,
             project_id: run.project_id.clone(),
-            status: run.status.clone(),
-            backend: crate::store::public_backend(&run.backend_json, launch),
+            backend: crate::store::public_backend(&run.backend_json, launch.as_ref()),
             command: Some(run.command.clone()).filter(|c| !c.is_empty()),
-            commit_sha: run.commit_sha.clone(),
-            result_markdown: if run.status == "failed" {
-                run.result_markdown
-                    .as_deref()
-                    .map(crate::plane::reason_words)
-            } else {
-                run.result_markdown.clone()
-            },
-            created_at: run.created_at,
-            updated_at: run.updated_at,
-            started_at: state.as_ref().and_then(|state| state.started_at),
-            ended_at: run.ended_at,
-            exit_code: run.exit_code,
-            cancel_unconfirmed: state
-                .as_ref()
-                .and_then(|state| state.cancel_unconfirmed.clone()),
-            waiting_reason: state
-                .as_ref()
-                .and_then(|state| state.waiting_reason.clone()),
-            contact: state
-                .map(|state| state.contact)
-                .filter(|contact| *contact != crate::store::Contact::Live),
-            cancelling: !is_terminal(&run.status) && (run.cancel_requested || accepted),
-            cancel_error: api_v2::cancel_error(&run.id),
             lost_reason: run
                 .result_markdown
                 .as_ref()
@@ -1883,7 +1871,6 @@ impl ApiRun {
                         reason.clone()
                     }
                 }),
-            host: run_host(store, run)?,
             notice_error: store.run_notice_error(&run.id)?,
             chat_session_id: run.chat_session_id.clone(),
             log_collection: collection
@@ -1896,8 +1883,7 @@ impl ApiRun {
     }
 }
 
-/// Who stopped a cancelled run, when its stop was recorded: `{by, at, reason?, rule?}`.
-pub(crate) fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
+fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
     if run.status != "cancelled" {
         return None;
     }
@@ -1918,8 +1904,7 @@ pub(crate) fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
     Some(outcome)
 }
 
-/// A run's monitor summary; a run whose monitor cannot be projected shows its lifecycle alone.
-pub(crate) fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Value> {
+fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Value> {
     match crate::engine::monitor::current(store, run) {
         Ok(projection) => projection.map(|projection| projection.summary().clone()),
         Err(error) => {
@@ -1928,8 +1913,6 @@ pub(crate) fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Valu
         }
     }
 }
-
-// --- basic routes ---------------------------------------------------------
 
 async fn health(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
@@ -2051,7 +2034,6 @@ async fn complete_onboarding(
         permission_mode,
         reasoning_level: nonempty(req.reasoning_level),
     };
-    // A request without areas carries no profile and must not erase a saved one.
     let profile = (!req.research_areas.is_empty())
         .then(|| {
             normalize_research_profile(
@@ -2100,12 +2082,9 @@ async fn complete_onboarding(
 #[derive(Deserialize)]
 struct SkillsQ {
     harness: Option<String>,
-    /// The open project, so a built-in skill's instructions can account for it.
     project: Option<String>,
 }
 
-/// Slash-skills the composer's `/` dropdown offers (expanded server-side): the
-/// built-in catalog, personal skills, and skills in the open project.
 async fn list_skills(Query(q): Query<SkillsQ>) -> ApiResult {
     tokio::task::spawn_blocking(move || {
         let project = q.project.as_deref().and_then(|id| {
@@ -2131,6 +2110,13 @@ async fn list_skills(Query(q): Query<SkillsQ>) -> ApiResult {
                 })
             })
             .collect();
+        for s in crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Local) {
+            skills.push(json!({
+                "name": s.name,
+                "description": s.description(),
+                "source": "builtin",
+            }));
+        }
         for s in crate::local::user_skills::list_for_harness(q.harness.as_deref()) {
             skills.push(json!({
                 "name": if project_names.contains(&s.name) { format!("{}@u", s.name) } else { s.name },
@@ -2169,6 +2155,14 @@ async fn get_skill(Path(name): Path<String>, Query(q): Query<SkillsQ>) -> ApiRes
     if let Some(content) = crate::local::skills::instructions(&name, false, github_enabled) {
         return Ok(Json(json!({ "name": name, "content": content })));
     }
+    let bundled = crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Local)
+        .into_iter()
+        .find(|skill| skill.name == name);
+    if let Some(content) =
+        bundled.and_then(|skill| crate::local::user_skills::strip_frontmatter(skill.content))
+    {
+        return Ok(Json(json!({ "name": name, "content": content })));
+    }
     let skill_name = name.clone();
     let project_repo = q
         .project
@@ -2188,8 +2182,6 @@ async fn get_skill(Path(name): Path<String>, Query(q): Query<SkillsQ>) -> ApiRes
     Ok(Json(json!({ "name": name, "content": content })))
 }
 
-// --- user skills --------------------------------------------------------------
-
 fn user_skill_json(s: &crate::local::user_skills::UserSkill) -> Value {
     json!({
         "name": s.name,
@@ -2199,8 +2191,6 @@ fn user_skill_json(s: &crate::local::user_skills::UserSkill) -> Value {
     })
 }
 
-/// Everything the Customize tab lists: uploads plus the skills mirrored from the
-/// coding agents installed on this machine.
 async fn list_user_skills() -> ApiResult {
     tokio::task::spawn_blocking(|| {
         let (skills, discovery) = crate::local::user_skills::list();
@@ -2214,9 +2204,7 @@ async fn list_user_skills() -> ApiResult {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UploadSkillReq {
-    /// Original upload filename — its extension picks `.zip` vs single file.
     filename: String,
-    /// The file bytes, base64 (same convention as chat attachments).
     content_base64: String,
 }
 
@@ -2356,19 +2344,11 @@ async fn delete_latex_template(Query(q): Query<DeleteByNameQ>) -> ApiResult {
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Serialize a project for the UI, injecting the absolute artifacts directory
-/// so the dashboard can recognize artifact paths in chat links. `filesDir` is
-/// retained as a compatibility alias for older clients. Every project the UI
-/// receives must go through this — the SSE `project.updated` diff (fired on
-/// every visit, since `open_project` bumps `updated_at`) and `create_project`
-/// upsert into the same `projects` state as `list_projects`.
 fn project_json(p: &local::model::LocalProject) -> Value {
     project_json_with_artifacts_dir(p, local::files::files_dir_display(p))
 }
 
 fn project_json_with_artifacts_dir(p: &local::model::LocalProject, artifacts_dir: String) -> Value {
-    // LocalProject is all String/Option/i64, so this can't realistically fail;
-    // fail loud rather than emit a malformed `null` project if it ever does.
     let mut v = serde_json::to_value(p).expect("LocalProject serializes");
     if let Value::Object(map) = &mut v {
         let dir = Value::String(artifacts_dir);
@@ -2398,7 +2378,6 @@ async fn list_project_activity(State(state): State<AppState>) -> ApiResult {
         let store = Store::open()?;
         let mut active_agents = HashMap::<String, usize>::new();
         for (session_id, project_id) in store.list_chat_session_project_ids()? {
-            // Side chats and delegates stay out of project agent counts.
             if busy.contains(&session_id)
                 && store
                     .get_chat_session(&session_id)?
@@ -2437,11 +2416,9 @@ struct ProjectPathStatusQ {
 }
 
 async fn install_git() -> ApiResult {
-    // Spawned, so a page reload mid-install cannot orphan the extractor.
     tokio::spawn(local::portable_git::install())
         .await
         .map_err(|error| ApiError::from(anyhow!("Git install task failed: {error}")))?
-        // `:#` keeps the cause (DNS, TLS, proxy) behind the outer context.
         .map_err(|error| {
             eprintln!("orx up: Git install failed: {error:#}");
             ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}"))
@@ -2505,8 +2482,6 @@ async fn pick_project_folder() -> ApiResult {
     })))
 }
 
-// --- papers (new-project "from a paper" flow; proxies alphaXiv) ------------
-
 #[derive(Deserialize)]
 struct PaperSearchQ {
     q: String,
@@ -2555,7 +2530,6 @@ struct CreateProjectReq {
     #[serde(default)]
     initialize_git: bool,
     github_sync_enabled: Option<bool>,
-    /// UI locale, for the starter prompts warmed up in the background.
     locale: Option<String>,
     starter_agent: Option<local::starter::Agent>,
 }
@@ -2564,12 +2538,7 @@ async fn create_project(
     State(state): State<AppState>,
     Json(req): Json<CreateProjectReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
-    let create_admission = state
-        .project_lifecycle
-        .admit("__project_create__")
-        .ok_or_else(|| bad_request("project creation is unavailable"))?;
-    reject_if_moving(&state)?;
+    let create_admission = state.admit_project("__project_create__")?;
     let name = req.name.trim().to_string();
     if name.is_empty() {
         return Err(bad_request("name is required"));
@@ -2584,8 +2553,6 @@ async fn create_project(
         .paper_id
         .map(|paper_id| paper_id.trim().to_string())
         .filter(|paper_id| !paper_id.is_empty());
-    // A paper with no linked repository starts blank, seeded with its PDF — the
-    // only content such a project has, so a failed download fails the request.
     let paper_pdf = match (paper_id.as_deref(), clone_url.as_deref()) {
         (Some(id), None) => Some(
             crate::client::fetch_paper_pdf(id)
@@ -2627,13 +2594,8 @@ async fn create_project(
     .await
     .map_err(|e| anyhow!("project task failed: {e}"))?;
     let (project, create_admission) = result.map_err(bad_request)?;
-    // Starter prompts take a model call; start it now so the empty chat that
-    // opens next usually finds them cached.
     local::starter::warm(project.clone(), locale, req.starter_agent);
-    let _project_admission = state
-        .project_lifecycle
-        .admit(&project.id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
+    let _project_admission = state.project_lifecycle.admit(&project.id)?;
     drop(create_admission);
     let (project, github_publication_error) = if github_sync_enabled {
         match push_project_for_sync(project.clone(), &state.chat, None).await {
@@ -2656,18 +2618,12 @@ async fn create_project(
 }
 
 async fn get_project(Path(id): Path<String>) -> ApiResult {
-    let project = Store::open()?
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&Store::open()?, &id)?;
     Ok(Json(json!({ "project": project_json(&project) })))
 }
 
 async fn create_scratch_project(State(state): State<AppState>) -> ApiResult {
-    reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit("__project_create__")
-        .ok_or_else(|| bad_request("project creation is unavailable"))?;
+    let _admission = state.admit_project("__project_create__")?;
     let creation_guard = state.project_creation_lock.clone().lock_owned().await;
     let project = tokio::task::spawn_blocking(move || {
         let _creation_guard = creation_guard;
@@ -2682,15 +2638,11 @@ async fn create_scratch_project(State(state): State<AppState>) -> ApiResult {
 struct ChatProjectReq {
     name: String,
     path: String,
-    /// The project the asker saw and whether it was a chat without a project;
-    /// older dashboards leave both out.
     project: Option<String>,
     scratch: Option<bool>,
-    /// The tool call id of the agent proposal confirmed, `""` for none; older dashboards leave it out.
     proposal: Option<String>,
 }
 
-/// Makes a chat a project of its own, now or once its turn ends.
 async fn move_chat_to_project(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -2713,15 +2665,12 @@ async fn move_chat_to_project(
 
 #[derive(Deserialize)]
 struct JoinProjectReq {
-    /// The existing project to move the chat into.
     target: String,
-    /// As for [`ChatProjectReq`].
     project: Option<String>,
     scratch: Option<bool>,
     proposal: Option<String>,
 }
 
-/// Moves a chat, with the chats that move with it, into an existing project, now or once its turn ends.
 async fn join_chat_project(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -2758,7 +2707,6 @@ fn moved_json(moved: Option<local::projects::Moved>) -> Value {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CancelChatProjectMoveQ {
-    /// The request the asker saw; older dashboards cancel whichever is waiting.
     requested_at: Option<i64>,
 }
 
@@ -2838,9 +2786,7 @@ fn project_git_json(
 async fn project_git_status(Path(id): Path<String>) -> ApiResult {
     let github_status = local::github::status().await;
     tokio::task::spawn_blocking(move || {
-        let project = Store::open()?
-            .get_local_project(&id)?
-            .ok_or_else(|| anyhow!("project not found"))?;
+        let project = local::resolve::resolve_project(&Store::open()?, &id)?;
         Ok(Json(project_git_json(&project, github_status)))
     })
     .await
@@ -2851,20 +2797,13 @@ async fn initialize_project_git(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let _creation_guard = state.project_creation_lock.lock().await;
     let github_status = local::github::status().await;
     tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
-        let mut project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| anyhow!("project not found"))?;
+        let mut project = local::resolve::resolve_project(&store, &id)?;
         let path = std::path::Path::new(&project.repo_path);
         local::git::initialize_repository(path)?;
         local::git::validate_project_repository(path)?;
@@ -2917,7 +2856,6 @@ async fn create_independent_project_repository(
             legacy.push(session.id);
         }
     }
-    // `git worktree move` would pull a running turn's checkout out from under it.
     chat.while_idle(&legacy, || {
         local::git::migrate_legacy_project_worktrees(&project, &legacy)
     })
@@ -2928,7 +2866,6 @@ async fn create_independent_project_repository(
     let reroot_shallow = local::git::prepare_shallow_repository_for_publication(
         std::path::Path::new(&project.repo_path),
     )?;
-    // Named for the project as it is called now, as the preview shows it.
     let name = local::slugify(&project.name);
     let (owner, repo) = local::github::create_project_repo(&name, organization).await?;
     if reroot_shallow {
@@ -3008,17 +2945,10 @@ async fn enable_project_github(
     Path(id): Path<String>,
     Json(req): Json<EnableProjectGithubReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let store = Store::open()?;
-    let project = store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, &id)?;
     let organization = req
         .organization
         .as_deref()
@@ -3037,17 +2967,10 @@ async fn disable_project_github(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
     let store = Store::open()?;
-    let mut project = store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let mut project = local::resolve::resolve_project(&store, &id)?;
     store.set_project_github_sync(&project.id, false)?;
     project.github_sync_enabled = false;
     let github_status = local::github::status().await;
@@ -3058,16 +2981,9 @@ async fn disable_project_github(
 }
 
 async fn push_project_github(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let _admission = state.admit_project(&id)?;
     let _lock = project_publication_lock(&state, &id).await;
-    let project = Store::open()?
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&Store::open()?, &id)?;
     let project_for_push = project.clone();
     let github_status = local::github::status().await;
     let git_status = tokio::task::spawn_blocking(move || -> Result<Value> {
@@ -3091,26 +3007,55 @@ struct ShareProjectReq {
     logs: bool,
     #[serde(default = "default_true")]
     artifacts: bool,
+    #[serde(default)]
+    all_chats: bool,
+    #[serde(default)]
+    save: bool,
+    out: Option<String>,
+}
+
+fn share_counts(manifest: &local::share::Manifest) -> Value {
+    json!({
+        "experiments": manifest.experiments.len(),
+        "runs": manifest.runs.len(),
+        "chats": manifest.chats.len(),
+    })
 }
 
 async fn share_project(
     State(state): State<AppState>,
+    caller: caller::Caller,
     Path(id): Path<String>,
-    Json(req): Json<ShareProjectReq>,
+    Json(mut req): Json<ShareProjectReq>,
 ) -> std::result::Result<axum::response::Response, ApiError> {
-    reject_if_moving(&state)?;
-    let admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
-    let project = Store::open()?
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
-    // The worker owns the lease: a dropped request must not let a delete or move start mid-export.
-    let (name, scratch, out, skipped) = tokio::task::spawn_blocking(move || -> Result<_> {
+    let project = local::resolve::resolve_project(&Store::open()?, &id)?;
+    let admission = state.admit_project(&project.id)?;
+    if req.save {
+        let out = req
+            .out
+            .take()
+            .unwrap_or_else(|| local::share::file_name(&project));
+        let out = caller.path(&out).map_err(bad_request)?;
+        return blocking_api(move || {
+            let _admission = admission;
+            let manifest = export_shared_project(&project, req, &out)
+                .with_context(|| format!("Could not save the project to {}", out.display()))
+                .map_err(refused)?;
+            Ok(Json(json!({
+                "project": project_json(&project),
+                "path": out,
+                "counts": share_counts(&manifest),
+                "skipped": manifest.skipped,
+            }))
+            .into_response())
+        })
+        .await;
+    }
+    let (name, scratch, out, skipped) = blocking_api(move || {
         let _admission = admission;
-        let (scratch, out, manifest) = export_shared_project(&project, req)?;
+        let scratch = local::git::TemporaryDirectory::new("orx-share")?;
+        let out = scratch.path().join("project.orx");
+        let manifest = export_shared_project(&project, req, &out).map_err(refused)?;
         Ok((
             local::share::file_name(&project),
             scratch,
@@ -3118,13 +3063,10 @@ async fn share_project(
             manifest.skipped,
         ))
     })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("share task failed: {error}")))?
-    .map_err(bad_request)?;
+    .await?;
     let file = tokio::fs::File::open(out)
         .await
         .map_err(|error| ApiError::from(anyhow!("Could not read the shared project: {error}")))?;
-    // Streamed from disk, since a project can outgrow memory; the stream keeps the scratch folder alive.
     let body = futures::StreamExt::map(tokio_util::io::ReaderStream::new(file), move |chunk| {
         let _keep = &scratch;
         chunk
@@ -3143,18 +3085,16 @@ async fn share_project(
         .map_err(|error| ApiError::from(anyhow!("share response failed: {error}")))
 }
 
-/// Writes the project's `.orx` file into a scratch folder, which removes it when dropped.
 fn export_shared_project(
     project: &local::model::LocalProject,
     req: ShareProjectReq,
-) -> Result<(
-    local::git::TemporaryDirectory,
-    std::path::PathBuf,
-    local::share::Manifest,
-)> {
+    out: &std::path::Path,
+) -> Result<local::share::Manifest> {
     use local::share::{ChatSelection, ShareOptions};
     let options = ShareOptions {
-        chats: if req.chats.is_empty() {
+        chats: if req.all_chats {
+            ChatSelection::All
+        } else if req.chats.is_empty() {
             ChatSelection::None
         } else {
             ChatSelection::Only(req.chats)
@@ -3162,11 +3102,7 @@ fn export_shared_project(
         logs: req.logs,
         artifacts: req.artifacts,
     };
-    let scratch = local::git::TemporaryDirectory::new("orx-share")?;
-    // A fixed name: project names can outgrow a file name's length limit.
-    let out = scratch.path().join("project.orx");
-    let manifest = local::share::export(&Store::open()?, project, &options, &out)?;
-    Ok((scratch, out, manifest))
+    local::share::export(&Store::open()?, project, &options, out)
 }
 
 async fn openresearch_credentials() -> std::result::Result<crate::config::Credentials, ApiError> {
@@ -3178,7 +3114,6 @@ async fn openresearch_credentials() -> std::result::Result<crate::config::Creden
     })
 }
 
-/// Uploads the project as a `.orx` file to openresearch.sh; publishing again replaces the file behind the same link.
 async fn publish_project_link(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -3186,24 +3121,21 @@ async fn publish_project_link(
     Json(req): Json<ShareProjectReq>,
 ) -> std::result::Result<Response, ApiError> {
     let creds = openresearch_credentials().await?;
-    reject_if_moving(&state)?;
-    let admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
-    let project = Store::open()?
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&Store::open()?, &id)?;
+    let id = project.id.clone();
+    let admission = state.admit_project(&id)?;
     run_operation(
         &state.operations,
         query.background,
         "preparing",
         move |progress| async move {
-            // The worker owns the lease, released once the file is written; the upload needs no lease.
-            let (_scratch, out, manifest) = tokio::task::spawn_blocking(move || {
+            let shared = project_json(&project);
+            let (_scratch, out, manifest) = tokio::task::spawn_blocking(move || -> Result<_> {
                 let _admission = admission;
-                export_shared_project(&project, req)
+                let scratch = local::git::TemporaryDirectory::new("orx-share")?;
+                let out = scratch.path().join("project.orx");
+                let manifest = export_shared_project(&project, req, &out)?;
+                Ok((scratch, out, manifest))
             })
             .await
             .map_err(|error| anyhow!("Preparing the project stopped unexpectedly: {error}"))??;
@@ -3214,19 +3146,21 @@ async fn publish_project_link(
                     reporter.bytes(sent, Some(total))
                 })
                 .await?;
-            Ok(json!({ "sharedProject": link, "skipped": manifest.skipped }))
+            Ok(json!({
+                "sharedProject": link,
+                "skipped": manifest.skipped,
+                "project": shared,
+                "counts": share_counts(&manifest),
+            }))
         },
     )
     .await
 }
 
-/// Whether this machine can publish, and the project's link if it has one. In an SSH
-/// workspace this answers for the remote, whose sign-in is not the laptop's.
 async fn get_project_link(Path(id): Path<String>) -> ApiResult {
     let Some(creds) = crate::config::load_credentials().await? else {
         return Ok(Json(json!({ "signedIn": false, "sharedProject": null })));
     };
-    // Only a hint: an older or unreachable server must not stand in the way of saving a file.
     match crate::client::find_published_project(&creds, &id).await {
         Err(error)
             if error
@@ -3241,7 +3175,6 @@ async fn get_project_link(Path(id): Path<String>) -> ApiResult {
     }
 }
 
-/// A published link's public details, shown before opening it.
 async fn get_published_project(Path(slug): Path<String>) -> ApiResult {
     let slug =
         crate::client::published_project_slug(&slug).ok_or_else(|| not_found("project link"))?;
@@ -3252,28 +3185,21 @@ async fn get_published_project(Path(slug): Path<String>) -> ApiResult {
     Ok(Json(json!({ "sharedProject": project })))
 }
 
-/// Most a shared project upload may be; it streams to disk, outside the JSON request cap.
 const SHARED_PROJECT_UPLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Deserialize)]
 struct ImportSharedProjectQuery {
-    /// Folder to create the project in.
     path: String,
-    /// A `.orx` file on this machine; without it or `shared` the request body is the file.
     file: Option<String>,
-    /// The slug of a published project link to download.
     shared: Option<String>,
 }
 
 #[derive(Deserialize)]
 struct BackgroundQuery {
-    /// Answer at once with an `operationId` to follow; without it the request waits for the result.
     #[serde(default)]
     background: bool,
 }
 
-/// Work a request starts and the page follows with `GET /api/operations/{id}`, so a slow
-/// network can neither time the request out nor cancel the work.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Operation {
@@ -3286,12 +3212,10 @@ struct Operation {
     finished: Option<std::time::Instant>,
 }
 
-/// How long a finished operation stays readable, so a lost poll can ask again.
 const FINISHED_OPERATION_KEPT: Duration = Duration::from_secs(5 * 60);
 
 type Operations = Arc<std::sync::Mutex<HashMap<String, Operation>>>;
 
-/// Where background work reports how it is going; silent when the request waits instead.
 #[derive(Clone)]
 struct Progress(Option<(Operations, String)>);
 
@@ -3320,7 +3244,6 @@ impl Progress {
     }
 }
 
-/// Runs `work` in its own task: with `background` answers 202 with its `operationId`, else waits for its result.
 async fn run_operation<F>(
     operations: &Operations,
     background: bool,
@@ -3350,7 +3273,6 @@ where
         (operations.clone(), id.clone())
     }));
     let work = tokio::spawn(work(progress.clone()));
-    // The page's request ends at once, so the work itself holds off a restart.
     let active = Active::new();
     let task = tokio::spawn(async move {
         let _active = active;
@@ -3377,7 +3299,6 @@ where
     Ok(Json(result).into_response())
 }
 
-/// How background work is going; a finished one stays readable for a while.
 async fn get_operation(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let operation = state.operations.lock().unwrap().get(&id).cloned();
     let operation = operation.ok_or_else(|| {
@@ -3396,12 +3317,7 @@ async fn import_shared_project(
     body: axum::body::Body,
 ) -> std::result::Result<Response, ApiError> {
     use futures::StreamExt;
-    reject_if_moving(&state)?;
-    let admission = state
-        .project_lifecycle
-        .admit("__project_create__")
-        .ok_or_else(|| bad_request("project creation is unavailable"))?;
-    reject_if_moving(&state)?;
+    let admission = state.admit_project("__project_create__")?;
     let (file, slug, staged) = match (query.file, query.shared) {
         (Some(file), _) => (
             local::projects::expand_path(&file).map_err(bad_request)?,
@@ -3485,6 +3401,7 @@ async fn import_shared_project(
                 Ok(json!({
                     "project": project_json(&imported.project),
                     "missingBranches": imported.missing_branches,
+                    "counts": share_counts(&imported.manifest),
                 }))
             })
             .await
@@ -3540,18 +3457,13 @@ async fn github_repo_access(Query(q): Query<RepoAccessQuery>) -> ApiResult {
     })))
 }
 
-/// Mark a project visited: bumps updated_at, which drives the recency sort
-/// and the SSE project.updated diff.
 async fn open_project(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
     store.touch_local_project(&id)?;
-    let project = store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, &id)?;
     Ok(Json(json!({ "project": project_json(&project) })))
 }
 
-/// Present-vs-absent for PATCH fields: absent = leave, null = clear.
 fn double_option<'de, T, D>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
 where
     T: Deserialize<'de>,
@@ -3570,7 +3482,6 @@ struct UpdateProjectReq {
     icon: Option<Option<Value>>,
 }
 
-/// An agent's kinds of icon, where `brand` is the project's initials, or an image in its repository.
 fn validate_project_icon(icon: &Value) -> std::result::Result<(), ApiError> {
     let Some(file) = icon.get("file") else {
         return local::agent_profiles::validate_icon(icon).map_err(bad_request);
@@ -3586,7 +3497,7 @@ fn validate_project_icon(icon: &Value) -> std::result::Result<(), ApiError> {
             ["png", "jpg", "jpeg", "gif", "webp", "svg", "ico"]
                 .contains(&ext.to_ascii_lowercase().as_str())
         });
-    let fields = icon.as_object().map_or(0, |object| object.len());
+    let fields = icon.as_object().map_or(0, serde_json::Map::len);
     if !image || fields != 1 + usize::from(icon.get("color").is_some()) {
         return Err(bad_request(
             "Choose a PNG, JPEG, GIF, WebP, SVG or ICO image in the project",
@@ -3600,12 +3511,9 @@ async fn update_project(
     Path(id): Path<String>,
     Json(req): Json<UpdateProjectReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
-    reject_if_moving(&state)?;
+    let store = Store::open()?;
+    let id = local::resolve::resolve_project(&store, &id)?.id;
+    let _admission = state.admit_project(&id)?;
     if req.name.is_none() && req.run_command.is_none() && req.icon.is_none() {
         return Err(bad_request(
             "nothing to update: pass name, runCommand or icon",
@@ -3622,21 +3530,13 @@ async fn update_project(
         .run_command
         .as_ref()
         .map(|cmd| cmd.as_deref().filter(|c| !c.trim().is_empty()));
-    let store = Store::open()?;
-    if store.get_local_project(&id)?.is_none() {
-        return Err(not_found("project"));
-    }
     store.edit_local_project(
         &id,
         name,
         run_command,
         req.icon.as_ref().map(Option::as_ref),
     )?;
-    // Re-read: update bumps updated_at, which is also what fires the SSE
-    // project.updated diff.
-    let project = store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, &id)?;
     Ok(Json(json!({ "project": project_json(&project) })))
 }
 
@@ -3645,21 +3545,15 @@ async fn update_project(
 struct DeleteProjectQuery {
     #[serde(default)]
     delete_artifacts: bool,
-    /// Only a scratch project left with no chats, checked under the deletion lease.
     #[serde(skip)]
     only_unused_scratch: bool,
 }
 
-/// Delete a project and everything hanging off it. Refuses while runs are in
-/// flight (deleting their rows would strand the supervisor mid-job) — but
-/// requests their cancellation, so a retry shortly after goes through. The
-/// registered repository folder is left untouched.
 async fn delete_project(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(query): Query<DeleteProjectQuery>,
 ) -> ApiResult {
-    // Finish destructive cleanup even if the HTTP request is canceled.
     tokio::spawn(delete_project_inner(state, id, query))
         .await
         .map_err(|error| ApiError::from(anyhow!("project deletion task failed: {error}")))?
@@ -3673,9 +3567,7 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
         .ok_or_else(|| bad_request("project has an operation or deletion in progress"))?;
     reject_if_moving(&state)?;
     let store = Store::open()?;
-    let project = store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, &id)?;
     if query.only_unused_scratch
         && (!project.is_unnamed_scratch() || !store.list_chat_sessions_by_project(&id)?.is_empty())
     {
@@ -3711,8 +3603,6 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
             in_flight.len()
         )));
     }
-    // Abort any in-flight chat turns before their rows disappear, and clean up
-    // each session's serve child + worktree (the rows cascade with the project).
     let sessions = store.list_chat_sessions_by_project(&id)?;
     let mut _session_deletions = Vec::with_capacity(sessions.len());
     for session in &sessions {
@@ -3736,15 +3626,21 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
         state.chat.acp.stop(&session.id).await;
     }
     let projects = store.list_local_projects()?;
-    // Refuse before anything is deleted; remove only once the rows are gone.
     let artifacts =
         local::files::plan_project_artifact_cleanup(&project, query.delete_artifacts, &projects)?;
     let session_ids = sessions
         .iter()
         .map(|session| session.id.clone())
         .collect::<Vec<_>>();
+    let swarm_dispatch = local::swarm::lock_swarm_dispatch().await;
+    let mut ending_swarms = Vec::new();
+    for swarm in store.list_project_swarms(&id)? {
+        if matches!(swarm.status.as_str(), "running" | "paused") {
+            let members = store.list_swarm_members(&swarm.id)?.len();
+            ending_swarms.push((swarm.started_at, members));
+        }
+    }
     let project_id = id.clone();
-    // Row deletion can wait up to RUN_ARTIFACTS_WAIT for the run-artifacts lock, so keep it off the async workers.
     tokio::task::spawn_blocking(move || {
         let native_purge = (!session_ids.is_empty()).then_some(|| {
             local::chat::ChatHost::purge_native_history_blocking(&store, &session_ids)
@@ -3753,13 +3649,20 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
     })
     .await
     .map_err(|error| anyhow!("project row deletion task failed: {error}"))??;
+    drop(swarm_dispatch);
+    for (started_at, members) in ending_swarms {
+        crate::telemetry::capture_swarm_ended(
+            "deleted",
+            crate::store::now_ms().saturating_sub(started_at),
+            members,
+        );
+    }
     for session in &sessions {
         state.chat.claude.forget_session(&session.id).await;
         local::chat::cleanup_session_transcript_artifacts(&session.id);
         local::chat::cleanup_session_worktree(&project, &session.id);
     }
     let _ = std::fs::remove_dir(local::git::worktrees_root(&id));
-    // The rows are gone, so a failure here is reported without failing the deletion.
     let artifacts_error = match tokio::task::spawn_blocking(move || artifacts.apply()).await {
         Ok(Ok(())) => None,
         Ok(Err(error)) => Some(format!("The project was deleted. {error}")),
@@ -3774,11 +3677,11 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
 
 async fn list_experiments(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
-    store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
-    let experiments = store.list_experiments_by_project(&id)?;
-    Ok(Json(json!({ "experiments": experiments })))
+    let project = local::resolve::resolve_project(&store, &id)?;
+    let experiments = store.list_experiments_by_project(&project.id)?;
+    Ok(Json(
+        json!({ "experiments": experiments, "project": project_json(&project) }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -3788,7 +3691,127 @@ struct ArchiveExperimentRequest {
     archived: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CreateExperimentReq {
+    title: String,
+    description: Option<String>,
+    parent: Option<String>,
+    #[serde(default)]
+    baseline: bool,
+    run_command: Option<String>,
+}
+
+async fn create_experiment(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    caller: caller::Caller,
+    Json(req): Json<CreateExperimentReq>,
+) -> ApiResult {
+    blocking_api(move || {
+        let store = Store::open()?;
+        let project = local::resolve::resolve_project(&store, &id)?;
+        let _admission = state.admit_project(&project.id)?;
+        let parent = match &req.parent {
+            Some(parent_id) => Some(store.get_local_experiment(parent_id)?.ok_or_else(|| {
+                local::resolve::not_found(format!(
+                    "Parent experiment {parent_id} was not found. Choose an existing experiment from `orx project view {}`, or omit --parent to branch off the project root.",
+                    project.id
+                ))
+            })?),
+            None if req.baseline => None,
+            None => local::experiments::project_root(&store, &project.id)?,
+        };
+        let experiment = local::experiments::create_experiment(
+            &store,
+            &project,
+            parent.as_ref(),
+            Some(req.title),
+            req.description,
+            req.run_command,
+            caller.chat_session_id.clone(),
+        )
+        .map_err(refused)?;
+        let mut warnings = Vec::new();
+        if project.github_enabled() {
+            if let Err(error) = local::git::spawn_branch_publication(
+                std::path::Path::new(&project.repo_path),
+                &experiment.branch_name,
+                &project.github_owner,
+                &project.github_repo,
+            ) {
+                warnings.push(format!(
+                    "warning: experiment created locally, but GitHub sync could not start: {error}"
+                ));
+            }
+        }
+        warnings.extend(
+            parent
+                .as_ref()
+                .and_then(|p| local::experiments::legacy_root_warning(&project, p)),
+        );
+        Ok(Json(json!({
+            "experiment": experiment,
+            "defaultedParent": req.parent.is_none() && parent.is_some(),
+            "warnings": warnings,
+            "repo": project.repo_path,
+        })))
+    })
+    .await
+}
+
+async fn get_experiment(Path(id): Path<String>) -> ApiResult {
+    blocking_api(move || {
+        let store = Store::open()?;
+        Ok(Json(
+            json!({ "experiment": local::resolve::resolve_experiment(&store, &id)? }),
+        ))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateExperimentReq {
+    description: Option<String>,
+    #[serde(default, deserialize_with = "double_option")]
+    parent: Option<Option<String>>,
+}
+
+async fn update_experiment(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<UpdateExperimentReq>,
+) -> ApiResult {
+    if req.description.is_none() && req.parent.is_none() {
+        return Err(bad_request("nothing to update: pass description or parent"));
+    }
+    blocking_api(move || {
+        let store = Store::open()?;
+        let mut experiment = local::resolve::resolve_experiment(&store, &id)?;
+        let _admission = state.admit_project(&experiment.project_id)?;
+        let previous_parent = match &req.parent {
+            Some(parent) => {
+                local::experiments::move_experiment(&store, &experiment.id, parent.as_deref())
+                    .map_err(refused)?
+                    .parent_experiment_id
+            }
+            None => None,
+        };
+        if let Some(description) = req.description {
+            experiment.description = Some(description);
+            store.update_local_experiment(&experiment)?;
+        }
+        Ok(Json(json!({
+            "experiment": local::resolve::resolve_experiment(&store, &experiment.id)?,
+            "previousParentId": previous_parent,
+        })))
+    })
+    .await
+}
+
 async fn set_experiment_archive(
+    State(state): State<AppState>,
     Path(id): Path<String>,
     Json(request): Json<ArchiveExperimentRequest>,
 ) -> ApiResult {
@@ -3805,41 +3828,35 @@ async fn set_experiment_archive(
         }
     };
     let mut store = Store::open()?;
-    if store.get_local_experiment(&id)?.is_none() {
-        return Err(not_found("experiment"));
-    }
+    let project_id = local::resolve::resolve_experiment(&store, &id)?.project_id;
+    let _admission = state.admit_project(&project_id)?;
     let ids = local::experiments::set_archived(&mut store, &id, direction, request.archived)?;
     Ok(Json(json!({ "ids": ids })))
 }
 
 async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    reject_if_moving(&state)?;
     let chat = state.chat.clone();
-    // Deletion can wait up to RUN_ARTIFACTS_WAIT for the run-artifacts lock.
-    let (response, chats) =
-        tokio::task::spawn_blocking(move || -> std::result::Result<_, ApiError> {
-            let store = Store::open()?;
-            let experiment = store
-                .get_local_experiment(&id)?
-                .ok_or_else(|| not_found("experiment"))?;
-            let _admission = state
-                .project_lifecycle
-                .admit(&experiment.project_id)
-                .ok_or_else(|| bad_request("project deletion is in progress"))?;
-            let mut chats = HashSet::new();
-            for run in store.list_runs_by_experiment(&id)? {
-                chats.extend(store.run_subscribers(&run.id)?);
-            }
-            let deleted =
-                local::experiments::delete_experiment(&store, &id).map_err(bad_request)?;
-            Ok((
-                Json(json!({ "ok": true, "branchCommit": deleted.branch_commit })),
-                chats,
-            ))
-        })
-        .await
-        .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))??;
-    // Their sidebar cards showed the deleted runs; the deletion stands either way.
+    let (response, chats) = blocking_api(move || {
+        let store = Store::open()?;
+        let experiment = local::resolve::resolve_experiment(&store, &id)?;
+        let _admission = state.admit_project(&experiment.project_id)?;
+        let mut chats = HashSet::new();
+        for run in store.list_runs_by_experiment(&experiment.id)? {
+            chats.extend(store.run_subscribers(&run.id)?);
+        }
+        let deleted =
+            local::experiments::delete_experiment(&store, &experiment.id).map_err(refused)?;
+        Ok((
+            Json(json!({
+                "ok": true,
+                "branchCommit": deleted.branch_commit,
+                "experiment": deleted.experiment,
+                "runs": deleted.runs,
+            })),
+            chats,
+        ))
+    })
+    .await?;
     for id in chats {
         match Store::open().and_then(|store| store.get_chat_session(&id)) {
             Ok(session) => {
@@ -3853,109 +3870,80 @@ async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>
     Ok(response)
 }
 
-async fn list_project_runs(Path(id): Path<String>) -> ApiResult {
-    let store = Store::open()?;
-    store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
-    let runs = store
-        .list_runs_by_project(&id)?
-        .iter()
-        .map(|run| ApiRun::new(&store, run))
-        .collect::<Result<Vec<_>>>()?;
-    Ok(Json(json!({ "runs": runs })))
+#[derive(Deserialize)]
+struct ProjectRunsQuery {
+    experiment: Option<String>,
+    #[serde(default)]
+    stages: bool,
+}
+
+async fn list_project_runs(
+    Path(id): Path<String>,
+    Query(query): Query<ProjectRunsQuery>,
+) -> ApiResult {
+    blocking_api(move || {
+        let store = Store::open()?;
+        let project = local::resolve::resolve_project(&store, &id)?;
+        let titles: serde_json::Map<String, Value> = store
+            .list_experiments_by_project(&project.id)?
+            .into_iter()
+            .map(|exp| (exp.id.clone(), json!(exp.display_name())))
+            .collect();
+        let mut runs = Vec::new();
+        let mut stages = serde_json::Map::new();
+        for run in store.list_runs_by_project(&project.id)? {
+            if query
+                .experiment
+                .as_deref()
+                .is_some_and(|experiment| run.experiment_id != experiment)
+            {
+                continue;
+            }
+            if query.stages {
+                if let Some(snapshot) = crate::engine::monitor::checkpoint(&store, &run.id)? {
+                    stages.insert(run.id.clone(), json!(snapshot.phases));
+                }
+            }
+            runs.push(ApiRun::new(&store, &run)?);
+        }
+        let mut body = json!({ "runs": runs, "experimentTitles": titles });
+        if query.stages {
+            body["stages"] = Value::Object(stages);
+        }
+        Ok(Json(body))
+    })
+    .await
+}
+
+async fn run_tensorboard(Path(id): Path<String>) -> ApiResult {
+    blocking_api(move || {
+        let store = Store::open()?;
+        let run = local::resolve::resolve_run(&store, &id)?;
+        let launch = store
+            .engine_run_state(&run.id)?
+            .and_then(|state| state.launch);
+        let dir =
+            crate::commands::tensorboard::run_dir(&run, launch.as_ref())?.ok_or_else(|| {
+                bad_request(
+                    "TensorBoard logs are kept only for local, Slurm, and SSH runs outside a container",
+                )
+            })?;
+        Ok(Json(json!(dir)))
+    })
+    .await
 }
 
 async fn compute_backends() -> Json<Value> {
     Json(json!({ "backends": crate::compute::capabilities() }))
 }
 
-/// Dashboard requests omit `chat_session_id`; forwarded agent CLI requests use
-/// it only for run attribution and wakeups.
-#[derive(Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateRunReq {
-    invocation_context: Option<String>,
-    #[serde(default)]
-    telemetry_suppressed: bool,
-    experiment_id: String,
-    backend: Option<String>,
-    cpus: Option<u32>,
-    mem: Option<String>,
-    partition: Option<String>,
-    qos: Option<String>,
-    nodelist: Option<String>,
-    constraint: Option<String>,
-    exclude: Option<String>,
-    #[serde(default)]
-    sbatch_args: Vec<String>,
-    flavor: Option<String>,
-    host: Option<String>,
-    container: Option<String>,
-    #[serde(default)]
-    no_container: bool,
-    manifest: Option<String>,
-    image: Option<String>,
-    timeout: Option<String>,
-    org: Option<String>,
-    provider: Option<String>,
-    disk: Option<i64>,
-    #[serde(default)]
-    force: bool,
-    chat_session_id: Option<String>,
-    agent_origin: Option<String>,
-    /// Absent from dashboard callers; checked against orx up's own config dir.
-    caller_config_dir: Option<std::path::PathBuf>,
-}
-
-impl CreateRunReq {
-    fn into_run_args(self) -> crate::ExpRunArgs {
-        crate::ExpRunArgs {
-            estimate: false,
-            invocation_context: self.invocation_context,
-            telemetry_suppressed: self.telemetry_suppressed,
-            exp_id: self.experiment_id,
-            disk: self.disk,
-            provider: self.provider,
-            backend: self.backend,
-            flavor: self.flavor,
-            org: self.org,
-            host: self.host,
-            container: self.container,
-            no_container: self.no_container,
-            manifest: self.manifest,
-            image: self.image,
-            timeout: self.timeout,
-            cpus: self.cpus,
-            mem: self.mem,
-            partition: self.partition,
-            qos: self.qos,
-            nodelist: self.nodelist,
-            constraint: self.constraint,
-            exclude: self.exclude,
-            sbatch_args: self.sbatch_args,
-            force: self.force,
-            chat_session_id: self.chat_session_id,
-            agent_origin: self.agent_origin,
-            forwarded: true,
-            caller_config_dir: self.caller_config_dir,
-            caller_python_overrides: Default::default(),
-            caller_compute_settings: None,
-        }
-    }
-}
-
-/// A relative `XDG_CONFIG_HOME` names a different dir in each process's working directory.
 pub(crate) fn absolute_config_dir() -> std::path::PathBuf {
     let dir = crate::config::config_dir();
     std::path::absolute(&dir).unwrap_or(dir)
 }
 
-/// The settings in a config dir that pick where a run goes or which account it uses.
 pub(crate) type LaunchSettings = std::collections::BTreeMap<String, Option<String>>;
 
-/// The [`LaunchSettings`] a run of `args` would use from this process's config dir, and whether
-/// that dir sets any of them; `None` for a backend that reads none from it.
 pub(crate) async fn launch_settings(
     args: &crate::ExpRunArgs,
 ) -> Result<Option<(LaunchSettings, bool)>> {
@@ -4024,8 +4012,6 @@ pub(crate) async fn launch_settings(
     }))
 }
 
-/// Refuses a forwarded run that orx up would launch with other settings than the caller's,
-/// such as another cluster or namespace than the one the caller tested.
 pub(crate) async fn require_caller_settings(
     args: &crate::ExpRunArgs,
     own_dir: &std::path::Path,
@@ -4050,7 +4036,6 @@ pub(crate) async fn require_caller_settings(
         "Set XDG_CONFIG_HOME to {} and re-run, or restart orx up from this environment.",
         base.display()
     );
-    // An orx older than this check sends only its config dir, which orx up may not be able to read.
     let Some(caller) = &args.caller_compute_settings else {
         return Err(anyhow!(
             "This command uses the compute settings in {}, but orx up launches runs with \
@@ -4080,35 +4065,19 @@ pub(crate) async fn require_caller_settings(
     ))
 }
 
-async fn create_run(Json(req): Json<CreateRunReq>) -> ApiResult {
-    let store = Store::open()?;
-    store
-        .get_local_experiment(&req.experiment_id)?
-        .ok_or_else(|| not_found("experiment"))?;
-    // Dashboard callers may omit compute options; forwarded CLI requests arrive resolved.
-    let run = api_v2::launch(req.into_run_args())
-        .await
-        .map_err(bad_request)?;
-    Ok(Json(json!({ "run": ApiRun::new(&store, &run)? })))
-}
-
 async fn get_run(Path(id): Path<String>) -> ApiResult {
     let store = Store::open()?;
-    let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
+    let run = local::resolve::resolve_run(&store, &id)?;
     if is_terminal(&run.status) {
-        crate::compute::remove_hf_staging(&run).map_err(bad_request)?;
+        if let Err(error) = crate::compute::remove_hf_staging(&run) {
+            eprintln!("orx up: could not remove run {id}'s Hugging Face staging folder: {error:#}");
+        }
     }
     Ok(Json(json!({ "run": ApiRun::new(&store, &run)? })))
 }
 
-/// Newest-first cap for the cross-project instances list. Generous: the store
-/// is a local single-user SQLite db, so this only bounds pathological history.
 const INSTANCES_LIMIT: usize = 500;
 
-/// Every run across all projects (running first on the client), each tagged
-/// with its owning project's name — the "instances" view of compute the agents
-/// have spun up (Modal / HF / SSH / K8s), regardless of which project launched
-/// it. Includes finished runs as history; the client surfaces live ones first.
 async fn list_instances() -> ApiResult {
     let store = Store::open()?;
     let names: HashMap<String, String> = store
@@ -4118,8 +4087,6 @@ async fn list_instances() -> ApiResult {
         .collect();
     let mut instances: Vec<Value> = Vec::new();
     for run in store.list_runs(INSTANCES_LIMIT)? {
-        // ApiRun is a plain serializable struct, so this can't realistically
-        // fail; propagate rather than emit a malformed row if it ever does.
         let mut value = serde_json::to_value(ApiRun::new(&store, &run)?)
             .map_err(|e| anyhow!("serialize run {}: {e}", run.id))?;
         if let (Some(obj), Some(name)) = (value.as_object_mut(), names.get(&run.project_id)) {
@@ -4130,29 +4097,37 @@ async fn list_instances() -> ApiResult {
     Ok(Json(json!({ "instances": instances })))
 }
 
-/// Sent by `orx exp cancel`; the dashboard and older CLIs post no body.
+async fn ssh_service_active_runs() -> ApiResult {
+    blocking_api(|| {
+        let active = crate::jobs::ssh::service::active_runs(&Store::open()?)?;
+        Ok(Json(
+            serde_json::to_value(active).map_err(crate::error::Error::from)?,
+        ))
+    })
+    .await
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CancelRunReq {
-    chat_session_id: Option<String>,
     reason: Option<String>,
 }
 
 async fn cancel_run(
     State(state): State<AppState>,
+    caller: caller::Caller,
     Path(id): Path<String>,
     req: Option<Json<CancelRunReq>>,
 ) -> ApiResult {
     reject_if_moving(&state)?;
     let store = Store::open()?;
-    let run = local::local_run(&store, &id)?.ok_or_else(|| not_found("run"))?;
-    // A terminal run must not gain a stale cancel_requested flag.
+    let run = local::resolve::resolve_run(&store, &id)?;
     if is_terminal(&run.status) {
         return Ok(Json(json!({ "ok": true, "alreadyTerminal": true })));
     }
     let (reason, stop) = match req {
         Some(Json(req)) => crate::commands::exp::exp_cancel_stop(
-            req.chat_session_id.as_deref(),
+            caller.chat_session_id.as_deref(),
             req.reason.as_deref(),
         )
         .map_err(bad_request)?,
@@ -4162,7 +4137,10 @@ async fn cancel_run(
         ),
     };
     api_v2::cancel_run(&run, &reason, Some(&stop)).await?;
-    Ok(Json(json!({ "ok": true })))
+    let run = local::resolve::resolve_run(&store, &id)?;
+    Ok(Json(
+        json!({ "ok": true, "run": ApiRun::new(&store, &run)? }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -4191,13 +4169,6 @@ async fn run_logs(Path(id): Path<String>, Query(q): Query<LogsQuery>) -> ApiResu
     })))
 }
 
-// --- diffs ------------------------------------------------------------------
-//
-// Same payload shape as the OpenResearch api diff endpoints:
-// `{diff, truncated, bytesRead, byteLimit}` with the raw unified-diff text.
-// All of these shell out to git against the project's local clone, so they
-// run on the blocking pool.
-
 fn diff_json(d: local::git::DiffPayload) -> Value {
     json!({
         "diff": d.diff,
@@ -4207,39 +4178,26 @@ fn diff_json(d: local::git::DiffPayload) -> Value {
     })
 }
 
-/// Runs a synchronous handler on the blocking pool.
-async fn blocking_api<F>(f: F) -> ApiResult
-where
-    F: FnOnce() -> std::result::Result<Json<Value>, ApiError> + Send + 'static,
-{
+async fn blocking_api<T: Send + 'static>(
+    f: impl FnOnce() -> std::result::Result<T, ApiError> + Send + 'static,
+) -> std::result::Result<T, ApiError> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
 }
 
-/// Cumulative diff of a run's commit vs its experiment's parent branch. A root
-/// experiment on a distinct branch compares against the project's baseline.
 async fn run_diff(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
+        let run = local::resolve::resolve_run(&store, &id)?;
         let sha = run
             .commit_sha
             .clone()
             .ok_or_else(|| bad_request("run has no commit to diff"))?;
-        let exp = store
-            .get_local_experiment(&run.experiment_id)?
-            .ok_or_else(|| not_found("experiment"))?;
-        let project = store
-            .get_local_project(&exp.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let exp = local::resolve::resolve_experiment(&store, &run.experiment_id)?;
+        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
         let base = match exp.parent_experiment_id {
-            Some(parent_id) => {
-                store
-                    .get_local_experiment(&parent_id)?
-                    .ok_or_else(|| not_found("parent experiment"))?
-                    .branch_name
-            }
+            Some(parent_id) => local::resolve::resolve_experiment(&store, &parent_id)?.branch_name,
             None => project.baseline_branch.clone(),
         };
         let repo = std::path::Path::new(&project.repo_path);
@@ -4249,23 +4207,13 @@ async fn run_diff(Path(id): Path<String>) -> ApiResult {
     .await
 }
 
-/// Cumulative committed diff of an experiment branch vs its parent branch.
 async fn experiment_diff(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let exp = store
-            .get_local_experiment(&id)?
-            .ok_or_else(|| not_found("experiment"))?;
-        let project = store
-            .get_local_project(&exp.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let exp = local::resolve::resolve_experiment(&store, &id)?;
+        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
         let base = match &exp.parent_experiment_id {
-            Some(parent_id) => {
-                store
-                    .get_local_experiment(parent_id)?
-                    .ok_or_else(|| not_found("parent experiment"))?
-                    .branch_name
-            }
+            Some(parent_id) => local::resolve::resolve_experiment(&store, parent_id)?.branch_name,
             None => project.baseline_branch.clone(),
         };
         let repo = std::path::Path::new(&project.repo_path);
@@ -4278,23 +4226,15 @@ async fn experiment_diff(Path(id): Path<String>) -> ApiResult {
     .await
 }
 
-/// Commits on the experiment branch: child experiments list `parent..branch`,
-/// the baseline lists the branch's recent history.
 async fn experiment_commits(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let exp = store
-            .get_local_experiment(&id)?
-            .ok_or_else(|| not_found("experiment"))?;
-        let project = store
-            .get_local_project(&exp.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let exp = local::resolve::resolve_experiment(&store, &id)?;
+        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
         let repo = std::path::Path::new(&project.repo_path);
         let commits = match &exp.parent_experiment_id {
             Some(pid) => {
-                let parent = store
-                    .get_local_experiment(pid)?
-                    .ok_or_else(|| not_found("parent experiment"))?;
+                let parent = local::resolve::resolve_experiment(&store, pid)?;
                 local::git::list_commits_between(repo, &parent.branch_name, &exp.branch_name, 100)?
             }
             None if exp.branch_name != project.baseline_branch => local::git::list_commits_between(
@@ -4320,12 +4260,8 @@ async fn experiment_commit_diff(Path((id, sha)): Path<(String, String)>) -> ApiR
     }
     blocking_api(move || {
         let store = Store::open()?;
-        let exp = store
-            .get_local_experiment(&id)?
-            .ok_or_else(|| not_found("experiment"))?;
-        let project = store
-            .get_local_project(&exp.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let exp = local::resolve::resolve_experiment(&store, &id)?;
+        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
         let repo = std::path::Path::new(&project.repo_path);
         let payload = local::git::commit_diff(repo, &sha)?;
         Ok(Json(diff_json(payload)))
@@ -4338,14 +4274,11 @@ async fn experiment_commit_diff(Path((id, sha)): Path<(String, String)>) -> ApiR
 struct PrewarmStarterPromptsReq {
     name: String,
     paper_id: Option<String>,
-    /// An existing folder the project will be created from.
     path: Option<String>,
     locale: Option<String>,
     starter_agent: Option<local::starter::Agent>,
 }
 
-/// Start generating starter prompts for a project the user is still naming in
-/// the new-project form, so they are cached before the project exists.
 async fn prewarm_starter_prompts(Json(req): Json<PrewarmStarterPromptsReq>) -> ApiResult {
     let name = req.name.trim().to_string();
     if name.is_empty() {
@@ -4373,20 +4306,11 @@ async fn prewarm_starter_prompts(Json(req): Json<PrewarmStarterPromptsReq>) -> A
 #[derive(Deserialize)]
 struct StarterPromptsQuery {
     profile: Option<String>,
-    /// Chat harness whose one-shot child writes the prompts; the composer's
-    /// current pick. Unknown or missing = no prompts.
     harness: Option<String>,
-    /// The composer's model, so the child runs on what the chat will use.
     model: Option<String>,
-    /// UI locale the prompts are written in.
     locale: Option<String>,
 }
 
-/// Four starter prompts for the empty chat, written by a model that has read
-/// the project (paper, README, code). Slow on a cache miss — one headless
-/// model call — so the UI shows a placeholder while it waits. A blank project
-/// with no profile to tailor to, or whose tailored prompts fail, is flagged so
-/// the UI shows its pre-written prompts.
 async fn project_starter_prompts(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -4394,9 +4318,7 @@ async fn project_starter_prompts(
 ) -> ApiResult {
     let (project, experiment_count) = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let experiment_count = store.list_experiments_by_project(&project.id)?.len();
         Ok::<_, ApiError>((project, experiment_count))
     })
@@ -4407,8 +4329,6 @@ async fn project_starter_prompts(
         .as_deref()
         .map(str::trim)
         .filter(|h| local::harness::is_chat_harness(h));
-    // Past "getting started" or no chat harness named: nothing to offer
-    // (empty), as opposed to a harness that could not answer (null).
     let Some(harness) = harness.filter(|_| experiment_count == 0) else {
         return Ok(Json(json!({ "prompts": [], "blank": false })));
     };
@@ -4428,14 +4348,10 @@ async fn project_starter_prompts(
     Ok(Json(json!({ "prompts": prompts, "blank": blank })))
 }
 
-/// Live uncommitted changes in the project's clone (the agent's working
-/// tree), mapped back to the experiment whose branch is checked out.
 async fn project_working_tree(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let repo = std::path::Path::new(&project.repo_path);
         let (branch, payload) = local::git::working_tree_diff(repo)?;
         let experiment_id = match &branch {
@@ -4456,35 +4372,18 @@ async fn project_working_tree(Path(id): Path<String>) -> ApiResult {
     .await
 }
 
-/// Live view of one chat session's private worktree — what the agent has
-/// changed, before any run exists. Unlike `project_working_tree` (clone-scoped,
-/// diffed against HEAD), the session worktree starts detached on the baseline
-/// tip and the agent commits to experiment branches, so "what it changed" is
-/// the working tree diffed against the merge-base of the baseline and HEAD; a
-/// bare HEAD diff would hide every committed edit. Read-only throughout: no
-/// index-touching (`git add -N`) that would mutate the agent's checkout.
-///
-/// A never-started session (worktree is lazy) or a pruned worktree degrades to
-/// `resolve_checkout_root`'s clone fallback; we report `{ exists: false }`
-/// rather than pass off the clone's contents as the session's work.
 async fn session_worktree(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
         let session = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let project = store
-            .get_local_project(&session.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &session.project_id)?;
         let (root, root_kind) = resolve_checkout_root(&store, &project, Some(&id))?;
         if root_kind != "worktree" {
             return Ok(Json(json!({ "exists": false })));
         }
         let branch = local::git::current_branch(&root);
-        // Diff against the merge-base of the baseline tip and HEAD — the fork
-        // point of the agent's work. Every step that can't resolve (unrelated
-        // histories, unborn HEAD) falls back to HEAD, so
-        // the diff degrades to "uncommitted only" rather than erroring.
         let baseline = &project.baseline_branch;
         let base =
             local::git::merge_base(&root, baseline, "HEAD")?.unwrap_or_else(|| "HEAD".to_string());
@@ -4502,18 +4401,8 @@ async fn session_worktree(Path(id): Path<String>) -> ApiResult {
     .await
 }
 
-/// Cap on file bytes served to the viewer (mirrors openresearch.sh).
 const FILE_READ_LIMIT: u64 = 512 * 1024;
 
-/// Resolve which on-disk checkout answers a file/code request for a project.
-///
-/// The chat session's worktree is where the agent actually works, so it can
-/// hold files the hub clone's checkout never sees. When `session_id` is given
-/// it must be this project's session (the authorization boundary, which also
-/// pins the worktree dir to a store-issued id); a missing worktree (pruned, or
-/// never created) degrades to the clone rather than erroring, but any other
-/// worktree failure is reported, not papered over. Returns the canonicalized
-/// root and whether it is the `"worktree"` or the `"clone"`.
 fn resolve_checkout_root(
     store: &Store,
     project: &local::model::LocalProject,
@@ -4548,28 +4437,16 @@ fn resolve_checkout_root(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CodeTreeQuery {
-    /// Branch to list the committed tree of; absent lists a live checkout.
     r#ref: Option<String>,
-    /// Chat session whose worktree to list (the live view the Worktree tab's
-    /// Files pane wants). Absent falls back to the hub clone's checkout.
-    /// Mutually exclusive with `ref` — a committed tree has no live worktree.
     session_id: Option<String>,
 }
 
-/// Cap on entries returned by the code-tree listing.
 const CODE_TREE_LIMIT: usize = 20_000;
 
-/// Flat file listing for the UI code browser. With `ref`: the committed tree
-/// of that branch (local ref first, then origin's), independent of any
-/// checkout. Without: the hub clone's checkout via `git ls-files`, so
-/// gitignored trees are excluded and untracked-but-new files are included.
-/// Paths are repo-relative; the client builds the nested tree.
 async fn project_code_tree(Path(id): Path<String>, Query(q): Query<CodeTreeQuery>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
         let session_id = q
             .session_id
@@ -4579,9 +4456,6 @@ async fn project_code_tree(Path(id): Path<String>, Query(q): Query<CodeTreeQuery
         if ref_name.is_some() && session_id.is_some() {
             return Err(bad_request("ref and sessionId are mutually exclusive"));
         }
-        // Branch refs live in the shared object DB — any checkout resolves them;
-        // for a live listing the session's worktree is the live view when given
-        // (its untracked files the clone never sees), else the hub clone.
         let (root, root_kind) = resolve_checkout_root(&store, &project, session_id)?;
         let path = ref_name
             .is_none()
@@ -4620,10 +4494,7 @@ async fn project_code_tree(Path(id): Path<String>, Query(q): Query<CodeTreeQuery
 #[serde(rename_all = "camelCase")]
 struct ProjectFileQuery {
     path: String,
-    /// Chat session whose worktree holds the file. Absent (or the worktree
-    /// already pruned) falls back to the hub clone. Ignored when `ref` is given.
     session_id: Option<String>,
-    /// Branch to read the committed file from, instead of a live checkout.
     r#ref: Option<String>,
 }
 
@@ -4744,12 +4615,6 @@ fn decode_project_file_text(bytes: Vec<u8>, truncated: bool) -> (String, bool) {
     }
 }
 
-/// One file for the UI file viewer. With `ref`: the committed content on that
-/// branch (a streamed, capped `git cat-file` read), independent of any
-/// checkout. Without: the project's checkout — the chat session's worktree
-/// when `sessionId` is given, else the hub clone. Path is repo-relative;
-/// traversal outside the checkout is rejected. The response's `root` says
-/// which source actually answered, so the UI can flag fallback.
 async fn project_file(
     Path(id): Path<String>,
     Query(q): Query<ProjectFileQuery>,
@@ -4759,9 +4624,7 @@ async fn project_file(
         let (rel, rel_path) = validated_project_file_path(&q.path)?;
 
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let presentation = local::files::presentation_for_path(&rel);
         let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if let Some(name) = ref_name {
@@ -4786,9 +4649,6 @@ async fn project_file(
                     )))
                 };
             }
-            // Streamed + capped: a committed multi-GB blob must not become a
-            // multi-GB allocation. Missing path is an exit-code check inside
-            // the helper (`cat-file -e`) — no error-message parsing.
             return match local::git::file_bytes_at_capped(&root, &sha, &rel, FILE_READ_LIMIT)? {
                 Some((bytes, truncated)) => {
                     let (content, binary) = decode_project_file_text(bytes, truncated);
@@ -4815,7 +4675,6 @@ async fn project_file(
             };
         }
         let (root, root_kind) = resolve_checkout_root(&store, &project, q.session_id.as_deref())?;
-        // Canonicalize so symlinks can't escape the checkout.
         let full = match crate::paths::canonicalize(root.join(&rel_path)) {
             Ok(p) => p,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -4881,8 +4740,6 @@ async fn project_file(
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))?
 }
 
-/// Upper bound on a single save — generous room to grow past the read cap while
-/// still bounding one write.
 const FILE_WRITE_LIMIT: u64 = 8 * 1024 * 1024;
 
 /// True when a repo-relative path steps into the `.git` metadata dir — writing
@@ -4899,9 +4756,7 @@ fn touches_git_dir(rel_path: &std::path::Path) -> bool {
 struct WriteProjectFileReq {
     path: String,
     content: String,
-    /// Chat session whose worktree owns the file; absent writes the hub clone.
     session_id: Option<String>,
-    /// Exact version returned by the read endpoint. Older clients may omit it.
     expected_version: Option<String>,
 }
 
@@ -4954,7 +4809,6 @@ fn duplicate_file_name(name: &str, number: usize) -> String {
     }
 }
 
-/// API paths are `/`-separated; a Windows `PathBuf` would send backslashes back.
 #[cfg(windows)]
 fn api_rel_path(path: &std::path::Path) -> String {
     path.to_string_lossy().replace('\\', "/")
@@ -5074,9 +4928,7 @@ async fn manage_project_file(
     reject_if_moving(&state)?;
     blocking_api(move || {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let (root, root_kind) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
         if req.session_id.is_some() && root_kind == "clone" {
             return Err(bad_request(
@@ -5089,10 +4941,6 @@ async fn manage_project_file(
     .await
 }
 
-/// Overwrite an existing text file in the project's live checkout with edited
-/// content. Only the worktree/clone is writable — committed branch trees have no
-/// `ref` path here and stay read-only. Traversal and symlink escapes are
-/// rejected by canonicalizing the target and confirming it stays under the root.
 async fn write_project_file(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -5114,19 +4962,13 @@ async fn write_project_file(
             return Err(bad_request("not an editable text file"));
         }
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let (root, root_kind) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
-        // A session write that fell back to the clone means the worktree was
-        // pruned mid-edit — refuse rather than silently write another checkout.
         if req.session_id.is_some() && root_kind == "clone" {
             return Err(bad_request(
                 "this session's worktree is no longer available — reload the file",
             ));
         }
-        // Canonicalize the existing target so a symlinked path can't escape the
-        // checkout; a missing file means the editor's copy is stale.
         let full = match crate::paths::canonicalize(root.join(&rel_path)) {
             Ok(p) => p,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
@@ -5146,7 +4988,6 @@ async fn write_project_file(
         if full.is_dir() {
             return Err(bad_request("path is a directory"));
         }
-        // ponytail: external writers do not share a lock; add platform file coordination if this race becomes observable.
         if let Some(expected) = req.expected_version.as_deref() {
             let current = file_version_on_disk(&full)?;
             if current != expected {
@@ -5158,8 +4999,6 @@ async fn write_project_file(
         }
         std::fs::write(&full, req.content.as_bytes())
             .map_err(|e| ApiError::from(anyhow!("save failed: {e}")))?;
-        // The live channel polls on a tick; a save through the dashboard is
-        // told at once so a collaborator sees it without the wait.
         local::overleaf_live::nudge(&full);
         Ok(WriteProjectFileOutcome::Saved(json!({
             "ok": true,
@@ -5196,7 +5035,6 @@ struct OpenProjectFileReq {
     session_id: Option<String>,
 }
 
-/// Canonical path of a checkout-relative file, confined to the checkout root.
 fn confined_checkout_file(
     id: &str,
     req: &OpenProjectFileReq,
@@ -5207,9 +5045,7 @@ fn confined_checkout_file(
         return Err(bad_request(format!("cannot {verb} files under .git")));
     }
     let store = Store::open()?;
-    let project = store
-        .get_local_project(id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, id)?;
     let (root, _) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
     let full = match crate::paths::canonicalize(root.join(&rel_path)) {
         Ok(p) => p,
@@ -5222,9 +5058,6 @@ fn confined_checkout_file(
     Ok(full)
 }
 
-/// Open a checkout file in the machine's default app for its type (the user's
-/// editor for source files). Resolves the same worktree/clone the reader uses
-/// and confirms the file is inside it before handing the path to the OS opener.
 async fn open_project_file(
     Path(id): Path<String>,
     Json(req): Json<OpenProjectFileReq>,
@@ -5241,7 +5074,6 @@ async fn open_project_file(
     .await
 }
 
-/// Reveal a checkout file in the OS file manager; unlike open, directories are allowed.
 async fn reveal_project_file(
     Path(id): Path<String>,
     Json(req): Json<OpenProjectFileReq>,
@@ -5249,9 +5081,7 @@ async fn reveal_project_file(
     blocking_api(move || {
         let full = if req.path == "." {
             let store = Store::open()?;
-            let project = store
-                .get_local_project(&id)?
-                .ok_or_else(|| not_found("project"))?;
+            let project = local::resolve::resolve_project(&store, &id)?;
             resolve_checkout_root(&store, &project, req.session_id.as_deref())?.0
         } else {
             confined_checkout_file(&id, &req, "reveal")?
@@ -5263,8 +5093,6 @@ async fn reveal_project_file(
     .await
 }
 
-/// Whether this machine can compile at all, so the dashboard can render a real
-/// document by default and fall back to its approximate preview when it cannot.
 async fn latex_engine() -> ApiResult {
     blocking_api(move || {
         let engine = local::latex::find_engine();
@@ -5276,8 +5104,6 @@ async fn latex_engine() -> ApiResult {
     })
     .await
 }
-
-// --- overleaf ------------------------------------------------------------------
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -5291,14 +5117,10 @@ struct OverleafFileQ {
 struct OverleafFileReq {
     path: String,
     session_id: Option<String>,
-    /// Only on link: the project URL the user pasted.
     #[serde(default)]
     project: Option<String>,
-    /// Only on sync: how the user settled files both sides changed, keyed by
-    /// the checkout-relative path the panel showed them.
     #[serde(default)]
     resolve: std::collections::BTreeMap<String, String>,
-    /// Only on live: open the channel again after Overleaf refused it.
     #[serde(default)]
     retry: bool,
 }
@@ -5338,9 +5160,6 @@ struct SetOverleafTokenReq {
     token: String,
 }
 
-/// Stored as given: the bridge is the only thing that can say whether a token
-/// works, and it needs a project to say it about. `link_overleaf` is where a
-/// bad token surfaces.
 async fn set_overleaf_token(Json(req): Json<SetOverleafTokenReq>) -> ApiResult {
     blocking_api(move || {
         let token = req.token.trim().to_string();
@@ -5374,15 +5193,10 @@ async fn delete_overleaf_token() -> ApiResult {
 #[derive(Deserialize)]
 struct SetOverleafSessionReq {
     session: String,
-    /// The Overleaf site the cookie is for: the paper's linked host when the
-    /// panel asks, www.overleaf.com from Settings.
     #[serde(default)]
     host: Option<String>,
 }
 
-/// The browser session cookie the live channel signs in with. Like the token,
-/// only a connection can say whether it works; `start_overleaf_live` is where
-/// a stale one surfaces.
 async fn set_overleaf_session(Json(req): Json<SetOverleafSessionReq>) -> ApiResult {
     blocking_api(move || {
         let host = req.host.as_deref().unwrap_or(local::overleaf::CLOUD_HOST);
@@ -5402,15 +5216,10 @@ async fn delete_overleaf_session() -> ApiResult {
 
 #[derive(Deserialize)]
 struct ImportOverleafSessionReq {
-    /// The site to find a cookie for; the paper's linked host, or the cloud.
     #[serde(default)]
     host: Option<String>,
 }
 
-/// Read the session cookie from a signed-in browser on this machine, so the
-/// user need not paste it. Reading a Chromium store asks the Keychain for its
-/// key, which is the one prompt the user sees; a store with no Overleaf cookie
-/// is a 400 that tells them to sign in there or paste instead.
 async fn import_overleaf_session(Json(req): Json<ImportOverleafSessionReq>) -> ApiResult {
     blocking_api(move || {
         let host = req
@@ -5443,12 +5252,8 @@ fn overleaf_live_json(key: &str, status: Option<local::overleaf_live::Status>) -
     })
 }
 
-/// The live session a paper tab would use. Building it is also the
-/// permission check: a paper that is not linked, or a path that is not a
-/// paper, gets the same 400 the sync would.
 struct LiveTarget {
     project: local::overleaf::Project,
-    /// The paper's folder, canonical, as `resolve_project_tex` hands it out.
     dir: std::path::PathBuf,
     scope: local::overleaf_live::Scope,
 }
@@ -5459,7 +5264,6 @@ impl LiveTarget {
     }
 }
 
-/// The paper's folder — the Overleaf project's root, on disk.
 fn paper_dir(full: &std::path::Path) -> std::result::Result<&std::path::Path, ApiError> {
     full.parent()
         .ok_or_else(|| ApiError::from(anyhow!("{} has no parent directory", full.display())))
@@ -5486,8 +5290,6 @@ fn overleaf_live_target(
     })
 }
 
-/// Open the live channel for this paper, or keep it open: the tab calls this
-/// again while it stays on the file, and a session nobody asks after closes.
 async fn start_overleaf_live(
     Path(id): Path<String>,
     Json(req): Json<OverleafFileReq>,
@@ -5496,7 +5298,6 @@ async fn start_overleaf_live(
         let target = overleaf_live_target(&id, &req.path, req.session_id.as_deref())?;
         let (host, cookie) = local::overleaf_live::session()
             .ok_or_else(|| bad_request("Add an Overleaf session cookie in Settings first."))?;
-        // The cookie signs in to one site; it goes nowhere else.
         if host != target.project.live_host() {
             return Err(bad_request(format!(
                 "The saved session cookie is for {host}, but this paper is linked to a project on {}. Add one for that site.",
@@ -5534,9 +5335,6 @@ async fn overleaf_link(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -
     .await
 }
 
-/// Link this `.tex` to an Overleaf project, proving the account can reach it
-/// before the link is stored — so a plan without Git integration is reported
-/// here, once, rather than on every later push.
 async fn link_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>) -> ApiResult {
     blocking_api(move || {
         let (rel, _, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
@@ -5554,22 +5352,15 @@ async fn link_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>)
             root: String::new(),
         };
         store.set_overleaf_link(&id, &rel, &link)?;
-        // Relinked: nothing may keep writing the folder on the old project's
-        // behalf, and what was agreed with it says nothing about the new one.
         local::overleaf_live::stop_dir(paper_dir(&full)?);
         Ok(Json(overleaf_state_json(Some(&link))))
     })
     .await
 }
 
-/// Validates the path but does not resolve it: unlinking a paper that has since
-/// been deleted or renamed must still work, or the link would outlive any way
-/// to remove it.
 async fn unlink_overleaf(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> ApiResult {
     blocking_api(move || {
         let (rel, _) = validated_project_file_path(&q.path)?;
-        // An unlinked folder must stop following; the target only resolves
-        // while the paper still exists, which is the only time it could be.
         if let Ok(target) = overleaf_live_target(&id, &rel, q.session_id.as_deref()) {
             local::overleaf_live::stop_dir(&target.dir);
         }
@@ -5580,17 +5371,11 @@ async fn unlink_overleaf(Path(id): Path<String>, Query(q): Query<OverleafFileQ>)
     .await
 }
 
-/// Bring the paper and the linked Overleaf project into step, both ways. Like a
-/// failed compile, a refusal is the answer the user came for, so it comes back
-/// as a 400 carrying Overleaf's own words.
 async fn sync_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>) -> ApiResult {
     blocking_api(move || {
         let (rel, root, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
         let (token, link) = linked(&id, &rel)?;
         let root = root.to_string_lossy().to_string();
-        // An agreement reached against another checkout says nothing about this
-        // one: starting from none makes every difference a conflict, which is
-        // the safe direction when we cannot tell who moved.
         let baseline = if link.root == root {
             link.baseline.clone()
         } else {
@@ -5609,10 +5394,6 @@ async fn sync_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>)
                 resolutions.insert(path, how);
             }
         }
-        // The live channel writes the same files; it waits while the sync
-        // does, then starts again from what the sync agreed on.
-        // Held so the channel is let go even if the sync unwinds; a folder
-        // left paused would look live while syncing nothing.
         let paused = local::overleaf_live::pause(paper_dir(&full)?);
         let outcome = local::overleaf::collect(&full).and_then(|payload| {
             local::overleaf::sync(&payload, &project, &token, &baseline, &resolutions)
@@ -5644,9 +5425,6 @@ async fn sync_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>)
     .await
 }
 
-/// Whether Overleaf has moved since the last sync — one `ls-remote`, no clone,
-/// so a linked paper can be watched while its tab is open without a transfer
-/// every time.
 async fn overleaf_status(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> ApiResult {
     blocking_api(move || {
         let (rel, ..) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())?;
@@ -5658,7 +5436,6 @@ async fn overleaf_status(Path(id): Path<String>, Query(q): Query<OverleafFileQ>)
     .await
 }
 
-/// The token and link a sync needs, or the 400 that says which is missing.
 fn linked(
     id: &str,
     path: &str,
@@ -5671,10 +5448,6 @@ fn linked(
     Ok((token, link))
 }
 
-/// The no-plan path: a page that posts the paper straight into a new Overleaf
-/// project. Served rather than built in the browser because the files it
-/// carries are read from the checkout, and returned as HTML because Overleaf
-/// takes them as a form POST.
 async fn overleaf_upload(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> Response {
     let built = tokio::task::spawn_blocking(move || {
         let (_, _, full) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())
@@ -5701,11 +5474,6 @@ async fn overleaf_upload(Path(id): Path<String>, Query(q): Query<OverleafFileQ>)
     }
 }
 
-/// Resolve a checkout `.tex` to (normalized repo-relative path, checkout root,
-/// canonical file). Confines the path exactly like `open_project_file`, and
-/// refuses a session whose worktree is gone for the same reason
-/// `write_project_file` does: both compiling and syncing act on the file the
-/// user is actually editing.
 fn resolve_project_tex(
     id: &str,
     path: &str,
@@ -5719,9 +5487,7 @@ fn resolve_project_tex(
         return Err(bad_request("not a .tex file"));
     }
     let store = Store::open()?;
-    let project = store
-        .get_local_project(id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, id)?;
     let (root, root_kind) = resolve_checkout_root(&store, &project, session_id)?;
     if session_id.is_some() && root_kind == "clone" {
         return Err(bad_request(
@@ -5749,19 +5515,12 @@ struct CompileLatexReq {
     session_id: Option<String>,
 }
 
-/// Compile a checkout `.tex` file to a PDF beside it with the machine's own
-/// LaTeX engine, so the dashboard's approximate preview has an exact
-/// counterpart. Resolves and confines the path exactly like `open_project_file`;
-/// a compile failure is a 200 carrying the log, not an error — the log is the
-/// answer the user came for.
 async fn compile_project_latex(
     Path(id): Path<String>,
     Json(req): Json<CompileLatexReq>,
 ) -> ApiResult {
     blocking_api(move || {
         let (_, root, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
-        // Asked here rather than inside `compile` so a machine that cannot build
-        // *this* document gets a 400 with the install hint instead of a 500.
         if let Some(hint) = local::latex::missing_toolchain(&full) {
             return Err(bad_request(hint));
         }
@@ -5795,9 +5554,6 @@ enum RawProjectFileSource {
     },
 }
 
-/// Byte-exact checkout file for browser-native media previews. It resolves the
-/// same worktree/clone/branch source as `project_file`, but streams instead of
-/// decoding or buffering the file in the API process.
 async fn project_raw_file(
     Path(id): Path<String>,
     Query(q): Query<ProjectFileQuery>,
@@ -5807,9 +5563,7 @@ async fn project_raw_file(
     let source = tokio::task::spawn_blocking(move || {
         let (rel, rel_path) = validated_project_file_path(&q.path)?;
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if let Some(name) = ref_name {
             let (root, _) = resolve_checkout_root(&store, &project, None)?;
@@ -5817,8 +5571,6 @@ async fn project_raw_file(
                 .ok_or_else(|| not_found("branch"))?;
             let size =
                 local::git::file_size_at(&root, &sha, &rel)?.ok_or_else(|| not_found("file"))?;
-            // `rel` is right here: git never follows a symlink in a tree, it
-            // serves the blob at that path.
             return Ok((
                 rel.clone(),
                 RawProjectFileSource::Git {
@@ -5889,13 +5641,6 @@ struct AbsoluteFileQuery {
     path: String,
 }
 
-/// Validate an absolute-path request and resolve a leading `~`/`~/` to the home
-/// dir (the shell never expands it for us, and agents inline `~/…` paths). The
-/// display string stays as typed — it's what the tab shows and what the agent
-/// wrote; only the returned `PathBuf` is home-expanded. `~otheruser` is left
-/// alone and simply fails the absolute check. The bind is loopback-only and the
-/// server runs as the user, so any file the user could read is fair game — this
-/// only rejects malformed input, not location.
 fn validated_absolute_file_path(
     path: &str,
 ) -> std::result::Result<(String, std::path::PathBuf), ApiError> {
@@ -5915,12 +5660,6 @@ fn validated_absolute_file_path(
     Ok((trimmed.to_string(), resolved))
 }
 
-/// One file by absolute path, for the UI file viewer — the escape hatch for a
-/// file an agent references that lives outside the project's checkout and
-/// artifacts (e.g. `/Users/me/.ssh/config`). Same decoded/capped body shape as
-/// `project_file`; `root: "abs"`. Loopback-only and no auth, so it reads
-/// whatever the user running `orx up` can read — matching how the raw variant
-/// and the OS-open endpoint already expose the local disk.
 async fn absolute_file(
     Query(q): Query<AbsoluteFileQuery>,
 ) -> std::result::Result<Json<ProjectFileResponse>, ApiError> {
@@ -5989,9 +5728,6 @@ async fn absolute_file(
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))?
 }
 
-/// Byte-exact absolute-path file for browser-native media previews and
-/// downloads — the streamed counterpart to `absolute_file`, mirroring
-/// `project_raw_file` for arbitrary on-disk paths.
 async fn absolute_raw_file(
     Query(q): Query<AbsoluteFileQuery>,
     method: Method,
@@ -6012,8 +5748,6 @@ async fn absolute_raw_file(
             }
             let file = std::fs::File::open(&full)
                 .map_err(|e| ApiError::from(anyhow!("read failed: {e}")))?;
-            // The resolved path: a symlink must not let the requested name
-            // dictate the type of another file's contents.
             Ok((full.to_string_lossy().into_owned(), file))
         },
     )
@@ -6032,20 +5766,11 @@ async fn absolute_raw_file(
     .map_err(ApiError::from)
 }
 
-// --- project artifacts ----------------------------------------------------
-
-/// Listing of the project's artifacts dir — the filesystem is the source of
-/// truth; this scans it fresh on every call (and creates it if missing).
 async fn list_artifacts(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
-        let _admission = state
-            .project_lifecycle
-            .admit(&id)
-            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let listing = local::files::list(&project)?;
         Ok(Json(json!(listing)))
     })
@@ -6057,16 +5782,10 @@ async fn manage_artifact_file(
     Path(id): Path<String>,
     Json(req): Json<ManageFileReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     blocking_api(move || {
-        let _admission = state
-            .project_lifecycle
-            .admit(&id)
-            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let root = local::files::ensure_dir(&project)?;
         let path = manage_local_file(&root, &req.path, req.action, req.new_name.as_deref(), false)?;
         Ok(Json(json!({ "ok": true, "path": path })))
@@ -6084,23 +5803,15 @@ struct ArtifactRevealReq {
     path: String,
 }
 
-/// Reveal an artifact file or folder in the OS file manager. Unlike checkout
-/// reveals, this resolves inside the project's artifacts directory.
 async fn reveal_artifact_file(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(req): Json<ArtifactRevealReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     blocking_api(move || {
-        let _admission = state
-            .project_lifecycle
-            .admit(&id)
-            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let full = local::files::file_path(&project, &req.path)
             .map_err(|e| ApiError::from(anyhow!("could not resolve artifact: {e}")))?;
         crate::editors::reveal_in_file_manager(&full)
@@ -6110,30 +5821,21 @@ async fn reveal_artifact_file(
     .await
 }
 
-/// Delete a file or folder in the artifacts dir, by relative path.
 async fn delete_artifact(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Query(q): Query<ArtifactPathQuery>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
     blocking_api(move || {
-        let _admission = state
-            .project_lifecycle
-            .admit(&id)
-            .ok_or_else(|| bad_request("project deletion is in progress"))?;
+        let _admission = state.admit_project(&id)?;
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         local::files::delete_entry(&project, &q.path)?;
         Ok(Json(json!({ "ok": true })))
     })
     .await
 }
 
-/// Raw artifact bytes, by directory-relative path. `no-cache`: the same path can
-/// be rewritten in place on disk.
 async fn serve_artifact(
     Path(id): Path<String>,
     Query(q): Query<ArtifactPathQuery>,
@@ -6142,9 +5844,7 @@ async fn serve_artifact(
 ) -> std::result::Result<Response, ApiError> {
     let (type_path, file) = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
-        let project = store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &id)?;
         let path = local::files::file_path(&project, &q.path).map_err(|_| not_found("file"))?;
         let file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
         let metadata = file
@@ -6153,7 +5853,6 @@ async fn serve_artifact(
         if !metadata.is_file() {
             return Err(not_found("file"));
         }
-        // `file_path` canonicalized: type the response by what it resolved to.
         Ok((path.to_string_lossy().into_owned(), file))
     })
     .await
@@ -6171,13 +5870,11 @@ async fn serve_artifact(
     .map_err(ApiError::from)
 }
 
-/// Keep update checks and telemetry delivery running for long-lived dashboards.
 fn spawn_background_tasks(check_updates: bool) {
     if check_updates {
         tokio::spawn(async {
             loop {
                 updates::periodic_update_pass().await;
-                // Re-read each minute, so flipping the channel or the Linear switch takes effect now.
                 let checked = tokio::time::Instant::now();
                 while checked.elapsed() < updates::periodic_check_interval() {
                     tokio::time::sleep(Duration::from_secs(60)).await;
@@ -6193,11 +5890,7 @@ fn spawn_background_tasks(check_updates: bool) {
     });
 }
 
-#[cfg(test)]
-static ACTIVE_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-/// Requests, terminals and background operations in flight, which an automatic restart would cut off.
 static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// An automatic restart is checking for idleness; new requests wait it out.
 static DRAINING: AtomicBool = AtomicBool::new(false);
 static IDLE_EXIT: AtomicBool = AtomicBool::new(false);
 
@@ -6232,10 +5925,18 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
     if IDLE_EXIT.load(Ordering::SeqCst) {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    // A held approval is posted again by its tool call and finds its card, so a restart carries it over.
+    let path = request.uri().path();
+    let path = path
+        .strip_prefix("/_orx/workspaces/")
+        .and_then(|rest| rest.find('/').map(|slash| &rest[slash..]))
+        .unwrap_or(path);
     if matches!(
-        request.uri().path(),
-        "/api/events" | "/api/v2/events" | "/api/v2/hello" | "/api/internal/permissions"
+        path,
+        "/api/events"
+            | "/api/run-events"
+            | "/api/v2/hello"
+            | "/api/internal/permissions"
+            | "/api/headless/stop-if-idle"
     ) {
         return next.run(request).await;
     }
@@ -6248,7 +5949,6 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
             )
             .into_response();
         };
-        // `orx mcp` sends a cut `wait` to the next server, so its long poll holds off no restart.
         let waits = serde_json::from_slice::<Value>(&bytes)
             .is_ok_and(|call| call["method"] == "tools/call" && call["params"]["name"] == "wait");
         let request = axum::extract::Request::from_parts(parts, axum::body::Body::from(bytes));
@@ -6279,8 +5979,6 @@ pub(crate) async fn track_active(request: axum::extract::Request, next: Next) ->
     })
 }
 
-/// A response body that stays `Active` until hyper has sent or dropped it, so a
-/// file still streaming after its handler returned isn't cut off by a restart.
 struct ActiveBody {
     body: axum::body::Body,
     _active: Active,
@@ -6310,14 +6008,11 @@ impl axum::body::HttpBody for ActiveBody {
 const ORPHANED_RUN_SCAN_INTERVAL: Duration = Duration::from_secs(60);
 const REMOTE_CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
 
-/// Background task so a large first reclaim never delays startup; it releases the gate between passes.
 async fn reclaim_orphaned_run_artifacts(
     moving: Arc<AtomicBool>,
     gate: Arc<tokio::sync::Mutex<()>>,
 ) {
-    // Demo prewarm skips itself when the gate is contended at startup.
     tokio::time::sleep(Duration::from_secs(5)).await;
-    // Orphans and sweep failures already logged, so a stuck one logs once.
     let mut reported = HashSet::new();
     loop {
         let mut more = false;
@@ -6376,7 +6071,6 @@ async fn reclaim_orphaned_run_artifacts(
     }
 }
 
-/// Runs `f` on a fresh store under the data-dir gate; `None` while the data dir is moving.
 pub(crate) async fn with_gated_store<T: Send + 'static>(
     moving: &AtomicBool,
     gate: &tokio::sync::Mutex<()>,
@@ -6396,9 +6090,7 @@ pub(crate) async fn with_gated_store<T: Send + 'static>(
     )
 }
 
-/// Removes queued remote run dirs; the gate is held only around store access, never over SSH.
 async fn reclaim_remote_run_dirs(moving: Arc<AtomicBool>, gate: Arc<tokio::sync::Mutex<()>>) {
-    // Startup's own SSH traffic (supervisor adoption, settings checks) goes first.
     tokio::time::sleep(Duration::from_secs(30)).await;
     let mut reported = HashSet::new();
     let mut plan_error = None;
@@ -6425,7 +6117,6 @@ async fn reclaim_remote_run_dirs(moving: Arc<AtomicBool>, gate: Arc<tokio::sync:
                         Some(Err(error)) => {
                             eprintln!("orx up: could not record remote cleanup: {error}")
                         }
-                        // Unrecorded entries stay due and removal is idempotent.
                         None => {}
                     }
                 }
@@ -6443,14 +6134,11 @@ async fn reclaim_remote_run_dirs(moving: Arc<AtomicBool>, gate: Arc<tokio::sync:
     }
 }
 
-/// Relaunch into an update installed underneath this server once that interrupts nothing,
-/// so a long-lived `orx up` stops launching runs and building sandboxes with old code.
 fn spawn_restart_when_idle(state: AppState) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(UPDATE_SAMPLE_INTERVAL).await;
             let status = updates::status();
-            // The cache can claim an install the exec target doesn't have; never restart in a loop.
             if !(status.auto_update
                 && status.restart_required
                 && (updates::deferred_update_due() || updates::updated_exe_on_disk().await))
@@ -6465,13 +6153,8 @@ fn spawn_restart_when_idle(state: AppState) {
     });
 }
 
-/// Serializes restart attempts; true once one committed, after which nothing reopens admission.
 static RESTART_COMMITTED: tokio::sync::Mutex<bool> = tokio::sync::Mutex::const_new(false);
 
-/// Stop admitting work and commit to a restart if nothing it would cut off is in flight
-/// beyond `own_requests` (the caller's), save for chat turns when `stop_agents`. Turns the next
-/// server resumes, terminals and remote sessions carry over. Otherwise admits again and says
-/// what holds the restart back.
 async fn begin_restart(
     state: &AppState,
     own_requests: usize,
@@ -6491,7 +6174,7 @@ async fn begin_restart(
     } else if state.remote_sessions.list().await.iter().any(|session| {
         matches!(
             session.status,
-            RemoteSessionStatus::Applying | RemoteSessionStatus::Updating
+            RemoteSessionStatus::Applying | RemoteSessionStatus::Restarting
         )
     }) {
         Some("OpenResearch is installing on a remote machine.")
@@ -6509,12 +6192,8 @@ async fn begin_restart(
     Ok(())
 }
 
-/// Once a day, keep each agent orx can install current: through the user's own
-/// updater, else with orx's copy (`harness_setup::keep_current`). OpenCode is
-/// installed when missing, for its free models.
 fn spawn_agent_updates(state: AppState) {
     tokio::spawn(async move {
-        // Startup detection's probes go first.
         tokio::time::sleep(Duration::from_secs(60)).await;
         loop {
             update_agents(&state, |harness| {
@@ -6526,11 +6205,6 @@ fn spawn_agent_updates(state: AppState) {
     });
 }
 
-/// One pass of [`spawn_agent_updates`]. An agent signed out on every account
-/// is left alone, so its vendor's release feed hears only from agents in use;
-/// one whose sign-in is unknown is still kept current. OpenCode is never left
-/// alone, since its free models need no sign-in. A runtime follows the agent
-/// that installs it.
 async fn update_agents<F>(state: &AppState, keep_current: impl Fn(&'static str) -> F)
 where
     F: std::future::Future<Output = crate::error::Result<bool>>,
@@ -6581,9 +6255,6 @@ where
     }
 }
 
-/// Startup summary of detected coding agents. Never blocks. It goes through
-/// the same locked cache path as `/api/harnesses`, so the dashboard's first
-/// call serves the preflight result instead of launching a second sweep.
 fn spawn_agent_preflight(state: AppState) {
     tokio::spawn(async move {
         let payload = harnesses_payload(&state, &HarnessQuery::default()).await;
@@ -6613,9 +6284,6 @@ fn spawn_agent_preflight(state: AppState) {
             })
             .collect();
         eprintln!("orx up: agents: {}", line.join(" · "));
-        // The provisional pass can't vouch for readiness — this detached task
-        // waits out the catalog fill before deciding there's really nothing
-        // usable, so the warning reflects the settled answer.
         let mut settled = payload;
         for _ in 0..45 {
             if !payload_is_provisional(&settled) {
@@ -6627,8 +6295,6 @@ fn spawn_agent_preflight(state: AppState) {
         let any_ready = settled["harnesses"]
             .as_array()
             .is_some_and(|all| all.iter().any(|h| h["agentReady"].as_bool() == Some(true)));
-        // Still provisional after 45s means the fill never converged — stay
-        // silent rather than guess "nothing ready" from clamped entries.
         if !payload_is_provisional(&settled) && !any_ready {
             eprintln!(
                 "orx up: warning: no coding agent ready — install Claude Code, Codex, OpenCode, Cursor or Antigravity, then connect a local model or sign in."
@@ -6637,12 +6303,6 @@ fn spawn_agent_preflight(state: AppState) {
     });
 }
 
-/// A signed-out harness is the only state that needs polling. Normal turns and
-/// healthy idle sessions do no auth work; this loop merely notices a login the
-/// user completed separately and wakes the UI immediately. The cache is left
-/// alone: served payloads get the live auth snapshot overlaid on the way out,
-/// the ready-claude gate re-detects a promoted login, and a wholesale clear
-/// here used to discard in-flight catalog fills on every flap.
 fn spawn_claude_auth_monitor(
     chat: Arc<ChatHost>,
     claude: Arc<local::claude::ClaudeHost>,
@@ -6697,17 +6357,12 @@ fn spawn_claude_auth_monitor(
     });
 }
 
-// --- env var settings -------------------------------------------------------
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct EnvQuery {
     project_id: Option<String>,
 }
 
-/// `~/.openresearch/env`, values masked, and with a project its own variables.
-/// `inProcessEnv` flags keys also set in orx up's own environment, which wins
-/// for agents.
 fn env_settings_json(project_id: Option<&str>) -> Result<Value> {
     let store = Store::open()?;
     let descriptions = store.env_descriptions()?;
@@ -6746,11 +6401,8 @@ async fn env_settings(Query(scope): Query<EnvQuery>) -> ApiResult {
 #[serde(rename_all = "camelCase")]
 struct SetEnvVarReq {
     key: String,
-    /// Absent keeps the saved value, to change only the description.
     value: Option<String>,
-    /// Absent keeps the saved description; empty clears it.
     description: Option<String>,
-    /// Saves the variable for this project instead of every project.
     project_id: Option<String>,
 }
 
@@ -6760,7 +6412,6 @@ fn valid_env_key(key: &str) -> bool {
         && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Why `key` cannot be saved, in words for the user.
 pub(super) fn env_key_error(key: &str) -> Option<String> {
     if !valid_env_key(key) {
         return Some(format!(
@@ -6790,9 +6441,7 @@ async fn set_env_var(State(state): State<AppState>, Json(req): Json<SetEnvVarReq
         let store = Store::open()?;
         let project = req.project_id.as_deref();
         if let Some(project) = project {
-            if store.get_local_project(project)?.is_none() {
-                return Err(ApiError(StatusCode::NOT_FOUND, "project not found".into()));
-            }
+            local::resolve::resolve_project(&store, project)?;
         }
         let saved = match project {
             Some(project) => store.project_env(project)?.iter().any(|var| var.key == key),
@@ -6814,7 +6463,6 @@ async fn set_env_var(State(state): State<AppState>, Json(req): Json<SetEnvVarReq
     })
     .await
     .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
-    // OpenCode turns providers on from keys in its environment.
     if rechecks {
         recheck_opencode(&state).await;
     }
@@ -6851,11 +6499,6 @@ async fn delete_env_var(
     Ok(response)
 }
 
-// --- data directory ---------------------------------------------------------
-
-/// Current data-dir state for the Storage settings card: where it resolves,
-/// whether that's the default, the path we'd fall back to, and *why* it resolves
-/// where it does (so the UI can lock the field when `$ORX_DATA_DIR` forces it).
 fn data_dir_json() -> Value {
     use crate::store::DataDirSource;
     let current = crate::store::data_dir();
@@ -6864,10 +6507,7 @@ fn data_dir_json() -> Value {
     json!({
         "current": current.to_string_lossy(),
         "defaultPath": default.to_string_lossy(),
-        // "On the fallback chain" = no explicit choice (env pin or saved config).
-        // Env can happen to equal the default path but is still a forced override.
         "isDefault": matches!(source, DataDirSource::Xdg | DataDirSource::Default),
-        // env | config | xdg | default — env means a forced override (read-only).
         "source": source,
     })
 }
@@ -6883,8 +6523,6 @@ struct DataDirReq {
     path: String,
 }
 
-/// Reject a mutation when `$ORX_DATA_DIR` is forcing the path — the config value
-/// would be shadowed, so honoring the request would silently do nothing.
 fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
     if crate::store::data_dir_source() == crate::store::DataDirSource::Env {
         return Err(ApiError(
@@ -6897,8 +6535,6 @@ fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
     Ok(())
 }
 
-/// Pre-flight a candidate path for a **move** without committing: absolute? empty
-/// target? room? Returns `{ ok, error?, treeBytes, freeBytes?, sameFilesystem }`.
 async fn validate_data_dir(Json(req): Json<DataDirReq>) -> ApiResult {
     use crate::local::datadir::TargetIntent;
     let path = req.path.trim().to_string();
@@ -6923,11 +6559,6 @@ async fn validate_data_dir(Json(req): Json<DataDirReq>) -> ApiResult {
     .map_err(|e| ApiError::from(anyhow!("validate task failed: {e}")))?
 }
 
-/// Set the data dir *without moving* — for onboarding on an empty install, or
-/// reconnecting to an already-populated location (a second machine, after config
-/// loss). The UI routes here only when the current dir has nothing to migrate;
-/// otherwise it calls `/move`. Uses `TargetIntent::Set`, which (unlike `Move`)
-/// permits a populated existing dir since nothing is copied.
 async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>) -> ApiResult {
     use crate::local::datadir::TargetIntent;
     reject_if_moving(&state)?;
@@ -6936,7 +6567,6 @@ async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>
     if path.is_empty() {
         return Err(bad_request("path is required"));
     }
-    // Validate before persisting so we never store a bad path.
     let validate_path = path.clone();
     tokio::task::spawn_blocking(move || {
         crate::local::datadir::validate_target(
@@ -6965,20 +6595,6 @@ async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>
     Ok(Json(data_dir_json()))
 }
 
-/// Relocate the data dir to `path`, streaming `datadir.move.*` progress events
-/// over `/api/events`. Returns 202 immediately; the UI watches the SSE stream.
-///
-/// Concurrency safety: sets `data_dir_move_in_progress` *first*, then refuses
-/// (409) if a run or chat turn is already active. The substantive store-mutating
-/// handlers (`send`/`launch`, project/experiment/chat CRUD, file delete,
-/// `set_data_dir`) check the flag on entry and back off, so once the move is
-/// underway nothing new writes the store. Even the residual races don't lose
-/// data: a request that passed its own flag check in the tiny window before this
-/// one set the flag — or an unguarded incidental write (an `open_project`
-/// timestamp touch, an `ssh_preflight` test row) — lands in the *old* dir, but
-/// the cross-filesystem path never deletes it (it's returned as `oldPathLeft`),
-/// so the write is preserved there; only the atomic same-filesystem rename
-/// consumes the old dir, and that path has no copy window.
 async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>) -> Response {
     use crate::local::datadir::TargetIntent;
     use std::sync::atomic::Ordering;
@@ -6991,8 +6607,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         return bad_request("path is required").into_response();
     }
 
-    // Claim the move slot first (compare-exchange): only one move at a time, and
-    // once claimed, new turns/launches see the flag and back off.
     if state
         .data_dir_move_in_progress
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
@@ -7005,7 +6619,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         .into_response();
     }
 
-    // Helper to release the slot on any early return.
     let release = |state: &AppState| {
         state
             .data_dir_move_in_progress
@@ -7020,7 +6633,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         return ApiError(StatusCode::CONFLICT, error.to_string()).into_response();
     }
     let (move_store, move_lock) = match Store::open().and_then(|store| {
-        let lock = store.acquire_data_dir_move_lock()?;
+        let lock = crate::store::acquire_data_dir_move_lock()?;
         Ok((store, lock))
     }) {
         Ok(claim) => claim,
@@ -7052,8 +6665,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         }
     };
 
-    // In-flight guard: block if a chat turn or a run is active right now. (The
-    // flag we just set prevents *new* ones from starting past this point.)
     let busy = state.chat.busy_sessions().await;
     let active_runs = tokio::task::spawn_blocking(active_run_count)
         .await
@@ -7074,7 +6685,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         .into_response();
     }
 
-    // A terminal's keeper lives in the data directory; moving it would cut the shell off.
     let entries = match crate::keep::entries() {
         Ok(entries) => entries,
         Err(error) => {
@@ -7107,7 +6717,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         .into_response();
     }
 
-    // Validate before kicking off the background move.
     let vpath = path.clone();
     let validated = tokio::task::spawn_blocking(move || {
         crate::local::datadir::validate_target(std::path::Path::new(&vpath), TargetIntent::Move)
@@ -7145,8 +6754,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     };
 
     let chat = state.chat.clone();
-    // Provider-native SQLite/session stores now live inside this directory.
-    // Close every idle harness child before the filesystem begins moving it.
     chat.shutdown_harnesses().await;
     local::chat::stop_kept(
         |owner| !matches!(owner, Some(crate::keep::Owner::Terminal { .. })),
@@ -7154,8 +6761,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     )
     .await;
 
-    // Spawn the move on a blocking task (it does synchronous FS work); forward
-    // throttled progress onto the SSE broadcast, clear the flag when done.
     let flag = state.data_dir_move_in_progress.clone();
     let dashboard_locks = state.dashboard_locks.clone();
     let (restart, reopen) = (state.restart.clone(), state.reopen.clone());
@@ -7165,9 +6770,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         let _move_lock = move_lock;
         use crate::local::datadir::MoveProgress;
         let chat_for_progress = chat.clone();
-        // Throttle: forward at most one progress event per ~120ms of copy, but
-        // always emit phase edges (copied==0 or ==total) so the first/last tick
-        // of every phase gets through.
         let last = std::sync::Mutex::new(0i64);
         let on_progress = move |p: MoveProgress| {
             let now = crate::store::now_ms();
@@ -7187,7 +6789,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         match result {
             Ok(Ok(outcome)) => {
                 dashboard_locks.lock().unwrap().push(next_lock);
-                // Close any child spawned while a cross-filesystem copy ran.
                 chat.shutdown_harnesses().await;
                 chat.emit_event("datadir.move.done", json!(outcome));
                 reopen.store(true, Ordering::SeqCst);
@@ -7198,8 +6799,6 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
                 json!({ "error": format!("move task panicked: {e}") }),
             ),
         }
-        // A cross-filesystem copy retains the source DB, while a rename removes
-        // it. Avoid reopening a removed source path and recreating it.
         if source_data_dir.exists() {
             if let Ok(store) = Store::open_at(source_data_dir) {
                 let _ = store.release_data_dir_move(&move_token);
@@ -7217,17 +6816,23 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
 }
 
-/// Count runs currently in an active state (`starting`/`running`), for the
-/// data-dir move's in-flight guard. SQL-side and unbounded (see
-/// `Store::count_active_runs`).
 fn active_run_count() -> usize {
     Store::open()
         .and_then(|s| s.count_active_runs())
         .unwrap_or(0)
 }
 
-/// Refuse an operation that would write the store while a data-dir move is in
-/// progress — the move relies on nothing new touching the old dir mid-flight.
+impl AppState {
+    fn admit_project(
+        &self,
+        project_id: &str,
+    ) -> std::result::Result<ProjectAdmissionLease, ApiError> {
+        let admission = self.project_lifecycle.admit(project_id)?;
+        reject_if_moving(self)?;
+        Ok(admission)
+    }
+}
+
 fn reject_if_moving(state: &AppState) -> std::result::Result<(), ApiError> {
     if state
         .data_dir_move_in_progress
@@ -7251,7 +6856,6 @@ fn reject_if_stopping(state: &AppState) -> std::result::Result<(), ApiError> {
     Ok(())
 }
 
-/// Older dashboards on a remote host still read and toggle this.
 async fn run_engine_settings() -> ApiResult {
     Ok(Json(json!({"enabled": true, "forcedBy": null})))
 }
@@ -7261,8 +6865,6 @@ async fn set_run_engine() -> ApiResult {
         "Every build now uses the new experiment engine; update this app to remove the switch.",
     ))
 }
-
-// --- git settings -----------------------------------------------------------
 
 fn git_out(args: &[&str]) -> Option<String> {
     let out = local::git::git_command().args(args).output().ok()?;
@@ -7360,9 +6962,6 @@ async fn set_git_settings(Json(req): Json<SetGitSettingsReq>) -> ApiResult {
     .map_err(|e| ApiError::from(anyhow!("git task failed: {e}")))?
 }
 
-// --- telemetry settings -----------------------------------------------------
-
-/// Effective eligibility plus the saved preference controlled by the switch.
 fn telemetry_settings_json() -> Value {
     let preference_enabled = crate::telemetry::preference_enabled();
     match crate::telemetry::effective_disabled_reason() {
@@ -7383,9 +6982,6 @@ async fn telemetry_settings() -> ApiResult {
         .map_err(|e| ApiError::from(anyhow!("telemetry task failed: {e}")))?
 }
 
-/// A product event raised by the UI rather than by a command. Every field is
-/// matched against a fixed allowlist in `telemetry`, so this local endpoint
-/// cannot emit arbitrary telemetry.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UiEventReq {
@@ -7416,6 +7012,8 @@ struct UiEventReq {
     free: Option<bool>,
     #[serde(default)]
     pane: Option<String>,
+    #[serde(default)]
+    announcement: Option<String>,
 }
 
 async fn record_ui_event(Json(req): Json<UiEventReq>) -> ApiResult {
@@ -7458,6 +7056,11 @@ async fn record_ui_event(Json(req): Json<UiEventReq>) -> ApiResult {
                 (&req.section, &req.model, &req.harness, req.new, req.free)
             {
                 crate::telemetry::capture_model_picked(section, model, harness, new, free);
+            }
+        }
+        "announcement" => {
+            if let (Some(id), Some(action)) = (&req.announcement, &req.action) {
+                crate::telemetry::capture_announcement(id, action);
             }
         }
         "pane_opened" => {
@@ -7534,8 +7137,6 @@ async fn set_dashboard_locale(Json(SetLocaleReq { locale }): Json<SetLocaleReq>)
     .map_err(|e| ApiError::from(anyhow!("locale task failed: {e}")))?
 }
 
-// --- updates -----------------------------------------------------------------
-
 async fn update_status() -> ApiResult {
     tokio::task::spawn_blocking(|| Ok(Json(json!(updates::status()))))
         .await
@@ -7568,7 +7169,9 @@ struct SetUpdateChannelReq {
 }
 
 async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
-    if !updates::current_channel().is_ok_and(|channel| channel.has_release_channels()) {
+    if !updates::current_channel()
+        .is_ok_and(super::super::updates::InstallChannel::has_release_channels)
+    {
         return Err(bad_request(
             "Update channels are available for desktop apps.",
         ));
@@ -7610,21 +7213,24 @@ async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
     Ok(Json(json!(updates::status())))
 }
 
-/// Apply an update now, for the user who doesn't want to wait for the next
-/// periodic pass. Runs the same detached updater, so it can't race one already
-/// in flight — the updater's file lock settles that.
 async fn apply_update() -> ApiResult {
-    updates::apply_now().await?;
+    updates::apply_now(true).await?;
     Ok(Json(json!(updates::status())))
 }
 
-/// Whether quitting would interrupt work or close a page someone has open.
 async fn app_window_state() -> ApiResult {
     Ok(Json(json!({ "busy": api_v2::busy().await? })))
 }
 
-/// The window's quit, once nothing pending holds it or the user chose to quit anyway: asks the
-/// runs that need OpenResearch open to stop, then stops everything else and exits. Answers first.
+async fn stop_headless_if_idle(api: Arc<api_v2::Api>) -> ApiResult {
+    let stopping = stop_admitting_if_idle(&api).await?;
+    if stopping {
+        eprintln!("orx up: stopping for `orx delete`");
+        SHUTDOWN_REQUESTED.notify_one();
+    }
+    Ok(Json(json!({ "stopping": stopping })))
+}
+
 async fn quit_app_window() -> StatusCode {
     tokio::spawn(async {
         api_v2::force_stop_runs().await;
@@ -7633,10 +7239,6 @@ async fn quit_app_window() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
-/// Relaunch into the copy the updater already installed. Answers first, then
-/// restarts, so the dashboard learns the request landed before the connection
-/// drops; it reloads once the new server is up.
-/// Sent by the dashboard once the user agreed to stop the agents that are working; older pages post no body.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct RestartReq {
@@ -7657,7 +7259,6 @@ async fn restart_after_update(
             "no newer orx is installed to restart into".into(),
         ));
     };
-    // A dashboard poll landing alongside the click is not work worth refusing over.
     let mut began = Err("");
     for _ in 0..10 {
         began = begin_restart(&state, 1, stop_agents).await;
@@ -7682,13 +7283,10 @@ async fn restart_after_update(
 
 #[derive(Deserialize)]
 struct InstallCliReq {
-    /// Replace an `orx` that is already on PATH. The card only sends this after
-    /// showing the user what it would displace.
     #[serde(default)]
     force: bool,
 }
 
-/// Link the app's `orx` onto the user's PATH (Settings → Updates).
 async fn install_cli(Json(req): Json<InstallCliReq>) -> ApiResult {
     let installed =
         tokio::task::spawn_blocking(move || crate::commands::install_cli::install(req.force))
@@ -7781,9 +7379,7 @@ async fn ui_state(State(state): State<AppState>) -> ApiResult {
 async fn project_ui_state(Path(id): Path<String>) -> ApiResult {
     tokio::task::spawn_blocking(move || -> ApiResult {
         let store = Store::open()?;
-        store
-            .get_local_project(&id)?
-            .ok_or_else(|| not_found("project"))?;
+        local::resolve::resolve_project(&store, &id)?;
         Ok(Json(json!(store.project_workspace_state(&id)?)))
     })
     .await
@@ -7796,7 +7392,9 @@ async fn set_project_ui_state(
 ) -> ApiResult {
     workspace.validate().map_err(bad_request)?;
     tokio::task::spawn_blocking(move || -> ApiResult {
-        if !Store::open()?.set_project_workspace_state(&id, &workspace)? {
+        let store = Store::open()?;
+        if !store.set_project_workspace_state(&id, &workspace)? {
+            local::resolve::resolve_project(&store, &id)?;
             return Err(not_found("project"));
         }
         Ok(Json(json!(workspace)))
@@ -7815,7 +7413,6 @@ struct SetUiStateReq {
     workspace: Option<GlobalWorkspaceState>,
     nested_delegation: Option<bool>,
     opencode_free_models: Option<bool>,
-    /// `provider/model`, or empty for the chat's own.
     opencode_review_model: Option<String>,
     favorite_models: Option<Vec<String>>,
     hidden_models: Option<Vec<String>>,
@@ -7829,6 +7426,7 @@ struct SetUiStateReq {
     seen_nudges: Option<Vec<String>>,
     #[serde(default, deserialize_with = "double_option")]
     machine_icon: Option<Option<Value>>,
+    machine_names: Option<BTreeMap<String, String>>,
 }
 
 #[derive(Deserialize)]
@@ -7842,7 +7440,6 @@ struct StoredAgentSelectionReq {
     reasoning_level: Option<String>,
 }
 
-/// An agent choice checked against the agents orx knows; its model is already resolved.
 fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAgentSelection> {
     if !local::harness::is_chat_harness(&selection.harness) {
         return Err(anyhow!("unknown agent: {}", selection.harness));
@@ -7902,6 +7499,20 @@ async fn set_ui_state(
     }
     if let Some(Some(icon)) = &req.machine_icon {
         local::agent_profiles::validate_icon(icon).map_err(bad_request)?;
+    }
+    if req.machine_names.as_ref().is_some_and(|names| {
+        names.len() > 500
+            || names.iter().any(|(machine, name)| {
+                machine.trim().is_empty()
+                    || machine.len() > 300
+                    || name.trim().is_empty()
+                    || name.trim() != name
+                    || name.chars().count() > 80
+            })
+    }) {
+        return Err(bad_request(
+            "Machine names must be up to 80 characters, without spaces at either end",
+        ));
     }
     let review_model = req
         .opencode_review_model
@@ -8030,19 +7641,20 @@ async fn set_ui_state(
         if let Some(icon) = &req.machine_icon {
             store.set_machine_icon(icon.as_ref())?;
         }
+        if let Some(names) = &req.machine_names {
+            store.set_ui_json("machine_names", names)?;
+        }
         Ok(Json(json!(store.ui_state()?)))
     })
     .await
     .map_err(|error| ApiError::from(anyhow!("UI state task failed: {error}")))?
     .map_err(bad_request)?;
-    // Each `/api/harnesses` entry says whether it is turned off.
     if switched {
         state.chat.emit_event("harness.catalog", json!({}));
     }
     Ok(saved)
 }
 
-/// The lit-source toggles as booleans (enabled = not in the disabled set).
 fn lit_sources_json() -> Value {
     let disabled = crate::config::disabled_lit_sources();
     let enabled = |name: &str| !disabled.iter().any(|d| d == name);
@@ -8058,6 +7670,20 @@ async fn lit_sources_settings() -> ApiResult {
     tokio::task::spawn_blocking(|| Ok(Json(lit_sources_json())))
         .await
         .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
+}
+
+async fn effective_lit_sources(caller: caller::Caller) -> ApiResult {
+    blocking_api(move || {
+        let store = Store::open()?;
+        let project = local::resolve::current_project(&store, &caller)?;
+        let disabled = local::disabled_lit_sources(
+            &store,
+            caller.chat_session_id.as_deref(),
+            project.as_ref().map(|project| project.id.as_str()),
+        )?;
+        Ok(Json(json!({ "disabledLitSources": disabled })))
+    })
+    .await
 }
 
 #[derive(Deserialize)]
@@ -8088,8 +7714,6 @@ async fn set_lit_sources_settings(Json(req): Json<SetLitSourcesReq>) -> ApiResul
     .await
     .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
 }
-
-// --- ssh hosts ----------------------------------------------------------------
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -8212,10 +7836,6 @@ pub(crate) async fn ssh_connect_to_target(
     })
 }
 
-/// Open a terminal that SSHes to `target` and runs a fixed `command`. Used by
-/// the remote gateway's repair flow: the command is server-derived, so unlike
-/// [`ssh_connect_to_target`] the client never supplies it, and no preflight
-/// runs afterwards.
 pub(crate) async fn ssh_run_to_target(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
@@ -8257,8 +7877,6 @@ fn start_pty_with_env(
     let pair = native_pty_system().openpty(size)?;
     let mut command = CommandBuilder::new(program);
     command.args(args);
-    // App mode never puts the imported shell env into the process env, so a
-    // child sees launchd's PATH and config dirs unless they are exported here.
     if let Some(path) = local::shell_env::search_path() {
         command.env("PATH", path);
     }
@@ -8287,8 +7905,6 @@ fn start_pty_with_env(
     let (kill_tx, kill_rx) = std::sync::mpsc::channel();
     let (event_tx, event_rx) = mpsc::channel(64);
 
-    // ConPTY asks where the cursor is and holds the child's output, and its own
-    // exit, until a terminal answers; a client that leaves first is answered here.
     let cursor_query_pending = Arc::new(AtomicBool::new(false));
     let query_seen = cursor_query_pending.clone();
     let output_tx = event_tx.clone();
@@ -8361,7 +7977,6 @@ fn start_pty_with_env(
     })
 }
 
-/// What a terminal's child sees beyond orx's own environment.
 fn terminal_env() -> Vec<(&'static str, Option<std::ffi::OsString>)> {
     let mut env = local::shell_env::host_gui_env();
     env.extend([
@@ -8372,8 +7987,6 @@ fn terminal_env() -> Vec<(&'static str, Option<std::ffi::OsString>)> {
     env
 }
 
-/// The dashboard's Connect: the engine logs in through its own connection, and each
-/// password, passphrase or MFA question is asked in this terminal.
 async fn ssh_connect_socket(
     mut socket: WebSocket,
     host: String,
@@ -8547,7 +8160,6 @@ async fn ssh_run_socket(
     }
 }
 
-/// Record a client resize message in `size`; false when it is not one.
 fn apply_resize(size: &mut PtySize, text: &str) -> bool {
     match serde_json::from_str(text) {
         Ok(SshTerminalInput::Resize { cols, rows }) if cols > 0 && rows > 0 => {
@@ -8559,8 +8171,6 @@ fn apply_resize(size: &mut PtySize, text: &str) -> bool {
     }
 }
 
-/// Relay one PTY session; `size` follows the client's resizes so a session
-/// started afterwards can open at the terminal's real dimensions.
 async fn relay_pty(
     socket: &mut WebSocket,
     session: PtySession,
@@ -8623,7 +8233,7 @@ async fn relay_pty(
                         }
                     }
                 }
-                Some(PtyEvent::Eof) => {} // EOF alone is not the child's exit status.
+                Some(PtyEvent::Eof) => {}
                 Some(PtyEvent::Exit(status)) => {
                     child.running = false;
                     break status;
@@ -8661,8 +8271,6 @@ async fn relay_pty(
             }
         }
     };
-    // The waiter and PTY reader run on separate threads. Drain the final bytes
-    // briefly so the last diagnostic reaches the terminal before completion.
     while let Ok(Some(event)) =
         tokio::time::timeout(Duration::from_millis(100), events.recv()).await
     {
@@ -8686,8 +8294,6 @@ async fn relay_pty(
 #[serde(rename_all = "camelCase")]
 struct ProjectTerminalReq {
     session_id: Option<String>,
-    /// The page's id for a terminal that outlives its socket; without one (an older page), the
-    /// shell ends with the socket.
     terminal_id: Option<String>,
 }
 
@@ -8760,12 +8366,9 @@ async fn close_project_terminal(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// The session worktree or, without a session, the project clone.
 fn project_terminal_root(project_id: &str, session_id: Option<&str>) -> Result<std::path::PathBuf> {
     let store = Store::open()?;
-    let project = store
-        .get_local_project(project_id)?
-        .ok_or_else(|| anyhow!("project not found"))?;
+    let project = local::resolve::resolve_project(&store, project_id)?;
     let session_id = session_id.map(str::trim).filter(|s| !s.is_empty());
     let root = match session_id {
         Some(session_id) => {
@@ -8780,8 +8383,6 @@ fn project_terminal_root(project_id: &str, session_id: Option<&str>) -> Result<s
     root.map_err(|ApiError(_, message)| anyhow!(message))
 }
 
-/// The worktree the harness will create on its first turn, so a command run
-/// before any message acts on the same checkout the agent sees.
 fn session_checkout_root(
     store: &Store,
     project: &local::model::LocalProject,
@@ -8807,8 +8408,6 @@ pub(crate) async fn openresearch_login(headers: HeaderMap, ws: WebSocketUpgrade)
     command_terminal(&headers, ws, program, args, Vec::new(), false).await
 }
 
-/// alphaXiv can send only this machine's own browser back to it, so a page
-/// served elsewhere, or a server inside SSH, signs in with a code.
 fn signs_in_with_code(headers: &HeaderMap) -> bool {
     let host = headers
         .get(header::HOST)
@@ -8818,8 +8417,6 @@ fn signs_in_with_code(headers: &HeaderMap) -> bool {
         || crate::remote::detect_ssh_session().is_some()
 }
 
-/// Connects alphaXiv over the websocket: `authUrl` with the page that approves
-/// it, then `complete` or `error`. Closing the socket abandons the sign-in.
 pub(crate) async fn alphaxiv_login(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
     if let Some(rejected) = reject_cross_origin(&headers) {
         return rejected;
@@ -8912,9 +8509,6 @@ pub(crate) async fn alphaxiv_papers(Query(query): Query<AlphaXivPapersQuery>) ->
     .map_err(alphaxiv_error)
 }
 
-/// Commands the settings page may run, keyed by the exact note text. The
-/// loopback and origin guards are the security boundary (the session ends in
-/// the user's shell anyway); this list only keeps the button honest.
 const SETTINGS_COMMANDS: &[(&str, &[&str])] = &[
     ("gh auth login", &["gh", "auth", "login"]),
     ("hf auth login", &["hf", "auth", "login"]),
@@ -8949,14 +8543,16 @@ async fn run_settings_command(
     ws: WebSocketUpgrade,
     Query(req): Query<RunSettingsCommandReq>,
 ) -> Response {
-    // Before the allowlist reply, so a cross-origin page learns nothing.
     if let Some(rejected) = reject_cross_origin(&headers) {
         return rejected;
     }
     let Some(argv) = settings_command(req.command.trim()) else {
         return bad_request("command is not runnable from settings").into_response();
     };
-    let mut args: Vec<String> = argv[1..].iter().map(|arg| arg.to_string()).collect();
+    let mut args: Vec<String> = argv[1..]
+        .iter()
+        .map(std::string::ToString::to_string)
+        .collect();
     let mut env = Vec::new();
     let program = if argv[0] == "zcode" && local::acp::executable_path("zcode").is_none() {
         let mut candidates = Vec::new();
@@ -9016,7 +8612,6 @@ fn zcode_provider_env(
     let Some(provider) = provider else {
         return Vec::new();
     };
-    // ZCode uses the bundled table verbatim only when both paths are explicit.
     vec![
         (
             "ZCODE_BUILTIN_PROVIDER_CONFIG_FILE",
@@ -9029,8 +8624,6 @@ fn zcode_provider_env(
     ]
 }
 
-/// The user's interactive login shell, so follow-up commands see the PATH a
-/// fresh terminal would (an installer that just added `~/.local/bin`, say).
 fn interactive_shell() -> (String, Vec<String>) {
     if cfg!(windows) {
         let shell = std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string());
@@ -9046,9 +8639,6 @@ fn reject_cross_origin(headers: &HeaderMap) -> Option<Response> {
         .then(|| ApiError(StatusCode::FORBIDDEN, "Terminal origin rejected".into()).into_response())
 }
 
-/// Run `program` in a PTY relayed over the websocket. With `shell_after`, a
-/// command that ran is followed by the user's interactive shell in the same
-/// terminal, at the size the client last reported.
 async fn command_terminal(
     headers: &HeaderMap,
     ws: WebSocketUpgrade,
@@ -9118,9 +8708,6 @@ async fn close_socket(socket: &mut WebSocket) {
     .await;
 }
 
-/// Hand the terminal to the user's interactive shell, with any env the command
-/// before it needed (OpenCode's isolated store), so follow-ups land in the
-/// same place.
 async fn continue_in_shell(
     socket: &mut WebSocket,
     size: &mut PtySize,
@@ -9243,7 +8830,6 @@ async fn local_runtime() -> Json<Value> {
 }
 
 enum OpenCodeError {
-    /// Why a model server listed no models, by a code the dashboard tells apart.
     Unlisted(&'static str, String),
     Api(ApiError),
 }
@@ -9339,8 +8925,6 @@ async fn remove_local_model(
     Ok(Json(json!({"ok":true})))
 }
 
-/// Re-detects OpenCode alone after a change only its catalog shows: its entry reads as checking
-/// meanwhile, and the other agents keep their answers.
 async fn recheck_opencode(state: &AppState) {
     if let Some(opencode) = state
         .harnesses
@@ -9396,7 +8980,6 @@ async fn replace_opencode_key(
     Ok(Json(json!({"ok":true})))
 }
 
-/// Deletes a provider from the user's own OpenCode, which no record of OpenResearch's stands for.
 async fn remove_found_provider(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     reject_if_moving(&state)?;
     if !local::harness::opencode::is_found_provider_id(&id) {
@@ -9538,19 +9121,14 @@ async fn cancel_opencode_signin(
     Ok(Json(json!({"ok":true})))
 }
 
-// --- harnesses ---------------------------------------------------------------
-
 const HARNESS_CACHE_TTL: Duration = Duration::from_secs(60);
 
-/// Minimum age before a still-pending or promotion-blocked entry may re-arm a
-/// catalog fill — bounds how often a non-converging state can buy a sweep.
 const FILL_RETRY_FLOOR: Duration = Duration::from_secs(5);
 
 #[derive(Deserialize, Default)]
 struct HarnessQuery {
     refresh: Option<u8>,
     retry: Option<u8>,
-    /// With `refresh=1`, re-detect only this harness instead of every one.
     harness: Option<String>,
 }
 
@@ -9564,15 +9142,11 @@ fn overlay_claude_auth(payload: &mut Value, snapshot: &local::claude::AuthSnapsh
     }) else {
         return;
     };
-    // Cached auth cannot make a missing or broken binary runnable.
     if claude.get("installed").and_then(Value::as_bool) == Some(false)
         || entry_install_broken(claude)
     {
         return;
     }
-    // A provisional entry is never overlaid: the shared state would stamp an
-    // auth verdict (or a "sign in" note) the fill is about to settle, under a
-    // card that reads "checking" anyway.
     if claude.get("catalogPending").and_then(Value::as_bool) == Some(true) {
         return;
     }
@@ -9779,9 +9353,6 @@ fn entry_install_broken(entry: &Value) -> bool {
     entry.get("installBroken").and_then(Value::as_bool) == Some(true)
 }
 
-/// A claude the cached entry must never be restored over: one that can't run,
-/// or isn't there at all. Both would resurrect `agentReady` for a binary no
-/// turn can spawn.
 fn claude_unspawnable(payload: &Value) -> bool {
     claude_entry(payload).is_none_or(|claude| {
         entry_install_broken(claude)
@@ -9792,14 +9363,6 @@ fn claude_unspawnable(payload: &Value) -> bool {
 fn payload_has_ready_claude(payload: &Value) -> bool {
     claude_entry(payload)
         .and_then(|claude| claude.get("agentReady"))
-        .and_then(Value::as_bool)
-        == Some(true)
-}
-
-#[cfg(test)]
-fn claude_entry_pending(payload: &Value) -> bool {
-    claude_entry(payload)
-        .and_then(|claude| claude.get("catalogPending"))
         .and_then(Value::as_bool)
         == Some(true)
 }
@@ -10018,19 +9581,6 @@ async fn test_acp_harness(Json(input): Json<AcpHarnessInput>) -> ApiResult {
     Ok(Json(result))
 }
 
-/// The shared detection path behind `GET /api/harnesses` and the startup
-/// preflight: the snapshot pass runs under the cache lock, so whoever arrives
-/// first does the probing and everyone else in the TTL window reads the same
-/// entry — no duplicate sweep at boot. `refresh=1` and the background fill
-/// detect before taking the lock, so a slow probe never stalls a reader.
-///
-/// A plain request answers with the snapshot pass — install/auth/readiness,
-/// without the model-catalog children that made cold calls take seconds — and
-/// a background fill replaces the entry with the full catalog, then tells the
-/// dashboard to re-read it. `refresh=1` still runs the full probe inline: an
-/// explicit re-check wants the real answer, and the UI shows its own spinner.
-/// With `harness=<id>` it probes only that harness (unless a fill is running)
-/// and serves the cache with it patched in.
 async fn harnesses_payload(state: &AppState, q: &HarnessQuery) -> Value {
     let mut payload = detected_harnesses(state, q).await;
     model_feed::annotate_models(&mut payload);
@@ -10038,12 +9588,8 @@ async fn harnesses_payload(state: &AppState, q: &HarnessQuery) -> Value {
 }
 
 async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
-    // `retry` only escalates to a full detect when it actually cleared a
-    // runtime rejection — a bare retry is an ordinary cached read.
     let retried = q.retry == Some(1) && state.claude.clear_runtime_rejection();
     if let (Some(1), Some(id)) = (q.refresh, q.harness.as_deref()) {
-        // Publishing re-stamps the cache, voiding an in-flight fill's other harnesses;
-        // the fill commits this one itself and the auth monitor re-checks after it.
         if !state
             .harness_fill_in_flight
             .load(std::sync::atomic::Ordering::Acquire)
@@ -10053,9 +9599,6 @@ async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
             }
         }
     } else if q.refresh == Some(1) || retried {
-        // An explicit re-check detects outside the cache lock: a full sweep
-        // takes seconds and must not stall every ordinary read queued behind
-        // it. Last writer wins — concurrent refreshes may duplicate a sweep.
         state.claude.reserve_auth_check();
         let harnesses = local::harness::detect_harnesses().await;
         let catalog = claude_catalog_request(&harnesses);
@@ -10072,19 +9615,8 @@ async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
     let mut cache = state.harnesses.lock().await;
     if let Some((at, payload)) = cache.as_ref() {
         let auth = state.claude.auth_snapshot();
-        // Stale-while-revalidate serves the last answer while a fill
-        // refreshes it — re-snapshotting on every TTL tick would flap
-        // every card back to "checking". A provisional entry also asks
-        // for a fill: the single-flight flag makes that idempotent, and
-        // it re-arms a fill that lost the `snapshot_at` race so a
-        // provisional payload can't sit unanswered for a whole TTL. The
-        // same covers a live-verified login promotion (shared auth says
-        // Ready but the payload's claude isn't).
         let promotable = auth.state == local::harness::HarnessAuthState::Ready
             && !payload_has_ready_claude(payload);
-        // Provisional/promotable re-arms carry a floor: a state that cannot
-        // converge (e.g. Ready auth over a broken install) must not buy a
-        // full sweep on every read.
         let wants_fill = payload_is_provisional(payload) || promotable;
         if at.elapsed() >= HARNESS_CACHE_TTL || (wants_fill && at.elapsed() >= FILL_RETRY_FLOOR) {
             spawn_catalog_fill(state.clone(), *at, uuid::Uuid::new_v4());
@@ -10100,8 +9632,6 @@ async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
     seed_harnesses_locked(state, &mut cache).await
 }
 
-/// Commit one harness's full detection after setup or a sign-in changed it, so
-/// the dashboard need not wait on every sibling's probes to see the result.
 async fn publish_harness(state: &AppState, info: &local::harness::HarnessInfo) {
     let mut info = info.clone();
     apply_model_override(state, &mut info);
@@ -10112,8 +9642,6 @@ async fn publish_harness(state: &AppState, info: &local::harness::HarnessInfo) {
     }
     let catalog = claude_catalog_request(std::slice::from_ref(&info));
     let mut cache = state.harnesses.lock().await;
-    // Bumping `at` voids a fill that probed before setup ran (and any cursor
-    // lookup keyed to it); a fresh seed's fill probes after, so it keeps its `at`.
     let claim = cache.is_some();
     if !claim {
         seed_harnesses_locked(state, &mut cache).await;
@@ -10168,12 +9696,6 @@ async fn publish_harness(state: &AppState, info: &local::harness::HarnessInfo) {
     state.chat.emit_event("harness.catalog", json!({}));
 }
 
-/// The spawn-free snapshot → provisional cache → background fill sequence,
-/// shared by the first `/api/harnesses` request and the startup seed. The
-/// boot call starts the fill's heavyweight probes during the user's first
-/// page load instead of inside it — each spawn costs seconds on Windows, so
-/// where the clock starts is most of the difference. Caller holds the
-/// `harnesses` lock.
 async fn seed_harnesses_locked(
     state: &AppState,
     cache: &mut Option<(std::time::Instant, Value)>,
@@ -10181,17 +9703,12 @@ async fn seed_harnesses_locked(
     let started = std::time::Instant::now();
     let harnesses = local::harness::detect_harnesses_snapshot().await;
     let installed = harnesses.iter().filter(|h| h.installed).count();
-    // The snapshot row and the fill it seeds share one fillId so a boot's two
-    // passes join on it.
     let fill_id = uuid::Uuid::new_v4();
     let snapshot_ms = started.elapsed().as_millis() as u64;
     let (mut payload, _) = finish_harnesses_payload(state, harnesses, true).await;
     let cached_at = std::time::Instant::now();
     spawn_cursor_account_details(state, &mut payload, cached_at);
     *cache = Some((cached_at, payload.clone()));
-    // Off the lock-held request path and off a runtime worker: settings
-    // load + outbox persist are sync IO on the same filesystems this pass
-    // exists to stop blocking on.
     tokio::task::spawn_blocking(move || {
         crate::telemetry::harness::capture_detect(
             fill_id,
@@ -10200,7 +9717,6 @@ async fn seed_harnesses_locked(
             None,
             installed,
             0,
-            Vec::new(),
         );
     });
     spawn_catalog_fill(state.clone(), cached_at, fill_id);
@@ -10215,15 +9731,6 @@ fn apply_model_override(state: &AppState, info: &mut local::harness::HarnessInfo
     }
 }
 
-/// The post-detection half of the harness answer: reconcile the result with
-/// the ClaudeHost's tracked auth state, then overlay and report. Shared by
-/// the snapshot and full passes, and by the background catalog fill.
-///
-/// `provisional` marks a discovery-only snapshot. Only full passes publish
-/// live Claude auth observations and first-install telemetry.
-/// The returned `Option` is a claimed auth announcement: the caller emits it
-/// only after committing the payload, so a discarded pass never sends the
-/// dashboard to re-probe Claude for results nobody will see.
 async fn finish_harnesses_payload(
     state: &AppState,
     harnesses: Vec<local::harness::HarnessInfo>,
@@ -10244,20 +9751,10 @@ async fn finish_harnesses_payload(
     }
     let mut payload = json!({ "harnesses": harnesses });
     let mut snapshot = state.claude.auth_snapshot();
-    // A claude that broke mid-session leaves the snapshot `Ready` — `detect`
-    // skips the probe, and `observe_auth_state` won't downgrade on `Unknown` —
-    // so drop it here instead, or the resurrection below would restore
-    // `agentReady` for a binary that cannot start.
     if snapshot.state == local::harness::HarnessAuthState::Ready && claude_unspawnable(&payload) {
         state.claude.defer_auth_verification(snapshot.generation);
         snapshot = state.claude.auth_snapshot();
     }
-    // A provisional pass must not announce: `harness.auth` makes the dashboard
-    // re-probe Claude inline — the stall this whole design exists to remove —
-    // fired by the snapshot's own adoption.
-    // A real pass hands its auth snapshot back unclaimed; the caller claims at
-    // emit time, after the payload commits, so a pass that loses the cache
-    // race never burns a generation it can't announce.
     let announce = (!provisional).then_some(snapshot.clone());
     overlay_claude_auth(&mut payload, &snapshot);
     if let Some(base) = payload["harnesses"].as_array() {
@@ -10271,7 +9768,6 @@ async fn finish_harnesses_payload(
             }
         }
     }
-    // After the profiles join, so it adds none of its own beside them.
     if let Err(error) = local::agent_profiles::reconcile(&mut payload) {
         eprintln!("orx up: agent profiles: {error}");
     }
@@ -10281,9 +9777,6 @@ async fn finish_harnesses_payload(
     (payload, announce)
 }
 
-/// Emit `harness.auth` for a generation this pass is entitled to announce.
-/// The claim happens here — not in `finish_harnesses_payload` — so the
-/// generation is only consumed when the event actually goes out.
 fn emit_auth_announcement(state: &AppState, announce: Option<local::claude::AuthSnapshot>) {
     if let Some(snap) = announce {
         if state.claude.claim_auth_announcement(snap.generation) {
@@ -10295,7 +9788,6 @@ fn emit_auth_announcement(state: &AppState, announce: Option<local::claude::Auth
     }
 }
 
-/// True while any entry still waits on the background catalog fill.
 fn payload_is_provisional(payload: &Value) -> bool {
     payload["harnesses"].as_array().is_some_and(|all| {
         all.iter()
@@ -10303,17 +9795,11 @@ fn payload_is_provisional(payload: &Value) -> bool {
     })
 }
 
-/// Cursor's account lookup is a second child process deferred off the
-/// detection answer; it patches the cache entry it was scheduled against.
 fn spawn_cursor_account_details(
     state: &AppState,
     payload: &mut Value,
     cached_at: std::time::Instant,
 ) {
-    // A provisional cursor entry keeps its lookup for the fill: spawning
-    // `<binPath> about` here would put a child process on the path that exists
-    // to avoid them — and the snapshot's binPath is only a first-candidate
-    // guess.
     let cursor = payload["harnesses"].as_array_mut().and_then(|items| {
         items.iter_mut().find(|h| {
             h["id"] == "cursor"
@@ -10331,7 +9817,6 @@ fn spawn_cursor_account_details(
                 let Some((at, payload)) = cache.as_mut() else {
                     return;
                 };
-                // A newer detection owns its own account lookup.
                 if *at != cached_at {
                     return;
                 }
@@ -10357,12 +9842,6 @@ fn spawn_cursor_account_details(
     }
 }
 
-/// Complete the catalog a snapshot answer deferred: the full sweep runs off
-/// the request path, replaces the cache entry it was scheduled against, and
-/// the `harness.catalog` event tells the dashboard to re-read it. `snapshot_at`
-/// guards the swap — a refresh or retry that landed in between owns the cache.
-/// One fill at a time: expired reads each ask for one, but a second sweep
-/// would only lose the `snapshot_at` race and throw its probes away.
 fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id: uuid::Uuid) {
     if state
         .harness_fill_in_flight
@@ -10371,156 +9850,106 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
         return;
     }
     state.claude.reserve_auth_check();
-    let probe_timings = local::harness::ProbeTimingSink::default();
-    tokio::spawn(local::harness::probe_timing_scope(
-        probe_timings.clone(),
-        async move {
-            let _fill = FillGuard(state.harness_fill_in_flight.clone());
-            let started = std::time::Instant::now();
-            // Commit each harness as its probes land: the onboarding gate is
-            // per-entry (`agentReady && !catalogPending`), so a ready agent must
-            // not wait for the slowest sibling's catalog child. The batch swap at
-            // the end still applies the cross-entry reconciliation
-            // (`finish_harnesses_payload`) to the complete set.
-            let mut stream = std::pin::pin!(local::harness::detect_harnesses_each());
-            let mut ordered = Vec::new();
-            // `first_ready_ms` answers the churn question directly: how far into
-            // the fill did a usable agent actually publish.
-            let mut first_ready_ms = None;
-            while let Some((index, mut info)) = futures::StreamExt::next(&mut stream).await {
-                apply_model_override(&state, &mut info);
-                // A progressive claude entry settles shared auth *now*: reads
-                // overlay that state onto every non-pending entry, so a Ready
-                // probe left unobserved until fill end would be stamped back to
-                // Unknown on each answer — the stall this loop exists to remove.
-                if info.id == "claude-code" {
-                    if let Some(probe) = info.auth_observation.as_ref() {
-                        state.claude.observe_auth_probe(probe);
-                    }
+    tokio::spawn(async move {
+        let _fill = FillGuard(state.harness_fill_in_flight.clone());
+        let started = std::time::Instant::now();
+        let mut stream = std::pin::pin!(local::harness::detect_harnesses_each());
+        let mut ordered = Vec::new();
+        let mut first_ready_ms = None;
+        while let Some((index, mut info)) = futures::StreamExt::next(&mut stream).await {
+            apply_model_override(&state, &mut info);
+            if info.id == "claude-code" {
+                if let Some(probe) = info.auth_observation.as_ref() {
+                    state.claude.observe_auth_probe(probe);
                 }
-                let mut published = false;
-                {
-                    let mut cache = state.harnesses.lock().await;
-                    // Same guard as the final swap: a refresh or retry that
-                    // landed in between owns the cache.
-                    if let Some((at, payload)) = cache.as_mut() {
-                        if *at == snapshot_at {
-                            if let Some(slot) =
-                                payload["harnesses"].as_array_mut().and_then(|all| {
-                                    all.iter_mut().find(|h| {
-                                        h["id"].as_str() == Some(info.id.as_str())
-                                            && h.get("profile").is_none()
-                                    })
-                                })
-                            {
-                                *slot = json!(info);
-                                published = true;
-                            }
+            }
+            let mut published = false;
+            {
+                let mut cache = state.harnesses.lock().await;
+                if let Some((at, payload)) = cache.as_mut() {
+                    if *at == snapshot_at {
+                        if let Some(slot) = payload["harnesses"].as_array_mut().and_then(|all| {
+                            all.iter_mut().find(|h| {
+                                h["id"].as_str() == Some(info.id.as_str())
+                                    && h.get("profile").is_none()
+                            })
+                        }) {
+                            *slot = json!(info);
+                            published = true;
                         }
                     }
                 }
-                // A superseded fill publishes nothing and must not announce: the
-                // pass that owns the cache emits its own catalog events.
-                if !published {
-                    ordered.push((index, info));
-                    continue;
-                }
-                state.chat.emit_event("harness.catalog", json!({}));
-                // For claude, "ready" means the overlay won't stamp it back down
-                // — its committed `agentReady` only stands once shared auth is
-                // Ready (the observation above).
-                if first_ready_ms.is_none()
-                    && info.agent_ready
-                    && (info.id != "claude-code"
-                        || state.claude.auth_snapshot().state
-                            == local::harness::HarnessAuthState::Ready)
-                {
-                    first_ready_ms = Some(started.elapsed().as_millis() as u64);
-                }
+            }
+            if !published {
                 ordered.push((index, info));
-            }
-            ordered.sort_by_key(|(index, _)| *index);
-            let harnesses: Vec<local::harness::HarnessInfo> =
-                ordered.into_iter().map(|(_, info)| info).collect();
-            let catalog = claude_catalog_request(&harnesses);
-            // Finish before touching the cache: the Claude re-probe inside can
-            // cost a child process, and holding the lock across it stalls every
-            // reader the snapshot was meant to unblock.
-            let (mut payload, announce) = finish_harnesses_payload(&state, harnesses, false).await;
-            // The reconciled payload is authoritative — overlay applied — so
-            // readiness is counted from it, not the raw probes.
-            let installed = payload["harnesses"]
-                .as_array()
-                .map(|all| all.iter().filter(|h| h["installed"] == true).count())
-                .unwrap_or(0);
-            let ready = payload["harnesses"]
-                .as_array()
-                .map(|all| {
-                    all.iter()
-                        .filter(|h| h["agentReady"] == true && h["catalogPending"] != true)
-                        .count()
-                })
-                .unwrap_or(0);
-            let mut catalog_at = None;
-            let committed = {
-                let mut cache = state.harnesses.lock().await;
-                // A refresh or retry that landed in between owns the cache. No
-                // event: clients holding a provisional payload already poll it at
-                // 1 Hz, and the discarded pass must not announce auth it never
-                // committed.
-                if !matches!(cache.as_ref(), Some((at, _)) if *at == snapshot_at) {
-                    false
-                } else {
-                    // Readiness can be *established* by the finish (a Ready
-                    // shared-auth retry that ran no stream probe) — count it, but
-                    // only once publication is confirmed: a superseded fill
-                    // reports its probe timings with no invented readiness mark.
-                    if first_ready_ms.is_none() && ready > 0 {
-                        first_ready_ms = Some(started.elapsed().as_millis() as u64);
-                    }
-                    let filled_at = std::time::Instant::now();
-                    spawn_cursor_account_details(&state, &mut payload, filled_at);
-                    *cache = Some((filled_at, payload));
-                    catalog_at = Some(filled_at);
-                    true
-                }
-            };
-            // Emit regardless of the race outcome: a fill that lost it still ran
-            // real probes, and its timings are real data. Settings load +
-            // outbox persist are sync IO — keep them off the runtime workers.
-            let timings = std::mem::take(
-                &mut *probe_timings
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
-            );
-            let duration_ms = started.elapsed().as_millis() as u64;
-            tokio::task::spawn_blocking(move || {
-                crate::telemetry::harness::capture_detect(
-                    fill_id,
-                    "full",
-                    duration_ms,
-                    first_ready_ms,
-                    installed,
-                    ready,
-                    timings,
-                );
-            });
-            if !committed {
-                return;
-            }
-            if let (Some(catalog), Some(at)) = (catalog, catalog_at) {
-                enqueue_claude_catalog(state.clone(), at, catalog);
+                continue;
             }
             state.chat.emit_event("harness.catalog", json!({}));
-            emit_auth_announcement(&state, announce);
-        },
-    ));
+            if first_ready_ms.is_none()
+                && info.agent_ready
+                && (info.id != "claude-code"
+                    || state.claude.auth_snapshot().state
+                        == local::harness::HarnessAuthState::Ready)
+            {
+                first_ready_ms = Some(started.elapsed().as_millis() as u64);
+            }
+            ordered.push((index, info));
+        }
+        ordered.sort_by_key(|(index, _)| *index);
+        let harnesses: Vec<local::harness::HarnessInfo> =
+            ordered.into_iter().map(|(_, info)| info).collect();
+        let catalog = claude_catalog_request(&harnesses);
+        let (mut payload, announce) = finish_harnesses_payload(&state, harnesses, false).await;
+        let installed = payload["harnesses"]
+            .as_array()
+            .map(|all| all.iter().filter(|h| h["installed"] == true).count())
+            .unwrap_or(0);
+        let ready = payload["harnesses"]
+            .as_array()
+            .map(|all| {
+                all.iter()
+                    .filter(|h| h["agentReady"] == true && h["catalogPending"] != true)
+                    .count()
+            })
+            .unwrap_or(0);
+        let mut catalog_at = None;
+        let committed = {
+            let mut cache = state.harnesses.lock().await;
+            if !matches!(cache.as_ref(), Some((at, _)) if *at == snapshot_at) {
+                false
+            } else {
+                if first_ready_ms.is_none() && ready > 0 {
+                    first_ready_ms = Some(started.elapsed().as_millis() as u64);
+                }
+                let filled_at = std::time::Instant::now();
+                spawn_cursor_account_details(&state, &mut payload, filled_at);
+                *cache = Some((filled_at, payload));
+                catalog_at = Some(filled_at);
+                true
+            }
+        };
+        let duration_ms = started.elapsed().as_millis() as u64;
+        tokio::task::spawn_blocking(move || {
+            crate::telemetry::harness::capture_detect(
+                fill_id,
+                "full",
+                duration_ms,
+                first_ready_ms,
+                installed,
+                ready,
+            );
+        });
+        if !committed {
+            return;
+        }
+        if let (Some(catalog), Some(at)) = (catalog, catalog_at) {
+            enqueue_claude_catalog(state.clone(), at, catalog);
+        }
+        state.chat.emit_event("harness.catalog", json!({}));
+        emit_auth_announcement(&state, announce);
+    });
 }
 
-/// Clears the single-flight flag however the fill task exits once polled —
-/// including the superseded-swap early return and a dropped future. (A task
-/// dropped before its first poll leaks the flag, but that only happens at
-/// runtime shutdown, where no fill will ever be wanted again.)
 struct FillGuard(Arc<std::sync::atomic::AtomicBool>);
 
 impl Drop for FillGuard {
@@ -10529,14 +9958,10 @@ impl Drop for FillGuard {
     }
 }
 
-// --- chat --------------------------------------------------------------------
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionsQuery {
     project_id: Option<String>,
-    /// `all` is the composer's `/resume` picker, which spans every project.
-    /// Spelled out so a dropped `projectId` cannot silently widen the scope.
     scope: Option<String>,
     archived: Option<bool>,
     before_updated_at: Option<i64>,
@@ -10563,7 +9988,6 @@ fn sidebar_session_json(
     Ok(value)
 }
 
-/// A chat's sidebar card: the session, what it is doing, and its newest run.
 fn sidebar_row_json(
     store: &Store,
     session: &StoredChatSession,
@@ -10583,14 +10007,12 @@ fn sidebar_totals(store: &Store) -> Result<Value> {
     }))
 }
 
-/// The chat whose sidebar card a chat event may change.
 fn sidebar_change(name: &str, data: &Value) -> Option<String> {
     let id = match name {
         "chat.session" => &data["session"]["id"],
         "chat.session.deleted" | "chat.busy" | "chat.background" | "chat.branch" => {
             &data["sessionId"]
         }
-        // A prompt card opening or being answered can change whether the chat waits on the user.
         "chat.message"
             if data["message"]["parts"]
                 .as_array()
@@ -10603,7 +10025,6 @@ fn sidebar_change(name: &str, data: &Value) -> Option<String> {
     id.as_str().map(str::to_owned)
 }
 
-/// What a burst of events changed: chats by id, and runs whose chat is looked up with the rest.
 #[derive(Default)]
 struct SidebarChanges {
     chats: HashSet<String>,
@@ -10642,8 +10063,6 @@ impl SidebarChanges {
     }
 }
 
-/// Sends the sidebar cards of the chats a burst of events changed, with the sidebar's counts, so a
-/// dashboard updates those rows instead of re-reading its lists. A missed or unreadable change asks dashboards to resync.
 async fn publish_sidebar_rows(
     state: AppState,
     mut events: broadcast::Receiver<(&'static str, Value)>,
@@ -10657,7 +10076,6 @@ async fn publish_sidebar_rows(
                 event = runs.recv() => changes.run_event(event),
             }
         }
-        // Coalesces a burst, such as a turn's busy, session and message events, into one read.
         let window = tokio::time::sleep(crate::config::paced(Duration::from_millis(50)));
         tokio::pin!(window);
         loop {
@@ -10667,7 +10085,6 @@ async fn publish_sidebar_rows(
                 event = runs.recv() => changes.run_event(event),
             }
         }
-        // A data-directory move holds the gate until it ends, so cards and resyncs wait for it.
         let _data_dir_guard = state.data_dir_gate.lock().await;
         if changes.lagged {
             state.chat.emit_event("resync.required", json!({}));
@@ -10697,7 +10114,6 @@ async fn publish_sidebar_rows(
             for run_id in &changes.runs {
                 chats.extend(store.run_subscribers(run_id)?);
             }
-            // A delegate's work shows on the cards of the chats above it.
             let mut climbing: Vec<String> = chats.iter().cloned().collect();
             while let Some(id) = climbing.pop() {
                 if let Some(parent) = store.delegation(&id)?.parent {
@@ -10707,7 +10123,6 @@ async fn publish_sidebar_rows(
                 }
             }
             let totals = sidebar_totals(&store)?;
-            // The chats a page lists first however old they are, so a card can say where it goes.
             let live: Vec<&str> = busy
                 .iter()
                 .chain(background.keys())
@@ -10740,7 +10155,6 @@ async fn publish_sidebar_rows(
                     }))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            // One event per read, so the counts arrive with every card they include.
             Ok(json!({ "cards": cards, "totals": totals }))
         })
         .await
@@ -10756,7 +10170,6 @@ async fn publish_sidebar_rows(
     }
 }
 
-/// The newest run a chat launched, for its sidebar card; a run that cannot be shown costs the card a line, not the page.
 fn last_run_json(store: &Store, session_id: &str) -> Result<Value> {
     let Some(run) = store.latest_chat_run(session_id)? else {
         return Ok(Value::Null);
@@ -10788,7 +10201,6 @@ fn chat_active_runs_json(store: &Store) -> Result<Value> {
     Ok(json!(rows))
 }
 
-/// Active runs only, as older pages read it; `chat_shown_runs` is the projection that keeps ended ones.
 async fn chat_active_runs() -> ApiResult {
     Ok(Json(chat_active_runs_json(&Store::open()?)?))
 }
@@ -10820,7 +10232,6 @@ fn chat_shown_runs_json(store: &Store) -> Result<Value> {
             }))
         })
         .collect::<Vec<_>>();
-    // The chat's newest look rides on each of its rows: one watcher writes the summary for them all.
     let mut watched = std::collections::HashMap::new();
     let mut rows = rows;
     for row in &mut rows {
@@ -10864,9 +10275,7 @@ async fn dismiss_shown_run(Path((session_id, run_id)): Path<(String, String)>) -
         if store.get_chat_session(&session_id)?.is_none() {
             return Err(not_found("chat"));
         }
-        if store.get_run(&run_id)?.is_none() {
-            return Err(not_found("run"));
-        }
+        local::resolve::resolve_run(&store, &run_id)?;
         match store.dismiss_chat_run(&session_id, &run_id)? {
             crate::store::RunDismissal::Dismissed => Ok(Json(json!({ "dismissed": true }))),
             crate::store::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
@@ -10905,7 +10314,6 @@ async fn list_chat_sessions(
             .map(|session| json!({ "updatedAt": session.updated_at, "id": session.id }));
         let busy = state.chat.busy_sessions().await;
         let background = state.chat.waiting_on().await?;
-        // Working shows every chat at work, however far down the list it has fallen.
         if before.is_none() {
             let live: Vec<&str> = busy
                 .iter()
@@ -10930,7 +10338,6 @@ async fn list_chat_sessions(
                 )
             })
             .collect::<Result<_>>()?;
-        // A folded section still says how many chats it holds, however many pages they run to.
         return Ok(Json(json!({
             "sessions": sessions,
             "next": next,
@@ -10972,7 +10379,6 @@ struct CreateChatSessionReq {
     #[serde(default)]
     plan_mode: bool,
     reasoning_level: Option<String>,
-    /// Sources a draft turned off before its first message.
     #[serde(default)]
     disabled_lit_sources: Option<Vec<String>>,
 }
@@ -11088,13 +10494,22 @@ fn new_chat_settings(
 }
 
 async fn get_chat_session(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let session = Store::open()?
-        .get_chat_session(&id)?
-        .ok_or_else(|| not_found("chat session"))?;
+    let (session, reported_model) = {
+        let store = Store::open()?;
+        let session = store
+            .get_chat_session(&id)?
+            .ok_or_else(|| not_found("chat session"))?;
+        let reported_model = store.last_reported_chat_model(&id)?;
+        (
+            session,
+            reported_model.map(|model| crate::local::model_routes::canonical(&model)),
+        )
+    };
     let busy = state.chat.is_busy(&id).await;
-    Ok(Json(
-        json!({ "session": state.chat.session_json(&session, busy).await }),
-    ))
+    Ok(Json(json!({
+        "session": state.chat.session_json(&session, busy).await,
+        "reportedModel": reported_model,
+    })))
 }
 
 async fn chat_report(Path(id): Path<String>) -> ApiResult {
@@ -11110,8 +10525,6 @@ async fn chat_report(Path(id): Path<String>) -> ApiResult {
     .await
 }
 
-/// Retry: the error goes at once, and the report is due as at a milestone, updating once the gap
-/// since its last update has passed.
 async fn refresh_chat_report(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
@@ -11130,7 +10543,6 @@ struct ReportReadReq {
     version: i64,
 }
 
-/// The user marks the version of the status they read.
 async fn mark_chat_report_read(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -11153,7 +10565,6 @@ struct ReportEnabledReq {
     enabled: bool,
 }
 
-/// The user turns this chat's status report on or off.
 async fn set_chat_report_enabled(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -11171,7 +10582,6 @@ async fn set_chat_report_enabled(
     .await
 }
 
-/// The models this chat's report and run watching can be picked to run on, the most suitable first.
 async fn chat_report_models(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
     blocking_api(move || {
@@ -11188,7 +10598,6 @@ async fn chat_report_models(State(state): State<AppState>, Path(id): Path<String
     .await
 }
 
-/// The models a chat's report and run watching can run on, as `catalog` offers them.
 fn report_routes(
     store: &Store,
     catalog: &Value,
@@ -11210,8 +10619,6 @@ struct ReportModelReq {
     model: Option<String>,
 }
 
-/// The user picks the model this chat's report and run watching run on: its own, or one of
-/// [`chat_report_models`].
 async fn set_chat_report_model(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -11283,17 +10690,9 @@ async fn create_chat_session(
     State(state): State<AppState>,
     Json(mut req): Json<CreateChatSessionReq>,
 ) -> ApiResult {
-    reject_if_moving(&state)?;
-    let _admission = state
-        .project_lifecycle
-        .admit(&req.project_id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
+    let _admission = state.admit_project(&req.project_id)?;
     let store = Store::open()?;
-    let project = store
-        .get_local_project(&req.project_id)?
-        .ok_or_else(|| not_found("project"))?;
-    // A chat without a project gets one of its own, even when two drafts were
-    // opened on the same unused scratch project.
+    let project = local::resolve::resolve_project(&store, &req.project_id)?;
     let _scratch_guard = if project.is_unnamed_scratch() {
         let guard = state.project_creation_lock.clone().lock_owned().await;
         if !store.list_chat_sessions_by_project(&project.id)?.is_empty() {
@@ -11407,8 +10806,6 @@ async fn create_chat_session(
     ))
 }
 
-/// Chats the user had in an agent's own CLI, for the composer's `/resume`
-/// picker. Reading them walks the agent's store, so it stays off the executor.
 async fn list_native_chats() -> ApiResult {
     let chats = tokio::task::spawn_blocking(|| {
         let owned = Store::open()?.native_ids_outside(&[])?;
@@ -11443,9 +10840,6 @@ struct ImportNativeChatReq {
     title: Option<String>,
 }
 
-/// Adopt one of those chats: a session bound to the agent's own id, with the
-/// transcript backfilled so it does not open blank. Turns continue in the
-/// agent's real home, since that is where the id resolves.
 async fn import_native_chat(
     State(state): State<AppState>,
     Json(req): Json<ImportNativeChatReq>,
@@ -11460,11 +10854,7 @@ async fn import_native_chat(
     let model =
         local::harness::selected_model(&catalog, &req.harness, None, native_model.as_deref())
             .map_err(bad_request)?;
-    // As create does: a project whose delete is in flight takes no new sessions.
-    let _admission = state
-        .project_lifecycle
-        .admit(&req.project_id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
+    let _admission = state.admit_project(&req.project_id)?;
     let session = tokio::task::spawn_blocking(move || {
         local::chat::import_native_chat(
             &Store::open()?,
@@ -11489,7 +10879,6 @@ async fn import_native_chat(
 
 #[derive(Deserialize)]
 struct OpenSideChatReq {
-    /// Absent, the side chat starts on the parent's agent.
     agent: Option<crate::store::StoredAgentSelection>,
 }
 
@@ -11508,10 +10897,7 @@ async fn open_side_chat(
     if parent.side_parent_session_id.is_some() {
         return Err(bad_request("a side chat cannot open its own side chat"));
     }
-    let _admission = state
-        .project_lifecycle
-        .admit(&parent.project_id)
-        .ok_or_else(|| bad_request("project deletion is in progress"))?;
+    let _admission = state.admit_project(&parent.project_id)?;
     harnesses_payload(&state, &HarnessQuery::default()).await;
     let session = state
         .chat
@@ -11531,7 +10917,6 @@ async fn open_side_chat(
 
 async fn delete_chat_session(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     reject_if_moving(&state)?;
-    // Detached so a canceled request cannot stop between the native purge and the row delete.
     let chat = state.chat.clone();
     let store = Store::open()?;
     let scratch = store
@@ -11539,15 +10924,13 @@ async fn delete_chat_session(State(state): State<AppState>, Path(id): Path<Strin
         .map(|session| store.get_local_project(&session.project_id))
         .transpose()?
         .flatten()
-        .filter(|project| project.is_unnamed_scratch());
+        .filter(super::super::local::model::LocalProject::is_unnamed_scratch);
     drop(store);
     tokio::spawn(async move {
         chat.delete_session(&id).await?;
-        // A chat without a project owns its repository, which goes with its last chat.
         let Some(project) = scratch else {
             return Ok(());
         };
-        // The chat is gone either way; a scratch project left behind is reused by the next one.
         let query = DeleteProjectQuery {
             delete_artifacts: true,
             only_unused_scratch: true,
@@ -11589,12 +10972,9 @@ struct UpdateChatSessionReq {
     title: Option<String>,
     plan_mode: Option<bool>,
     permission_mode: Option<String>,
-    /// Present-and-null clears the goal, which is why it is doubly wrapped.
     #[serde(default, deserialize_with = "present_nullable_string")]
     goal: Option<Option<String>>,
-    /// Sent alone by older dashboards; accepted and ignored.
     autonomy: Option<serde::de::IgnoredAny>,
-    /// `false` keeps a delegate for the user: see `release_delegate`.
     notify_parent: Option<bool>,
 }
 
@@ -11637,9 +11017,7 @@ async fn set_chat_configuration(
             let native_id = session.native_session_id.as_deref().ok_or_else(|| {
                 bad_request("Start the conversation before changing agent options")
             })?;
-            let project = store
-                .get_local_project(&session.project_id)?
-                .ok_or_else(|| not_found("project"))?;
+            let project = local::resolve::resolve_project(&store, &session.project_id)?;
             let session_id = id.clone();
             let (cwd, _) = tokio::task::spawn_blocking(move || {
                 local::opencode::ensure_playbook(
@@ -11688,7 +11066,6 @@ async fn set_chat_configuration(
     ))
 }
 
-/// Rejects an agent selection whose account, permission mode or speed doesn't belong to its agent.
 fn check_agent(agent: &crate::store::StoredAgentSelection) -> Result<(), ApiError> {
     if !local::harness::is_chat_harness(&agent.harness) {
         return Err(bad_request("Choose an available agent"));
@@ -11740,7 +11117,7 @@ async fn update_chat_session(
             let same_agent = same_harness && profile == current.profile_id;
             StoredAgentSelection {
                 profile,
-                harness: harness.clone(),
+                harness,
                 model: req.model.unwrap_or_else(|| {
                     if same_agent {
                         current.model.clone()
@@ -11796,6 +11173,21 @@ async fn update_chat_session(
             .await?
             .ok_or_else(|| not_found("chat session"))?
     } else if let Some(archived) = req.archived {
+        if archived {
+            if let Some(swarm) = Store::open()?.get_swarm_by_session(&id)? {
+                if matches!(swarm.status.as_str(), "running" | "paused") {
+                    let _ = crate::local::swarm::control_swarm(
+                        &state.chat,
+                        &state.swarm_coordinator,
+                        &swarm.id,
+                        "stop",
+                        Some(crate::local::swarm::ARCHIVED_REASON),
+                        &crate::local::swarm::SwarmLimitChange::default(),
+                    )
+                    .await;
+                }
+            }
+        }
         let store = Store::open()?;
         store.set_chat_session_archived(&id, archived)?;
         state
@@ -11845,7 +11237,6 @@ async fn update_chat_session(
         let session = local::chat::delegation::release_delegate(&store, &id)?
             .ok_or_else(|| not_found("chat session"))?;
         state.chat.emit_session(Some(session.clone())).await;
-        // The chat it worked for no longer waits on it.
         if let Some(parent) = parent {
             state
                 .chat
@@ -11881,8 +11272,6 @@ async fn chat_subagent(Path(id): Path<String>, Query(query): Query<SubagentQuery
     )?)))
 }
 
-/// The message an agent cited by ref: where it lives, the agent that wrote it
-/// if one did, and its first words, for the dashboard's link to it.
 async fn cited_chat_message(Path(cited): Path<String>) -> ApiResult {
     let store = Store::open()?;
     let message = local::chat::delegation::cited_message(&store, &cited)?
@@ -11891,7 +11280,6 @@ async fn cited_chat_message(Path(cited): Path<String>) -> ApiResult {
         .parts
         .into_iter()
         .find_map(|part| part.orx);
-    // An agent wrote it: this chat's own, or another chat's for the user.
     let agent_chat = match &source {
         Some(source) => source.from.clone().filter(|from| from.starts_with("chat_")),
         None => (message.role == "assistant").then(|| message.session_id.clone()),
@@ -11927,8 +11315,6 @@ async fn chat_messages(State(state): State<AppState>, Path(id): Path<String>) ->
     let session = Store::open()?
         .get_chat_session(&id)?
         .ok_or_else(|| not_found("chat session"))?;
-    // The host restores its durable queue at startup; return the live snapshot
-    // so dispatch progress and cancellation are reflected immediately.
     let queued = state.chat.queued_items(&id);
     Ok(Json(json!({
         "messages": messages,
@@ -11962,8 +11348,6 @@ struct SendChatReq {
     images: Vec<local::chat::ImageAttachment>,
     #[serde(default)]
     annotations: Vec<local::chat::TextAnnotation>,
-    /// `"steer"` hands the message to a turn already running; omitted (an
-    /// older client) keeps the parked-queue path.
     mode: Option<SendMode>,
 }
 
@@ -11985,10 +11369,6 @@ struct ShellCommandReq {
     command: String,
 }
 
-/// Runs a composer `!` command where the agent works and records it as a
-/// user-side message. Refused while a turn runs: a message landing mid-stream
-/// would sit between the turn's own messages and never reach the agent. (A
-/// turn started during the command itself is not caught; the card still shows.)
 async fn run_shell_command(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -12009,9 +11389,7 @@ async fn run_shell_command(
         let session = store
             .get_chat_session(&session_id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let project = store
-            .get_local_project(&session.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &session.project_id)?;
         session_checkout_root(&store, &project, &session.id)
     })
     .await
@@ -12054,8 +11432,6 @@ async fn send_chat_message(
     submit_chat_message(state, id, req, None).await
 }
 
-/// Another agent takes the chat over: the running turn stops and this message
-/// runs next on that agent, whatever `mode` says.
 async fn take_over_chat(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -12076,9 +11452,7 @@ async fn submit_chat_message(
     let session = store
         .get_chat_session(&id)?
         .ok_or_else(|| not_found("chat session"))?;
-    let project = store
-        .get_local_project(&session.project_id)?
-        .ok_or_else(|| not_found("project"))?;
+    let project = local::resolve::resolve_project(&store, &session.project_id)?;
     let takeover = agent
         .filter(|agent| agent.harness != session.harness || agent.profile != session.profile_id);
     let harness = takeover
@@ -12111,7 +11485,6 @@ async fn submit_chat_message(
             ApiError::from(error)
         }
     };
-    // The turn runs in the background; progress streams over /api/events.
     let (response, capture_message) = if let Some(mut agent) = takeover {
         check_agent(&agent)?;
         local::chat::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
@@ -12133,6 +11506,8 @@ async fn submit_chat_message(
                 req.images,
                 annotations,
                 req.client_turn_id,
+                None,
+                true,
             )
             .await
             .map_err(conflict_or)?;
@@ -12151,7 +11526,6 @@ async fn submit_chat_message(
                 None,
             )
             .await
-            // A failure can occur after the message was admitted.
             .map_err(conflict_or)?;
         match result {
             Some(turn) => {
@@ -12248,10 +11622,7 @@ async fn recover_chat_turn(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ForkChatReq {
-    /// The message being re-sampled: an assistant reply to retry, or a user
-    /// message to re-ask with `text`.
     message_id: String,
-    /// Edited prompt. Absent re-sends the original message unchanged.
     text: Option<String>,
 }
 
@@ -12272,9 +11643,7 @@ async fn fork_chat_turn(
         let session = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let project = store
-            .get_local_project(&session.project_id)?
-            .ok_or_else(|| not_found("project"))?;
+        let project = local::resolve::resolve_project(&store, &session.project_id)?;
         let skills = local::chat::builtin_slash_skill_names(&project, text);
         Some((session.harness, skills))
     } else {
@@ -12283,8 +11652,6 @@ async fn fork_chat_turn(
     let kind = edit_text
         .map(local::chat::ForkKind::Edit)
         .unwrap_or(local::chat::ForkKind::Retry);
-    // A fork re-samples under the session's current settings, so it takes no
-    // overrides — the turn runs in the background and streams over /api/events.
     let started = state
         .chat
         .fork_turn(&id, &req.message_id, kind)
@@ -12304,7 +11671,6 @@ async fn fork_chat_turn(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SelectBranchReq {
-    /// The fork to show. Its whole branch comes with it.
     leaf_id: String,
 }
 
@@ -12322,7 +11688,6 @@ async fn select_chat_branch(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Raw bytes of a chat attachment, by its server-minted file name.
 async fn chat_attachment(
     Path(name): Path<String>,
     method: Method,
@@ -12365,7 +11730,6 @@ struct LimitTimerReq {
     stopped: bool,
 }
 
-/// Stops the chat's wait for its account's usage reset, or starts it again.
 async fn set_chat_limit_timer(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -12382,7 +11746,7 @@ async fn set_chat_limit_timer(
 async fn stop_and_archive_chat(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
     reject_if_moving(&state)?;
     let chat = state.chat;
-    // A disconnected client must not leave the chat between stopping and archiving.
+    let swarm_coordinator = state.swarm_coordinator;
     tokio::spawn(async move {
         let store = Store::open()?;
         store
@@ -12406,9 +11770,37 @@ async fn stop_and_archive_chat(State(state): State<AppState>, Path(id): Path<Str
         chat.claude.interrupt_session(&id).await;
         chat.stop_delegates(&id).await?;
 
+        let mut cancel_sessions = HashSet::from([id.clone()]);
+        if let Some(swarm) = store.get_swarm_by_session(&id)? {
+            if matches!(swarm.status.as_str(), "running" | "paused") {
+                local::swarm::control_swarm(
+                    &chat,
+                    &swarm_coordinator,
+                    &swarm.id,
+                    "stop",
+                    Some(crate::local::swarm::ARCHIVED_REASON),
+                    &local::swarm::SwarmLimitChange::default(),
+                )
+                .await
+                .map_err(|error| anyhow!("Could not stop swarm {}: {error}", swarm.id))?;
+            }
+            let fresh_swarm = store.get_swarm(&swarm.id)?.unwrap_or(swarm);
+            for member in store.list_swarm_members(&fresh_swarm.id)? {
+                cancel_sessions.insert(member.session_id);
+            }
+            if let Some(companion_id) = fresh_swarm.companion_session_id.as_deref() {
+                cancel_sessions.insert(companion_id.to_string());
+                if companion_id != id {
+                    let _ = chat.interrupt(companion_id).await;
+                }
+            }
+        }
+
         let reason = format!("Cancel requested by marking chat {id} done in the dashboard.");
         for (session, run) in store.chat_active_runs()? {
-            if session == id && run.chat_session_id.as_deref() == Some(id.as_str()) {
+            if cancel_sessions.contains(&session)
+                && run.chat_session_id.as_deref() == Some(session.as_str())
+            {
                 api_v2::cancel_run(
                     &run,
                     &reason,
@@ -12416,7 +11808,7 @@ async fn stop_and_archive_chat(State(state): State<AppState>, Path(id): Path<Str
                 )
                 .await
                 .map_err(|error| anyhow!("Could not stop experiment run {}: {error}", run.id))?;
-                store.dismiss_run_notices(&run.id, &id, now_ms())?;
+                store.dismiss_run_notices(&run.id, &session, now_ms())?;
             }
         }
         store.set_chat_session_archived(&id, true)?;
@@ -12447,7 +11839,6 @@ async fn stop_background_task(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// Cancel one message parked behind a running turn (the ✕ on a queued chip).
 async fn cancel_queued_chat(
     State(state): State<AppState>,
     Path((id, item_id)): Path<(String, String)>,
@@ -12456,7 +11847,6 @@ async fn cancel_queued_chat(
     Ok(Json(json!({ "ok": true, "removed": removed })))
 }
 
-/// Retry one queued message after its safe delivery budget was exhausted.
 async fn retry_queued_chat(
     State(state): State<AppState>,
     Path((id, item_id)): Path<(String, String)>,
@@ -12471,6 +11861,22 @@ async fn retry_queued_chat(
         ));
     }
     Ok(Json(json!({ "ok": true, "retried": retried })))
+}
+
+async fn steer_queued_chat(
+    State(state): State<AppState>,
+    Path((id, item_id)): Path<(String, String)>,
+) -> ApiResult {
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    match state.chat.steer_queued(&id, &item_id).await? {
+        local::chat::SteerQueuedOutcome::Steered => {
+            Ok(Json(json!({ "ok": true, "steered": true })))
+        }
+        local::chat::SteerQueuedOutcome::Conflict(reason) => {
+            Err(ApiError(StatusCode::CONFLICT, reason.into()))
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -12495,7 +11901,6 @@ fn default_true() -> bool {
     true
 }
 
-/// Answer an interactive prompt (plan / permission / question / env) on a session.
 async fn respond_chat(
     State(state): State<AppState>,
     Path(id): Path<String>,
@@ -12524,11 +11929,6 @@ async fn respond_chat(
     Ok(Json(json!({ "ok": true })))
 }
 
-/// The `orx mcp` bridge relaying one blocked tool call from a plan-mode
-/// claude turn. The response body is the permission decision verbatim
-/// (`{"behavior":"allow",…}` / `{"behavior":"deny",…}`) — the bridge
-/// stringifies it into the MCP tool result unchanged. Deliberately long-held:
-/// it returns when the user answers the card (or policy/timeout decides).
 async fn bridge_permission(
     State(state): State<AppState>,
     Json(req): Json<BridgePermissionReq>,
@@ -12559,21 +11959,15 @@ struct BridgePermissionReq {
     tool_use_id: Option<String>,
 }
 
-// --- agent ----------------------------------------------------------------
-
 async fn agent_status(State(state): State<AppState>) -> Json<Value> {
     let agents = state.agent.status().await;
     Json(json!({ "running": !agents.is_empty(), "agents": agents }))
 }
 
-// --- /api/events SSE ------------------------------------------------------
-
 async fn events(State(state): State<AppState>) -> Response {
     let Ok(client) = api_v2::event_client() else {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    // Small buffer on purpose: run.log events can carry ~MB payloads, and a
-    // stalled client must backpressure the loop, not queue hundreds of MB.
     let (tx, rx) = mpsc::channel::<Event>(16);
     // Subscribed before the snapshot, so no run change between them is lost.
     let runs = api_v2::run_events().ok();
@@ -12582,7 +11976,6 @@ async fn events(State(state): State<AppState>) -> Response {
         event_loop(tx, runs).await;
         drop(client);
     });
-    // Chat events ride the same stream: chat.session / chat.message / chat.busy.
     tokio::spawn(forward_chat_events(state.chat.subscribe(), chat));
     let stream = futures::stream::unfold(rx, |mut rx| async move {
         rx.recv().await.map(|ev| (Ok::<_, Infallible>(ev), rx))
@@ -12607,7 +12000,6 @@ async fn forward_chat_events(
                     return;
                 }
             }
-            // The client must repair snapshots after missed edge-only events.
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
                 if tx
                     .send(json_event("resync.required", &json!({})))
@@ -12623,34 +12015,23 @@ async fn forward_chat_events(
     }
 }
 
-/// Diff state for one SSE subscriber.
 #[derive(Default)]
 struct EventCursor {
     projects: HashMap<String, i64>,
     experiments: HashMap<String, i64>,
     files: HashMap<String, u64>,
     runs: HashMap<String, String>,
-    /// Runs whose local log file may still grow: in flight, or finished with a final
-    /// collection not yet streamed.
     tailed: HashSet<String>,
-    /// Live engine runs, whose hosts report log growth while this stream is open.
     followed: HashMap<String, Box<dyn Send>>,
     log_offsets: HashMap<String, u64>,
     log_generations: HashMap<String, String>,
     chat_shown_runs: Option<Value>,
-    /// Last update status sent. Unlike the rest of the cursor this isn't store
-    /// state — the updater is a separate process, so its progress reaches the UI
-    /// through the same diff the store changes do.
     update: Option<updates::UpdateStatus>,
     update_sampled_at: Option<std::time::Instant>,
 }
 
-/// How often the event loop re-reads update status. The 500ms store cadence is
-/// there for run logs; nothing about an update needs that resolution.
 const UPDATE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
-/// Run changes arrive from the engine's Bus; projects, experiments, files, updates and local
-/// log files are diffed every 500ms. Ends when the subscriber disconnects.
 async fn event_loop(
     tx: mpsc::Sender<Event>,
     mut runs: Option<tokio::sync::broadcast::Receiver<crate::engine::bus::RunEvent>>,
@@ -12683,7 +12064,6 @@ async fn event_loop(
         };
         match &event {
             Some(Ok(RunEvent::Monitor { event, .. })) => {
-                // The published monitor must reach the browser even if SQLite cannot supply its summary.
                 if tx.send(json_event("run.monitor", event)).await.is_err() {
                     return;
                 }
@@ -12717,7 +12097,6 @@ async fn event_loop(
                     return (cursor, None, Vec::new());
                 }
             };
-            // A failed read is recovered by the next snapshot. A lagged receiver snapshots every run.
             let mut batch = if opening || event.is_none() {
                 collect_events(&connection, &mut cursor).unwrap_or_default()
             } else {
@@ -12752,16 +12131,9 @@ fn json_event(name: &str, data: &Value) -> Event {
     Event::default().event(name).data(data.to_string())
 }
 
-/// One non-run diff pass. On the first pass everything is "changed", so a fresh
-/// subscriber gets a full snapshot and needs no separate baseline fetches.
 fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>> {
     let mut out = Vec::new();
 
-    // Sampled far below the 2Hz loop — the updater works on the scale of
-    // minutes, and this reads files. `cursor.update` is committed only once the
-    // batch is certain: every `?` below discards it (`event_loop` swallows the
-    // error), and a cursor that had already moved would never re-emit, leaving
-    // the restart banner permanently unshown for that subscriber.
     let sampled_update = cursor
         .update_sampled_at
         .is_none_or(|at| at.elapsed() >= UPDATE_SAMPLE_INTERVAL)
@@ -12785,8 +12157,6 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
             ));
         }
         push_experiment_events(store, &project.id, cursor, &mut out)?;
-        // Artifacts appear live — anything written into the directory (by the
-        // agent or the user) pings the UI to refetch the listing.
         let fp = local::files::fingerprint(&project);
         if cursor.files.get(&project.id) != Some(&fp) {
             cursor.files.insert(project.id.clone(), fp);
@@ -12797,8 +12167,6 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
         }
     }
 
-    // Cap log bytes per tick so one pass never materializes a huge batch —
-    // remainders (whole-log replays included) stream out on later ticks.
     let mut log_budget: u64 = 2_000_000;
     let tailed: Vec<String> = cursor.tailed.iter().cloned().collect();
     for run_id in tailed {
@@ -12812,7 +12180,6 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
         }
     }
     push_chat_run_events(store, cursor, &mut out)?;
-    // Committed only now that the batch is certain to be returned.
     if let Some(update) = sampled_update {
         cursor.update = Some(update);
     }
@@ -12832,8 +12199,6 @@ fn push_chat_run_events(
     Ok(())
 }
 
-/// Run events for one Bus event, or for every recent run when `event` is `None` (the first
-/// pass, or after the subscriber lagged).
 fn run_events(
     store: &Store,
     cursor: &mut EventCursor,
@@ -12876,8 +12241,6 @@ fn run_events(
     }
     for run in runs {
         if !cursor.runs.contains_key(&run.id) {
-            // Live runs replay their whole log through the stream (chunked per
-            // tick); runs already finished start at EOF — backfill is /api/runs/{id}/log.
             let start = if first && is_terminal(&run.status) {
                 log_size(&run.id)
             } else {
@@ -12923,7 +12286,6 @@ fn push_experiment_events(
     Ok(())
 }
 
-/// True when this pass sent or reset anything.
 fn push_log_delta(
     run_id: &str,
     cursor: &mut EventCursor,
@@ -12960,9 +12322,6 @@ fn log_size(run_id: &str) -> u64 {
     crate::jobs::ssh::service::logs::read(run_id, 0, 0, None).map_or(0, |snapshot| snapshot.size)
 }
 
-// --- embedded SPA ----------------------------------------------------------
-
-/// ui/dist, embedded at release build time (debug builds read from disk).
 #[derive(rust_embed::RustEmbed)]
 #[folder = "ui/dist"]
 #[cfg_attr(debug_assertions, allow_missing = true)]
@@ -13013,8 +12372,6 @@ fn asset_response(path: &str, file: rust_embed::EmbeddedFile) -> Response {
         .into_response()
 }
 
-/// Every non-/api path: exact asset if it exists, index.html
-/// otherwise (SPA client routing), friendly page when the UI isn't built.
 pub(crate) async fn spa(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
     if path.starts_with("api/") || path == "api" {
@@ -13027,3701 +12384,5 @@ pub(crate) async fn spa(uri: Uri) -> Response {
     match UiDist::get("index.html") {
         Some(file) => asset_response("index.html", file),
         None => Html(NOT_BUILT_PAGE).into_response(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn saving_instructions_over_a_newer_file_is_a_conflict_that_names_it() {
-        let read = || async {
-            let Json(body) = get_instructions().await.unwrap();
-            body
-        };
-        let save = |content: &str, base: &Value| {
-            save_instructions(Json(SaveInstructionsReq {
-                content: content.into(),
-                base_version: base.as_str().unwrap().into(),
-            }))
-        };
-        let empty = read().await;
-        assert_eq!(empty["content"], "");
-        let saved = save("Name runs after the idea.", &empty["version"])
-            .await
-            .unwrap();
-        assert_eq!(saved.status(), StatusCode::OK);
-        assert_eq!(read().await["content"], "Name runs after the idea.");
-
-        let stale = save("Mine.", &empty["version"]).await.unwrap();
-        assert_eq!(stale.status(), StatusCode::CONFLICT);
-        let body: Value = serde_json::from_slice(
-            &axum::body::to_bytes(stale.into_body(), usize::MAX)
-                .await
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(body["code"], "fileChanged");
-        assert_eq!(body["currentVersion"], read().await["version"]);
-        assert_eq!(read().await["content"], "Name runs after the idea.");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_servers_secrets_and_port_outlive_it_only_while_a_kept_agent_does() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        tokio::runtime::Runtime::new().unwrap().block_on(async {
-            let first = Lineage::fresh(4321);
-            first.record().unwrap();
-            assert!(Lineage::inherited().unwrap().is_none());
-            {
-                use std::os::unix::fs::PermissionsExt as _;
-                let mode = std::fs::metadata(Lineage::path())
-                    .unwrap()
-                    .permissions()
-                    .mode();
-                assert_eq!(mode & 0o777, 0o600);
-            }
-
-            let command = crate::process::command("cat");
-            let kept = crate::keep::spawn(crate::keep::Keep {
-                command: &command,
-                io: crate::keep::Io::Pipes { stderr: None },
-                retain: crate::keep::LOSSLESS,
-                owner: crate::keep::Owner::Agent {
-                    harness: "codex".into(),
-                    session_id: "chat".into(),
-                    state: Value::Null,
-                }
-                .to_value(),
-            })
-            .await
-            .unwrap();
-            let inherited = Lineage::inherited().unwrap().unwrap();
-            assert_eq!(
-                (inherited.token, inherited.agent_key, inherited.port),
-                (first.token, first.agent_key, 4321)
-            );
-
-            // Unknown is not absent: a damaged record leaves the agent to the user, not stopped.
-            std::fs::write(Lineage::path(), b"{").unwrap();
-            let Err(damaged) = Lineage::inherited() else {
-                panic!("a damaged lineage was read as valid");
-            };
-            let damaged = damaged.to_string();
-            assert!(damaged.contains("lineage.json"), "{damaged}");
-            std::fs::remove_file(Lineage::path()).unwrap();
-            assert!(Lineage::inherited().unwrap().is_none());
-
-            kept.handle().stop(Duration::from_secs(10)).await.unwrap();
-            let id = kept.handle().id().to_string();
-            let stopped =
-                async {
-                    while crate::keep::entries().unwrap().iter().any(|entry| {
-                        entry.id == id && entry.liveness == crate::keep::Liveness::Alive
-                    }) {
-                        tokio::time::sleep(Duration::from_millis(50)).await;
-                    }
-                };
-            tokio::time::timeout(Duration::from_secs(10), stopped)
-                .await
-                .unwrap();
-            assert!(Lineage::inherited().unwrap().is_none());
-        });
-    }
-
-    #[tokio::test]
-    async fn shown_runs_reports_a_busy_database_without_blocking_the_worker() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let store = Store::open().unwrap();
-        crate::store::tests::set_up_by_another_build(store.data_dir());
-        let writer = store.begin_immediate().unwrap();
-        let start = std::time::Instant::now();
-        let request = chat_shown_runs(Query(ChatShownRunsQuery::default()));
-        tokio::pin!(request);
-        assert!(futures::poll!(&mut request).is_pending());
-        let error = request.await.unwrap_err();
-        assert_eq!(error.0, StatusCode::SERVICE_UNAVAILABLE, "{}", error.1);
-        assert!(error.1.contains("database is busy"), "{}", error.1);
-        assert!(start.elapsed() < crate::store::BUSY_TIMEOUT + Duration::from_secs(1));
-        drop(writer);
-        assert_eq!(
-            chat_shown_runs(Query(ChatShownRunsQuery::default()))
-                .await
-                .unwrap()
-                .0,
-            json!([])
-        );
-    }
-
-    #[tokio::test]
-    async fn variables_save_for_a_project_or_every_project_with_their_descriptions() {
-        let project = format!("proj_{}", uuid::Uuid::new_v4().simple());
-        let key = format!("ORX_TEST_API_{}", uuid::Uuid::new_v4().simple());
-        Store::open()
-            .unwrap()
-            .create_local_project(&crate::store::tests::local_project_fixture(&project))
-            .unwrap();
-        let state = test_state();
-        let set = |value: Option<&str>, description: Option<&str>, project_id: Option<&str>| {
-            set_env_var(
-                State(state.clone()),
-                Json(SetEnvVarReq {
-                    key: key.clone(),
-                    value: value.map(str::to_string),
-                    description: description.map(str::to_string),
-                    project_id: project_id.map(str::to_string),
-                }),
-            )
-        };
-        let row = |body: &Value, list: &str| {
-            body[list]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|row| row["key"] == key.as_str())
-                .cloned()
-        };
-
-        let error = set(None, Some("Where runs log"), Some(&project))
-            .await
-            .unwrap_err();
-        assert_eq!(error.0, StatusCode::BAD_REQUEST, "{}", error.1);
-        let error = set(Some("x"), None, Some("proj_missing"))
-            .await
-            .unwrap_err();
-        assert_eq!(error.0, StatusCode::NOT_FOUND);
-
-        let Json(body) = set(Some("sweeps"), None, Some(&project)).await.unwrap();
-        assert!(
-            row(&body, "vars").is_none(),
-            "a project's variable stays out of every project's"
-        );
-        let Json(body) = set(None, Some("Where runs log"), Some(&project))
-            .await
-            .unwrap();
-        assert_eq!(
-            row(&body, "projectVars").unwrap()["description"],
-            "Where runs log"
-        );
-
-        let Json(body) = set(Some("everywhere"), Some("Shared key"), None)
-            .await
-            .unwrap();
-        assert_eq!(row(&body, "vars").unwrap()["description"], "Shared key");
-        assert!(body.get("projectVars").is_none());
-
-        let Json(body) = env_settings(Query(EnvQuery {
-            project_id: Some(project.clone()),
-        }))
-        .await
-        .unwrap();
-        assert!(row(&body, "vars").is_some() && row(&body, "projectVars").is_some());
-
-        let Json(body) = delete_env_var(
-            State(state.clone()),
-            Path(key.clone()),
-            Query(EnvQuery {
-                project_id: Some(project.clone()),
-            }),
-        )
-        .await
-        .unwrap();
-        assert!(row(&body, "projectVars").is_none());
-        assert!(
-            row(&body, "vars").is_some(),
-            "deleting the project's copy keeps every project's"
-        );
-        let Json(body) = delete_env_var(
-            State(state),
-            Path(key.clone()),
-            Query(EnvQuery { project_id: None }),
-        )
-        .await
-        .unwrap();
-        assert!(row(&body, "vars").is_none());
-        assert!(!Store::open()
-            .unwrap()
-            .env_descriptions()
-            .unwrap()
-            .contains_key(&key));
-    }
-
-    async fn event_text(events: Vec<Event>) -> String {
-        let stream = futures::stream::iter(events.into_iter().map(Ok::<_, Infallible>));
-        let bytes = axum::body::to_bytes(Sse::new(stream).into_response().into_body(), 8192)
-            .await
-            .unwrap();
-        String::from_utf8(bytes.to_vec()).unwrap()
-    }
-
-    #[tokio::test]
-    async fn host_bus_events_serialize_as_dashboard_sse_and_initial_snapshot() {
-        use crate::engine::bus::{Bus, RunEvent};
-        use crate::engine::transport::{HostClass, HostState, Status};
-        let directory = std::env::temp_dir().join(format!("orx-host-sse-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(directory.clone()).unwrap();
-        let bus = Bus::new();
-        let mut receiver = bus.subscribe();
-        let mut cursor = EventCursor::default();
-        for (status, expected) in [
-            (Status::Live, "live"),
-            (Status::Backoff, "backoff"),
-            (Status::Live, "live"),
-            (Status::NeedsAuth, "needs_auth"),
-        ] {
-            let state = HostState {
-                status,
-                since_ms: 123,
-                next_retry_ms: Some(456),
-                cause: Some("fixture".into()),
-                ..HostState::default()
-            };
-            store
-                .seed_engine_host("lab", "/engine", Some(HostClass::Key), &state)
-                .unwrap();
-            bus.publish(RunEvent::Host {
-                alias: "lab".into(),
-                root: "/engine".into(),
-                state: state.clone(),
-            });
-            let events =
-                run_events(&store, &mut cursor, Some(receiver.recv().await.unwrap())).unwrap();
-            let text = event_text(events).await;
-            assert!(text.contains("event: host.updated"), "{text}");
-            let data = text
-                .lines()
-                .find_map(|line| line.strip_prefix("data: "))
-                .unwrap();
-            let value: Value = serde_json::from_str(data).unwrap();
-            assert_eq!(
-                value,
-                api_v2::host_view(&store, "lab", "/engine", &state).unwrap()
-            );
-            assert_eq!(value["status"], expected);
-        }
-        assert!(!run_events(&store, &mut cursor, None).unwrap().is_empty());
-        drop(store);
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_monitor_event_precedes_its_summary_even_when_the_store_is_busy() {
-        use crate::engine::bus::RunEvent;
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let store = Store::open().unwrap();
-        let run = StoredRun {
-            id: "r".into(),
-            experiment_id: "e".into(),
-            project_id: "p".into(),
-            status: "running".into(),
-            backend_json: r#"{"kind":"local_job"}"#.into(),
-            command: "true".into(),
-            created_at: 1,
-            updated_at: 1,
-            ended_at: None,
-            exit_code: None,
-            commit_sha: None,
-            result_markdown: None,
-            cancel_requested: false,
-            cancel_reason: None,
-            chat_session_id: None,
-        };
-        store.upsert_run(&run).unwrap();
-        let bus = crate::engine::bus::Bus::new();
-        let (tx, mut rx) = mpsc::channel(16);
-        let stream = tokio::spawn(event_loop(tx, Some(bus.subscribe())));
-        let _initial = rx.recv().await.expect("initial dashboard snapshot");
-        while rx.try_recv().is_ok() {}
-
-        let flag = crate::engine::flags::new_flag(
-            &store,
-            &run,
-            json!({"id": "f1", "source": "tripwire", "fingerprint": "error", "template": "An error."}),
-            true,
-        )
-        .unwrap();
-        store.raise_flags(&[flag], 5).unwrap();
-        let (projection, monitor) = crate::engine::monitor::monitor(&store, &run).unwrap();
-        let rev = &projection.summary()["rev"];
-        assert_eq!(monitor["flagId"], "f1");
-
-        let writer = store.begin_immediate().unwrap();
-        bus.publish(RunEvent::Monitor {
-            run_id: run.id.clone(),
-            event: Arc::new(monitor),
-        });
-        let event = tokio::time::timeout(Duration::from_millis(100), rx.recv())
-            .await
-            .expect("the monitor needs no database read")
-            .unwrap();
-        drop(writer);
-
-        let updated = rx
-            .recv()
-            .await
-            .expect("run summary after the writer released");
-        drop(rx);
-        stream.await.unwrap();
-        let text = event_text(vec![event, updated]).await;
-        assert!(text.starts_with("event: run.monitor\n"), "{text}");
-        assert!(text.contains("\nevent: run.updated\n"), "{text}");
-        let summary: Value = serde_json::from_str(
-            text.lines()
-                .filter_map(|line| line.strip_prefix("data: "))
-                .nth(1)
-                .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(&summary["run"]["monitor"]["rev"], rev);
-        assert_eq!(summary["run"]["monitor"]["flag"]["id"], "f1");
-    }
-
-    #[tokio::test]
-    async fn run_bus_events_emit_contact_and_cancel_without_a_timestamp_change() {
-        use crate::engine::bus::RunEvent;
-        use crate::engine::Phase;
-        use crate::store::Contact;
-        let directory = std::env::temp_dir().join(format!("orx-run-sse-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(directory.clone()).unwrap();
-        let run = StoredRun {
-            id: "r".into(),
-            experiment_id: "e".into(),
-            project_id: "p".into(),
-            status: "running".into(),
-            backend_json: r#"{"kind":"engine","jobId":"/r","handle":{"type":"Local","dir":"/r"}}"#
-                .into(),
-            command: "true".into(),
-            created_at: 1,
-            updated_at: 1,
-            ended_at: None,
-            exit_code: None,
-            commit_sha: None,
-            result_markdown: None,
-            cancel_requested: false,
-            cancel_reason: None,
-            chat_session_id: None,
-        };
-        store.upsert_run(&run).unwrap();
-        store.accept_run_cancel("r", Some("user")).unwrap();
-        let updated_at = store.get_run("r").unwrap().unwrap().updated_at;
-        let mut cursor = EventCursor::default();
-        run_events(&store, &mut cursor, None).unwrap();
-        for contact in [
-            Contact::Unreachable {
-                since: 2,
-                cause: "offline".into(),
-            },
-            Contact::NeedsAuth {
-                since: 3,
-                cause: "auth".into(),
-            },
-            Contact::Live,
-        ] {
-            store.set_run_contact("r", &contact).unwrap();
-            assert_eq!(store.get_run("r").unwrap().unwrap().updated_at, updated_at);
-            let event = RunEvent::Changed {
-                run_id: "r".into(),
-                phase: Phase::Running,
-                contact: contact.clone(),
-                cancelling: true,
-            };
-            let events = run_events(&store, &mut cursor, Some(event)).unwrap();
-            let text = event_text(events).await;
-            assert!(text.contains("event: run.updated"));
-            let data = text
-                .lines()
-                .find_map(|line| line.strip_prefix("data: "))
-                .unwrap();
-            let value: Value = serde_json::from_str(data).unwrap();
-            assert_eq!(value["run"]["cancelling"], true);
-            assert_eq!(
-                value["run"]["contact"],
-                if contact == Contact::Live {
-                    Value::Null
-                } else {
-                    json!(contact)
-                }
-            );
-        }
-        store
-            .set_engine_phase("r", "running", "done", Some(10), Some(0), None)
-            .unwrap();
-        store.queue_log_collection("r").unwrap();
-        for attempt in 0..=8 {
-            if attempt == 8 {
-                store.finish_log_collection("r").unwrap();
-            } else if attempt > 0 {
-                store.defer_log_collection("r", "offline").unwrap();
-            }
-            let events = run_events(
-                &store,
-                &mut cursor,
-                Some(RunEvent::LogCollection { run_id: "r".into() }),
-            )
-            .unwrap();
-            let text = event_text(events).await;
-            assert!(text.contains("event: run.updated"));
-            let data = text
-                .lines()
-                .find_map(|line| line.strip_prefix("data: "))
-                .unwrap();
-            let value: Value = serde_json::from_str(data).unwrap();
-            if attempt == 8 {
-                assert!(value["run"].get("logCollection").is_none());
-                assert!(value["run"].get("logCollectionError").is_none());
-            } else {
-                assert_eq!(
-                    value["run"]["logCollection"],
-                    if attempt == 7 { "failed" } else { "pending" }
-                );
-                if attempt == 0 {
-                    assert!(value["run"].get("logCollectionError").is_none());
-                } else {
-                    assert_eq!(value["run"]["logCollectionError"], "offline");
-                }
-            }
-            assert_eq!(value["run"]["cancelling"], false);
-        }
-        drop(store);
-        std::fs::remove_dir_all(directory).unwrap();
-    }
-
-    #[test]
-    fn chat_active_runs_tracks_owners_and_watchers_until_terminal() {
-        let dir = std::env::temp_dir().join(format!("orx-chat-runs-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        let mut run = StoredRun {
-            id: "run-1".into(),
-            experiment_id: "experiment-1".into(),
-            project_id: "project-1".into(),
-            status: "running".into(),
-            backend_json: "{}".into(),
-            command: String::new(),
-            created_at: 1,
-            updated_at: 2,
-            ended_at: None,
-            exit_code: None,
-            commit_sha: None,
-            result_markdown: None,
-            cancel_requested: false,
-            cancel_reason: None,
-            chat_session_id: Some("owner".into()),
-        };
-        store.upsert_run(&run).unwrap();
-        store.subscribe_run(&run.id, "owner", 1).unwrap();
-        store.subscribe_run(&run.id, "watcher", 1).unwrap();
-        let rows = chat_active_runs_json(&store).unwrap();
-        assert_eq!(rows.as_array().unwrap().len(), 2);
-        assert_eq!(rows[0]["sessionId"], "owner");
-        assert_eq!(rows[1]["sessionId"], "watcher");
-        run.status = "done".into();
-        store.upsert_run(&run).unwrap();
-        assert_eq!(chat_active_runs_json(&store).unwrap(), json!([]));
-        drop(store);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn one_unreadable_run_does_not_hide_the_others_above_the_composer() {
-        let dir = std::env::temp_dir().join(format!("orx-shown-bad-row-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        for id in ["readable", "quarantined"] {
-            store
-                .upsert_run(&StoredRun {
-                    id: id.into(),
-                    experiment_id: format!("experiment_{id}"),
-                    project_id: "project".into(),
-                    status: "running".into(),
-                    backend_json: "{}".into(),
-                    command: String::new(),
-                    created_at: 1,
-                    updated_at: 1,
-                    ended_at: None,
-                    exit_code: None,
-                    commit_sha: None,
-                    result_markdown: None,
-                    cancel_requested: false,
-                    cancel_reason: None,
-                    chat_session_id: Some("chat".into()),
-                })
-                .unwrap();
-        }
-        rusqlite::Connection::open(dir.join("orx.db"))
-            .unwrap()
-            .execute(
-                "UPDATE runs SET contact = '{\"type\":\"quarantined\"}' WHERE id = 'quarantined'",
-                [],
-            )
-            .unwrap();
-        let shown = chat_shown_runs_json(&store).unwrap();
-        assert_eq!(shown["failedSessions"], json!(["chat"]));
-        let ids: Vec<_> = shown["runs"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|row| row["run"]["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(ids, ["readable"]);
-        drop(store);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn shown_run_events_reach_each_client_without_an_engine_event() {
-        let dir = std::env::temp_dir().join(format!("orx-shown-events-{}", uuid::Uuid::new_v4()));
-        let mut store = Store::open_at(dir.clone()).unwrap();
-        let session = StoredChatSession {
-            profile_id: None,
-            id: "chat".into(),
-            project_id: "project".into(),
-            harness: "claude-code".into(),
-            native_session_id: None,
-            native_fork_at: None,
-            title: None,
-            title_source: None,
-            model: None,
-            service_tier: None,
-            permission_mode: None,
-            plan_mode: false,
-            plan_reset_pending: false,
-            reasoning_level: None,
-            archived: false,
-            context_usage_json: None,
-            bootstrap_context: None,
-            goal: None,
-            active_leaf_id: None,
-            side_parent_session_id: None,
-            side_parent_leaf_id: None,
-            created_at: 1,
-            updated_at: 1,
-        };
-        store.create_chat_session(&session).unwrap();
-        let run = StoredRun {
-            id: "ended".into(),
-            experiment_id: "experiment".into(),
-            project_id: "project".into(),
-            status: "done".into(),
-            backend_json: "{}".into(),
-            command: String::new(),
-            created_at: 1,
-            updated_at: 2,
-            ended_at: Some(2),
-            exit_code: Some(0),
-            commit_sha: None,
-            result_markdown: None,
-            cancel_requested: false,
-            cancel_reason: None,
-            chat_session_id: Some(session.id.clone()),
-        };
-        store.upsert_run(&run).unwrap();
-        store
-            .insert_run_notice(
-                &run.id,
-                &session.id,
-                crate::store::TERMINAL,
-                crate::store::TERMINAL,
-                "finished",
-                2,
-            )
-            .unwrap();
-        let mut clients = [EventCursor::default(), EventCursor::default()];
-        for cursor in &mut clients {
-            let mut events = Vec::new();
-            push_chat_run_events(&store, cursor, &mut events).unwrap();
-            assert_eq!(events.len(), 1);
-        }
-        store.dismiss_chat_run(&session.id, &run.id).unwrap();
-        for cursor in &mut clients {
-            let mut events = Vec::new();
-            push_chat_run_events(&store, cursor, &mut events).unwrap();
-            assert_eq!(events.len(), 1);
-            assert_eq!(
-                cursor.chat_shown_runs,
-                Some(json!({ "runs": [], "failedSessions": [] }))
-            );
-            events.clear();
-            push_chat_run_events(&store, cursor, &mut events).unwrap();
-            assert!(events.is_empty());
-        }
-        drop(store);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn new_chat_uses_saved_preferences_and_normalizes_model_settings() {
-        let preferences = crate::store::StoredUiState {
-            onboarding_completed: true,
-            tour_completed: true,
-            workspace: None,
-            nested_delegation: false,
-            opencode_free_models: true,
-            opencode_review_model: None,
-            favorite_models: Vec::new(),
-            hidden_models: Vec::new(),
-            hidden_agents: Vec::new(),
-            model_section_order: Vec::new(),
-            collapsed_model_sections: Vec::new(),
-            model_sightings: None,
-            run_banner: crate::store::RunBannerLevel::Strip,
-            run_watching: true,
-            seen_nudges: Vec::new(),
-            created_at: None,
-            status_for_new_chats: true,
-            machine_icon: None,
-            preferred_agent: Some(StoredAgentSelection {
-                profile: None,
-                harness: "codex".into(),
-                model: Some("custom-model".into()),
-                reasoning_level: Some("ultra".into()),
-                permission_mode: Some("full-access".into()),
-                service_tier: Some("priority".into()),
-            }),
-        };
-        let catalog = json!({"harnesses": [{
-            "id": "codex", "agentReady": true,"defaultModel":"gpt-6-sol",
-            "models": [{"id":"gpt-6-sol"}], "options": {"reasoningLevels": [{"id": "default"}, {"id": "high"}]}
-        }]});
-        let req = new_chat_settings("project".into(), preferences, &catalog).unwrap();
-        assert_eq!(req.harness.as_deref(), Some("codex"));
-        assert_eq!(req.model.as_deref(), Some("custom-model"));
-        assert_eq!(req.reasoning_level.as_deref(), Some("default"));
-        assert!(req.service_tier.is_none());
-        assert_eq!(req.permission_mode.as_deref(), Some("full-access"));
-        assert!(!req.plan_mode);
-    }
-
-    #[test]
-    fn new_chat_falls_back_only_when_no_preference_exists() {
-        let mut preferences = crate::store::StoredUiState {
-            onboarding_completed: false,
-            tour_completed: false,
-            workspace: None,
-            preferred_agent: None,
-            nested_delegation: false,
-            opencode_free_models: true,
-            opencode_review_model: None,
-            favorite_models: Vec::new(),
-            hidden_models: Vec::new(),
-            hidden_agents: Vec::new(),
-            model_section_order: Vec::new(),
-            collapsed_model_sections: Vec::new(),
-            model_sightings: None,
-            run_banner: crate::store::RunBannerLevel::Strip,
-            run_watching: true,
-            seen_nudges: Vec::new(),
-            created_at: None,
-            status_for_new_chats: true,
-            machine_icon: None,
-        };
-        let catalog = json!({"harnesses": [{"id":"claude-code", "agentReady":true,"defaultModel":"opus",
-            "models":[{"id":"opus"}], "options":{"defaultPermissionMode":"plan", "reasoningLevels":[{"id":"default"}]}}]});
-        let req = new_chat_settings("project".into(), preferences.clone(), &catalog).unwrap();
-        assert_eq!(req.harness.as_deref(), Some("claude-code"));
-        assert_eq!(req.model.as_deref(), Some("opus"));
-        assert_eq!(req.permission_mode.as_deref(), Some("plan"));
-        preferences.preferred_agent = Some(StoredAgentSelection {
-            profile: None,
-            harness: "claude-code".into(),
-            model: Some("custom-claude-model".into()),
-            service_tier: None,
-            permission_mode: Some("plan".into()),
-            reasoning_level: Some("default".into()),
-        });
-        let req = new_chat_settings("project".into(), preferences.clone(), &catalog).unwrap();
-        assert_eq!(req.harness.as_deref(), Some("claude-code"));
-        assert_eq!(req.model.as_deref(), Some("custom-claude-model"));
-        let unavailable = json!({"harnesses": [{"id":"claude-code", "agentReady":false}, {"id":"codex", "agentReady":true}]});
-        assert!(new_chat_settings("project".into(), preferences.clone(), &unavailable).is_err());
-        preferences.preferred_agent = Some(StoredAgentSelection {
-            profile: None,
-            harness: "codex".into(),
-            model: Some("gpt-6-sol".into()),
-            service_tier: None,
-            permission_mode: None,
-            reasoning_level: None,
-        });
-        assert!(new_chat_settings("project".into(), preferences, &catalog).is_err());
-    }
-
-    #[test]
-    fn new_chat_matches_the_preferred_profile_without_falling_back() {
-        let preferences = crate::store::StoredUiState {
-            onboarding_completed: false,
-            tour_completed: false,
-            preferred_agent: Some(StoredAgentSelection {
-                profile: Some("codex-012345abcd".into()),
-                harness: "codex".into(),
-                model: None,
-                service_tier: None,
-                permission_mode: None,
-                reasoning_level: None,
-            }),
-            workspace: None,
-            nested_delegation: false,
-            opencode_free_models: true,
-            opencode_review_model: None,
-            favorite_models: Vec::new(),
-            hidden_models: Vec::new(),
-            hidden_agents: Vec::new(),
-            model_section_order: Vec::new(),
-            collapsed_model_sections: Vec::new(),
-            model_sightings: None,
-            run_banner: crate::store::RunBannerLevel::Strip,
-            run_watching: true,
-            seen_nudges: Vec::new(),
-            created_at: None,
-            status_for_new_chats: true,
-            machine_icon: None,
-        };
-        let catalog = json!({"harnesses":[
-            {"id":"codex", "agentReady":true, "models":[], "options":{}},
-            {"id":"codex", "profile":{"id":"codex-012345abcd","name":"Work"}, "agentReady":true,"defaultModel":"gpt-6-sol","models":[{"id":"gpt-6-sol"}],"options":{}}
-        ]});
-        let selected = new_chat_settings("project".into(), preferences.clone(), &catalog).unwrap();
-        assert_eq!(selected.profile.as_deref(), Some("codex-012345abcd"));
-        let local_only =
-            json!({"harnesses":[{"id":"codex","agentReady":true,"models":[],"options":{}}]});
-        assert!(new_chat_settings("project".into(), preferences, &local_only).is_err());
-    }
-
-    #[test]
-    fn missing_claude_keeps_install_guidance_when_auth_was_cached() {
-        let host = local::claude::ClaudeHost::new();
-        let ready = local::harness::claude::parse_auth_status(
-            Some(0),
-            br#"{"loggedIn":true,"authMethod":"oauth","apiProvider":"firstParty"}"#,
-            local::harness::claude::auth_barrier_sequence(),
-        );
-        host.observe_auth_probe(&ready);
-        let mut payload = json!({"harnesses": [{"id": "claude-code", "installed": false, "agentReady": false, "agentNote": "Install Claude Code"}]});
-        let expected = payload.clone();
-        overlay_claude_auth(&mut payload, &host.auth_snapshot());
-        assert_eq!(payload, expected);
-    }
-
-    #[test]
-    fn successful_recheck_clears_stale_claude_warning() {
-        let host = local::claude::ClaudeHost::new();
-        let ready = local::harness::claude::parse_auth_status(
-            Some(0),
-            br#"{"loggedIn":true,"authMethod":"third_party","apiProvider":"bedrock"}"#,
-            local::harness::claude::auth_barrier_sequence(),
-        );
-        host.observe_auth_probe(&ready);
-        let failed = local::harness::claude::parse_auth_status(
-            Some(2),
-            b"bad status",
-            local::harness::claude::auth_barrier_sequence(),
-        );
-        host.observe_auth_probe(&failed);
-        let mut payload =
-            json!({"harnesses": [{"id": "claude-code", "authState": "ready", "agentReady": true}]});
-        overlay_claude_auth(&mut payload, &host.auth_snapshot());
-        assert_eq!(payload["harnesses"][0]["authCheckFailed"], true);
-        assert!(payload["harnesses"][0]["agentNote"]
-            .as_str()
-            .unwrap()
-            .contains("Could not re-check"));
-
-        let recovered = local::harness::claude::parse_auth_status(
-            Some(0),
-            br#"{"loggedIn":true,"authMethod":"third_party","apiProvider":"bedrock"}"#,
-            local::harness::claude::auth_barrier_sequence(),
-        );
-        host.observe_auth_probe(&recovered);
-        overlay_claude_auth(&mut payload, &host.auth_snapshot());
-        assert_eq!(payload["harnesses"][0]["authCheckFailed"], false);
-        assert!(payload["harnesses"][0].get("agentNote").is_none());
-    }
-
-    #[test]
-    fn send_model_distinguishes_cli_default_from_no_override() {
-        let omitted: SendChatReq = serde_json::from_value(json!({ "text": "hello" })).unwrap();
-        let default: SendChatReq =
-            serde_json::from_value(json!({ "text": "hello", "model": null })).unwrap();
-        assert_eq!(omitted.model, None);
-        assert_eq!(default.model, Some(None));
-    }
-
-    #[test]
-    fn harness_payload_predicates_read_the_wire_shape() {
-        let provisional = json!({
-            "harnesses": [
-                {"id": "claude-code", "agentReady": false, "catalogPending": true},
-                {"id": "codex", "agentReady": false},
-            ]
-        });
-        assert!(payload_is_provisional(&provisional));
-        assert!(claude_entry_pending(&provisional));
-        assert!(!payload_has_ready_claude(&provisional));
-
-        let filled = json!({
-            "harnesses": [
-                {"id": "claude-code", "agentReady": true},
-                {"id": "codex", "agentReady": false},
-            ]
-        });
-        assert!(!payload_is_provisional(&filled));
-        assert!(!claude_entry_pending(&filled));
-        assert!(payload_has_ready_claude(&filled));
-
-        // `catalogPending` is skip-serialized when false — its absence must
-        // read as settled, not pending.
-        let no_claude = json!({ "harnesses": [{"id": "codex", "agentReady": false}] });
-        assert!(!payload_is_provisional(&no_claude));
-        assert!(!claude_entry_pending(&no_claude));
-    }
-
-    #[tokio::test]
-    async fn closed_dashboard_releases_idle_chat_receiver() {
-        let (sender, receiver) = tokio::sync::broadcast::channel(1);
-        let (tx, rx) = mpsc::channel(1);
-        drop(rx);
-        tokio::time::timeout(
-            std::time::Duration::from_secs(1),
-            forward_chat_events(receiver, tx),
-        )
-        .await
-        .unwrap();
-        assert_eq!(sender.receiver_count(), 0);
-    }
-
-    #[tokio::test]
-    async fn v2_events_and_hello_bypass_update_drain_without_counting_active_requests() {
-        use tower::ServiceExt;
-
-        let _guard = ACTIVE_TEST_LOCK.lock().await;
-        let app = Router::new()
-            .route("/api/v2/hello", get(|| async { "ready" }))
-            .route("/api/v2/events", get(|| async { "events" }))
-            .layer(middleware::from_fn(track_active));
-        DRAINING.store(true, Ordering::SeqCst);
-        let result = tokio::time::timeout(Duration::from_secs(1), async {
-            for path in ["hello", "events"] {
-                let request = axum::http::Request::builder()
-                    .uri(format!("/api/v2/{path}"))
-                    .body(axum::body::Body::empty())
-                    .unwrap();
-                let response = app.clone().oneshot(request).await.unwrap();
-                assert!(response.status().is_success());
-                axum::body::to_bytes(response.into_body(), 1024)
-                    .await
-                    .unwrap();
-            }
-        })
-        .await;
-        DRAINING.store(false, Ordering::SeqCst);
-        result.unwrap();
-        assert_eq!(ACTIVE.load(Ordering::SeqCst), 0);
-    }
-
-    #[tokio::test]
-    async fn a_held_approval_or_agent_wait_does_not_hold_off_a_restart() {
-        use tower::ServiceExt;
-
-        let _guard = ACTIVE_TEST_LOCK.lock().await;
-        let app = Router::new()
-            .route(
-                "/api/internal/permissions",
-                post(std::future::pending::<()>),
-            )
-            .route("/api/internal/mcp", post(std::future::pending::<()>))
-            .route("/api/other", post(std::future::pending::<()>))
-            .layer(middleware::from_fn(track_active));
-        let call = |name: &str| {
-            json!({ "sessionId": "chat", "token": "t", "method": "tools/call", "params": { "name": name } })
-                .to_string()
-        };
-        for (path, body, counted) in [
-            ("/api/internal/permissions", String::new(), 0),
-            ("/api/internal/mcp", call("wait"), 0),
-            ("/api/internal/mcp", call("delegate"), 1),
-            ("/api/other", String::new(), 1),
-        ] {
-            let request = axum::http::Request::builder()
-                .method("POST")
-                .uri(path)
-                .body(axum::body::Body::from(body.clone()))
-                .unwrap();
-            let mut held = Box::pin(app.clone().oneshot(request));
-            for _ in 0..10 {
-                assert!(futures::poll!(&mut held).is_pending());
-                tokio::task::yield_now().await;
-            }
-            assert_eq!(ACTIVE.load(Ordering::SeqCst), counted, "{path} {body}");
-        }
-    }
-
-    #[tokio::test]
-    async fn a_streaming_response_stays_active_until_its_body_is_sent() {
-        let _guard = ACTIVE_TEST_LOCK.lock().await;
-        let gate = Arc::new(tokio::sync::Notify::new());
-        let release = gate.clone();
-        let app = Router::new()
-            .route(
-                "/file",
-                get(move || async move {
-                    axum::body::Body::from_stream(futures::stream::once(async move {
-                        gate.notified().await;
-                        Ok::<_, Infallible>("done")
-                    }))
-                }),
-            )
-            .layer(middleware::from_fn(track_active));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/file", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, app).await });
-
-        let response = crate::net::loopback_client()
-            .build()
-            .unwrap()
-            .get(url)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(ACTIVE.load(Ordering::SeqCst), 1);
-        release.notify_one();
-        assert_eq!(response.text().await.unwrap(), "done");
-        for _ in 0..100 {
-            if ACTIVE.load(Ordering::SeqCst) == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("a sent response body stayed active");
-    }
-
-    #[tokio::test]
-    async fn a_background_operation_holds_off_a_restart_until_it_finishes() {
-        let _guard = ACTIVE_TEST_LOCK.lock().await;
-        let operations = Operations::default();
-        let (finish, finished) = tokio::sync::oneshot::channel::<()>();
-        let started = run_operation(&operations, true, "uploading", |_| async move {
-            finished.await.ok();
-            Ok(json!({}))
-        })
-        .await
-        .unwrap();
-        assert_eq!(started.status(), StatusCode::ACCEPTED);
-        assert_eq!(ACTIVE.load(Ordering::SeqCst), 1);
-
-        finish.send(()).unwrap();
-        for _ in 0..100 {
-            if ACTIVE.load(Ordering::SeqCst) == 0 {
-                return;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        panic!("a finished operation stayed active");
-    }
-
-    #[tokio::test]
-    async fn lagged_chat_stream_requests_resync_and_continues() {
-        use axum::response::IntoResponse;
-        let (sender, receiver) = tokio::sync::broadcast::channel(1);
-        sender.send(("chat.busy", json!({"busy": true}))).unwrap();
-        sender.send(("chat.busy", json!({"busy": false}))).unwrap();
-        drop(sender);
-        let (tx, mut rx) = mpsc::channel(4);
-        forward_chat_events(receiver, tx).await;
-        let mut events = Vec::new();
-        while let Some(event) = rx.recv().await {
-            events.push(Ok::<_, Infallible>(event));
-        }
-        let response = Sse::new(futures::stream::iter(events)).into_response();
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        let body = std::str::from_utf8(&bytes).unwrap();
-        assert!(body.starts_with("event: resync.required\ndata: {}\n\n"));
-        assert!(body.contains("event: chat.busy\ndata: {\"busy\":false}"));
-    }
-
-    #[tokio::test]
-    async fn workspace_requests_validate_metadata_and_allow_independent_preferences() {
-        let preferences: SetUiStateReq =
-            serde_json::from_value(json!({"tourCompleted":true})).unwrap();
-        assert!(preferences.workspace.is_none());
-        let workspace: SetUiStateReq = serde_json::from_value(json!({"workspace":{
-            "lastLocation":"/projects/project/tasks/new", "railOpen":true,
-            "panelWidth":500, "experimentsView":"tree"
-        }}))
-        .unwrap();
-        assert!(workspace.preferred_agent.is_none());
-        workspace.workspace.unwrap().validate().unwrap();
-        assert!(serde_json::from_value::<SetUiStateReq>(json!({"workspace":{
-            "lastLocation":null, "railOpen":true, "panelWidth":500,
-            "experimentsView":"grid"
-        }}))
-        .is_err());
-        let invalid: GlobalWorkspaceState = serde_json::from_value(json!({
-            "lastLocation":"/projects/project", "railOpen":true,
-            "panelWidth":500, "experimentsView":"tree"
-        }))
-        .unwrap();
-        assert!(invalid.validate().is_err());
-        let result = set_ui_state(
-            State(test_state()),
-            Json(SetUiStateReq {
-                tour_completed: Some(true),
-                preferred_agent: None,
-                workspace: Some(invalid),
-                nested_delegation: None,
-                opencode_free_models: None,
-                opencode_review_model: None,
-                favorite_models: None,
-                hidden_models: None,
-                hidden_agents: None,
-                model_section_order: None,
-                collapsed_model_sections: None,
-                model_sightings: None,
-                run_banner: None,
-                run_watching: None,
-                status_for_new_chats: None,
-                machine_icon: None,
-                seen_nudges: None,
-            }),
-        )
-        .await;
-        assert_eq!(result.err().unwrap().0, StatusCode::BAD_REQUEST);
-        for invalid in [
-            json!({"hiddenModels": [" "]}),
-            json!({"hiddenAgents": [" "]}),
-            json!({"hiddenAgents": ["x".repeat(201)]}),
-            json!({"hiddenAgents": vec!["codex"; 2001]}),
-            json!({"modelSectionOrder": ["x".repeat(81)]}),
-            json!({"modelSightings": ["gpt-6"]}),
-            json!({"seenNudges": ["x".repeat(65)]}),
-        ] {
-            let result = set_ui_state(
-                State(test_state()),
-                Json(serde_json::from_value(invalid).unwrap()),
-            )
-            .await;
-            assert_eq!(result.err().unwrap().0, StatusCode::BAD_REQUEST);
-        }
-        let unsupported: WorkspaceState = serde_json::from_value(json!({
-            "version":2, "lastLocation":null, "tasks":{}
-        }))
-        .unwrap();
-        let result = set_project_ui_state(Path("project".into()), Json(unsupported)).await;
-        assert_eq!(result.err().unwrap().0, StatusCode::BAD_REQUEST);
-    }
-
-    #[test]
-    fn ssh_workspace_blocks_local_machine_actions_but_keeps_config_editing() {
-        for path in [
-            "/api/project-path/pick",
-            "/api/update",
-            "/api/update/apply",
-            "/api/update/restart",
-            "/api/settings/data-dir",
-            "/api/settings/data-dir/move",
-            "/api/settings/openresearch/login",
-            "/api/settings/openresearch/logout",
-            "/api/settings/openresearch/ssh-key",
-            "/api/settings/commands/run",
-            "/api/remote/sessions",
-            "/api/projects/p1/file/open",
-            "/api/projects/p1/file/reveal",
-            "/api/projects/p1/files/reveal",
-        ] {
-            assert!(remote_route_forbidden(path), "{path}");
-        }
-        assert!(!remote_route_forbidden("/api/settings/ssh/config"));
-        assert!(!remote_route_forbidden("/api/settings/ssh/master"));
-        assert!(!remote_route_forbidden("/api/settings/ssh/preflight"));
-        assert!(!remote_route_forbidden("/api/settings/ssh/connect"));
-        assert!(!remote_route_forbidden("/api/harnesses/setup"));
-        assert!(!remote_route_forbidden("/api/settings/network"));
-        assert!(!remote_route_forbidden("/api/projects/p1/file"));
-    }
-
-    #[test]
-    fn remote_callback_token_is_limited_to_runs_and_the_spawn_preflight() {
-        assert!(is_remote_callback_route(&Method::POST, "/api/runs"));
-        assert!(is_remote_callback_route(
-            &Method::POST,
-            "/api/runs/run-1/cancel"
-        ));
-        assert!(!is_remote_callback_route(&Method::GET, "/api/runs"));
-        assert!(!is_remote_callback_route(
-            &Method::POST,
-            "/api/runs/run-1/extra/cancel"
-        ));
-        assert!(!is_remote_callback_route(
-            &Method::POST,
-            "/api/chat/sessions/s1/message"
-        ));
-        assert!(is_remote_callback_route(
-            &Method::GET,
-            "/api/harnesses/codex/snapshot"
-        ));
-        assert!(!is_remote_callback_route(
-            &Method::POST,
-            "/api/harnesses/codex/snapshot"
-        ));
-        assert!(!is_remote_callback_route(&Method::GET, "/api/harnesses"));
-        assert!(!is_remote_callback_route(
-            &Method::GET,
-            "/api/harnesses/setup/commands"
-        ));
-    }
-
-    #[test]
-    fn ssh_terminal_requires_the_dashboard_origin() {
-        let mut headers = HeaderMap::new();
-        headers.insert(header::HOST, "127.0.0.1:4791".parse().unwrap());
-        headers.insert(header::ORIGIN, "http://127.0.0.1:4791".parse().unwrap());
-        assert!(same_origin(&headers));
-
-        headers.insert(header::ORIGIN, "https://example.com".parse().unwrap());
-        assert!(!same_origin(&headers));
-        headers.remove(header::ORIGIN);
-        assert!(!same_origin(&headers));
-    }
-
-    #[test]
-    fn ssh_terminal_resize_message_deserializes() {
-        let input: SshTerminalInput =
-            serde_json::from_str(r#"{"type":"resize","cols":120,"rows":40}"#).unwrap();
-        let SshTerminalInput::Resize { cols, rows } = input;
-        assert_eq!((cols, rows), (120, 40));
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn windows_ssh_status_reports_missing_persistent_connection() {
-        let response = ssh_master_status(Query(SshPreflightReq {
-            host: "unused-host".into(),
-            container: None,
-        }))
-        .await
-        .unwrap_or_else(|error| panic!("{}", error.1));
-        assert_eq!(response.0["running"], false);
-    }
-
-    #[test]
-    fn ssh_connection_failure_is_a_persistable_preflight_result() {
-        let test = ssh_connect_failure("cluster", "authentication failed".into());
-        assert_eq!(test.host, "cluster");
-        assert!(!test.reachable);
-        assert!(!test.tools_found);
-        assert_eq!(test.error.as_deref(), Some("authentication failed"));
-        assert!(test.tested_at > 0);
-    }
-
-    /// ConPTY waits on its cursor query until answered, and closing it waits on that.
-    #[tokio::test]
-    async fn closing_a_pty_whose_client_left_returns_promptly() {
-        let (program, args) = if cfg!(windows) {
-            ("cmd", vec!["/c".into(), "echo ready & pause".into()])
-        } else {
-            ("sh", vec!["-c".into(), "echo ready; read _".into()])
-        };
-        let PtySession {
-            master,
-            input,
-            mut events,
-            kill,
-        } = start_pty(program, args).unwrap();
-        let first = tokio::time::timeout(Duration::from_secs(10), events.recv()).await;
-        assert!(matches!(first, Ok(Some(PtyEvent::Output(_)))));
-
-        // The order `relay_pty` tears down in when its socket closes.
-        let _ = kill.send(());
-        drop((events, input));
-        let (dropped, done) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            drop(master);
-            let _ = dropped.send(());
-        });
-        done.recv_timeout(Duration::from_secs(10))
-            .expect("closing the PTY blocked its caller");
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn pty_relays_input_output_resize_exit_and_cancel() {
-        let mut session = start_pty(
-            "sh",
-            vec![
-                "-c".into(),
-                "read value; printf 'reply:%s\\n' \"$value\"".into(),
-            ],
-        )
-        .unwrap();
-        session
-            .master
-            .resize(PtySize {
-                rows: 40,
-                cols: 120,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .unwrap();
-        session.input.send(b"hello\n".to_vec()).unwrap();
-
-        let mut output = Vec::new();
-        let mut exit = None;
-        // Exit and the last output come from different threads; the channel closes after both.
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while let Some(event) = session.events.recv().await {
-                match event {
-                    PtyEvent::Output(bytes) => output.extend(bytes),
-                    PtyEvent::Exit(status) => exit = Some(status),
-                    PtyEvent::Eof => {}
-                }
-            }
-        })
-        .await
-        .expect("PTY did not exit");
-        let status = exit
-            .expect("PTY ended without an exit status")
-            .unwrap_or_else(|error| panic!("PTY wait failed: {error}"));
-        assert!(status.success());
-        assert!(String::from_utf8_lossy(&output).contains("reply:hello"));
-
-        let mut cancelled =
-            start_pty("sh", vec!["-c".into(), "trap '' HUP; sleep 30".into()]).unwrap();
-        cancelled.kill.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while let Some(event) = cancelled.events.recv().await {
-                if matches!(event, PtyEvent::Exit(_)) {
-                    return;
-                }
-            }
-            panic!("cancelled PTY ended without an exit event");
-        })
-        .await
-        .expect("cancelled PTY did not exit");
-    }
-
-    #[test]
-    fn client_resizes_update_the_tracked_size_only_when_valid() {
-        let mut size = DEFAULT_PTY_SIZE;
-        assert!(apply_resize(
-            &mut size,
-            r#"{"type":"resize","cols":111,"rows":33}"#
-        ));
-        assert_eq!((size.cols, size.rows), (111, 33));
-        assert!(!apply_resize(
-            &mut size,
-            r#"{"type":"resize","cols":0,"rows":9}"#
-        ));
-        assert!(!apply_resize(&mut size, "not json"));
-        assert_eq!((size.cols, size.rows), (111, 33));
-    }
-
-    #[test]
-    fn bundled_zcode_login_has_both_provider_paths() {
-        let root = std::env::temp_dir().join(format!("orx-zcode-login-{}", uuid::Uuid::new_v4()));
-        let cli = root.join("Resources/glm/zcode.cjs");
-        let provider = root.join("Resources/config/provider/zcode-builtin.json");
-        std::fs::create_dir_all(cli.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(provider.parent().unwrap()).unwrap();
-        std::fs::write(&provider, "{}").unwrap();
-        let home = root.join("test-home");
-        let env = zcode_provider_env(&cli, &home);
-        assert_eq!(env.len(), 2);
-        assert_eq!(
-            std::fs::canonicalize(&env[0].1).unwrap(),
-            std::fs::canonicalize(provider).unwrap()
-        );
-        assert_eq!(
-            env[1],
-            (
-                "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE",
-                home.join("v2/provider_config.json").into_os_string()
-            )
-        );
-        assert!(zcode_provider_env(&root.join("missing/zcode.cjs"), &home).is_empty());
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn settings_commands_are_an_exact_allowlist() {
-        assert_eq!(
-            settings_command("gh auth login"),
-            Some(&["gh", "auth", "login"][..])
-        );
-        assert_eq!(settings_command("gh auth login; rm -rf ~"), None);
-        assert_eq!(settings_command("gh"), None);
-        assert_eq!(
-            settings_command("zcode login zai"),
-            Some(&["zcode", "login", "zai"][..])
-        );
-        assert_eq!(settings_command("zcode login zai; echo token"), None);
-    }
-
-    #[tokio::test]
-    async fn project_path_status_reports_an_unborn_repository_as_importable() {
-        let path =
-            std::env::temp_dir().join(format!("orx-project-path-status-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&path).unwrap();
-        let status = crate::process::command("git")
-            .current_dir(&path)
-            .args(["init", "-q", "-b", "main"])
-            .status()
-            .unwrap();
-        assert!(status.success());
-
-        let response = project_path_status(Query(ProjectPathStatusQ {
-            path: Some(path.to_string_lossy().into_owned()),
-        }))
-        .await;
-        let Json(body) = match response {
-            Ok(body) => body,
-            Err(error) => panic!("unexpected path status error: {}", error.1),
-        };
-
-        assert_eq!(body["gitState"], "unborn");
-        assert_eq!(body["initialized"], true);
-        let _ = std::fs::remove_dir_all(path);
-    }
-
-    #[test]
-    fn plan_never_becomes_the_preferred_mode_for_new_sessions() {
-        assert_eq!(
-            preferred_permission_mode("claude-code", Some("plan".into())).as_deref(),
-            Some("auto")
-        );
-        assert_eq!(
-            preferred_permission_mode("codex", Some("plan".into())).as_deref(),
-            Some("approve-for-me")
-        );
-        assert_eq!(
-            preferred_permission_mode("opencode", Some("plan".into())).as_deref(),
-            Some("auto-approve")
-        );
-    }
-
-    fn expect_profile(
-        result: std::result::Result<crate::telemetry::ResearchProfile, ApiError>,
-    ) -> crate::telemetry::ResearchProfile {
-        match result {
-            Ok(profile) => profile,
-            Err(error) => panic!("unexpected profile error: {}", error.1),
-        }
-    }
-
-    #[test]
-    fn research_profile_requires_an_other_description() {
-        let missing_other =
-            normalize_research_profile(vec!["Other".into()], Some("   ".into()), None, vec![])
-                .unwrap_err();
-        assert_eq!(
-            missing_other.1,
-            "describe your research area when choosing Other"
-        );
-    }
-
-    #[test]
-    fn research_profile_preserves_disclosed_free_text() {
-        let profile = expect_profile(normalize_research_profile(
-            vec!["AI/ML".into(), "Other".into()],
-            Some("  AI for theorem proving  ".into()),
-            Some("  I study RL.\nSecond line.  ".into()),
-            vec![crate::telemetry::ProfilePaper {
-                paper_id: "1706.03762".into(),
-                title: Some("Attention Is All You Need".into()),
-                unknown: Default::default(),
-            }],
-        ));
-
-        assert_eq!(
-            profile.other_area.as_deref(),
-            Some("  AI for theorem proving  ")
-        );
-        assert_eq!(
-            profile.background.as_deref(),
-            Some("  I study RL.\nSecond line.  ")
-        );
-        assert_eq!(
-            profile.papers[0].title.as_deref(),
-            Some("Attention Is All You Need")
-        );
-    }
-
-    #[test]
-    fn legacy_profile_update_preserves_saved_research_areas() {
-        let current = crate::telemetry::ResearchProfile {
-            research_areas: vec!["Physics".into(), "Other".into()],
-            other_area: Some("Quantum information".into()),
-            ..crate::telemetry::ResearchProfile::default()
-        };
-        let updated = expect_profile(profile_settings_update(
-            SetProfileReq {
-                research_areas: vec![],
-                other_area: None,
-                background: Some("Updated background".into()),
-                papers: vec![],
-            },
-            current,
-        ));
-
-        assert_eq!(updated.research_areas, vec!["Physics", "Other"]);
-        assert_eq!(updated.other_area.as_deref(), Some("Quantum information"));
-        assert_eq!(updated.background.as_deref(), Some("Updated background"));
-    }
-
-    #[test]
-    fn launches_hold_their_project_against_moves_and_deletion() {
-        let lifecycle = Arc::new(ProjectLifecycle::default());
-        let moving = Arc::new(AtomicBool::new(false));
-        let stopping = Arc::new(AtomicBool::new(false));
-        let admit = launch_admission(lifecycle.clone(), moving.clone(), stopping.clone());
-        let admission = admit("p").unwrap();
-        assert_eq!(lifecycle.operation_count(), 1);
-        assert!(lifecycle.begin_delete("p").is_none());
-        drop(admission);
-        assert_eq!(lifecycle.operation_count(), 0);
-        moving.store(true, Ordering::SeqCst);
-        assert!(admit("p").err().unwrap().to_string().contains("move"));
-        assert_eq!(lifecycle.operation_count(), 0);
-        moving.store(false, Ordering::SeqCst);
-        let deleting = lifecycle.begin_delete("p").unwrap();
-        assert!(admit("p").is_err());
-        drop(deleting);
-        stopping.store(true, Ordering::SeqCst);
-        assert!(admit("p").is_err());
-    }
-
-    #[test]
-    fn create_run_request_preserves_forwarded_slurm_resources_and_attribution() {
-        let request: CreateRunReq = serde_json::from_value(json!({
-            "experimentId": "experiment-1",
-            "backend": "slurm",
-            "cpus": 8,
-            "mem": "64G",
-            "partition": "gpu",
-            "qos": "acc_ehpc",
-            "nodelist": "node[01-02]",
-            "constraint": "a100",
-            "exclude": "node07",
-            "sbatchArgs": ["--rsc g=1"],
-            "chatSessionId": "session-1",
-            "telemetrySuppressed": true,
-            "force": true,
-        }))
-        .unwrap();
-        let forwarded = request.into_run_args();
-        assert_eq!(forwarded.exp_id, "experiment-1");
-        assert_eq!(forwarded.backend.as_deref(), Some("slurm"));
-        assert_eq!(forwarded.cpus, Some(8));
-        assert_eq!(forwarded.mem.as_deref(), Some("64G"));
-        assert_eq!(forwarded.partition.as_deref(), Some("gpu"));
-        assert_eq!(forwarded.qos.as_deref(), Some("acc_ehpc"));
-        assert_eq!(forwarded.nodelist.as_deref(), Some("node[01-02]"));
-        assert_eq!(forwarded.constraint.as_deref(), Some("a100"));
-        assert_eq!(forwarded.exclude.as_deref(), Some("node07"));
-        assert_eq!(forwarded.sbatch_args, ["--rsc g=1"]);
-        assert_eq!(forwarded.chat_session_id.as_deref(), Some("session-1"));
-        assert!(forwarded.forwarded);
-        assert!(forwarded.telemetry_suppressed);
-        assert!(forwarded.force);
-    }
-
-    #[test]
-    fn api_run_exposes_cancel_intent_contact_and_the_launched_backend() {
-        let mut backend =
-            crate::jobs::BackendDescriptor::parse(r#"{"kind":"openresearch_job"}"#).unwrap();
-        backend.rental_lease = Some(crate::jobs::rental::Rental {
-            api_url: "https://example.invalid".into(),
-            sandbox_id: "synthetic-only".into(),
-            token: "private-rental-token".into(),
-            unknown: Default::default(),
-        });
-        let run = StoredRun {
-            id: "run-1".into(),
-            experiment_id: "experiment-1".into(),
-            project_id: "project-1".into(),
-            status: "running".into(),
-            backend_json: backend.to_json(),
-            command: String::new(),
-            created_at: 1,
-            updated_at: 2,
-            ended_at: None,
-            exit_code: None,
-            commit_sha: None,
-            result_markdown: None,
-            cancel_requested: true,
-            cancel_reason: None,
-            chat_session_id: None,
-        };
-
-        let dir = std::env::temp_dir().join(format!("orx-api-run-{}", uuid::Uuid::new_v4()));
-        let store = Store::open_at(dir.clone()).unwrap();
-        let value = serde_json::to_value(ApiRun::new(&store, &run).unwrap()).unwrap();
-        assert!(value.get("cancelRequested").is_none());
-        assert_eq!(value["backend"]["kind"], "openresearch_job");
-        assert!(value["contact"].is_null());
-        assert!(!value.to_string().contains("private-rental-token"));
-        let legacy = serde_json::to_value(&run).unwrap();
-        assert!(!legacy.to_string().contains("private-rental-token"));
-        assert!(run.backend_json.contains("private-rental-token"));
-
-        // An engine run shows what it launched, its reachability, and an accepted cancel.
-        let metadata = crate::jobs::BackendDescriptor::parse(r#"{"kind":"engine"}"#).unwrap();
-        let launch = crate::store::LaunchSpec {
-            kind: "ssh_job".into(),
-            target: Some("lab".into()),
-            options: json!({"container": {"reference": "dev", "id": "c1", "startedAt": "t", "runDir": "/root/.orx/runs/e"}}),
-        };
-        store
-            .insert_submitting_run(crate::store::SubmittingRun {
-                id: "e",
-                experiment_id: "experiment-1",
-                project_id: "project-1",
-                metadata: &metadata,
-                command: "train",
-                created_at: 1,
-                commit_sha: None,
-                chat_session_id: None,
-                spec_digest: "digest",
-                monitor_config: None,
-                launch: &launch,
-            })
-            .unwrap();
-        store
-            .set_engine_phase("e", "submitting", "running", None, None, Some(1234))
-            .unwrap();
-        store.accept_run_cancel("e", Some("user")).unwrap().unwrap();
-        let outage = crate::store::Contact::Unreachable {
-            since: 3,
-            cause: "eof".into(),
-        };
-        store.set_run_contact("e", &outage).unwrap();
-        let engine = store.get_run("e").unwrap().unwrap();
-        let value = serde_json::to_value(ApiRun::new(&store, &engine).unwrap()).unwrap();
-        assert!(value.get("cancelRequested").is_none());
-        assert_eq!(value["contact"]["type"], "unreachable");
-        assert_eq!(value["backend"]["kind"], "ssh_job");
-        assert_eq!(value["backend"]["namespace"], "lab");
-        assert_eq!(value["backend"]["sshContainer"]["reference"], "dev");
-        assert_eq!(value["cancelling"], true);
-        assert_eq!(value["startedAt"], 1234);
-        assert!(value["lostReason"].is_null());
-        assert_eq!(value["host"], "lab");
-        assert!(value["noticeError"].is_null());
-        assert!(value.get("chatSessionId").is_none());
-        store
-            .insert_run_notice("e", "chat", crate::store::TERMINAL, "terminal", "done", 1)
-            .unwrap();
-        let batch = store.run_notice_batch_at("chat", 2).unwrap();
-        store
-            .record_run_notice_failure(
-                "chat",
-                &batch[0].client_turn_id,
-                "Chat harness is no longer configured",
-                true,
-                3,
-            )
-            .unwrap();
-        let value = serde_json::to_value(ApiRun::new(&store, &engine).unwrap()).unwrap();
-        assert_eq!(value["noticeError"], "Chat harness is no longer configured");
-        let mut engine = engine;
-        engine.chat_session_id = Some("chat-7".into());
-        let value = serde_json::to_value(ApiRun::new(&store, &engine).unwrap()).unwrap();
-        assert_eq!(value["chatSessionId"], "chat-7");
-        engine.chat_session_id = None;
-        engine.backend_json = crate::engine::handle::backend_json(
-            "e",
-            Some(&crate::engine::handle::Handle::Ssh {
-                host: "lab".into(),
-                root: "/engine".into(),
-            }),
-            &metadata,
-        )
-        .unwrap();
-        for status in [
-            "submitting",
-            "starting",
-            "running",
-            "done",
-            "failed",
-            "cancelled",
-            "lost",
-        ] {
-            engine.status = status.into();
-            engine.result_markdown = (status == "lost").then(|| "abandoned".into());
-            for contact in [
-                crate::store::Contact::Live,
-                outage.clone(),
-                crate::store::Contact::NeedsAuth {
-                    since: 4,
-                    cause: "auth".into(),
-                },
-                crate::store::Contact::Unreconciled {
-                    since: 5,
-                    detail: "unknown".into(),
-                },
-            ] {
-                store.set_run_contact("e", &contact).unwrap();
-                let value = serde_json::to_value(ApiRun::new(&store, &engine).unwrap()).unwrap();
-                assert_eq!(value["status"], status);
-                assert_eq!(value["host"], "lab");
-                assert_eq!(value["cancelling"], !is_terminal(status));
-                assert_eq!(
-                    value["lostReason"],
-                    if status == "lost" {
-                        json!("abandoned")
-                    } else {
-                        Value::Null
-                    }
-                );
-                assert_eq!(
-                    value["contact"],
-                    if contact == crate::store::Contact::Live {
-                        Value::Null
-                    } else {
-                        json!(contact)
-                    }
-                );
-            }
-        }
-        drop(store);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn compute_settings_registers_tinker_without_exposing_its_key() {
-        let settings = compute_settings_json(SshReadiness::NoUsableKey);
-        let tinker = settings["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|target| target["id"] == "tinker")
-            .unwrap();
-        assert!(tinker["configured"].is_boolean());
-        assert!(tinker.get("key").is_none());
-        assert!(tinker.get("apiKey").is_none());
-        let ids: Vec<_> = settings["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|target| target["id"].as_str().unwrap())
-            .collect();
-        let vercel = ids.iter().position(|id| *id == "vercel").unwrap();
-        assert_eq!(ids[vercel + 1], "openresearch");
-        assert!(ids.iter().position(|id| *id == "ray").unwrap() < vercel);
-    }
-
-    #[tokio::test]
-    async fn a_caller_launches_only_with_the_settings_orx_up_would_use() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let root = crate::config::test_home();
-        let own = absolute_config_dir();
-        let caller = root.join("agent/openresearch");
-        std::fs::create_dir_all(&caller).unwrap();
-        let mut namespace = crate::jobs::kubernetes::K8sSettings::default();
-        namespace.namespace = "lab".into();
-        crate::jobs::kubernetes::save_settings(&namespace).unwrap();
-        let k8s = |dir: Option<&std::path::Path>, sent: Option<&[(&str, Option<&str>)]>| {
-            let mut args = crate::compute::tests::tinker_args();
-            args.backend = Some("k8s".into());
-            args.caller_config_dir = dir.map(std::path::Path::to_path_buf);
-            args.caller_compute_settings = sent.map(|sent| {
-                sent.iter()
-                    .map(|(name, value)| (name.to_string(), value.map(str::to_string)))
-                    .collect()
-            });
-            args
-        };
-        let lab: &[_] = &[("context", None), ("namespace", Some("lab"))];
-        let elsewhere: &[_] = &[("context", None), ("namespace", Some("default"))];
-
-        let own = own.as_path();
-        let ok = |args: crate::ExpRunArgs| async move { require_caller_settings(&args, own).await };
-        assert!(ok(k8s(None, None)).await.is_ok());
-        assert!(ok(k8s(Some(own), None)).await.is_ok());
-        assert!(ok(k8s(Some(&own.join("../openresearch")), None))
-            .await
-            .is_ok());
-        assert!(ok(k8s(Some(&caller), Some(&[]))).await.is_ok());
-        assert!(ok(k8s(Some(&caller), Some(lab))).await.is_ok());
-        assert!(ok(k8s(Some(&caller), Some(&[("newerSetting", Some("x"))])))
-            .await
-            .is_ok());
-        let mut ssh = k8s(Some(&caller), None);
-        ssh.backend = Some("ssh".into());
-        assert!(ok(ssh).await.is_ok());
-
-        for args in [
-            k8s(Some(&caller), Some(elsewhere)),
-            k8s(Some(&caller), None),
-        ] {
-            let error = ok(args).await.unwrap_err().to_string();
-            assert!(error.contains(&caller.display().to_string()), "{error}");
-            assert!(error.contains(&own.display().to_string()), "{error}");
-        }
-        let error = ok(k8s(Some(&caller), Some(elsewhere)))
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(error.contains("namespace"), "{error}");
-        assert!(!error.contains("context"), "{error}");
-    }
-
-    #[test]
-    fn project_icons_take_agent_icons_or_an_image_inside_the_repository() {
-        for icon in [
-            json!({ "brand": true }),
-            json!({ "glyph": "rocket", "color": "teal" }),
-            json!({ "file": "assets/Logo.PNG" }),
-            json!({ "file": "docs/icon.svg", "color": "gray" }),
-        ] {
-            validate_project_icon(&icon).unwrap();
-        }
-        for icon in [
-            json!({ "file": "../outside.png" }),
-            json!({ "file": "/etc/logo.png" }),
-            json!({ "file": "notes.txt" }),
-            json!({ "file": "logo.png", "extra": 1 }),
-            json!({ "file": 7 }),
-            json!({ "glyph": "rocket", "color": "plaid" }),
-        ] {
-            assert!(validate_project_icon(&icon).is_err(), "{icon}");
-        }
-    }
-
-    #[test]
-    fn project_json_exposes_artifacts_dir_with_legacy_alias() {
-        let project = local::model::LocalProject {
-            id: "p1".into(),
-            name: "Demo".into(),
-            slug: "demo".into(),
-            github_owner: "o".into(),
-            github_repo: "r".into(),
-            github_sync_enabled: true,
-            baseline_branch: "main".into(),
-            repo_path: "/tmp/r".into(),
-            run_command: None,
-            paper_id: None,
-            icon: None,
-            proposal: None,
-            created_at: 0,
-            updated_at: 0,
-        };
-        let json = project_json_with_artifacts_dir(
-            &project,
-            "/tmp/openresearch-test/files/demo".to_string(),
-        );
-        assert_eq!(json["artifactsDir"], json["filesDir"]);
-        assert!(json["artifactsDir"]
-            .as_str()
-            .unwrap()
-            .ends_with("files/demo"));
-    }
-
-    #[test]
-    fn project_deletion_preserves_artifacts_unless_explicitly_requested() {
-        for (uri, delete_artifacts) in [
-            ("/api/projects/p1", false),
-            ("/api/projects/p1?deleteArtifacts=true", true),
-        ] {
-            let Query(query) =
-                Query::<DeleteProjectQuery>::try_from_uri(&uri.parse().unwrap()).unwrap();
-            assert_eq!(query.delete_artifacts, delete_artifacts);
-        }
-    }
-
-    #[test]
-    fn project_deletion_excludes_artifact_requests_and_project_creation() {
-        let lifecycle = ProjectLifecycle::default();
-        let artifact_request = lifecycle.admit("p1").unwrap();
-        assert!(lifecycle.begin_delete("p1").is_none());
-        drop(artifact_request);
-
-        let deletion = lifecycle.begin_delete("p1").unwrap();
-        assert!(lifecycle.admit("p1").is_none());
-        assert!(lifecycle.admit("__project_create__").is_none());
-        drop(deletion);
-
-        let creation = lifecycle.admit("__project_create__").unwrap();
-        assert!(lifecycle.begin_delete("p1").is_none());
-        drop(creation);
-        assert!(lifecycle.begin_delete("p1").is_some());
-    }
-
-    #[tokio::test]
-    async fn daily_update_pass_skips_agents_signed_out_on_every_account() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = test_state();
-        let work = local::agent_profiles::create("codex", "Work", None).unwrap();
-        let preset = |executable: &str| {
-            local::acp::presets()
-                .into_iter()
-                .find(|preset| preset.launch.executable == executable)
-                .unwrap()
-                .launch
-                .id
-        };
-        *state.harnesses.lock().await = Some((
-            std::time::Instant::now(),
-            json!({"harnesses":[
-                {"id":"opencode","authState":"needsLogin"},
-                {"id":preset("dsh"),"authState":"needsLogin"},
-                {"id":preset("pi-acp"),"authState":"needsLogin"},
-                {"id":"codex","authState":"needsLogin"},
-                {"id":"codex","profile":{"id":work},"authState":"ready"},
-                {"id":"cursor","authState":"ready"},
-                {"id":"antigravity","authState":"unknown"},
-            ]}),
-        ));
-        let checked = std::sync::Mutex::new(Vec::new());
-
-        update_agents(&state, |harness| {
-            checked.lock().unwrap().push(harness);
-            async { Ok(false) }
-        })
-        .await;
-
-        let expected: Vec<_> = local::harness::managed::harnesses()
-            .filter(|harness| !["dsh", "pi-acp", "pi"].contains(harness))
-            .collect();
-        assert_eq!(checked.into_inner().unwrap(), expected);
-    }
-
-    #[tokio::test]
-    async fn daily_update_pass_rechecks_an_expired_sign_in() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let empty = std::env::temp_dir().join("bin");
-        std::fs::create_dir(&empty).unwrap();
-        std::env::set_var("PATH", &empty);
-        let state = test_state();
-        let expired = std::time::Instant::now()
-            .checked_sub(HARNESS_CACHE_TTL)
-            .unwrap();
-        *state.harnesses.lock().await = Some((
-            expired,
-            json!({"harnesses":[{"id":"codex","authState":"needsLogin"}]}),
-        ));
-        let checked = std::sync::Mutex::new(Vec::new());
-
-        update_agents(&state, |harness| {
-            checked.lock().unwrap().push(harness);
-            async { Ok(false) }
-        })
-        .await;
-
-        assert!(checked.into_inner().unwrap().contains(&"codex"));
-    }
-
-    #[tokio::test]
-    async fn discarded_detection_cannot_change_committed_model_selection() {
-        let state = test_state();
-        *state.harnesses.lock().await = Some((
-            std::time::Instant::now(),
-            json!({"harnesses":[{
-                "id":"codex", "name":"Codex", "agentReady":true, "authState":"ready", "defaultModel":"custom-provider-model", "models":[{"id":"custom-provider-model"}]
-            }]}),
-        ));
-        for mut discarded in [
-            json!({"id":"codex","catalogPending":true,"models":[]}),
-            json!({"id":"codex","authState":"needsLogin","models":[]}),
-        ] {
-            local::harness::resolve_entry(&mut discarded, None).unwrap();
-        }
-        for model in [None, Some("explicit-model")] {
-            assert_eq!(
-                selected_chat_model(&state, "codex", None, model)
-                    .await
-                    .unwrap()
-                    .as_deref(),
-                Some(model.unwrap_or("custom-provider-model"))
-            );
-        }
-    }
-
-    pub(super) fn test_state() -> AppState {
-        let agent = Arc::new(AgentHost::new(None));
-        let codex = Arc::new(local::codex::CodexHost::new());
-        let claude = Arc::new(local::claude::ClaudeHost::new());
-        let chat = Arc::new(ChatHost::new(agent.clone(), codex, claude.clone()));
-        AppState {
-            agent,
-            chat: chat.clone(),
-            claude,
-            harnesses: chat.harnesses.clone(),
-            project_lifecycle: Default::default(),
-            project_creation_lock: Default::default(),
-            operations: Default::default(),
-            publication_locks: Default::default(),
-            harness_fill_in_flight: Default::default(),
-            claude_catalog_queue: Default::default(),
-            data_dir_move_in_progress: Default::default(),
-            data_dir_gate: Default::default(),
-            remote_sessions: crate::commands::up_remote::RemoteSessionManager::new(),
-            remote_instance_id: None,
-            stopping: Default::default(),
-            dashboard_locks: Default::default(),
-            restart: Default::default(),
-            app_window: false,
-            reopen: Default::default(),
-            trackio: Default::default(),
-            opencode_signins: Arc::default(),
-            terminals: Arc::default(),
-        }
-    }
-
-    #[tokio::test]
-    async fn sidebar_cards_follow_a_chat_marked_done_and_its_runs() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = test_state();
-        let _store = Store::open().unwrap();
-        rusqlite::Connection::open(crate::store::data_dir().join("orx.db"))
-            .unwrap()
-            .execute_batch(
-                "INSERT INTO local_projects (id, name, slug, github_owner, github_repo, repo_path, created_at, updated_at)
-                 VALUES ('p', 'Project', 'p', '', '', '/unused', 1, 1);
-                 INSERT INTO chat_sessions (id, project_id, harness, created_at, updated_at)
-                 VALUES ('finished', 'p', 'codex', 1, 1), ('open', 'p', 'codex', 1, 2), ('helper', 'p', 'codex', 1, 3);
-                 INSERT INTO chat_delegates (session_id, parent_session_id, may_delegate, created_at)
-                 VALUES ('helper', 'open', 0, 1);
-                 INSERT INTO local_experiments (id, project_id, slug, branch_name, run_command, created_at, updated_at)
-                 VALUES ('exp-1', 'p', 'exp-1', 'main', '', 5, 5), ('exp-2', 'p', 'exp-2', 'main', '', 4, 4);
-                 INSERT INTO runs (id, experiment_id, project_id, status, backend_json, created_at, updated_at, chat_session_id)
-                 VALUES ('run-1', 'exp-1', 'p', 'running', '{}', 5, 5, 'open'),
-                        ('run-2', 'exp-2', 'p', 'done', '{}', 6, 6, 'open');",
-            )
-            .unwrap();
-        let (runs, runs_rx) = broadcast::channel(16);
-        let mut events = state.chat.subscribe();
-        tokio::spawn(publish_sidebar_rows(
-            state.clone(),
-            state.chat.subscribe(),
-            runs_rx,
-        ));
-        let mut next_batch = async || loop {
-            let (name, data) = events.recv().await.unwrap();
-            if name == "chat.sidebar" {
-                return data;
-            }
-        };
-        let card = |batch: &Value, id: &str| {
-            batch["cards"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|card| card["sessionId"] == id)
-                .cloned()
-                .unwrap()
-        };
-
-        let page = list_chat_sessions(
-            State(state.clone()),
-            Query(serde_json::from_value(json!({"scope": "sidebar", "archived": false})).unwrap()),
-        )
-        .await
-        .unwrap()
-        .0;
-        assert_eq!(page["totals"], json!({"active": 2, "archived": 0}));
-
-        let _ = update_chat_session(
-            State(state.clone()),
-            Path("finished".into()),
-            Json(serde_json::from_value(json!({"archived": true})).unwrap()),
-        )
-        .await
-        .unwrap();
-        let batch = next_batch().await;
-        assert_eq!(card(&batch, "finished")["session"]["archived"], true);
-        assert_eq!(batch["totals"], json!({"active": 1, "archived": 1}));
-
-        // A delegate has no card of its own; its work shows on the card of the chat it works for.
-        state
-            .chat
-            .emit_event("chat.busy", json!({"sessionId": "helper", "busy": false}));
-        let batch = next_batch().await;
-        assert!(card(&batch, "helper")["session"].is_null());
-        assert_eq!(card(&batch, "open")["session"]["id"], "open");
-
-        runs.send(crate::engine::bus::RunEvent::Changed {
-            run_id: "run-1".into(),
-            phase: crate::engine::Phase::Running,
-            contact: crate::store::Contact::Live,
-            cancelling: false,
-        })
-        .unwrap();
-        let batch = next_batch().await;
-        assert_eq!(card(&batch, "open")["session"]["lastRun"]["id"], "run-2");
-        assert_eq!(card(&batch, "open")["atWork"], true);
-
-        // Deleting an experiment takes its finished run off the card.
-        let _ = delete_experiment(State(state.clone()), Path("exp-2".into()))
-            .await
-            .unwrap();
-        let batch = next_batch().await;
-        assert_eq!(card(&batch, "open")["session"]["lastRun"]["id"], "run-1");
-    }
-
-    #[tokio::test]
-    async fn report_routes_answer_for_known_chats_and_say_why_they_refuse() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = test_state();
-        let store = Store::open().unwrap();
-        let unknown = chat_report(Path("missing".into())).await.unwrap_err();
-        assert_eq!(unknown.0, StatusCode::NOT_FOUND);
-        let unknown = refresh_chat_report(State(state.clone()), Path("missing".into()))
-            .await
-            .unwrap_err();
-        assert_eq!(unknown.0, StatusCode::NOT_FOUND);
-
-        store.put_chat_session("chat", "opencode");
-        assert_eq!(
-            chat_report(Path("chat".into())).await.unwrap().0,
-            Value::Null
-        );
-        let closed = refresh_chat_report(State(state.clone()), Path("chat".into()))
-            .await
-            .unwrap_err();
-        assert_eq!(closed.0, StatusCode::CONFLICT);
-        assert!(closed.1.contains("off for this chat"), "{}", closed.1);
-
-        store.put_chat_session("claude", "claude-code");
-        let closed = refresh_chat_report(State(state.clone()), Path("claude".into()))
-            .await
-            .unwrap_err();
-        assert_eq!(closed.0, StatusCode::CONFLICT);
-        let on = set_chat_report_enabled(
-            State(state.clone()),
-            Path("claude".into()),
-            Json(ReportEnabledReq { enabled: true }),
-        )
-        .await
-        .unwrap()
-        .0;
-        assert_eq!(
-            on,
-            json!({"body": null, "version": null, "read": false, "updatedAt": null, "enabled": true, "writing": false, "error": null, "needsModel": null})
-        );
-        let unknown = mark_chat_report_read(
-            State(state.clone()),
-            Path("missing".into()),
-            Json(ReportReadReq { version: 1 }),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(unknown.0, StatusCode::NOT_FOUND);
-        let missing = mark_chat_report_read(
-            State(state.clone()),
-            Path("claude".into()),
-            Json(ReportReadReq { version: 1 }),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(missing.0, StatusCode::CONFLICT);
-        store
-            .chat_report_blocked("claude", "Sign in to Claude Code to update the report.", 2)
-            .unwrap();
-        let mut events = state.chat.subscribe();
-        let retried = refresh_chat_report(State(state.clone()), Path("claude".into()))
-            .await
-            .unwrap()
-            .0;
-        assert_eq!(retried, on, "Retry drops the error at once");
-        let (name, event) = events.try_recv().unwrap();
-        assert_eq!(
-            (name, &event["report"]),
-            ("chat.report", &on),
-            "and tells the page"
-        );
-        store
-            .set_chat_session_model("chat", "deepseek/deepseek-v4")
-            .unwrap();
-        let catalog = json!({"harnesses": [{"id": "opencode", "name": "OpenCode", "agentReady": true, "models": [
-            {"id": "opencode/big-pickle-free", "displayName": "Big Pickle"},
-            {"id": "deepseek/deepseek-v4", "displayName": "DeepSeek V4"},
-        ]}]});
-        crate::engine::watch::remember_routes(&catalog);
-        let unpicked = set_chat_report_enabled(
-            State(state.clone()),
-            Path("chat".into()),
-            Json(ReportEnabledReq { enabled: true }),
-        )
-        .await
-        .unwrap()
-        .0;
-        assert_eq!(unpicked["needsModel"]["same"], true);
-
-        *state.harnesses.lock().await = Some((std::time::Instant::now(), catalog));
-        let models = chat_report_models(State(state.clone()), Path("chat".into()))
-            .await
-            .unwrap()
-            .0;
-        assert_eq!(
-            models["models"],
-            json!([
-                {"harness": "opencode", "profile": null, "model": "opencode/big-pickle-free"},
-                {"harness": "opencode", "profile": null, "model": "deepseek/deepseek-v4"},
-            ])
-        );
-        let pick = |body: Value| {
-            set_chat_report_model(
-                State(state.clone()),
-                Path("chat".into()),
-                Json(serde_json::from_value(body).unwrap()),
-            )
-        };
-        let neither = pick(json!({})).await.unwrap_err();
-        assert_eq!(neither.0, StatusCode::BAD_REQUEST);
-        let gone = pick(json!({"harness": "opencode", "model": "gone/model"}))
-            .await
-            .unwrap_err();
-        assert_eq!(gone.0, StatusCode::BAD_REQUEST);
-        assert!(gone.1.contains("no longer offered"), "{}", gone.1);
-        let picked = pick(models["models"][0].clone()).await.unwrap().0;
-        assert_eq!(picked["needsModel"], Value::Null);
-        assert!(store.chat_report("chat").unwrap().unwrap().due_at.is_some());
-        let same = pick(json!({"same": true})).await.unwrap().0;
-        assert_eq!(same["needsModel"], Value::Null);
-        assert_eq!(store.chat_watch_route("chat").unwrap(), Some(None));
-
-        let saved = set_ui_state(
-            State(state),
-            Json(serde_json::from_value(json!({"statusForNewChats": false})).unwrap()),
-        )
-        .await
-        .unwrap();
-        assert_eq!(saved.0["statusForNewChats"], false);
-        assert!(!store.ui_state().unwrap().status_for_new_chats);
-    }
-
-    #[tokio::test]
-    async fn a_machine_keeps_the_icon_the_user_gives_it() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = test_state();
-        let set = |body: Value| {
-            set_ui_state(
-                State(state.clone()),
-                Json(serde_json::from_value(body).unwrap()),
-            )
-        };
-        assert_eq!(
-            ui_state(State(state.clone())).await.unwrap().0["machineIcon"],
-            Value::Null,
-            "an icon-less machine says so"
-        );
-
-        let icon = json!({"emoji": "🛰️", "color": "blue"});
-        assert_eq!(
-            set(json!({"machineIcon": icon})).await.unwrap().0["machineIcon"],
-            icon
-        );
-        assert_eq!(
-            set(json!({"runWatching": true})).await.unwrap().0["machineIcon"],
-            icon,
-            "other settings leave it"
-        );
-
-        let refused = set(json!({"machineIcon": {"emoji": "🛰️", "color": "plaid"}}))
-            .await
-            .unwrap_err();
-        assert_eq!(refused.0, StatusCode::BAD_REQUEST);
-        assert_eq!(
-            ui_state(State(state.clone())).await.unwrap().0["machineIcon"],
-            icon
-        );
-
-        assert_eq!(
-            set(json!({"machineIcon": null})).await.unwrap().0["machineIcon"],
-            Value::Null
-        );
-    }
-
-    #[tokio::test]
-    async fn an_agent_answers_only_a_delegates_question() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = test_state();
-        let _store = Store::open().unwrap();
-        let connection =
-            rusqlite::Connection::open(crate::store::data_dir().join("orx.db")).unwrap();
-        let question = json!([{
-            "id": "q1", "type": "prompt", "text": "",
-            "prompt": {"kind": "question", "question": "Which backend?",
-                       "options": [{"label": "Modal"}]}
-        }])
-        .to_string();
-        for id in ["chat_agent", "chat_user", "chat_delegate"] {
-            connection
-                .execute(
-                    "INSERT INTO chat_sessions (id, project_id, harness, permission_mode, created_at, updated_at)
-                     VALUES (?1, 'proj', 'opencode', 'manual', 1, 1)",
-                    [id],
-                )
-                .unwrap();
-            connection
-                .execute(
-                    "INSERT INTO chat_messages (id, session_id, role, parts_json, created_at)
-                     VALUES (?1 || '_msg', ?1, 'assistant', ?2, 1)",
-                    [id, question.as_str()],
-                )
-                .unwrap();
-            connection
-                .execute(
-                    "INSERT INTO chat_turns (id, session_id, assistant_message_id, client_turn_id,
-                         request_hash, prepared_input, settings_json, state, delivery_state,
-                         created_at, updated_at)
-                     VALUES (?1 || '_turn', ?1, ?1 || '_msg', 'ct', 'h', '', '{}', 'completed',
-                         'sent', 1, 1)",
-                    [id],
-                )
-                .unwrap();
-        }
-        Store::open()
-            .unwrap()
-            .record_chat_delegate("chat_delegate", "chat_agent", false)
-            .unwrap();
-        let answer = |target: &str| {
-            let request = serde_json::from_value(json!({
-                "sessionId": "chat_agent",
-                "token": local::chat::delegation::agent_token("chat_agent"),
-                "method": "tools/call",
-                "params": {"name": "answer", "arguments": {
-                    "chatId": target, "promptId": "q1", "choices": ["Modal"]
-                }},
-            }))
-            .unwrap();
-            let state = state.clone();
-            async move {
-                let Json(reply) = agent_tools::agent_tools(State(state), Json(request))
-                    .await
-                    .unwrap();
-                reply
-            }
-        };
-
-        let refused = answer("chat_user").await;
-        assert_eq!(refused["isError"], true, "{refused}");
-        // No agent holds either turn, so a delegate's answer fails only in delivery.
-        let delegated = answer("chat_delegate").await;
-        assert_ne!(
-            refused["content"], delegated["content"],
-            "the user's chat refuses before delivery"
-        );
-    }
-
-    #[test]
-    fn a_takeover_reads_the_message_the_dashboard_sends_beside_its_agent() {
-        let req: TakeOverChatReq = serde_json::from_value(json!({
-            "agent": {"harness": "claude-code", "profile": null, "model": "opus",
-                "serviceTier": null, "permissionMode": "auto", "reasoningLevel": "default"},
-            "text": "take it from here",
-            "clientTurnId": "ct_1",
-            "model": null,
-            "reasoningLevel": "default",
-            "annotations": [],
-        }))
-        .unwrap();
-        assert_eq!(req.agent.harness, "claude-code");
-        assert_eq!(req.message.text, "take it from here");
-        assert_eq!(req.message.client_turn_id.as_deref(), Some("ct_1"));
-        assert_eq!(
-            req.message.model,
-            Some(None),
-            "a null model still clears it"
-        );
-    }
-
-    #[tokio::test]
-    async fn side_chat_reports_selection_as_400_and_store_faults_as_500() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        let state = test_state();
-        let _store = Store::open().unwrap();
-        let connection =
-            rusqlite::Connection::open(crate::store::data_dir().join("orx.db")).unwrap();
-        connection.execute_batch(
-            "INSERT INTO local_projects (id, name, slug, github_owner, github_repo, repo_path, created_at, updated_at)
-             VALUES ('side-project', 'Side project', 'side-project', '', '', '/unused', 1, 1);
-             INSERT INTO chat_sessions (id, project_id, harness, created_at, updated_at)
-             VALUES ('side-parent', 'side-project', 'codex', 1, 1);",
-        ).unwrap();
-        *state.harnesses.lock().await = Some((
-            std::time::Instant::now(),
-            json!({"harnesses":[{
-                "id":"codex","agentReady":false,"authState":"needsLogin"
-            }]}),
-        ));
-        let response = open_side_chat(
-            State(state.clone()),
-            Path("side-parent".into()),
-            Json(OpenSideChatReq { agent: None }),
-        )
-        .await
-        .err()
-        .unwrap()
-        .into_response();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        assert!(state.harnesses.try_lock().is_ok());
-        *state.harnesses.lock().await = Some((
-            std::time::Instant::now(),
-            json!({"harnesses":[{
-                "id":"codex","agentReady":true,"defaultModel":"concrete-model"
-            }]}),
-        ));
-        let Json(response) = open_side_chat(
-            State(state.clone()),
-            Path("side-parent".into()),
-            Json(OpenSideChatReq { agent: None }),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("{}", error.1));
-        assert_eq!(response["session"]["model"], "concrete-model");
-        let claude = |permission_mode: &str| crate::store::StoredAgentSelection {
-            profile: None,
-            harness: "claude-code".into(),
-            model: Some("opus".into()),
-            service_tier: None,
-            permission_mode: Some(permission_mode.into()),
-            reasoning_level: Some("high".into()),
-        };
-        *state.harnesses.lock().await = Some((
-            std::time::Instant::now(),
-            json!({"harnesses":[
-                {"id":"codex","agentReady":true,"defaultModel":"concrete-model"},
-                {"id":"claude-code","agentReady":true}
-            ]}),
-        ));
-        let Json(response) = open_side_chat(
-            State(state.clone()),
-            Path("side-parent".into()),
-            Json(OpenSideChatReq {
-                agent: Some(claude("acceptEdits")),
-            }),
-        )
-        .await
-        .unwrap_or_else(|error| panic!("{}", error.1));
-        let side = &response["session"];
-        assert_eq!(
-            [
-                &side["harness"],
-                &side["model"],
-                &side["permissionMode"],
-                &side["reasoningLevel"],
-                &side["sideParentSessionId"]
-            ],
-            [
-                &json!("claude-code"),
-                &json!("opus"),
-                &json!("acceptEdits"),
-                &json!("high"),
-                &json!("side-parent")
-            ]
-        );
-        let response = open_side_chat(
-            State(state.clone()),
-            Path("side-parent".into()),
-            Json(OpenSideChatReq {
-                agent: Some(claude("never-a-mode")),
-            }),
-        )
-        .await
-        .err()
-        .unwrap()
-        .into_response();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        connection
-            .execute_batch(
-                "CREATE TRIGGER fail_side_chat BEFORE INSERT ON chat_sessions
-                BEGIN SELECT RAISE(FAIL, 'side chat insert failed'); END;",
-            )
-            .unwrap();
-        let response = open_side_chat(
-            State(state.clone()),
-            Path("side-parent".into()),
-            Json(OpenSideChatReq { agent: None }),
-        )
-        .await
-        .err()
-        .unwrap()
-        .into_response();
-        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
-        assert!(state.harnesses.try_lock().is_ok());
-    }
-
-    async fn serve(app: Router) -> std::net::SocketAddr {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        tokio::spawn(async move {
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await
-        });
-        address
-    }
-
-    #[tokio::test]
-    async fn removed_codex_account_fails_the_setup_socket_not_install_detection() {
-        use futures::StreamExt;
-        use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as Frame};
-        if !crate::config::in_test_child(&["PATH"]) {
-            return;
-        }
-        #[cfg(unix)]
-        std::env::set_var(
-            "PATH",
-            orx_test_support::agentless_path(&crate::config::config_dir()),
-        );
-        #[cfg(windows)]
-        {
-            // A signed-out npm-style shim, not a CLI from the runner's account.
-            let bin = crate::config::config_dir().join("agent-stand-ins");
-            std::fs::create_dir_all(&bin).unwrap();
-            std::fs::write(bin.join("codex.cmd"), "@echo off\r\nif \"%1\"==\"--version\" (echo codex-cli 0.200.0 & exit /b 0)\r\nexit /b 1\r\n").unwrap();
-            std::env::set_var("PATH", bin);
-        }
-        let (send, events) = std::sync::mpsc::channel();
-        crate::telemetry::TEST_CAPTURE.set(send).unwrap();
-        let profile = local::agent_profiles::create("codex", "Disposable", None).unwrap();
-        local::agent_profiles::remove(&profile).unwrap();
-        let address = serve(router(test_state(), None, up_remote::Reach::Loopback)).await;
-        let mut request = format!(
-            "ws://{address}/api/harnesses/setup?harness=codex&action=login&profile={profile}"
-        )
-        .into_client_request()
-        .unwrap();
-        request
-            .headers_mut()
-            .insert("origin", format!("http://{address}").parse().unwrap());
-        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
-        let frame = tokio::time::timeout(std::time::Duration::from_secs(10), socket.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        let Frame::Text(text) = frame else {
-            panic!("expected the setup error, got {frame:?}")
-        };
-        let result: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(result["type"], "error");
-        assert!(
-            result["error"]
-                .as_str()
-                .unwrap()
-                .contains("account was removed"),
-            "{result}"
-        );
-        let setup: Vec<_> = events
-            .try_iter()
-            .filter(|(name, _)| name == "harness_setup")
-            .map(|(_, properties)| properties)
-            .collect();
-        assert_eq!(setup.len(), 2, "{setup:?}");
-        assert_eq!(setup[0]["outcome"], "started");
-        let failure = &setup[1];
-        assert_eq!(failure["attemptId"], setup[0]["attemptId"]);
-        assert_eq!(failure["harness"], "codex");
-        assert_eq!(failure["action"], "login");
-        assert_eq!(failure["outcome"], "failed");
-        assert_eq!(failure["stage"], "detect");
-        assert_eq!(failure["reason"], "not_ready");
-        assert_eq!(
-            failure["errorExcerpt"],
-            "agent account could not be prepared"
-        );
-    }
-
-    /// A dashboard whose openresearch.sh is a fake that serves one project's `.orx` file under
-    /// `slug` and accepts publishes; returns the project's id and a scratch folder.
-    async fn dashboard_with_fake_openresearch(
-        slug: &'static str,
-    ) -> (std::net::SocketAddr, std::path::PathBuf, String) {
-        use axum::routing::put;
-        let root = std::env::temp_dir().join(format!("orx-open-link-{}", uuid::Uuid::new_v4()));
-        let repo = root.join("sharer");
-        std::fs::create_dir_all(&repo).unwrap();
-        for args in [
-            &["init", "-q", "-b", "main"][..],
-            &[
-                "-c",
-                "user.name=T",
-                "-c",
-                "user.email=t@example.com",
-                "commit",
-                "-q",
-                "--allow-empty",
-                "-m",
-                "start",
-            ],
-        ] {
-            let status = crate::process::command("git")
-                .current_dir(&repo)
-                .args(args)
-                .status()
-                .unwrap();
-            assert!(status.success());
-        }
-        let store = Store::open().unwrap();
-        let project = local::projects::create_project(
-            &store,
-            "Tiny LM",
-            &repo.to_string_lossy(),
-            Default::default(),
-        )
-        .unwrap();
-        let file = root.join("tiny-lm.orx");
-        let options = local::share::ShareOptions {
-            chats: local::share::ChatSelection::None,
-            logs: false,
-            artifacts: false,
-        };
-        local::share::export(&store, &project, &options, &file).unwrap();
-        let bytes = std::fs::read(&file).unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let service = listener.local_addr().unwrap();
-        let link = json!({
-            "id": "link-1", "slug": slug, "url": format!("https://openresearch.sh/p/{slug}"),
-            "sourceProjectId": project.id, "name": "Tiny LM", "byteSize": bytes.len(),
-            "publishedAt": "2026-11-11T00:00:00.000Z",
-        });
-        let fake = Router::new()
-            .route(
-                "/shared-projects/by-slug/{slug}/file",
-                get(move |Path(requested): Path<String>| {
-                    let bytes = bytes.clone();
-                    async move {
-                        if requested == slug {
-                            bytes.into_response()
-                        } else {
-                            StatusCode::NOT_FOUND.into_response()
-                        }
-                    }
-                }),
-            )
-            .route(
-                "/shared-projects",
-                post(move || async move {
-                    Json(json!({
-                        "sharedProjectId": "link-1",
-                        "uploadId": "upload-1",
-                        "upload": { "url": format!("http://{service}/blob"), "headers": {} },
-                    }))
-                }),
-            )
-            // Reads the upload first; answering before it resets the connection on Windows.
-            .route(
-                "/blob",
-                put(|_: axum::body::Bytes| async { StatusCode::OK }),
-            )
-            .route(
-                "/shared-projects/{id}/publish",
-                post(move || {
-                    let link = link.clone();
-                    async move { Json(json!({ "sharedProject": link })) }
-                }),
-            );
-        tokio::spawn(async move { axum::serve(listener, fake).await });
-        std::env::set_var("OPENRESEARCH_API_URL", format!("http://{service}"));
-        let dashboard = serve(router(test_state(), None, up_remote::Reach::Loopback)).await;
-        (dashboard, root, project.id)
-    }
-
-    async fn post_to(
-        address: std::net::SocketAddr,
-        path: &str,
-        body: Option<Value>,
-    ) -> reqwest::Response {
-        let request = crate::net::loopback_client()
-            .build()
-            .unwrap()
-            .post(format!("http://{address}{path}"))
-            .header(header::ORIGIN, format!("http://{address}"));
-        match body {
-            Some(body) => request.json(&body),
-            None => request,
-        }
-        .send()
-        .await
-        .unwrap()
-    }
-
-    async fn operation_id(started: reqwest::Response) -> String {
-        assert_eq!(started.status(), StatusCode::ACCEPTED);
-        let started: Value = started.json().await.unwrap();
-        started["operationId"].as_str().unwrap().to_owned()
-    }
-
-    async fn get_operation_status(address: std::net::SocketAddr, id: &str) -> reqwest::Response {
-        crate::net::loopback_client()
-            .build()
-            .unwrap()
-            .get(format!("http://{address}/api/operations/{id}"))
-            .send()
-            .await
-            .unwrap()
-    }
-
-    async fn finish_operation(address: std::net::SocketAddr, id: &str) -> Value {
-        loop {
-            let status: Value = get_operation_status(address, id)
-                .await
-                .json()
-                .await
-                .unwrap();
-            if !status["result"].is_null() || !status["error"].is_null() {
-                return status;
-            }
-            tokio::time::sleep(crate::config::paced(Duration::from_millis(50))).await;
-        }
-    }
-
-    #[tokio::test]
-    async fn a_published_link_opens_in_the_background() {
-        if !crate::config::in_test_child(&["OPENRESEARCH_API_URL"]) {
-            return;
-        }
-        let (address, root, _) = dashboard_with_fake_openresearch("abcdefghijkl").await;
-        let target = root.join("opened");
-        let path = format!(
-            "/api/projects/import?path={}&shared=abcdefghijkl&background=true",
-            target.display()
-        );
-        let id = operation_id(post_to(address, &path, None).await).await;
-
-        let status = finish_operation(address, &id).await;
-        assert_eq!(status["result"]["project"]["name"], "Tiny LM", "{status}");
-        assert!(target.join(".git").exists());
-        let again: Value = get_operation_status(address, &id)
-            .await
-            .json()
-            .await
-            .unwrap();
-        assert_eq!(again, status, "a lost poll can read the result again");
-    }
-
-    #[tokio::test]
-    async fn a_link_that_no_longer_downloads_says_why() {
-        if !crate::config::in_test_child(&["OPENRESEARCH_API_URL"]) {
-            return;
-        }
-        let (address, root, _) = dashboard_with_fake_openresearch("abcdefghijkl").await;
-        let path = format!(
-            "/api/projects/import?path={}&shared=unpublished0&background=true",
-            root.join("opened").display()
-        );
-        let id = operation_id(post_to(address, &path, None).await).await;
-
-        let status = finish_operation(address, &id).await;
-        assert!(
-            status["error"].as_str().unwrap().contains("unpublished"),
-            "{status}"
-        );
-        assert!(!root.join("opened").exists());
-    }
-
-    #[tokio::test]
-    async fn an_older_dashboard_still_waits_for_the_opened_project() {
-        if !crate::config::in_test_child(&["OPENRESEARCH_API_URL"]) {
-            return;
-        }
-        let (address, root, _) = dashboard_with_fake_openresearch("abcdefghijkl").await;
-        let path = format!(
-            "/api/projects/import?path={}&shared=abcdefghijkl",
-            root.join("opened").display()
-        );
-        let opened = post_to(address, &path, None).await;
-        assert_eq!(opened.status(), StatusCode::OK);
-        let opened: Value = opened.json().await.unwrap();
-        assert_eq!(opened["project"]["name"], "Tiny LM", "{opened}");
-        assert!(opened["missingBranches"].is_array());
-    }
-
-    #[tokio::test]
-    async fn a_project_publishes_in_the_background() {
-        if !crate::config::in_test_child(&["OPENRESEARCH_API_URL"]) {
-            return;
-        }
-        let (address, _, project) = dashboard_with_fake_openresearch("a1B2c3D4e5F6").await;
-        let choice = json!({ "chats": [], "logs": false, "artifacts": false });
-        let path = format!("/api/projects/{project}/publish?background=true");
-        let signed_out = post_to(address, &path, Some(choice.clone())).await;
-        assert_eq!(signed_out.status(), StatusCode::UNAUTHORIZED);
-
-        crate::config::save_credentials(&crate::config::Credentials {
-            api_url: std::env::var("OPENRESEARCH_API_URL").unwrap(),
-            token: "pat".into(),
-        })
-        .await
-        .unwrap();
-        let id = operation_id(post_to(address, &path, Some(choice.clone())).await).await;
-        let status = finish_operation(address, &id).await;
-        assert_eq!(
-            status["result"]["sharedProject"]["slug"], "a1B2c3D4e5F6",
-            "{status}"
-        );
-
-        let waited = post_to(
-            address,
-            &format!("/api/projects/{project}/publish"),
-            Some(choice),
-        )
-        .await;
-        assert_eq!(waited.status(), StatusCode::OK);
-        let waited: Value = waited.json().await.unwrap();
-        assert_eq!(waited["sharedProject"]["slug"], "a1B2c3D4e5F6", "{waited}");
-    }
-
-    /// The status of a request written byte for byte, so the test owns every header.
-    async fn status(address: std::net::SocketAddr, request: &str, headers: &[&str]) -> u16 {
-        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
-
-        let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
-        let head: String = headers
-            .iter()
-            .map(|header| format!("{header}\r\n"))
-            .collect();
-        stream
-            .write_all(format!("{request} HTTP/1.1\r\n{head}Content-Length: 0\r\n\r\n").as_bytes())
-            .await
-            .unwrap();
-        let mut line = String::new();
-        tokio::io::BufReader::new(stream)
-            .read_line(&mut line)
-            .await
-            .unwrap();
-        line.split(' ').nth(1).unwrap().parse().unwrap()
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_browser_on_another_machine_connects_alphaxiv_with_a_code() {
-        use futures::StreamExt as _;
-        use std::sync::atomic::AtomicUsize;
-        use std::sync::Mutex;
-        use tokio_tungstenite::tungstenite::{client::IntoClientRequest as _, Message as Frame};
-
-        if !crate::config::in_test_child(&[
-            "ALPHAXIV_API_URL",
-            "ALPHAXIV_WEB_URL",
-            "SSH_CONNECTION",
-            "SSH_TTY",
-            "SSH_CLIENT",
-        ]) {
-            return;
-        }
-        std::env::set_var("ORX_TEST_SPEEDUP", "100");
-
-        // alphaXiv approves the second code after five polls; OpenResearch links it.
-        let issued = Arc::new(AtomicUsize::new(0));
-        let polls = Arc::new(Mutex::new(HashMap::<String, usize>::new()));
-        let fake = {
-            let (issued, polls) = (issued.clone(), polls.clone());
-            Router::new()
-                .route(
-                    "/auth/device/code",
-                    axum::routing::post(move |headers: HeaderMap| async move {
-                        let n = issued.fetch_add(1, Ordering::SeqCst) + 1;
-                        let site = format!("http://{}", headers["host"].to_str().unwrap());
-                        Json(json!({
-                            "device_code": format!("device-{n}"),
-                            "user_code": format!("WXYZ-000{n}"),
-                            "verification_uri": format!("{site}/device"),
-                            "verification_uri_complete": format!("{site}/device?user_code=WXYZ-000{n}"),
-                            "expires_in": 600,
-                            "interval": 1,
-                        }))
-                    }),
-                )
-                .route(
-                    "/auth/oauth2/token",
-                    axum::routing::post(
-                        move |axum::Form(form): axum::Form<HashMap<String, String>>| async move {
-                            let code = form["device_code"].clone();
-                            let count = {
-                                let mut polls = polls.lock().unwrap();
-                                let count = polls.entry(code.clone()).or_default();
-                                *count += 1;
-                                *count
-                            };
-                            if code != "device-2" || count <= 5 {
-                                let pending = Json(json!({ "error": "authorization_pending" }));
-                                return (StatusCode::BAD_REQUEST, pending).into_response();
-                            }
-                            Json(json!({
-                                "access_token": "access-1",
-                                "refresh_token": "refresh-1",
-                                "expires_in": 3600,
-                                "id_token": "e30.e30.sig",
-                            }))
-                            .into_response()
-                        },
-                    ),
-                )
-                .route(
-                    "/auth/alphaxiv/link",
-                    axum::routing::post(|| async { StatusCode::NO_CONTENT }),
-                )
-        };
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let api = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move { axum::serve(listener, fake).await });
-        std::env::set_var("ALPHAXIV_API_URL", &api);
-        std::env::set_var("ALPHAXIV_WEB_URL", &api);
-        crate::config::save_credentials(&crate::config::Credentials {
-            api_url: api.clone(),
-            token: "pat-1".into(),
-        })
-        .await
-        .unwrap();
-
-        let address = serve(router(test_state(), None, up_remote::Reach::Lan)).await;
-        let lan = format!("192.168.1.5:{}", address.port());
-        let connect = || async {
-            let mut request = format!("ws://{address}/api/settings/alphaxiv/login")
-                .into_client_request()
-                .unwrap();
-            let headers = request.headers_mut();
-            headers.insert("host", lan.parse().unwrap());
-            headers.insert("origin", format!("http://{lan}").parse().unwrap());
-            tokio_tungstenite::connect_async(request).await.unwrap().0
-        };
-        async fn next<S, E>(socket: &mut S) -> Value
-        where
-            S: futures::Stream<Item = Result<Frame, E>> + Unpin,
-            E: std::fmt::Debug,
-        {
-            match socket.next().await {
-                Some(Ok(Frame::Text(text))) => serde_json::from_str(&text).unwrap(),
-                other => panic!("expected a control message, got {other:?}"),
-            }
-        }
-
-        // Closing the page's socket abandons the sign-in.
-        let mut abandoned = connect().await;
-        assert_eq!(
-            next(&mut abandoned).await,
-            json!({ "type": "authUrl", "url": format!("{api}/device?user_code=WXYZ-0001"), "code": "WXYZ-0001" })
-        );
-        abandoned.close(None).await.unwrap();
-        drop(abandoned);
-        let polls_when_closed = polls.lock().unwrap().get("device-1").copied().unwrap_or(0);
-
-        let mut socket = connect().await;
-        assert_eq!(next(&mut socket).await["code"], "WXYZ-0002");
-        assert_eq!(next(&mut socket).await, json!({ "type": "complete" }));
-        let stored: Value = serde_json::from_str(
-            &std::fs::read_to_string(crate::config::config_dir().join("alphaxiv.json")).unwrap(),
-        )
-        .unwrap();
-        assert_eq!(stored["refreshToken"], "refresh-1");
-        let device_1 = polls.lock().unwrap().get("device-1").copied().unwrap_or(0);
-        assert!(device_1 <= polls_when_closed + 1, "{device_1} polls");
-    }
-
-    #[test]
-    fn agents_cli_lists_labels_and_adds_rows_and_found_providers_delete_from_opencode() {
-        if !crate::config::in_test_child(&[]) {
-            return;
-        }
-        use crate::commands::agents;
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
-            .unwrap();
-        runtime.block_on(async {
-            let dir = local::harness::xdg_config_home().join("opencode");
-            std::fs::create_dir_all(&dir).unwrap();
-            let config = dir.join("opencode.json");
-            std::fs::write(
-                &config,
-                r#"{"provider":{"tinker":{"npm":"@ai-sdk/openai-compatible","options":{"baseURL":"https://tinker.example/v1"}}}}"#,
-            )
-            .unwrap();
-            let records = local::local_models::providers_path();
-            std::fs::create_dir_all(records.parent().unwrap()).unwrap();
-            std::fs::write(
-                &records,
-                r#"{"openai":{"kind":"key","key":"sk-test","name":"Work OpenAI"}}"#,
-            )
-            .unwrap();
-            let store = Store::open().unwrap();
-            store
-                .set_ui_json("hidden_agents", &["opencode:tinker", "opencode:openai", "cursor"])
-                .unwrap();
-            local::agent_profiles::edit(
-                "opencode:tinker",
-                &serde_json::from_value(json!({"logo":"thinkingmachines"})).unwrap(),
-            )
-            .unwrap();
-
-            let state = test_state();
-            *state.harnesses.lock().await = Some((
-                std::time::Instant::now(),
-                json!({"harnesses":[
-                    {"id":"codex","name":"Codex","installed":true,"agentReady":true,"models":[]},
-                    {"id":"cursor","name":"Cursor","installed":true,"managed":true,"agentReady":true,"models":[]},
-                    {"id":"antigravity","name":"Antigravity","installed":false,"agentReady":false,"models":[]},
-                    {"id":"opencode","name":"OpenCode","installed":true,"agentReady":true,"models":[],
-                     "foundProviders":[
-                        {"id":"tinker","npm":"@ai-sdk/openai-compatible","baseUrl":"https://tinker.example/v1","sources":["config"],"removable":true},
-                        {"id":"xai","env":["XAI_API_KEY"],"sources":["env"],"removable":false}
-                     ]}
-                ]}),
-            ));
-            let address = serve(router(state, None, up_remote::Reach::Loopback)).await;
-            let dashboard = agents::Dashboard::new(address.port(), None).unwrap();
-            let http = crate::net::loopback_client().build().unwrap();
-
-            let harnesses: Value = http.get(format!("http://{address}/api/harnesses")).send()
-                .await
-                .unwrap()
-                .json()
-                .await
-                .unwrap();
-            let opencode = &harnesses["harnesses"][3];
-            assert_eq!(opencode["offProviders"], json!(["openai", "tinker"]));
-            assert_eq!(opencode["foundProviders"][0]["label"], json!({"logo":"thinkingmachines"}));
-            assert_eq!(harnesses["harnesses"][1]["off"], true);
-
-            let rows = agents::rows(&dashboard).await.unwrap();
-            let shown: Vec<_> = rows
-                .iter()
-                .map(|row| (row["key"].as_str().unwrap(), row["kind"].as_str().unwrap(), row["on"] == true))
-                .collect();
-            assert_eq!(
-                shown,
-                [
-                    ("codex", "agent", true),
-                    ("cursor", "agent", false),
-                    ("opencode", "free-models", true),
-                    ("opencode:tinker", "found-provider", false),
-                    ("opencode:xai", "found-provider", true),
-                    ("opencode:openai", "provider", false),
-                ]
-            );
-            assert_eq!(
-                rows[3],
-                json!({"key":"opencode:tinker","name":"tinker","kind":"found-provider","on":false,"removable":true,
-                       "logo":"thinkingmachines","baseUrl":"https://tinker.example/v1","npm":"@ai-sdk/openai-compatible","sources":["config"]})
-            );
-            assert_eq!(rows[1]["removable"], true);
-            let refused = http
-                .delete(format!("http://{address}/api/opencode/found-providers/xai"))
-                .send()
-                .await
-                .unwrap();
-            assert_eq!(refused.status().as_u16(), 400);
-            assert_eq!(
-                refused.json::<Value>().await.unwrap()["error"],
-                "`XAI_API_KEY` in your environment provides xai. Remove it there, or turn this provider off."
-            );
-
-            let named = agents::label(&dashboard, "opencode:tinker", json!({"name":"Tinker Prod"}))
-                .await
-                .unwrap();
-            assert_eq!((&named["name"], &named["logo"]), (&json!("Tinker Prod"), &json!("thinkingmachines")));
-            let named = agents::label(&dashboard, "opencode:openai", json!({"logo":"openai"}))
-                .await
-                .unwrap();
-            assert_eq!((&named["name"], &named["logo"]), (&json!("Work OpenAI"), &json!("openai")));
-            for (edit, error) in [
-                (json!({"logo":"Not A Slug"}), "Choose a logo"),
-                (json!({}), "Pass --name, --logo, --emoji, --clear-name or --clear-logo."),
-                (json!({"icon":{"emoji":"🔧","color":"gold"}}), "Choose an icon and color"),
-            ] {
-                let refused = agents::label(&dashboard, "codex", edit).await.unwrap_err();
-                assert_eq!(refused.to_string(), error);
-            }
-            let missing = agents::label(&dashboard, "codex-abcdefghij", json!({"logo":"openai"}))
-                .await
-                .unwrap_err();
-            assert_eq!(missing.to_string(), "Agent account was removed");
-
-            let models = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let base = format!("http://{}/v1", models.local_addr().unwrap());
-            tokio::spawn(async move {
-                axum::serve(
-                    models,
-                    Router::new().route(
-                        "/v1/models",
-                        get(|| async { Json(json!({"data":[{"id":"qwen"}]})) }),
-                    ),
-                )
-                .await
-            });
-            let request = |url: &str| json!({"name":"Lab box","baseUrl":url,"apiKey":"","model":"qwen","contextWindow":32768});
-            let refused = agents::add_endpoint(&dashboard, request("http://example.com/v1"), None)
-                .await
-                .unwrap_err();
-            assert!(refused.to_string().starts_with("Use an https:// address"), "{refused}");
-            let added = agents::add_endpoint(&dashboard, request(&base), Some("lmstudio".into()))
-                .await
-                .unwrap();
-            assert_eq!(added["kind"], "endpoint");
-            assert_eq!((&added["name"], &added["logo"], &added["baseUrl"]), (&json!("Lab box"), &json!("lmstudio"), &json!(base)));
-            assert!(added["key"].as_str().unwrap().starts_with("opencode:orx-local-"));
-
-            let delete = |id: &str| {
-                http.delete(format!("http://{address}/api/opencode/found-providers/{id}"))
-                    .send()
-            };
-            for (id, status, error) in [
-                ("openai", 400, "OpenResearch added this provider. Remove it from its own row in Settings → Agents."),
-                ("opencode", 400, "Choose a provider your OpenCode has."),
-                ("mistral", 404, "OpenResearch can't find where your OpenCode sets up mistral. Remove it in OpenCode, or turn this provider off."),
-            ] {
-                let response = delete(id).await.unwrap();
-                assert_eq!(response.status().as_u16(), status, "{id}");
-                assert_eq!(response.json::<Value>().await.unwrap()["error"], error);
-            }
-            assert_eq!(delete("tinker").await.unwrap().status().as_u16(), 200);
-            assert_eq!(std::fs::read_to_string(&config).unwrap().trim(), "{\n  \"provider\": {}\n}");
-            assert_eq!(
-                store.ui_state().unwrap().hidden_agents,
-                ["opencode:openai", "cursor"]
-            );
-            assert!(!local::agent_profiles::labels().unwrap().contains_key("opencode:tinker"));
-        });
-    }
-
-    #[tokio::test]
-    async fn agents_cli_explains_a_remote_host_refusing_its_chats() {
-        let auth = RemoteAuth::new("callback");
-        let address = serve(router(test_state(), Some(auth), up_remote::Reach::Loopback)).await;
-        let dashboard =
-            crate::commands::agents::Dashboard::new(address.port(), Some("callback".into()))
-                .unwrap();
-        let refused = crate::commands::agents::rows(&dashboard).await.unwrap_err();
-        assert_eq!(refused.to_string(), "Chats on a remote OpenResearch host can't use `orx agents`. Ask the user to make this change in OpenResearch.");
-    }
-
-    #[tokio::test]
-    async fn a_lan_dashboard_answers_private_hosts_and_peers_only() {
-        let app = router(test_state(), None, up_remote::Reach::Lan);
-        let address = serve(app.clone()).await;
-        let cases: &[(&str, &[&str], u16)] = &[
-            ("GET /api/health", &["Host: 192.168.1.5:4791"], 200),
-            ("GET /api/health", &["Host: 100.92.54.38:4791"], 200),
-            ("GET /api/health", &["Host: 8.8.8.8:4791"], 400),
-            ("GET /api/health", &["Host: workstation.local:4791"], 400),
-            (
-                "POST /api/health",
-                &["Host: 192.168.1.5:4791", "Origin: http://192.168.1.5:4791"],
-                405,
-            ),
-            (
-                "POST /api/health",
-                &["Host: 192.168.1.5:4791", "Origin: http://attacker.example"],
-                403,
-            ),
-        ];
-        for (request, headers, expected) in cases {
-            assert_eq!(
-                status(address, request, headers).await,
-                *expected,
-                "{request} {headers:?}"
-            );
-        }
-
-        let mut public_peer = axum::http::Request::get("/api/health")
-            .header(header::HOST, "192.168.1.5:4791")
-            .body(axum::body::Body::empty())
-            .unwrap();
-        public_peer
-            .extensions_mut()
-            .insert(axum::extract::ConnectInfo(std::net::SocketAddr::from((
-                [8, 8, 8, 8],
-                50000,
-            ))));
-        let response = tower::ServiceExt::oneshot(app, public_peer).await.unwrap();
-        assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    }
-
-    #[tokio::test]
-    async fn the_dashboard_answers_only_its_own_loopback_pages() {
-        let address = serve(router(test_state(), None, up_remote::Reach::Loopback)).await;
-        let host = format!("Host: {address}");
-        let origin = format!("Origin: http://{address}");
-        let websocket = ["Connection: Upgrade", "Upgrade: websocket"];
-        let cases: &[(&str, Vec<&str>, u16)] = &[
-            ("GET /api/health", vec![&host], 200),
-            ("GET /api/health", vec!["Host: localhost"], 200),
-            ("GET /api/health", vec!["Host: [::1]:9"], 200),
-            ("GET /api/health", vec!["Host: attacker.example"], 400),
-            (
-                "GET /api/health",
-                vec!["Host: 127.0.0.1.attacker.example"],
-                400,
-            ),
-            ("GET /api/health", vec![], 400),
-            // The router answers 405 once a POST to this GET route clears the guard.
-            ("POST /api/health", vec![&host], 405),
-            ("POST /api/health", vec![&host, &origin], 405),
-            (
-                "POST /api/health",
-                vec![&host, "Origin: http://attacker.example"],
-                403,
-            ),
-            ("POST /api/health", vec![&host, "Origin: null"], 403),
-            (
-                "POST /api/health",
-                vec![&host, &origin, "Sec-Fetch-Site: cross-site"],
-                403,
-            ),
-            (
-                "POST /api/health",
-                vec![&host, &origin, "Sec-Fetch-Site: same-origin"],
-                405,
-            ),
-            (
-                "GET /api/health",
-                vec![&host, "Sec-Fetch-Site: cross-site"],
-                200,
-            ),
-            (
-                "GET /api/health",
-                [&[host.as_str()][..], &websocket].concat(),
-                403,
-            ),
-            (
-                "GET /api/health",
-                [&[host.as_str(), origin.as_str()][..], &websocket].concat(),
-                200,
-            ),
-            (
-                "GET /api/health",
-                [
-                    &[host.as_str(), "Origin: http://attacker.example"][..],
-                    &websocket,
-                ]
-                .concat(),
-                403,
-            ),
-            (
-                "GET /api/health",
-                [
-                    &[host.as_str(), origin.as_str(), "Sec-Fetch-Site: cross-site"][..],
-                    &websocket,
-                ]
-                .concat(),
-                403,
-            ),
-        ];
-        for (request, headers, expected) in cases {
-            assert_eq!(
-                status(address, request, headers).await,
-                *expected,
-                "{request} {headers:?}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn no_route_answers_a_rebinding_host_or_a_cross_site_write() {
-        let address = serve(router(test_state(), None, up_remote::Reach::Loopback)).await;
-        let host = format!("Host: {address}");
-        let routes = [
-            "/",
-            "/index.html",
-            "/projects/p1/chat",
-            "/api/health",
-            "/api/events",
-            "/api/projects",
-            "/api/projects/p1/files/raw",
-            "/api/chat/sessions/s1/messages",
-            "/api/chat/sessions/s1/respond",
-            "/api/internal/permissions",
-            "/api/settings/data-dir/move",
-            "/api/update/apply",
-            "/api/ssh/connect",
-            "/api/usage/refresh",
-            "/api/usage/reset",
-            "/api/not-a-route",
-        ];
-        for path in routes {
-            for method in ["GET", "POST", "PUT", "PATCH", "DELETE"] {
-                let request = format!("{method} {path}");
-                assert_eq!(
-                    status(address, &request, &["Host: attacker.example"]).await,
-                    400,
-                    "{request}"
-                );
-                if method != "GET" {
-                    assert_eq!(
-                        status(
-                            address,
-                            &request,
-                            &[&host, "Origin: http://attacker.example"]
-                        )
-                        .await,
-                        403,
-                        "{request}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[tokio::test]
-    async fn a_reset_names_why_it_cannot_start() {
-        let address = serve(router(test_state(), None, up_remote::Reach::Loopback)).await;
-        let reset = |body: Value| post_to(address, "/api/usage/reset", Some(body));
-
-        let unknown = reset(json!({"profile": "codex-nobody", "attempt": "a"})).await;
-        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
-        let error: Value = unknown.json().await.unwrap();
-        assert!(
-            error["error"].as_str().unwrap().contains("Codex account"),
-            "{error}"
-        );
-        let keyless = reset(json!({"attempt": " "})).await;
-        assert_eq!(keyless.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn the_dev_server_origin_is_trusted_only_when_it_is_loopback_http() {
-        if !crate::config::in_test_child(&["ORX_UI_DEV_ORIGIN"]) {
-            return;
-        }
-        let address = serve(router(test_state(), None, up_remote::Reach::Loopback)).await;
-        let host = format!("Host: {address}");
-        for (dev_origin, expected) in [
-            ("http://127.0.0.1:5173", 405),
-            ("http://localhost:5173/", 405),
-            ("https://127.0.0.1:5173", 403),
-            ("http://attacker.example:5173", 403),
-        ] {
-            std::env::set_var("ORX_UI_DEV_ORIGIN", dev_origin);
-            let origin = format!("Origin: {}", dev_origin.trim_end_matches('/'));
-            assert_eq!(
-                status(address, "POST /api/health", &[&host, &origin]).await,
-                expected,
-                "{dev_origin}"
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn a_remote_host_admits_only_attached_sessions_and_its_own_callbacks() {
-        const ATTACHMENT: &str = "abcdefghijklmnopqrstuvwxyz-attachment";
-        const CALLBACK: &str = "abcdefghijklmnopqrstuvwxyz-callback";
-        let auth = RemoteAuth::new(CALLBACK);
-        auth.register(ATTACHMENT);
-        let address = serve(router(
-            test_state(),
-            Some(auth.clone()),
-            up_remote::Reach::Loopback,
-        ))
-        .await;
-        let host = format!("Host: {address}");
-        let attachment = format!("Authorization: Bearer {ATTACHMENT}");
-        let callback = format!("Authorization: Bearer {CALLBACK}");
-        let cases = [
-            ("GET /api/health", None, 401),
-            ("GET /api/health", Some("Authorization: Bearer guess"), 401),
-            ("GET /api/health", Some(attachment.as_str()), 200),
-            ("GET /api/health", Some(callback.as_str()), 401),
-            ("POST /api/update/apply", Some(attachment.as_str()), 403),
-            (
-                "POST /api/settings/data-dir/move",
-                Some(attachment.as_str()),
-                403,
-            ),
-            ("GET /api/remote/sessions", Some(attachment.as_str()), 403),
-            (
-                "POST /api/projects/p1/file/open",
-                Some(attachment.as_str()),
-                403,
-            ),
-            // Past authentication, an empty body is the handler's to refuse.
-            ("POST /api/runs", Some(callback.as_str()), 415),
-            ("POST /api/runs/r1/cancel", None, 401),
-            ("POST /api/internal/permissions", None, 415),
-        ];
-        for (request, authorization, expected) in cases {
-            let headers: Vec<&str> = [host.as_str()].into_iter().chain(authorization).collect();
-            assert_eq!(
-                status(address, request, &headers).await,
-                expected,
-                "{request} {authorization:?}"
-            );
-        }
-
-        auth.unregister(ATTACHMENT);
-        assert_eq!(
-            status(address, "GET /api/health", &[&host, &attachment]).await,
-            401
-        );
-    }
-
-    #[tokio::test]
-    async fn only_an_attached_laptop_forwards_its_alphaxiv_sign_in() {
-        if !crate::config::in_test_child(&["ALPHAXIV_API_URL"]) {
-            return;
-        }
-        const ATTACHMENT: &str = "abcdefghijklmnopqrstuvwxyz-attachment";
-        const CALLBACK: &str = "abcdefghijklmnopqrstuvwxyz-callback";
-        let auth = RemoteAuth::new(CALLBACK);
-        auth.register(ATTACHMENT);
-        let host = serve(router(test_state(), Some(auth), up_remote::Reach::Loopback)).await;
-        let laptop = serve(router(test_state(), None, up_remote::Reach::Loopback)).await;
-        let forwarded = crate::config::config_dir().join("alphaxiv-forwarded.json");
-        let body = json!({
-            "apiUrl": crate::config::alphaxiv_api_url(),
-            "accessToken": "forwarded",
-            "expiresAtMs": crate::store::now_ms() + 3_600_000,
-        })
-        .to_string();
-        let client = crate::net::loopback_client().build().unwrap();
-        let put = |address: std::net::SocketAddr, bearer: &str, body: String| {
-            client
-                .put(format!("http://{address}/_orx/alphaxiv"))
-                .bearer_auth(bearer)
-                .body(body)
-                .send()
-        };
-
-        for bearer in ["guess", CALLBACK] {
-            let response = put(host, bearer, body.clone()).await.unwrap();
-            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-        }
-        let response = put(laptop, ATTACHMENT, body.clone()).await.unwrap();
-        assert_ne!(response.status(), StatusCode::NO_CONTENT);
-        assert!(!forwarded.exists());
-
-        let response = put(host, ATTACHMENT, body.clone()).await.unwrap();
-        assert_eq!(response.status(), StatusCode::NO_CONTENT);
-        assert_eq!(std::fs::read_to_string(&forwarded).unwrap(), body);
-        let elsewhere = body.replace(
-            &crate::config::alphaxiv_api_url(),
-            "https://alphaxiv.invalid",
-        );
-        let response = put(host, ATTACHMENT, elsewhere).await.unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-        let response = put(host, ATTACHMENT, "x".repeat(32 * 1024)).await.unwrap();
-        assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
-        assert_eq!(std::fs::read_to_string(&forwarded).unwrap(), body);
-
-        let response = client
-            .delete(format!("http://{host}/_orx/alphaxiv"))
-            .bearer_auth(ATTACHMENT)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::NO_CONTENT);
-        assert!(!forwarded.exists());
-    }
-
-    #[tokio::test]
-    async fn removal_rejects_unknown_and_protected_agents_as_json() {
-        let state = test_state();
-        for id in [
-            "../x",
-            "cursor/..",
-            "/tmp/x",
-            "",
-            "unknown",
-            "acp:unknown",
-            "claude-code",
-            "codex",
-            "opencode",
-        ] {
-            let error = remove_harness_install(State(state.clone()), Path(id.into()))
-                .await
-                .unwrap_err();
-            assert_eq!(error.0, StatusCode::BAD_REQUEST);
-            let response = error.into_response();
-            let bytes = axum::body::to_bytes(response.into_body(), 4096)
-                .await
-                .unwrap();
-            assert!(serde_json::from_slice::<Value>(&bytes).unwrap()["error"].is_string());
-        }
-    }
-
-    #[tokio::test]
-    async fn artifact_delete_rejects_during_project_cleanup() {
-        let state = test_state();
-        let _deletion = state.project_lifecycle.begin_delete("p1").unwrap();
-        let error = delete_artifact(
-            State(state),
-            Path("p1".into()),
-            Query(ArtifactPathQuery {
-                path: "report.md".into(),
-            }),
-        )
-        .await
-        .unwrap_err();
-        assert_eq!(error.0, StatusCode::BAD_REQUEST);
-        assert_eq!(error.1, "project deletion is in progress");
-    }
-
-    #[tokio::test]
-    async fn project_cleanup_leases_survive_canceled_request_waiters() {
-        let lifecycle = ProjectLifecycle::default();
-        let deletion = lifecycle.begin_delete("p1").unwrap();
-        let (release, blocked) = std::sync::mpsc::channel();
-        let (finished, completion) = tokio::sync::oneshot::channel();
-        let cleanup = tokio::spawn(async move {
-            let _deletion = deletion;
-            tokio::task::spawn_blocking(move || blocked.recv().unwrap())
-                .await
-                .unwrap();
-            drop(_deletion);
-            finished.send(()).unwrap();
-        });
-        let request = tokio::spawn(async move { cleanup.await.unwrap() });
-        request.abort();
-        assert!(request.await.err().unwrap().is_cancelled());
-        assert!(lifecycle.admit("p1").is_none());
-        assert!(lifecycle.admit("__project_create__").is_none());
-        release.send(()).unwrap();
-        completion.await.unwrap();
-
-        let creation = lifecycle.admit("__project_create__").unwrap();
-        let (release, blocked) = std::sync::mpsc::channel();
-        let worker = tokio::task::spawn_blocking(move || {
-            blocked.recv().unwrap();
-            creation
-        });
-        let request = tokio::spawn(async move { worker.await.unwrap() });
-        request.abort();
-        assert!(request.await.err().unwrap().is_cancelled());
-        assert!(lifecycle.begin_delete("p1").is_none());
-        release.send(()).unwrap();
-        tokio::time::timeout(Duration::from_secs(2), async {
-            while lifecycle.operation_count() != 0 {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .unwrap();
-        assert!(lifecycle.begin_delete("p1").is_some());
-    }
-
-    #[test]
-    fn project_file_text_never_lossily_decodes_binary_bytes() {
-        let (content, binary) = decode_project_file_text(b"plain text\n".to_vec(), false);
-        assert_eq!(content, "plain text\n");
-        assert!(!binary);
-
-        for bytes in [b"header\0payload".to_vec(), vec![0x89, b'P', b'N', b'G']] {
-            let (content, binary) = decode_project_file_text(bytes, false);
-            assert!(content.is_empty());
-            assert!(binary);
-        }
-
-        let mut split_utf8 = b"prefix".to_vec();
-        split_utf8.push(0xe2);
-        let (content, binary) = decode_project_file_text(split_utf8, true);
-        assert_eq!(content, "prefix");
-        assert!(!binary);
-    }
-
-    #[test]
-    fn project_file_versions_track_exact_bytes() {
-        let first = file_version(b"same-size-a");
-        let second = file_version(b"same-size-b");
-        assert_ne!(first, second);
-
-        let path = std::env::temp_dir().join(format!("orx-file-version-{}", uuid::Uuid::new_v4()));
-        std::fs::write(&path, b"same-size-a").unwrap();
-        assert_eq!(
-            file_version_on_disk(&path)
-                .map_err(|error| error.1)
-                .unwrap(),
-            first
-        );
-        std::fs::write(&path, b"same-size-b").unwrap();
-        assert_eq!(
-            file_version_on_disk(&path)
-                .map_err(|error| error.1)
-                .unwrap(),
-            second
-        );
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn project_file_paths_reject_traversal() {
-        assert_eq!(
-            validated_project_file_path("./figures/chart.png")
-                .map_err(|error| error.1)
-                .unwrap()
-                .0,
-            "figures/chart.png"
-        );
-        for path in ["", "../secret", "/etc/passwd", "figures/../secret"] {
-            assert!(
-                validated_project_file_path(path).is_err(),
-                "accepted {path:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn local_file_actions_rename_duplicate_and_delete() {
-        let root = std::env::temp_dir().join(format!("orx-file-actions-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(root.join("reports")).unwrap();
-        std::fs::write(root.join("reports/result.md"), "result").unwrap();
-
-        let renamed = manage_local_file(
-            &root,
-            "reports/result.md",
-            FileAction::Rename,
-            Some("summary.md"),
-            true,
-        )
-        .map_err(|error| error.1)
-        .unwrap();
-        assert_eq!(renamed, "reports/summary.md");
-
-        let duplicated = manage_local_file(&root, &renamed, FileAction::Duplicate, None, true)
-            .map_err(|error| error.1)
-            .unwrap();
-        assert_eq!(duplicated, "reports/summary copy.md");
-        assert_eq!(
-            std::fs::read_to_string(root.join(&duplicated)).unwrap(),
-            "result"
-        );
-
-        manage_local_file(&root, &duplicated, FileAction::Delete, None, true)
-            .map_err(|error| error.1)
-            .unwrap();
-        assert!(!root.join(duplicated).exists());
-        assert!(manage_local_file(
-            &root,
-            &renamed,
-            FileAction::Rename,
-            Some("../escape.md"),
-            true,
-        )
-        .is_err());
-        std::fs::create_dir(root.join(".git")).unwrap();
-        std::fs::write(root.join(".git/config"), "private").unwrap();
-        assert!(manage_local_file(&root, ".git/config", FileAction::Delete, None, true,).is_err());
-        #[cfg(unix)]
-        {
-            let outside = std::env::temp_dir()
-                .join(format!("orx-file-actions-outside-{}", uuid::Uuid::new_v4()));
-            std::fs::create_dir(&outside).unwrap();
-            std::os::unix::fs::symlink(&outside, root.join("jump")).unwrap();
-            std::os::unix::fs::symlink(root.join(&renamed), outside.join("back")).unwrap();
-            assert!(
-                manage_local_file(&root, "jump/back", FileAction::Delete, None, true,).is_err()
-            );
-            assert!(outside.join("back").exists());
-            std::os::unix::fs::symlink(root.join(&renamed), root.join("reports/summary-link"))
-                .unwrap();
-            assert!(manage_local_file(
-                &root,
-                &renamed,
-                FileAction::Rename,
-                Some("summary-link"),
-                true,
-            )
-            .is_err());
-            assert!(root.join(&renamed).exists());
-            assert!(std::fs::symlink_metadata(root.join("reports/summary-link"))
-                .unwrap()
-                .file_type()
-                .is_symlink());
-            assert!(manage_local_file(
-                &root,
-                "reports/summary-link",
-                FileAction::Duplicate,
-                None,
-                true,
-            )
-            .is_err());
-            std::os::unix::fs::symlink(root.join(".git"), root.join("git-link")).unwrap();
-            assert!(
-                manage_local_file(&root, "git-link/config", FileAction::Delete, None, true,)
-                    .is_err()
-            );
-            let _ = std::fs::remove_dir_all(outside);
-        }
-        let case_renamed = manage_local_file(
-            &root,
-            &renamed,
-            FileAction::Rename,
-            Some("SUMMARY.md"),
-            true,
-        )
-        .map_err(|error| error.1)
-        .unwrap();
-        assert_eq!(case_renamed, "reports/SUMMARY.md");
-        assert!(root.join(case_renamed).exists());
-        assert!(std::fs::read_dir(root.join("reports"))
-            .unwrap()
-            .any(|entry| entry.unwrap().file_name() == "SUMMARY.md"));
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    // ApiError has no Debug, so `.unwrap()` on the Err path won't compile; drop
-    // the error to its message string to make the Result assertion-friendly.
-    fn abs_path(path: &str) -> std::result::Result<(String, std::path::PathBuf), String> {
-        validated_absolute_file_path(path).map_err(|error| error.1)
-    }
-
-    #[test]
-    fn absolute_file_paths_require_an_absolute_path() {
-        #[cfg(windows)]
-        let absolute = r"C:\Windows\System32\drivers\etc\hosts";
-        #[cfg(not(windows))]
-        let absolute = "/etc/hosts";
-
-        assert_eq!(
-            abs_path(&format!("  {absolute}  ")),
-            Ok((absolute.to_string(), std::path::PathBuf::from(absolute))),
-        );
-        for path in ["", "   ", "relative/path", "../secret", &"/x".repeat(3000)] {
-            assert!(abs_path(path).is_err(), "accepted {path:?}");
-        }
-    }
-
-    #[test]
-    fn absolute_file_paths_expand_a_leading_tilde() {
-        let home = crate::config::home_dir().expect("home dir");
-        // `~/x` and bare `~` resolve under home; the display stays as typed.
-        assert_eq!(
-            abs_path("~/.ssh/config"),
-            Ok(("~/.ssh/config".to_string(), home.join(".ssh/config"))),
-        );
-        assert_eq!(abs_path("~").map(|(_, p)| p), Ok(home));
-        // `~otheruser` isn't expanded, so it stays relative and is rejected.
-        assert!(abs_path("~otheruser/x").is_err());
-    }
-
-    #[test]
-    fn signed_out_beats_every_key_state() {
-        assert!(openresearch_summary(false, &SshReadiness::Ready).contains("orx login"));
-        assert!(openresearch_summary(false, &SshReadiness::NoUsableKey).contains("orx login"));
-    }
-
-    #[test]
-    fn unverified_says_why_it_could_not_check() {
-        let s = openresearch_summary(
-            true,
-            &SshReadiness::Unverified {
-                reason: "timed out".to_string(),
-            },
-        );
-        assert!(s.contains("timed out"), "surfaces the cause: {s}");
     }
 }

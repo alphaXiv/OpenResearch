@@ -10,12 +10,32 @@ import { askBeforeClosing } from "./closeDialog";
 import { QueryDevtools } from "./components/QueryDevtools";
 import { ServerStopped, UpdateHandoff } from "./components/UpdateBanner";
 import { Button, Spinner } from "./components/ui";
-import { mutCreateRemoteSession } from "./queries/settings";
+import { mutCreateRemoteSession, mutStartRemoteHost } from "./queries/settings";
 import { QueryEvents } from "./queries/Events";
 import { usable } from "./RemoteRuntime";
+import { defaultLocalName } from "./localMachine";
+import { Laptop, Monitor } from "lucide-react";
 import { getThemePreference } from "./theme";
 import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
+import type { SettingsSection } from "./workspaceState";
+
+const HIDDEN_MACHINES_KEY = "orx:hidden-machines";
+
+function readHiddenMachines(): Set<string> {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(HIDDEN_MACHINES_KEY) ?? "[]");
+    return new Set(Array.isArray(stored) ? stored.filter((key: unknown): key is string => typeof key === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeHiddenMachines(next: ReadonlySet<string>) {
+  try {
+    localStorage.setItem(HIDDEN_MACHINES_KEY, JSON.stringify([...next]));
+  } catch {}
+}
 
 function createMachine(queryClient: QueryClient, id: string, initialLocation = "/") {
   const workspace = createWorkspace(
@@ -32,7 +52,6 @@ function createMachine(queryClient: QueryClient, id: string, initialLocation = "
 
 type Machine = ReturnType<typeof createMachine>;
 
-// A file the desktop app was asked to open is on this computer, whichever machine is active.
 const isSharedFileOpen = (href: string) => href.startsWith("/open?");
 
 function browserLocation() {
@@ -49,12 +68,10 @@ function WorkspaceView({
 }: {
   machine: Machine;
   active: boolean;
-  /** Whether the machine can be reached; once it has been, its event stream stays open while hidden, so other machines' sidebars show its chats live. */
   streaming: boolean;
   replace: () => void;
 }) {
   const { workspace, router, id } = machine;
-  // Kept through a reconnect, so the stream that reopens repairs the gap.
   const [streamed, setStreamed] = useState(streaming);
   if (streaming && !streamed) setStreamed(true);
   const { DialogManager } = workspace.dialogs;
@@ -167,7 +184,8 @@ function MachineWorkspaces({
     new URL(location.href).searchParams.get("machine"),
   );
   const [restoring, setRestoring] = useState(Boolean(requested));
-  // The tab sign-in reserves is gone in a moment, so it opens no machine.
+  const restoringRef = useRef(restoring);
+  restoringRef.current = restoring;
   const [placeholder] = useState(() => location.pathname === "/remote-launch");
   useEffect(() => {
     const flush = () => {
@@ -191,16 +209,47 @@ function MachineWorkspaces({
     enabled: canSwitch,
   });
   const sessions = sessionsQuery.data ?? [];
-  const hosts = (savedHostsQuery.data ?? []).map((saved) => saved.host);
+  const savedHosts = savedHostsQuery.data ?? [];
+  const hosts = savedHosts.map((saved) => saved.host);
+  const machineNames = useQuery(owner.queries.getUiStateQuery()).data?.machineNames;
+  const localHardware = useQuery(owner.queries.getLocalMachineQuery()).data;
+  const localName = canSwitch ? defaultLocalName(localHardware) : m.projects_local();
+  const machineName = (key: string) => machineNames?.[key] ?? (key === "local" ? localName : key);
+  const [hiddenMachines, setHiddenMachines] = useState<ReadonlySet<string>>(readHiddenMachines);
+  const [settingsMachine, setSettingsMachine] = useState<string | null>(null);
   const workspacesRef = useRef(workspaces);
   workspacesRef.current = workspaces;
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const activeIdRef = useRef(activeId);
+  activeIdRef.current = activeId;
 
-  /** Starts or resumes the host's session and shows its workspace, at `href` when given. */
-  async function connect(host: string, href?: string) {
-    const session = await mutCreateRemoteSession.runAsHeadlessPromise(owner, host, {
-      theme: getThemePreference(),
-      locale: getLocale(),
-    }, {});
+  useEffect(() => {
+    if (settingsMachine && savedHostsQuery.isSuccess && !hosts.includes(settingsMachine)) {
+      setSettingsMachine(null);
+    }
+  }, [hosts, savedHostsQuery.isSuccess, settingsMachine]);
+
+  const unhideMachine = useCallback((key: string) => {
+    setHiddenMachines((current) => {
+      if (!current.has(key)) return current;
+      const next = new Set(current);
+      next.delete(key);
+      writeHiddenMachines(next);
+      return next;
+    });
+  }, []);
+
+  async function connectBackground(host: string, href?: string) {
+    unhideMachine(host);
+    const stopped = sessionsRef.current.find((entry) => entry.host === host && entry.status === "disconnected" && entry.canStartNewHost);
+    const stoppedMachine = stopped && workspacesRef.current.get(stopped.id);
+    const session = stoppedMachine
+      ? await mutStartRemoteHost.runAsHeadlessPromise(stoppedMachine.workspace, {})
+      : await mutCreateRemoteSession.runAsHeadlessPromise(owner, host, {
+        theme: getThemePreference(),
+        locale: getLocale(),
+      }, {});
     // A poll already in flight predates the session and would close its workspace.
     const sessionsKey = owner.queries.listRemoteSessionsQuery().queryKey;
     await owner.queryClient.cancelQueries({ queryKey: sessionsKey });
@@ -215,12 +264,49 @@ function MachineWorkspaces({
         ? current
         : new Map(current).set(session.id, createMachine(owner.queryClient, session.id, href)),
     );
-    setActiveId(session.id);
+    return session;
   }
+
+  async function setMachineVisible(key: string, visible: boolean) {
+    setHiddenMachines((current) => {
+      const has = current.has(key);
+      if (visible ? !has : has) return current;
+      const next = new Set(current);
+      if (visible) next.delete(key);
+      else next.add(key);
+      writeHiddenMachines(next);
+      return next;
+    });
+    if (visible && key !== "local") {
+      const existing = sessionsRef.current.find((entry) => entry.host === key);
+      if (!existing || (existing.status === "disconnected" && !existing.canStartNewHost)) {
+        await connectBackground(key);
+      }
+    }
+  }
+
+  const showAllMachines = useCallback(() => {
+    setHiddenMachines((current) => {
+      if (current.size === 0) return current;
+      const next = new Set<string>();
+      writeHiddenMachines(next);
+      return next;
+    });
+  }, []);
+
+  const openMachineSettings = useCallback((host: string | null, section: SettingsSection = "agents") => {
+    setSettingsMachine(host);
+    const showing = workspacesRef.current.get(activeIdRef.current) ?? local;
+    showing.workspace.events.requestSettingsView(section);
+  }, [local]);
 
   async function open(id: string, href: string) {
     const session = sessions.find((entry) => entry.id === id);
-    if (session?.status === "disconnected") return connect(session.host, href);
+    if (session?.status === "disconnected") {
+      const reconnected = await connectBackground(session.host, href);
+      setActiveId(reconnected.id);
+      return;
+    }
     const machine = workspacesRef.current.get(id);
     if (!machine) throw new Error(m.remote_machine_disconnected());
     void machine.router.navigate({ href });
@@ -238,7 +324,6 @@ function MachineWorkspaces({
   }, [local]);
 
   useEffect(() => {
-    // The window's pending work is the local machine's, whichever machine is showing.
     const closeRequest = (event: Event) => {
       if (!(event instanceof CustomEvent)) return;
       const showing = workspaces.get(activeId) ?? local;
@@ -262,26 +347,31 @@ function MachineWorkspaces({
     );
   }, [local]);
 
-  // Every session gets a workspace, so the sidebar lists its chats before the user opens it.
   useEffect(() => {
     if (!sessionsQuery.data || placeholder) return;
+    const restoringNow = restoringRef.current;
     const live = new Set(sessionsQuery.data.map((session) => session.id));
     setWorkspaces((current) => {
       const kept = new Map(
         [...current].filter(([id]) => id === "local" || live.has(id)),
       );
       for (const id of live) {
-        if (!kept.has(id)) kept.set(id, createMachine(owner.queryClient, id, restoring && id === requested ? browserLocation() : "/"));
+        if (!kept.has(id)) kept.set(id, createMachine(owner.queryClient, id, restoringNow && id === requested ? browserLocation() : "/"));
       }
       return kept.size === current.size && [...kept.keys()].every((id) => current.has(id)) ? current : kept;
     });
     setActiveId((id) => (id === "local" || live.has(id) ? id : "local"));
-  }, [sessionsQuery.data]);
+  }, [sessionsQuery.data, placeholder, owner.queryClient, requested]);
 
   useEffect(() => {
     if (!restoring || !sessionsQuery.data || !requested) return;
-    if (sessionsQuery.data.some((entry) => entry.id === requested)) {
-      setActiveId(requested);
+    const match = sessionsQuery.data.find((entry) => entry.id === requested);
+    if (match) {
+      if (usable(match.status)) {
+        setActiveId(requested);
+      } else {
+        window.history.replaceState(null, "", "/");
+      }
       setRestoring(false);
     }
   }, [requested, restoring, sessionsQuery.data]);
@@ -316,7 +406,7 @@ function MachineWorkspaces({
                 setRestoring(false);
               }}
             >
-              {m.projects_local()}
+              {machineName("local")}
             </Button>
           </>
         )}
@@ -329,7 +419,10 @@ function MachineWorkspaces({
         owner,
         activeId,
         sessions,
+        savedHosts,
         hosts,
+        machineName,
+        LocalIcon: localHardware?.laptop ? Laptop : Monitor,
         hostsError: savedHostsQuery.error?.message ?? null,
         canSwitch,
         machines: [...workspaces].map(([id, machine]) => ({
@@ -337,8 +430,15 @@ function MachineWorkspaces({
           workspace: machine.workspace,
           session: sessions.find((session) => session.id === id) ?? null,
         })),
+        hiddenMachines,
+        isMachineVisible: (key) => !hiddenMachines.has(key),
+        setMachineVisible,
+        showAllMachines,
+        settingsMachine,
+        setSettingsMachine,
+        openMachineSettings,
         selectLocal: () => setActiveId("local"),
-        connect,
+        connectBackground,
         open,
       }}
     >

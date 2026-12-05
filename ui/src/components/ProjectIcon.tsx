@@ -11,16 +11,14 @@ const IMAGE_FILE = /\.(png|jpe?g|gif|webp|svg|ico)$/i;
 const LIKELY_ICON = /(^|[/_.-])(logo|icon|favicon|brand|mark|avatar)/i;
 const PROJECT_TABS = ["icons", "emoji", "image", "repo"] as const;
 
-/** Two letters for a name: the first of its first two words, else its first two. */
 export function projectInitials(name: string) {
   const words = name.replace(/(\p{Ll})(\p{Lu})/gu, "$1 $2").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
-  const letters = words.length > 1 ? words.slice(0, 2).map((word) => [...word][0]) : [...(words[0] ?? "?")].slice(0, 2);
+  const letters = words.length > 1 ? words.slice(0, 2).map((word) => Array.from(word)[0]) : Array.from(words[0] ?? "?").slice(0, 2);
   return letters.join("").toUpperCase();
 }
 
 export const initialsMark = (name: string): Logo => (size) => <Initials text={projectInitials(name)} size={size} />;
 
-/** Initials at the tile's type size, shrunk to keep a margin when wide letters ("MW") would crowd it. */
 function Initials({ text, size }: { text: string; size: number }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [scale, setScale] = useState(1);
@@ -40,7 +38,6 @@ export function ProjectIconTile({ project, size = "xs" }: {
 }) {
   const { projectFileUrl } = useWorkspace().api;
   const { icon } = project;
-  // Until it has an icon of its own, a project nobody named wears an empty chat bubble; its tile says so on hover.
   if (project.unnamed && !icon) return (
     <Tooltip content={m.projects_home_new_project()} className={`inline-flex shrink-0 items-center justify-center text-muted ${TILE_SIZES[size].box}`}>
       <MessageCircleDashed size={TILE_SIZES[size].mark + 2} aria-hidden="true" />
@@ -62,7 +59,6 @@ export function ProjectIconTile({ project, size = "xs" }: {
   );
 }
 
-/** The project's tile opening the icon picker; `name` is the one being typed, so the initials follow it. */
 export function ProjectIconButton({ project, name, onChange, disabled, compact }: {
   project: Project;
   name: string;
@@ -91,7 +87,6 @@ export function ProjectIconButton({ project, name, onChange, disabled, compact }
 
 const CELL = "grid h-8.5 place-items-center rounded-lg border border-transparent outline-none hover:bg-hover-muted focus-visible:outline-2 focus-visible:outline-focus aria-checked:border-border aria-checked:bg-hover-muted";
 
-/** The images in the project's checkout, logos and icons first. */
 function RepoImages({ projectId, selected, onPick }: { projectId: string; selected: string | null; onPick: (file: string) => void }) {
   const { api: { projectFileUrl }, queries: { getCodeTreeQuery } } = useWorkspace();
   const tree = useQuery(getCodeTreeQuery(projectId));

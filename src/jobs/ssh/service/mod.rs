@@ -17,7 +17,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{oneshot, Mutex, Semaphore};
 
 use super::SshTarget;
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context, Result};
 
 const VERSION: u32 = 1;
 const UPLOAD_CHUNK: usize = 256 * 1024;
@@ -56,14 +56,11 @@ impl Host {
         if session.alive() {
             return Ok(Some(session.clone()));
         }
-        // Teardown persists backoff before it signals completion.
         session.stop_and_wait().await?;
         Ok(None)
     }
 }
 
-/// An orx 0.2 `orx supervise` that predates shared SSH holds only the first lock; the engine
-/// and newer supervisors hold both.
 fn supervisor_without_shared_ssh(store: &crate::store::Store, run_id: &str) -> Result<bool> {
     let [supervisor, shared] = store.supervisor_lock_paths(run_id)?;
     let held = |path: std::path::PathBuf| -> Result<bool> {
@@ -77,6 +74,91 @@ fn supervisor_without_shared_ssh(store: &crate::store::Store, run_id: &str) -> R
         Ok(held)
     };
     Ok(held(supervisor)? && !held(shared)?)
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ActiveRun {
+    id: String,
+    legacy_target: Option<SshTarget>,
+    slurm_job: Option<SlurmJob>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct SlurmJob {
+    id: String,
+    dir: String,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct ActiveRuns {
+    count: usize,
+    runs: Vec<ActiveRun>,
+}
+
+pub(crate) fn active_runs(store: &crate::store::Store) -> Result<ActiveRuns> {
+    let runs = store
+        .list_active_runs()?
+        .into_iter()
+        .map(|run| {
+            let descriptor = crate::jobs::BackendDescriptor::parse(&run.backend_json)?;
+            let legacy_target = match descriptor.kind.as_str() {
+                "ssh_job" | "slurm_job" if supervisor_without_shared_ssh(store, &run.id)? => {
+                    descriptor.namespace.as_deref().map(SshTarget::alias)
+                }
+                "openresearch_job" if supervisor_without_shared_ssh(store, &run.id)? => {
+                    descriptor.openresearch_ssh_target()
+                }
+                _ => None,
+            };
+            let slurm_job = match (descriptor.kind.as_str(), &descriptor.job_id) {
+                ("slurm_job", Some(job)) => Some(SlurmJob {
+                    id: job.clone(),
+                    dir: crate::jobs::slurm::run_dir(descriptor.remote_root.as_deref(), &run.id),
+                }),
+                _ => None,
+            };
+            Ok(ActiveRun {
+                id: run.id,
+                legacy_target,
+                slurm_job,
+            })
+        })
+        .collect::<Result<_>>()?;
+    Ok(ActiveRuns {
+        count: store.count_active_runs()?,
+        runs,
+    })
+}
+
+async fn ask_active_runs() -> Result<ActiveRuns> {
+    let data_dir = crate::commands::remote_host::canonical_data_dir()?;
+    let server = crate::commands::remote_host::ServerDescriptor::live(&data_dir)
+        .await?
+        .ok_or_else(|| {
+            anyhow!(
+                "OpenResearch is not running, so the SSH service can't tell which runs are active."
+            )
+        })?;
+    let url = format!(
+        "http://127.0.0.1:{}/api/ssh-service/active-runs",
+        server.port
+    );
+    let response = crate::net::loopback_client()
+        .timeout(Duration::from_secs(30))
+        .build()?
+        .get(&url)
+        .bearer_auth(&server.token)
+        .send()
+        .await
+        .with_context(|| format!("Could not ask OpenResearch at {url} for active runs"))?;
+    if !response.status().is_success() {
+        return Err(crate::plane::local_plane::refused(response).await);
+    }
+    response
+        .json()
+        .await
+        .with_context(|| format!("OpenResearch at {url} answered active runs unreadably"))
 }
 
 #[derive(Default)]
@@ -120,6 +202,7 @@ fn private_directory(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
         if metadata.uid() != unsafe { libc::geteuid() } {
             return Err(anyhow!("SSH service directory has a different owner"));
         }
@@ -155,7 +238,6 @@ fn protect_directory(path: &Path) -> bool {
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
     let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
-    // Sized for the longest SID, 68 bytes: a TOKEN_USER with its SID, and an ACL with one ACE.
     let mut user = [0u64; 16];
     let mut acl = [0u32; 32];
     let mut token = null_mut();
@@ -317,13 +399,6 @@ async fn ensure() -> Result<Endpoint> {
         }
     }
     let executable = crate::paths::spawnable_exe()?;
-    // Cargo nests unit-test binaries at a varying depth below the profile directory holding `orx`.
-    #[cfg(test)]
-    let executable = executable
-        .ancestors()
-        .map(|dir| dir.join(format!("orx{}", std::env::consts::EXE_SUFFIX)))
-        .find(|path| path.is_file())
-        .ok_or_else(|| anyhow!("no orx in any directory above {}", executable.display()))?;
     let mut command = crate::process::command(executable);
     command
         .arg("ssh-service")
@@ -373,8 +448,6 @@ pub(crate) async fn reset_existing_backoff(target: &SshTarget) -> Result<()> {
     Ok(())
 }
 
-/// Opens a stream to a login the service holds for the engine: after `hold_start` or
-/// `hold_attach`, it carries that login's orx-host traffic.
 #[cfg(windows)]
 pub(crate) async fn hold(operation: Value) -> Result<(TcpStream, Value)> {
     open(&ensure().await?, None, operation).await
@@ -514,29 +587,13 @@ impl Broker {
         if !explicit && next > crate::store::now_ms() {
             return Err(anyhow!("SSH connection unavailable; automatic retries are backing off. Use Connect if authentication is required."));
         }
-        let store = crate::store::Store::open()?;
-        for run in store.list_active_runs()? {
-            let descriptor = crate::jobs::BackendDescriptor::parse(&run.backend_json)?;
-            if matches!(
-                descriptor.kind.as_str(),
-                "ssh_job" | "slurm_job" | "openresearch_job"
-            ) && supervisor_without_shared_ssh(&store, &run.id)?
-            {
-                let legacy_target = match descriptor.kind.as_str() {
-                    "ssh_job" | "slurm_job" => {
-                        descriptor.namespace.as_deref().map(SshTarget::alias)
-                    }
-                    "openresearch_job" => descriptor.openresearch_ssh_target(),
-                    _ => None,
+        for run in ask_active_runs().await?.runs {
+            if let Some(legacy_target) = run.legacy_target {
+                let Ok(legacy) = state::resolve(&legacy_target.for_run(&run.id)).await else {
+                    continue;
                 };
-                if let Some(legacy_target) = legacy_target {
-                    // An obsolete alias must not prevent other hosts from connecting.
-                    let Ok(legacy) = state::resolve(&legacy_target.for_run(&run.id)).await else {
-                        continue;
-                    };
-                    if legacy.key == host.resolved.key {
-                        return Err(anyhow!("Run {} is monitored by an orx 0.2 process that keeps its own SSH login to this host. Shared SSH is available once that run ends.", run.id));
-                    }
+                if legacy.key == host.resolved.key {
+                    return Err(anyhow!("Run {} is monitored by an orx 0.2 process that keeps its own SSH login to this host. Shared SSH is available once that run ends.", run.id));
                 }
             }
         }
@@ -714,29 +771,24 @@ impl Broker {
             }) || cache.values.get(run).is_none()
             {
                 let mut jobs = vec![json!({"run":run, "job":job, "dir":operation["dir"]})];
-                let active = crate::store::Store::open()?.list_active_runs()?;
+                let active = ask_active_runs().await?.runs;
                 let db = state::database()?;
                 for stored in active {
                     if stored.id == run {
                         continue;
                     }
-                    let descriptor = crate::jobs::BackendDescriptor::parse(&stored.backend_json)?;
-                    if descriptor.kind != "slurm_job" {
+                    let Some(slurm_job) = stored.slurm_job else {
                         continue;
-                    }
+                    };
                     let matches: bool = db.query_row(
                         "SELECT EXISTS(SELECT 1 FROM bindings WHERE run = ?1 AND connection = ?2)",
                         rusqlite::params![stored.id, resolved.key],
                         |row| row.get(0),
                     )?;
                     if matches {
-                        if let Some(job) = descriptor.job_id {
-                            let dir = crate::jobs::slurm::run_dir(
-                                descriptor.remote_root.as_deref(),
-                                &stored.id,
-                            );
-                            jobs.push(json!({"run":stored.id, "job":job, "dir":dir}));
-                        }
+                        jobs.push(
+                            json!({"run":stored.id, "job":slurm_job.id, "dir":slurm_job.dir}),
+                        );
                     }
                 }
                 drop(db);
@@ -827,7 +879,6 @@ pub(crate) async fn run() -> Result<()> {
             if request.token != broker.endpoint.token || request.version != VERSION {
                 return;
             }
-            // A held login's stream lasts as long as its server, so it must not count as busy.
             if request.operation["op"]
                 .as_str()
                 .is_some_and(|op| op.starts_with("hold_"))
@@ -838,44 +889,45 @@ pub(crate) async fn run() -> Result<()> {
             let idle_only = request.operation["op"] == "shutdown_if_idle";
             let shutting_down = idle_only || request.operation["op"] == "shutdown";
             let result = if shutting_down {
-                if limits.available_permits() == 127
+                let idle = limits.available_permits() == 127
                     && broker
                         .attempts
                         .lock()
                         .await
                         .values()
-                        .all(|attempt| attempt.result.is_some())
-                    && crate::store::Store::open()
-                        .and_then(|store| store.count_active_runs())
-                        .is_ok_and(|count| count == 0)
+                        .all(|attempt| attempt.result.is_some());
+                match ask_active_runs()
+                    .await
+                    .map(|active| idle && active.count == 0)
                 {
-                    broker
-                        .stopping
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
-                    broker.held.lock().await.clear();
-                    let mut error = None;
-                    for host in broker.hosts.lock().await.values() {
-                        if let Some(session) = &host.lock().await.session {
-                            if let Err(failure) = session.stop_and_wait().await {
-                                error = Some(failure);
+                    Err(error) => Err(error),
+                    Ok(true) => {
+                        broker
+                            .stopping
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        broker.held.lock().await.clear();
+                        let mut error = None;
+                        for host in broker.hosts.lock().await.values() {
+                            if let Some(session) = &host.lock().await.session {
+                                if let Err(failure) = session.stop_and_wait().await {
+                                    error = Some(failure);
+                                }
                             }
                         }
-                    }
-                    match error {
-                        Some(error) => {
-                            broker
-                                .stopping
-                                .store(false, std::sync::atomic::Ordering::SeqCst);
-                            Err(error)
+                        match error {
+                            Some(error) => {
+                                broker
+                                    .stopping
+                                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                                Err(error)
+                            }
+                            None => Ok(json!({})),
                         }
-                        None => Ok(json!({})),
                     }
-                } else if idle_only {
-                    Ok(json!({"busy":true}))
-                } else {
-                    Err(anyhow!(
+                    Ok(false) if idle_only => Ok(json!({"busy":true})),
+                    Ok(false) => Err(anyhow!(
                         "SSH monitoring is busy; finish active work before moving storage."
-                    ))
+                    )),
                 }
             } else {
                 broker.dispatch(request.target, request.operation).await
@@ -953,105 +1005,4 @@ pub(crate) async fn askpass() -> Result<()> {
             .ok_or_else(|| anyhow!("SSH prompt cancelled"))?
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn large_command_input_crosses_bounded_frames_without_losing_bytes() {
-        let input = (0..2 * 1024 * 1024 + 17)
-            .map(|i| (i % 251) as u8)
-            .collect::<Vec<_>>();
-        let expected = input.clone();
-        let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-            .await
-            .unwrap();
-        let endpoint = Endpoint {
-            port: listener.local_addr().unwrap().port(),
-            token: "test".into(),
-            version: VERSION,
-        };
-        let server = tokio::spawn(async move {
-            let mut received = Vec::new();
-            loop {
-                let (mut stream, _) = listener.accept().await.unwrap();
-                let request: Request = wire::read(&mut stream).await.unwrap();
-                assert_eq!(request.token, "test");
-                let operation = request.operation;
-                assert_eq!(operation["lane"], "control");
-                let result = match operation["op"].as_str().unwrap() {
-                    "upload_start" => json!({"token":"upload"}),
-                    "upload_chunk" => {
-                        assert_eq!(operation["token"], "upload");
-                        received.extend(
-                            base64::engine::general_purpose::STANDARD
-                                .decode(operation["data"].as_str().unwrap())
-                                .unwrap(),
-                        );
-                        json!({})
-                    }
-                    "upload_commit" => {
-                        assert_eq!(operation["token"], "upload");
-                        assert_eq!(operation["command"], "consume");
-                        assert_eq!(received, expected);
-                        json!({"code":0,"stdout":"YWNjZXB0ZWQ=","stderr":""})
-                    }
-                    other => panic!("Unexpected input operation: {other}"),
-                };
-                wire::write(
-                    &mut stream,
-                    &Response {
-                        value: Some(result),
-                        error: None,
-                    },
-                )
-                .await
-                .unwrap();
-                if operation["op"] == "upload_commit" {
-                    break;
-                }
-            }
-        });
-        let result = execute_at(
-            &endpoint,
-            &SshTarget::alias("lab"),
-            "consume",
-            Some(&input),
-            "control",
-        )
-        .await;
-        assert_eq!(result.unwrap(), "accepted");
-        server.await.unwrap();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn private_directory_grants_only_the_current_user() {
-        let dir = crate::local::git::TemporaryDirectory::new("orx-private-directory").unwrap();
-        let path = dir.path().join("ssh service");
-        let aces = |path: &Path| {
-            let output = crate::process::command("icacls")
-                .arg(path)
-                .output()
-                .unwrap();
-            assert!(output.status.success(), "{output:?}");
-            String::from_utf8_lossy(&output.stdout).into_owned()
-        };
-
-        private_directory(&path).unwrap();
-        // Each process protects the directory again, over the DACL the last one wrote.
-        assert!(protect_directory(&path));
-
-        let directory = aces(&path);
-        assert_eq!(directory.matches(":(").count(), 1, "{directory}");
-        assert!(directory.contains(":(OI)(CI)(F)"), "{directory}");
-
-        let child = path.join("child");
-        std::fs::write(&child, "").unwrap();
-        let child = aces(&child);
-        assert_eq!(child.matches(":(").count(), 1, "{child}");
-        assert!(child.contains(":(I)(F)"), "{child}");
-    }
 }

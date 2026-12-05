@@ -3,13 +3,13 @@ import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useQuery } from "@tanstack/react-query";
 import { useWorkspace, type Workspace } from "../workspace";
 import { mutDeleteProject } from "../queries/projects";
-import { type DialogContentProps } from "../dialog";
+import type { DialogContentProps } from "../dialog";
 import { useFileManagerLabel } from "./useFileManagerLabel";
 
 import { Menu } from "@base-ui/react/menu";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Folder, FolderOpen, MessageCircle, MoreHorizontal, Pin, Plus, Settings, Share2, Trash2 } from "lucide-react";
-import { type Project } from "../api";
+import type { Project } from "../api";
 import { ProjectIconTile } from "./ProjectIcon";
 import { downloadFile } from "../download";
 import { m } from "../paraglide/messages.js";
@@ -106,7 +106,6 @@ export function ProjectInfoCard({ project, chatCount, collapsed, busy, onToggleC
   </>;
 }
 
-/** Asks before deleting `project`, offering to delete its artifacts too, then deletes it. */
 export function confirmDeleteProject(workspace: Workspace, project: Project, returnFocus: RefObject<HTMLButtonElement | null>, onRemoved: () => void) {
   workspace.dialogs.showCustomDialog({
     component: DeleteProjectDialog,

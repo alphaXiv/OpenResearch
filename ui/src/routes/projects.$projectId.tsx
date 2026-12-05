@@ -7,6 +7,17 @@ import { parseDestination, parsePane, type Pane } from "../workspaceState";
 export const Route = createFileRoute("/projects/$projectId")({
   validateSearch: (search): { pane?: Pane } => ({ pane: parsePane(search.pane) }),
   beforeLoad: ({ location }) => { if (!parseDestination(location.pathname)) throw notFound(); },
+  loader: ({ context: { workspace, queryClient, isInitialLoad }, params: { projectId }, preload }) => {
+    if (!preload && isInitialLoad()) return;
+    void queryClient.prefetchQuery(workspace.queries.listProjectsQuery());
+    void queryClient.prefetchQuery(workspace.queries.getUiStateQuery());
+    void queryClient.prefetchQuery(workspace.queries.getProjectUiStateQuery(projectId));
+    void queryClient.prefetchQuery(workspace.queries.listChatSessionsQuery(projectId));
+    void queryClient.prefetchQuery(workspace.queries.getProjectSettingsQuery(projectId));
+    void queryClient.prefetchQuery(workspace.queries.listExperimentsQuery(projectId));
+    void queryClient.prefetchQuery(workspace.queries.listRunsQuery(projectId));
+    void queryClient.prefetchQuery(workspace.queries.getArtifactsQuery(projectId));
+  },
   component: ProjectLayout,
 });
 

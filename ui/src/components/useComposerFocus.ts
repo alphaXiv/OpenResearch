@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { ComposerEditorHandle } from "./ComposerEditor";
 
-/**
- * Focuses the composer once per new `nonce`, and once when a new chat requested
- * through the returned function opens in that project. The composer is inert
- * until `ready`, so a request stays pending until it can take focus.
- */
 export function useComposerFocus(
   composerRef: RefObject<ComposerEditorHandle | null>,
   nonce: number,

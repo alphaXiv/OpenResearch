@@ -8,25 +8,19 @@ import { runActive, runDisplay } from "../runDisplay";
 import { ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 
-/** Outcome of an experiment's latest attempt; "none" when it has never run, "stale" when it is last-seen or a cancel awaits. */
 export type HistoryStatus = "done" | "failed" | "cancelled" | "lost" | "running" | "stale" | "flagged" | "auto_stopped" | "revising" | "none";
 
 export interface HistoryNode {
   id: string;
   experiment: Experiment;
   parent: HistoryNode | null;
-  /** Recorded parent id that is not among the experiments, or null. */
   missingParentId: string | null;
   children: HistoryNode[];
-  /** Attempts, oldest first. */
   runs: Run[];
   latestRun: Run | null;
   status: HistoryStatus;
-  /** Short experiment code parsed from the title ("D2", "A"), or null. */
   code: string | null;
-  /** Title without its code prefix. */
   label: string;
-  /** Chat session (agent task) that created the experiment, if any. */
   task: string | null;
   createdAt: number;
 }
@@ -36,7 +30,6 @@ export type HistoryGrouping = "task" | "lineage" | "none";
 export interface HistoryGroup {
   key: string;
   title: string;
-  /** Members, oldest first. */
   nodes: HistoryNode[];
 }
 
@@ -45,7 +38,6 @@ export type HistoryRow =
   | { kind: "collapsed"; head: HistoryNode; lane: number; hidden: HistoryNode[] }
   | { kind: "lead-in"; node: HistoryNode; from: HistoryNode; lane: number };
 
-/** Chapter key for experiments that no agent task created. */
 export const NO_TASK = "__no_task";
 
 export function historyStatus(run: Run): HistoryStatus {
@@ -58,7 +50,6 @@ export function historyStatus(run: Run): HistoryStatus {
 
 const CODE_PREFIX = /^([A-Z][0-9]{0,2}[a-z]?)(?:\s*[:–—-]\s*|\s+)(?=\S)/;
 
-/** Split "D2: re-score C2 at higher n" into its code and a sentence-case label. */
 export function splitExperimentTitle(experiment: Experiment): {
   code: string | null;
   label: string;
@@ -127,23 +118,16 @@ export function subtreeOf(node: HistoryNode): HistoryNode[] {
   return [node, ...node.children.flatMap(subtreeOf)];
 }
 
-/** "D2", or the label cut to `max` characters when the title has no code. */
 export function shortName(node: HistoryNode, max = 22): string {
   if (node.code) return node.code;
-  return node.label.length > max ? node.label.slice(0, max - 1).trimEnd() + "…" : node.label;
+  return node.label.length > max ? `${node.label.slice(0, max - 1).trimEnd()}…` : node.label;
 }
 
-/** Where an experiment came from, as the row and the detail pane say it. */
 export function originOf(node: HistoryNode, max = 22): string {
   if (node.parent) return m.history_origin_from({ name: shortName(node.parent, max) });
   return node.missingParentId ? m.history_origin_missing() : m.history_origin_start();
 }
 
-/**
- * What "Diff from …" compares against: the parent, or the project's baseline
- * branch for a starting point. Null when the recorded parent is missing, since
- * the backend cannot diff against it.
- */
 export function diffBaseOf(node: HistoryNode, baselineBranch: string): string | null {
   if (node.parent) return shortName(node.parent);
   return node.missingParentId ? null : baselineBranch;
@@ -161,11 +145,6 @@ export function groupKeyOf(node: HistoryNode, grouping: HistoryGrouping): string
   return rootOf(node).id;
 }
 
-/**
- * Chapters, oldest first, with experiments outside any task last. Task titles
- * come from the caller; a task without one (for example a deleted chat) is
- * "Untitled task".
- */
 export function groupHistory(
   nodes: HistoryNode[],
   grouping: HistoryGrouping,
@@ -196,20 +175,6 @@ export function groupHistory(
   });
 }
 
-/**
- * Lay a chapter out in lineage order, Git-graph style.
- *
- * At each fork the side branches are listed first and the continuing child
- * last, so the parent's line runs straight past the side branches to it. The
- * continuing child is the one needing the most lanes, then the largest, then
- * the newest. A side branch takes its parent's lane + 1 and frees it when it
- * ends, so a long chain never staircases and siblings reuse one lane.
- *
- * With `collapseFinished`, a side branch of four or more experiments that all
- * finished successfully, and holds nothing in `keep`, becomes one summary row
- * unless its head is in `expanded`. An experiment whose parent sits in another
- * chapter is preceded by a lead-in row naming that parent.
- */
 export function layoutLineage(
   group: HistoryGroup,
   options: {
@@ -247,7 +212,6 @@ export function layoutLineage(
     return value;
   };
 
-  // A descendant reached through a non-member starts its own root, so it is not part of this branch.
   const branch = (node: HistoryNode): HistoryNode[] => [node, ...kids(node).flatMap(branch)];
 
   const rows: HistoryRow[] = [];
@@ -279,7 +243,6 @@ export function layoutLineage(
   return rows;
 }
 
-/** Chronological rows; the graph is not drawn in this order. */
 export function layoutChronological(group: HistoryGroup, newestFirst = false): HistoryRow[] {
   const ordered = [...group.nodes].sort(byCreated);
   if (newestFirst) ordered.reverse();
@@ -290,30 +253,21 @@ export function laneCount(rows: HistoryRow[]): number {
   return rows.reduce((max, row) => Math.max(max, row.lane + 1), 0);
 }
 
-/** Width of the detail pane when it sits beside the list. */
 export const PANE_W = 380;
-/** Below this width the detail pane covers the list instead of sitting beside it. */
 const OVERLAY_BELOW = 980;
-/** Below this list width the "What changed" column is dropped. */
 const TITLE_COLUMN_FROM = 760;
-/** Below this list width (the default side panel) only the experiment and its status fit. */
 const COMPACT_BELOW = 520;
 
-/** What fits in a History view `width` pixels wide. */
 export function historyFit(width: number, detailOpen: boolean, lineageOrder: boolean) {
   const overlay = width < OVERLAY_BELOW;
   const listWidth = detailOpen && !overlay ? width - PANE_W : width;
   const compact = listWidth < COMPACT_BELOW;
   return {
     overlay,
-    /** The open detail pane covers the list, which leaves the tab order until it closes. */
     listCovered: detailOpen && overlay,
     whatChanged: listWidth >= TITLE_COLUMN_FROM,
-    /** Lineage order draws the parent on the rail instead. */
     from: !lineageOrder && !compact,
-    /** The Attempts and Latest columns. */
     runs: !compact,
-    /** Status counts and dates beside a chapter's title. */
     chapterSummary: !compact,
   };
 }

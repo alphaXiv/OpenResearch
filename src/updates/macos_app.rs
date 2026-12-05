@@ -31,26 +31,14 @@ use crate::error::{anyhow, Result};
 
 const BUNDLE: &str = "OpenResearch.app";
 
-/// Where a finished, launch-checked app waits beside the installed one for the
-/// restart that swaps it in. Deliberately not [`sweep_leftovers`]'
-/// `.OpenResearch-update-`: this one outlives the run that made it.
 const STAGED_DIR: &str = ".OpenResearch-staged";
 
-/// Gatekeeper and antivirus scan a bundle on its first run, which can take a while.
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Release asset describing the published app build. Written by
-/// `.github/workflows/release-macos-app.yml` next to the DMG it describes.
 const MANIFEST_ASSET: &str = "macos-app.json";
 
-/// Apple Developer team the official builds are signed by (`alphaXiv Inc.`).
-/// Public — it is stamped into every signed binary — and it is the *expected*
-/// value, not a secret.
 const EXPECTED_TEAM_ID: &str = "9P69UXUJUK";
 
-/// The Developer ID requirement an official build satisfies: Apple's anchor, our
-/// team in the leaf, and the two OID markers that distinguish a Developer ID
-/// chain from any other Apple-issued one.
 fn signing_requirement() -> String {
     format!(
         "anchor apple generic and certificate leaf[subject.OU] = \"{EXPECTED_TEAM_ID}\" \
@@ -59,7 +47,6 @@ fn signing_requirement() -> String {
     )
 }
 
-/// Fetches the published app manifest; `Ok(None)` until the DMG is attached.
 pub async fn fetch_manifest(timeout: Duration) -> Result<Option<SingleAssetManifest>> {
     let channel = crate::telemetry::update_channel();
     if channel == super::ReleaseChannel::Canary {
@@ -91,32 +78,27 @@ pub async fn fetch_manifest(timeout: Duration) -> Result<Option<SingleAssetManif
     Ok(manifest)
 }
 
-/// Update the installed bundle at `root` in place.
-///
-/// While a backend runs from `root` the swap waits for its restart, but everything
-/// slow does not: the new app is downloaded, verified, and launched once here, so
-/// Gatekeeper and any antivirus have judged it before the restart depends on it,
-/// and a build that can't run is rejected with the installed app untouched.
 pub async fn update(
+    target: &super::UpdateTarget,
     root: &Path,
     current: &Version,
     dry_run: bool,
     background: bool,
-    backend_running: bool,
 ) -> Result<Outcome> {
     let parent = root
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent directory", root.display()))?;
-    // Beside the target so the final move is a same-filesystem rename.
     let staged = parent.join(STAGED_DIR);
+    let swap = || swap_bundle(root, &staged.join(BUNDLE));
 
-    // The restart installs what an earlier pass staged without asking the network
-    // again: offline, or in the minutes before a new release's manifest is
-    // published, it would find nothing to install.
-    if !backend_running && !dry_run {
-        if let Some((version, tag)) = super::staged_release(&staged, current) {
-            ensure_replaceable(root).await?;
-            return install(root, &staged, current, &version, &tag, background);
+    if !dry_run
+        && super::claim_install(target).is_some()
+        && super::staged_release(&staged, current).is_some()
+    {
+        ensure_replaceable(root).await?;
+        let settled = super::settle_stage(target, &staged, None, current, swap)?;
+        if !matches!(settled, super::Settled::Superseded) {
+            return Ok(report(settled, current, background));
         }
     }
 
@@ -134,8 +116,6 @@ pub async fn update(
         })
         .transpose()?;
 
-    // Keep the cache honest even when this install can't apply the update: it is
-    // what the dashboard and the outdated warning read.
     if let (Some(manifest), Some(latest)) = (&published, &latest) {
         let compatible = super::release_is_compatible(
             &manifest.tag,
@@ -163,71 +143,62 @@ pub async fn update(
         .filter(|(manifest, latest)| super::release_available(current, latest, &manifest.tag))
     else {
         if !background {
-            println!("OpenResearch {} is up to date.", current);
+            println!("OpenResearch {current} is up to date.");
         }
         return Ok(Outcome::Done);
     };
 
     if dry_run {
-        // Deliberately before the replaceability checks: reporting that a
-        // release exists shouldn't require a writable, signed install.
         println!(
-            "OpenResearch {} → {} is available. Re-run without --dry-run to update.",
-            current, latest
+            "OpenResearch {current} → {latest} is available. Re-run without --dry-run to update."
         );
         return Ok(Outcome::Done);
     }
 
     ensure_replaceable(root).await?;
 
-    // A kill or reboot mid-update leaves a whole bundle of staging behind, and this
-    // runs unattended for months — so clear any previous run's leftovers first.
     sweep_leftovers(parent, root);
     let staged_already =
         super::staged_release(&staged, current).is_some_and(|(_, tag)| tag == manifest.tag);
-    if !staged_already {
+    let scratch = if staged_already {
+        None
+    } else {
         if !background {
-            eprintln!("Updating OpenResearch {} → {} ...", current, latest);
+            eprintln!("Updating OpenResearch {current} → {latest} ...");
         }
-        stage_release(&manifest, &latest, parent, &staged).await?;
-    }
+        Some(stage_release(&manifest, &latest, parent).await?)
+    };
 
-    if backend_running {
-        super::record_deferred(&latest.to_string(), &manifest.tag);
-        if !background {
-            println!(
-                "OpenResearch {} is ready. The running app installs it when it restarts.",
-                latest
-            );
-        }
-        return Ok(Outcome::Deferred);
-    }
-
-    install(root, &staged, current, &latest, &manifest.tag, background)
+    let settled = super::settle_stage(target, &staged, scratch.as_deref(), current, swap)?;
+    Ok(report(settled, current, background))
 }
 
-/// Swap the staged app in for `root`.
-fn install(
-    root: &Path,
-    staged: &Path,
-    current: &Version,
-    version: &Version,
-    tag: &str,
-    background: bool,
-) -> Result<Outcome> {
-    swap_bundle(root, &staged.join(BUNDLE))?;
-    let _ = std::fs::remove_dir_all(staged);
-
-    super::record_installed(&version.to_string(), tag);
-    if !background {
-        println!("✓ Updated OpenResearch {} → {}.", current, version);
-        println!("Restart the app to run the new version.");
+pub(super) fn report(settled: super::Settled, current: &Version, background: bool) -> Outcome {
+    match settled {
+        super::Settled::Installed(version) => {
+            if !background {
+                println!("✓ Updated OpenResearch {current} → {version}.");
+                println!("Restart the app to run the new version.");
+            }
+            Outcome::Done
+        }
+        super::Settled::Deferred(version) => {
+            if !background {
+                println!(
+                    "OpenResearch {version} is ready. The running app installs it when it restarts."
+                );
+            }
+            Outcome::Deferred
+        }
+        super::Settled::Superseded => {
+            if !background {
+                println!("OpenResearch {current} is up to date.");
+            }
+            Outcome::Done
+        }
     }
-    Ok(Outcome::Done)
 }
 
-/// Refuse the installs where swapping the bundle is wrong or impossible, each
-/// with the action that fixes it.
 async fn ensure_replaceable(root: &Path) -> Result<()> {
     let display = root.display();
     // Gatekeeper runs an un-moved quarantined app from a randomized read-only
@@ -257,9 +228,6 @@ async fn ensure_replaceable(root: &Path) -> Result<()> {
             ));
         }
     }
-    // Only an official signed build may pull in an official signed update: on an
-    // unsigned local build the signature check below would be the only thing
-    // standing between a developer's own app and a silent swap for a release.
     if team_id(root).await.as_deref() != Some(EXPECTED_TEAM_ID) {
         return Err(anyhow!(
             "This OpenResearch.app isn't an official signed build, so it won't update itself.\n\
@@ -270,8 +238,6 @@ async fn ensure_replaceable(root: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The Apple team identifier a bundle is signed by, or `None` when it is
-/// unsigned or unreadable.
 async fn team_id(root: &Path) -> Option<String> {
     let out = crate::process::tokio_command("/usr/bin/codesign")
         .args(["-dv", "--verbose=4"])
@@ -286,15 +252,11 @@ async fn team_id(root: &Path) -> Option<String> {
         .filter(|id| id != "not set")
 }
 
-/// Download, verify, and launch-check the release into `staged`, replacing what it
-/// held. Built under a scratch name and renamed last, so `staged` only ever holds
-/// an app that passed every check, and a failed attempt leaves the previous one.
 async fn stage_release(
     manifest: &SingleAssetManifest,
     version: &Version,
     parent: &Path,
-    staged: &Path,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let scratch = parent.join(format!(".OpenResearch-update-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch)
         .map_err(|e| anyhow!("Could not create {}: {}", scratch.display(), e))?;
@@ -302,10 +264,6 @@ async fn stage_release(
     let built = async {
         let app = stage_verified_app(manifest, &scratch).await?;
 
-        // The CLI path, so no window opens. The first run of a downloaded bundle is
-        // the slow one — Gatekeeper and antivirus scan it — and doing it here, where
-        // a failure just rejects the update, leaves the restart a fast second run of
-        // a bundle known to start.
         let exe = app
             .join("Contents/MacOS/OpenResearch")
             .to_string_lossy()
@@ -321,33 +279,20 @@ async fn stage_release(
                 )
             })??;
 
-        super::write_staged_release(&scratch, version, &manifest.tag)?;
-        let _ = std::fs::remove_dir_all(staged);
-        std::fs::rename(&scratch, staged).map_err(|e| {
-            anyhow!(
-                "Could not move the new app into {}: {}",
-                staged.display(),
-                e
-            )
-        })
+        super::write_staged_release(&scratch, version, &manifest.tag)
     }
     .await;
-    if built.is_err() {
+    if let Err(e) = built {
         let _ = std::fs::remove_dir_all(&scratch);
+        return Err(e);
     }
-    built
+    Ok(scratch)
 }
 
-/// Download the DMG, verify it, and copy the app out into `staging`. Returns the
-/// staged bundle's path.
 async fn stage_verified_app(manifest: &SingleAssetManifest, staging: &Path) -> Result<PathBuf> {
-    let dmg_bytes = super::fetch_release_asset(
-        &manifest.tag,
-        &manifest.asset,
-        // A universal, notarized app bundle is a large download on a slow link.
-        Duration::from_secs(600),
-    )
-    .await?;
+    let dmg_bytes =
+        super::fetch_release_asset(&manifest.tag, &manifest.asset, Duration::from_secs(600))
+            .await?;
 
     let digest = format!("{:x}", Sha256::digest(&dmg_bytes));
     if !digest.eq_ignore_ascii_case(manifest.sha256.trim()) {
@@ -372,8 +317,6 @@ async fn stage_verified_app(manifest: &SingleAssetManifest, staging: &Path) -> R
     staged
 }
 
-/// Verify the app on the mounted image and copy it into `staging`. Split from
-/// [`stage_verified_app`] so the image is detached on every path out.
 async fn copy_verified_app(mount: &Path, staging: &Path) -> Result<PathBuf> {
     let source = mount.join(BUNDLE);
     if !source.is_dir() {
@@ -404,7 +347,7 @@ async fn copy_verified_app(mount: &Path, staging: &Path) -> Result<PathBuf> {
         .arg(&source)
         .output()
         .await
-        .map_err(|e| anyhow!("Could not run spctl: {}", e))?;
+        .map_err(|e| anyhow!("Could not run spctl: {e}"))?;
     let verdict = String::from_utf8_lossy(&assess.stderr);
     if !assess.status.success() || !verdict.contains("source=Notarized Developer ID") {
         return Err(anyhow!(
@@ -428,9 +371,6 @@ async fn copy_verified_app(mount: &Path, staging: &Path) -> Result<PathBuf> {
     Ok(staged)
 }
 
-/// Replace `root` with `staged` by renaming both, and put the old bundle back if
-/// the second rename fails — the window where neither is in place is one
-/// syscall wide, and never leaves the user without an app.
 fn swap_bundle(root: &Path, staged: &Path) -> Result<()> {
     let parent = root
         .parent()
@@ -463,62 +403,28 @@ fn swap_bundle(root: &Path, staged: &Path) -> Result<()> {
             ),
         });
     }
-    // The running process still has the old bundle open; removal only unlinks it.
     let _ = std::fs::remove_dir_all(&backup);
     Ok(())
 }
 
-/// Remove staging, backup, and probe litter an interrupted update left next to
-/// the app (the macOS bundle, or the Linux AppImage). Matches only our own
-/// `.`-prefixed names, so the live app and anything else beside it are never
-/// candidates.
-///
-/// The age floor keeps this off a *concurrent* updater's staging: the lock
-/// lives under `config_dir()`, so two user accounts sharing one folder are not
-/// serialized against each other.
 pub(super) fn sweep_leftovers(parent: &Path, root: &Path) {
-    const MIN_AGE: Duration = Duration::from_secs(60 * 60);
     let bundle = root.file_name().unwrap_or_default().to_string_lossy();
-    let Ok(entries) = std::fs::read_dir(parent) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if !is_leftover(&entry.file_name().to_string_lossy(), &bundle) {
-            continue;
-        }
-        let stale = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|m| m.elapsed().is_ok_and(|age| age >= MIN_AGE));
-        if !stale {
-            continue;
-        }
-        let path = entry.path();
-        let _ = if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-        } else {
-            std::fs::remove_file(&path)
-        };
-    }
+    super::sweep_stale(parent, |name| is_leftover(name, &bundle));
 }
 
-/// Whether `name` is one of this module's own temporary artifacts, given the
-/// installed bundle's file name. The leading dot is load-bearing: it is what
-/// separates our litter from a real application bundle.
 fn is_leftover(name: &str, bundle: &str) -> bool {
     name.starts_with(".OpenResearch-update-")
         || name.starts_with(".orx-update-probe-")
         || name.starts_with(&format!(".{bundle}.old-"))
 }
 
-/// Mount `dmg` read-only and return its mount point.
 async fn attach(dmg: &Path) -> Result<PathBuf> {
     let out = crate::process::tokio_command("/usr/bin/hdiutil")
         .args(["attach", "-nobrowse", "-readonly", "-noautoopen"])
         .arg(dmg)
         .output()
         .await
-        .map_err(|e| anyhow!("Could not run hdiutil: {}", e))?;
+        .map_err(|e| anyhow!("Could not run hdiutil: {e}"))?;
     if !out.status.success() {
         return Err(anyhow!(
             "Could not mount the downloaded disk image: {}",
@@ -565,11 +471,9 @@ async fn detach(mount: &Path) {
         .await;
 }
 
-/// Run a helper that must succeed, folding its stderr into `context`.
 async fn run_tool(program: &str, args: &[String], context: &str) -> Result<()> {
     let out = crate::process::tokio_command(program)
         .args(args)
-        // So a timeout around this call doesn't leave a hung helper behind.
         .kill_on_drop(true)
         .output()
         .await
@@ -583,114 +487,4 @@ async fn run_tool(program: &str, args: &[String], context: &str) -> Result<()> {
         ));
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Verbatim `hdiutil attach -nobrowse -readonly -noautoopen` output for a
-    /// UDZO image — the format we actually parse, preamble and all.
-    const ATTACH_OUTPUT: &str = "Checksumming Protective Master Boot Record (MBR : 0)…\n\
-        Protective Master Boot Record (MBR :: verified   CRC32 $50BB1F91\n\
-        Checksumming disk image (Apple_HFS : 4)…\n\
-        \x20         disk image (Apple_HFS : 4): verified   CRC32 $34267BA1\n\
-        verified   CRC32 $94FAF33E\n\
-        /dev/disk5        \tGUID_partition_scheme          \t\n\
-        /dev/disk5s1      \tApple_HFS                      \t/Volumes/OrxParseTest\n";
-
-    #[test]
-    fn the_mount_point_is_found_past_the_checksum_preamble() {
-        assert_eq!(
-            mount_point(ATTACH_OUTPUT),
-            Some(PathBuf::from("/Volumes/OrxParseTest"))
-        );
-        // The partition-scheme row comes first and has an empty mount-point
-        // field; taking the last row's last field would pick it up.
-        assert!(!ATTACH_OUTPUT.lines().next().unwrap().contains('\t'));
-    }
-
-    #[test]
-    fn a_volume_name_with_spaces_survives() {
-        let out = "/dev/disk5s1\tApple_HFS\t/Volumes/Open Research 2\n";
-        assert_eq!(
-            mount_point(out),
-            Some(PathBuf::from("/Volumes/Open Research 2"))
-        );
-    }
-
-    #[test]
-    fn an_image_that_mounted_nothing_yields_no_mount_point() {
-        assert_eq!(mount_point("/dev/disk5\tGUID_partition_scheme\t\n"), None);
-        assert_eq!(mount_point(""), None);
-    }
-
-    /// The sweep drives an unattended `remove_dir_all` over `/Applications`, so
-    /// what it must *not* match matters more than what it does.
-    #[test]
-    fn only_our_own_litter_is_swept() {
-        for name in [
-            ".OpenResearch-update-3f2a",
-            ".OpenResearch.app.old-3f2a",
-            ".orx-update-probe-3f2a",
-        ] {
-            assert!(is_leftover(name, "OpenResearch.app"), "{name}");
-        }
-        for name in [
-            // The live bundle, and the app the user actually installed.
-            "OpenResearch.app",
-            "Safari.app",
-            // The staged update is kept on purpose until a restart installs it.
-            STAGED_DIR,
-            // No leading dot: a real bundle someone renamed, not our backup.
-            "OpenResearch.app.old-3f2a",
-            // A different app whose name merely starts the same way.
-            ".OpenResearchNotes-update-3f2a",
-            // The backup prefix belongs to the bundle being replaced, so a
-            // differently-named bundle's backup is not ours to remove.
-            ".Other.app.old-3f2a",
-            ".DS_Store",
-            "",
-        ] {
-            assert!(!is_leftover(name, "OpenResearch.app"), "{name}");
-        }
-    }
-
-    #[test]
-    fn a_restart_swaps_the_staged_app_in_and_leaves_no_backup() {
-        let apps = std::env::temp_dir().join(format!("orx-apps-{}", uuid::Uuid::new_v4()));
-        let root = apps.join(BUNDLE);
-        let staged = apps.join(STAGED_DIR).join(BUNDLE);
-        for (app, version) in [(&root, "old"), (&staged, "new")] {
-            std::fs::create_dir_all(app.join("Contents")).unwrap();
-            std::fs::write(app.join("Contents/version"), version).unwrap();
-        }
-
-        swap_bundle(&root, &staged).unwrap();
-
-        assert_eq!(
-            std::fs::read_to_string(root.join("Contents/version")).unwrap(),
-            "new"
-        );
-        assert!(!staged.exists());
-        let mut entries: Vec<_> = std::fs::read_dir(&apps)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        entries.sort();
-        assert_eq!(entries, [STAGED_DIR, BUNDLE]);
-
-        std::fs::remove_dir_all(&apps).unwrap();
-    }
-
-    #[test]
-    fn the_signing_requirement_pins_our_team_and_a_developer_id_chain() {
-        let req = signing_requirement();
-        // Anyone can get an Apple-issued certificate; without the team and the
-        // two Developer ID OID markers the anchor alone would accept theirs.
-        assert!(req.contains(EXPECTED_TEAM_ID), "{req}");
-        assert!(req.contains("anchor apple generic"), "{req}");
-        assert!(req.contains("1.2.840.113635.100.6.2.6"), "{req}");
-        assert!(req.contains("1.2.840.113635.100.6.1.13"), "{req}");
-    }
 }

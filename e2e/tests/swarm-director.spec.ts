@@ -1,0 +1,176 @@
+import { expect, send, test } from '../src/test.ts'
+
+test('starting a swarm compacts the planning chat into a fresh Director session with the director playbook', async ({ page, project, agent, orx }) => {
+  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
+    const response = await fetch(`${orx.url}${route}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json', origin: orx.url },
+      body: body && JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
+    return (await response.json()) as T
+  }
+
+  agent.script('Plan a swarm on baseline commit abc123.', [
+    { say: 'Baseline abc123 verified, ready to launch the swarm.' },
+  ])
+  await project.open(page)
+  await send(page, 'Plan a swarm on baseline commit abc123.')
+  await expect(page.getByText('Baseline abc123 verified, ready to launch the swarm.')).toBeVisible()
+
+  const { sessions } = await api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${encodeURIComponent(project.id)}`)
+  const planningSessionId = sessions[0]?.id
+  expect(planningSessionId).toBeTruthy()
+
+  const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
+  const acp = harnesses.find((h) => h.id.startsWith('acp:'))
+  expect(acp?.defaultModel).toBeTruthy()
+
+  agent.script('You are **@blip** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
+  agent.script(
+    /<orx-compacted-context>[\s\S]*Baseline abc123 verified[\s\S]*<\/orx-compacted-context>[\s\S]*Conversation \(oldest first\):\s*<\/orx-handoff>[\s\S]*act first, then report — do not ask permission for tactical steers/,
+    [
+      {
+        run: [
+          "grep -Fq '## Active Swarm Context' .openresearch/agent/autoresearch-local.md",
+          "grep -Fq 'Standing authority: act first, then report' .openresearch/agent/autoresearch-local.md",
+          "grep -Fq 'Agent spend limit: $15.00' .openresearch/agent/autoresearch-local.md",
+          "grep -Fq 'Compute spend limit: $40.00' .openresearch/agent/autoresearch-local.md",
+          'printf \'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\\n\' | orx mcp | grep -Fq "standing authority"',
+          'printf \'{"jsonrpc":"2.0","id":1,"method":"tools/list"}\\n\' | orx mcp | grep -Fq "notifyAll: false"',
+          'echo DIRECTOR_PLAYBOOK_AND_TOOLS_OK',
+        ].join(' && '),
+      },
+      { say: 'DIRECTOR_CHECKIN_OK' },
+    ],
+  )
+
+  const { swarm } = await api<{ swarm: { id: string; companionSessionId: string } }>(`/api/projects/${project.id}/swarms`, {
+    sourceSessionId: planningSessionId,
+    title: 'WER Push',
+    goal: 'Cut Own WER below 120 without regressing guardrails.',
+    config: {
+      agents: [{ harness: acp!.id, model: acp!.defaultModel!, count: 1 }],
+      spendLimitUsd: 15,
+      computeSpendLimitUsd: 40,
+    },
+    launchTurns: true,
+  })
+  expect(swarm.companionSessionId).toBe(planningSessionId)
+
+  await expect
+    .poll(
+      async () => {
+        const { messages } = await api<{
+          messages: { parts: { tool?: string; state?: { status?: string } }[] }[]
+        }>(`/api/chat/sessions/${planningSessionId}/messages`)
+        return messages.some((m) => m.parts.some((p) => p.tool === 'compacted' && p.state?.status === 'completed'))
+      },
+      { message: 'Director planning chat finishes compacting before check-in', timeout: 30_000 },
+    )
+    .toBe(true)
+
+  await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
+  await expect
+    .poll(
+      async () => {
+        const { messages } = await api<{ messages: { completedAt?: number | null; parts: { text?: string }[] }[] }>(
+          `/api/chat/sessions/${planningSessionId}/messages`,
+        )
+        return messages.some((m) => m.completedAt != null && m.parts.some((p) => p.text?.includes('DIRECTOR_CHECKIN_OK')))
+      },
+      { message: 'Director answers the check-in', timeout: 30_000 },
+    )
+    .toBe(true)
+  await expect(page.locator('.turn-work-content').getByText('DIRECTOR_CHECKIN_OK')).toBeVisible()
+
+  agent.script('Manual check-in requested by the user.', [{ say: 'DIRECTOR_SECOND_CHECKIN_OK' }])
+  await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
+  await expect(page.locator('.turn-work-content').getByText('DIRECTOR_SECOND_CHECKIN_OK')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('DIRECTOR_CHECKIN_OK', { exact: true })).toBeHidden()
+
+  const { messages } = await api<{
+    messages: { parts: { type?: string; state?: { status?: string; output?: string } }[] }[]
+  }>(`/api/chat/sessions/${planningSessionId}/messages`)
+  const verified = messages.some((m) =>
+    m.parts.some((p) => p.type === 'tool' && p.state?.status === 'completed' && p.state?.output?.includes('DIRECTOR_PLAYBOOK_AND_TOOLS_OK')),
+  )
+  expect(verified).toBe(true)
+})
+
+test('starting a swarm while the planning reply is still running defers the Director handoff until idle', async ({ page, project, agent, orx }) => {
+  const api = async <T = unknown>(route: string, body?: object): Promise<T> => {
+    const response = await fetch(`${orx.url}${route}`, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'content-type': 'application/json', origin: orx.url },
+      body: body && JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`${route}: ${response.status} ${await response.text()}`)
+    return (await response.json()) as T
+  }
+
+  agent.script('Propose a swarm on baseline def456.', [
+    { say: 'Drafted proposal for def456. ' },
+    { hold: 'planning-still-streaming' },
+    { say: 'Ready whenever you click Start.' },
+  ])
+  await project.open(page)
+  await send(page, 'Propose a swarm on baseline def456.')
+  await agent.reached('planning-still-streaming')
+
+  const { sessions } = await api<{ sessions: { id: string }[] }>(`/api/chat/sessions?projectId=${encodeURIComponent(project.id)}`)
+  const planningSessionId = sessions[0]?.id
+  expect(planningSessionId).toBeTruthy()
+
+  const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
+  const acp = harnesses.find((h) => h.id.startsWith('acp:'))
+  expect(acp?.defaultModel).toBeTruthy()
+
+  agent.script('You are **@blip** in an OpenResearch Swarm', [{ say: 'Joined swarm lane.' }])
+  agent.script(
+    /<orx-compacted-context>[\s\S]*Ready whenever you click Start\.[\s\S]*<\/orx-compacted-context>[\s\S]*act first, then report — do not ask permission for tactical steers/,
+    [{ say: 'DEFERRED_DIRECTOR_OK' }],
+  )
+
+  const { swarm } = await api<{ swarm: { id: string; companionSessionId: string } }>(`/api/projects/${project.id}/swarms`, {
+    sourceSessionId: planningSessionId,
+    title: 'Busy Launch Swarm',
+    goal: 'Improve accuracy on hard slices.',
+    config: {
+      agents: [{ harness: acp!.id, model: acp!.defaultModel!, count: 1 }],
+    },
+    launchTurns: true,
+  })
+  expect(swarm.companionSessionId).toBe(planningSessionId)
+
+  agent.release('planning-still-streaming')
+  await expect(page.getByText('Ready whenever you click Start.')).toBeVisible()
+
+  await expect
+    .poll(
+      async () => {
+        const { messages } = await api<{
+          messages: { parts: { tool?: string; state?: { status?: string; input?: { reseeded?: boolean } } }[] }[]
+        }>(`/api/chat/sessions/${planningSessionId}/messages`)
+        return messages.some((m) =>
+          m.parts.some((p) => p.tool === 'compacted' && p.state?.status === 'completed' && p.state?.input?.reseeded === true),
+        )
+      },
+      { message: 'Deferred Director compaction completes once planning reply finishes', timeout: 30_000 },
+    )
+    .toBe(true)
+
+  await api(`/api/swarms/${swarm.id}/checkin`, { action: 'now' })
+  await expect
+    .poll(
+      async () => {
+        const { messages } = await api<{ messages: { completedAt?: number | null; parts: { text?: string }[] }[] }>(
+          `/api/chat/sessions/${planningSessionId}/messages`,
+        )
+        return messages.some((m) => m.completedAt != null && m.parts.some((p) => p.text?.includes('DEFERRED_DIRECTOR_OK')))
+      },
+      { message: 'Director answers the check-in', timeout: 30_000 },
+    )
+    .toBe(true)
+  await expect(page.locator('.turn-work-content').getByText('DEFERRED_DIRECTOR_OK')).toBeVisible()
+})

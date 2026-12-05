@@ -86,7 +86,7 @@ export function WindowMenu() {
                     if (item.kind === "separator") return <Menu.Separator key={index} className="my-1 border-t border-border" />;
                     const enabled = item.kind === "native" || registrations.some((registration) => registration.options.appHotkeyId === item.id && registration.status === "active");
                     const checked = item.kind === "command" && item.checked !== undefined ? !!document.querySelector("[data-machine]:not([hidden]) .session-rail") : undefined;
-                    const label = item.label;
+                    const { label } = item;
                     const id = item.kind === "command" ? item.id : `native:${item.name === "select_all" ? "selectAll" : item.name}`;
                     return (
                       <Menu.Item key={id} disabled={!enabled} role={checked === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={checked}
