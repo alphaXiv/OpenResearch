@@ -683,6 +683,11 @@ pub async fn start_swarm(
         coordinator.notify();
     }
 
+    crate::telemetry::capture_swarm_started(
+        members.len() as u64,
+        members.iter().map(|member| member.harness.as_str()),
+        swarm.config.compute_backend.as_deref(),
+    );
     Ok((swarm, members))
 }
 
@@ -999,6 +1004,17 @@ pub async fn propose_swarm_setup(
     let updated_existing = chat
         .upsert_open_card(session_id, &prompt_id, prompt)
         .await?;
+    if !updated_existing {
+        crate::telemetry::capture_swarm_proposed(
+            normalized.agents.iter().map(|a| u64::from(a.count)).sum(),
+            normalized
+                .agents
+                .iter()
+                .filter(|a| a.count > 0)
+                .map(|a| a.harness.as_str()),
+            normalized.compute_backend.as_deref(),
+        );
+    }
 
     let mut summary = Vec::new();
     if !normalized.agents.is_empty() {
@@ -2100,6 +2116,8 @@ pub struct SwarmLimitChange {
     pub clear_compute_spend_limit: bool,
 }
 
+pub(crate) const ARCHIVED_REASON: &str = "Swarm archived.";
+
 pub async fn control_swarm(
     chat: &Arc<ChatHost>,
     coordinator: &SwarmCoordinatorHandle,
@@ -2109,7 +2127,7 @@ pub async fn control_swarm(
     limits: &SwarmLimitChange,
 ) -> Result<StoredSwarm> {
     let _dispatch_guard = swarm_dispatch_lock().lock().await;
-    control_swarm_inner(chat, coordinator, swarm_id, action, reason, limits).await
+    control_swarm_inner(chat, coordinator, swarm_id, action, reason, limits, None).await
 }
 
 async fn control_swarm_inner(
@@ -2119,6 +2137,7 @@ async fn control_swarm_inner(
     action: &str,
     reason: Option<&str>,
     limits: &SwarmLimitChange,
+    limit_reached: Option<&str>,
 ) -> Result<StoredSwarm> {
     let SwarmLimitChange {
         extend_ms,
@@ -2227,6 +2246,15 @@ async fn control_swarm_inner(
                     "Swarm stopped by operator."
                 });
                 store.update_swarm_status(swarm_id, next_status, Some(msg))?;
+                crate::telemetry::capture_swarm_ended(
+                    limit_reached.unwrap_or(if reason == Some(ARCHIVED_REASON) {
+                        "archived"
+                    } else {
+                        "stopped"
+                    }),
+                    now_ms().saturating_sub(swarm.started_at),
+                    members.len(),
+                );
                 let meta = SwarmPostMeta {
                     kind: "lifecycle".into(),
                     status: Some(next_status.into()),
@@ -2784,6 +2812,7 @@ pub(crate) async fn coordinator_sweep(
                     "complete",
                     Some("Time limit reached."),
                     &SwarmLimitChange::default(),
+                    Some("time_limit"),
                 )
                 .await
                 {
@@ -2839,6 +2868,7 @@ pub(crate) async fn coordinator_sweep(
                     "complete",
                     Some(&reason),
                     &SwarmLimitChange::default(),
+                    Some("spend_limit"),
                 )
                 .await
                 {

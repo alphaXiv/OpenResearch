@@ -717,6 +717,28 @@ impl Store {
         Ok(n > 0)
     }
 
+    pub fn suggested_project_name(&self, id: &str) -> Result<Option<String>> {
+        use schema::chat_sessions;
+        Ok(chat_sessions::table
+            .find(id)
+            .select(chat_sessions::suggested_project_name)
+            .first::<Option<String>>(&mut *self.conn())
+            .optional()?
+            .flatten())
+    }
+
+    pub fn set_suggested_project_name(&self, id: &str, name: &str) -> Result<()> {
+        use schema::chat_sessions;
+        diesel::update(
+            chat_sessions::table
+                .find(id)
+                .filter(chat_sessions::suggested_project_name.is_null()),
+        )
+        .set(chat_sessions::suggested_project_name.eq(name))
+        .execute(&mut *self.conn())?;
+        Ok(())
+    }
+
     pub fn touch_chat_session(&self, id: &str) -> Result<()> {
         self.update_chat_session(id, schema::chat_sessions::updated_at.eq(now_ms()))
     }

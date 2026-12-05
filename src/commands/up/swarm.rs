@@ -171,6 +171,7 @@ pub(super) async fn control_swarm(
     )
     .await
     .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
+    crate::telemetry::capture_swarm_control(&body.action);
     let detail = build_swarm_detail(&state, &updated).await?;
     Ok(Json(detail))
 }
@@ -190,6 +191,15 @@ pub(super) async fn control_swarm_checkin(
     )
     .await
     .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
+    if let Some(action) = match body.action.as_str() {
+        "now" => Some("checkin_now"),
+        "pause" => Some("checkin_pause"),
+        "resume" => Some("checkin_resume"),
+        "set_interval" => Some("checkin_interval"),
+        _ => None,
+    } {
+        crate::telemetry::capture_swarm_control(action);
+    }
     let detail = build_swarm_detail(&state, &updated).await?;
     Ok(Json(detail))
 }

@@ -79,6 +79,7 @@ CREATE TABLE chat_sessions (
     plan_reset_pending     BOOLEAN NOT NULL DEFAULT 0,
     reasoning_level        TEXT,
     profile_id             TEXT,
+    suggested_project_name TEXT,
     archived               BOOLEAN NOT NULL DEFAULT 0,
     context_usage_json     JSONB BLOB,
     bootstrap_context      TEXT,

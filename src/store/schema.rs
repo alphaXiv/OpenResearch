@@ -83,6 +83,7 @@ diesel::table! {
         plan_reset_pending -> Bool,
         reasoning_level -> Nullable<Text>,
         profile_id -> Nullable<Text>,
+        suggested_project_name -> Nullable<Text>,
         archived -> Bool,
         context_usage_json -> Nullable<Jsonb>,
         bootstrap_context -> Nullable<Text>,

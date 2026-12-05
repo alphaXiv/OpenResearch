@@ -53,8 +53,12 @@ async function run(sessionId: string, step: Extract<Step, { run: string }>) {
 
 async function prompt(request: Message) {
   const { sessionId, prompt: blocks } = request.params
-  if (oneShots.has(sessionId)) return send({ id: request.id, result: { stopReason: 'end_turn' } })
   const text = blocks.map((block: { text?: string }) => block.text ?? '').join('\n')
+  if (oneShots.has(sessionId)) {
+    const reply: { say?: string } = control ? await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+    if (reply.say) update(sessionId, { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: reply.say } })
+    return send({ id: request.id, result: { stopReason: 'end_turn' } })
+  }
   const abort = new AbortController()
   turn = { abort }
   try {
