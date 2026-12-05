@@ -4,12 +4,11 @@ import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Menu } from "@base-ui/react/menu";
 import { Popover } from "@base-ui/react/popover";
 import { Check, ChevronDown, Import, MessageCircleDashed, Search, Server, Settings } from "lucide-react";
-import type { Project, ProjectActivity, ProjectIcon } from "../api";
+import type { Project, ProjectActivity } from "../api";
 import { m } from "../paraglide/messages.js";
-import { mutUpdateProject } from "../queries/projects";
-import { useWorkspace, type Workspace } from "../workspace";
+import type { Workspace } from "../workspace";
 import { useMachines } from "../machineSelection";
-import { ProjectIconButton, ProjectIconTile } from "./ProjectIcon";
+import { ProjectIconTile } from "./ProjectIcon";
 import { MachineIcon } from "./RemoteIcon";
 import { Button, IconButton, MENU_LABEL, MenuItem, Spinner, Tooltip, showAlert } from "./ui";
 
@@ -38,7 +37,8 @@ export function ComposerProjectPicker({
   activity,
   projectId,
   projectName,
-  draftProject,
+  draftName,
+  onDraftNameChange,
   machineGroups,
   currentMachineId,
   onSelect,
@@ -54,7 +54,8 @@ export function ComposerProjectPicker({
   activity: ProjectActivity[];
   projectId: string;
   projectName: string;
-  draftProject?: Project;
+  draftName?: string;
+  onDraftNameChange: (name: string) => void;
   machineGroups?: MachineProjectGroup[];
   currentMachineId?: string;
   onSelect: (id: string) => void;
@@ -88,7 +89,7 @@ export function ComposerProjectPicker({
   };
 
   const current = projects.find((project) => project.id === projectId);
-  const unnamed = current?.unnamed ?? false;
+  const drafting = draftName !== undefined;
   const query = filter.trim().toLowerCase();
 
   const groupedMatches = multiMachine
@@ -193,7 +194,7 @@ export function ComposerProjectPicker({
     <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
       <Popover.Root open={open} onOpenChange={(next) => { setOpen(next); setFilter(""); }}>
         <Popover.Trigger render={<Button className="max-w-full gap-2 font-normal" />}>
-          {draftProject ? <span className="truncate">{m.projects_home_new_project()}</span> : <>
+          {drafting ? <span className="truncate">{m.projects_home_new_project()}</span> : <>
             {current && <ProjectIconTile project={current} size="xs" />}
             <span className="truncate">{projectName}</span>
             {currentGroup && currentGroup.key !== "local" && (
@@ -273,17 +274,17 @@ export function ComposerProjectPicker({
                 )}
               </div>
               <div className="shrink-0 border-t border-border-variant p-1">
-                <MenuItem data-nav className="justify-start gap-2.5" onClick={() => choose(() => unnamed ? onSelect(projectId) : onNewProject())}>
+                <MenuItem data-nav className="justify-start gap-2.5" onClick={() => choose(() => drafting || onNewProject())}>
                   <span className="flex size-5 shrink-0 items-center justify-center text-subtext"><MessageCircleDashed size={16} aria-hidden="true" /></span>
                   <span className="min-w-0 flex-1 truncate">{m.projects_home_new_project()}</span>
-                  {unnamed && <Check size={14} aria-hidden="true" className="shrink-0 text-subtext" />}
+                  {drafting && <Check size={14} aria-hidden="true" className="shrink-0 text-subtext" />}
                 </MenuItem>
               </div>
             </Popover.Popup>
           </Popover.Positioner>
         </Popover.Portal>
       </Popover.Root>
-      {draftProject && multiMachine && currentGroup && onSelectMachineForNewProject && (
+      {drafting && multiMachine && currentGroup && onSelectMachineForNewProject && (
         <DraftMachinePicker
           portalContainer={portalContainer}
           groups={machineGroups!}
@@ -292,9 +293,9 @@ export function ComposerProjectPicker({
         />
       )}
     </DirectionProvider>
-    {draftProject && <>
-      <ProjectIdentity key={draftProject.id} project={draftProject} />
-      <Tooltip content={m.new_project_import_hint()}>
+    {drafting && <>
+      <ProjectName name={draftName} onChange={onDraftNameChange} />
+      <Tooltip interactive content={m.new_project_import_hint()}>
         <Button variant="ghost" className="gap-1.5 font-normal text-subtext" onClick={onImport}><Import size={14} />{m.new_project_import()}</Button>
       </Tooltip>
     </>}
@@ -347,26 +348,9 @@ function DraftMachinePicker({
   );
 }
 
-function ProjectIdentity({ project }: { project: Project }) {
-  const workspace = useWorkspace();
-  const saved = project.unnamed ? "" : project.name;
-  const [name, setName] = useState(saved);
-
-  const update = (changes: { name?: string; icon?: ProjectIcon | null }) =>
-    mutUpdateProject.runAsHeadlessPromise(workspace, project.id, changes, {}).catch((error: unknown) => {
-      setName(saved);
-      showAlert(error instanceof Error ? error.message : String(error), "error");
-    });
-  const commitName = () => {
-    const next = name.trim();
-    if (next === saved) return;
-    if (next) void update({ name: next });
-    else setName(saved);
-  };
-
+function ProjectName({ name, onChange }: { name: string; onChange: (name: string) => void }) {
   return (
-    <div className="flex h-8 min-w-0 items-center gap-1.5 rounded-md border border-border bg-background ps-1.5 pe-2.5 focus-within:border-muted">
-      <ProjectIconButton compact project={project} name={name} onChange={(icon) => void update({ icon })} />
+    <div className="flex h-8 min-w-0 items-center rounded-md border border-border bg-background px-2.5 focus-within:border-muted">
       <input
         value={name}
         aria-label={m.new_project_name_placeholder()}
@@ -374,8 +358,7 @@ function ProjectIdentity({ project }: { project: Project }) {
         autoComplete="off"
         spellCheck={false}
         className="h-full w-52 min-w-0 rounded-none border-0 bg-transparent p-0 text-sm text-text shadow-none outline-none placeholder:text-muted"
-        onChange={(event) => setName(event.target.value)}
-        onBlur={commitName}
+        onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }}
       />
     </div>

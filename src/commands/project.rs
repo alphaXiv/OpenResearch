@@ -5,10 +5,10 @@ use serde_json::json;
 use crate::client::PublishedProject;
 use crate::commands::up::caller::Caller;
 use crate::config::Credentials;
-use crate::error::{anyhow, Context, Result};
+use crate::error::{anyhow, Result};
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::local::resolve::CURRENT_PROJECT;
-use crate::plane::local_plane::{api, refused, ApiClient};
+use crate::plane::local_plane::api;
 use crate::ProjectCommand;
 
 #[derive(Deserialize)]
@@ -174,7 +174,6 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             print_skipped(&skipped);
             Ok(())
         }
-        ProjectCommand::Create { name, path } => propose(&name, path.as_deref()).await,
         ProjectCommand::Unpublish { project_id } => {
             let Found { project } = api(Method::GET, &route(project_id, ""), None).await?;
             let creds = signed_in().await?;
@@ -279,75 +278,4 @@ fn print_skipped(skipped: &[String]) {
             crate::store::human_bytes(crate::local::share::MAX_FILE_BYTES)
         );
     }
-}
-
-async fn propose(name: &str, path: Option<&str>) -> Result<()> {
-    let chat = crate::local::chat::launching_chat_session().ok_or_else(|| {
-        anyhow!("orx project create makes the chat it runs in a project of its own; run it from that chat.")
-    })?;
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Session {
-        project_id: String,
-    }
-    #[derive(Deserialize)]
-    struct Chat {
-        session: Session,
-    }
-    #[derive(Deserialize)]
-    struct Scratch {
-        scratch: bool,
-    }
-    #[derive(Deserialize)]
-    struct Project {
-        project: Scratch,
-    }
-    let client = ApiClient::discover().await?;
-    let response = client
-        .request(
-            Method::GET,
-            &format!("chat/sessions/{}", urlencoding::encode(&chat)),
-        )
-        .send()
-        .await
-        .with_context(|| format!("Could not ask OpenResearch about chat {chat}"))?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Err(anyhow!("Chat {chat} was not found."));
-    }
-    if !response.status().is_success() {
-        return Err(refused(response).await);
-    }
-    let Chat { session } = response.json().await?;
-    let Project { project } = client
-        .call(
-            Method::GET,
-            &format!("projects/{}", urlencoding::encode(&session.project_id)),
-            None,
-        )
-        .await?;
-    let moves = if project.scratch {
-        "the repository moves there with your commits"
-    } else {
-        "a new repository starts there from the project's history and your commits"
-    };
-    let name = name.trim();
-    if name.is_empty() {
-        return Err(anyhow!("Give the project a name with --name."));
-    }
-    let place = match path {
-        Some(path) => format!(
-            "at {}",
-            crate::local::projects::new_project_place(name, path)?
-                .1
-                .display()
-        ),
-        None => "in ~/OpenResearch".to_string(),
-    };
-    println!(
-        "Proposed the project \"{name}\" {place}. The user reviews the name and folder in this chat and creates it; \
-         then {moves}, your worktree keeps every file, and the chat continues in that project. \
-         If you are mid-task when they do, the move waits for your turn to end and you are told when it happened. \
-         Tell the user the proposal is ready for their review."
-    );
-    Ok(())
 }

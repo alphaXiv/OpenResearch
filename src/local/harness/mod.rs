@@ -327,9 +327,9 @@ pub trait Harness: Send + Sync {
         HarnessOptions::none()
     }
 
-    async fn generate_title(
+    async fn generate_name(
         &self,
-        first_message: &str,
+        prompt: &str,
         model: Option<&str>,
         profile: Option<&str>,
     ) -> Option<String> {
@@ -338,11 +338,10 @@ pub trait Harness: Send + Sync {
         } else {
             None
         };
-        let prompt = title::title_prompt(first_message);
         let request = OneShot {
             profile,
             model,
-            ..title::title_request(&prompt)
+            ..title::title_request(prompt)
         };
         let raw = self.one_shot(request).await.ok()?;
         title::sanitize_title(&raw)
