@@ -147,7 +147,8 @@ fn fence(legacy: &Path) -> Result<()> {
         .to_str()
         .ok_or_else(|| anyhow!("{} is not valid UTF-8", legacy.display()))?;
     establish(path, legacy)?.batch_execute(&format!(
-        "INSERT INTO store_metadata (key, value) VALUES ('min_reader_version', {IMPORTED_READER}) \
+        "CREATE TABLE IF NOT EXISTS store_metadata (key TEXT PRIMARY KEY, value INTEGER NOT NULL); \
+         INSERT INTO store_metadata (key, value) VALUES ('min_reader_version', {IMPORTED_READER}) \
          ON CONFLICT (key) DO UPDATE SET value = excluded.value"
     ))?;
     Ok(())

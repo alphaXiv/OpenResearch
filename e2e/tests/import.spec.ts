@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { FAKE_AGENT } from '../src/orx.ts'
 import { expect, test } from '../src/test.ts'
 
-const fixture = path.join(import.meta.dirname, '../fixtures/orx-0.2.32.sql')
+const fixture = (version: string) => path.join(import.meta.dirname, `../fixtures/orx-${version}.sql`)
 const project = '88ea9225-75bb-466f-8c9d-6818ffc7ad38'
 const clusterChat = `/projects/${project}/tasks/chat_3c2f7a10-6f0e-4b7b-9d55-0a4a6c1e8d21`
 const lostRun =
@@ -24,7 +24,7 @@ function seedJunkStore(root: string) {
   return digest(legacy)
 }
 
-function seedLegacyStore(root: string, change = '') {
+function seedLegacyStore(root: string, change = '', version = '0.2.32') {
   const home = path.join(root, 'home')
   const repo = path.join(home, 'projects', 'imported')
   mkdirSync(repo, { recursive: true })
@@ -32,16 +32,16 @@ function seedLegacyStore(root: string, change = '') {
   git('init', '-q', '-b', 'main')
   git('commit', '-q', '--allow-empty', '-m', 'Start the project')
   const data = dataDir(root)
-  const sql = readFileSync(fixture, 'utf8').replaceAll('@ROOT@', root).replaceAll('@NODE@', process.execPath).replaceAll('@AGENT@', FAKE_AGENT)
+  const sql = readFileSync(fixture(version), 'utf8').replaceAll('@ROOT@', root).replaceAll('@NODE@', process.execPath).replaceAll('@AGENT@', FAKE_AGENT)
   const db = new DatabaseSync(path.join(data, 'orx.db'))
   db.exec('PRAGMA journal_mode = WAL;' + sql + change)
   db.close()
   return digest(path.join(data, 'orx.db'))
 }
 
-function contents(file: string) {
+function contents(file: string, without = '') {
   const db = new DatabaseSync(file, { readOnly: true })
-  const schema = db.prepare('SELECT type, name, sql FROM sqlite_master ORDER BY type, name').all()
+  const schema = db.prepare('SELECT type, name, sql FROM sqlite_master WHERE tbl_name != ? ORDER BY type, name').all(without)
   const tables = schema.filter(({ type }) => type === 'table').map(({ name }) => {
     const rows = db.prepare(`SELECT * FROM "${name}"`)
     rows.setReadBigInts(true)
@@ -50,6 +50,16 @@ function contents(file: string) {
   const version = db.prepare('PRAGMA user_version').get()
   db.close()
   return JSON.stringify([version, schema, tables], (_, value) => (typeof value === 'bigint' ? `${value}` : value))
+}
+
+function counts(file: string) {
+  const db = new DatabaseSync(file, { readOnly: true })
+  const counted = Object.fromEntries(
+    ['local_projects', 'local_experiments', 'runs', 'chat_sessions', 'chat_messages', 'chat_turns'].map((table) => [table, db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get()?.n]),
+  )
+  const broken = db.prepare('PRAGMA foreign_key_check').all()
+  db.close()
+  return { counted, broken }
 }
 
 function digest(file: string) {
@@ -102,6 +112,28 @@ test('projects, chats, runs and an unfinished turn survive the move from orx.db 
   expect(search.hits.map((hit: { sessionId: string }) => hit.sessionId)).toContain('chat_5fea1b94-19f7-4556-be95-35bd67d5a110')
   expect(contents(legacy)).toBe(fenced)
 })
+
+for (const version of ['0.2.30', '0.2.19']) {
+  test(`an orx.db last written by ${version} is upgraded on a copy and imported with nothing lost`, async ({ launchOrx }) => {
+    let seeded = ''
+    let before = {}
+    const orx = await launchOrx({
+      seed: (root) => {
+        seedLegacyStore(root, '', version)
+        const legacy = path.join(dataDir(root), 'orx.db')
+        seeded = contents(legacy, 'store_metadata')
+        before = counts(legacy).counted
+      },
+    })
+    const legacy = path.join(orx.data, 'orx.db')
+    expect(existsSync(`${legacy}.upgrade`)).toBe(false)
+    expect(counts(path.join(orx.data, 'store.db'))).toEqual({ counted: before, broken: [] })
+    const fenced = new DatabaseSync(legacy, { readOnly: true })
+    expect(fenced.prepare("SELECT value FROM store_metadata WHERE key = 'min_reader_version'").get()?.value).toBe(2)
+    fenced.close()
+    expect(contents(legacy, 'store_metadata')).toBe(seeded)
+  })
+}
 
 for (const [title, seed, refusal] of [
   [
