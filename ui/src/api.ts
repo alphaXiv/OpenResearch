@@ -1114,8 +1114,7 @@ export function serviceTiersFor(
   harness: Harness | undefined,
   modelId: string | null | undefined,
 ): OptionChoice[] {
-  if (harness?.id !== "codex") return [];
-  const tiers = harness.models.find((model) => model.id === modelId)?.serviceTiers;
+  const tiers = harness?.models.find((model) => model.id === modelId)?.serviceTiers;
   if (!tiers?.length) return [];
   return [
     { id: SERVICE_TIER_DEFAULT_ID, label: m.service_tier_standard(), description: m.service_tier_default_speed() },
@@ -1129,7 +1128,6 @@ export function reconcileServiceTier(
   current: string | null | undefined,
 ): string | null {
   if (!harness) return current ?? null;
-  if (harness.id !== "codex") return null;
   const tiers = harness.models.find((model) => model.id === modelId)?.serviceTiers;
   if (tiers === undefined) return null;
   const choices = serviceTiersFor(harness, modelId);

@@ -3578,10 +3578,7 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
     for session in &sessions {
         state.chat.clear_queue(&session.id)?;
         let _ = state.chat.interrupt(&session.id).await;
-        state.chat.opencode.kill_session(&session.id).await;
-        state.chat.codex.kill_session(&session.id).await;
-        state.chat.claude.kill_session(&session.id).await;
-        state.chat.acp.stop(&session.id).await;
+        state.chat.end_agents(&session.id).await;
     }
     let projects = store.list_local_projects()?;
     let artifacts =
@@ -10367,7 +10364,7 @@ fn new_chat_settings(
     let tiers = metadata
         .and_then(|m| m.get("serviceTiers"))
         .and_then(Value::as_array);
-    let service_tier = if harness.as_deref() == Some("codex") && tiers.is_some() {
+    let service_tier = if tiers.is_some() {
         Some(
             saved
                 .as_ref()
