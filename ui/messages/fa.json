@@ -3138,5 +3138,9 @@
   "swarm_question_composer_placeholder": "پاسخی بنویسید یا درباره‌اش با Director گفتگو کنید.",
   "swarm_question_submit_to_swarm": "ارسال به گروه",
   "swarm_question_ask_director": "پرسش از Director",
-  "swarm_question_paused_hint": "برای ارسال پاسخ، گروه را از سر بگیرید."
+  "swarm_question_paused_hint": "برای ارسال پاسخ، گروه را از سر بگیرید.",
+  "file_viewer_read_only_preview": "پیش‌نمایش فقط خواندنی",
+  "file_viewer_edit_preview": "ویرایش پیش‌نمایش",
+  "artifacts_tab_edit_in_tab": "ویرایش در زبانه",
+  "tab_unsaved_aria": "{label} (تغییرات ذخیره‌نشده)"
 }

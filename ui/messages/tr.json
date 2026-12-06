@@ -3138,5 +3138,9 @@
   "swarm_question_composer_placeholder": "Bir yanıt yazın ya da Director ile tartışın.",
   "swarm_question_submit_to_swarm": "Sürüye gönder",
   "swarm_question_ask_director": "Director’a sor",
-  "swarm_question_paused_hint": "Yanıt göndermek için sürüyü devam ettirin."
+  "swarm_question_paused_hint": "Yanıt göndermek için sürüyü devam ettirin.",
+  "file_viewer_read_only_preview": "Salt okunur önizleme",
+  "file_viewer_edit_preview": "Önizlemeyi düzenle",
+  "artifacts_tab_edit_in_tab": "Sekmede düzenle",
+  "tab_unsaved_aria": "{label} (kaydedilmemiş değişiklikler)"
 }

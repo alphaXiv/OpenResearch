@@ -3138,5 +3138,9 @@
   "swarm_question_composer_placeholder": "Напишите ответ или обсудите его с Директором.",
   "swarm_question_submit_to_swarm": "Отправить в рой",
   "swarm_question_ask_director": "Спросить Директора",
-  "swarm_question_paused_hint": "Возобновите рой, чтобы отправить ответ."
+  "swarm_question_paused_hint": "Возобновите рой, чтобы отправить ответ.",
+  "file_viewer_read_only_preview": "Предпросмотр только для чтения",
+  "file_viewer_edit_preview": "Редактировать в предпросмотре",
+  "artifacts_tab_edit_in_tab": "Редактировать во вкладке",
+  "tab_unsaved_aria": "{label} (несохранённые изменения)"
 }

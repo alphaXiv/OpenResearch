@@ -3138,5 +3138,9 @@
   "swarm_question_composer_placeholder": "Write an answer, or discuss it with the Director.",
   "swarm_question_submit_to_swarm": "Submit to swarm",
   "swarm_question_ask_director": "Ask Director",
-  "swarm_question_paused_hint": "Resume the swarm to submit an answer."
+  "swarm_question_paused_hint": "Resume the swarm to submit an answer.",
+  "file_viewer_read_only_preview": "Read-only preview",
+  "file_viewer_edit_preview": "Edit preview",
+  "artifacts_tab_edit_in_tab": "Edit in tab",
+  "tab_unsaved_aria": "{label} (unsaved changes)"
 }
