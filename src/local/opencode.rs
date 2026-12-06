@@ -69,7 +69,7 @@ pub fn find_opencode() -> Result<PathBuf> {
 
 pub(crate) fn free_port() -> Result<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|e| anyhow!("Could not pick a free port: {}", e))?;
+        .map_err(|e| anyhow!("Could not pick a free port: {e}"))?;
     Ok(listener.local_addr()?.port())
 }
 
@@ -127,6 +127,7 @@ fn opencode_config_json(
 }
 
 const SYSTEM_PROMPT: &str = include_str!("../../SYSTEM_PROMPT.md");
+const SWARM_DIRECTOR_SKILL: &str = include_str!("../../agent-skills/orx-swarm-director/SKILL.md");
 
 #[derive(Default)]
 pub(super) struct ProjectState {
@@ -164,11 +165,9 @@ fn plural(count: usize, singular: &str, plural: &str) -> String {
 fn project_state_md(project: &LocalProject, state: &ProjectState) -> String {
     if project.is_scratch() {
         return "This chat has **no project** yet: OpenResearch keeps its repository in a \
-                temporary folder of its own, and deleting the chat deletes it. When the work \
-                is worth keeping, or the user asks to make it a project, run \
-                `orx project create --name \"<name>\"` (add `--path <folder>` for a folder \
-                other than `~/OpenResearch/<name>`). The user reviews the name and folder in \
-                the chat and creates it; the repository then moves there with your commits, \
+                temporary folder of its own, and deleting the chat deletes it. The user \
+                decides when the work is worth keeping and saves it as a project from the \
+                chat; the repository then moves to the folder they choose with your commits, \
                 and this chat continues in that project with its worktree as it was."
             .to_string();
     }
@@ -282,6 +281,39 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
     )
 }
 
+fn append_director_playbook(playbook: String, swarm: &crate::store::StoredSwarm) -> String {
+    let mut facts = vec![
+        format!(
+            "- Swarm: **{}** (`{}` · status: `{}`)",
+            swarm.title, swarm.id, swarm.status
+        ),
+        format!("- Goal: {}", swarm.goal.trim()),
+    ];
+    if let Some(backend) = swarm.config.compute_backend.as_deref() {
+        facts.push(format!("- Compute backend: `{backend}`"));
+    }
+    if let Some(cap) = swarm.config.max_concurrent_runs {
+        facts.push(format!("- Max concurrent runs: {cap}"));
+    }
+    if let Some(ms) = swarm.config.time_limit_ms {
+        facts.push(format!("- Time limit: {} min", (ms / 60_000).max(1)));
+    }
+    if let Some(usd) = swarm.config.spend_limit_usd {
+        facts.push(format!("- Agent spend limit: ${usd:.2}"));
+    }
+    if let Some(usd) = swarm.config.compute_spend_limit_usd {
+        facts.push(format!("- Compute spend limit: ${usd:.2}"));
+    }
+    let body = super::user_skills::strip_frontmatter(SWARM_DIRECTOR_SKILL)
+        .unwrap_or(SWARM_DIRECTOR_SKILL)
+        .trim();
+    format!(
+        "{}\n\n## Active Swarm Context\n\n{}\n\n{body}\n",
+        playbook.trim_end(),
+        facts.join("\n"),
+    )
+}
+
 fn exclude_agent_files(hub: &Path) {
     let Ok(git_dir) = git::common_git_dir(hub) else {
         return;
@@ -324,14 +356,19 @@ pub fn ensure_playbook(
     session_id: &str,
     session_skills_dir: Option<&str>,
 ) -> Result<(PathBuf, PathBuf)> {
-    let workdir = git::ensure_session_worktree(&crate::store::Store::open()?, project, session_id)?;
+    let store = crate::store::Store::open()?;
+    let workdir = git::ensure_session_worktree(&store, project, session_id)?;
     let playbook = workdir.join(PLAYBOOK_REL);
     if let Some(parent) = playbook.parent() {
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
     }
     let project_state = ProjectState::load(&project.id)?;
-    std::fs::write(&playbook, playbook_md(project, &project_state))
+    let mut rendered = playbook_md(project, &project_state);
+    if let Some(swarm) = store.get_swarm_by_companion_session(session_id)? {
+        rendered = append_director_playbook(rendered, &swarm);
+    }
+    std::fs::write(&playbook, rendered)
         .map_err(|e| anyhow!("Could not write {}: {}", playbook.display(), e))?;
     let chat_format = workdir.join(CHAT_FORMAT_REL);
     std::fs::write(&chat_format, CHAT_FORMAT)
@@ -374,7 +411,7 @@ fn write_agent_files(
             repo.join("opencode.json"),
             opencode_config_json(model, PLAYBOOK_REL, mcp.as_ref())?,
         )
-        .map_err(|e| anyhow!("Could not write opencode.json: {}", e))?;
+        .map_err(|e| anyhow!("Could not write opencode.json: {e}"))?;
         None
     };
     Ok((repo, config_override))
@@ -1049,13 +1086,12 @@ impl AgentHost {
 
     pub(crate) async fn retire_idle_children(&self) -> Result<()> {
         let mut children = self.inner.lock().await;
-        for session in children.keys().cloned().collect::<Vec<_>>() {
-            if let Some(agent) = children.get(&session) {
-                agent.stop().await.with_context(|| {
-                    format!("Could not stop the idle OpenCode server for chat {session}")
-                })?;
-                children.remove(&session);
-            }
+        while let Some((session, agent)) = children.iter().next() {
+            agent.stop().await.with_context(|| {
+                format!("Could not stop the idle OpenCode server for chat {session}")
+            })?;
+            let session = session.clone();
+            children.remove(&session);
         }
         Ok(())
     }

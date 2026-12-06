@@ -336,7 +336,8 @@ fn cache() -> &'static Cache {
 }
 
 fn lock_map<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
-    map.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    map.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 fn brief_lock(key: &str) -> Arc<tokio::sync::Mutex<()>> {

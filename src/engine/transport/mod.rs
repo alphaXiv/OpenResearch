@@ -46,15 +46,12 @@ fn reply_deadline(body: &Request) -> Duration {
             | Request::SlurmQueue { .. }
             | Request::PinSource { .. }
             | Request::Cancel { .. }
-            | Request::CancelLegacy { .. }
             | Request::Cleanup { .. } => HOST_WORK,
             Request::Hello { .. }
             | Request::Inspect { .. }
             | Request::ReadLog { .. }
             | Request::ReadSignals { .. }
-            | Request::ConfigureSignals { .. }
-            | Request::SlurmCancelLegacy { .. }
-            | Request::InspectLegacy { .. } => Duration::ZERO,
+            | Request::ConfigureSignals { .. } => Duration::ZERO,
         }
 }
 const CHUNK: usize = 256 * 1024;
@@ -173,7 +170,7 @@ impl Auth {
     pub(crate) fn new(store: &Store, alias: &str) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             gate: tokio::sync::Mutex::new(()),
-            state: watch::channel(store.engine_host_auth(alias)?).0,
+            state: watch::channel(store.host_auth(alias)?).0,
         }))
     }
 
@@ -187,7 +184,7 @@ impl Auth {
         self.state.send_if_modified(|current| {
             let mut next = current.clone();
             update(&mut next);
-            result = store.save_engine_host_auth(alias, &next);
+            result = store.save_host_auth(alias, &next);
             if result.is_err() && current.blocked.is_some() && next.blocked.is_none() {
                 return false;
             }
@@ -215,7 +212,6 @@ pub struct HostConn {
 
 struct Action {
     key_only: bool,
-    keep_master: bool,
     prompt: Option<Prompt>,
     reply: oneshot::Sender<Result<()>>,
 }
@@ -242,7 +238,7 @@ impl HostConn {
         auth: Arc<Auth>,
     ) -> Result<Self> {
         let mut state = store
-            .engine_root(&config.alias, &config.root)?
+            .host_root(&config.alias, &config.root)?
             .unwrap_or_default();
         let class = auth.state.borrow().class;
         if state.status == Status::Connecting && class.is_none() && !managed(&config.alias) {
@@ -270,7 +266,7 @@ impl HostConn {
             state.cause = Some(cause.clone());
             state.next_retry_ms = None;
         }
-        if let Err(error) = store.save_engine_host(&config.alias, &config.root, &state) {
+        if let Err(error) = store.save_host_root(&config.alias, &config.root, &state) {
             eprintln!(
                 "Host {}: could not persist SSH connection state: {error:#}",
                 config.alias
@@ -336,29 +332,23 @@ impl HostConn {
     }
 
     pub async fn retry(&self) -> Result<()> {
-        self.action(None, false, false).await
+        self.action(None, false).await
     }
 
     pub async fn retry_key(&self) -> Result<()> {
-        self.action(None, true, false).await
+        self.action(None, true).await
     }
 
-    pub async fn connect_interactive(&self, prompt: Prompt, keep_master: bool) -> Result<()> {
-        self.action(Some(prompt), false, keep_master).await
+    pub async fn connect_interactive(&self, prompt: Prompt) -> Result<()> {
+        self.action(Some(prompt), false).await
     }
 
-    async fn action(
-        &self,
-        prompt: Option<Prompt>,
-        key_only: bool,
-        keep_master: bool,
-    ) -> Result<()> {
+    async fn action(&self, prompt: Option<Prompt>, key_only: bool) -> Result<()> {
         let (reply, receive) = oneshot::channel();
         self.actions
             .send(Action {
                 prompt,
                 key_only,
-                keep_master,
                 reply,
             })
             .await
@@ -428,7 +418,7 @@ impl Actor {
     fn save(&self) {
         if let Err(error) =
             self.store
-                .save_engine_host(&self.config.alias, &self.config.root, &self.state)
+                .save_host_root(&self.config.alias, &self.config.root, &self.state)
         {
             eprintln!(
                 "Host {}: could not persist SSH connection state: {error:#}",
@@ -501,11 +491,10 @@ impl Actor {
         &mut self,
         prompt: Option<Prompt>,
         approve_route: bool,
-        keep_master: bool,
     ) -> Result<ssh::Session> {
         let saved = askpass::Saved::new(&self.config.alias);
         let prompt = prompt.map(|user| saved.wrap(Some(user)));
-        let result = self.login(prompt, &saved, approve_route, keep_master).await;
+        let result = self.login(prompt, &saved, approve_route).await;
         saved.finish(result.is_ok()).await;
         result
     }
@@ -515,7 +504,6 @@ impl Actor {
         prompt: Option<Prompt>,
         #[cfg_attr(windows, allow(unused_variables))] saved: &Arc<askpass::Saved>,
         approve_route: bool,
-        #[cfg_attr(windows, allow(unused_variables))] keep_master: bool,
     ) -> Result<ssh::Session> {
         let auth = self.auth.clone();
         let _guard = auth.gate.lock().await;
@@ -537,7 +525,7 @@ impl Actor {
         }
         self.state.status = Status::Connecting;
         self.store
-            .save_engine_host(&self.config.alias, &self.config.root, &self.state)?;
+            .save_host_root(&self.config.alias, &self.config.root, &self.state)?;
         self.publish.send_replace(self.state.clone());
         let route = match ssh::route(&self.config).await {
             Ok(route) => route,
@@ -607,7 +595,7 @@ impl Actor {
                         if authenticated && !askpass.auth_prompted() {
                             self.classify(HostClass::Key);
                         }
-                        if self.auth.state.borrow().class == Some(HostClass::Key) && !keep_master {
+                        if self.auth.state.borrow().class == Some(HostClass::Key) {
                             ssh::stop_master(&self.config, &route).await?;
                         } else {
                             attach = true;
@@ -702,7 +690,7 @@ impl Actor {
             let (os, arch) = session.handshake().await?;
             if askpass
                 .as_ref()
-                .is_some_and(|bridge| bridge.auth_prompted())
+                .is_some_and(askpass::Askpass::auth_prompted)
             {
                 self.classify(HostClass::Interactive);
             } else if !attach {
@@ -749,7 +737,7 @@ impl Actor {
                 }
                 if askpass
                     .as_ref()
-                    .is_some_and(|bridge| bridge.auth_prompted())
+                    .is_some_and(askpass::Askpass::auth_prompted)
                 {
                     self.classify(HostClass::Interactive);
                 }
@@ -764,8 +752,6 @@ impl Actor {
         auth.borrow_and_update();
         let mut session: Option<ssh::Session> = None;
         let mut reader: Option<tokio::task::JoinHandle<()>> = None;
-        let mut masters: tokio::task::JoinSet<(oneshot::Sender<Result<()>>, Result<()>, bool)> =
-            tokio::task::JoinSet::new();
         let (events, mut responses) = mpsc::channel(64);
         let mut pending: BTreeMap<u64, Pending> = BTreeMap::new();
         let mut queues: [VecDeque<Call>; 4] = std::array::from_fn(|_| VecDeque::new());
@@ -779,14 +765,6 @@ impl Actor {
             let mut disconnect: Option<String> = None;
             let mut action = None;
             tokio::select! {
-                Some(completed) = masters.join_next(), if !masters.is_empty() => {
-                    if let Ok((reply, result, prompted)) = completed {
-                        if prompted {
-                            self.classify(HostClass::Interactive);
-                        }
-                        let _ = reply.send(result);
-                    }
-                }
                 changed = auth.changed() => {
                     if changed.is_err() { break; }
                     let authorization = auth.borrow_and_update().clone();
@@ -860,38 +838,6 @@ impl Actor {
                     == self.auth.state.borrow().route.as_ref()
             {
                 if let Some(action) = action.take() {
-                    #[cfg(unix)]
-                    if let (true, Some(prompt), Some(route)) = (
-                        action.keep_master,
-                        action.prompt.clone(),
-                        self.auth.state.borrow().route.clone(),
-                    ) {
-                        let config = self.config.clone();
-                        let auth = self.auth.clone();
-                        masters.spawn(async move {
-                            let mut reply = action.reply;
-                            let mut prompted = false;
-                            let connect = async {
-                                let _guard = auth.gate.lock().await;
-                                let askpass = askpass::Askpass::start(prompt).await?;
-                                let result =
-                                    ssh::master(&config, &ssh::socket(&config, &route)?, &askpass)
-                                        .await;
-                                prompted = askpass.auth_prompted();
-                                result?;
-                                publish_master(&config, &route).await;
-                                Ok(())
-                            };
-                            let result = tokio::select! {
-                                result = connect => result,
-                                _ = reply.closed() => Err(anyhow!("SSH authentication cancelled.")),
-                            };
-                            (reply, result, prompted)
-                        });
-                    } else {
-                        let _ = action.reply.send(Ok(()));
-                    }
-                    #[cfg(windows)]
                     let _ = action.reply.send(Ok(()));
                 }
             }
@@ -1039,9 +985,6 @@ impl Actor {
                         self.state.next_retry_ms = None;
                     }
                     let approve_route = next_action.as_ref().is_some_and(|action| !action.key_only);
-                    let keep_master = next_action
-                        .as_ref()
-                        .is_some_and(|action| action.keep_master);
                     let prompt = next_action.take().and_then(|action| {
                         replies.push(action.reply);
                         action.prompt
@@ -1055,7 +998,7 @@ impl Actor {
                         }
                     };
                     let result = {
-                        let attempt = self.connect(prompt, approve_route, keep_master);
+                        let attempt = self.connect(prompt, approve_route);
                         tokio::pin!(attempt);
                         loop {
                             tokio::select! {
@@ -1086,15 +1029,7 @@ impl Actor {
                             .is_some_and(|action| !action.key_only)
                         && ssh::route(&self.config).await.ok().as_ref()
                             != self.auth.state.borrow().route.as_ref();
-                    if queued_action.is_some()
-                        && (result.is_err()
-                            || unapproved
-                            || cfg!(unix)
-                                && !keep_master
-                                && queued_action
-                                    .as_ref()
-                                    .is_some_and(|action| action.keep_master))
-                    {
+                    if queued_action.is_some() && (result.is_err() || unapproved) {
                         next_action = queued_action;
                         continue;
                     }

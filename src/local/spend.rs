@@ -134,15 +134,10 @@ pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<Cha
     let mut spent: BTreeMap<String, u64> = BTreeMap::new();
     let mut unpriced = 0;
     for run in &runs {
-        match (&run.billed, running_time(run, now), &run.quote) {
-            (Some(billed), ..) => {
-                *spent.entry(billed.currency.clone()).or_default() += billed.micros
-            }
-            (None, Some((start, end)), Some(quote)) => {
-                *spent.entry(quote.currency.clone()).or_default() += cost(quote, end - start)
-            }
-            (None, None, _) if !run.finished => {}
-            _ => unpriced += 1,
+        match run_cost(run, now) {
+            Some(Cost { currency, micros }) => *spent.entry(currency).or_default() += micros,
+            None if run.finished || run.started_at.is_some() => unpriced += 1,
+            None => {}
         }
     }
     let largest = spent.into_iter().max_by_key(|(_, micros)| *micros);
@@ -153,6 +148,31 @@ pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<Cha
         running: runs.iter().any(|run| !run.finished),
         unpriced,
     }))
+}
+
+pub(crate) fn compute_cost_usd(store: &Store, chat_id: &str, since: i64, now: i64) -> Result<u64> {
+    Ok(store
+        .billed_runs(&BILLED, since, Some(chat_id))?
+        .iter()
+        .filter(|run| run.created_at >= since)
+        .filter_map(|run| run_cost(run, now))
+        .filter(|cost| cost.currency == "USD")
+        .map(|cost| cost.micros)
+        .sum())
+}
+
+fn run_cost(run: &BilledRun, now: i64) -> Option<Cost> {
+    match (&run.billed, running_time(run, now), &run.quote) {
+        (Some(billed), ..) => Some(Cost {
+            currency: billed.currency.clone(),
+            micros: billed.micros,
+        }),
+        (None, Some((start, end)), Some(quote)) => Some(Cost {
+            currency: quote.currency.clone(),
+            micros: cost(quote, end - start),
+        }),
+        _ => None,
+    }
 }
 
 fn running_time(run: &BilledRun, now: i64) -> Option<(i64, i64)> {

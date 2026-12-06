@@ -14,7 +14,7 @@ Agents are taught that a run's command and environment are a fixed contract inhe
 
 **A backend never sees the project's history.** It gets one archive of the recorded commit, extracted into the run's own directory, and never clones the repository or touches an agent's worktree. Uncommitted edits do not ship.
 
-1. `orx exp run` calls `POST /api/v2/runs` on this data directory's `orx up`, found through an owner-only descriptor and an HMAC hello, or started headless (`src/commands/remote_host.rs`). The CLI never launches a run itself.
+1. `orx exp run` calls `POST /api/runs` on this data directory's `orx up`, found through an owner-only descriptor and an HMAC hello, or started headless (`src/commands/remote_host.rs`). The CLI never launches a run itself.
 2. `orx up` archives the experiment branch's commit and stores it once under its SHA-256 (`src/compute.rs`).
 3. It records the pending run, its snapshot identity and which chat asked.
 4. The backend launches, and the handle it returns is saved on the run.
@@ -105,7 +105,7 @@ Agents are taught to end their turn after launching: a blocking wait would die w
 
 ### Runs from 0.2.x
 
-orx 0.2 launched runs under a detached `orx supervise`; orx no longer launches that way. Such a run stays with its supervisor until it ends and its supervisor locks are free ([storage](storage.md)), and the engine only reads it until then; afterwards it adopts the run, keeping its original descriptor and stop semantics (`src/engine/legacy.rs`).
+orx 0.2 launched runs under a detached `orx supervise`; orx no longer launches that way, and nothing watches those supervisors. Importing `orx.db` marks each 0.2.x run that had not finished as lost, with a reason that tells the user its process may still be running ([storage](storage.md)). Finished 0.2.x runs keep their original descriptor, so their logs and results read as before and their remote files are still cleaned up.
 
 ## Results
 

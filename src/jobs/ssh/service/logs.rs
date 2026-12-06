@@ -1,21 +1,14 @@
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use base64::Engine;
-use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde::Deserialize;
 
-use super::transport::Session;
 use crate::error::{anyhow, Result};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Deserialize)]
 struct Cursor {
     generation: String,
-    identity: String,
-    boundary: String,
     bytes: u64,
-    #[serde(default)]
-    replay_until: Option<u64>,
 }
 
 struct Paths {
@@ -29,9 +22,6 @@ impl Paths {
     }
     fn cursor(&self) -> PathBuf {
         self.base.with_extension("cursor.json")
-    }
-    fn pending(&self) -> PathBuf {
-        self.base.with_extension("pending.json")
     }
     fn lock(&self) -> Result<fd_lock::RwLock<std::fs::File>> {
         std::fs::create_dir_all(
@@ -60,134 +50,6 @@ fn load(path: &Path) -> Result<Option<Cursor>> {
         Err(error) => Err(error.into()),
     }
 }
-fn save(path: &Path, cursor: &Cursor) -> Result<()> {
-    crate::local::git::atomic_write_with_mode(path, &serde_json::to_vec(cursor)?, Some(0o600))?;
-    #[cfg(unix)]
-    std::fs::File::open(
-        path.parent()
-            .ok_or_else(|| anyhow!("Missing cursor directory"))?,
-    )?
-    .sync_all()?;
-    Ok(())
-}
-
-pub(super) async fn collect(session: &Session, run: &str, dir: &str) -> Result<Value> {
-    uuid::Uuid::parse_str(run)?;
-    let paths = Paths::new(run);
-    let published = load(&paths.cursor())?;
-    let pending = load(&paths.pending())?.filter(|pending| {
-        published
-            .as_ref()
-            .is_none_or(|published| published.generation != pending.generation)
-    });
-    let previous = pending.as_ref().or(published.as_ref());
-    let chunk = session
-        .request(json!({"op":"log", "dir":dir,
-        "offset":previous.map_or(0, |cursor| cursor.bytes),
-        "identity":previous.map(|cursor| &cursor.identity),
-        "boundary":previous.map(|cursor| &cursor.boundary)}))
-        .await?;
-    persist(&paths, published, pending, chunk)
-}
-
-fn persist(
-    paths: &Paths,
-    published: Option<Cursor>,
-    pending: Option<Cursor>,
-    chunk: Value,
-) -> Result<Value> {
-    let mut lock = paths.lock()?;
-    let _guard = lock.write()?;
-    let previous = pending.as_ref().or(published.as_ref());
-    if chunk["missing"] == true {
-        return Err(anyhow!(
-            "Remote log is not available yet; retaining the last collected log."
-        ));
-    }
-    let reset = chunk["reset"] == true || previous.is_none();
-    let offset = chunk["offset"]
-        .as_u64()
-        .ok_or_else(|| anyhow!("Invalid remote log offset"))?;
-    let bytes = base64::engine::general_purpose::STANDARD.decode(
-        chunk["data"]
-            .as_str()
-            .ok_or_else(|| anyhow!("Missing log bytes"))?,
-    )?;
-    if bytes.len() > 256 * 1024 {
-        return Err(anyhow!("Remote log chunk exceeds limit"));
-    }
-    let mut cursor = if reset {
-        Cursor {
-            generation: uuid::Uuid::new_v4().to_string(),
-            identity: String::new(),
-            boundary: String::new(),
-            bytes: 0,
-            replay_until: chunk["size"].as_u64(),
-        }
-    } else {
-        previous
-            .cloned()
-            .ok_or_else(|| anyhow!("Missing durable log cursor"))?
-    };
-    if offset != cursor.bytes {
-        return Err(anyhow!("Remote log offset changed unexpectedly"));
-    }
-    let path = paths.version(&cursor.generation)?;
-    std::fs::create_dir_all(
-        path.parent()
-            .ok_or_else(|| anyhow!("Missing log directory"))?,
-    )?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)?;
-    file.set_len(cursor.bytes)?;
-    file.seek(SeekFrom::Start(cursor.bytes))?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    cursor.bytes += bytes.len() as u64;
-    cursor.identity = chunk["identity"]
-        .as_str()
-        .ok_or_else(|| anyhow!("Missing remote log identity"))?
-        .to_owned();
-    cursor.boundary = chunk["boundary"]
-        .as_str()
-        .ok_or_else(|| anyhow!("Missing remote log boundary"))?
-        .to_owned();
-    let eof = chunk["eof"] == true;
-    let replacing = reset || pending.is_some();
-    if replacing && cursor.replay_until.is_none() {
-        cursor.replay_until = chunk["size"].as_u64();
-    }
-    let publish = eof || cursor.replay_until.is_some_and(|end| cursor.bytes >= end);
-    if replacing && !publish {
-        save(&paths.pending(), &cursor)?;
-    } else {
-        if replacing {
-            match std::fs::remove_file(paths.pending()) {
-                Ok(()) => {}
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error.into()),
-            }
-        }
-        cursor.replay_until = None;
-        save(&paths.cursor(), &cursor)?;
-    }
-    for obsolete in [
-        pending.as_ref(),
-        if publish { published.as_ref() } else { None },
-    ]
-    .into_iter()
-    .flatten()
-    {
-        if obsolete.generation != cursor.generation {
-            let _ = std::fs::remove_file(paths.version(&obsolete.generation)?);
-        }
-    }
-    Ok(json!({"eof":eof, "generation":cursor.generation, "bytes":cursor.bytes}))
-}
-
 pub(crate) struct Snapshot {
     pub generation: String,
     pub offset: u64,
@@ -270,12 +132,12 @@ pub(crate) fn open_current(base: PathBuf) -> Result<(std::fs::File, PathBuf, u64
             Err(error) => return Err(error.into()),
         };
     let (path, size) = if let Some(cursor) = engine_cursor {
-        (paths.base.clone(), cursor.offset)
+        (paths.base, cursor.offset)
     } else {
         match load(&paths.cursor())? {
             Some(cursor) => (paths.version(&cursor.generation)?, cursor.bytes),
             None => {
-                let path = paths.base.clone();
+                let path = paths.base;
                 let size = std::fs::metadata(&path)?.len();
                 (path, size)
             }

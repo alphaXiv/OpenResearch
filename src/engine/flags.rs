@@ -2,10 +2,9 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
-use super::Phase;
 use crate::error::Result;
 use crate::store::{
-    flag_ask_dedupe, FlagEvent, FlagNotice, NewFlag, Store, StoredChatSession, StoredRun,
+    flag_ask_dedupe, FlagEvent, FlagWake, NewFlag, Store, StoredChatSession, StoredRun,
 };
 
 pub(crate) const UNTRUSTED: &str =
@@ -25,12 +24,7 @@ pub(crate) fn new_id() -> String {
 }
 
 fn home(store: &Store, run: &StoredRun) -> Result<Option<StoredChatSession>> {
-    let ids = run
-        .chat_session_id
-        .clone()
-        .into_iter()
-        .chain(store.run_subscribers(&run.id)?);
-    for id in ids {
+    for id in store.run_followers(&run.id)? {
         if let Some(chat) = store.get_chat_session(&id)? {
             return Ok(Some(chat));
         }
@@ -50,7 +44,7 @@ pub(crate) fn settled(flag: &Value) -> bool {
     matches!(flag["state"].as_str(), Some("kept" | "stopped"))
 }
 
-fn carried(notice: &FlagNotice, asked: bool) -> &'static str {
+fn carried(notice: &FlagWake, asked: bool) -> &'static str {
     let working = matches!(
         notice.turn.as_deref(),
         Some("preparing" | "retrying" | "running")
@@ -71,13 +65,13 @@ fn carried(notice: &FlagNotice, asked: bool) -> &'static str {
 const REMIND: &str = "remind";
 const AFTER_RESULT: &str = "result";
 
-fn own(notice: &FlagNotice, flag: &str) -> bool {
+fn own(notice: &FlagWake, flag: &str) -> bool {
     notice.flag_id == flag
         && (matches!(notice.dedupe.as_str(), "initial" | REMIND | AFTER_RESULT)
             || notice.dedupe.starts_with("resume:"))
 }
 
-fn needs_redelivery(notice: &FlagNotice) -> bool {
+fn needs_redelivery(notice: &FlagWake) -> bool {
     match notice.turn.as_deref() {
         Some("preparing" | "retrying" | "running" | "completed") => false,
         Some("interrupted") => true,
@@ -90,9 +84,9 @@ pub(crate) fn read(store: &Store, run: &StoredRun) -> Result<Vec<Value>> {
     if events.is_empty() {
         return Ok(Vec::new());
     }
-    let notices = store.run_flag_notices(&run.id)?;
+    let notices = store.run_flag_wakes(&run.id)?;
     let home = home(store, run)?;
-    let live = !Phase::parse(&run.status).is_some_and(Phase::is_terminal);
+    let live = !crate::store::is_terminal_status(&run.status);
     let accepted = store
         .engine_run_state(&run.id)?
         .and_then(|state| state.cancel_accepted_at);
@@ -110,7 +104,7 @@ pub(crate) fn read(store: &Store, run: &StoredRun) -> Result<Vec<Value>> {
         None
     };
     let home_active = home.as_ref().is_some_and(active);
-    let at_home = |notice: &&FlagNotice| {
+    let at_home = |notice: &&FlagWake| {
         home.as_ref()
             .is_some_and(|chat| chat.id == notice.chat_session_id)
     };
@@ -214,7 +208,7 @@ pub(crate) fn carry_cut_flags(
     if !active(chat) {
         return Ok(Vec::new());
     }
-    store.retire_unconfirmed_flag_attachments(Some(&chat.id), now)?;
+    store.retire_unconfirmed_flag_wakes(Some(&chat.id), now)?;
 
     let mut bodies = Vec::new();
     for run_id in store.flag_follow_up_runs(Some((&chat.id, client_turn_id)))? {
@@ -222,7 +216,7 @@ pub(crate) fn carry_cut_flags(
             continue;
         };
         let events = store.run_flag_events(&run_id)?;
-        let notices = store.run_flag_notices(&run_id)?;
+        let notices = store.run_flag_wakes(&run_id)?;
         for (id, flag) in unrouted(&events) {
             let latest = notices
                 .iter()
@@ -243,7 +237,8 @@ pub(crate) fn carry_cut_flags(
                 } else {
                     wake(&run, flag, false)
                 };
-                store.attach_flag_notice(&run_id, &chat.id, id, &body, client_turn_id, now)?;
+                let dedupe = format!("resume:{client_turn_id}");
+                store.insert_flag_wake(&run_id, &chat.id, id, &dedupe, &body, now)?;
                 bodies.push(body);
             }
         }
@@ -267,7 +262,7 @@ pub(crate) fn follow_up_flags(store: &Store, now: i64) -> Result<()> {
             continue;
         };
         let events = store.run_flag_events(&run_id)?;
-        let notices = store.run_flag_notices(&run_id)?;
+        let notices = store.run_flag_wakes(&run_id)?;
         let mut changed = false;
         for (id, flag) in unrouted(&events) {
             let chats: BTreeSet<&str> = notices
@@ -296,7 +291,7 @@ pub(crate) fn follow_up_flags(store: &Store, now: i64) -> Result<()> {
                 });
                 if latest.retired
                     && !latest.claimed
-                    && Phase::parse(&run.status).is_some_and(Phase::is_terminal)
+                    && crate::store::is_terminal_status(&run.status)
                 {
                     let ended = run.ended_at.unwrap_or(run.updated_at);
                     let body = if reminded {
@@ -370,7 +365,7 @@ pub(crate) fn open(flags: &[Value]) -> Option<&Value> {
 
 pub(crate) fn wakes(store: &Store, run: &StoredRun, flag: &Value) -> Result<Vec<(String, String)>> {
     let mut wakes = Vec::new();
-    for id in store.run_subscribers(&run.id)? {
+    for id in store.run_followers(&run.id)? {
         if store
             .get_chat_session(&id)?
             .is_some_and(|chat| active(&chat))
@@ -485,7 +480,7 @@ fn review_steps(run: &StoredRun, flag: &Value, asked: bool) -> String {
     } else {
         "Settle this review before ending the turn."
     };
-    let action = if Phase::parse(&run.status).is_some_and(Phase::is_terminal) {
+    let action = if crate::store::is_terminal_status(&run.status) {
         format!(
             "Run {id} has ended ({}). Check its result and say what you found. \
              If it does not stand, fix experiment {exp} and run it again.",
@@ -516,7 +511,7 @@ fn tuning(run: &StoredRun, flag: &Value) -> String {
              `::orx:: {\"phase\":\"eval\",\"step\":1,\"of\":10}` and advancing steps."
                 .into()
         }
-        Some("look") if !Phase::parse(&run.status).is_some_and(Phase::is_terminal) => format!(
+        Some("look") if !crate::store::is_terminal_status(&run.status) => format!(
             "For recurring watcher noise, read `orx exp view get {exp} --json` and use \
              `orx exp view set {exp} --config PATH` to edit the brief's `noise` or `worth_a_flag`, \
              or increase `watch.minGapS` to space out change-triggered looks. Changes apply to the \

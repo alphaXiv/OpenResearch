@@ -1,4 +1,4 @@
-use crate::error::{anyhow, Result};
+use crate::error::Result;
 use crate::store::{Store, StoredRun};
 
 pub(crate) static LABELS: std::sync::LazyLock<std::collections::HashMap<String, String>> =
@@ -7,101 +7,102 @@ pub(crate) static LABELS: std::sync::LazyLock<std::collections::HashMap<String, 
             .expect("English message catalog")
     });
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: String,
     pub experiment_id: String,
     pub status: String,
-    pub contact: crate::store::Contact,
-    #[serde(default)]
-    pub cancelling: bool,
-    #[serde(default)]
-    pub cancel_unconfirmed: Option<Vec<u32>>,
-    #[serde(default)]
-    pub waiting_reason: Option<String>,
-    #[serde(default)]
-    pub cancel_error: Option<String>,
-    pub host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub commit_sha: Option<String>,
-    pub duration_secs: i64,
-    pub updated_display: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub result_markdown: Option<String>,
-    pub cancel_reason: Option<String>,
-    #[serde(default)]
-    pub log_error: Option<String>,
-    #[serde(default)]
+    pub updated_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<i64>,
-    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i64>,
-}
-
-impl From<&StoredRun> for Run {
-    fn from(run: &StoredRun) -> Self {
-        Run {
-            id: run.id.clone(),
-            experiment_id: run.experiment_id.clone(),
-            status: run.status.clone(),
-            contact: crate::store::Contact::Live,
-            cancelling: run.cancel_requested
-                && !crate::engine::Phase::parse(&run.status)
-                    .is_some_and(crate::engine::Phase::is_terminal),
-            cancel_unconfirmed: None,
-            waiting_reason: None,
-            cancel_error: None,
-            host: None,
-            commit_sha: run.commit_sha.clone(),
-            duration_secs: crate::local::run_duration_ms(run, None) / 1000,
-            updated_display: crate::local::fmt_ago(run.updated_at),
-            result_markdown: run.result_markdown.clone(),
-            cancel_reason: run.cancel_reason.clone(),
-            log_error: None,
-            started_at: None,
-            exit_code: run.exit_code,
-        }
-    }
+    pub contact: Option<crate::store::Contact>,
+    pub cancelling: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_error: Option<String>,
+    pub cancel_unconfirmed: Option<Vec<u32>>,
+    pub waiting_reason: Option<String>,
+    pub host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cancel_reason: Option<String>,
+    pub created_at: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub log_error: Option<String>,
 }
 
 impl Run {
+    pub(crate) fn new(store: &Store, run: &StoredRun) -> Result<Self> {
+        let state = store
+            .engine_run_state(&run.id)?
+            .filter(|_| crate::engine::is_engine_row(run));
+        let started_at = state.as_ref().and_then(|state| state.started_at);
+        let accepted = state
+            .as_ref()
+            .is_some_and(|state| state.cancel_accepted_at.is_some());
+        let (contact, cancel_unconfirmed, waiting_reason) = match state {
+            Some(state) => (
+                Some(state.contact).filter(|contact| *contact != crate::store::Contact::Live),
+                state.cancel_unconfirmed,
+                state.waiting_reason,
+            ),
+            None => (None, None, None),
+        };
+        Ok(Self {
+            id: run.id.clone(),
+            experiment_id: run.experiment_id.clone(),
+            status: run.status.clone(),
+            commit_sha: run.commit_sha.clone(),
+            result_markdown: match run.result_markdown.as_deref() {
+                Some(text) if run.status == "failed" => Some(reason_words(text)),
+                text => text.map(str::to_owned),
+            },
+            updated_at: run.updated_at,
+            started_at,
+            exit_code: run.exit_code,
+            contact,
+            cancelling: !crate::store::is_terminal_status(&run.status)
+                && (run.cancel_requested || accepted),
+            cancel_error: crate::commands::up::api_v2::cancel_error(&run.id),
+            cancel_unconfirmed,
+            waiting_reason,
+            host: crate::commands::up::run_host(store, run)?,
+            cancel_reason: run.cancel_reason.clone(),
+            created_at: run.created_at,
+            ended_at: run.ended_at,
+            log_error: None,
+        })
+    }
+
     pub(crate) fn from_store(store: &Store, stored: &StoredRun) -> Result<Self> {
-        let mut run = Self::with_store_state(store, stored)?;
+        let mut run = Self::new(store, stored)?;
         let silent = run
             .result_markdown
             .as_deref()
             .is_none_or(|text| text.trim().is_empty());
         if run.status == "failed" && silent {
-            run.log_error = store
-                .recent_log(&stored.id, 64 * 1024)
-                .ok()
-                .and_then(|log| {
-                    crate::store::last_error(&log)
-                        .filter(|line| crate::local::share::find_secret(line).is_none())
-                        .map(str::to_owned)
-                });
+            run.log_error =
+                crate::engine::notify::recent_log(store.data_dir(), &stored.id, 64 * 1024)
+                    .ok()
+                    .and_then(|log| {
+                        last_error(&log)
+                            .filter(|line| crate::local::share::find_secret(line).is_none())
+                            .map(str::to_owned)
+                    });
         }
-        Ok(run)
-    }
-
-    pub(crate) fn with_store_state(store: &Store, stored: &StoredRun) -> Result<Self> {
-        let mut run = Self::from(stored);
-        if let Some(state) = store.engine_run_state(&stored.id)? {
-            run.cancelling |= state.cancel_accepted_at.is_some()
-                && !crate::engine::Phase::parse(&stored.status)
-                    .is_some_and(crate::engine::Phase::is_terminal);
-            run.contact = state.contact;
-            run.cancel_unconfirmed = state.cancel_unconfirmed;
-            run.waiting_reason = state.waiting_reason;
-            run.started_at = state.started_at;
-            run.duration_secs = crate::local::run_duration_ms(stored, state.started_at) / 1000;
-        }
-        run.cancel_error = crate::commands::up::api_v2::cancel_error(&stored.id);
-        run.host = crate::commands::up::run_host(store, stored)?;
         Ok(run)
     }
 
     pub fn contact_detail(&self) -> Option<String> {
         use crate::store::Contact;
-        let (contact, since, cause) = match &self.contact {
+        let (contact, since, cause) = match self.contact.as_ref()? {
             Contact::Live | Contact::Stopping { .. } => return None,
             Contact::Unreachable { since, cause } => ("unreachable", since, cause),
             Contact::NeedsAuth { since, cause } => ("needs_auth", since, cause),
@@ -111,6 +112,15 @@ impl Run {
             "contact: {contact}, since {}: {cause}",
             crate::telemetry::iso8601_utc(*since)
         ))
+    }
+
+    pub fn duration_secs(&self) -> i64 {
+        crate::local::elapsed_ms(
+            &self.status,
+            self.started_at.unwrap_or(self.created_at),
+            self.updated_at,
+            self.ended_at,
+        ) / 1000
     }
 
     pub fn never_started(&self) -> bool {
@@ -124,7 +134,7 @@ impl Run {
 
     pub fn display_status(&self) -> std::borrow::Cow<'_, str> {
         if self.status == "cancelled" {
-            if let crate::store::Contact::Stopping { count, .. } = self.contact {
+            if let Some(crate::store::Contact::Stopping { count, .. }) = self.contact {
                 let host = self.host.as_deref().unwrap_or("localhost");
                 let key = if count == 1 {
                     "status_stopping_one"
@@ -146,9 +156,11 @@ impl Run {
                 || self.cancel_error.is_some()
                 || matches!(
                     self.contact,
-                    crate::store::Contact::Unreachable { .. }
-                        | crate::store::Contact::NeedsAuth { .. }
-                        | crate::store::Contact::Unreconciled { .. }
+                    Some(
+                        crate::store::Contact::Unreachable { .. }
+                            | crate::store::Contact::NeedsAuth { .. }
+                            | crate::store::Contact::Unreconciled { .. }
+                    )
                 );
             let key = if pending {
                 "status_cancellation_pending"
@@ -162,19 +174,20 @@ impl Run {
 
     pub fn next_step(&self) -> Option<String> {
         use crate::store::Contact;
-        if crate::engine::Phase::parse(&self.status).is_some_and(crate::engine::Phase::is_terminal)
-        {
+        if crate::store::is_terminal_status(&self.status) {
             return None;
         }
         let abandon = format!("if the job is gone for good, `orx exp abandon {}`", self.id);
         match (&self.contact, self.host.as_deref()) {
-            (Contact::NeedsAuth { .. }, Some(host)) => Some(format!(
+            (Some(Contact::NeedsAuth { .. }), Some(host)) => Some(format!(
                 "next: `orx compute connect ssh --host {host}` to sign in again; {abandon}."
             )),
             (
-                Contact::Unreachable { .. }
-                | Contact::NeedsAuth { .. }
-                | Contact::Unreconciled { .. },
+                Some(
+                    Contact::Unreachable { .. }
+                    | Contact::NeedsAuth { .. }
+                    | Contact::Unreconciled { .. },
+                ),
                 _,
             ) => Some(format!("next: {abandon}.")),
             _ if self.cancel_error.is_some() => Some(format!(
@@ -205,7 +218,7 @@ impl Run {
             return None;
         }
         match self.result_markdown.as_deref().map(str::trim) {
-            Some(reason) if !reason.is_empty() => Some(format!("reason: {}", reason_words(reason))),
+            Some(reason) if !reason.is_empty() => Some(format!("reason: {reason}")),
             _ => Some(match &self.log_error {
                 Some(line) => format!(
                     "reason: last error in the log: `{line}` (see `orx logs {}` for the log path and a tail preview)",
@@ -274,67 +287,36 @@ pub(crate) fn reason_words(text: &str) -> String {
     message
 }
 
-pub enum DescInput {
-    Set(String),
-    Get,
-}
-
-impl DescInput {
-    pub async fn resolve(set: Option<String>, stdin: bool) -> Result<Self> {
-        use tokio::io::AsyncReadExt as _;
-        match (set, stdin) {
-            (Some(_), true) => Err(anyhow!("Pass either --set or --stdin, not both.")),
-            (Some(text), false) => Ok(DescInput::Set(text)),
-            (None, true) => {
-                let mut buffer = String::new();
-                tokio::io::stdin().read_to_string(&mut buffer).await?;
-                Ok(DescInput::Set(buffer))
-            }
-            (None, false) => Ok(DescInput::Get),
+pub(crate) fn last_error(log: &str) -> Option<&str> {
+    let lines: Vec<&str> = log
+        .lines()
+        .map(str::trim_end)
+        .filter(|line| !line.trim_start().starts_with("::orx::"))
+        .collect();
+    let traceback = lines
+        .iter()
+        .rposition(|line| line.starts_with("Traceback (most recent call last)"));
+    if let Some(at) = traceback {
+        let exception = lines[at + 1..]
+            .iter()
+            .find(|line| !line.is_empty() && !line.starts_with(char::is_whitespace));
+        if exception.is_some() {
+            return exception.copied();
         }
     }
-}
-
-pub struct ProjectEdit {
-    pub name: Option<String>,
-    pub run_command: Option<String>,
-}
-
-#[derive(serde::Deserialize)]
-pub struct RunListing {
-    pub runs: Vec<Run>,
-    pub titles: std::collections::HashMap<String, String>,
-}
-
-pub struct CreateExperimentSpec {
-    pub title: String,
-    pub parent: Option<String>,
-    pub baseline: bool,
-    pub description: Option<String>,
-    pub run_command: Option<String>,
-}
-
-pub(crate) fn resolve_project(store: Store, project_id: Option<&str>) -> Result<LocalPlane> {
-    let project = crate::local::resolve::resolve_project_or_current(&store, project_id)?;
-    Ok(LocalPlane {
-        store,
-        id: project.id.clone(),
-        project: Some(project),
-        experiment: None,
+    const NAMES: [&str; 6] = [
+        "error",
+        "exception",
+        "fatal",
+        "panicked",
+        "killed",
+        "segmentation fault",
+    ];
+    lines.iter().rev().copied().find(|line| {
+        let lower = line.to_lowercase();
+        NAMES.iter().any(|name| lower.contains(name))
     })
 }
 
-pub(crate) fn resolve_experiment(store: Store, exp_id: &str) -> Result<LocalPlane> {
-    let experiment = crate::local::resolve::resolve_experiment(&store, exp_id)?;
-    Ok(LocalPlane {
-        store,
-        project: None,
-        experiment: Some(experiment),
-        id: exp_id.to_string(),
-    })
-}
-
-mod checkout_hint;
+pub(crate) mod checkout_hint;
 pub(crate) mod local_plane;
-
-pub(crate) use local_plane::LocalPlane;

@@ -1,9 +1,12 @@
 use std::mem::discriminant;
 use std::time::Duration;
 
+use diesel::prelude::*;
+
 use super::bus::RunEvent;
 use super::{load, phase_of, CancelOutcome, Engine, Handle, Observation, Phase};
 use crate::error::{anyhow, Result};
+use crate::store::schema::runs;
 use crate::store::{Contact, EngineRunState, StoredRun, ATTENTION, RECOVERED, TERMINAL};
 
 const OUTAGE_ATTENTION: Duration = Duration::from_secs(10 * 60);
@@ -262,10 +265,8 @@ impl Engine {
             }
             return Ok(());
         }
+        super::locks::hold(run_id);
         if let Observation::Lingering { pids } = observation {
-            if !self.own(run_id)? {
-                return Ok(());
-            }
             if pids.is_empty() {
                 return self.commit(run_id, |phase, state| {
                     if is_tombstone(phase, &state.contact) {
@@ -278,9 +279,6 @@ impl Engine {
             let body = format!("[orx] Run `{run_id}` finished with lingering processes {pids:?}. Cleanup can stop them.");
             return self.attention(run_id, "lingering", &body);
         }
-        if !self.own(run_id)? {
-            return Ok(());
-        }
         let (row, state) = load(&self.store(), run_id)?;
         if matches!(observation, Observation::Running { .. })
             && phase_of(&row)? == Phase::Running
@@ -289,13 +287,7 @@ impl Engine {
         {
             return Ok(());
         }
-        let hosted = match super::handle_of(&row) {
-            Some(Handle::Api { .. }) => true,
-            Some(Handle::Legacy { descriptor }) => {
-                super::adapters::api::provider(&descriptor.kind).is_ok()
-            }
-            _ => false,
-        };
+        let hosted = matches!(super::handle_of(&row), Some(Handle::Api { .. }));
         let now = self.clock.wall_ms();
         self.commit(run_id, |phase, state| {
             let verifying = self
@@ -354,9 +346,7 @@ impl Engine {
     }
 
     pub fn unreconciled(&self, run_id: &str, error: &crate::error::Error) -> Result<()> {
-        if !self.own(run_id)? {
-            return Ok(());
-        }
+        super::locks::hold(run_id);
         let since = self.clock.wall_ms();
         let detail = format!("{error:#}");
         self.commit(run_id, |phase, _| {
@@ -375,7 +365,7 @@ impl Engine {
             let store = self.store();
             let tx = store.begin_immediate()?;
             let mut chats = Vec::new();
-            for chat in store.run_subscribers(run_id)? {
+            for chat in store.run_followers(run_id)? {
                 if store.insert_run_notice(
                     run_id,
                     &chat,
@@ -397,18 +387,9 @@ impl Engine {
     }
 
     pub(super) fn apply_cancel(&self, run: &StoredRun, outcome: CancelOutcome) -> Result<()> {
-        let now = self.clock.wall_ms();
-        let legacy_note = super::legacy::cancel_note(run);
         self.commit(&run.id, |phase, _| match &outcome {
             CancelOutcome::Verified if phase.is_terminal() => Change::contact(Contact::Live),
-            CancelOutcome::Verified => Change::terminal(Phase::Cancelled, legacy_note.clone()),
-            CancelOutcome::Survivors { count } => Change {
-                contact: Some(Contact::Stopping {
-                    since: now,
-                    count: *count,
-                }),
-                ..Change::terminal(Phase::Cancelled, legacy_note.clone())
-            },
+            CancelOutcome::Verified => Change::terminal(Phase::Cancelled, None),
             CancelOutcome::Undelivered { .. } | CancelOutcome::Pending => Change::default(),
         })
     }
@@ -454,7 +435,7 @@ impl Engine {
                         status: phase.as_str().into(),
                         ..run.clone()
                     };
-                    Some(store.terminal_evidence(&prospective)?)
+                    Some(super::notify::terminal_evidence(&store, &prospective)?)
                 } else {
                     None
                 };
@@ -488,12 +469,11 @@ impl Engine {
                         .cancel_unconfirmed
                         .as_ref()
                         .and_then(Option::as_ref)
-                        .map(serde_json::to_string)
+                        .map(serde_json::to_value)
                         .transpose()?;
-                    tx.execute(
-                        "UPDATE runs SET cancel_unconfirmed = ?2 WHERE id = ?1",
-                        rusqlite::params![run_id, unconfirmed],
-                    )?;
+                    diesel::update(runs::table.find(run_id))
+                        .set(runs::cancel_unconfirmed.eq(unconfirmed))
+                        .execute(&mut *store.conn())?;
                 }
                 if let Some(reason) = &change.reason {
                     store.set_result_markdown(run_id, reason)?;
@@ -509,8 +489,7 @@ impl Engine {
             if moved && !recorded {
                 let started_at = change.started_at.filter(|_| super::is_engine_row(&run));
                 if phase.is_terminal() && super::handle_of(&run).is_some() {
-                    store.queue_log_collection(run_id)?;
-                    store.queue_signal_collection(run_id)?;
+                    store.queue_collections(run_id)?;
                 }
                 store.set_engine_phase(
                     run_id,
@@ -521,10 +500,12 @@ impl Engine {
                     started_at,
                 )?;
             } else if is_tombstone(old_phase, &state.contact) && change.finished_at.is_some() {
-                tx.execute(
-                    "UPDATE runs SET ended_at = ?2, exit_code = COALESCE(?3, exit_code) WHERE id = ?1",
-                    rusqlite::params![run_id, ended_at, change.exit_code],
-                )?;
+                diesel::update(runs::table.find(run_id))
+                    .set((
+                        runs::ended_at.eq(ended_at),
+                        change.exit_code.map(|code| runs::exit_code.eq(code)),
+                    ))
+                    .execute(&mut *store.conn())?;
             }
 
             let waiting = match phase {
@@ -536,10 +517,9 @@ impl Engine {
             };
             let waiting_changed = waiting != state.waiting_reason;
             if waiting_changed {
-                tx.execute(
-                    "UPDATE runs SET waiting_reason = ?2 WHERE id = ?1",
-                    rusqlite::params![run_id, waiting],
-                )?;
+                diesel::update(runs::table.find(run_id))
+                    .set(runs::waiting_reason.eq(&waiting))
+                    .execute(&mut *store.conn())?;
             }
 
             let settled = phase.is_terminal() && !moved && state.contact == Contact::Live;
@@ -561,10 +541,16 @@ impl Engine {
 
             let terminal_body = evidence
                 .filter(|_| moved && phase.is_terminal())
-                .map(|evidence| store.render_terminal_notice(&load(&store, run_id)?.0, evidence))
+                .map(|evidence| {
+                    super::notify::render_terminal_notice(
+                        &store,
+                        &load(&store, run_id)?.0,
+                        evidence,
+                    )
+                })
                 .transpose()?;
             let mut chats = Vec::new();
-            for chat in store.run_subscribers(run_id)? {
+            for chat in store.run_followers(run_id)? {
                 let notice = if let Some(body) = &terminal_body {
                     store.settle_outage_notice(run_id, &chat)?;
                     Some((TERMINAL, body.clone()))
@@ -588,9 +574,10 @@ impl Engine {
                             && !matches!(contact, Contact::Unreachable { .. }));
                     raise.then(|| {
                         let mut body = attention_body(run_id, &contact);
-                        if matches!(contact, Contact::NeedsAuth { .. } | Contact::Unreachable { .. })
-                            && (matches!(super::handle_of(&run), Some(Handle::OpenResearch { .. }))
-                                || matches!(super::handle_of(&run), Some(Handle::Legacy { descriptor }) if descriptor.kind == "openresearch_job"))
+                        if matches!(
+                            contact,
+                            Contact::NeedsAuth { .. } | Contact::Unreachable { .. }
+                        ) && matches!(super::handle_of(&run), Some(Handle::OpenResearch { .. }))
                         {
                             body.push(' ');
                             body.push_str(&crate::plane::LABELS["run_notice_rental_billing"]);
@@ -642,7 +629,7 @@ impl Engine {
                 memory.cancels_sent.remove(run_id);
                 memory.cancel_errors.remove(run_id);
                 memory.verifying.remove(run_id);
-                memory.locks.release(run_id);
+                super::locks::release(run_id);
             }
         }
         if changed {

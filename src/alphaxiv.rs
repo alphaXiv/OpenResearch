@@ -15,7 +15,7 @@ const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 const SLOW_DOWN: Duration = Duration::from_secs(5);
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-const PROFILE_TTL: Duration = Duration::from_secs(600);
+const PROFILE_TTL: Duration = Duration::from_secs(60 * 60);
 const MAX_PROFILE_AREAS: usize = 20;
 const FORWARDED_MIN_LIFE: Duration = Duration::from_secs(10 * 60);
 
@@ -591,6 +591,7 @@ async fn get(path: &str, query: &[(&str, &str)]) -> Result<Value> {
         crate::client::http()
             .get(format!("{api}{path}"))
             .query(query)
+            .timeout(REQUEST_TIMEOUT)
     })
     .await?
     .json()
@@ -663,8 +664,60 @@ async fn user_id() -> Result<String> {
         .ok_or_else(|| anyhow!("alphaXiv sent an access token without a user."))
 }
 
+fn researcher_slug(user: &Value) -> Option<&str> {
+    user.get("researcherSlug")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|slug| {
+            !slug.is_empty()
+                && slug
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+}
+
+#[derive(Clone)]
+struct Profile {
+    user: Value,
+    card: Option<Value>,
+}
+
+async fn profile(id: &str) -> Result<Profile> {
+    type Memo = Option<(String, std::time::Instant, Profile)>;
+    static MEMO: tokio::sync::Mutex<Memo> = tokio::sync::Mutex::const_new(None);
+    let mut memo = MEMO.lock().await;
+    if let Some((_, _, profile)) = memo
+        .as_ref()
+        .filter(|(user, at, _)| user == id && at.elapsed() < PROFILE_TTL)
+    {
+        return Ok(profile.clone());
+    }
+
+    let user = get(&format!("/users/v3/{id}"), &[]).await?;
+    let slug = researcher_slug(&user).map(str::to_owned);
+    let card = match &slug {
+        Some(slug) => get(&format!("/researchers/v1/cards/{slug}"), &[])
+            .await
+            .ok(),
+        None => None,
+    };
+    let profile = Profile { user, card };
+
+    if slug.is_none() || profile.card.is_some() {
+        *memo = Some((id.to_owned(), std::time::Instant::now(), profile.clone()));
+    }
+    Ok(profile)
+}
+
 pub async fn me() -> Result<Value> {
-    let user = get(&format!("/users/v3/{}", user_id().await?), &[]).await?;
+    let Profile { user, card } = profile(&user_id().await?).await?;
+
+    let photo = card
+        .as_ref()
+        .filter(|card| card.get("takenDown").and_then(Value::as_bool) != Some(true))
+        .and_then(|card| card.get("photoUrl")?.as_str())
+        .filter(|url| !url.is_empty());
+
     let avatars = user.get("avatar").and_then(Value::as_array);
     let url = |kind: &str| {
         avatars?
@@ -673,7 +726,10 @@ pub async fn me() -> Result<Value> {
             .get("url")?
             .as_str()
     };
-    Ok(serde_json::json!({ "avatarUrl": url("thumbnail").or_else(|| url("full_size")) }))
+    let avatar_url = photo
+        .or_else(|| url("thumbnail"))
+        .or_else(|| url("full_size"));
+    Ok(serde_json::json!({ "avatarUrl": avatar_url }))
 }
 
 pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
@@ -686,19 +742,16 @@ pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
     let id = user_id().await?;
     let cached = MEMO
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
         .as_ref()
         .filter(|(user, at, _)| *user == id && at.elapsed() < PROFILE_TTL)
         .map(|(_, _, profile)| profile.clone());
     if let Some(profile) = cached {
         return Ok(profile);
     }
-    let (user_path, topics_path) = (
-        format!("/users/v3/{id}"),
-        format!("/users/v3/{id}/following/topics"),
-    );
-    let (user, topics) = tokio::join!(get(&user_path, &[]), get(&topics_path, &[]));
-    let user = user?;
+    let topics_path = format!("/users/v3/{id}/following/topics");
+    let (profile, topics) = tokio::join!(profile(&id), get(&topics_path, &[]));
+    let Profile { user, card } = profile?;
     let text = |value: &Value, key: &str| {
         value
             .get(key)
@@ -707,17 +760,7 @@ pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
             .filter(|text| !text.is_empty())
             .map(str::to_owned)
     };
-    let slug = text(&user, "researcherSlug").filter(|slug| {
-        slug.chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    });
-    let card = match &slug {
-        Some(slug) => get(&format!("/researchers/v1/cards/{slug}"), &[])
-            .await
-            .ok(),
-        None => None,
-    };
-    let complete = topics.is_ok() && (slug.is_none() || card.is_some());
+    let complete = topics.is_ok() && (researcher_slug(&user).is_none() || card.is_some());
     let areas = card
         .as_ref()
         .and_then(|card| card.get("researchAreas"))
@@ -755,7 +798,9 @@ pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
         ..Default::default()
     };
     if complete {
-        *MEMO.lock().unwrap_or_else(|e| e.into_inner()) =
+        *MEMO
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
             Some((id, std::time::Instant::now(), profile.clone()));
     }
     Ok(profile)

@@ -115,9 +115,8 @@ impl Terminals {
         moving(state)?;
         let admit = || {
             let admission = state
-                .project_lifecycle
-                .admit(project_id)
-                .ok_or_else(|| anyhow!("This project is being deleted."))?;
+                .admit_project(project_id)
+                .map_err(|error| anyhow!(error.1))?;
             if session_id
                 .as_deref()
                 .is_some_and(|id| state.chat.is_deleting(id))

@@ -179,7 +179,7 @@ const CREDENTIAL_COLUMNS: &str =
 pub fn copy_credentials(user: &Path, orx: &Path) -> Result<usize> {
     let _copying = CREDENTIALS
         .lock()
-        .unwrap_or_else(|error| error.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let columns: Vec<&str> = CREDENTIAL_COLUMNS.split(", ").collect();
     if !std::fs::exists(user)? || !has_columns(&open_readonly(user)?, "credential", &columns)? {
         return Ok(0);
@@ -235,7 +235,7 @@ pub fn credential_integrations(path: &Path) -> Result<Vec<String>> {
 pub fn sign_out_everywhere(orx: &Path, user: &Path, integration: &str) -> Result<()> {
     let _removing = CREDENTIALS
         .lock()
-        .unwrap_or_else(|error| error.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     for path in [orx, user] {
         delete_credentials(path, integration).map_err(|error| {
             anyhow!(
@@ -274,7 +274,10 @@ pub(super) fn delete_sessions(
     retained: &BTreeSet<String>,
 ) -> Result<()> {
     let mut leases = Vec::new();
-    for path in paths.iter().collect::<BTreeSet<_>>() {
+    let mut unique: Vec<&PathBuf> = paths.iter().collect();
+    unique.sort();
+    unique.dedup();
+    for path in unique {
         let major = match inspect(path)? {
             DatabaseState::Empty => continue,
             DatabaseState::V1 => 1,

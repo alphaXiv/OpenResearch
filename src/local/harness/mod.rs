@@ -29,10 +29,7 @@ pub(crate) use claude::{
     question_prompt, should_synthesize_plan, synthesize_resume, SKIPPED_QUESTION_MESSAGE,
 };
 pub(crate) use codex::codex_luna;
-pub(crate) use detect::{
-    detect_spawn_output_timed, probe_timing_scope, spawn_retrying_busy, unique as unique_bins,
-    ProbeTiming, ProbeTimingSink,
-};
+pub(crate) use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
 pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo};
 pub use options::{HarnessOptions, PermissionMode, REASONING_DEFAULT_ID};
 pub use plan_gate::command_is_readonly;
@@ -57,8 +54,7 @@ pub(crate) fn native_recovery_snapshot(session_id: &str, current_turn_id: &str) 
         .and_then(|turn| turn.user_message_id);
     let window = session
         .context_usage_json
-        .as_deref()
-        .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
+        .as_ref()
         .and_then(|usage| usage["contextWindow"].as_u64());
     crate::local::chat::handoff::context(&store, &session, current_user_id.as_deref(), None, window)
 }
@@ -330,9 +326,9 @@ pub trait Harness: Send + Sync {
         HarnessOptions::none()
     }
 
-    async fn generate_title(
+    async fn generate_name(
         &self,
-        first_message: &str,
+        prompt: &str,
         model: Option<&str>,
         profile: Option<&str>,
     ) -> Option<String> {
@@ -341,11 +337,10 @@ pub trait Harness: Send + Sync {
         } else {
             None
         };
-        let prompt = title::title_prompt(first_message);
         let request = OneShot {
             profile,
             model,
-            ..title::title_request(&prompt)
+            ..title::title_request(prompt)
         };
         let raw = self.one_shot(request).await.ok()?;
         title::sanitize_title(&raw)
@@ -758,11 +753,6 @@ async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo
     } else {
         harness.detect().await
     };
-    if !snapshot {
-        if let Some(telemetry_id) = crate::telemetry::harness::wire_id(harness.id()) {
-            detect::record_probe_timing(telemetry_id, "total", start.elapsed().as_millis() as u64);
-        }
-    }
     if timing {
         eprintln!(
             "orx detect: {} ({}): {}ms",

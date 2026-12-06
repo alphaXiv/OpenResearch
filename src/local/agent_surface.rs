@@ -39,6 +39,10 @@ fn fixed_prompts() -> Vec<(String, String)> {
             "compaction system prompt",
             super::chat::COMPACT_SYSTEM_PROMPT,
         ),
+        (
+            "director compaction system prompt",
+            super::chat::DIRECTOR_COMPACT_SYSTEM_PROMPT,
+        ),
         ("starter system prompt", super::starter::SYSTEM_PROMPT),
     ]
     .map(|(label, text)| (label.into(), text.into()))
@@ -268,7 +272,7 @@ fn command_json(command: &clap::Command, parent: &str) -> Value {
                 "long": arg.get_long(),
                 "short": arg.get_short().map(String::from),
                 "aliases": arg.get_all_aliases().unwrap_or_default(),
-                "help": arg.get_help().map(|help| help.to_string()),
+                "help": arg.get_help().map(std::string::ToString::to_string),
                 "hidden": arg.is_hide_set(),
                 "required": arg.is_required_set(),
                 "positional": arg.is_positional(),
@@ -284,8 +288,8 @@ fn command_json(command: &clap::Command, parent: &str) -> Value {
     json!({
         "name": command.get_name(),
         "path": path,
-        "about": command.get_about().map(|about| about.to_string()),
-        "longAbout": command.get_long_about().map(|about| about.to_string()),
+        "about": command.get_about().map(std::string::ToString::to_string),
+        "longAbout": command.get_long_about().map(std::string::ToString::to_string),
         "aliases": command.get_all_aliases().collect::<Vec<_>>(),
         "hidden": command.is_hide_set(),
         "args": args,

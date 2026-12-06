@@ -292,7 +292,7 @@ fn begin_move(store: &Store, project_id: &str, state: &MoveInFlight) -> Result<(
     | MoveInFlight::Split {
         requester, request, ..
     }) = state;
-    let json = serde_json::to_string(state)?;
+    let json = serde_json::to_value(state)?;
     if !store.begin_project_move(project_id, &json, requester, request.requested_at)? {
         return Err(crate::error::anyhow!(MOVE_CANCELLED));
     }
@@ -650,7 +650,7 @@ pub fn recover_project_moves(store: &Store) {
         }
     };
     for (project_id, state) in moves {
-        let recovered = serde_json::from_str::<MoveInFlight>(&state)
+        let recovered = serde_json::from_value::<MoveInFlight>(state)
             .map_err(crate::error::Error::from)
             .and_then(|state| recover_move(store, &project_id, state));
         match recovered {
@@ -819,7 +819,7 @@ fn relocate_opencode_sessions(from: &Path, to: &Path) {
                 .map(|rest| to.join(rest))
                 .unwrap_or_else(|_| path.to_path_buf())
         })
-        .and_then(|changes| changes.map_or(Ok(()), |changes| changes.apply()));
+        .and_then(|changes| changes.map_or(Ok(()), super::native_store::OpenCodeRelocation::apply));
         if let Err(error) = relocated {
             eprintln!(
                 "orx: {} still names {} for this chat: {error}",

@@ -320,7 +320,7 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
     }
     let config = super::lock(store).run_monitor_config(&run.run.id);
     let covered: BTreeSet<(&str, String)> = config
-        .and_then(|config| super::super::rules::frozen(&run.run.id, config.as_deref()))
+        .and_then(|config| super::super::rules::frozen(&run.run.id, config.as_ref()))
         .unwrap_or_default()
         .into_iter()
         .filter_map(|rule| match rule.when {
@@ -337,14 +337,12 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
             .as_array()
             .is_some_and(|patterns| !patterns.is_empty())
     {
-        let patterns = super::super::view::stored_patterns(
-            &run.run.experiment_id,
-            Some(&run.settings.to_string()),
-        )
-        .and_then(|config| {
-            orx_signals::Patterns::compile(&config)
-                .map_err(|error| anyhow!("Pattern {}: {}", error.index + 1, error.reason))
-        });
+        let patterns =
+            super::super::view::stored_patterns(&run.run.experiment_id, Some(&run.settings))
+                .and_then(|config| {
+                    orx_signals::Patterns::compile(&config)
+                        .map_err(|error| anyhow!("Pattern {}: {}", error.index + 1, error.reason))
+                });
         match patterns {
             Ok(patterns) => Some(patterns),
             Err(error) => {
@@ -408,7 +406,7 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
             let store = super::lock(store);
             let flag = super::super::flags::new_flag(&store, &run.run, body, true)?;
             let chats = flag.wakes.iter().map(|(chat, _)| chat.clone()).collect();
-            let raised = store.raise_flags(&[flag], now)?;
+            let raised = store.append_flags(&[flag], now)?;
             if raised.first() == Some(&Raise::Raised) {
                 super::super::monitor::advance(&store, &run.run, now)?;
                 crate::commands::up::api_v2::notices_queued(chats);

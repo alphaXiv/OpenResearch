@@ -2,11 +2,11 @@ use std::path::{Path, PathBuf};
 
 use crate::error::{anyhow, Result};
 
-#[derive(Debug, Clone)]
-pub struct JobState {
-    pub stage: String,
-    pub message: Option<String>,
-    pub exit_code: Option<i32>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum JobState {
+    Running,
+    Exited,
+    Died,
 }
 
 #[cfg(windows)]
@@ -97,42 +97,22 @@ fn pid_alive(pid: &str) -> bool {
 
 /// The terminal state recorded in exit_code, if any. An empty file is run.sh
 /// mid-write (`>` truncates before the code lands) — not terminal yet.
-pub(crate) fn exit_code_state(dir: &Path) -> Option<JobState> {
+pub(crate) fn exit_code_state(dir: &Path) -> Option<i32> {
     let raw = std::fs::read_to_string(dir.join("exit_code")).ok()?;
     let raw = raw.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    let code: i32 = raw.parse().unwrap_or(-1);
-    Some(if code == 0 {
-        JobState {
-            stage: "COMPLETED".into(),
-            message: None,
-            exit_code: Some(code),
-        }
-    } else {
-        JobState {
-            stage: "ERROR".into(),
-            message: Some(format!("exited with code {code}")),
-            exit_code: Some(code),
-        }
-    })
+    (!raw.is_empty()).then(|| raw.parse().unwrap_or(-1))
 }
 
-pub fn inspect_job(dir: &Path) -> JobState {
-    if let Some(state) = exit_code_state(dir) {
-        return state;
+pub(crate) fn inspect_job(dir: &Path) -> JobState {
+    if exit_code_state(dir).is_some() {
+        return JobState::Exited;
     }
     match std::fs::read_to_string(dir.join("pid")) {
-        Ok(pid) if run_alive(dir, pid.trim()) => JobState {
-            stage: "RUNNING".into(),
-            message: None,
-            exit_code: None,
-        },
+        Ok(pid) if run_alive(dir, pid.trim()) => JobState::Running,
         Ok(_) => {
             for _ in 0..3 {
-                if let Some(state) = exit_code_state(dir) {
-                    return state;
+                if exit_code_state(dir).is_some() {
+                    return JobState::Exited;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
@@ -141,23 +121,11 @@ pub fn inspect_job(dir: &Path) -> JobState {
                 .and_then(|modified| modified.elapsed().map_err(std::io::Error::other))
                 .is_ok_and(|age| age < std::time::Duration::from_secs(1))
             {
-                return JobState {
-                    stage: "RUNNING".into(),
-                    message: None,
-                    exit_code: None,
-                };
+                return JobState::Running;
             }
-            JobState {
-                stage: "ERROR".into(),
-                message: Some("process died without an exit code (killed?)".into()),
-                exit_code: None,
-            }
+            JobState::Died
         }
-        Err(_) => JobState {
-            stage: "RUNNING".into(),
-            message: None,
-            exit_code: None,
-        },
+        Err(_) => JobState::Running,
     }
 }
 
@@ -180,7 +148,7 @@ pub fn orphaned_job_is_running(dir: &Path) -> Result<bool> {
         return Ok(age < LINGERING_GROUP_WINDOW && process_group_alive(dir));
     }
     match std::fs::read_to_string(dir.join("pid")) {
-        Ok(_) => return Ok(inspect_job(dir).stage == "RUNNING"),
+        Ok(_) => return Ok(inspect_job(dir) == JobState::Running),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
@@ -232,23 +200,6 @@ pub(crate) fn process_group_alive(dir: &Path) -> bool {
     }
 }
 
-pub fn cancel_job(dir: &Path) -> Result<()> {
-    #[cfg(windows)]
-    {
-        windows::cancel(dir)
-    }
-    #[cfg(not(windows))]
-    {
-        let pid = std::fs::read_to_string(dir.join("pid"))
-            .map_err(|e| anyhow!("Could not read the run's pid: {}", e))?;
-        let pid = pid.trim().to_string();
-        if !run_alive(dir, &pid) {
-            return Ok(());
-        }
-        terminate_group(&pid)
-    }
-}
-
 #[cfg(windows)]
 fn terminate_tree(pid: &str) -> Result<()> {
     // `/T` fails if any descendant already exited, so success is read from the leader's liveness.
@@ -268,30 +219,6 @@ fn terminate_tree(pid: &str) -> Result<()> {
     Err(anyhow!("Could not terminate local process tree {pid}"))
 }
 
-#[cfg(not(windows))]
-fn terminate_group(pid: &str) -> Result<()> {
-    let group = crate::process::command("kill")
-        .args(["-TERM", "--", &format!("-{pid}")])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
-    if !group {
-        let process = crate::process::command("kill")
-            .args(["-TERM", pid])
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|status| status.success())
-            .unwrap_or(false);
-        if !process {
-            return Err(anyhow!("Could not terminate local process group {pid}"));
-        }
-    }
-    Ok(())
-}
-
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalHardware {
@@ -301,6 +228,7 @@ pub struct LocalHardware {
     pub chip: Option<String>,
     pub os_name: Option<String>,
     pub model: Option<String>,
+    pub laptop: bool,
     pub cpu_count: usize,
     pub mem_bytes: Option<u64>,
     pub gpus: Vec<Gpu>,
@@ -336,14 +264,16 @@ pub fn hardware_info() -> LocalHardware {
                     .map(|kb| kb * 1024)
             })
     };
+    let model = model(&cmd);
     LocalHardware {
         hostname: cmd("hostname", &[]).unwrap_or_else(|| "unknown".to_string()),
         os: std::env::consts::OS,
         arch: std::env::consts::ARCH,
         chip: chip(&cmd),
         os_name: os_name(&cmd),
-        model: model(&cmd),
-        cpu_count: std::thread::available_parallelism().map_or(0, |n| n.get()),
+        laptop: laptop(&cmd, model.as_deref()),
+        model,
+        cpu_count: std::thread::available_parallelism().map_or(0, std::num::NonZero::get),
         mem_bytes,
         gpus: cmd(
             "nvidia-smi",
@@ -379,6 +309,40 @@ fn model(cmd: &dyn Fn(&str, &[&str]) -> Option<String>) -> Option<String> {
         .trim_end_matches("\">");
     let name = name.split_once(" (").map_or(name, |(name, _)| name);
     (!name.is_empty()).then(|| name.to_string())
+}
+
+#[cfg(target_os = "macos")]
+fn laptop(_: &dyn Fn(&str, &[&str]) -> Option<String>, model: Option<&str>) -> bool {
+    model.is_some_and(|model| model.starts_with("MacBook"))
+}
+
+#[cfg(any(target_os = "linux", windows))]
+const LAPTOP_CHASSIS: [u32; 8] = [8, 9, 10, 11, 14, 30, 31, 32];
+
+#[cfg(target_os = "linux")]
+fn laptop(_: &dyn Fn(&str, &[&str]) -> Option<String>, _: Option<&str>) -> bool {
+    std::fs::read_to_string("/sys/class/dmi/id/chassis_type")
+        .ok()
+        .and_then(|kind| kind.trim().parse::<u32>().ok())
+        .is_some_and(|kind| LAPTOP_CHASSIS.contains(&kind))
+}
+
+#[cfg(windows)]
+fn laptop(cmd: &dyn Fn(&str, &[&str]) -> Option<String>, _: Option<&str>) -> bool {
+    cmd(
+        "powershell",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "(Get-CimInstance Win32_SystemEnclosure).ChassisTypes",
+        ],
+    )
+    .is_some_and(|out| {
+        out.lines()
+            .filter_map(|line| line.trim().parse::<u32>().ok())
+            .any(|kind| LAPTOP_CHASSIS.contains(&kind))
+    })
 }
 
 #[cfg(target_os = "linux")]

@@ -441,6 +441,7 @@ fn seed_at(
         updated_at: ago(seeded_at, 6, 0),
     };
     let experiment = LocalExperiment {
+        agent_status: "idle".into(),
         id: EXPERIMENT_ID.into(),
         project_id: PROJECT_ID.into(),
         parent_experiment_id: None,
@@ -452,13 +453,13 @@ fn seed_at(
                 .into(),
         ),
         run_command: project.run_command.clone().unwrap_or_default(),
-        agent_status: "idle".into(),
         created_at: ago(seeded_at, 240, 0),
         updated_at: ago(seeded_at, 9, 0),
         chat_session_id: Some(SESSION_ID.into()),
         archived: false,
     };
     let lr_probe = LocalExperiment {
+            agent_status: "idle".into(),
             id: LR_PROBE_EXPERIMENT_ID.into(),
             project_id: PROJECT_ID.into(),
             parent_experiment_id: Some(EXPERIMENT_ID.into()),
@@ -470,7 +471,6 @@ fn seed_at(
                     .into(),
             ),
             run_command: format!("{} && uv run --script scripts/demo_probe.py", probe_uv()),
-            agent_status: "idle".into(),
             created_at: ago(seeded_at, 8, 0),
             updated_at: ago(seeded_at, 8, 0),
             chat_session_id: None,
@@ -478,6 +478,7 @@ fn seed_at(
         };
     let vocab_probe_config = probe_config()?;
     let vocab_probe = LocalExperiment {
+            agent_status: "idle".into(),
             id: VOCAB_PROBE_EXPERIMENT_ID.into(),
             project_id: PROJECT_ID.into(),
             parent_experiment_id: Some(EXPERIMENT_ID.into()),
@@ -492,7 +493,6 @@ fn seed_at(
                 "{} && {PROBE_TOK_TRAIN} --vocab-size=8192 && printf '::orx:: %s\\n' '{{\"step\":1}}' && {PROBE_TRAIN}",
                 probe_setup(&vocab_probe_config)
             ),
-            agent_status: "idle".into(),
             created_at: ago(seeded_at, 6, 0),
             updated_at: ago(seeded_at, 6, 0),
             chat_session_id: None,
@@ -504,7 +504,7 @@ fn seed_at(
         experiment_id: EXPERIMENT_ID.into(),
         project_id: PROJECT_ID.into(),
         status: "done".into(),
-        backend_json: json!({ "kind": "local_job", "jobId": "demo:nanochat" }).to_string(),
+        backend_json: json!({ "kind": "local_job", "jobId": "demo:nanochat" }),
         command: project.run_command.clone().unwrap_or_default(),
         created_at: run_ended_at - RUN_LOG_SPAN_MIN * 60_000,
         updated_at: run_ended_at,
@@ -545,7 +545,7 @@ fn seed_at(
         id: USER_MESSAGE_ID.into(),
         session_id: SESSION_ID.into(),
         role: "user".into(),
-        parts_json: serde_json::to_string(&vec![WirePart::text("user-prompt", USER_PROMPT)])?,
+        parts_json: serde_json::to_value(vec![WirePart::text("user-prompt", USER_PROMPT)])?,
         created_at: ago(seeded_at, 239, 50),
         completed_at: None,
         parent_id: None,
@@ -558,7 +558,7 @@ fn seed_at(
         id: ASSISTANT_MESSAGE_ID.into(),
         session_id: SESSION_ID.into(),
         role: "assistant".into(),
-        parts_json: serde_json::to_string(&assistant_parts(&selection.harness))?,
+        parts_json: serde_json::to_value(assistant_parts(&selection.harness))?,
         created_at: ago(seeded_at, 9, 30),
         completed_at: None,
         parent_id: Some(USER_MESSAGE_ID.into()),
@@ -596,7 +596,7 @@ fn seed_at(
         id: FIGURE_USER_MESSAGE_ID.into(),
         session_id: FIGURE_SESSION_ID.into(),
         role: "user".into(),
-        parts_json: serde_json::to_string(&vec![WirePart::text(
+        parts_json: serde_json::to_value(vec![WirePart::text(
             "figure-user-prompt",
             FIGURE_USER_PROMPT,
         )])?,
@@ -612,7 +612,7 @@ fn seed_at(
         id: FIGURE_ASSISTANT_MESSAGE_ID.into(),
         session_id: FIGURE_SESSION_ID.into(),
         role: "assistant".into(),
-        parts_json: serde_json::to_string(&figure_assistant_parts(&selection.harness))?,
+        parts_json: serde_json::to_value(figure_assistant_parts(&selection.harness))?,
         created_at: ago(seeded_at, 69, 40),
         completed_at: None,
         parent_id: Some(FIGURE_USER_MESSAGE_ID.into()),
@@ -650,7 +650,7 @@ fn seed_at(
         id: LITERATURE_USER_MESSAGE_ID.into(),
         session_id: LITERATURE_SESSION_ID.into(),
         role: "user".into(),
-        parts_json: serde_json::to_string(&vec![WirePart::text(
+        parts_json: serde_json::to_value(vec![WirePart::text(
             "literature-user-prompt",
             LITERATURE_USER_PROMPT,
         )])?,
@@ -666,7 +666,7 @@ fn seed_at(
         id: LITERATURE_ASSISTANT_MESSAGE_ID.into(),
         session_id: LITERATURE_SESSION_ID.into(),
         role: "assistant".into(),
-        parts_json: serde_json::to_string(&literature_assistant_parts(&selection.harness))?,
+        parts_json: serde_json::to_value(literature_assistant_parts(&selection.harness))?,
         created_at: ago(seeded_at, 94, 40),
         completed_at: None,
         parent_id: Some(LITERATURE_USER_MESSAGE_ID.into()),
@@ -788,7 +788,7 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
             Some(vocab_probe_config),
         ),
     ] {
-        if store.run_monitor_json(experiment)?.is_some() {
+        if store.experiment_monitor_settings(experiment)?.is_some() {
             continue;
         }
         let source = Source {
@@ -1466,8 +1466,7 @@ fn literature_assistant_parts(harness: &str) -> Vec<WirePart> {
     parts.push(WirePart::text(
         "literature-final",
         format!(
-            "The recorded run suggests **insufficient pretraining is the leading bottleneck**. Test that inference by increasing pretraining while keeping the model, data, and SFT recipe fixed.\n\nValidation BPB was still improving at the endpoint after **81.92M tokens**. The literature below informs the next test; it does not establish the cause of this run’s behavior.\n\n| Paper | Relevant finding | Implication here |\n| --- | --- | --- |\n| [Chinchilla](https://arxiv.org/abs/2203.15556) | Training tokens matter alongside model size. | Test more pretraining; its parameter-count convention differs from nanochat’s. |\n| [LIMA](https://arxiv.org/abs/2305.11206) | SFT can expose capabilities learned during pretraining. | Falling SFT loss alone does not establish better generation. |\n| [TinyStories](https://arxiv.org/abs/2305.07759) | Small models can generate coherently on constrained text. | Size alone does not establish the cause of repetition. |\n| [Textbooks Are All You Need](https://arxiv.org/abs/2306.11644) | Curated data can improve sample efficiency. | Data quality remains a follow-up hypothesis. |\n\n**Next experiment:** train the same d6 model from scratch to `--target-param-data-ratio=12` (**16,992 steps**, about **3.4×** the recorded token budget).\n\n- Keep architecture, data, optimizer, and the 1,500-step SFT recipe fixed.\n- Evaluate base BPB, CORE, fixed-prompt generations, and repetition at 5,000, ~11,000, and 16,992 steps.\n- Apply SFT to the final checkpoint, then compare generation and downstream evaluations.\n\n[Full diagnosis and sources]({})",
-            report_path,
+            "The recorded run suggests **insufficient pretraining is the leading bottleneck**. Test that inference by increasing pretraining while keeping the model, data, and SFT recipe fixed.\n\nValidation BPB was still improving at the endpoint after **81.92M tokens**. The literature below informs the next test; it does not establish the cause of this run’s behavior.\n\n| Paper | Relevant finding | Implication here |\n| --- | --- | --- |\n| [Chinchilla](https://arxiv.org/abs/2203.15556) | Training tokens matter alongside model size. | Test more pretraining; its parameter-count convention differs from nanochat’s. |\n| [LIMA](https://arxiv.org/abs/2305.11206) | SFT can expose capabilities learned during pretraining. | Falling SFT loss alone does not establish better generation. |\n| [TinyStories](https://arxiv.org/abs/2305.07759) | Small models can generate coherently on constrained text. | Size alone does not establish the cause of repetition. |\n| [Textbooks Are All You Need](https://arxiv.org/abs/2306.11644) | Curated data can improve sample efficiency. | Data quality remains a follow-up hypothesis. |\n\n**Next experiment:** train the same d6 model from scratch to `--target-param-data-ratio=12` (**16,992 steps**, about **3.4×** the recorded token budget).\n\n- Keep architecture, data, optimizer, and the 1,500-step SFT recipe fixed.\n- Evaluate base BPB, CORE, fixed-prompt generations, and repetition at 5,000, ~11,000, and 16,992 steps.\n- Apply SFT to the final checkpoint, then compare generation and downstream evaluations.\n\n[Full diagnosis and sources]({report_path})",
         ),
     ));
     parts
@@ -1503,7 +1502,7 @@ fn install_repository(repo: &Path, bare: &Path) -> Result<String> {
     static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _install = INSTALL
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if repo.exists() {
         validate_worktree(repo)?;
     } else if bare.join("HEAD").is_file() {
@@ -1751,9 +1750,7 @@ fn commit(repo: &Path, message: &str) -> Result<()> {
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
     let mut command = super::git::git_command();
     #[cfg(windows)]
-    if BACKGROUND_BUILD.with(|flag| flag.get())
-        && !FOREGROUND_WANTED.load(std::sync::atomic::Ordering::Relaxed)
-    {
+    if BACKGROUND_BUILD.get() && !FOREGROUND_WANTED.load(std::sync::atomic::Ordering::Relaxed) {
         use std::os::windows::process::CommandExt;
         command.creation_flags(
             windows_sys::Win32::System::Threading::IDLE_PRIORITY_CLASS

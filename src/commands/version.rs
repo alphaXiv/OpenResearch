@@ -21,15 +21,16 @@ pub async fn run(args: crate::VersionArgs) -> Result<()> {
     }
 
     let current = updates::current_version();
-    let current_display =
-        if updates::current_channel().is_ok_and(|channel| channel.has_release_channels()) {
-            updates::current_build_id().to_string()
-        } else {
-            current.to_string()
-        };
+    let current_display = if updates::current_channel()
+        .is_ok_and(super::super::updates::InstallChannel::has_release_channels)
+    {
+        updates::current_build_id().to_string()
+    } else {
+        current.to_string()
+    };
 
     if !args.check && !args.json {
-        println!("orx {}", current_display);
+        println!("orx {current_display}");
         return Ok(());
     }
 
@@ -56,7 +57,7 @@ pub async fn run(args: crate::VersionArgs) -> Result<()> {
         return Ok(());
     }
 
-    println!("orx {}", current_display);
+    println!("orx {current_display}");
     match latest.as_ref() {
         Some(latest) if update_available => println!(
             "A new release is available: {} → {}. Run `{} update` to upgrade. Release notes: {}/releases/tag/{}",

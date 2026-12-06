@@ -1,6 +1,5 @@
 import type { AlphaXivFolder, ChatPart } from "../api";
 import { isParentUpdate } from "../chatRendering";
-import type { ProjectProposal } from "../components/NoProject";
 import { autoDir, fmtNumber, ltr } from "../i18n";
 import type { OrxLitCall } from "../orxCommand";
 import { m } from "../paraglide/messages.js";
@@ -41,7 +40,6 @@ export interface ToolActivity {
   runProgressLabel?: (experiment: string) => string;
   aside?: boolean;
   guide?: boolean;
-  projectProposal?: ProjectProposal;
 }
 
 export function inputString(input: Record<string, unknown>, ...keys: string[]): string | null {
@@ -440,8 +438,8 @@ function shellActivity(part: ChatPart, input: Record<string, unknown>): ToolActi
   const background = input.run_in_background === true;
   if (!rawCommand && !commandArgv?.length) {
     const titled = part.state?.title ? withVariables(meaningfulCommand(part.state.title)) : "";
-    const orx = titled ? orxShellActivity({ command: titled, commandArgv: null, output, completed: part.state?.status === "completed", runIds: [], experimentIds: [], legacyIds: [] }) : null;
-    if (orx?.projectProposal || orx?.kind === "project") return orx;
+    const orx = titled ? orxShellActivity({ command: titled, commandArgv: null, output, runIds: [], experimentIds: [], legacyIds: [] }) : null;
+    if (orx?.kind === "project") return orx;
     return { kind: "command", icon: "terminal", label: m.chat_panel_ran_a_command(), progressLabel: m.activity_running_a_command() };
   }
   const script = shellBody(rawCommand ?? commandArgv?.join(" ") ?? "");
@@ -455,7 +453,6 @@ function shellActivity(part: ChatPart, input: Record<string, unknown>): ToolActi
     command,
     commandArgv,
     output,
-    completed: part.state?.status === "completed",
     runIds: normalizedTargetIds(inputStringArray(input, "runTargetIds")),
     experimentIds: normalizedTargetIds(inputStringArray(input, "experimentTargetIds")),
     legacyIds: normalizedTargetIds(inputStringArray(input, "targetIds")),

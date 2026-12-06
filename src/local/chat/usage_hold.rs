@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -150,14 +151,23 @@ impl ChatHost {
     }
 
     pub(super) fn holds_queue(&self, session_id: &str) -> bool {
+        let switch_to = self
+            .queued
+            .lock()
+            .unwrap()
+            .get(session_id)
+            .and_then(VecDeque::front)
+            .and_then(|message| message.agent.clone());
         let held = || -> Result<bool> {
             let store = Store::open()?;
             let Some(session) = store.get_chat_session(session_id)? else {
                 return Ok(false);
             };
-            Ok(store
-                .usage_limit(&session.harness, session.profile_id.as_deref())?
-                .is_some()
+            let (harness, profile) = match &switch_to {
+                Some(agent) => (agent.harness.as_str(), agent.profile.as_deref()),
+                None => (session.harness.as_str(), session.profile_id.as_deref()),
+            };
+            Ok(store.usage_limit(harness, profile)?.is_some()
                 || store.chat_limit_timer_stopped(session_id)?)
         };
         held().unwrap_or_else(|error| {

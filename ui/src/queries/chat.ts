@@ -63,7 +63,6 @@ export function createChatQueries(
       enabled: params.q.length > 0,
       staleTime: 0,
       refetchOnWindowFocus: false,
-      refetchInterval: (query) => query.state.data?.pages[0]?.indexing ? 1000 : false,
       placeholderData: (previous, query) => {
         return params.q && query?.queryKey.slice(0, -1).every((part, index) => part === queryKey[index]) ? previous : undefined;
       },
@@ -198,6 +197,24 @@ export function createChatQueries(
     staleTime: 0,
   });
 
+  const getSessionSwarmQuery = (sessionId: string) => queryOptions({
+    queryKey: workspaceKey("getSessionSwarm", sessionId),
+    queryFn: ({ signal }) => api.getSessionSwarm(sessionId, signal),
+    staleTime: 5_000,
+  });
+
+  const getSwarmQuery = (swarmId: string) => queryOptions({
+    queryKey: workspaceKey("getSwarm", swarmId),
+    queryFn: ({ signal }) => api.getSwarm(swarmId, signal),
+    staleTime: 5_000,
+  });
+
+  const listProjectSwarmsQuery = (projectId: string) => queryOptions({
+    queryKey: workspaceKey("listProjectSwarms", projectId),
+    queryFn: ({ signal }) => api.listProjectSwarms(projectId, signal),
+    staleTime: 10_000,
+  });
+
   return {
     citedMessageQuery,
     listChatSessionsQuery,
@@ -212,6 +229,9 @@ export function createChatQueries(
     listChatShownRunsQuery,
     getChatReportQuery,
     listChatReportModelsQuery,
+    getSessionSwarmQuery,
+    getSwarmQuery,
+    listProjectSwarmsQuery,
   };
 }
 

@@ -673,7 +673,7 @@ fn check_line(
         }
     }
     let bold: Vec<_> = template.match_indices("**").collect();
-    let has_figure = template.chars().any(|c| c.is_numeric())
+    let has_figure = template.chars().any(char::is_numeric)
         || found
             .iter()
             .any(|(_, token)| !matches!(token, Token::Label(_)));
@@ -685,7 +685,7 @@ fn check_line(
         let in_bold =
             |range: &std::ops::Range<usize>| range.start >= bold[0].0 + 2 && range.end <= bold[1].0;
         if inside.trim().is_empty()
-            || !(inside.chars().any(|c| c.is_numeric())
+            || !(inside.chars().any(char::is_numeric)
                 || found.iter().any(|(range, _)| in_bold(range)))
         {
             return Err("the **bold** part is the figure that matters: a number or a token".into());

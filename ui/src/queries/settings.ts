@@ -106,6 +106,8 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
       queryKey: workspaceKey("alphaXivMe", account.data?.user?.id ?? null),
       queryFn: ({ signal }) => api.getAlphaXivMe(signal),
       enabled: !!account.data?.user,
+      staleTime: Infinity,
+      retryOnMount: false,
       retry: false,
     }, queryClient);
   };
@@ -209,6 +211,13 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     queryFn: ({ signal }) => api.getUsage(chat, signal),
     staleTime: 60_000,
     refetchInterval: 5 * 60_000,
+  });
+
+  const getRemoteStopPreviewQuery = () => queryOptions({
+    queryKey: workspaceKey("getRemoteStopPreview"),
+    queryFn: () => api.getRemoteStopPreview(),
+    retry: false,
+    gcTime: 0,
   });
 
   const getPendingWorkQuery = () => queryOptions({
@@ -403,6 +412,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     listRemoteSessionsQuery,
     getUpdateStatusQuery,
     getUsageQuery,
+    getRemoteStopPreviewQuery,
     getPendingWorkQuery,
     getBuildNotesQuery,
     getLitSourcesQuery,
@@ -450,8 +460,7 @@ export const mutUpdateUiState = mutations.define({
     }));
     onSuccess((saved) => ws.setScopedQueryData(options.queryKey, (state) => {
       if (!state || fields.some((field) => state[field] !== shown?.[field])) return state;
-      // An older server drops a field it doesn't know; the choice still holds for this session.
-      return { ...state, ...Object.fromEntries(fields.filter((field) => field in saved).map((field) => [field, saved[field]])) };
+      return { ...state, ...Object.fromEntries(fields.map((field) => [field, saved[field]])) };
     }));
   },
   key: ({ args: [ws] }) => [ws.identity, "ui-state"],
@@ -867,7 +876,10 @@ export const mutAddComputeHost = mutations.define({
   id: "settings/ssh-host-add",
   async mutate(ws: Workspace, command: string) {
     const host = await ws.api.addComputeHost(command);
-    await ws.queryClient.invalidateQueries(ws.queries.getSshSettingsQuery());
+    await Promise.all([
+      ws.queryClient.invalidateQueries(ws.queries.getSshSettingsQuery()),
+      ws.queryClient.invalidateQueries({ queryKey: ws.queries.getComputeSettingsQuery().queryKey.slice(0, -1) }),
+    ]);
     return host;
   },
   optimistic: () => {},
@@ -880,7 +892,10 @@ export const mutRemoveComputeHost = mutations.define({
   id: "settings/ssh-host-remove",
   async mutate(ws: Workspace, host: string) {
     await ws.api.removeComputeHost(host);
-    await ws.queryClient.invalidateQueries(ws.queries.getSshSettingsQuery());
+    await Promise.all([
+      ws.queryClient.invalidateQueries(ws.queries.getSshSettingsQuery()),
+      ws.queryClient.invalidateQueries({ queryKey: ws.queries.getComputeSettingsQuery().queryKey.slice(0, -1) }),
+    ]);
   },
   optimistic: () => {},
   key: ({ args: [ws, host] }) => [ws.identity, "ssh-host", host],
@@ -891,13 +906,30 @@ export const mutRemoveComputeHost = mutations.define({
 
 export const mutAddRemoteHost = mutations.define({
   id: "remote/host-add",
-  async mutate(ws: Workspace, command: string) {
-    const host = await ws.api.addRemoteHost(command);
+  async mutate(ws: Workspace, { command, keepMatched }: { command: string; keepMatched: boolean }) {
+    const host = await ws.api.addRemoteHost(command, keepMatched);
     await ws.queryClient.invalidateQueries(ws.queries.listRemoteHostsQuery());
     return host;
   },
   optimistic: () => {},
   describe: "add the remote",
+  describeResult: null,
+  refetchOnSuccess: false,
+});
+
+export const mutUpdateRemoteHost = mutations.define({
+  id: "remote/host-update",
+  async mutate(ws: Workspace, host: string, command: string) {
+    const result = await ws.api.updateRemoteHost(host, command);
+    await Promise.all([
+      ws.queryClient.invalidateQueries(ws.queries.listRemoteHostsQuery()),
+      result.changed ? ws.queryClient.invalidateQueries(ws.queries.listRemoteSessionsQuery()) : Promise.resolve(),
+    ]);
+    return result;
+  },
+  optimistic: () => {},
+  key: ({ args: [ws, host] }) => [ws.identity, "remote-host", host],
+  describe: "update the remote",
   describeResult: null,
   refetchOnSuccess: false,
 });
