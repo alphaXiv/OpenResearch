@@ -733,7 +733,10 @@ async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo
             info.agent_ready = false;
             info.supports_steering = false;
         }
-        if info.auth_state == HarnessAuthState::Unknown && info.agent_ready {
+        if info.auth_state == HarnessAuthState::Unknown
+            && info.agent_ready
+            && !info.auth_check_failed
+        {
             info.auth_state = HarnessAuthState::Ready;
         }
         info.options = harness.options();
