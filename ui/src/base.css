@@ -27,6 +27,11 @@ body {
   background: var(--selection-background);
 }
 
+::highlight(file-find-current) {
+  background: var(--selection-background);
+}
+
+::highlight(file-find),
 ::highlight(chat-search),
 ::highlight(side-chat-search),
 ::highlight(chat-search-results),

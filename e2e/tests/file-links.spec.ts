@@ -1,6 +1,46 @@
 import { createServer } from 'node:http'
 import { expect, send, test } from '../src/test.ts'
 
+test('find in an open file follows matches and returns focus to the file', async ({ page, project, agent, orx }) => {
+  const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
+  await expect(listing).toBeOK()
+  const { dir } = await listing.json()
+  agent.script('Write the notes.', [
+    { run: `printf '# Notes\\n\\nRead the **first** result.\\n\\nRead the first result again.\\n' > '${dir}/notes.md'` },
+    { say: 'Read the first result in <file path="notes.md" />.' },
+  ])
+  await project.open(page)
+  await send(page, 'Write the notes.')
+  await page.getByRole('button', { name: /notes\.md/ }).click()
+  const file = page.getByRole('region', { name: /^notes\.md/ })
+  await file.getByText('first', { exact: true }).click()
+  await page.keyboard.press('ControlOrMeta+f')
+  const find = file.getByRole('searchbox', { name: 'Find in document' })
+  const count = file.getByRole('search').getByRole('status')
+  await expect(find).toBeFocused()
+  await find.fill('the first result')
+  await expect(count).toHaveText('1 / 2')
+  await find.press('Enter')
+  await expect(count).toHaveText('2 / 2')
+  await find.press('Shift+Enter')
+  await expect(count).toHaveText('1 / 2')
+  await find.fill('missing phrase')
+  await expect(count).toHaveText('0')
+  await find.press('Escape')
+  await expect(find).toHaveCount(0)
+  await expect(file.locator('.file-view-body')).toBeFocused()
+  await file.getByRole('button', { name: 'View source' }).click()
+  const editor = file.getByRole('textbox', { name: /notes\.md/ })
+  const source = file.locator('.file-view-body')
+  if (await editor.count()) await editor.focus()
+  else await source.focus()
+  await page.keyboard.press('ControlOrMeta+f')
+  await find.fill('**first**')
+  await expect(count).toHaveText('1 / 1')
+  await find.press('Escape')
+  await expect(await editor.count() ? editor : source).toBeFocused()
+})
+
 test('file citations in chat and experiment descriptions open existing artifacts and never missing ones', async ({ page, project, agent, orx }) => {
   const listing = await page.request.get(`${orx.url}/api/projects/${project.id}/files`)
   await expect(listing).toBeOK()

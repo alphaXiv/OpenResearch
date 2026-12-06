@@ -44,6 +44,8 @@ import {
 } from "../markdownTarget";
 import { CodeView } from "./CodeView";
 import { CodeEditor } from "./CodeEditor";
+import { FileFind } from "./FileFind";
+import { commandRegion, subscribeCommandRegion } from "../keyboardRegion";
 import { ArtifactMarkdown } from "./ArtifactsTab";
 import type { TabOpenIntent } from "../tabPreview";
 import { CsvTable } from "./CsvTable";
@@ -388,6 +390,20 @@ export function FileViewer({
     !showingPdf;
   const canCopyContents = data !== null && !data.notFound && !data.binary && !mediaKind && !showingPdf;
   const canSelectContents = canCopyContents && !showingEditor && (!(isHtml || isCsv) || showSource);
+  const [findOpen, setFindOpen] = useState(false);
+  const findInput = useRef<HTMLInputElement>(null);
+  const returnFocus = useRef<HTMLElement | null>(null);
+  const region = useSyncExternalStore(subscribeCommandRegion, commandRegion);
+  useHotkey("Mod+F", () => {
+    if (findOpen) {
+      findInput.current?.focus();
+      findInput.current?.select();
+      return;
+    }
+    returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if ((isHtml || isCsv) && !showSource) onShowSourceChange?.(true);
+    setFindOpen(true);
+  }, { enabled: canCopyContents && region === "right", ignoreInputs: false, requireReset: true, conflictBehavior: "allow" });
 
   const copyContents = async () => {
     if (!data) return;
@@ -777,6 +793,14 @@ export function FileViewer({
           {m.file_viewer_this_pdf_was_compiled_from_an_earlier_version()}
         </div>
       )}
+      {findOpen && canCopyContents && (
+        <FileFind key={`${sourceKey}:${showSource}:${showingEditor}`} bodyRef={bodyRef} inputRef={findInput} content={showingEditor ? draft : data.content} onClose={() => {
+          setFindOpen(false);
+          const target = returnFocus.current;
+          if (target?.isConnected && target !== document.body) target.focus();
+          else (bodyRef.current?.querySelector("textarea") ?? bodyRef.current)?.focus();
+        }} />
+      )}
       <div
         ref={bodyRef}
         className="file-view-body flex-1 min-h-0 overflow-auto bg-background"
@@ -857,7 +881,7 @@ export function FileViewer({
             />
           </MediaToolbarSlot.Provider>
         ) : isMarkdown && !showSource ? (
-          <div ref={selectableContentRef} className="file-view-md max-w-readable pt-4.5 px-5 pb-8 [&_.md]:text-base [&_.md_h1]:text-2xl [&_.md_h1]:mt-4.5 [&_.md_h1]:mx-0 [&_.md_h1]:mb-2 [&_.md_h2]:text-xl [&_.md_h2]:mt-4 [&_.md_h2]:mx-0 [&_.md_h2]:mb-2 [&_.md_h3]:text-lg">
+          <div ref={selectableContentRef} data-file-find-content className="file-view-md max-w-readable pt-4.5 px-5 pb-8 [&_.md]:text-base [&_.md_h1]:text-2xl [&_.md_h1]:mt-4.5 [&_.md_h1]:mx-0 [&_.md_h1]:mb-2 [&_.md_h2]:text-xl [&_.md_h2]:mt-4 [&_.md_h2]:mx-0 [&_.md_h2]:mb-2 [&_.md_h3]:text-lg">
             {artifactsMode ? (
               <ArtifactMarkdown
                 projectId={projectId}
@@ -896,7 +920,7 @@ export function FileViewer({
           />
         ) : (
           <>
-            <div ref={selectableContentRef}>
+            <div ref={selectableContentRef} data-file-find-content>
               <CodeView
                 text={data.content}
                 path={path}
