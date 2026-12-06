@@ -27,6 +27,15 @@ body {
   background: var(--selection-background);
 }
 
+::highlight(file-find-current) {
+  background: var(--chat-annotation-highlight);
+  text-decoration: underline;
+}
+
+::highlight(file-find) {
+  background: var(--selection-background);
+}
+
 ::highlight(chat-search),
 ::highlight(side-chat-search),
 ::highlight(chat-search-results),
