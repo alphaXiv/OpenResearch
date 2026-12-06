@@ -47,6 +47,7 @@ import inclusionai from "../assets/harnesses/inclusionai.png";
 import inference from "../assets/harnesses/inference.svg";
 import inflection from "../assets/harnesses/inflection.svg";
 import internlm from "../assets/harnesses/internlm.svg";
+import kiro from "../assets/harnesses/kiro.svg";
 import kwaipilot from "../assets/harnesses/kwaipilot.svg";
 import ling from "../assets/harnesses/ling.svg";
 import liquid from "../assets/harnesses/liquid.svg";
@@ -137,6 +138,7 @@ const BRANDS = {
   inference: { image: inference, colour: false, name: "Inference.net" },
   inflection: { image: inflection, colour: false, name: "Inflection AI" },
   internlm: { image: internlm, colour: false, name: "InternLM" },
+  kiro: { image: kiro, colour: false, name: "Kiro CLI" },
   kwaipilot: { image: kwaipilot, colour: false, name: "Kwaipilot" },
   laptop: { image: emojiLaptop, colour: true },
   ling: { image: ling, colour: true, name: "Ling" },
@@ -218,7 +220,7 @@ export function logoMark(pin: string | undefined): ((size: number) => ReactNode)
   return undefined;
 }
 
-const ACP_LOGOS: Partial<Record<string, Brand>> = { dsh: "deepseek", kimi: "kimi", mcode: "minimax", "zcode-acp-server": "zcode", "pi-acp": "pi", devin: "devin", grok: "grok", omp: "oh-my-pi", fx: "fx" };
+const ACP_LOGOS: Partial<Record<string, Brand>> = { dsh: "deepseek", kimi: "kimi", mcode: "minimax", "zcode-acp-server": "zcode", "pi-acp": "pi", devin: "devin", grok: "grok", omp: "oh-my-pi", fx: "fx", "kiro-cli": "kiro" };
 const ACP_PRESET_LOGOS: Partial<Record<string, Brand>> = {
   "acp:dee4a440-fd64-4217-a4a7-1d4c148c0dd1": "deepseek",
   "acp:a8b48911-e95c-42cb-bc35-bab3aa83e5e2": "kimi",
@@ -229,6 +231,7 @@ const ACP_PRESET_LOGOS: Partial<Record<string, Brand>> = {
   "acp:ac7f713b-b520-40d2-9b56-75deca1574c7": "grok",
   "acp:3d392186-692e-4b90-93b4-bb398f40007a": "oh-my-pi",
   "acp:c33b22bc-6d2e-44c6-a5d6-117dd6722f7f": "fx",
+  "acp:f3d8b1ee-ef37-4604-88cf-b27ecd936dc8": "kiro",
 };
 
 export function HarnessLogo({ harness, logo, size = 16 }: { harness: HarnessId; logo?: string; size?: number }) {

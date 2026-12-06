@@ -161,6 +161,14 @@ const BUILTINS: &[Builtin] = &[
         arguments: &["acp"],
         setup_url: "https://fx.sh/docs/using-fx/acp",
     },
+    Builtin {
+        id: "acp:f3d8b1ee-ef37-4604-88cf-b27ecd936dc8",
+        telemetry: "acp:kiro",
+        name: "Kiro CLI",
+        executable: "kiro-cli",
+        arguments: &["acp"],
+        setup_url: "https://kiro.dev/docs/cli/acp/",
+    },
 ];
 
 pub(crate) fn telemetry_id(id: &str) -> Option<&'static str> {
