@@ -3138,5 +3138,9 @@
   "swarm_question_composer_placeholder": "Escribe una respuesta o coméntala con el Director.",
   "swarm_question_submit_to_swarm": "Enviar al enjambre",
   "swarm_question_ask_director": "Preguntar al Director",
-  "swarm_question_paused_hint": "Reanuda el enjambre para enviar una respuesta."
+  "swarm_question_paused_hint": "Reanuda el enjambre para enviar una respuesta.",
+  "file_viewer_read_only_preview": "Vista previa de solo lectura",
+  "file_viewer_edit_preview": "Editar vista previa",
+  "artifacts_tab_edit_in_tab": "Editar en pestaña",
+  "tab_unsaved_aria": "{label} (cambios sin guardar)"
 }

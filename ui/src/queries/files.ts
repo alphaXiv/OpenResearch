@@ -145,6 +145,7 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
                 ? "download"
                 : "text"
               : (metadata?.presentation ?? "download"),
+            version: body?.version,
           };
         };
         const fromCheckout = async (): Promise<api.ProjectFile | null> => {
@@ -292,6 +293,31 @@ export const mutSaveProjectFile = mutations.define({
       : loaded));
   },
   key: ({ args: [ws, projectId, sessionId, path] }) => [ws.identity, projectId, sessionId ?? "", path],
+  describe: "save the file",
+  describeResult: null,
+  refetchOnSuccess: false,
+});
+
+export const mutSaveArtifactFile = mutations.define({
+  id: "files/artifact-save",
+  mutate: (ws: Workspace, projectId: string, path: string, content: string, expectedVersion: string) =>
+    ws.api.saveArtifactFile(projectId, path, content, { expectedVersion }),
+  optimistic({ args: [ws, projectId, path, content], onSuccess }) {
+    onSuccess(({ version }) => {
+      ws.queryClient.setQueriesData<LoadedFile>({
+        queryKey: ws.workspaceKey("resolvedFile", projectId),
+        predicate: (query) => query.queryKey[7] === null,
+      }, (loaded) => loaded?.source === "artifact" && loaded.file.path === path
+        ? { ...loaded, file: { ...loaded.file, content, version } }
+        : loaded);
+      ws.queryClient.setQueryData<api.FileTextBody | null>(
+        ws.queries.getArtifactFileTextQuery(projectId, path).queryKey,
+        (body) => body ? { ...body, content, binary: false, truncated: false, version } : body,
+      );
+      void ws.queryClient.invalidateQueries({ queryKey: ws.queries.getArtifactsQuery(projectId).queryKey });
+    });
+  },
+  key: ({ args: [ws, projectId, path] }) => [ws.identity, projectId, "artifact", path],
   describe: "save the file",
   describeResult: null,
   refetchOnSuccess: false,
