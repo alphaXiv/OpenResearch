@@ -6,8 +6,11 @@ test('find in an open file follows matches and returns focus to the file', async
   await expect(listing).toBeOK()
   const { dir } = await listing.json()
   agent.script('Write the notes.', [
-    { run: `printf '# Notes\\n\\nRead the **first** result.\\n\\nRead the first result again.\\n' > '${dir}/notes.md'` },
-    { say: 'Read the first result in <file path="notes.md" />.' },
+    { run: [
+      `printf '# Notes\\n\\nRead the **first** result.\\n\\nRead the first result again.\\n' > '${dir}/notes.md'`,
+      "printf 'alpha\\nbeta\\nalpha\\n' > scratch.txt",
+    ].join('\n') },
+    { say: 'Read the first result in <file path="notes.md" />. The working copy is <file path="scratch.txt" />.' },
   ])
   await project.open(page)
   await send(page, 'Write the notes.')
@@ -30,15 +33,26 @@ test('find in an open file follows matches and returns focus to the file', async
   await expect(find).toHaveCount(0)
   await expect(file.locator('.file-view-body')).toBeFocused()
   await file.getByRole('button', { name: 'View source' }).click()
-  const editor = file.getByRole('textbox', { name: /notes\.md/ })
   const source = file.locator('.file-view-body')
-  if (await editor.count()) await editor.focus()
-  else await source.focus()
+  await source.focus()
   await page.keyboard.press('ControlOrMeta+f')
   await find.fill('**first**')
   await expect(count).toHaveText('1 / 1')
   await find.press('Escape')
-  await expect(await editor.count() ? editor : source).toBeFocused()
+  await expect(source).toBeFocused()
+
+  await page.getByRole('button', { name: /scratch\.txt/ }).click()
+  const workingCopy = page.getByRole('region', { name: /^scratch\.txt/ })
+  const editor = workingCopy.getByRole('textbox', { name: /scratch\.txt/ })
+  await editor.fill('alpha\nbeta\nalpha\n')
+  await editor.press('End')
+  await editor.press('ControlOrMeta+f')
+  const editorFind = workingCopy.getByRole('searchbox', { name: 'Find in document' })
+  await editorFind.fill('ALPHA')
+  await expect(workingCopy.getByRole('search').getByRole('status')).toHaveText('1 / 2')
+  await editorFind.press('Escape')
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveValue('alpha\nbeta\nalpha\n')
 })
 
 test('file citations in chat and experiment descriptions open existing artifacts and never missing ones', async ({ page, project, agent, orx }) => {
