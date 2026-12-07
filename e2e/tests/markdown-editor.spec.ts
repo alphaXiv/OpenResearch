@@ -43,6 +43,12 @@ test('project checkout markdown file renders live preview, saves via shortcut an
     'E = mc^2',
     '$$',
     '',
+    'Bracket inline \\(a+b\\) and display:',
+    '',
+    '\\[',
+    'y = x^3',
+    '\\]',
+    '',
     '---',
     '',
     '![Loss curve](plot.png)',
@@ -57,6 +63,8 @@ test('project checkout markdown file renders live preview, saves via shortcut an
   await expect(editor).toBeVisible()
   await expect(editor.locator('.cm-lp-table td', { hasText: '0.42' })).toBeVisible()
   await expect(editor.locator('.katex').first()).toBeVisible()
+  await expect(editor.locator('.cm-math-inline')).toHaveCount(2)
+  await expect(editor.locator('.cm-math-block')).toHaveCount(2)
   await expect(editor.locator('.cm-lp-hr')).toBeVisible()
   await expect(editor.locator('img[alt="Loss curve"]')).toBeVisible()
   await expect(editor.locator('.cm-lp-headermark-hidden').first()).toBeAttached()

@@ -158,6 +158,25 @@ export function findMathTokens(text: string): MathToken[] {
   const n = text.length;
   let i = 0;
   while (i < n) {
+    if (text[i] === "\\" && (text[i + 1] === "[" || text[i + 1] === "(") && !isEscaped(text, i)) {
+      const closer = text[i + 1] === "[" ? "\\]" : "\\)";
+      let close = text.indexOf(closer, i + 2);
+      while (close !== -1 && isEscaped(text, close)) close = text.indexOf(closer, close + 1);
+      if (close === -1) {
+        i += 2;
+        continue;
+      }
+      const latex = text.slice(i + 2, close).trim();
+      let block = false;
+      if (text[i + 1] === "[") {
+        const lineStart = text.lastIndexOf("\n", i - 1) + 1;
+        const lineEnd = text.indexOf("\n", close + 2);
+        block = !text.slice(lineStart, i).trim() && !text.slice(close + 2, lineEnd === -1 ? n : lineEnd).trim();
+      }
+      if (latex) tokens.push({ from: i, to: close + 2, latex, block });
+      i = close + 2;
+      continue;
+    }
     if (text[i] !== "$" || isEscaped(text, i)) {
       i++;
       continue;
@@ -759,6 +778,7 @@ function collectFormatting(
   frontmatterEnd: number | null,
   replacedRanges: BlockRange[],
   blockRanges: BlockRange[],
+  mathTokens: MathToken[],
 ): void {
   const { doc } = state;
   const config = state.facet(livePreviewConfig);
@@ -792,7 +812,8 @@ function collectFormatting(
         return;
       }
       if (name === "Escape") {
-        if (nodeRef.to - nodeRef.from === 2) {
+        // Backslashes inside math, including \( \) \[ \] delimiters, belong to the TeX source.
+        if (nodeRef.to - nodeRef.from === 2 && !overlapsAny(nodeRef.from, nodeRef.to, mathTokens)) {
           if (revealedSpan(state, nodeRef.from, nodeRef.to)) {
             ranges.push(Decoration.mark({ class: "cm-lp-mark" }).range(nodeRef.from, nodeRef.from + 1));
           } else {
@@ -1149,7 +1170,7 @@ function buildPreviewState(state: EditorState, reuseTokens: MathToken[] | null):
   const ranges: Range<Decoration>[] = [];
   const replacedRanges: BlockRange[] = [];
   const blocks: BlockRange[] = [];
-  collectFormatting(state, tree, ranges, frontmatterEnd, replacedRanges, blocks);
+  collectFormatting(state, tree, ranges, frontmatterEnd, replacedRanges, blocks, tokens);
   collectMath(state, tree, tokens, ranges, replacedRanges, blocks);
   return { decorations: Decoration.set(ranges, true), tokens, blocks };
 }
