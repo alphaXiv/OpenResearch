@@ -538,9 +538,10 @@ pub fn split_chat_project(
             std::fs::create_dir(&staged)?;
             git::init_repository_on_branch(&staged, "main")?;
             std::fs::write(ownership_mark(&staged, &id), "")?;
+            // Lowercase: git folds this value with the user's locale, and `updateInstead` fails in Turkish.
             git::git(
                 Some(&staged),
-                &["config", "receive.denyCurrentBranch", "updateInstead"],
+                &["config", "receive.denyCurrentBranch", "updateinstead"],
             )?;
             let into = staged.to_string_lossy();
             git::git(
