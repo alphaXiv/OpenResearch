@@ -11209,20 +11209,51 @@ async fn cited_chat_message(Path(cited): Path<String>) -> ApiResult {
     })))
 }
 
-async fn chat_messages(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    // Messages first: these are two connections, so a turn writing between them
-    // can only leave the leaf *ahead* of the list, which the client falls back on
-    // safely — the other order hides a reply that is already in the list.
-    let messages = local::chat::list_messages(&id)?;
-    let session = Store::open()?
-        .get_chat_session(&id)?
-        .ok_or_else(|| not_found("chat session"))?;
-    let queued = state.chat.queued_items(&id);
-    Ok(Json(json!({
-        "messages": messages,
-        "queued": queued,
-        "activeLeafId": session.active_leaf_id,
-    })))
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatHistoryQuery {
+    known_history: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatHistoryResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    messages: Option<Vec<local::chat::WireMessage>>,
+    history_version: String,
+    active_leaf_id: Option<String>,
+    queued: Vec<Value>,
+}
+
+async fn chat_messages(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<ChatHistoryQuery>,
+) -> std::result::Result<Response, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        let prefix = format!("{}:{id}:", updates::instance_id());
+        let known = query
+            .known_history
+            .as_deref()
+            .and_then(|version| version.strip_prefix(&prefix));
+        let history = Store::open()?
+            .chat_history(&id, known)?
+            .ok_or_else(|| not_found("chat session"))?;
+        let messages = history.messages.map(|rows| {
+            rows.into_iter()
+                .map(|row| local::chat::stored_to_wire(&row))
+                .collect()
+        });
+        let body = ChatHistoryResponse {
+            messages,
+            history_version: prefix + &history.revision,
+            active_leaf_id: history.active_leaf_id,
+            queued: state.chat.queued_items(&id),
+        };
+        Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
+    })
+    .await
+    .map_err(|err| ApiError::from(anyhow!("reading chat history: {err}")))?
 }
 
 async fn chat_submission(Path((id, client_id)): Path<(String, String)>) -> ApiResult {

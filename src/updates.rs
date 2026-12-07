@@ -1572,7 +1572,7 @@ pub(crate) fn sweep_stale(dir: &Path, ours: impl Fn(&str) -> bool) {
     }
 }
 
-fn instance_id() -> &'static str {
+pub(crate) fn instance_id() -> &'static str {
     static ID: OnceLock<String> = OnceLock::new();
     ID.get_or_init(|| uuid::Uuid::new_v4().to_string())
 }
