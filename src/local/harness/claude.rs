@@ -1690,6 +1690,7 @@ struct TurnState {
     turn_errored: bool,
     auth_failed: bool,
     usage_limited: bool,
+    model_limited: bool,
     had_activity: bool,
     cache_warmed_this_turn: bool,
     cache_ttl_seen_this_turn: bool,
@@ -1934,7 +1935,13 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     })
                     .filter(|text| !text.is_empty())
                     .unwrap_or_else(|| "Claude Code usage limit reached".into());
-                if let Some(reset_at) = event
+                if matches!(
+                    event.get("api_error").and_then(Value::as_str),
+                    Some("model_requires_usage_credits" | "long_context_credits_required")
+                ) {
+                    state.model_limited = true;
+                    ctx.usage_reset_at = None;
+                } else if let Some(reset_at) = event
                     .pointer("/api_error_params/rate_limit_info")
                     .and_then(rate_limit_reset_at)
                 {
@@ -2110,7 +2117,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
         }
         Some("rate_limit_event") => {
             let info = &event["rate_limit_info"];
-            if info["status"] == "rejected" {
+            if info["status"] == "rejected" && !state.model_limited {
                 if let Some(reset_at) = rate_limit_reset_at(info) {
                     ctx.mark_usage_reset_at(reset_at);
                 }
@@ -2196,13 +2203,19 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
 }
 
 fn rate_limit_reset_at(info: &Value) -> Option<i64> {
+    let reset = |window: &Value| window.get("resetsAt")?.as_i64()?.checked_mul(1000);
     if matches!(
         info["rateLimitType"].as_str(),
-        Some("seven_day_opus" | "seven_day_sonnet")
+        Some("seven_day_opus" | "seven_day_sonnet" | "seven_day_overage_included")
     ) {
-        return None;
+        return ["five_hour", "seven_day"]
+            .into_iter()
+            .map(|name| &info["unifiedWindows"][name])
+            .filter(|window| window["status"] == "rejected")
+            .filter_map(reset)
+            .max();
     }
-    info.get("resetsAt")?.as_i64()?.checked_mul(1000)
+    reset(info)
 }
 
 fn is_transient_api_error(event: &Value, detail: &str) -> bool {
@@ -2723,6 +2736,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 if accepted_now && progress.folds_before_start {
                     progress.turn.turn_errored = false;
                     progress.turn.usage_limited = false;
+                    progress.turn.model_limited = false;
                     progress.turn.auth_failed = false;
                     ctx.terminal_error = None;
                 }
