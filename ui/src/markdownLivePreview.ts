@@ -313,6 +313,7 @@ interface TableCellData {
 type TableAlign = "left" | "center" | "right" | null;
 
 interface TableData {
+  from: number;
   key: string;
   alignments: TableAlign[];
   header: TableCellData[];
@@ -515,6 +516,7 @@ function parseTableData(state: EditorState, from: number, to: number): TableData
     rows.push(splitTableRow(rowLine.text, rowLine.from));
   }
   return {
+    from: headerLine.from,
     key: doc.sliceString(headerLine.from, doc.line(lastLine).to),
     alignments,
     header,
@@ -533,7 +535,7 @@ class TableWidget extends WidgetType {
   }
 
   override eq(other: TableWidget) {
-    return other.data.key === this.data.key && other.readOnly === this.readOnly;
+    return other.data.from === this.data.from && other.data.key === this.data.key && other.readOnly === this.readOnly;
   }
 
   override toDOM(view: EditorView) {

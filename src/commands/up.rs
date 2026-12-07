@@ -5895,7 +5895,7 @@ async fn serve_artifact(
         let store = Store::open()?;
         let project = local::resolve::resolve_project(&store, &id)?;
         let path = local::files::file_path(&project, &q.path).map_err(|_| not_found("file"))?;
-        let file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
+        let mut file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
         let metadata = file
             .metadata()
             .map_err(|e| ApiError::from(anyhow!("stat failed: {e}")))?;
@@ -5914,7 +5914,12 @@ async fn serve_artifact(
             Some(if metadata.len() == 0 {
                 file_version(b"")
             } else {
-                file_version_on_disk(&path)?
+                let mut hasher = Sha256::new();
+                std::io::copy(&mut file, &mut hasher)
+                    .map_err(|e| ApiError::from(anyhow!("read failed: {e}")))?;
+                std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(0))
+                    .map_err(|e| ApiError::from(anyhow!("seek failed: {e}")))?;
+                format!("{:x}", hasher.finalize())
             })
         } else {
             None
