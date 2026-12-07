@@ -4,8 +4,10 @@ The OpenResearch server watches every run and catches up when reopened; jobs
 keep running while it is closed. No waiting command or live agent session is
 needed to keep runs monitored.
 
-A run launched by orx 0.2 may still have a detached supervisor process watching
-it; do not kill it, and the server takes the run over once it exits.
+A run launched by orx 0.2 that had not finished when this version first started
+is marked lost: nothing watches it any more, and its process may still be
+running on its machine. Check there, and run the experiment again if its result
+is needed.
 
 Use `orx exp wake <expId>` to subscribe this chat to a run launched elsewhere.
 `orx exp wait` remains available for humans, never to keep an agent waiting.

@@ -319,6 +319,11 @@ export default function App({ runtime, projectId: routeProjectId }: { runtime: R
     : activeSwarmDetail ? { detail: activeSwarmDetail, starting: false } : null;
   const [swarmTabs, setSwarmTabs] = useState<SwarmTab[]>([]);
   const [activeSwarmTabKey, setActiveSwarmTabKey] = useState<string | null>(null);
+  const [swarmQuestionsState, setSwarmQuestionsState] = useState<{ swarmId: string; hidden: boolean; focusId: string | null; focusNonce: number } | null>(null);
+  const shownSwarmId = shownSwarm?.detail.swarm.id ?? null;
+  const swarmQuestionsHidden = swarmQuestionsState !== null && swarmQuestionsState.swarmId === shownSwarmId && swarmQuestionsState.hidden;
+  const focusedSwarmQuestionId = swarmQuestionsState?.swarmId === shownSwarmId ? swarmQuestionsState.focusId : null;
+  const focusedSwarmQuestionNonce = swarmQuestionsState?.swarmId === shownSwarmId ? swarmQuestionsState.focusNonce : 0;
   const shownSwarmTabs = swarmTabs.filter((tab) => tab.swarmId === shownSwarm?.detail.swarm.id);
   const activeSwarmTab = shownSwarmTabs.find((tab) => tab.key === activeSwarmTabKey) ?? null;
   const panelOpen = pane !== undefined || activeSwarmTab !== null;
@@ -785,7 +790,9 @@ export default function App({ runtime, projectId: routeProjectId }: { runtime: R
   );
   useEffect(() => {
     if (!workspaceReady || sessions === null || (activeSessionId && !sessionsById.has(activeSessionId))) return;
-    const mainId = activeSessionId && mainChatId(sessionsById, activeSessionId);
+    const mainId = destination?.kind === "task" && activeSessionId && !swarmRouteLoading && !routeSwarm
+      ? mainChatId(sessionsById, activeSessionId)
+      : null;
     if (mainId && mainId !== activeSessionId) {
       void router.navigate({ href: taskLocation(projectId, mainId, { kind: "side", sessionId: activeSessionId }), replace: true });
       return;
@@ -793,7 +800,7 @@ export default function App({ runtime, projectId: routeProjectId }: { runtime: R
     if (!pane || !rightTabScopeReady || rightTabInScope) return;
     const fallback = tabHistoryRef.current.slice().reverse().find(canShowRightTab);
     navigatePane(fallback ? tabPane(fallback) : undefined, true);
-  }, [workspaceReady, activeSessionId, sessions, sessionsById, projectId, router, pane, rightTabScopeReady, rightTabInScope, navigatePane, canShowRightTab]);
+  }, [workspaceReady, destination?.kind, activeSessionId, swarmRouteLoading, routeSwarm, sessions, sessionsById, projectId, router, pane, rightTabScopeReady, rightTabInScope, navigatePane, canShowRightTab]);
   const previousTreeScope = useRef<{ projectId: string | undefined; taskId: string | null; scope: string } | null>(null);
   useLayoutEffect(() => {
     if (!workspaceReady || !experimentDataReady || destination?.kind !== "task") return;
@@ -2265,16 +2272,43 @@ export default function App({ runtime, projectId: routeProjectId }: { runtime: R
                 detail={shownSwarm.detail}
                 starting={shownSwarm.starting}
                 boardOpen={activeSwarmTab?.key === SWARM_BOARD_TAB}
+                questionsShown={!swarmQuestionsHidden}
                 onToggleBoard={() => {
                   const swarmId = shownSwarm.detail.swarm.id;
                   if (activeSwarmTab?.key === SWARM_BOARD_TAB) closeSwarmTab(swarmId, SWARM_BOARD_TAB);
                   else openSwarmTab({ key: SWARM_BOARD_TAB, swarmId, member: null });
+                }}
+                onToggleQuestions={() => {
+                  const swarmId = shownSwarm.detail.swarm.id;
+                  setSwarmQuestionsState((prev) =>
+                    prev && prev.swarmId === swarmId
+                      ? { ...prev, hidden: !prev.hidden }
+                      : { swarmId, hidden: true, focusId: null, focusNonce: 0 },
+                  );
                 }}
                 onInspectMember={openSwarmMember}
                 onOpenExperiment={openSwarmExperiment}
                 onOpenAgentSettings={() => selectMainView("agents")}
               />
             )}
+            swarmQuestions={shownSwarm ? {
+              swarmId: shownSwarm.detail.swarm.id,
+              paused: shownSwarm.detail.swarm.status === "paused",
+              questions: shownSwarm.detail.questions ?? [],
+              members: shownSwarm.detail.members,
+              hidden: swarmQuestionsHidden,
+              focusId: focusedSwarmQuestionId,
+              focusNonce: focusedSwarmQuestionNonce,
+              onHide: () => {
+                const swarmId = shownSwarm.detail.swarm.id;
+                setSwarmQuestionsState((prev) =>
+                  prev && prev.swarmId === swarmId
+                    ? { ...prev, hidden: true }
+                    : { swarmId, hidden: true, focusId: null, focusNonce: 0 },
+                );
+              },
+              onInspectMember: openSwarmMember,
+            } : null}
             composerLeading={activeSwarmDetail && <DirectorCheckinBar key={activeSwarmDetail.swarm.id} detail={activeSwarmDetail} />}
             onOpenDelegate={openDelegate}
             onRunSetup={runtime.kind === "ssh" ? undefined : runSetup}
@@ -2398,9 +2432,22 @@ export default function App({ runtime, projectId: routeProjectId }: { runtime: R
                   onOpenExperiment={openSwarmExperiment}
                   onOpenFile={(path, line, exp, ref, intent) => openChatFile(path, shownSwarm.detail.swarm.sessionId, line, exp, ref, intent)}
                   onOpenRun={openRunLogs}
-                  onOpenRunPage={openRunPage}
                   onOpenDirector={focusDirectorPost}
-                  onOpenSettings={() => selectMainView("agents")}
+                  onOpenQuestion={(questionId) => {
+                    const swarmId = shownSwarm.detail.swarm.id;
+                    if (mobile) {
+                      setActiveSwarmTabKey(null);
+                      closePanel();
+                    }
+                    if (panelMax) setPanelMax(false);
+                    setSwarmQuestionsState((prev) => ({
+                      swarmId,
+                      hidden: false,
+                      focusId: questionId,
+                      focusNonce: (prev?.focusNonce ?? 0) + 1,
+                    }));
+                    setComposerFocusNonce((nonce) => nonce + 1);
+                  }}
                 />
               </TabBody>
             ) : activeSwarmTab?.member && projectId ? (

@@ -53,7 +53,6 @@ fn unfinished(turn: &StoredChatTurn) -> bool {
 }
 
 pub async fn adopt_kept_work(chat: &Arc<ChatHost>, reachable: bool) -> Result<()> {
-    Store::open()?.clear_chat_turn_leases()?;
     let mut kept: BTreeMap<(String, String), Kept> = BTreeMap::new();
     let mut strays = Vec::new();
     for entry in keep::entries()? {

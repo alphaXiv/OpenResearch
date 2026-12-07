@@ -101,7 +101,7 @@ pub(super) fn sample_system_metrics() -> Result<SystemMetrics> {
         Ok(SystemMetrics {
             cpu_percent: 0.0,
             cpu_cores: std::thread::available_parallelism()
-                .map(|n| n.get())
+                .map(std::num::NonZero::get)
                 .unwrap_or(1),
             cpu_brand: None,
             per_core_cpu: None,
@@ -345,7 +345,7 @@ fn parse_ioreg_disk_bytes(raw: &str) -> Option<(u64, u64)> {
         let mut rest = s;
         while let Some(idx) = rest.find(needle) {
             rest = &rest[idx + needle.len()..];
-            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
             if let Ok(v) = digits.parse::<u64>() {
                 total = total.saturating_add(v);
             }
@@ -446,7 +446,7 @@ fn sample_macos() -> Result<SystemMetrics> {
                 .filter(|&n| n > 0)
                 .unwrap_or_else(|| {
                     std::thread::available_parallelism()
-                        .map(|n| n.get())
+                        .map(std::num::NonZero::get)
                         .unwrap_or(1)
                 });
             let total = crate::process::command("sysctl")
@@ -613,7 +613,7 @@ fn sample_linux() -> Result<SystemMetrics> {
     static PREV_CORES: OnceLock<Mutex<Option<CoreTicks>>> = OnceLock::new();
 
     let cpu_cores = std::thread::available_parallelism()
-        .map(|n| n.get())
+        .map(std::num::NonZero::get)
         .unwrap_or(1);
 
     let cpu_brand = fs::read_to_string("/proc/cpuinfo").ok().and_then(|s| {
@@ -786,7 +786,7 @@ fn sample_windows() -> Result<SystemMetrics> {
     static PREV_TIMES: OnceLock<Mutex<Option<(u64, u64)>>> = OnceLock::new();
 
     let cpu_cores = std::thread::available_parallelism()
-        .map(|n| n.get())
+        .map(std::num::NonZero::get)
         .unwrap_or(1);
 
     let filetime_u64 =

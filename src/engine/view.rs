@@ -511,7 +511,10 @@ impl Parser<'_> {
         };
         let attributes = self.attributes(node, &allowed)?;
         let mut block = Map::new();
-        let children: Vec<roxmltree::Node> = node.children().filter(|n| n.is_element()).collect();
+        let children: Vec<roxmltree::Node> = node
+            .children()
+            .filter(roxmltree::Node::is_element)
+            .collect();
         if kind != "chart" {
             if let Some(child) = children.first() {
                 return Err(self.problem(
@@ -542,7 +545,7 @@ impl Parser<'_> {
             "text" => {
                 let content: String = node
                     .children()
-                    .filter(|child| child.is_text())
+                    .filter(roxmltree::Node::is_text)
                     .filter_map(|child| child.text())
                     .collect();
                 let text = content.trim();
@@ -752,7 +755,7 @@ impl Parser<'_> {
                         ),
                     ));
                 }
-                if let Some(inner) = child.children().find(|n| n.is_element()) {
+                if let Some(inner) = child.children().find(roxmltree::Node::is_element) {
                     return Err(
                         self.problem(inner, "<series> holds nothing; write it as <series … />")
                     );
@@ -888,7 +891,7 @@ pub(crate) fn compile(markup: &str) -> Result<Compiled, Problem> {
         references: Vec::new(),
     };
     for node in document.descendants() {
-        let depth = node.ancestors().filter(|n| n.is_element()).count();
+        let depth = node.ancestors().filter(roxmltree::Node::is_element).count();
         if node.is_pi() {
             return Err(parser.problem(node, "processing instructions are not allowed in a view"));
         }
@@ -924,14 +927,14 @@ pub(crate) fn compile(markup: &str) -> Result<Compiled, Problem> {
     let top: Vec<roxmltree::Node> = document
         .root_element()
         .children()
-        .filter(|n| n.is_element())
+        .filter(roxmltree::Node::is_element)
         .collect();
     let mut signals = Map::new();
     let mut view = None;
     for node in &top {
         match node.tag_name().name() {
             "signal" => {
-                if let Some(child) = node.children().find(|n| n.is_element()) {
+                if let Some(child) = node.children().find(roxmltree::Node::is_element) {
                     return Err(
                         parser.problem(child, "<signal> holds nothing; write it as <signal … />")
                     );
@@ -975,7 +978,10 @@ pub(crate) fn compile(markup: &str) -> Result<Compiled, Problem> {
     for (i, name) in headline.iter().enumerate() {
         parser.refer(view, format!("headline[{i}]"), Kind::Signal, name);
     }
-    let blocks: Vec<roxmltree::Node> = view.children().filter(|n| n.is_element()).collect();
+    let blocks: Vec<roxmltree::Node> = view
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .collect();
     if blocks.len() > MAX_BLOCKS {
         return Err(parser.problem(
             blocks[MAX_BLOCKS],
@@ -1120,34 +1126,24 @@ pub(crate) fn markup(tree: &Value) -> String {
     lines.join("\n") + "\n"
 }
 
-pub(crate) fn etag(raw: Option<&str>) -> String {
+pub(crate) fn etag(raw: Option<&Value>) -> String {
     use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(raw.unwrap_or_default().as_bytes());
+    let digest = Sha256::digest(raw.map(Value::to_string).unwrap_or_default().as_bytes());
     format!("\"{}\"", &format!("{digest:x}")[..16])
 }
 
-pub(crate) fn stored(experiment: &str, raw: Option<&str>) -> crate::error::Result<Option<String>> {
-    let Some(raw) = raw else {
-        return Ok(None);
-    };
-    let settings: Value = serde_json::from_str(raw).map_err(|error| {
-        crate::error::anyhow!("Experiment {experiment}'s run view settings are unreadable: {error}")
-    })?;
-    Ok(settings["view"].as_str().map(str::to_owned))
+pub(crate) fn stored(raw: Option<&Value>) -> Option<String> {
+    raw?["view"].as_str().map(str::to_owned)
 }
 
 pub(crate) fn stored_patterns(
     experiment: &str,
-    raw: Option<&str>,
+    raw: Option<&Value>,
 ) -> crate::error::Result<orx_signals::Config> {
-    let Some(raw) = raw else {
+    let Some(patterns) = raw.and_then(|settings| settings.get("patterns")) else {
         return Ok(orx_signals::Config::default());
     };
-    let settings: Value = serde_json::from_str(raw).map_err(|error| {
-        crate::error::anyhow!("Experiment {experiment}'s run view settings are unreadable: {error}")
-    })?;
-    let patterns = serde_json::from_value(settings.get("patterns").cloned().unwrap_or(json!([])))
-        .map_err(|error| {
+    let patterns = serde_json::from_value(patterns.clone()).map_err(|error| {
         crate::error::anyhow!("Experiment {experiment}'s patterns are unreadable: {error}")
     })?;
     Ok(orx_signals::Config {
@@ -1158,15 +1154,9 @@ pub(crate) fn stored_patterns(
 
 pub(crate) fn stored_plan(
     experiment: &str,
-    raw: Option<&str>,
+    raw: Option<&Value>,
 ) -> crate::error::Result<Vec<orx_signals::Stage>> {
-    let Some(raw) = raw else {
-        return Ok(Vec::new());
-    };
-    let settings: Value = serde_json::from_str(raw).map_err(|error| {
-        crate::error::anyhow!("Experiment {experiment}'s run view settings are unreadable: {error}")
-    })?;
-    match settings.get("plan") {
+    match raw.and_then(|settings| settings.get("plan")) {
         None => Ok(Vec::new()),
         Some(plan) => orx_signals::plan(plan, false).map_err(|error| {
             crate::error::anyhow!("Experiment {experiment}'s plan is unreadable: {error}")
@@ -1349,7 +1339,7 @@ pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<
         .ok_or_else(unreadable)?;
     let chart = view
         .children()
-        .filter(|node| node.is_element())
+        .filter(roxmltree::Node::is_element)
         .nth(block)
         .filter(|node| node.has_tag_name("chart"))
         .ok_or_else(|| {
@@ -1413,6 +1403,9 @@ pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<
 
 impl From<crate::error::Error> for Refusal {
     fn from(error: crate::error::Error) -> Self {
+        if error.is::<crate::local::resolve::NotFound>() {
+            return Self::Missing(error.to_string());
+        }
         Self::Failed(format!("{error:#}"))
     }
 }
@@ -1461,31 +1454,21 @@ fn experiment_of(
     store: &crate::store::Store,
     id: &str,
 ) -> Result<crate::local::model::LocalExperiment, Refusal> {
-    store
-        .get_local_experiment(id)?
-        .ok_or_else(|| Refusal::Missing(format!("Experiment {id} not found.")))
-}
-
-pub(crate) fn raw_etag(store: &crate::store::Store, id: &str) -> Result<String, Refusal> {
-    experiment_of(store, id)?;
-    Ok(etag(store.run_monitor_json(id)?.as_deref()))
+    Ok(crate::local::resolve::resolve_experiment(store, id)?)
 }
 
 pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, Refusal> {
     experiment_of(store, id)?;
-    let raw = store.run_monitor_json(id)?;
-    let mut described = view_of(store, id, raw.as_deref())?;
-    described["patterns"] = json!(stored_patterns(id, raw.as_deref())?.patterns);
-    described["plan"] = json!(stored_plan(id, raw.as_deref())?);
-    let rules = super::rules::stored(id, raw.as_deref())?;
+    let raw = store.experiment_monitor_settings(id)?;
+    let mut described = view_of(store, id, raw.as_ref())?;
+    described["patterns"] = json!(stored_patterns(id, raw.as_ref())?.patterns);
+    described["plan"] = json!(stored_plan(id, raw.as_ref())?);
+    let rules = super::rules::stored(id, raw.as_ref())?;
     described["rules"] = json!(rules
         .iter()
         .map(super::rules::Rule::json)
         .collect::<Vec<_>>());
-    let settings: Value = raw
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or(Value::Null);
+    let settings = raw.unwrap_or(Value::Null);
     for key in ["brief", "watch"] {
         if settings[key].is_object() {
             described[key] = settings[key].clone();
@@ -1494,9 +1477,9 @@ pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, 
     Ok(described)
 }
 
-fn view_of(store: &crate::store::Store, id: &str, raw: Option<&str>) -> Result<Value, Refusal> {
+fn view_of(store: &crate::store::Store, id: &str, raw: Option<&Value>) -> Result<Value, Refusal> {
     let etag = etag(raw);
-    if let Some(markup) = stored(id, raw)? {
+    if let Some(markup) = stored(raw) {
         let tree = compile(&markup)
             .map_err(|problem| {
                 Refusal::Failed(problem.text(
@@ -1593,11 +1576,11 @@ pub(crate) fn set(
         }
         None => Config::default(),
     };
-    let saved = store.patch_run_monitor_json(id, expected, |raw| {
-        let mut settings = match raw.map(serde_json::from_str::<Value>).transpose() {
-            Ok(Some(Value::Object(settings))) => settings,
-            Ok(None) => Map::new(),
-            Ok(Some(_)) | Err(_) => {
+    let saved = store.patch_experiment_monitor_settings(id, expected, |raw| {
+        let mut settings = match raw {
+            Some(Value::Object(settings)) => settings.clone(),
+            None => Map::new(),
+            Some(_) => {
                 return Err(crate::error::anyhow!(
                     "Experiment {id}'s run view settings are unreadable; they are left as they are"
                 ))
@@ -1639,15 +1622,14 @@ pub(crate) fn set(
                 None => {}
             }
         }
-        Ok(Value::Object(settings).to_string())
+        Ok(Value::Object(settings))
     })?;
     let Some(saved) = saved else {
         return Err(Refusal::Changed(format!(
             "Experiment {id} changed while saving its view. Run `orx exp view get {id}` and retry."
         )));
     };
-    let mut settings: Map<String, Value> =
-        serde_json::from_str(&saved).expect("saved run settings serialize a JSON object");
+    let mut settings = saved.as_object().cloned().unwrap_or_default();
     let markup = settings.get("view").and_then(Value::as_str);
     let mut answer = json!({
         "markup": markup,
@@ -1677,11 +1659,9 @@ pub(crate) fn check(
     folded: Option<&orx_signals::Snapshot>,
     source: &Source,
 ) -> Result<Value, Refusal> {
-    let row = store
-        .get_run(run)?
-        .ok_or_else(|| Refusal::Missing(format!("Run {run} not found.")))?;
+    let row = crate::local::resolve::resolve_run(store, run)?;
     let experiment = &row.experiment_id;
-    let saved = stored(experiment, store.run_monitor_json(experiment)?.as_deref())?;
+    let saved = stored(store.experiment_monitor_settings(experiment)?.as_ref());
     let (markup, name, fix) = match markup {
         Some(markup) => (
             Some(markup.to_owned()),
@@ -2016,7 +1996,7 @@ pub(crate) fn shown(
         ));
     }
     let empty = Map::new();
-    let terminal = super::Phase::parse(&run.status).is_some_and(super::Phase::is_terminal);
+    let terminal = crate::store::is_terminal_status(&run.status);
     let comparison = |name: &str, by: Option<&str>| {
         let by = by
             .or_else(|| signals[name]["vs"].as_str())
@@ -2277,7 +2257,7 @@ pub(crate) fn shown(
             .unwrap_or_default();
         if let Some(glob) = block["media"].as_str() {
             let last = block["last"].as_u64().unwrap_or_default() as usize;
-            let active = !super::Phase::parse(&run.status).is_some_and(super::Phase::is_terminal);
+            let active = !crate::store::is_terminal_status(&run.status);
             let shown =
                 super::media::describe(glob, &monitor["media"][glob], last, active, &run.id);
             lines.push(format!("media{scope} {glob}: {shown}"));

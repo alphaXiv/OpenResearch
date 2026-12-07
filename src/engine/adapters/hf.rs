@@ -55,7 +55,7 @@ impl Api for HfAccount {
         if let Some(space) = saved.remove(trackio::SPACE_ID) {
             spec.environment.insert(trackio::SPACE_ID.into(), space);
         }
-        let descriptor = crate::jobs::BackendDescriptor::parse(&intent.run.backend_json)
+        let descriptor = crate::jobs::BackendDescriptor::from_value(&intent.run.backend_json)
             .map_err(api::rejected)?;
         let source = crate::compute::SourceSnapshot::from_run(&intent.run, &descriptor)
             .map_err(api::rejected)?;

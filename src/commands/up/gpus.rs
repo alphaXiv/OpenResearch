@@ -102,24 +102,15 @@ fn live_runs(backend: &str) -> Result<Vec<LiveRun>> {
     for run in store.list_active_runs()? {
         let launch = store
             .engine_run_state(&run.id)?
-            .and_then(|state| state.launch);
-        let handle = crate::engine::handle_of(&run);
-        let kind = match (&launch, &handle) {
-            (Some(launch), _) => launch.kind.as_str(),
-            (None, Some(Handle::Legacy { descriptor })) => descriptor.kind.as_str(),
-            _ => continue,
-        };
-        if kind != backend {
+            .and_then(|state| state.launch)
+            .filter(|launch| launch.kind == backend);
+        let Some(launch) = launch else {
             continue;
-        }
-        let flavor = launch
-            .as_ref()
-            .and_then(|launch| launch.options.get("flavor")?.as_str())
-            .map(str::to_owned);
+        };
         runs.push(LiveRun {
+            handle: crate::engine::handle_of(&run),
             id: run.id,
-            handle,
-            flavor,
+            flavor: launch.options["flavor"].as_str().map(str::to_owned),
         });
     }
     Ok(runs)
@@ -473,7 +464,6 @@ async fn hosts(runs: &[LiveRun], report: &mut GpuReport) {
         .iter()
         .filter_map(|run| match &run.handle {
             Some(Handle::Ssh { host, .. }) => Some(host.as_str()),
-            Some(Handle::Legacy { descriptor }) => descriptor.namespace.as_deref(),
             _ => None,
         })
         .collect();

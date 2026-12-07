@@ -1,16 +1,14 @@
-use rusqlite::{params, Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use rusqlite::{params, Connection};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 use super::super::SshTarget;
 use crate::error::{anyhow, Result};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
 pub(super) struct Resolved {
     pub key: String,
-    #[serde(default)]
-    key_version: u8,
     pub target: SshTarget,
     pub options: Vec<String>,
     pub socket: Option<PathBuf>,
@@ -18,41 +16,22 @@ pub(super) struct Resolved {
 
 pub(super) fn root() -> PathBuf {
     let namespace = Sha256::digest(crate::config::config_dir().to_string_lossy().as_bytes());
-    crate::store::data_dir().join(format!("ssh-service-{:x}", namespace))
+    crate::store::data_dir().join(format!("ssh-service-{namespace:x}"))
 }
 
 pub(super) fn database() -> Result<Connection> {
-    open_database(&root().join("state.sqlite3"))
-}
-
-fn open_database(path: &std::path::Path) -> Result<Connection> {
-    let db = Connection::open(path)?;
+    let db = Connection::open(root().join("state.sqlite3"))?;
     db.busy_timeout(std::time::Duration::from_secs(5))?;
     db.execute_batch(
         "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
         CREATE TABLE IF NOT EXISTS connections (
             id TEXT PRIMARY KEY, resolved TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0,
-            next_at INTEGER NOT NULL DEFAULT 0, last_error TEXT);
-        CREATE TABLE IF NOT EXISTS bindings (run TEXT PRIMARY KEY, connection TEXT NOT NULL);",
+            next_at INTEGER NOT NULL DEFAULT 0, last_error TEXT);",
     )?;
     Ok(db)
 }
 
 pub(super) async fn resolve(target: &SshTarget) -> Result<Resolved> {
-    if let Some(run) = &target.run_id {
-        let mut db = database()?;
-        let saved: Option<String> = db.query_row(
-            "SELECT resolved FROM connections JOIN bindings ON connections.id = bindings.connection WHERE run = ?1",
-            [run], |row| row.get(0)).optional()?;
-        if let Some(saved) = saved {
-            let resolved: Resolved = serde_json::from_str(&saved)?;
-            return if resolved.key_version == 0 {
-                migrate_configuration(&mut db, resolved).await
-            } else {
-                Ok(resolved)
-            };
-        }
-    }
     super::super::prepare_control_dir()?;
     #[cfg(unix)]
     if target.extra_opts.is_empty() {
@@ -66,89 +45,28 @@ pub(super) async fn resolve(target: &SshTarget) -> Result<Resolved> {
     let socket = None;
     let resolved = Resolved {
         key,
-        key_version: 1,
         target: target.clone(),
         options,
         socket,
     };
-    let mut db = database()?;
-    let tx = db.transaction()?;
-    tx.execute(
+    database()?.execute(
         "INSERT OR IGNORE INTO connections (id, resolved) VALUES (?1, ?2)",
         params![resolved.key, serde_json::to_string(&resolved)?],
     )?;
-    if let Some(run) = &target.run_id {
-        tx.execute(
-            "INSERT OR IGNORE INTO bindings (run, connection) VALUES (?1, ?2)",
-            params![run, resolved.key],
-        )?;
-    }
-    let resolved = if let Some(run) = &target.run_id {
-        let saved: String = tx.query_row("SELECT resolved FROM connections JOIN bindings ON connections.id = bindings.connection WHERE run = ?1", [run], |row| row.get(0))?;
-        serde_json::from_str(&saved)?
-    } else {
-        resolved
-    };
-    tx.commit()?;
     Ok(resolved)
 }
 
 pub(super) async fn validate_configuration(resolved: &Resolved) -> Result<()> {
     if configuration_key(&resolved.target, &resolved.options).await? != resolved.key {
-        return Err(anyhow!(CONFIGURATION_CHANGED));
+        return Err(anyhow!(
+            "The SSH configuration for {} changed while orx was connecting to it. Try again.",
+            resolved.target.dest
+        ));
     }
     Ok(())
 }
 
-const CONFIGURATION_CHANGED: &str = "SSH configuration changed for this run's pinned connection. Restore its original route/authentication settings or start a new run with the new connection.";
-
-async fn migrate_configuration(db: &mut Connection, mut resolved: Resolved) -> Result<Resolved> {
-    let configuration = configuration(&resolved.target, &resolved.options).await?;
-    let key = configuration_fingerprint(
-        &resolved.target,
-        &super::super::route_configuration(&configuration),
-    )?;
-    let legacy = configuration
-        .lines()
-        .filter(|line| !line.starts_with("host "))
-        .map(|line| format!("{line}\n"))
-        .collect::<String>();
-    if resolved.key != key && resolved.key != configuration_fingerprint(&resolved.target, &legacy)?
-    {
-        return Err(anyhow!(CONFIGURATION_CHANGED));
-    }
-    let old_key = std::mem::replace(&mut resolved.key, key);
-    resolved.key_version = 1;
-    let tx = db.transaction()?;
-    tx.execute(
-        "INSERT INTO connections(id,resolved,failures,next_at,last_error)
-         SELECT ?2,?3,failures,next_at,last_error FROM connections WHERE id=?1
-         ON CONFLICT(id) DO UPDATE SET resolved=excluded.resolved,
-           failures=MAX(connections.failures,excluded.failures),
-           next_at=MAX(connections.next_at,excluded.next_at),
-           last_error=CASE WHEN excluded.next_at>=connections.next_at
-             THEN COALESCE(excluded.last_error,connections.last_error)
-             ELSE COALESCE(connections.last_error,excluded.last_error) END",
-        params![old_key, resolved.key, serde_json::to_string(&resolved)?],
-    )?;
-    tx.execute(
-        "UPDATE bindings SET connection=?2 WHERE connection=?1",
-        params![old_key, resolved.key],
-    )?;
-    tx.execute(
-        "DELETE FROM connections WHERE id=?1 AND id<>?2",
-        params![old_key, resolved.key],
-    )?;
-    tx.commit()?;
-    Ok(resolved)
-}
-
 async fn configuration_key(target: &SshTarget, options: &[String]) -> Result<String> {
-    let configuration = configuration(target, options).await?;
-    configuration_fingerprint(target, &super::super::route_configuration(&configuration))
-}
-
-async fn configuration(target: &SshTarget, options: &[String]) -> Result<String> {
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
         crate::process::tokio_command("ssh")
@@ -167,10 +85,7 @@ async fn configuration(target: &SshTarget, options: &[String]) -> Result<String>
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    Ok(String::from_utf8(output.stdout)?)
-}
-
-fn configuration_fingerprint(target: &SshTarget, configuration: &str) -> Result<String> {
+    let configuration = super::super::route_configuration(&String::from_utf8(output.stdout)?);
     let mut digest = Sha256::new();
     digest.update(configuration.as_bytes());
     digest.update(serde_json::to_vec(&target.managed_generation)?);
@@ -186,11 +101,8 @@ pub(super) fn retry_at(key: &str) -> Result<i64> {
     )?)
 }
 
-pub(super) fn reserve_attempt(key: &str) -> Result<i64> {
-    reserve_in(&mut database()?, key)
-}
-
-fn reserve_in(db: &mut Connection, key: &str) -> Result<i64> {
+pub(super) fn reserve_attempt(key: &str) -> Result<()> {
+    let mut db = database()?;
     let tx = db.transaction()?;
     let failures: u32 = tx.query_row(
         "SELECT failures FROM connections WHERE id = ?1",
@@ -207,7 +119,7 @@ fn reserve_in(db: &mut Connection, key: &str) -> Result<i64> {
         params![key, next],
     )?;
     tx.commit()?;
-    Ok(next)
+    Ok(())
 }
 
 fn delay_seconds(failures: u32) -> u64 {

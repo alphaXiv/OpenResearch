@@ -1,6 +1,6 @@
 [package]
 name = "openresearch-cli"
-version = "0.2.31"
+version = "0.2.32"
 edition = "2021"
 description = "OpenResearch CLI (orx) — Rust port"
 repository = "https://github.com/alphaXiv/OpenResearch"
@@ -15,10 +15,43 @@ default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-ho
 [workspace.lints.clippy]
 todo = "deny"
 unimplemented = "deny"
+await_holding_lock = "deny"
+disallowed_methods = "deny"
+identity_op = "deny"
+manual_clamp = "deny"
+manual_filter = "deny"
+manual_find = "deny"
+manual_flatten = "deny"
+manual_map = "deny"
+manual_memcpy = "deny"
+manual_non_exhaustive = "deny"
+manual_ok_or = "deny"
+manual_range_contains = "deny"
+manual_retain = "deny"
+manual_strip = "deny"
+manual_try_fold = "deny"
+manual_unwrap_or = "deny"
 missing_safety_doc = "deny"
+needless_borrow = "deny"
+needless_borrowed_reference = "deny"
+needless_collect = "deny"
+needless_late_init = "deny"
+needless_option_as_deref = "deny"
+needless_question_mark = "deny"
+needless_update = "deny"
+redundant_clone = "deny"
+redundant_closure = "deny"
+redundant_closure_for_method_calls = "deny"
+redundant_static_lifetimes = "deny"
+trivially_copy_pass_by_ref = "deny"
 undocumented_unsafe_blocks = "deny"
+uninlined_format_args = "deny"
+unnecessary_filter_map = "deny"
+unnecessary_lazy_evaluations = "deny"
 unnecessary_safety_comment = "deny"
 unnecessary_safety_doc = "deny"
+unnecessary_sort_by = "deny"
+unnecessary_to_owned = "deny"
 
 [lints]
 workspace = true
@@ -64,11 +97,13 @@ glob = "0.3"
 # bundled: compiles SQLite from source so the static musl builds link cleanly
 # (same reasoning as rustls above — no system library dependency).
 rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+diesel = { version = "2.4", default-features = false, features = ["sqlite", "serde_json", "64-column-tables", "returning_clauses_for_sqlite_3_35"] }
+diesel_migrations = { version = "2.4", default-features = false, features = ["sqlite"] }
 urlencoding = "2"
 # Parses openresearch: links (src/commands/app.rs); already in the tree via reqwest.
 url = "2"
 httpdate = "1"
-uuid = { version = "1", features = ["v4"] }
+uuid = { version = "1", features = ["v4", "v5"] }
 semver = "1"
 fd-lock = "4"
 # Splits a pasted `ssh …` command (src/jobs/ssh/hosts.rs); already in the tree via portable-pty.

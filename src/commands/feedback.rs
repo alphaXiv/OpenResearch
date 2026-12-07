@@ -43,13 +43,12 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
     }
     let chat_session_id = crate::local::chat::launching_chat_session();
     let model = match &chat_session_id {
-        Some(id) => crate::store::Store::open()
-            .and_then(|store| store.last_reported_chat_model(id))
-            .unwrap_or_else(|error| {
-                eprintln!("orx feedback: sending without the chat's model, which could not be read: {error}");
-                None
-            })
-            .map(|model| crate::local::model_routes::canonical(&model)),
+        Some(chat) => reported_model(chat).await.unwrap_or_else(|error| {
+            eprintln!(
+                "orx feedback: sending without the chat's model, which could not be read: {error}"
+            );
+            None
+        }),
         None => None,
     };
 
@@ -76,4 +75,19 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
     crate::client::submit_feedback(creds.as_ref(), &feedback).await?;
     println!("Feedback submitted.");
     Ok(())
+}
+
+async fn reported_model(chat: &str) -> Result<Option<String>> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Chat {
+        reported_model: Option<String>,
+    }
+    let chat: Chat = crate::plane::local_plane::api(
+        reqwest::Method::GET,
+        &format!("chat/sessions/{}", urlencoding::encode(chat)),
+        None,
+    )
+    .await?;
+    Ok(chat.reported_model)
 }

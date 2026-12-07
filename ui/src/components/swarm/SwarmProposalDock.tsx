@@ -1,7 +1,7 @@
 import { Popover } from "@base-ui/react/popover";
 import { useQuery } from "@tanstack/react-query";
-import { Check, ChevronDown, Clock, Minus, Plus, TriangleAlert, Wallet } from "lucide-react";
-import { useContext, useId, useMemo, useState } from "react";
+import { Bot, Check, ChevronDown, Clock, Cpu, Minus, Plus, TriangleAlert } from "lucide-react";
+import { useContext, useId, useMemo, useState, type ReactNode } from "react";
 import {
   modelLabel,
   type Harness,
@@ -22,7 +22,9 @@ import { ModelPicker, type ModelSelection } from "../ModelPicker";
 import { Button, IconButton, Input, Switch, Textarea, Tooltip } from "../ui";
 import { cn } from "../ui/cn";
 import {
+  agentsBilled,
   computeBackendsFromSettings,
+  computeBilled,
   defaultSwarmThinking,
   draftConfigToApi,
   proposalToDraftConfig,
@@ -32,6 +34,7 @@ import {
   type SwarmAgentEntry,
   type SwarmComputeSpec,
   type SwarmDraftConfig,
+  type SwarmSpendLimit,
   type SwarmTimeUnit,
 } from "./swarmConfig";
 import { SwarmIcon } from "./SwarmIcon";
@@ -62,9 +65,91 @@ function formatSwarmTimeLimit(limit: SwarmDraftConfig["timeLimit"]): string {
   }
 }
 
-function formatSwarmSpendLimit(limit: SwarmDraftConfig["spendLimit"]): string {
-  if (!limit.enabled) return m.swarm_spend_none();
-  return `$${limit.amountUsd}`;
+function SpendLimitPicker({
+  label,
+  hint,
+  icon,
+  limit,
+  onChange,
+}: {
+  label: string;
+  hint: string;
+  icon: ReactNode;
+  limit: SwarmSpendLimit;
+  onChange: (limit: SwarmSpendLimit) => void;
+}) {
+  const { portalContainer } = useContext(WorkspaceDomContext);
+  const switchId = useId();
+  const setAmount = (raw: number) => {
+    if (Number.isFinite(raw)) onChange({ enabled: true, amountUsd: Math.max(1, Math.round(raw)) });
+  };
+  const summary = limit.enabled ? `$${limit.amountUsd}` : m.swarm_spend_none();
+
+  return (
+    <Popover.Root modal={false}>
+      <Popover.Trigger
+        render={
+          <Button
+            type="button"
+            size="compact"
+            variant="ghost"
+            className="h-7 gap-1.5 rounded-md px-2 text-xs font-normal text-text"
+            aria-label={`${label}: ${summary}`}
+          />
+        }
+      >
+        {icon}
+        <span className={cn("font-medium", limit.enabled && "font-mono tabular-nums")}>{summary}</span>
+        <ChevronDown size={12} className="text-muted" aria-hidden="true" />
+      </Popover.Trigger>
+      <Popover.Portal container={portalContainer}>
+        <Popover.Positioner className="z-70" positionMethod="fixed" side="top" align="start" sideOffset={6} collisionPadding={8}>
+          <Popover.Popup className="w-64 rounded-xl border border-border bg-background p-3 shadow-menu outline-none">
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor={switchId} className="text-xs font-medium text-text">
+                {label}
+              </label>
+              <Switch id={switchId} checked={limit.enabled} onClick={() => onChange({ ...limit, enabled: !limit.enabled })} />
+            </div>
+            <p className="mt-1 text-xs text-subtext">{hint}</p>
+            {limit.enabled ? (
+              <>
+                <div className="mt-2.5 flex items-center gap-1.5">
+                  <span className="text-xs font-medium text-subtext">$</span>
+                  <Input
+                    type="number"
+                    min={1}
+                    step={5}
+                    aria-label={m.swarm_spend_exact_input()}
+                    value={limit.amountUsd}
+                    onChange={(event) => setAmount(Number(event.target.value))}
+                    className="h-8 flex-1 font-mono text-xs tabular-nums"
+                  />
+                  <span className="text-xs text-muted">USD</span>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-1">
+                  {SPEND_PRESETS.map((amount) => (
+                    <Button
+                      key={amount}
+                      type="button"
+                      size="compact"
+                      variant={limit.amountUsd === amount ? "primary" : "ghost"}
+                      className="font-mono text-xs tabular-nums"
+                      onClick={() => setAmount(amount)}
+                    >
+                      ${amount}
+                    </Button>
+                  ))}
+                </div>
+              </>
+            ) : (
+              <p className="mt-2 text-xs text-subtext">{m.swarm_spend_none()}</p>
+            )}
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
 }
 
 export interface SwarmLaunchRequest {
@@ -112,7 +197,6 @@ function buildOptimisticSwarmDetail(
         lastReviewedAt: null,
         createdAt: now + idx,
         busy: true,
-        spentUsd: 0,
         activeRuns: 0,
       });
       idx += 1;
@@ -135,6 +219,7 @@ function buildOptimisticSwarmDetail(
       createdAt: now,
       updatedAt: now,
       companionSessionId: sourceSessionId,
+      openOperatorQuestions: 0,
     },
     members,
     posts: [
@@ -151,6 +236,12 @@ function buildOptimisticSwarmDetail(
       },
     ],
     spentUsd: 0,
+    spend: {
+      agentsUsd: 0,
+      computeUsd: 0,
+      agentsBilled: config.spendLimitUsd != null,
+      computeBilled: config.computeSpendLimitUsd != null,
+    },
     shownRuns: [],
   };
 }
@@ -184,7 +275,6 @@ export function SwarmProposalDock({
   const goalInputId = useId();
   const kickoffInputId = useId();
   const slotsInputId = useId();
-  const spendSwitchId = useId();
   const timeSwitchId = useId();
   const swapSwitchId = useId();
   const swapHintId = useId();
@@ -231,6 +321,10 @@ export function SwarmProposalDock({
   const computeSpec: SwarmComputeSpec =
     computeBackends.find((b) => b.kind === config.compute.kind) ?? computeBackends[0];
   const totalAgents = config.agents.reduce((sum, entry) => sum + entry.count, 0);
+  const billed = {
+    agents: agentsBilled(harnesses, config.agents),
+    compute: computeBilled(computeSpec.kind),
+  };
 
   function resolveName(selection: ModelSelection): string {
     const harness = selectionHarness(harnesses, selection);
@@ -321,11 +415,6 @@ export function SwarmProposalDock({
     setConfig({ ...config, compute: { ...config.compute, maxConcurrent: clamped } });
   }
 
-  function setSpendAmount(raw: number) {
-    if (!Number.isFinite(raw)) return;
-    setConfig({ ...config, spendLimit: { enabled: true, amountUsd: Math.max(1, Math.round(raw)) } });
-  }
-
   function setTimeValue(raw: number) {
     if (!Number.isFinite(raw)) return;
     setConfig({ ...config, timeLimit: { ...config.timeLimit, enabled: true, value: Math.max(1, Math.round(raw)) } });
@@ -335,7 +424,7 @@ export function SwarmProposalDock({
     const trimmedGoal = goal.trim();
     if (launching || config.agents.length === 0 || !trimmedGoal) return;
     const trimmedTitle = title.trim();
-    const apiConfig = draftConfigToApi(config, {
+    const apiConfig = draftConfigToApi(config, billed, {
       kickoffNotes: kickoffNotes.trim() || undefined,
       autoPostRuns: proposal.autoPostRuns,
       assignReviewers: proposal.assignReviewers,
@@ -820,79 +909,27 @@ export function SwarmProposalDock({
           </Popover.Portal>
         </Popover.Root>
 
-        <span aria-hidden="true" className="mx-1 hidden h-3.5 w-px bg-border-variant sm:inline-block" />
-
-        <Popover.Root modal={false}>
-          <Popover.Trigger
-            render={
-              <Button
-                type="button"
-                size="compact"
-                variant="ghost"
-                className="h-7 gap-1.5 rounded-md px-2 text-xs font-normal text-text"
-                aria-label={m.swarm_setup_spend()}
-              />
-            }
-          >
-            <Wallet size={13} className="text-subtext" aria-hidden="true" />
-            <span className="font-medium font-mono tabular-nums">{formatSwarmSpendLimit(config.spendLimit)}</span>
-            <ChevronDown size={12} className="text-muted" aria-hidden="true" />
-          </Popover.Trigger>
-          <Popover.Portal container={portalContainer}>
-            <Popover.Positioner className="z-70" positionMethod="fixed" side="top" align="start" sideOffset={6} collisionPadding={8}>
-              <Popover.Popup className="w-64 rounded-xl border border-border bg-background p-3 shadow-menu outline-none">
-                <div className="flex items-center justify-between gap-2">
-                  <label htmlFor={spendSwitchId} className="text-xs font-medium text-text">
-                    {m.swarm_setup_spend()}
-                  </label>
-                  <Switch
-                    id={spendSwitchId}
-                    checked={config.spendLimit.enabled}
-                    onClick={() =>
-                      setConfig({
-                        ...config,
-                        spendLimit: { ...config.spendLimit, enabled: !config.spendLimit.enabled },
-                      })
-                    }
-                  />
-                </div>
-                {config.spendLimit.enabled ? (
-                  <>
-                    <div className="mt-2.5 flex items-center gap-1.5">
-                      <span className="text-xs font-medium text-subtext">$</span>
-                      <Input
-                        type="number"
-                        min={1}
-                        step={5}
-                        aria-label={m.swarm_spend_exact_input()}
-                        value={config.spendLimit.amountUsd}
-                        onChange={(event) => setSpendAmount(Number(event.target.value))}
-                        className="h-8 flex-1 font-mono text-xs tabular-nums"
-                      />
-                      <span className="text-xs text-muted">USD</span>
-                    </div>
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      {SPEND_PRESETS.map((amount) => (
-                        <Button
-                          key={amount}
-                          type="button"
-                          size="compact"
-                          variant={config.spendLimit.amountUsd === amount ? "primary" : "ghost"}
-                          className="font-mono text-xs tabular-nums"
-                          onClick={() => setSpendAmount(amount)}
-                        >
-                          ${amount}
-                        </Button>
-                      ))}
-                    </div>
-                  </>
-                ) : (
-                  <p className="mt-2 text-xs text-subtext">{m.swarm_spend_none()}</p>
-                )}
-              </Popover.Popup>
-            </Popover.Positioner>
-          </Popover.Portal>
-        </Popover.Root>
+        {(billed.agents || billed.compute) && (
+          <span aria-hidden="true" className="mx-1 hidden h-3.5 w-px bg-border-variant sm:inline-block" />
+        )}
+        {billed.agents && (
+          <SpendLimitPicker
+            label={m.swarm_setup_agent_spend()}
+            hint={m.swarm_spend_agents_hint()}
+            icon={<Bot size={13} className="text-subtext" aria-hidden="true" />}
+            limit={config.agentSpend}
+            onChange={(agentSpend) => setConfig({ ...config, agentSpend })}
+          />
+        )}
+        {billed.compute && (
+          <SpendLimitPicker
+            label={m.swarm_setup_compute_spend()}
+            hint={m.swarm_spend_compute_hint()}
+            icon={<Cpu size={13} className="text-subtext" aria-hidden="true" />}
+            limit={config.computeSpend}
+            onChange={(computeSpend) => setConfig({ ...config, computeSpend })}
+          />
+        )}
           </div>
 
           <div className="ms-auto flex shrink-0 items-center gap-2">

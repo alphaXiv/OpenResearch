@@ -17,14 +17,15 @@ use super::clock::Clock;
 use super::handle::ApiAccount;
 use super::transport::{Auth, Config, HostConn, Prompt, Status};
 use super::{
-    handle_of, is_engine_row, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage,
-    Observation, Phase, WatchedRun,
+    handle_of, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage, Observation, Phase,
+    WatchedRun,
 };
 use crate::commands::up::api_v2::{Commands, KeptRange};
 use crate::error::{anyhow, bail, Result};
 use crate::jobs::ssh::SshTarget;
 use crate::store::{
-    LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun, INCOMPLETE_SIGNAL_NOTICE,
+    CollectionKind, LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun,
+    INCOMPLETE_SIGNAL_NOTICE,
 };
 use orx_host_proto::LogInfo;
 
@@ -171,7 +172,7 @@ fn missing_file(error: &crate::error::Error) -> bool {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 type HostCell = Arc<OnceCell<HostConn>>;
@@ -398,24 +399,13 @@ impl Runtime {
     }
 
     async fn supervise(self: Arc<Self>) {
-        let home = crate::config::home_dir();
-        let mut retired = home.is_none();
-        let mut retire_after = tokio::time::Instant::now();
-        loop {
-            if !retired && tokio::time::Instant::now() >= retire_after {
-                match self
-                    .engine
-                    .retire_ssh_config(home.as_deref().unwrap_or(Path::new("/")))
-                {
-                    Ok(done) => retired = done,
-                    Err(error) => {
-                        retire_after = tokio::time::Instant::now() + Duration::from_secs(300);
-                        eprintln!(
-                            "orx up: could not retire the 0.2.x SSH configuration: {error:#}"
-                        );
-                    }
-                }
+        #[cfg(unix)]
+        if let Some(home) = crate::config::home_dir() {
+            if let Err(error) = crate::jobs::ssh::sharing::retire_legacy(&home) {
+                eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }
+        }
+        loop {
             if let Err(error) = self.tick() {
                 eprintln!("orx up: run engine: {error:#}");
             }
@@ -427,7 +417,6 @@ impl Runtime {
     }
 
     fn tick(self: &Arc<Self>) -> Result<()> {
-        self.engine.scan_legacy()?;
         self.engine.check_outages()?;
         let store = self.store()?;
         let deleted = |run: &str| store.get_run(run).is_ok_and(|row| row.is_none());
@@ -442,9 +431,6 @@ impl Runtime {
         #[cfg(windows)]
         let mut local_unfinished = false;
         for run in runs {
-            if !is_engine_row(&run) && !self.engine.holds(&run.id) {
-                continue;
-            }
             let key = match self.key(&run) {
                 Ok(key) => key,
                 Err(error) => {
@@ -454,7 +440,8 @@ impl Runtime {
             };
             #[cfg(windows)]
             {
-                local_unfinished |= key == Key::Local && !crate::local::is_terminal(&run.status);
+                local_unfinished |=
+                    key == Key::Local && !crate::store::is_terminal_status(&run.status);
             }
             match handle_of(&run) {
                 Some(handle) => watch
@@ -545,13 +532,12 @@ impl Runtime {
         }
 
         drop(senders);
-        self.retire_boxes()?;
-        self.engine.store().migrate_run_wakeups()
+        self.retire_boxes()
     }
 
     fn retire_boxes(&self) -> Result<()> {
         // Taken before reading runs: a box connection exists only once its run's endpoint is stored.
-        let open: Vec<String> = lock(&self.conns)
+        let mut retired: std::collections::HashSet<String> = lock(&self.conns)
             .keys()
             .map(|(alias, _)| alias.clone())
             .collect();
@@ -560,14 +546,11 @@ impl Runtime {
         for run in store.list_engine_runs()? {
             needed.extend(box_of(&run));
         }
-        for run_id in store.pending_log_collections()? {
+        for run_id in store.pending_collections(CollectionKind::Log, false, i64::MAX)? {
             needed.extend(store.get_run(&run_id)?.as_ref().and_then(box_of));
         }
-        let retired: std::collections::HashSet<String> = open
-            .into_iter()
-            .chain(store.engine_hosts()?.into_iter().map(|(alias, ..)| alias))
-            .filter(|alias| super::transport::managed(alias) && !needed.contains(alias))
-            .collect();
+        retired.extend(store.host_roots()?.into_iter().map(|(alias, ..)| alias));
+        retired.retain(|alias| super::transport::managed(alias) && !needed.contains(alias));
         drop(store);
         if retired.is_empty() {
             return Ok(());
@@ -577,7 +560,7 @@ impl Runtime {
         lock(&self.auth).retain(|alias, _| !retired.contains(alias));
         let store = self.store()?;
         for alias in &retired {
-            store.forget_engine_host(alias)?;
+            store.forget_host_state(alias)?;
         }
         Ok(())
     }
@@ -830,7 +813,8 @@ impl Runtime {
                     && local_exit
                     && self.engine.read_notify(backend, &run.id, true).await?
                 {
-                    self.store()?.finish_log_collection(&run.id)?;
+                    self.store()?
+                        .finish_collection(&run.id, CollectionKind::Log)?;
                 }
                 Ok::<_, crate::error::Error>(())
             };
@@ -841,23 +825,21 @@ impl Runtime {
     }
 
     async fn collect_pending(self: Arc<Self>) {
-        if let Err(error) = self
-            .store()
-            .and_then(|store| store.retry_log_collections_now(None))
-        {
-            eprintln!("orx up: log collection: {error:#}");
-        }
-        if let Err(error) = self
-            .store()
-            .and_then(|store| store.retry_signal_collections_now(None))
-        {
-            eprintln!("orx up: signal collection: {error:#}");
+        for kind in CollectionKind::ALL {
+            if let Err(error) = self
+                .store()
+                .and_then(|store| store.retry_collections_now(kind, None))
+            {
+                eprintln!("orx up: {kind} collection: {error:#}");
+            }
         }
         let mut events = self.engine.bus.subscribe();
         loop {
             let due = self.store().and_then(|store| {
-                let mut due = store.due_log_collections(10)?;
-                due.extend(store.pending_signal_collections(true, 10)?);
+                let mut due = Vec::new();
+                for kind in CollectionKind::ALL {
+                    due.extend(store.pending_collections(kind, true, 10)?);
+                }
                 due.sort();
                 due.dedup();
                 Ok(due)
@@ -875,7 +857,9 @@ impl Runtime {
                     if full
                         && self
                             .store()
-                            .and_then(|store| store.due_log_collections(10))
+                            .and_then(|store| {
+                                store.pending_collections(CollectionKind::Log, true, 10)
+                            })
                             .is_ok_and(|next| due.iter().any(|id| !next.contains(id)))
                     {
                         continue;
@@ -911,8 +895,9 @@ impl Runtime {
         let collected = async {
             let Some(handle) = handle_of(&run) else {
                 let store = self.store()?;
-                store.finish_signal_collection(run_id)?;
-                store.finish_log_collection(run_id)?;
+                for kind in CollectionKind::ALL {
+                    store.finish_collection(run_id, kind)?;
+                }
                 if store.signal_refold_ready(run_id)? {
                     store.finish_signal_refold(run_id, &store.run_patterns(run_id)?)?;
                 }
@@ -940,8 +925,13 @@ impl Runtime {
                 }
                 self.store()?.checkpoint_log_collection(run_id)?;
             }
-            let signals_pending = self.store()?.signal_collection_pending(run_id)?;
-            if self.store()?.log_collection_pending(run_id)? {
+            let signals_pending = self
+                .store()?
+                .collection_pending(run_id, CollectionKind::Signal)?;
+            if self
+                .store()?
+                .collection_pending(run_id, CollectionKind::Log)?
+            {
                 if signals_pending {
                     let deadline = tokio::time::Instant::now() + crate::config::paced(EARLY_COLLECTION_BUDGET);
                     let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, deadline);
@@ -961,7 +951,7 @@ impl Runtime {
                 {
                     let store = self.store()?;
                     let tx = store.begin_immediate()?;
-                    store.finish_log_collection(run_id)?;
+                    store.finish_collection(run_id, CollectionKind::Log)?;
                     store.queue_finished_remote_cleanup(run_id)?;
                     tx.commit()?;
                 }
@@ -980,8 +970,12 @@ impl Runtime {
         if let Err(error) = &collected {
             let error = format!("{error:#}");
             if !refold
-                && self.store()?.log_collection_pending(run_id)?
-                && self.store()?.defer_log_collection(run_id, &error)?
+                && self
+                    .store()?
+                    .collection_pending(run_id, CollectionKind::Log)?
+                && self
+                    .store()?
+                    .defer_collection(run_id, CollectionKind::Log, Some(&error))?
             {
                 let body = format!(
                     "[orx] Run `{run_id}`'s output collection could not finish ({error}). orx keeps retrying hourly, and at once when its host reconnects."
@@ -990,7 +984,8 @@ impl Runtime {
             }
         }
         if !refold && self.store()?.signal_refold_ready(run_id)? {
-            self.store()?.retry_signal_collections_now(Some(run_id))?;
+            self.store()?
+                .retry_collections_now(CollectionKind::Signal, Some(run_id))?;
             self.collect_now.notify_one();
         }
         self.engine
@@ -1041,7 +1036,8 @@ impl Runtime {
         let reason = match pass.await {
             Ok(Some(true)) => None,
             Ok(Some(false)) => {
-                self.store()?.retry_signal_collections_now(Some(&run.id))?;
+                self.store()?
+                    .retry_collections_now(CollectionKind::Signal, Some(&run.id))?;
                 self.collect_now.notify_one();
                 return Ok(());
             }
@@ -1056,7 +1052,8 @@ impl Runtime {
                     if store.run_patterns(&run.id)? != config {
                         return Ok(());
                     }
-                    let notify = store.defer_signal_collection(&run.id)?;
+                    let notify =
+                        store.defer_collection(&run.id, CollectionKind::Signal, None)?;
                     tx.commit()?;
                     notify
                 };
@@ -1196,7 +1193,8 @@ impl Runtime {
         };
         let cause = match next {
             SignalNext::AskHost | SignalNext::FoldKept => {
-                self.store()?.retry_signal_collections_now(Some(&run.id))?;
+                self.store()?
+                    .retry_collections_now(CollectionKind::Signal, Some(&run.id))?;
                 self.collect_now.notify_one();
                 return Ok(());
             }
@@ -1226,14 +1224,17 @@ impl Runtime {
         }
         let store = self.store()?;
         let tx = store.begin_immediate()?;
-        store.finish_signal_collection(&run.id)?;
+        store.finish_collection(&run.id, CollectionKind::Signal)?;
         store.queue_finished_remote_cleanup(&run.id)?;
         tx.commit()?;
         Ok(())
     }
 
     fn defer_signals(&self, run: &WatchedRun, cause: &str) -> Result<()> {
-        if self.store()?.defer_signal_collection(&run.id)? {
+        if self
+            .store()?
+            .defer_collection(&run.id, CollectionKind::Signal, None)?
+        {
             let host = match Key::of_handle(&run.handle) {
                 Ok(Key::Ssh { host, .. } | Key::Slurm { host, .. }) => host,
                 Ok(Key::Local) => "this computer".into(),
@@ -1293,8 +1294,10 @@ impl Runtime {
 
     fn host_returned(&self, alias: &str, root: &str) -> Result<()> {
         let store = self.store()?;
-        let mut pending = store.pending_log_collections()?;
-        pending.extend(store.pending_signal_collections(false, usize::MAX / 2)?);
+        let mut pending = Vec::new();
+        for kind in CollectionKind::ALL {
+            pending.extend(store.pending_collections(kind, false, i64::MAX)?);
+        }
         pending.sort();
         pending.dedup();
         for run_id in pending {
@@ -1310,8 +1313,9 @@ impl Runtime {
                         }),
                 });
             if on_host {
-                store.retry_log_collections_now(Some(&run_id))?;
-                store.retry_signal_collections_now(Some(&run_id))?;
+                for kind in CollectionKind::ALL {
+                    store.retry_collections_now(kind, Some(&run_id))?;
+                }
                 self.collect_now.notify_one();
             }
         }
@@ -1512,7 +1516,7 @@ impl Runtime {
 #[async_trait]
 impl Commands for Runtime {
     async fn run(&self, args: crate::ExpRunArgs, admission: Box<dyn Send>) -> Result<String> {
-        let chat_session = args.launching_chat_session();
+        let chat_session = args.chat_session_id.clone();
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
         let submitted = crate::compute::submit(&args, |mut submission| async move {
             if submission.launch.kind == "ssh_job" {
@@ -1527,7 +1531,8 @@ impl Commands for Runtime {
                 }
             }
             let backend = self.backend_for(&Key::of_launch(&submission.launch)?)?;
-            let mut metadata = crate::jobs::BackendDescriptor::parse(r#"{"kind":"engine"}"#)?;
+            let mut metadata =
+                crate::jobs::BackendDescriptor::from_value(&json!({ "kind": "engine" }))?;
             submission.source.apply_to_descriptor(&mut metadata);
             let digest = hex(&Sha256::digest(
                 serde_json::to_vec(&json!([
@@ -1547,8 +1552,9 @@ impl Commands for Runtime {
                 commit_sha: Some(&submission.source.revision),
                 chat_session_id: chat_session.as_deref(),
                 spec_digest: &digest,
-                monitor_config: submission.monitor_config.as_deref(),
+                monitor_config: submission.monitor_config.as_ref(),
                 launch: &submission.launch,
+                telemetry_report: submission.telemetry_report.as_ref(),
             })?;
             drop(admission);
             let _ = durable.send(());
@@ -1585,16 +1591,6 @@ impl Commands for Runtime {
         reason: &str,
         stop: Option<&crate::store::StopContext>,
     ) -> Result<()> {
-        if !is_engine_row(run)
-            && !self.engine.holds(&run.id)
-            && !crate::local::is_terminal(&run.status)
-        {
-            return crate::commands::exp::request_legacy_run_cancel(
-                &*self.store()?,
-                &run.id,
-                reason,
-            );
-        }
         match self.key(run).and_then(|key| self.backend_for(&key)) {
             Ok(backend) => {
                 self.engine
@@ -1647,19 +1643,7 @@ impl Commands for Runtime {
                     .default_host
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
             };
-            let supervised = || -> Result<bool> {
-                Ok(crate::compute::supervised_ssh_needed(
-                    &self.store()?.list_active_runs()?,
-                    &host,
-                    |id| self.engine.holds(id),
-                ))
-            };
-            let keep_master = supervised()?;
             let target = SshTarget::alias(&host);
-            #[cfg(unix)]
-            if keep_master && prompt.is_some() {
-                drop(crate::jobs::ssh::prepare_interactive_connection(&target, None, None).await?);
-            }
             self.ssh(&Self::host_key(&host, slurm)?)?;
             let connections: Vec<_> = lock(&self.conns)
                 .iter()
@@ -1669,7 +1653,7 @@ impl Commands for Runtime {
             let mut worst: Option<(u8, anyhow::Error)> = None;
             for conn in connections {
                 let result = match &prompt {
-                    Some(prompt) => conn.connect_interactive(prompt.clone(), keep_master).await,
+                    Some(prompt) => conn.connect_interactive(prompt.clone()).await,
                     None => conn.retry().await,
                 };
                 if let Err(error) = result {
@@ -1680,23 +1664,11 @@ impl Commands for Runtime {
                 }
             }
             if let Err(error) = crate::jobs::ssh::service::reset_existing_backoff(&target).await {
-                eprintln!("Host {host}: could not reset supervisor SSH backoff: {error:#}");
+                eprintln!("Host {host}: could not reset SSH service backoff: {error:#}");
             }
-            let connected = worst.map_or(Ok(()), |(_, error)| Err(error));
-            #[cfg(windows)]
-            let connected = if supervised()? {
-                let saved = super::transport::askpass::Saved::new(&host);
-                let prompt = prompt.clone().map(|user| saved.wrap(Some(user)));
-                let result = connect_supervised(connected, prompt.as_ref(), |operation| {
-                    crate::jobs::ssh::service::request(&target, operation)
-                })
-                .await;
-                saved.finish(result.is_ok()).await;
-                result
-            } else {
-                connected
-            };
-            connected?;
+            if let Some((_, error)) = worst {
+                return Err(error);
+            }
         }
         crate::commands::up::compute_settings::check(
             backend,
@@ -1729,7 +1701,12 @@ impl Commands for Runtime {
             .filter(|((host, _), _)| host == alias)
             .filter_map(|(_, cell)| cell.get().cloned())
             .collect();
-        futures::future::join_all(connections.iter().map(|conn| conn.retry_key())).await;
+        futures::future::join_all(
+            connections
+                .iter()
+                .map(super::transport::HostConn::retry_key),
+        )
+        .await;
     }
 
     fn host_target(&self, host: &str, slurm: bool) -> Result<SshTarget> {
@@ -1751,54 +1728,6 @@ impl Commands for Runtime {
     fn collect_signals_now(&self) {
         self.collect_now.notify_one();
     }
-}
-
-#[cfg(windows)]
-async fn connect_supervised<F, Fut>(
-    connected: Result<()>,
-    prompt: Option<&Prompt>,
-    mut request: F,
-) -> Result<()>
-where
-    F: FnMut(Value) -> Fut,
-    Fut: std::future::Future<Output = Result<Value>>,
-{
-    let login = async {
-        if request(json!({"op": "status"})).await?["connected"] == true {
-            return Ok(());
-        }
-        let prompt = prompt.ok_or_else(|| {
-            anyhow!("SSH disconnected. Use Connect to authenticate; background login is disabled.")
-        })?;
-        let start = request(json!({"op": "connect_start"})).await?;
-        let attempt = start["attempt"].as_str().ok_or_else(|| {
-            anyhow!("SSH Connect returned no authentication attempt. Retry Connect.")
-        })?;
-        let result = async {
-            loop {
-                let status = request(json!({"op": "connect_status", "attempt": attempt})).await?;
-                if status["done"] == true {
-                    if let Some(error) = status["error"].as_str() {
-                        bail!("{error}");
-                    }
-                    return Ok(());
-                }
-                if let Some(question) = status["prompt"].as_str() {
-                    let answer = prompt(question.to_owned())
-                        .await?
-                        .ok_or_else(|| anyhow!("SSH authentication cancelled."))?;
-                    request(json!({"op": "connect_answer", "attempt": attempt, "answer": answer}))
-                        .await?;
-                }
-                tokio::time::sleep(Duration::from_millis(150)).await;
-            }
-        }
-        .await;
-        let _ = request(json!({"op": "connect_cancel", "attempt": attempt})).await;
-        result
-    }
-    .await;
-    connected.and(login)
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {

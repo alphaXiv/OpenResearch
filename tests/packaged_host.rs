@@ -31,58 +31,113 @@ fn packaged_orx_bootstraps_host_without_binary_directory() {
             .env_remove("ORX_LOCAL_SESSION")
             .env_remove("ORX_UP_PORT")
             .env_remove("ORX_UP_AUTH_TOKEN")
+            .env_remove("SSH_CONNECTION")
+            .env_remove("SSH_CLIENT")
+            .env_remove("SSH_TTY")
             .arg("--no-telemetry");
         command
     };
-    let initialized = command().args(["projects", "--json"]).output().unwrap();
-    assert!(initialized.status.success(), "{initialized:?}");
-    let db = rusqlite::Connection::open(data.join("orx.db")).unwrap();
-    db.execute(
-        "INSERT INTO local_projects (id, name, slug, github_owner, github_repo, github_sync_enabled,
-                                     baseline_branch, repo_path, created_at, updated_at)
-         VALUES ('project', 'P', 'p', 'o', 'r', 0, 'main', ?1, 1, 1)",
-        [local.to_str().unwrap()],
+    let up = || {
+        let app = Process::spawn(command().args(["up", "--no-browser", "--port", "0"])).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(45);
+        while !app.stderr().unwrap().contains("orx up: dashboard on") {
+            assert!(
+                Instant::now() < deadline,
+                "orx up did not start: {}",
+                app.stderr().unwrap()
+            );
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        app
+    };
+    let stop = |mut app: Process| {
+        let signalled = Command::new("kill")
+            .args(["-TERM", &app.pid().to_string()])
+            .status()
+            .unwrap();
+        assert!(signalled.success(), "{signalled:?}");
+        let stopped = app.wait(Duration::from_secs(30)).unwrap();
+        assert!(stopped.status.success(), "{stopped:?}");
+    };
+    fs::write(
+        local.join(".gitconfig"),
+        "[user]\n\tname = Packaged Host\n\temail = packaged-host@example.com\n",
     )
     .unwrap();
-    db.execute_batch(
-        "INSERT INTO local_experiments (id, project_id, slug, branch_name, run_command, agent_status,
-                                        created_at, updated_at)
-         VALUES ('exp', 'project', 'exp', 'main', 'true', 'idle', 1, 1);",
-    )
-    .unwrap();
-    let run = uuid::Uuid::new_v4().to_string();
-    let remote = server.home().join(".orx/runs").join(&run);
-    fs::create_dir_all(&remote).unwrap();
-    fs::write(remote.join("log"), "packaged host smoke\n").unwrap();
-    fs::write(remote.join("exit_code"), "0\n").unwrap();
-    let descriptor = serde_json::json!({
-        "kind": "ssh_job", "namespace": server.alias(), "jobId": format!(".orx/runs/{run}")
+    let orx = |arguments: &[&str]| {
+        let output = Process::spawn(command().args(arguments))
+            .unwrap()
+            .wait(Duration::from_secs(60))
+            .unwrap();
+        assert!(output.status.success(), "orx {arguments:?}: {output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let app = up();
+    let stderr = app.stderr().unwrap();
+    let url = stderr
+        .split("orx up: dashboard on ")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .unwrap();
+    let created: serde_json::Value = tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let response = reqwest::Client::new()
+            .post(format!("{url}/api/projects"))
+            .header("origin", url)
+            .json(&serde_json::json!({
+                "name": "Packaged host",
+                "path": local.join("project"),
+                "createFolder": true,
+                "requireNewFolder": true,
+                "initializeGit": true,
+            }))
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let body = response.text().await.unwrap();
+        assert!(status.is_success(), "create project: {status} {body}");
+        serde_json::from_str(&body).unwrap()
     });
-    db.execute(
-        "INSERT INTO runs (id, experiment_id, project_id, status, backend_json, command, created_at, updated_at)
-         VALUES (?1, 'exp', 'project', 'running', ?2, 'true', 1, 1)",
-        rusqlite::params![run, descriptor.to_string()],
-    )
-    .unwrap();
+    let project = created["project"]["id"].as_str().unwrap();
+    let experiment = orx(&[
+        "create-experiment",
+        project,
+        "--title",
+        "Packaged host",
+        "--run-command",
+        "echo packaged host smoke",
+    ]);
+    let experiment = experiment
+        .lines()
+        .find_map(|line| line.trim().strip_prefix("id:"))
+        .unwrap()
+        .trim();
     let bin = server.home().join(".orx/engine/bin");
     assert!(!bin.exists());
-    let _app = Process::spawn(command().args(["up", "--no-browser", "--port", "0"])).unwrap();
-    let deadline = Instant::now() + Duration::from_secs(45);
+    orx(&[
+        "exp",
+        "run",
+        experiment,
+        "--backend",
+        "ssh",
+        "--host",
+        server.alias(),
+    ]);
+    let deadline = Instant::now() + Duration::from_secs(120);
     loop {
-        let status: String = db
-            .query_row("SELECT status FROM runs WHERE id = ?1", [&run], |row| {
-                row.get(0)
-            })
-            .unwrap();
-        if status == "done" {
+        let status: serde_json::Value =
+            serde_json::from_str(&orx(&["exp", "status", experiment, "--json"])).unwrap();
+        if status["status"] == "done" {
             break;
         }
         assert!(
-            Instant::now() < deadline,
-            "packaged host did not observe the remote receipt: {status}"
+            Instant::now() < deadline && status["status"] != "failed",
+            "packaged host did not finish the run: {status}\n{}",
+            app.stderr().unwrap()
         );
         std::thread::sleep(Duration::from_millis(100));
     }
+    stop(app);
     let uploaded: Vec<_> = fs::read_dir(bin)
         .unwrap()
         .map(|entry| entry.unwrap().path())

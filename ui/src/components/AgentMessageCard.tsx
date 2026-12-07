@@ -1,5 +1,5 @@
 import { useContext, useState, type ComponentProps, type MouseEvent } from "react";
-import { ArrowUpRight, ChevronDown, CircleAlert, CircleCheck, CircleX, Compass, MessagesSquare, TriangleAlert, User } from "lucide-react";
+import { ArrowUpRight, ChevronDown, CircleAlert, CircleCheck, CircleX, Compass, MessagesSquare } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 
 import { fmtDuration, modelLabel, tidyModelName, type ChatPart, type OrxSource, type SwarmPost } from "../api";
@@ -16,7 +16,8 @@ import { Md } from "./Md";
 import { BrandMark } from "./Wordmark";
 import { AgentShapeMark } from "./swarm/AgentShapeMark";
 import { SwarmIcon } from "./swarm/SwarmIcon";
-import { SwarmBoardContext, resolveSwarmWakePosts, type SwarmBoardContextValue } from "./swarm/SwarmBoardContext";
+import { useYouName, YouAvatar } from "./swarm/YouMark";
+import { SwarmBoardContext, isBreakthrough, resolveSwarmWakePosts, type SwarmBoardContextValue } from "./swarm/SwarmBoardContext";
 import { asAgentShape, memberToneClasses } from "./swarm/swarmConfig";
 import { cn } from "./ui/cn";
 
@@ -85,24 +86,22 @@ function SentCard({ part, messageCreatedAt, onOpenFile, onOpenRun }: Props) {
       </div>
     );
   }
-  const { kind, from } = part.orx;
+  const from = part.orx.kind === "other" ? undefined : part.orx.from;
   const text = part.text ?? "";
   const isCurrentSwarm = Boolean(from && from === swarmCtx?.detail.swarm.sessionId);
-  const chat = kind === "monitoring" || !from ? undefined : links?.chat(from);
-  const sender = kind === "monitoring" || !from
+  const chat = from ? links?.chat(from) : undefined;
+  const sender = !from
     ? m.agent_message_openresearch()
     : isCurrentSwarm
       ? m.swarm_mode_label()
       : chat?.title || m.agent_message_other_chat();
-  const icon = kind === "monitoring"
-    ? <TriangleAlert size={16} aria-hidden="true" className="shrink-0 text-accent-amber" />
-    : isCurrentSwarm
-      ? <SwarmIcon size={16} className="shrink-0 text-accent-teal" />
-      : chat
-        ? <HarnessLogo harness={chat.harness} size={16} />
-        : <MessagesSquare size={16} aria-hidden="true" className="shrink-0 text-subtext" />;
-  const preview = kind === "monitoring" ? m.agent_message_runs_unmonitored() : firstLine(text);
-  const expandable = kind === "monitoring" || preview !== text.trim();
+  const icon = isCurrentSwarm
+    ? <SwarmIcon size={16} className="shrink-0 text-accent-teal" />
+    : chat
+      ? <HarnessLogo harness={chat.harness} size={16} />
+      : <MessagesSquare size={16} aria-hidden="true" className="shrink-0 text-subtext" />;
+  const preview = firstLine(text);
+  const expandable = preview !== text.trim();
   const senderClass = "flex min-w-0 max-w-[45%] shrink-0 items-center gap-2 py-1.5 ps-3 pe-1 text-subtext";
   const previewText = preview && <span className="min-w-0 truncate text-text"><PreviewText text={preview} /></span>;
   return (
@@ -189,6 +188,7 @@ function SwarmBoardWakeCard({
   const isDirector = post.authorKind === "director" || post.meta?.kind === "steer";
   const isSystem = post.authorKind === "system";
   const isUser = post.authorKind === "user";
+  const youName = useYouName();
   const { meta } = post;
 
   const handleActivate = (event: MouseEvent<HTMLElement>) => {
@@ -239,8 +239,8 @@ function SwarmBoardWakeCard({
           </>
         ) : isUser ? (
           <>
-            <User size={13} className="shrink-0 text-subtext" aria-hidden="true" />
-            <span className="font-semibold text-text">{m.swarm_you()}</span>
+            <YouAvatar size={13} />
+            <span dir="auto" className="font-semibold text-text">{youName}</span>
           </>
         ) : member ? (
           <>
@@ -253,7 +253,7 @@ function SwarmBoardWakeCard({
           </>
         ) : null}
 
-        {(meta?.signal === "breakthrough" || meta?.signal === "frontier" || meta?.frontier) && (
+        {isBreakthrough(meta) && (
           <span className="inline-flex shrink-0 items-center rounded-md bg-accent-green-subtle px-1.5 py-px text-2xs font-medium text-ink-green">
             {m.swarm_signal_breakthrough()}
           </span>

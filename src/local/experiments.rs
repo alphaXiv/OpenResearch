@@ -277,10 +277,10 @@ pub fn create_experiment(
     store: &Store,
     project: &LocalProject,
     parent: Option<&LocalExperiment>,
-    slug: Option<&str>,
     title: Option<String>,
     description: Option<String>,
     run_command: Option<String>,
+    chat_session_id: Option<String>,
 ) -> Result<LocalExperiment> {
     store.with_run_artifacts_shared(|| {
         let project = store
@@ -298,10 +298,10 @@ pub fn create_experiment(
             store,
             &project,
             parent.as_ref(),
-            slug,
             title,
             description,
             run_command,
+            chat_session_id,
         )
     })
 }
@@ -310,10 +310,10 @@ fn create_experiment_locked(
     store: &Store,
     project: &LocalProject,
     parent: Option<&LocalExperiment>,
-    slug: Option<&str>,
     title: Option<String>,
     description: Option<String>,
     run_command: Option<String>,
+    chat_session_id: Option<String>,
 ) -> Result<LocalExperiment> {
     if let Some(p) = parent {
         if p.project_id != project.id {
@@ -323,10 +323,7 @@ fn create_experiment_locked(
             ));
         }
     }
-    let base = match slug {
-        Some(s) => slugify(s),
-        None => slugify(title.as_deref().unwrap_or("experiment")),
-    };
+    let base = slugify(title.as_deref().unwrap_or("experiment"));
     let slug = unique_slug(store, project, &base)?;
 
     let repo = Path::new(&project.repo_path);
@@ -348,6 +345,7 @@ fn create_experiment_locked(
 
     let now = now_ms();
     let experiment = LocalExperiment {
+        agent_status: "idle".into(),
         id: uuid::Uuid::new_v4().to_string(),
         project_id: project.id.clone(),
         parent_experiment_id: parent.map(|p| p.id.clone()),
@@ -356,10 +354,9 @@ fn create_experiment_locked(
         title,
         description,
         run_command,
-        agent_status: "idle".to_string(),
         created_at: now,
         updated_at: now,
-        chat_session_id: crate::local::chat::launching_chat_session(),
+        chat_session_id,
         archived: false,
     };
     store.create_local_experiment(&experiment)?;

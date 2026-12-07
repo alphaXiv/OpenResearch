@@ -730,8 +730,8 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     .unwrap_or_else(|| "agent".to_string()),
             };
             let body = match crate::local::share::find_secret(&post.body) {
-                Some(kind) => digest::withheld_text(kind).to_string(),
-                None => digest::clip_bytes(post.body.trim(), 1_400).to_string(),
+                Some(kind) => digest::withheld_text(kind),
+                None => digest::clip_bytes(post.body.trim(), 1_400),
             };
             let entry = format!("[#{}] {speaker}: {body}", post.id);
             if used_bytes + entry.len() + 2 > CONVERSATION_BYTES && !chunks.is_empty() {
@@ -792,21 +792,10 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     || message.completed_at.is_some_and(|at| at > since)
                     || message.completed_at.is_none() && Some(&message.id) == last.as_ref()
             })
-            .filter_map(|message| {
-                let mut parts: Value = match serde_json::from_str(&message.parts_json) {
-                    Ok(parts) => parts,
-                    Err(error) => {
-                        eprintln!(
-                            "orx up: report: chat {}: leaving out message {}, whose parts don't parse: {error}",
-                            chat.id, message.id
-                        );
-                        return None;
-                    }
-                };
-                digest::scrub(&mut parts, &mut |_| {});
+            .map(|message| {
                 let mut message = message.clone();
-                message.parts_json = parts.to_string();
-                Some(message)
+                digest::scrub(&mut message.parts_json, &mut |_| {});
+                message
             })
             .collect();
         let conversation = crate::local::chat::handoff::snapshot(&fresh, CONVERSATION_BYTES);
@@ -873,8 +862,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     .take(MEASURES)
                     .collect();
                 if !measures.is_empty() {
-                    let ended = crate::engine::Phase::parse(&run.status)
-                        .is_some_and(crate::engine::Phase::is_terminal);
+                    let ended = crate::store::is_terminal_status(&run.status);
                     if ended {
                         said["figure"] = json!(true);
                     }
@@ -1339,7 +1327,7 @@ fn numbers(text: &str) -> Vec<Number> {
                 .next()
                 .is_some_and(|before| before.trim().is_empty())
             && matches!(bytes.get(end), Some(b'.' | b')'))
-            && bytes.get(end + 1).is_none_or(|b| b.is_ascii_whitespace());
+            && bytes.get(end + 1).is_none_or(u8::is_ascii_whitespace);
         let end = end + usize::from(percent);
         found.push(Number {
             text: text[at..end].to_owned(),

@@ -476,8 +476,7 @@ impl Now {
         let (projection, body) = super::monitor::monitor(store, run)?;
         let experiment = store.get_local_experiment(&run.experiment_id)?;
         let settings = store
-            .run_monitor_json(&run.experiment_id)?
-            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .experiment_monitor_settings(&run.experiment_id)?
             .unwrap_or(Value::Null);
         let looks = store.run_watch_looks(&run.id, JOURNAL)?;
         let weighed = looks
@@ -521,7 +520,7 @@ impl Now {
     }
 
     fn live(&self) -> bool {
-        !Phase::parse(&self.run.status).is_some_and(Phase::is_terminal)
+        !crate::store::is_terminal_status(&self.run.status)
     }
 
     fn answered(&self) -> Option<&(WatchLook, WatchLookRun)> {
@@ -622,13 +621,13 @@ const RELAUNCH: &str = "You may cancel and relaunch on your own, or ask the user
 
 struct Instrumentation {
     chat: String,
-    settings: Option<String>,
+    settings: Option<Value>,
     problems: String,
 }
 
 impl Instrumentation {
     fn queue(self, store: &Store, run: &str, experiment: &str, now: i64) -> Result<Option<String>> {
-        if store.run_monitor_json(experiment)? != self.settings {
+        if store.experiment_monitor_settings(experiment)? != self.settings {
             return Ok(None);
         }
         if store.get_chat_session(&self.chat)?.is_none() {
@@ -665,7 +664,7 @@ async fn instrumentation(
     run: &Now,
     now: i64,
 ) -> Result<Option<Instrumentation>> {
-    let ended = super::Phase::parse(&run.run.status).is_some_and(super::Phase::is_terminal);
+    let ended = crate::store::is_terminal_status(&run.run.status);
     if !ended && (run.run.status != "running" || run.body["availability"]["state"] != "live") {
         return Ok(None);
     }
@@ -708,22 +707,14 @@ async fn instrumentation(
         {
             return Ok(None);
         }
-        let chat = run
-            .run
-            .chat_session_id
-            .clone()
-            .or(store.run_subscribers(&run.run.id)?.into_iter().next());
-        let Some(chat) = chat else { return Ok(None) };
-        let raw = store.run_monitor_json(&run.run.experiment_id)?;
-        let current: Value = raw
-            .as_deref()
-            .map(serde_json::from_str)
-            .transpose()?
-            .unwrap_or(Value::Null);
-        if current != run.settings {
+        let Some(chat) = store.run_followers(&run.run.id)?.into_iter().next() else {
+            return Ok(None);
+        };
+        let raw = store.experiment_monitor_settings(&run.run.experiment_id)?;
+        if raw.as_ref().unwrap_or(&Value::Null) != &run.settings {
             return Ok(None);
         }
-        let patterns = super::view::stored_patterns(&run.run.experiment_id, raw.as_deref())?;
+        let patterns = super::view::stored_patterns(&run.run.experiment_id, raw.as_ref())?;
         let snapshot = super::monitor::checkpoint(&store, &run.run.id)?;
         (chat, raw, patterns, snapshot)
     };
@@ -971,7 +962,7 @@ async fn pass(state: &mut State) -> Result<()> {
             if never_started(&store, &run)? {
                 continue;
             }
-            let live = !Phase::parse(&run.status).is_some_and(Phase::is_terminal);
+            let live = !crate::store::is_terminal_status(&run.status);
             let found = owner(&store, &run)?;
             for id in store.run_followers(&run.id)? {
                 if let Some(chat) = store
@@ -1115,7 +1106,7 @@ async fn pass(state: &mut State) -> Result<()> {
                     .iter()
                     .map(|(run, key, role)| (run.as_str(), key.as_str(), *role))
                     .collect();
-                Store::prepare_watch_look(&tx, &chat, planned.kind, &planned.reason, &rows, now)?;
+                store.prepare_watch_look(&chat, planned.kind, &planned.reason, &rows, now)?;
             }
         }
         tx.commit()?;
@@ -1655,7 +1646,7 @@ fn basis_of(run: &Now, template: Option<&str>, first: bool) -> Value {
     for name in bound_signals(&run.body, &run.summary) {
         let last = series(&run.body, &name).last().map(|(x, _)| *x);
         if first || last.is_some() {
-            signals.insert(name.clone(), json!({"x": last.filter(|_| !first)}));
+            signals.insert(name, json!({"x": last.filter(|_| !first)}));
         }
     }
     for (name, spec) in specs.as_object().into_iter().flatten() {
@@ -1869,7 +1860,7 @@ fn due(store: &Store, state: &State, owned: &Owned, now: i64) -> Result<Vec<Plan
     for (run, _) in owned.runs.iter().filter(|(run, _)| !run.live()) {
         let ended_at = run.run.ended_at.unwrap_or(run.run.updated_at);
         let collected = now - ended_at >= paced_ms(TERMINAL_WAIT_S)
-            || !store.log_collection_pending(&run.run.id)?;
+            || !store.collection_pending(&run.run.id, crate::store::CollectionKind::Log)?;
         let rested = failed_at(run).is_none_or(|at| now - at >= gaps(&run.settings).0);
         if collected && rested {
             ended.push((ended_at, run));
@@ -2028,8 +2019,7 @@ fn chat_min_gap<'a>(store: &Store, runs: impl IntoIterator<Item = &'a StoredRun>
     let mut gap = 0;
     for run in runs {
         let settings = store
-            .run_monitor_json(&run.experiment_id)?
-            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .experiment_monitor_settings(&run.experiment_id)?
             .unwrap_or(Value::Null);
         gap = gap.max(gaps(&settings).0);
     }
@@ -2094,9 +2084,10 @@ pub(crate) fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<Va
     {
         return Err(LookNow::TooSoon(floor));
     }
-    let id = Store::prepare_watch_look(&tx, &chat.id, "manual", "You asked for a look", &rows, now)
+    let id = store
+        .prepare_watch_look(&chat.id, "manual", "You asked for a look", &rows, now)
         .map_err(LookNow::Failed)?;
-    tx.commit().map_err(|error| LookNow::Failed(error.into()))?;
+    tx.commit().map_err(LookNow::Failed)?;
     wake().notify_one();
     Ok(json!({"lookId": id, "state": "prepared"}))
 }

@@ -7,7 +7,7 @@ use crate::LitSource;
 
 pub async fn run(args: crate::PaperArgs) -> Result<()> {
     let source = args.source.unwrap_or_else(|| detect_source(&args.id));
-    ensure_source_enabled(source, &crate::local::disabled_lit_sources_here()?)?;
+    ensure_source_enabled(source, &crate::local::disabled_lit_sources_here().await?)?;
     match source {
         LitSource::Alphaxiv => run_alphaxiv(&args).await,
         LitSource::Openalex => run_openalex(&args.id, args.full).await,
@@ -42,10 +42,10 @@ async fn run_alphaxiv(args: &crate::PaperArgs) -> Result<()> {
         Some(md) => {
             println!("alphaXiv: {paper_url}");
             if let Ok(Some(url)) = github {
-                println!("GitHub: {}", url);
+                println!("GitHub: {url}");
             }
             println!();
-            println!("{}", md);
+            println!("{md}");
             Ok(())
         }
         None if args.full => Err(anyhow!(

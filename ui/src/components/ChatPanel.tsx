@@ -33,8 +33,8 @@ import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProje
 import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping, type WorkingPlace } from "../sidebarPrefs";
 import { LibraryPicker } from "./LibraryPicker";
 import { ProjectInfoCard } from "./ProjectInfoCard";
-import { PendingProjectMove, ProjectProposalCard, projectLabel, showCreateProject } from "./NoProject";
-import { mutCreateScratchProject } from "../queries/projects";
+import { PendingProjectMove, projectLabel, showCreateProject } from "./NoProject";
+import { mutCreateScratchProject, mutUpdateProject } from "../queries/projects";
 import { mutSetChatLitSources } from "../queries/settings";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
 import { MachineIcon, useMachineUiState } from "./RemoteIcon";
@@ -107,6 +107,7 @@ import {
   BookOpen,
   ChartSpline,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleX,
@@ -116,6 +117,7 @@ import {
   Link,
   FileText,
   FlaskConical,
+  MessageCircleQuestion,
   FolderPlus,
   Plus,
   SquarePen,
@@ -319,10 +321,12 @@ import { Button, IconButton, LoadingRow, MENU_LABEL, MENU_SEPARATOR, MenuItem, s
 import { Boundary } from "./ui/Boundary";
 import { QuestionDock, useQuestions } from "./QuestionDock";
 import { PaperTitle } from "./PaperTitle";
-import type { Swarm, SwarmDetail } from "../api";
+import type { Swarm, SwarmDetail, SwarmMember, SwarmQuestion } from "../api";
+import { AgentShapeMark } from "./swarm/AgentShapeMark";
 import { SwarmIcon } from "./swarm/SwarmIcon";
 import { SwarmProposalDock, type SwarmLaunchRequest } from "./swarm/SwarmProposalDock";
-import { formatRemainingMs } from "./swarm/swarmConfig";
+import { questionsCountLabel } from "./swarm/SwarmDock";
+import { asAgentShape, formatRemainingMs, memberToneClasses } from "./swarm/swarmConfig";
 
 const TOOL_LINE_CLASS_NAME = "tool-line flex-1 min-w-0 line-clamp-2 break-words text-base leading-6";
 const TOOL_OUTPUT_CLASS_NAME = "tool-output py-1.5 px-2.5 font-mono text-xs text-subtext whitespace-pre-wrap wrap-anywhere max-h-65 overflow-y-auto bg-background border border-border-variant rounded-sm";
@@ -2138,6 +2142,8 @@ export const Message = memo(({
   expansionState,
   revealNonce,
   revealPartId,
+  checkinAt,
+  latestCheckin,
 }: {
   message: ChatMessage;
   responseMessages?: ChatMessage[];
@@ -2170,6 +2176,8 @@ export const Message = memo(({
   expansionState?: Map<string, boolean>;
   revealNonce?: number;
   revealPartId?: string;
+  checkinAt?: number;
+  latestCheckin?: boolean;
 }) => {
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
@@ -2320,12 +2328,40 @@ export const Message = memo(({
   while (latestResponse > 0 && !startsTurn(sent[latestResponse])) latestResponse--;
   const turns = responseTurns.map((turn) => turn.message);
   const response = splitResponseParts(turns, predictTextTail, replies);
+  const asking = response.answer.some((part) => part.type === "prompt" && !part.prompt?.resolved);
+  const steered = turns.some((turn) => turn.parts.some((part) => part.type === "steer" && !part.orx));
+  const foldAnswer = checkinAt !== undefined && !asking && !steered && response.answer.some((part) => partIsVisible(part, activePermissionId));
   const predictingAnswer = predictTextTail && response.answerMessageId === message.id;
   const copyText = predictingAnswer && !message.completedAt ? "" : responseText({ ...message, parts: response.answer });
   const answerRef = messageRef(response.answerMessageId ?? message.id);
+  const copyRow = copyText && (
+    <div className="mt-2 flex justify-end opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
+      <Tooltip interactive content={m.chat_copy_response()}>
+        <IconButton
+          size="small"
+          aria-label={m.chat_copy_response()}
+          onClick={() => void copyToClipboard(copyText)}
+        >
+          <Copy size={14} />
+        </IconButton>
+      </Tooltip>
+      {answerRef && (
+        <Tooltip interactive content={m.chat_copy_message_link()}>
+          <IconButton
+            size="small"
+            aria-label={m.chat_copy_message_link()}
+            onClick={() => void copyToClipboard(answerRef)}
+          >
+            <Link size={14} />
+          </IconButton>
+        </Tooltip>
+      )}
+    </div>
+  );
+
   return (
     <div className="msg-assistant group/turn text-base leading-relaxed text-text min-w-0">
-      {turns.length > 0 && <AssistantTurn messages={turns} response={response} options={{
+      {turns.length > 0 && <AssistantTurn messages={turns} response={response} checkinAt={checkinAt} latestCheckin={latestCheckin} foldAnswer={foldAnswer} footer={foldAnswer ? copyRow : null} options={{
         replies,
         expansionState,
         revealNonce,
@@ -2360,30 +2396,7 @@ export const Message = memo(({
           {cleanToolError(turn.parts[0]?.state?.error ?? "")}
         </div>
       ))}
-      {copyText && (
-        <div className="mt-2 flex justify-end opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
-          <Tooltip interactive content={m.chat_copy_response()}>
-            <IconButton
-              size="small"
-              aria-label={m.chat_copy_response()}
-              onClick={() => void copyToClipboard(copyText)}
-            >
-              <Copy size={14} />
-            </IconButton>
-          </Tooltip>
-          {answerRef && (
-            <Tooltip interactive content={m.chat_copy_message_link()}>
-              <IconButton
-                size="small"
-                aria-label={m.chat_copy_message_link()}
-                onClick={() => void copyToClipboard(answerRef)}
-              >
-                <Link size={14} />
-              </IconButton>
-            </Tooltip>
-          )}
-        </div>
-      )}
+      {!foldAnswer && copyRow}
     </div>
   );
 });
@@ -2466,9 +2479,13 @@ function useTurnFigures(messages: ChatMessage[], finished: boolean): string[] {
   }, [artifacts, mentioned, messages, text]);
 }
 
-function AssistantTurn({ messages, response, options }: {
+function AssistantTurn({ messages, response, checkinAt, latestCheckin, foldAnswer, footer, options }: {
   messages: ChatMessage[];
   response: ReturnType<typeof splitResponseParts>;
+  checkinAt?: number;
+  latestCheckin?: boolean;
+  foldAnswer: boolean;
+  footer: React.ReactNode;
   options: Parameters<typeof renderParts>[1];
 }) {
   const streaming = options.predictTextTail ?? false;
@@ -2476,13 +2493,15 @@ function AssistantTurn({ messages, response, options }: {
   const message = messages[messages.length - 1];
   const answerOptions = { ...options, predictTextTail: streaming && answerMessageId === message.id };
   const key = messages[0].id;
-  const [expanded, setExpanded] = useState(() => options.expansionState?.get(key) ?? false);
-  const [hasOpened, setHasOpened] = useState(expanded);
+  const [chosen, setChosen] = useState(() => options.expansionState?.get(key));
+  const expanded = chosen ?? latestCheckin === true;
+  const [opened, setOpened] = useState(false);
+  const hasOpened = opened || expanded;
   useLayoutEffect(() => {
     if (options.revealNonce === undefined) return;
     options.expansionState?.set(key, true);
-    setHasOpened(true);
-    setExpanded(true);
+    setOpened(true);
+    setChosen(true);
   }, [options.revealNonce, options.expansionState, key]);
   const [, tick] = useState(0);
   const finished = !streaming || message.completedAt != null;
@@ -2490,11 +2509,11 @@ function AssistantTurn({ messages, response, options }: {
   const { artifactUrl } = useWorkspace().api;
   const projectId = useContext(FileScopeContext)?.projectId;
   useEffect(() => {
-    if (!streaming || message.completedAt != null || work.length === 0) return;
+    if (!streaming || message.completedAt != null || work.length === 0 || checkinAt !== undefined) return;
     const timer = window.setInterval(() => tick((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
-  }, [streaming, message.completedAt, work.length]);
-  if (work.length === 0) return <>{renderParts(answer, answerOptions)}</>;
+  }, [streaming, message.completedAt, work.length, checkinAt]);
+  if (work.length === 0 && checkinAt === undefined) return <>{renderParts(answer, answerOptions)}</>;
   const elapsed = messages.reduce<number | null>((total, turn) => {
     const end = turn.completedAt ?? (streaming && turn.id === message.id ? Date.now() : null);
     return end === null ? total : (total ?? 0) + Math.max(0, end - turn.createdAt);
@@ -2506,15 +2525,50 @@ function AssistantTurn({ messages, response, options }: {
   const receipt = turnReceipt(work.flatMap((turn) => turn.parts), figures.length, options.runExperimentName);
   const sources = finished ? answerSources(answer, turnParts) : [];
   const openFigure = (path: string, intent: TabOpenIntent) => options.onOpenFile?.(`artifacts/${path}`, undefined, undefined, undefined, intent);
+  const answerBlock = (
+    <div className="turn-answer">
+      {renderParts(answer, answerOptions)}
+      {sources.length > 0 && (
+        <SourceStrip
+          papers={sources}
+          discovered={discoveredPapers(turnParts.flatMap((part) => part.type === "tool" && part.state?.output ? [part.state.output] : []))}
+        />
+      )}
+    </div>
+  );
+
+  const toggle = () => { setOpened(true); options.expansionState?.set(key, !expanded); setChosen(!expanded); };
+  const update = checkinAt === undefined ? null : m.chat_director_update({ time: fmtClock(checkinAt) });
+  const updateLabel = (
+    <>
+      <SwarmIcon size={16} className="shrink-0 text-accent-teal" />
+      <span className="min-w-0 truncate">{update}</span>
+    </>
+  );
+
   return (
     <>
-      <div className="turn-work mb-4">
+      <div className={`turn-work ${foldAnswer ? "" : "mb-4"}`}>
+        {update !== null ? (work.length > 0 || foldAnswer ? (
+          <button
+            type="button"
+            className="flex w-fit max-w-full items-center gap-2 rounded-full bg-panel py-1.5 ps-3 pe-2.5 text-start text-base text-subtext cursor-pointer hover:bg-surface hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
+            aria-expanded={expanded}
+            data-work-toggle
+            onClick={toggle}
+          >
+            {updateLabel}
+            <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-muted transition-transform duration-200 ease-standard motion-reduce:transition-none ${expanded ? "rotate-180" : ""}`} />
+          </button>
+        ) : (
+          <div className="flex w-fit max-w-full items-center gap-2 rounded-full bg-panel py-1.5 ps-3 pe-3.5 text-base text-subtext">{updateLabel}</div>
+        )) : (
         <button
           type="button"
           className="flex w-full items-center gap-1.5 border-b border-border/50 pb-2 text-start text-base text-subtext cursor-pointer hover:text-text focus-visible:outline-2 focus-visible:outline-focus"
           aria-expanded={expanded}
           data-work-toggle
-          onClick={() => { setHasOpened(true); options.expansionState?.set(key, !expanded); setExpanded(!expanded); }}
+          onClick={toggle}
         >
           {receipt.length > 0 ? (
             <span className="min-w-0">
@@ -2530,6 +2584,7 @@ function AssistantTurn({ messages, response, options }: {
           )}
           <ChevronRight size={16} className={`shrink-0 text-muted transition-transform duration-200 ease-standard motion-reduce:transition-none ${expanded ? "rotate-90" : ""}`} />
         </button>
+        )}
         <div className={`tool-group-disclosure ${expanded ? "open" : ""}`} aria-hidden={!expanded} inert={!expanded}>
           <div className="tool-group-disclosure-inner">
             <div className="turn-work-content flex flex-col gap-4 pt-4">
@@ -2545,19 +2600,12 @@ function AssistantTurn({ messages, response, options }: {
                   expansionKey={`figures:${key}`}
                 />
               )}
+              {hasOpened && foldAnswer && <div>{answerBlock}{footer}</div>}
             </div>
           </div>
         </div>
       </div>
-      <div className="turn-answer">
-        {renderParts(answer, answerOptions)}
-        {sources.length > 0 && (
-          <SourceStrip
-            papers={sources}
-            discovered={discoveredPapers(turnParts.flatMap((part) => part.type === "tool" && part.state?.output ? [part.state.output] : []))}
-          />
-        )}
-      </div>
+      {!foldAnswer && answerBlock}
     </>
   );
 }
@@ -3085,8 +3133,6 @@ const Transcript = memo(({
   skills,
   delegates,
   onOpenDelegate,
-  project,
-  session,
   focusedMessageId,
   focusedPartId,
   focusNonce,
@@ -3095,6 +3141,7 @@ const Transcript = memo(({
   highlightName,
   assistantLabel,
   onLeaveFeed,
+  checkinFrom,
 }: {
   messages: ChatMessage[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -3121,8 +3168,6 @@ const Transcript = memo(({
   skills?: SkillInfo[];
   delegates: DelegateRow[];
   onOpenDelegate?: (sessionId: string) => void;
-  project?: Project;
-  session?: ChatSession;
   focusedMessageId?: string | null;
   focusedPartId?: string;
   focusNonce?: number;
@@ -3131,6 +3176,7 @@ const Transcript = memo(({
   highlightName: string;
   assistantLabel: string;
   onLeaveFeed: (forward: boolean) => void;
+  checkinFrom?: string | null;
 }) => {
   const { transcriptRowSizes, transcriptDisclosures: disclosures } = useWorkspace();
   useLocale();
@@ -3143,13 +3189,30 @@ const Transcript = memo(({
   const replies = useMemo(() => questionReplies(messages), [messages]);
   const activePermissionId = firstPendingPermission(messages)?.id ?? null;
   const responseGroups = useRef<ChatMessage[][]>([]);
-  const visibleMessages = useMemo(
+  const { visibleMessages, rowIds, checkinTimes } = useMemo(
     () => {
       responseGroups.current = groupResponseMessages(messages, responseGroups.current);
-      return responseGroups.current.filter((group) =>
+      const visible = responseGroups.current.filter((group) =>
         group.some((message) => messageHasVisibleContent(message, activePermissionId)));
+      const times = new Map<string, number>();
+      const promptIds = new Map<string, string>();
+      const rows = visible.filter((group, index) => {
+        const prompt = group[0];
+        const isCheckin = Boolean(checkinFrom) && prompt.role === "user"
+          && prompt.parts.some((part) => part.orx?.kind === "task" && part.orx.from === checkinFrom);
+        const reply = index + 1 < visible.length && visible[index + 1][0].role === "assistant" ? visible[index + 1][0] : undefined;
+        if (!isCheckin || !reply || !startsTurn(reply)) return true;
+        times.set(reply.id, prompt.createdAt);
+        promptIds.set(reply.id, prompt.id);
+        return false;
+      });
+      return {
+        visibleMessages: rows,
+        rowIds: rows.map((group) => promptIds.get(group[0].id) ?? group[0].id),
+        checkinTimes: times,
+      };
     },
-    [messages, activePermissionId],
+    [messages, activePermissionId, checkinFrom],
   );
   const delegatesByRow = useMemo(() => {
     const rows = new Map<number, DelegateRow[]>();
@@ -3163,13 +3226,6 @@ const Transcript = memo(({
     }
     return rows;
   }, [visibleMessages, delegates]);
-  const proposalsByRow = useMemo(() => new Map(visibleMessages.flatMap((group, row) => {
-    const proposals = group.flatMap((message) => message.parts.flatMap((part) => {
-      const proposal = part.type === "tool" ? toolActivity(part).projectProposal : undefined;
-      return proposal ? [{ id: part.id, proposal }] : [];
-    }));
-    return proposals.length ? [[row, proposals] as const] : [];
-  })), [visibleMessages]);
   const positions = useMemo(() => {
     const bearers = visibleMessages.filter(
       (group) => group[0].role === "user" && !group[0].id.startsWith(LOCAL_PREFIX),
@@ -3181,9 +3237,10 @@ const Transcript = memo(({
   const [focusedRow, setFocusedRow] = useState<string | null>(null);
   const [jumping, setJumping] = useState(false);
   const feedRef = useRef<HTMLDivElement>(null);
-  const rowIndexes = useMemo(() => new Map(visibleMessages.flatMap((group, index) => group.map((message) => [message.id, index] as const))), [visibleMessages]);
+  const rowIndexes = useMemo(() => new Map(visibleMessages.flatMap((group, index) =>
+    [rowIds[index], ...group.map((message) => message.id)].map((id) => [id, index] as const))), [visibleMessages, rowIds]);
   const targetIndex = focusedRowId ? rowIndexes.get(focusedRowId) : undefined;
-  const getItemKey = useCallback((index: number) => visibleMessages[index][0].id, [visibleMessages]);
+  const getItemKey = useCallback((index: number) => rowIds[index], [rowIds]);
   const rangeExtractor = useCallback((range: VirtualRange) => {
     const indexes = new Set(defaultRangeExtractor(range));
     for (const id of [...selectedRows, ...(focusedRow ? [focusedRow] : [])]) {
@@ -3216,11 +3273,11 @@ const Transcript = memo(({
     estimates.current.set(group, size);
     return size;
   }, [visibleMessages, scrollRef]);
-  const [initialMeasurementsCache] = useState(() => visibleMessages.flatMap((group, index) => {
-    const remembered = transcriptRowSizes.get(group[0].id);
+  const [initialMeasurementsCache] = useState(() => rowIds.flatMap((rowId, index) => {
+    const remembered = transcriptRowSizes.get(rowId);
     if (!remembered || remembered.width !== scrollRef.current?.offsetWidth) return [];
     const { size } = remembered;
-    return [{ key: group[0].id, index, start: 0, end: size, size, lane: 0 }];
+    return [{ key: rowId, index, start: 0, end: size, size, lane: 0 }];
   }));
   const measuredWidths = useRef(new Map<string, number>());
   const transcriptColumn = scrollRef.current?.querySelector(".chat-thread-inner");
@@ -3243,7 +3300,7 @@ const Transcript = memo(({
     initialRect: { width: scrollRef.current?.clientWidth ?? 0, height: scrollRef.current?.clientHeight ?? 0 },
     initialOffset: () => {
       const remembered = new Map(initialMeasurementsCache.map((item) => [item.key, item.size]));
-      const estimated = visibleMessages.reduce((total, group, index) => total + (remembered.get(group[0].id) ?? estimateSize(index)), 0);
+      const estimated = rowIds.reduce((total, rowId, index) => total + (remembered.get(rowId) ?? estimateSize(index)), 0);
       return Math.max(0, estimated - (scrollRef.current?.clientHeight ?? 0));
     },
     anchorTo: stickToBottom.current ? "end" : "start",
@@ -3383,6 +3440,7 @@ const Transcript = memo(({
   const headingPrefix = useId();
   let latestTurnRow = visibleMessages.length - 1;
   while (latestTurnRow > 0 && !visibleMessages[latestTurnRow].some(startsTurn)) latestTurnRow--;
+  const latestCheckinId = [...checkinTimes.keys()].pop();
   return (
     <>
       <span className="sr-only" role="status" aria-live="polite">
@@ -3406,21 +3464,23 @@ const Transcript = memo(({
           }
           const step = event.ctrlKey ? 0 : event.key === "PageDown" ? 1 : event.key === "PageUp" ? -1 : 0;
           const article = target.closest<HTMLElement>("[role=article]");
-          const next = step && article ? visibleMessages[Number(article.dataset.index) + step] : undefined;
+          const nextIndex = Number(article?.dataset.index) + step;
+          const next = step && article && nextIndex >= 0 && nextIndex < rowIds.length ? rowIds[nextIndex] : undefined;
           if (!next) return;
           event.preventDefault();
-          setFocusedRow(next[0].id);
+          setFocusedRow(next);
         }}
       >
       {virtualItems.map((item) => {
         const group = visibleMessages[item.index];
         const m = group[group.length - 1];
-        const rowId = group[0].id;
+        const rowId = rowIds[item.index];
         const headingId = `${headingPrefix}${rowId}`;
         let expansionState = disclosures.get(rowId);
         if (!expansionState) { expansionState = new Map(); disclosures.set(rowId, expansionState); }
-        const isTarget = group.some((message) => message.id === focusedRowId);
-        const answerText = isTarget && searchQuery ? splitResponseParts(group, false).answer.map((part) => part.text ?? "").join("\n").toLowerCase() : "";
+        const isTarget = rowId === focusedRowId || group.some((message) => message.id === focusedRowId);
+        const checkinAt = checkinTimes.get(group[0].id);
+        const answerText = isTarget && searchQuery && checkinAt === undefined ?splitResponseParts(group, false).answer.map((part) => part.text ?? "").join("\n").toLowerCase() : "";
         const revealWork = isTarget && (jumping || handledFocusNonce !== focusNonce) && ((focusedPartId && splitResponseParts(group, false).work.some((turn) => findPartById(turn.parts, focusedPartId)))
           || searchQuery && !searchQuery.toLowerCase().split(/\s+/u).every((term) => answerText.includes(term)));
 
@@ -3462,6 +3522,8 @@ const Transcript = memo(({
             expansionState={expansionState}
             revealNonce={revealWork ? focusNonce : undefined}
             revealPartId={focusedPartId}
+            checkinAt={checkinAt}
+            latestCheckin={group[0].id === latestCheckinId}
             responseMessages={group}
             replies={replies}
             forkCount={positions.get(m.id)?.count}
@@ -3495,13 +3557,6 @@ const Transcript = memo(({
             <div className="mt-3 flex flex-col gap-2">
               {delegatesByRow.get(item.index)?.map(({ session, status }) => (
                 <DelegateCard key={session.id} session={session} status={status} onOpen={onOpenDelegate} />
-              ))}
-            </div>
-          )}
-          {proposalsByRow.has(item.index) && (
-            <div className="mt-3 flex flex-col gap-2">
-              {proposalsByRow.get(item.index)?.map(({ id, proposal }) => (
-                <ProjectProposalCard key={id} id={id} proposal={proposal} proposedAt={visibleMessages[item.index][0].createdAt} project={project} session={session} />
               ))}
             </div>
           )}
@@ -3772,6 +3827,18 @@ function SessionRow({
     ...workspace.queries.getSessionSwarmQuery(session.id),
     enabled: Boolean(inbox && swarm && swarm.status === "running"),
   });
+  const openSwarmQuestionsCount = swarm?.status === "running" ? swarm.openOperatorQuestions : 0;
+  const openSwarmQuestionsTip = openSwarmQuestionsCount > 0 ? questionsCountLabel(openSwarmQuestionsCount) : null;
+  const openSwarmQuestionsBadge = openSwarmQuestionsTip ? (
+    <span
+      className="inline-flex shrink-0 items-center gap-0.5 font-medium tabular-nums text-ink-amber"
+      title={openSwarmQuestionsTip}
+    >
+      <MessageCircleQuestion size={11} className="shrink-0 text-mark-amber" aria-hidden="true" />
+      <span aria-hidden="true">{openSwarmQuestionsCount}</span>
+      <span className="sr-only">{openSwarmQuestionsTip}</span>
+    </span>
+  ) : null;
   const swarmMiddle = useMemo(() => {
     if (!inbox || !swarm || swarm.status !== "running") return null;
     const detail = swarmDetailQuery.data;
@@ -3783,19 +3850,17 @@ function SessionRow({
         : null;
     if (detail) {
       let activeRunCount = 0;
-      const activeRunsBySession = new Map<string, number>();
       let latestActiveSlug: string | null = null;
       for (const item of detail.shownRuns) {
         if (["done", "failed", "cancelled", "lost"].includes(item.run.status)) continue;
         activeRunCount += 1;
-        activeRunsBySession.set(item.sessionId, (activeRunsBySession.get(item.sessionId) ?? 0) + 1);
         latestActiveSlug ??= item.experimentSlug || item.experimentName || null;
       }
       let working = 0;
       let experimenting = 0;
       for (const member of detail.members) {
         if (member.busy) working += 1;
-        else if ((activeRunsBySession.get(member.sessionId) ?? 0) > 0) experimenting += 1;
+        else if (member.activeRuns > 0) experimenting += 1;
       }
       let headline: string | null = null;
       for (let i = detail.posts.length - 1; i >= 0; i -= 1) {
@@ -4078,7 +4143,7 @@ function SessionRow({
         {flagMark}
         {!editing && <span className="session-logo shrink-0 text-xs tabular-nums text-muted">{timeAgo(session.updatedAt)}</span>}
         {!editing && (
-          <Tooltip content={m.chat_inbox_restore()} className="session-done-btn -my-1 -me-1 shrink-0">
+          <Tooltip interactive content={m.chat_inbox_restore()} className="session-done-btn -my-1 -me-1 shrink-0">
             <button
               className="inline-flex size-6 items-center justify-center rounded-sm text-subtext hover:bg-panel hover:text-text"
               aria-label={m.chat_inbox_restore()}
@@ -4119,7 +4184,8 @@ function SessionRow({
           {lead ? (
             <div className={`flex h-4 min-w-0 items-center gap-1.5 text-xs ${lead.tone === "flag" ? "text-ink-amber" : "text-ink-subtext"}`}>
               {lead.tone !== "flag" && <span className="flex w-4 shrink-0 justify-center"><Mark tone={lead.tone} live={lead.live} label={lead.status} /></span>}
-              <span dir="auto" className="truncate"><Sentence text={cardSentence(lead)} tone={lead.tone} /></span>
+              <span dir="auto" className="min-w-0 flex-1 truncate"><Sentence text={cardSentence(lead)} tone={lead.tone} /></span>
+              {openSwarmQuestionsBadge}
             </div>
           ) : swarmMiddle ? (
             <div className="flex h-4 min-w-0 items-center gap-2 text-xs tabular-nums text-ink-subtext">
@@ -4139,6 +4205,7 @@ function SessionRow({
                   <span>{swarmMiddle.expText}</span>
                 </span>
               )}
+              {openSwarmQuestionsBadge}
               {swarmMiddle.headline && (
                 <span className="min-w-0 truncate text-muted" title={swarmMiddle.headline}>
                   {swarmMiddle.headline}
@@ -4172,6 +4239,16 @@ function SessionRow({
           </span>
         </span>
       </>}
+      {plain && swarm && !editing && openSwarmQuestionsTip && (
+        <Tooltip
+          content={openSwarmQuestionsTip}
+          className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium tabular-nums text-ink-amber"
+        >
+          <MessageCircleQuestion size={12} className="shrink-0 text-mark-amber" aria-hidden="true" />
+          <span aria-hidden="true">{openSwarmQuestionsCount}</span>
+          <span className="sr-only">{openSwarmQuestionsTip}</span>
+        </Tooltip>
+      )}
       {plain && swarm && !editing && (
         <Tooltip
           content={
@@ -4510,6 +4587,7 @@ export function ChatPanel({
   confirmStop = false,
   composerLeading,
   composerTop,
+  swarmQuestions,
   sideParentSessionId,
   onOpenSideChat,
   onLaunchSwarm,
@@ -4580,6 +4658,17 @@ export function ChatPanel({
   confirmStop?: boolean;
   composerLeading?: React.ReactNode;
   composerTop?: React.ReactNode;
+  swarmQuestions?: {
+    swarmId: string;
+    paused?: boolean;
+    questions: SwarmQuestion[];
+    members: SwarmMember[];
+    hidden: boolean;
+    focusId?: string | null;
+    focusNonce?: number;
+    onHide?: () => void;
+    onInspectMember?: (member: SwarmMember) => void;
+  } | null;
   sideParentSessionId?: string;
   onOpenSideChat?: (parentSessionId: string, question: string) => void;
   onLaunchSwarm?: (request: SwarmLaunchRequest) => void;
@@ -5412,11 +5501,6 @@ export function ChatPanel({
   const selectModel = (next: Partial<ModelSelection>) => {
     const otherAgent = next.harness !== undefined && (next.harness !== openSession?.harness || (next.profile ?? null) !== (openSession.profile ?? null));
     if (openSession && composerSelection && otherAgent) {
-      // A remote below dashboard protocol 9 has no takeover route.
-      if (busy && runtime.kind === "ssh" && (runtime.session.dashboardProtocol ?? 0) < 9) {
-        setSettingsError(m.chat_takeover_needs_update());
-        return;
-      }
       const agent = { ...composerSelection, ...next };
       const scope = stashKey;
       invalidatePendingRetry();
@@ -5951,6 +6035,7 @@ export function ChatPanel({
   const hasLitReviewSkill = /(^|\s)\/lit-review(?=\s|$)/i.test(draft);
   const bareLitReview = /^\s*\/lit-review\s*$/i.test(draft);
   const activeSession = openSession;
+  const savesProject = !embedded && Boolean(activeSession?.pendingProject || currentProject?.scratch);
   const ancestors = embedded || !onOpenDelegate ? [] : delegateAncestors(sessions, activeSession);
   const steeringDelegate = Boolean(activeSession?.delegate?.notifies) && (draft.trim() !== ""
     || messages.some((message) => message.parts.some((part) =>
@@ -6109,11 +6194,12 @@ export function ChatPanel({
   const starterHarness = composerSelection?.harness ?? null;
   const starterModel = composerSelection?.model ?? null;
   const historyError = !historyQuery.data ? historyQuery.error : null;
-  const starterVisible = mainView === "chat" && !embedded && !threadMounted && !contentLoading && !contentError && !historyLoading && !historyError && !currentProject?.scratch;
-  const newProjectId = useRef<string | undefined>(undefined);
-  if (currentProject?.unnamed) newProjectId.current = currentProject.id;
-  else if (activeId || newProjectId.current !== currentProject?.id) newProjectId.current = undefined;
-  const draftProject = !embedded && !activeId && !launching && currentProject?.scratch && newProjectId.current === currentProject.id && (sessionsLoaded ? sessions.length === 0 : currentProject.unnamed) ? currentProject : undefined;
+  const [newProject, setNewProject] = useState<{ projectId: string; name: string } | null>(null);
+  useEffect(() => {
+    setNewProject((current) => current?.projectId === projectId && !activeId ? current : null);
+  }, [projectId, activeId]);
+  const newProjectDraft = !embedded && !activeId && !launching && newProject?.projectId === projectId ? newProject : null;
+  const starterVisible = mainView === "chat" && !embedded && !threadMounted && !contentLoading && !contentError && !historyLoading && !historyError && !currentProject?.scratch && !newProjectDraft;
   const starterQuery = useQuery({
     ...getProjectStarterPromptsQuery(projectId, starterHarness ?? "claude-code", starterModel, getLocale(), composerSelection?.profile ?? null),
     enabled: starterVisible && starterHarness !== null,
@@ -6186,7 +6272,26 @@ export function ChatPanel({
     pinTranscriptToBottom();
   }, [pinTranscriptToBottom]);
 
-  async function send({ queue = false, starter, takeoverConfirmed = false }: { queue?: boolean; starter?: string; takeoverConfirmed?: boolean } = {}) {
+  async function send({
+    queue = false,
+    starter,
+    takeoverConfirmed = false,
+    preserveComposer = false,
+    pendingTurnSlot,
+    onUnconfirmedSend,
+    onAccepted,
+  }: {
+    queue?: boolean;
+    starter?: string;
+    takeoverConfirmed?: boolean;
+    preserveComposer?: boolean;
+    pendingTurnSlot?: {
+      get: () => ComposerStash["pendingClientTurn"];
+      set: (value: ComposerStash["pendingClientTurn"]) => void;
+    };
+    onUnconfirmedSend?: (error: string | null) => void;
+    onAccepted?: () => void;
+  } = {}) {
     if (switchingAgent) return;
     const originalText = (starter ?? draft).trim();
     if (starter === undefined && /^\s*\/lit-review\s*$/i.test(originalText) && annotations.length === 0) return;
@@ -6200,7 +6305,7 @@ export function ChatPanel({
       setGoalScope(composerScopeRef.current);
       return;
     }
-    if ((goalCommand || goalArmed)
+    if (!preserveComposer && (goalCommand || goalArmed)
       && /^(clear|none|off)$/i.test(goalCommand ? composerCommand.prompt : originalText)) {
       setDraft("");
       setGoalScope(null);
@@ -6213,7 +6318,7 @@ export function ChatPanel({
       runComposerCommand(composerCommand.name, composerCommand.prompt);
       return;
     }
-    if (imageInputBlocked) return;
+    if (!preserveComposer && imageInputBlocked) return;
     if (starter === undefined) {
       captureUiEvent({
         name: "first_action",
@@ -6233,12 +6338,12 @@ export function ChatPanel({
         confirmLabel: m.chat_takeover_confirm(),
         destructive: true,
         onCancel: "close",
-        onConfirm: () => void send({ queue, starter, takeoverConfirmed: true }),
+        onConfirm: () => void send({ queue, starter, takeoverConfirmed: true, preserveComposer, pendingTurnSlot, onUnconfirmedSend, onAccepted }),
       });
       return;
     }
     const planRequested = composerCommand?.name === "plan";
-    const goalRequested = (goalCommand || goalArmed);
+    const goalRequested = !preserveComposer && (goalCommand || goalArmed);
     const toggledPlanMode = !planActive;
     const independentPlanMode = effectiveCommandPlanMode(
       acpMode ? undefined : planActivation,
@@ -6248,11 +6353,13 @@ export function ChatPanel({
     const planPermissionMode = planRequested && activeHarness?.id === "claude-code"
       ? toggledPlanMode ? "plan" : "auto"
       : undefined;
-    const sending = citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments);
+    const sending = preserveComposer
+      ? { text: originalText, attachments: [] as typeof attachments }
+      : citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments);
     const { text } = sending;
     const pending = sending.attachments;
     const attachmentsAtSend = attachments;
-    const pendingAnnotations = annotations;
+    const pendingAnnotations = preserveComposer ? [] : annotations;
     const wireAnnotations = pendingAnnotations.map((annotation) => ({
       text: annotation.text,
     }));
@@ -6267,7 +6374,8 @@ export function ChatPanel({
       })),
       annotations: wireAnnotations,
     });
-    const retry = pendingClientTurn.current?.signature === turnSignature ? pendingClientTurn.current : null;
+    const activePendingTurn = pendingTurnSlot ? pendingTurnSlot.get() : pendingClientTurn.current;
+    const retry = activePendingTurn?.signature === turnSignature ? activePendingTurn : null;
     const sourceProjectId = projectId;
     const sourceView = mainView;
     let sourceSessionId = activeId;
@@ -6280,6 +6388,32 @@ export function ChatPanel({
     };
     let failedTurn: ComposerStash["pendingClientTurn"] = null;
     const restoreComposer = (unconfirmedSend: string | null = null) => {
+      if (preserveComposer) {
+        if (
+          !isCurrentScope(sessionsOptions.queryKey)
+          || (sourceSessionId && deletedSessionIds.has(sourceSessionId))
+          || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))
+        ) return;
+        if (unconfirmedSend !== null) {
+          if (onUnconfirmedSend) onUnconfirmedSend(unconfirmedSend);
+          else if (inSourceScope()) setUnconfirmedSend(unconfirmedSend);
+          if (pendingTurnSlot) {
+            pendingTurnSlot.set(failedTurn?.invalidated ? null : failedTurn);
+          } else if (inSourceScope()) {
+            composerLiveRef.current = {
+              ...composerLiveRef.current,
+              unconfirmedSend,
+              pendingClientTurn: failedTurn?.invalidated ? null : failedTurn,
+            };
+          }
+        } else if (pendingTurnSlot) {
+          if (pendingTurnSlot.get()?.id === clientTurnId) pendingTurnSlot.set(null);
+        } else if (inSourceScope() && pendingClientTurn.current?.id === clientTurnId) {
+          pendingClientTurn.current = null;
+          composerLiveRef.current = { ...composerLiveRef.current, pendingClientTurn: null };
+        }
+        return;
+      }
       if (!isCurrentScope(sessionsOptions.queryKey)
         || (sourceSessionId && deletedSessionIds.has(sourceSessionId))
         || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
@@ -6365,20 +6499,26 @@ export function ChatPanel({
       planMode: busy && planActivation === "command" ? (independentPlanMode ?? openSession?.planMode) : independentPlanMode,
       reasoningLevel: effective.reasoningLevel,
     } : {});
-    pendingClientTurn.current = { signature: turnSignature, id: clientTurnId, mode, options: turnOpts };
-    failedTurn = pendingClientTurn.current;
+    const nextPendingTurn = { signature: turnSignature, id: clientTurnId, mode, options: turnOpts };
+    if (pendingTurnSlot) pendingTurnSlot.set(nextPendingTurn);
+    else pendingClientTurn.current = nextPendingTurn;
+    failedTurn = nextPendingTurn;
     const finishSentMessage = () => {
+      onAccepted?.();
+      if (retry && onUnconfirmedSend) onUnconfirmedSend(null);
       if (inSourceScope()) {
         if (turnOpts.agent) setSessionOverride({});
         setRecoveryOverrides(EMPTY_RECOVERY_OVERRIDES);
         setFullContextSessionId(null);
-        if (retry) {
+        if (retry && !onUnconfirmedSend) {
           setUnconfirmedSend(null);
           composerLiveRef.current = { ...composerLiveRef.current, unconfirmedSend: null };
         }
         if (goalRequested) setGoalScope(null);
       }
-      if (pendingClientTurn.current?.id === clientTurnId) {
+      if (pendingTurnSlot) {
+        if (pendingTurnSlot.get()?.id === clientTurnId) pendingTurnSlot.set(null);
+      } else if (pendingClientTurn.current?.id === clientTurnId) {
         pendingClientTurn.current = null;
         if (inSourceScope() && composerLiveRef.current.pendingClientTurn?.id === clientTurnId) {
           composerLiveRef.current = { ...composerLiveRef.current, pendingClientTurn: null };
@@ -6386,6 +6526,7 @@ export function ChatPanel({
       }
     };
     const clearComposer = () => {
+      if (preserveComposer) return;
       const live = composerLiveRef.current;
       composerLiveRef.current = {
         ...live,
@@ -6461,7 +6602,9 @@ export function ChatPanel({
         }
         clearFailedPlanCommand();
         restoreComposer(unconfirmed ? msg : null);
-        if (isCurrentScope(sessionsOptions.queryKey) && !deletedSessionIds.has(sid)
+        if (preserveComposer && !unconfirmed) {
+          showAlert(m.chat_message_not_sent({ error: ltr(msg) }), "error");
+        } else if (isCurrentScope(sessionsOptions.queryKey) && !deletedSessionIds.has(sid)
           && (!sideParentSessionId || !deletedSessionIds.has(sideParentSessionId)) && !unconfirmed) {
           dispatch({ type: "localError", sessionId: sid, text: m.chat_message_not_sent({ error: ltr(msg) }) });
         }
@@ -6578,16 +6721,21 @@ export function ChatPanel({
       else dispatch({ type: "busy", sessionId: sid, busy: false });
       if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
         || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
-      if (!unconfirmed) dispatch({ type: "localError", sessionId: sid, text: m.chat_message_not_sent({ error: ltr(msg) }) });
+      if (preserveComposer && !unconfirmed) {
+        showAlert(m.chat_message_not_sent({ error: ltr(msg) }), "error");
+      } else if (!unconfirmed) {
+        dispatch({ type: "localError", sessionId: sid, text: m.chat_message_not_sent({ error: ltr(msg) }) });
+      }
     }
   }
 
   async function openNewSession(selection: ModelSelection, planMode: boolean | undefined, launchMessage?: ChatMessage) {
     const scope = composerScopeRef.current;
     const visit = projectVisitRef.current;
+    const created = newProjectDraft ? await mutCreateScratchProject.runAsHeadlessPromise(workspace, {}) : null;
     const session = sideParentSessionId
       ? await mutOpenSideChat.runAsHeadlessPromise(workspace, sideParentSessionId, selection, {})
-      : await mutCreateChatSession.runAsHeadlessPromise(workspace, projectId, selection.harness, {
+      : await mutCreateChatSession.runAsHeadlessPromise(workspace, created?.id ?? projectId, selection.harness, {
         profile: selection.profile,
         model: selection.model,
         serviceTier: selection.serviceTier,
@@ -6596,6 +6744,11 @@ export function ChatPanel({
         reasoningLevel: selection.reasoningLevel,
         disabledLitSources: draftLitSources ?? undefined,
       }, {});
+    const name = newProjectDraft?.name.trim();
+    if (created && name) {
+      await mutUpdateProject.runAsHeadlessPromise(workspace, session.projectId, { name }, {})
+        .catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+    }
     setLitDraft({ projectId, disabled: null });
     if (sideParentSessionId && draftLitSources !== null) {
       await mutSetChatLitSources.runAsHeadlessPromise(workspace, session.id, draftLitSources, {});
@@ -6840,7 +6993,185 @@ export function ChatPanel({
   );
 
   const questions = useQuestions(activeId, pendingQuestions, respond);
-  const asking = questions.part !== null;
+
+  const openSwarmQuestions = useMemo(
+    () => (swarmQuestions && !swarmQuestions.hidden
+      ? swarmQuestions.questions.filter((q) => q.status === "open" && q.audience === "operator")
+      : []),
+    [swarmQuestions],
+  );
+  const swarmMemberById = useMemo(
+    () => new Map((swarmQuestions?.members ?? []).map((member) => [member.id, member])),
+    [swarmQuestions?.members],
+  );
+  const [swarmQuestionSelectedId, setSwarmQuestionSelectedId] = useState<string | null>(null);
+  const [swarmQuestionDrafts, setSwarmQuestionDrafts] = useState<Record<string, { picked: string[]; note: string }>>({});
+  const [swarmUnconfirmedSends, setSwarmUnconfirmedSends] = useState<Record<string, string>>({});
+  const swarmPendingClientTurnsRef = useRef<Map<string, ComposerStash["pendingClientTurn"]>>(new Map());
+  const [swarmQuestionBusyKeys, setSwarmQuestionBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const swarmFocusId = swarmQuestions?.focusId ?? null;
+  const swarmFocusNonce = swarmQuestions?.focusNonce ?? 0;
+  useEffect(() => {
+    if (swarmFocusId && swarmFocusNonce > 0) setSwarmQuestionSelectedId(swarmFocusId);
+  }, [swarmFocusId, swarmFocusNonce]);
+
+  const activeSwarmQuestionIndex = useMemo(() => {
+    if (questions.part !== null || openSwarmQuestions.length === 0) return -1;
+    if (swarmQuestionSelectedId) {
+      const idx = openSwarmQuestions.findIndex((q) => q.id === swarmQuestionSelectedId);
+      if (idx >= 0) return idx;
+    }
+    return 0;
+  }, [questions.part, openSwarmQuestions, swarmQuestionSelectedId]);
+  const activeSwarmQuestion = activeSwarmQuestionIndex >= 0 ? openSwarmQuestions[activeSwarmQuestionIndex] : null;
+  const activeSwarmDraftKey = swarmQuestions && activeSwarmQuestion
+    ? `${swarmQuestions.swarmId}:${activeSwarmQuestion.id}`
+    : null;
+  const activeSwarmDraft = activeSwarmDraftKey
+    ? (swarmQuestionDrafts[activeSwarmDraftKey] ?? { picked: [], note: "" })
+    : { picked: [], note: "" };
+  const activeSwarmPart = useMemo<ChatPart | null>(() => {
+    if (!activeSwarmQuestion) return null;
+    const sameTitleAndBody = activeSwarmQuestion.body.trim() === activeSwarmQuestion.title.trim();
+    return {
+      id: activeSwarmQuestion.id,
+      type: "prompt",
+      prompt: {
+        kind: "question",
+        header: activeSwarmQuestion.askerKind === "member" ? undefined : (sameTitleAndBody ? undefined : activeSwarmQuestion.title),
+        question: sameTitleAndBody ? activeSwarmQuestion.title : activeSwarmQuestion.body,
+        options: (activeSwarmQuestion.options ?? []).map((opt) => ({
+          label: opt.label,
+          description: opt.description ?? undefined,
+        })),
+        multiSelect: Boolean(activeSwarmQuestion.multiSelect),
+        resolved: false,
+      },
+    };
+  }, [activeSwarmQuestion]);
+  const swarmQuestionBusy = activeSwarmDraftKey !== null && swarmQuestionBusyKeys.has(activeSwarmDraftKey);
+  const swarmQuestionsPaused = Boolean(swarmQuestions?.paused);
+  const activeSwarmUnconfirmedSend = activeSwarmDraftKey ? (swarmUnconfirmedSends[activeSwarmDraftKey] ?? null) : null;
+  const submitSwarmAnswer = useCallback(
+    async (answers: string[], note: string) => {
+      if (!swarmQuestions || swarmQuestions.paused || !activeSwarmQuestion || !activeSwarmDraftKey || swarmQuestionBusyKeys.has(activeSwarmDraftKey)) return;
+      const trimmed = note.trim();
+      if (answers.length === 0 && !trimmed) return;
+      const qid = activeSwarmQuestion.id;
+      const key = activeSwarmDraftKey;
+      setSwarmQuestionBusyKeys((prev) => new Set(prev).add(key));
+      try {
+        await workspace.api.answerSwarmQuestion(swarmQuestions.swarmId, qid, {
+          answers,
+          note: trimmed || undefined,
+        });
+        swarmPendingClientTurnsRef.current.delete(key);
+        setSwarmUnconfirmedSends((prev) => {
+          if (!(key in prev)) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+        setSwarmQuestionDrafts((prev) => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      } catch (error) {
+        showAlert(error instanceof Error ? error.message : String(error), "error");
+      } finally {
+        setSwarmQuestionBusyKeys((prev) => {
+          if (!prev.has(key)) return prev;
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+      }
+    },
+    [swarmQuestions, activeSwarmQuestion, activeSwarmDraftKey, swarmQuestionBusyKeys, workspace.api],
+  );
+  const pickSwarmOption = useCallback(
+    (label: string) => {
+      if (!activeSwarmQuestion || !activeSwarmDraftKey || swarmQuestionsPaused || swarmQuestionBusyKeys.has(activeSwarmDraftKey)) return;
+      const key = activeSwarmDraftKey;
+      const cur = swarmQuestionDrafts[key] ?? { picked: [], note: "" };
+      if (activeSwarmQuestion.multiSelect) {
+        const picked = cur.picked.includes(label)
+          ? cur.picked.filter((item) => item !== label)
+          : [...cur.picked, label];
+        setSwarmQuestionDrafts((prev) => ({ ...prev, [key]: { ...cur, picked } }));
+        return;
+      }
+      void submitSwarmAnswer([label], cur.note);
+    },
+    [activeSwarmQuestion, activeSwarmDraftKey, swarmQuestionsPaused, swarmQuestionBusyKeys, swarmQuestionDrafts, submitSwarmAnswer],
+  );
+  const setSwarmQuestionNote = useCallback(
+    (note: string) => {
+      if (!activeSwarmDraftKey) return;
+      const key = activeSwarmDraftKey;
+      setSwarmQuestionDrafts((prev) => {
+        const cur = prev[key] ?? { picked: [], note: "" };
+        return { ...prev, [key]: { ...cur, note } };
+      });
+    },
+    [activeSwarmDraftKey],
+  );
+  const askDirectorFromSwarmQuestion = async () => {
+    if (!activeSwarmQuestion || !activeSwarmDraftKey || swarmQuestionBusyKeys.has(activeSwarmDraftKey)) return;
+    const text = activeSwarmDraft.note.trim();
+    if (!text) return;
+    const qid = activeSwarmQuestion.id;
+    const key = activeSwarmDraftKey;
+    setSwarmQuestionBusyKeys((prev) => new Set(prev).add(key));
+    try {
+      await send({
+        starter: `Re \`${qid}\`: ${text}`,
+        preserveComposer: true,
+        pendingTurnSlot: {
+          get: () => swarmPendingClientTurnsRef.current.get(key) ?? null,
+          set: (value) => {
+            if (value) swarmPendingClientTurnsRef.current.set(key, value);
+            else swarmPendingClientTurnsRef.current.delete(key);
+          },
+        },
+        onUnconfirmedSend: (error) => {
+          setSwarmUnconfirmedSends((prev) => {
+            if (error === null) {
+              if (!(key in prev)) return prev;
+              const next = { ...prev };
+              delete next[key];
+              return next;
+            }
+            return { ...prev, [key]: error };
+          });
+        },
+        onAccepted: () => {
+          setSwarmUnconfirmedSends((prev) => {
+            if (!(key in prev)) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+          setSwarmQuestionDrafts((prev) => {
+            const cur = prev[key] ?? { picked: [], note: "" };
+            return { ...prev, [key]: { ...cur, note: "" } };
+          });
+        },
+      });
+    } finally {
+      setSwarmQuestionBusyKeys((prev) => {
+        if (!prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
+
+  const askingNative = questions.part !== null;
+  const askingSwarm = !askingNative && activeSwarmPart !== null;
+  const asking = askingNative || askingSwarm;
   const autoCompactOffered = cacheCold && !busy && !asking && !bashMode && !!activeHarness?.supportsCompaction;
   const showQuestion = questions.show;
   const searchedPartId = focusedMessage?.sessionId === activeId ? focusedMessage.partId : undefined;
@@ -6953,26 +7284,25 @@ export function ChatPanel({
   }
 
   const startProjectTask = useCallback(() => {
+    setNewProject(null);
     setSessionFilter("active");
     requestNewChatFocus(projectId);
     onActiveSessionChange(null);
   }, [onActiveSessionChange, projectId, requestNewChatFocus]);
-  const startScratchChat = useCallback(async () => {
-    try {
-      const project = await mutCreateScratchProject.runAsHeadlessPromise(workspace, {});
-      setSessionFilter("active");
-      requestNewChatFocus(project.id);
-      onActiveSessionChange(null, { projectId: project.id });
-    } catch (error) {
-      showAlert(error instanceof Error ? error.message : String(error), "error");
-    }
-  }, [onActiveSessionChange, workspace, requestNewChatFocus]);
+  const startNewProject = useCallback(() => {
+    startProjectTask();
+    setNewProject({ projectId, name: "" });
+  }, [projectId, startProjectTask]);
   const startChatIn = useCallback((target: string) => {
-    if (sidebarProjects.find((project) => project.id === target)?.unnamed) return void startScratchChat();
+    if (sidebarProjects.find((project) => project.id === target)?.unnamed) {
+      startNewProject();
+      return;
+    }
+    setNewProject(null);
     setSessionFilter("active");
     requestNewChatFocus(target);
     onActiveSessionChange(null, { projectId: target });
-  }, [onActiveSessionChange, sidebarProjects, startScratchChat, requestNewChatFocus]);
+  }, [onActiveSessionChange, sidebarProjects, startNewProject, requestNewChatFocus]);
   const startNewTask = useCallback(async () => {
     if (filteredProject) {
       startChatIn(filteredProject.id);
@@ -7439,7 +7769,7 @@ export function ChatPanel({
         }
         return;
       }
-      if (project.unnamed) void startScratchChat();
+      if (project.unnamed) startNewProject();
       else if (project.id === projectId) startProjectTask();
       else void navigate({ to: "/projects/$projectId/tasks/new", params: { projectId: project.id } });
     },
@@ -7702,7 +8032,7 @@ export function ChatPanel({
         </div>
         <div className="rail-section-actions flex shrink-0 items-center gap-1">
           {sidebarGrouping === "projects" && <Tooltip interactive content={m.projects_home_new_project()} className="rounded-sm">
-            <IconButton size="small" className="text-subtext" aria-label={m.projects_home_new_project()} onClick={() => void startScratchChat()}>
+            <IconButton size="small" className="text-subtext" aria-label={m.projects_home_new_project()} onClick={startNewProject}>
               <FolderPlus size={16} className="text-subtext" />
             </IconButton>
           </Tooltip>}
@@ -7894,16 +8224,11 @@ export function ChatPanel({
                   />
                 </PaperTitle>
               ) : busy ? <Spinner /> : null}
-              {activeSession.pendingProject ? <PendingProjectMove session={activeSession} />
-                : currentProject?.scratch && !embedded ? (
-                  <Button size="small" className="shrink-0 font-normal" onClick={() => showCreateProject(workspace, currentProject, activeSession)}>
-                    <FolderPlus size={14} />{m.create_project_button()}
-                  </Button>
-                ) : <>
-                  <span className="min-w-0 truncate rounded-md border border-border bg-surface px-2.5 py-0.5 text-sm font-normal text-subtext" title={projectName}>
-                    {projectName}
-                  </span>
-                </>}
+              {savesProject ? null : activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
+                <span className="min-w-0 truncate rounded-md border border-border bg-surface px-2.5 py-0.5 text-sm font-normal text-subtext" title={projectName}>
+                  {projectName}
+                </span>
+              )}
             </>}
           </div>
           {embedded && activeSession && !hideDelete && (
@@ -8096,8 +8421,6 @@ export function ChatPanel({
                   skills={transcriptSkills}
                   delegates={delegates}
                   onOpenDelegate={onOpenDelegate}
-                  project={currentProject}
-                  session={activeSession}
                   focusedMessageId={focusedMessage?.sessionId === activeId ? focusedMessage.messageId : null}
                   focusedPartId={focusedMessage?.spawnPartId ?? focusedMessage?.partId}
                   focusNonce={focusedMessage?.nonce}
@@ -8105,6 +8428,7 @@ export function ChatPanel({
                   programmaticScroll={programmaticScroll}
                   highlightName={embedded ? "side-chat-search" : "chat-search"}
                   assistantLabel={assistantLabel}
+                  checkinFrom={railActiveId === activeSessionId ? null : railActiveId}
                   onLeaveFeed={leaveTranscriptFeed}
                 />
                 </ChatLinksContext>
@@ -8379,14 +8703,16 @@ export function ChatPanel({
                 activity={projectActivity}
                 projectId={projectId}
                 projectName={projectName}
-                draftProject={draftProject}
+                draftName={newProjectDraft?.name}
+                onDraftNameChange={(name) => setNewProject({ projectId, name })}
                 machineGroups={machineGroups}
                 currentMachineId={currentMachineId}
-                onNewProject={() => void startScratchChat()}
+                onNewProject={startNewProject}
                 onImport={() => onImportProject(draft)}
                 onOpenSettings={(project) => sidebarActions.current.openProjectSettings(project, null)}
                 onOpenMachineProjectSettings={(machineId, project) => showOn(machineId, projectSettingsLocation(project.id))}
                 onSelect={(id) => {
+                  setNewProject(null);
                   requestNewChatFocus(id);
                   if (id !== projectId) void navigate({ to: "/projects/$projectId/tasks/new", params: { projectId: id } });
                 }}
@@ -8422,6 +8748,15 @@ export function ChatPanel({
               />
             );
           })()}
+          {savesProject && activeSession && currentProject && !launching && (
+            <div className="relative mb-2 flex w-fit max-w-full items-center gap-1.5">
+              {activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
+                <Button className="gap-2 font-normal" onClick={() => showCreateProject(workspace, currentProject, activeSession)}>
+                  <FolderPlus size={14} aria-hidden="true" />{m.create_project_save()}
+                </Button>
+              )}
+            </div>
+          )}
           <RemoteConnectionStrip />
           {agentName && (
             <LimitBanner
@@ -8480,12 +8815,22 @@ export function ChatPanel({
                   <span className="text-sm font-medium">{m.chat_drop_to_attach()}</span>
                 </div>
               )}
-              {unconfirmedSend !== null && (
+              {(!askingSwarm ? unconfirmedSend : activeSwarmUnconfirmedSend) !== null && (
                 <div id={unconfirmedSendId} role="alert" className="flex items-start gap-2 pt-2 px-3 text-sm text-text">
-                  <span className="flex-1" dir="auto">{m.chat_send_unconfirmed({ error: ltr(unconfirmedSend) })}</span>
+                  <span className="flex-1" dir="auto">{m.chat_send_unconfirmed({ error: ltr((!askingSwarm ? unconfirmedSend : activeSwarmUnconfirmedSend) ?? "") })}</span>
                   <button type="button" className="underline cursor-pointer" onClick={() => {
-                    composerLiveRef.current = { ...composerLiveRef.current, unconfirmedSend: null };
-                    setUnconfirmedSend(null);
+                    if (askingSwarm && activeSwarmDraftKey) {
+                      const key = activeSwarmDraftKey;
+                      setSwarmUnconfirmedSends((prev) => {
+                        if (!(key in prev)) return prev;
+                        const next = { ...prev };
+                        delete next[key];
+                        return next;
+                      });
+                    } else {
+                      composerLiveRef.current = { ...composerLiveRef.current, unconfirmedSend: null };
+                      setUnconfirmedSend(null);
+                    }
                     composerRef.current?.focus();
                   }}>
                     {m.chat_panel_dismiss_demo_hint()}
@@ -8561,7 +8906,7 @@ export function ChatPanel({
                   {settingsError}
                 </div>
               )}
-              {questions.part && (
+              {questions.part ? (
                 <QuestionDock
                   key={questions.part.id}
                   part={questions.part}
@@ -8574,27 +8919,91 @@ export function ChatPanel({
                   searchTarget={focusedMessage?.partId === questions.part.id}
                   onPick={questions.pick}
                 />
-              )}
+              ) : activeSwarmPart && activeSwarmQuestion && (() => {
+                const askerMember = activeSwarmQuestion.askerMemberId
+                  ? swarmMemberById.get(activeSwarmQuestion.askerMemberId)
+                  : undefined;
+                const subscriberCount = activeSwarmQuestion.subscriberMemberIds?.length ?? 0;
+                const showTitleInHeader = activeSwarmQuestion.body.trim() !== activeSwarmQuestion.title.trim();
+                const swarmHeader = (
+                  <>
+                    {askerMember && (
+                      <button
+                        type="button"
+                        onClick={() => swarmQuestions?.onInspectMember?.(askerMember)}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+                      >
+                        <AgentShapeMark shape={asAgentShape(askerMember.shape)} size={11} className={memberToneClasses(askerMember.tone).toneClass} />
+                        <span className={memberToneClasses(askerMember.tone).toneClass}>@{autoDir(askerMember.name)}</span>
+                      </button>
+                    )}
+                    {subscriberCount > 0 && (
+                      <span className="shrink-0 text-xs text-muted">
+                        {pluralMessage(subscriberCount, m.swarm_question_subscribers_one, m.swarm_question_subscribers_other)({ count: subscriberCount })}
+                      </span>
+                    )}
+                    {askerMember && (
+                      <span aria-hidden="true" className="text-muted">·</span>
+                    )}
+                    <span className="shrink-0 font-mono text-xs text-muted">{ltr(activeSwarmQuestion.id)}</span>
+                    {showTitleInHeader && (
+                      <>
+                        <span aria-hidden="true" className="text-muted">·</span>
+                        <span className="min-w-0 truncate">{autoDir(activeSwarmQuestion.title)}</span>
+                      </>
+                    )}
+                  </>
+                );
+                const footnoteLines = [
+                  activeSwarmQuestion.directorNote?.trim() || null,
+                  activeSwarmQuestion.fallbackAction?.trim()
+                    ? `${m.swarm_question_meanwhile()} ${activeSwarmQuestion.fallbackAction.trim()}`
+                    : null,
+                  swarmQuestionsPaused ? m.swarm_question_paused_hint() : null,
+                ].filter((line): line is string => Boolean(line));
+                return (
+                  <QuestionDock
+                    key={activeSwarmPart.id}
+                    part={activeSwarmPart}
+                    index={activeSwarmQuestionIndex}
+                    total={openSwarmQuestions.length}
+                    picked={activeSwarmDraft.picked}
+                    disabled={swarmQuestionBusy || swarmQuestionsPaused}
+                    hotkeys={!contentInert && !contentLoading && !contentError && !historyLoading && connection === null
+                      && (embedded ? searchRegion === "right" : searchRegion !== "right")}
+                    hotkeyScope="dock"
+                    searchTarget={false}
+                    header={swarmHeader}
+                    footnote={footnoteLines.length > 0 ? footnoteLines.join("\n") : undefined}
+                    onPick={pickSwarmOption}
+                  />
+                );
+              })()}
               {/* The answer lines up with the question's text above it. */}
               <div className={`composer-input flex min-w-0 items-end ${asking ? "relative [--composer-pad-x:1rem]" : ""}`}>
                 <ComposerEditor
                   ref={composerRef}
-                  value={questions.part ? questions.answer.note : draft}
-                  describedBy={[demoHintVisible && demoHintId, unconfirmedSend !== null && unconfirmedSendId].filter(Boolean).join(" ") || undefined}
+                  value={askingNative ? questions.answer.note : askingSwarm ? activeSwarmDraft.note : draft}
+                  describedBy={[
+                    demoHintVisible && demoHintId,
+                    (!askingSwarm ? unconfirmedSend : activeSwarmUnconfirmedSend) !== null && unconfirmedSendId,
+                  ].filter(Boolean).join(" ") || undefined}
                   placeholder={
-                    asking
+                    askingNative
                       ? questions.answer.picked.length > 0
                         ? m.chat_question_add_note()
                         : questions.part?.prompt?.options?.length
                           ? m.chat_question_custom_response()
                           : m.chat_question_your_answer()
+                      : askingSwarm
+                        ? m.swarm_question_composer_placeholder()
                       : dockedSwarmProposal
                         ? m.swarm_proposal_composer_placeholder()
                       : composerSelection && !activeHarness?.agentReady
                         ? composerSignIn
                           ? m.add_agent_sign_in_title({ name: autoDir(agentName ?? activeHarness?.name ?? "") })
                           : m.chat_harness_unavailable({ harness: ltr(harnessLabel(composerSelection.harness, activeHarness?.name)) })
-                        : draftProject
+                        : newProjectDraft
                           ? m.chat_new_project_placeholder()
                           : activeId
                             ? m.chat_followup_placeholder()
@@ -8610,16 +9019,20 @@ export function ChatPanel({
                           : undefined
                   }
                   plain={bashMode && !asking}
-                  readOnly={questions.busy}
+                  readOnly={questions.busy || swarmQuestionBusy}
                   chipSource={chipSource}
                   projectId={projectId}
-                  draftKey={questions.part ? `question:${questions.part.id}` : stashKey}
+                  draftKey={askingNative && questions.part ? `question:${questions.part.id}` : askingSwarm && activeSwarmDraftKey ? `swarm-question:${activeSwarmDraftKey}` : stashKey}
                   resizeKey={embedded ? "orx:composer-height:side" : "orx:composer-height"}
                   onFiles={asking ? () => {} : addDropped}
                   onPaste={asking ? () => {} : onComposerPaste}
                   onChange={(v, cursor, typed) => {
-                    if (asking) {
+                    if (askingNative) {
                       if (v !== questions.answer.note) questions.setNote(v);
+                      return;
+                    }
+                    if (askingSwarm) {
+                      if (v !== activeSwarmDraft.note) setSwarmQuestionNote(v);
                       return;
                     }
                     setComposerCursor(cursor);
@@ -8693,7 +9106,8 @@ export function ChatPanel({
                     }
                   }}
                   onSubmit={(e) => {
-                    if (asking) questions.next();
+                    if (askingNative) questions.next();
+                    else if (askingSwarm) void askDirectorFromSwarmQuestion();
                     else if (bashMode) void runShell();
                     else void send({ queue: matchesKeyboardEvent(e, "Mod+Enter") });
                   }}
@@ -8736,7 +9150,7 @@ export function ChatPanel({
                       </IconButton>
                     </Tooltip>
                   )}
-                  {asking ? (
+                  {askingNative ? (
                     <>
                       <Tooltip interactive content={m.chat_question_skip()}>
                         <IconButton type="button" variant="filled" aria-label={m.chat_question_skip()} disabled={questions.busy} onClick={questions.skip}>
@@ -8753,6 +9167,27 @@ export function ChatPanel({
                       )}
                       <Button type="button" variant="primary" className="min-w-20" disabled={questions.busy || !questions.answered} onClick={questions.next}>
                         {questions.last ? m.chat_panel_submit() : m.chat_question_next()}
+                      </Button>
+                    </>
+                  ) : askingSwarm ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="default"
+                        className="px-2.5"
+                        disabled={swarmQuestionBusy || swarmQuestionsPaused || (activeSwarmDraft.picked.length === 0 && activeSwarmDraft.note.trim() === "")}
+                        onClick={() => void submitSwarmAnswer(activeSwarmDraft.picked, activeSwarmDraft.note)}
+                      >
+                        {m.swarm_question_submit_to_swarm()}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        className="px-2.5"
+                        disabled={swarmQuestionBusy || activeSwarmDraft.note.trim() === ""}
+                        onClick={() => void askDirectorFromSwarmQuestion()}
+                      >
+                        {m.swarm_question_ask_director()}
                       </Button>
                     </>
                   ) : busy ? (
@@ -9006,6 +9441,7 @@ export function ChatPanel({
         </div>
       </section>
       <EscapeScope enabled={dataSources.open} onEscape={() => dataSources.setOpen(false)} />
+      <EscapeScope enabled={activeSwarmQuestion !== null && Boolean(swarmQuestions?.onHide)} onEscape={() => swarmQuestions?.onHide?.()} />
       <EscapeScope enabled={!asking && (skillMenuOpen || mentionMenuOpen)} onEscape={() => setSkillMenuDismissed(true)} />
     </>
   );

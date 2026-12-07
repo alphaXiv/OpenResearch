@@ -7,8 +7,8 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 | `src/commands/` | One module per `orx` command; `up` is the server and its API, `app` the window. |
 | `src/local/` | Projects and Git, chats (`chat/`), agent harnesses (`harness/`), skills, papers. |
 | `src/engine/`, `crates/orx-host*` | The run engine in `orx up` and the `orx-host` binary that runs jobs on hosts. |
-| `src/jobs/`, `src/compute.rs` | Backend clients, SSH config sharing, and the SSH service kept for 0.2.x runs. |
-| `src/store.rs` | The SQLite store and its schema. |
+| `src/jobs/`, `src/compute.rs` | Backend clients, SSH config sharing, and the SSH service. |
+| `src/store.rs`, `src/store/`, `migrations/` | The SQLite store, its migrations and the Diesel schema generated from them. |
 | `src/client.rs`, `src/config.rs` | The openresearch.sh client, credentials, settings paths. |
 | `src/updates*` | Self-update for the CLI and the desktop apps. |
 | `ui/` | The dashboard: React, TanStack Router and Query, Paraglide messages. |
@@ -18,7 +18,7 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 ## Rules that matter most
 
 - **The user's machine owns their research.** Code, experiments, runs, logs and chats never go to openresearch.sh unless the user publishes a project. Anything new that leaves the machine is a product decision: add it to the storage essay's list or don't ship it.
-- **Every shipped version stays out there.** Old apps stay open for days, a remote host runs a different `orx` than the laptop, and openresearch.sh serves every client in the wild. The store, settings, run descriptors and wire protocols only grow: add fields, never rename or repurpose one. Compatibility code is for shipped contracts; an unmerged change has no users.
+- **Every shipped version stays out there.** Old apps stay open for days, files and runs outlive the build that wrote them, and openresearch.sh serves every client in the wild. Settings, run descriptors and the wire protocols between builds only grow: add fields, never rename or repurpose one. The store is the exception: only the server opens it, so a numbered migration may reshape it ([storage](arc/storage.md#the-store)). A laptop and its remotes run the same build and refuse any other ([remote](arc/remote.md#one-version-on-both-ends)), so the remote's `/api` changes like the local one. Compatibility code is for shipped contracts; an unmerged change has no users.
 - **Loopback by default.** `orx up` binds 127.0.0.1 with no login, checks the Host of every request and the Origin of every request that changes state. Remote access goes over SSH; `orx up --host 0.0.0.0` is the user's explicit opt-in to a trusted private network.
 - **Agents are the user's own tools.** orx runs them in home directories it prepares, reusing the user's sign-in, and never edits their agent configuration beyond the exceptions [agents](arc/agents.md#isolation) records.
 - **Nothing is lost silently.** When orx cannot finish a turn, a queued message or a run, it records why and offers the way forward.

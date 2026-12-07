@@ -28,15 +28,18 @@ pub struct RemoteRun {
 }
 
 impl RemoteRun {
-    pub fn from_backend(run_id: &str, backend_json: &str, deleted: bool) -> Result<Option<Self>> {
-        let descriptor = BackendDescriptor::parse(backend_json)?;
+    pub fn from_backend(
+        run_id: &str,
+        backend: &serde_json::Value,
+        deleted: bool,
+    ) -> Result<Option<Self>> {
+        let descriptor = BackendDescriptor::from_value(backend)?;
         if uuid::Uuid::parse_str(run_id).is_err() {
             return Err(anyhow!("Unexpected run id {run_id}"));
         }
         let mut slurm_job = None;
         let (host, slurm, root, dir, engine) = if descriptor.kind == "engine" {
-            let value: serde_json::Value = serde_json::from_str(backend_json)?;
-            let handle = value
+            let handle = backend
                 .get("handle")
                 .map(|handle| serde_json::from_value(handle.clone()))
                 .transpose()?;

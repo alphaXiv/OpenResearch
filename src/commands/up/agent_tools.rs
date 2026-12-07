@@ -245,7 +245,7 @@ enum SwarmToolAccess {
 fn propose_swarm_tool() -> Value {
     json!({
         "name": "propose_swarm",
-        "description": "Create or edit the Research Swarm proposal card docked above the composer. Calling `propose_swarm` while a proposal card is already open in this chat EDITS AND REPLACES THAT SAME CARD IN PLACE — it never creates a second card. You can set or edit EVERY field on the card: `title`, `goal`, `kickoffNotes`, `agents` (full roster with versioned model, count, effort, optional route, and short role), `computeBackend`, `maxConcurrentRuns`, `timeLimitMinutes` (null for no limit), `spendLimitUsd` (null for no limit), `autoPostRuns`, and `assignReviewers`. When editing an open card, any omitted field keeps its current value; pass the complete `agents` array whenever changing the roster. Call `models` first to inspect ready models, and omit `route` unless needed so native subscriptions win over aggregators like OpenRouter.",
+        "description": "Create or edit the Research Swarm proposal card docked above the composer. Calling `propose_swarm` while a proposal card is already open in this chat EDITS AND REPLACES THAT SAME CARD IN PLACE — it never creates a second card. You can set or edit EVERY field on the card: `title`, `goal`, `kickoffNotes`, `agents` (full roster with versioned model, count, effort, optional route, and short role), `computeBackend`, `maxConcurrentRuns`, `timeLimitMinutes` (null for no limit), `spendLimitUsd` and `computeSpendLimitUsd` (null for no limit), `autoPostRuns`, and `assignReviewers`. When editing an open card, any omitted field keeps its current value; pass the complete `agents` array whenever changing the roster. Call `models` first to inspect ready models, and omit `route` unless needed so native subscriptions win over aggregators like OpenRouter.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -273,7 +273,8 @@ fn propose_swarm_tool() -> Value {
                 },
                 "maxConcurrentRuns": { "type": ["integer", "null"], "minimum": 1, "maximum": 64, "description": "Max concurrent experiment runs across the swarm (e.g. GPU slot count like 4 or 8). Pass null to clear." },
                 "timeLimitMinutes": { "type": ["number", "null"], "description": "Time limit in minutes (e.g. 120 for 2 hours). Pass null or 0 for no time limit." },
-                "spendLimitUsd": { "type": ["number", "null"], "description": "Agent spend limit in USD (e.g. 25). Pass null or 0 for no spend limit." },
+                "spendLimitUsd": { "type": ["number", "null"], "description": "Agent spend limit in USD (e.g. 25), counting what agents spend on tokens; agents signed in with a subscription cost nothing here. Pass null or 0 for no limit." },
+                "computeSpendLimitUsd": { "type": ["number", "null"], "description": "Compute spend limit in USD (e.g. 25) for metered backends (`modal`, `hf`, `openresearch`); runs on `local`, `k8s`, `ssh` and `slurm` cost nothing here. Pass null or 0 for no limit." },
                 "autoPostRuns": { "type": "boolean", "description": "Default true. Automatically post experiment launch and completion cards to the board." },
                 "assignReviewers": { "type": "boolean", "description": "Default true. Automatically assign a peer (preferring cross-lab) to review each finished run." }
             }
@@ -300,7 +301,7 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                 }),
                 json!({
                     "name": "swarm_post",
-                    "description": "Post a concise update to the swarm board. Use `@handle` (or `@all`) to mention and wake peers. Optionally set `signal` on top-level breakthroughs or infra blockers to notify the Director.",
+                    "description": "Post a concise update to the swarm board. Use `@handle` (or `@all`) to mention and wake peers, and `@operator` to ping the human running the swarm. Optionally set `signal` on top-level breakthroughs or infra blockers to notify the Director.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
@@ -342,6 +343,67 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                     "description": "List every member in this swarm, whether each is working or idle, their active run count, and their current status line.",
                     "inputSchema": { "type": "object", "properties": {} }
                 }),
+                json!({
+                    "name": "swarm_ask",
+                    "description": "Ask a NON-BLOCKING question routed to the Swarm Director for triage (the Director will answer it directly or escalate it to the operator's queue above the composer). Returns immediately so you keep working at full capacity. If a similar open question already exists, the response names it so you can call `swarm_question_dedupe` to subscribe instead of duplicating.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "title": { "type": "string", "description": "Short 1-line summary of the question (e.g. 'OK to run local 8-bit MLX eval?')." },
+                            "question": { "type": "string", "description": "Full question with concise context, metrics, or commit/run refs." },
+                            "options": {
+                                "type": "array",
+                                "description": "Optional multiple-choice options the responder can pick from.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": { "type": "string", "description": "Short option label." },
+                                        "description": { "type": "string", "description": "Optional brief explanation of this choice." }
+                                    },
+                                    "required": ["label"]
+                                }
+                            },
+                            "multiSelect": { "type": "boolean", "description": "Allow picking more than one option (default false)." },
+                            "fallback": { "type": "string", "description": "What productive work you will continue doing right now while waiting for an answer." }
+                        },
+                        "required": ["question"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_question_dedupe",
+                    "description": "Close your newly posted duplicate question and subscribe to an existing open question so you are automatically woken when it is answered.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "duplicateId": { "type": "string", "description": "The question id you just created that duplicates an existing one." },
+                            "existingId": { "type": "string", "description": "The existing question id to merge into and subscribe to." }
+                        },
+                        "required": ["duplicateId", "existingId"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_question_dismiss",
+                    "description": "Dismiss an open question you asked (e.g. if it is no longer needed or you resolved it another way).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "questionId": { "type": "string", "description": "Short question id (e.g. `q1`)." },
+                            "note": { "type": "string", "description": "Optional brief reason for dismissing." }
+                        },
+                        "required": ["questionId"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_questions",
+                    "description": "List open (or all) non-blocking questions in this swarm.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "status": { "type": "string", "enum": ["open", "answered", "dismissed", "all"], "description": "Filter by status (default `open`)." },
+                            "audience": { "type": "string", "enum": ["director", "operator"], "description": "Optional audience filter." }
+                        }
+                    }
+                }),
             ]);
         }
         SwarmToolAccess::Companion => {
@@ -364,13 +426,13 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                 }),
                 json!({
                     "name": "swarm_steer",
-                    "description": "Post a highlighted [STEER] research-direction directive onto the swarm board to close exhausted lanes, promote a new base commit, or redirect peers onto higher-leverage directions. Use sparingly — only when steering materially beats letting peers continue.",
+                    "description": "Post a highlighted [STEER] directive onto the swarm board. You have standing authority to execute tactical steers immediately without asking the user first: use `notifyAll: false` with specific `@handles` to unbench idle agents, pair strike teams, or fix a lane without interrupting busy peers, and `notifyAll: true` for whole-swarm phase pivots, promoting a new verified base commit, closing exhausted lanes, or fixing shared gates/thresholds. Automatically schedules a 10m follow-up check-in.",
                     "inputSchema": {
                         "type": "object",
                         "properties": {
-                            "body": { "type": "string", "description": "Concise, actionable steering directive for the swarm (mention `@all` or specific `@handles`)." },
-                            "reason": { "type": "string", "description": "Optional short 1-line summary shown on the steer card header (e.g. 'Closing LoRA sweeps; pivoting to backbone & distillation')." },
-                            "notifyAll": { "type": "boolean", "description": "Default true. Ensures `@all` is pinged so idle members wake up on the new direction." }
+                            "body": { "type": "string", "description": "Concise, actionable steering directive citing exact commits, run IDs, thresholds, and `@handle` assignments." },
+                            "reason": { "type": "string", "description": "Optional short 1-line summary shown on the steer card header (e.g. 'Unbenching @blip+@whir on >30s clips; lowering soup gate to <=124')." },
+                            "notifyAll": { "type": "boolean", "description": "Default true for whole-swarm phase pivots/base-commit updates; set false to wake only the `@handles` named in `body` without interrupting busy peers." }
                         },
                         "required": ["body"]
                     }
@@ -388,6 +450,95 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                             "reason": { "type": "string", "description": "One line the board shows with the move." }
                         },
                         "required": ["member", "model", "reason"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_ask",
+                    "description": "Queue a non-blocking question directly for the operator in the Questions chip above the composer (instead of burying questions in chat prose). Returns immediately.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "title": { "type": "string", "description": "Short 1-line header for the question." },
+                            "question": { "type": "string", "description": "Clear, concise question for the operator." },
+                            "options": {
+                                "type": "array",
+                                "description": "Recommended structured options for quick operator selection.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": { "type": "string", "description": "Short option label." },
+                                        "description": { "type": "string", "description": "Optional brief explanation." }
+                                    },
+                                    "required": ["label"]
+                                }
+                            },
+                            "multiSelect": { "type": "boolean", "description": "Allow picking multiple options (default false)." },
+                            "fallback": { "type": "string", "description": "What the swarm will continue doing while awaiting the operator's answer." }
+                        },
+                        "required": ["question"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_question_dismiss",
+                    "description": "Dismiss an open question you asked (e.g. if it is no longer needed or you resolved it another way).",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "questionId": { "type": "string", "description": "Short question id (e.g. `q1`)." },
+                            "note": { "type": "string", "description": "Optional brief reason for dismissing." }
+                        },
+                        "required": ["questionId"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_questions",
+                    "description": "List open (or all) swarm questions, including member questions waiting for Director triage and questions queued for the operator.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "status": { "type": "string", "enum": ["open", "answered", "dismissed", "all"], "description": "Filter by status (default `open`)." },
+                            "audience": { "type": "string", "enum": ["director", "operator"], "description": "Optional audience filter." }
+                        }
+                    }
+                }),
+                json!({
+                    "name": "swarm_triage_question",
+                    "description": "Triage a member question routed to the Director: `answer` it directly (waking the asker and any subscribers), `escalate` it to the operator's question queue above the composer (with an optional `directorNote` and refined `options`), or `dismiss` it if obsolete.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "questionId": { "type": "string", "description": "Short question id (e.g. `q1`)." },
+                            "action": { "type": "string", "enum": ["answer", "escalate", "dismiss"], "description": "Triage decision." },
+                            "answers": { "type": "array", "items": { "type": "string" }, "description": "For `answer`: selected option label(s)." },
+                            "note": { "type": "string", "description": "For `answer` or `dismiss`: your answer text or dismissal reason." },
+                            "directorNote": { "type": "string", "description": "For `escalate`: brief recommendation or why this needs the operator." },
+                            "options": {
+                                "type": "array",
+                                "description": "For `escalate`: optional refined multiple-choice options to show the operator.",
+                                "items": {
+                                    "type": "object",
+                                    "properties": {
+                                        "label": { "type": "string" },
+                                        "description": { "type": "string" }
+                                    },
+                                    "required": ["label"]
+                                }
+                            },
+                            "multiSelect": { "type": "boolean", "description": "For `escalate`: whether the operator may select multiple options." }
+                        },
+                        "required": ["questionId", "action"]
+                    }
+                }),
+                json!({
+                    "name": "swarm_question_dedupe",
+                    "description": "Merge a duplicate open question into an existing question and subscribe the duplicate's asker to the existing question's answer.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "duplicateId": { "type": "string" },
+                            "existingId": { "type": "string" }
+                        },
+                        "required": ["duplicateId", "existingId"]
                     }
                 }),
                 propose_swarm_tool(),
@@ -414,6 +565,18 @@ fn tools_for_session(harness: &str, access: SwarmToolAccess) -> Value {
                         "type": "object",
                         "properties": {
                             "swarmId": { "type": "string", "description": "Optional swarm id; defaults to this chat's parent swarm or the project's latest swarm." }
+                        }
+                    }
+                }),
+                json!({
+                    "name": "swarm_questions",
+                    "description": "List open (or all) questions in this project's Research Swarm.",
+                    "inputSchema": {
+                        "type": "object",
+                        "properties": {
+                            "swarmId": { "type": "string" },
+                            "status": { "type": "string", "enum": ["open", "answered", "dismissed", "all"] },
+                            "audience": { "type": "string", "enum": ["director", "operator"] }
                         }
                     }
                 }),
@@ -713,6 +876,28 @@ async fn call(
             args,
         ),
         "swarm_swap_model" => swarm_swap_model(state, caller, args).await,
+        "swarm_ask" => crate::local::swarm::mcp_swarm_ask(
+            &state.chat,
+            &state.swarm_coordinator,
+            &caller.id,
+            args,
+        ),
+        "swarm_question_dedupe" => crate::local::swarm::mcp_swarm_question_dedupe(
+            &state.chat,
+            &state.swarm_coordinator,
+            &caller.id,
+            args,
+        ),
+        "swarm_question_dismiss" => {
+            crate::local::swarm::mcp_swarm_question_dismiss(&state.chat, &caller.id, args)
+        }
+        "swarm_questions" => crate::local::swarm::mcp_swarm_questions(&caller.id, args),
+        "swarm_triage_question" => crate::local::swarm::mcp_swarm_triage_question(
+            &state.chat,
+            &state.swarm_coordinator,
+            &caller.id,
+            args,
+        ),
         "propose_swarm" | "swarm_setup" => propose_swarm(state, caller, args).await,
         other => bail!("Unknown tool `{other}`."),
     }
@@ -903,41 +1088,46 @@ async fn propose_swarm(
         existing.as_ref().and_then(|p| p.max_concurrent_runs)
     };
 
-    let spend_limit_usd = if let Some(val) = obj.and_then(|m| m.get("spendLimitUsd")) {
-        match val {
-            Value::Null => None,
-            Value::Number(n) => {
-                let amount = n
-                    .as_f64()
-                    .filter(|v| v.is_finite())
-                    .ok_or_else(|| anyhow!("`spendLimitUsd` must be a finite number or null."))?;
-                (amount > 0.0).then_some(amount)
-            }
-            _ => bail!("`spendLimitUsd` must be a number or null."),
+    let usd_limit = |key: &str, current: Option<f64>| -> Result<Option<f64>> {
+        match obj.and_then(|m| m.get(key)) {
+            None => Ok(current),
+            Some(Value::Null) => Ok(Some(0.0)),
+            Some(Value::Number(n)) => n
+                .as_f64()
+                .filter(|v| v.is_finite() && *v >= 0.0)
+                .map(Some)
+                .ok_or_else(|| anyhow!("`{key}` must be 0 or more dollars, or null.")),
+            Some(_) => Err(anyhow!("`{key}` must be a number or null.")),
         }
-    } else {
-        existing.as_ref().and_then(|p| p.spend_limit_usd)
     };
+    let spend_limit_usd = usd_limit(
+        "spendLimitUsd",
+        existing.as_ref().and_then(|p| p.spend_limit_usd),
+    )?;
+    let compute_spend_limit_usd = usd_limit(
+        "computeSpendLimitUsd",
+        existing.as_ref().and_then(|p| p.compute_spend_limit_usd),
+    )?;
 
     let time_limit_ms = if let Some(val) = obj.and_then(|m| m.get("timeLimitMinutes")) {
         match val {
-            Value::Null => None,
+            Value::Null => Some(0),
             Value::Number(n) => {
                 let mins = n.as_f64().filter(|v| v.is_finite()).ok_or_else(|| {
                     anyhow!("`timeLimitMinutes` must be a finite number or null.")
                 })?;
-                (mins > 0.0).then_some((mins * 60_000.0).round() as i64)
+                Some((mins.max(0.0) * 60_000.0).round() as i64)
             }
             _ => bail!("`timeLimitMinutes` must be a number or null."),
         }
     } else if let Some(val) = obj.and_then(|m| m.get("timeLimitMs")) {
         match val {
-            Value::Null => None,
+            Value::Null => Some(0),
             Value::Number(n) => {
                 let ms = n
                     .as_i64()
                     .ok_or_else(|| anyhow!("`timeLimitMs` must be an integer or null."))?;
-                (ms > 0).then_some(ms)
+                Some(ms.max(0))
             }
             _ => bail!("`timeLimitMs` must be an integer or null."),
         }
@@ -1009,6 +1199,7 @@ async fn propose_swarm(
             compute_backend,
             max_concurrent_runs,
             spend_limit_usd,
+            compute_spend_limit_usd,
             time_limit_ms,
             auto_post_runs,
             assign_reviewers,
@@ -1067,9 +1258,8 @@ async fn delegate(state: &AppState, caller: &StoredChatSession, args: &Value) ->
         });
     }
     let _admission = state
-        .project_lifecycle
-        .admit(&caller.project_id)
-        .ok_or_else(|| anyhow!("This project is being deleted."))?;
+        .admit_project(&caller.project_id)
+        .map_err(|error| anyhow!(error.1))?;
     let permission = delegation::delegate_permission(caller, &route.harness)?;
     let title = optional_text(args, "title").map(str::to_string);
     let child = delegation::delegate_session(
@@ -1343,7 +1533,6 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
         (_, Some(query), _) => {
             let mut seen = HashSet::new();
             let mut cursor = None;
-            let mut indexing = false;
             while lines.len() <= limit {
                 let request: SearchRequest = serde_json::from_value(
                     json!({ "q": query, "scope": "all", "limit": 100, "cursor": cursor }),
@@ -1352,7 +1541,6 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
                 if page.requires_longer_query {
                     bail!("Search with at least one word of 3 or more characters.");
                 }
-                indexing |= page.indexing;
                 for hit in page.hits {
                     if !seen.insert(hit.session_id.clone()) {
                         continue;
@@ -1369,11 +1557,7 @@ async fn chats(state: &AppState, caller: &StoredChatSession, args: &Value) -> Re
                     break;
                 }
             }
-            if indexing {
-                "Chats matching, newest first. Older chats are still being indexed, so some may be missing:".to_string()
-            } else {
-                "Chats matching, newest first:".to_string()
-            }
+            "Chats matching, newest first:".to_string()
         }
         (None, None, relation) => {
             let of = chat(&store, optional_text(args, "of").unwrap_or(&caller.id))?;
@@ -1569,15 +1753,15 @@ fn parent(store: &Store, id: &str) -> Result<Option<(String, &'static str)>> {
 
 fn children(store: &Store, id: &str) -> Result<Vec<(String, &'static str)>> {
     let delegates = store.chat_delegates_of(id)?;
-    let sides: Vec<String> = store
+    let sides = store
         .side_chats_of(id)?
         .into_iter()
         .filter(|side| !delegates.contains(side))
-        .collect();
+        .map(|id| (id, "side chat"));
     Ok(delegates
-        .into_iter()
-        .map(|id| (id, "delegate"))
-        .chain(sides.into_iter().map(|id| (id, "side chat")))
+        .iter()
+        .map(|id| (id.clone(), "delegate"))
+        .chain(sides)
         .collect())
 }
 

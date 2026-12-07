@@ -427,7 +427,7 @@ impl Plans {
         let mut state = self
             .0
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(slot) = state
             .slots
             .iter_mut()
@@ -508,7 +508,7 @@ impl Drop for Sweep<'_> {
             .0
              .0
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         state.sweeping = false;
         state.settled = true;
     }

@@ -14,10 +14,10 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::{oneshot, Mutex, Semaphore};
+use tokio::sync::{Mutex, Semaphore};
 
 use super::SshTarget;
-use crate::error::{anyhow, Result};
+use crate::error::{anyhow, Context, Result};
 
 const VERSION: u32 = 1;
 const UPLOAD_CHUNK: usize = 256 * 1024;
@@ -61,39 +61,53 @@ impl Host {
     }
 }
 
-fn supervisor_without_shared_ssh(store: &crate::store::Store, run_id: &str) -> Result<bool> {
-    let [supervisor, shared] = store.supervisor_lock_paths(run_id)?;
-    let held = |path: std::path::PathBuf| -> Result<bool> {
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)?;
-        let mut lock = fd_lock::RwLock::new(file);
-        let held = matches!(lock.try_write(), Err(e) if e.kind() == std::io::ErrorKind::WouldBlock);
-        Ok(held)
-    };
-    Ok(held(supervisor)? && !held(shared)?)
+#[derive(Serialize, Deserialize)]
+pub(crate) struct ActiveRuns {
+    count: usize,
+    #[serde(default)]
+    runs: Vec<Value>,
 }
 
-#[derive(Default)]
-struct SlurmCache {
-    sampled: Option<std::time::Instant>,
-    values: Value,
+pub(crate) fn active_runs(store: &crate::store::Store) -> Result<ActiveRuns> {
+    Ok(ActiveRuns {
+        count: store.count_active_runs()?,
+        runs: Vec::new(),
+    })
 }
-struct Attempt {
-    created: std::time::Instant,
-    prompt: Option<String>,
-    answer: Option<oneshot::Sender<String>>,
-    result: Option<std::result::Result<(), String>>,
-    task: Option<tokio::task::JoinHandle<()>>,
+
+async fn ask_active_runs() -> Result<ActiveRuns> {
+    let data_dir = crate::commands::remote_host::canonical_data_dir()?;
+    let server = crate::commands::remote_host::ServerDescriptor::live(&data_dir)
+        .await?
+        .ok_or_else(|| {
+            anyhow!(
+                "OpenResearch is not running, so the SSH service can't tell which runs are active."
+            )
+        })?;
+    let url = format!(
+        "http://127.0.0.1:{}/api/ssh-service/active-runs",
+        server.port
+    );
+    let response = crate::net::loopback_client()
+        .timeout(Duration::from_secs(30))
+        .build()?
+        .get(&url)
+        .bearer_auth(&server.token)
+        .send()
+        .await
+        .with_context(|| format!("Could not ask OpenResearch at {url} for active runs"))?;
+    if !response.status().is_success() {
+        return Err(crate::plane::local_plane::refused(response).await);
+    }
+    response
+        .json()
+        .await
+        .with_context(|| format!("OpenResearch at {url} answered active runs unreadably"))
 }
+
 struct Broker {
     hosts: Mutex<HashMap<String, Arc<Mutex<Host>>>>,
-    attempts: Mutex<HashMap<String, Attempt>>,
     endpoint: Endpoint,
-    collectors: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    slurm: Mutex<HashMap<String, Arc<Mutex<SlurmCache>>>>,
     shutdown: tokio::sync::Notify,
     stopping: std::sync::atomic::AtomicBool,
     held: hold::Registry,
@@ -355,12 +369,7 @@ pub(crate) async fn reset_existing_backoff(target: &SshTarget) -> Result<()> {
     if !state::root().join("state.sqlite3").try_exists()? {
         return Ok(());
     }
-    let resolved = state::resolve(target).await?;
-    state::database()?.execute(
-        "UPDATE connections SET failures = 0, next_at = 0, last_error = NULL WHERE id = ?1",
-        [resolved.key],
-    )?;
-    Ok(())
+    state::healthy(&state::resolve(target).await?.key)
 }
 
 #[cfg(windows)]
@@ -368,45 +377,19 @@ pub(crate) async fn hold(operation: Value) -> Result<(TcpStream, Value)> {
     open(&ensure().await?, None, operation).await
 }
 
-#[cfg(windows)]
-pub(crate) async fn request(target: &SshTarget, operation: Value) -> Result<Value> {
-    let endpoint = ensure().await?;
-    // A lost response may follow a successful mutation: never replay it here.
-    exchange(&endpoint, Some(target.clone()), operation).await
-}
-
 pub(crate) async fn execute(
     target: &SshTarget,
     command: &str,
     input: Option<&[u8]>,
 ) -> Result<String> {
-    execute_lane(target, command, input, "commands").await
-}
-
-pub(crate) async fn execute_lane(
-    target: &SshTarget,
-    command: &str,
-    input: Option<&[u8]>,
-    lane: &str,
-) -> Result<String> {
-    let endpoint = ensure().await?;
-    execute_at(&endpoint, target, command, input, lane).await
-}
-
-async fn execute_at(
-    endpoint: &Endpoint,
-    target: &SshTarget,
-    command: &str,
-    input: Option<&[u8]>,
-    lane: &str,
-) -> Result<String> {
+    let endpoint = &ensure().await?;
     if let Some(input) = input.filter(|input| input.len() > UPLOAD_CHUNK) {
-        return upload_reader(endpoint, target, command, input, lane).await;
+        return upload(endpoint, target, command, input).await;
     }
     let value = exchange(
         endpoint,
         Some(target.clone()),
-        json!({"op":"exec", "command":command, "lane":lane,
+        json!({"op":"exec", "command":command,
         "input":base64::engine::general_purpose::STANDARD.encode(input.unwrap_or_default())}),
     )
     .await?;
@@ -435,37 +418,27 @@ fn output(value: Value) -> Result<String> {
     Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 
-async fn upload_reader(
+async fn upload(
     endpoint: &Endpoint,
     target: &SshTarget,
     command: &str,
-    mut input: impl tokio::io::AsyncRead + Unpin,
-    lane: &str,
+    input: &[u8],
 ) -> Result<String> {
-    use tokio::io::AsyncReadExt;
-    let start = exchange(
-        endpoint,
-        Some(target.clone()),
-        json!({"op":"upload_start", "lane":lane}),
-    )
-    .await?;
+    let start = exchange(endpoint, Some(target.clone()), json!({"op":"upload_start"})).await?;
     let token = start["token"]
         .as_str()
         .ok_or_else(|| anyhow!("Missing remote upload token"))?;
     let result = async {
-        let mut chunk = vec![0; UPLOAD_CHUNK];
-        loop {
-            let count = input.read(&mut chunk).await?;
-            if count == 0 {break;}
-            exchange(endpoint, Some(target.clone()), json!({"op":"upload_chunk", "lane":lane, "token":token, "data":base64::engine::general_purpose::STANDARD.encode(&chunk[..count])})).await?;
+        for chunk in input.chunks(UPLOAD_CHUNK) {
+            exchange(endpoint, Some(target.clone()), json!({"op":"upload_chunk", "token":token, "data":base64::engine::general_purpose::STANDARD.encode(chunk)})).await?;
         }
-        output(exchange(endpoint, Some(target.clone()), json!({"op":"upload_commit", "lane":lane, "token":token, "command":command})).await?)
+        output(exchange(endpoint, Some(target.clone()), json!({"op":"upload_commit", "token":token, "command":command})).await?)
     }.await;
     if result.is_err() {
         let _ = exchange(
             endpoint,
             Some(target.clone()),
-            json!({"op":"upload_abort", "lane":lane, "token":token}),
+            json!({"op":"upload_abort", "token":token}),
         )
         .await;
     }
@@ -487,52 +460,18 @@ impl Broker {
             .clone())
     }
 
-    async fn session(
-        &self,
-        target: &SshTarget,
-        interactive: Option<&str>,
-        explicit: bool,
-    ) -> Result<Arc<transport::Session>> {
+    async fn session(&self, target: &SshTarget) -> Result<Arc<transport::Session>> {
         let host = self.host(target).await?;
         let mut host = host.lock().await;
         if let Some(session) = host.reusable_session().await? {
             return Ok(session);
         }
         let next = state::retry_at(&host.resolved.key)?;
-        if !explicit && next > crate::store::now_ms() {
+        if next > crate::store::now_ms() {
             return Err(anyhow!("SSH connection unavailable; automatic retries are backing off. Use Connect if authentication is required."));
         }
-        let store = crate::store::Store::open()?;
-        for run in store.list_active_runs()? {
-            let descriptor = crate::jobs::BackendDescriptor::parse(&run.backend_json)?;
-            if matches!(
-                descriptor.kind.as_str(),
-                "ssh_job" | "slurm_job" | "openresearch_job"
-            ) && supervisor_without_shared_ssh(&store, &run.id)?
-            {
-                let legacy_target = match descriptor.kind.as_str() {
-                    "ssh_job" | "slurm_job" => {
-                        descriptor.namespace.as_deref().map(SshTarget::alias)
-                    }
-                    "openresearch_job" => descriptor.openresearch_ssh_target(),
-                    _ => None,
-                };
-                if let Some(legacy_target) = legacy_target {
-                    let Ok(legacy) = state::resolve(&legacy_target.for_run(&run.id)).await else {
-                        continue;
-                    };
-                    if legacy.key == host.resolved.key {
-                        return Err(anyhow!("Run {} is monitored by an orx 0.2 process that keeps its own SSH login to this host. Shared SSH is available once that run ends.", run.id));
-                    }
-                }
-            }
-        }
         state::reserve_attempt(&host.resolved.key)?;
-        let session = transport::connect(
-            &host.resolved,
-            interactive.map(|attempt| (&self.endpoint, attempt)),
-        )
-        .await;
+        let session = transport::connect(&host.resolved).await;
         match session {
             Ok(session) => {
                 host.session = Some(session.clone());
@@ -545,11 +484,7 @@ impl Broker {
         }
     }
 
-    async fn dispatch(
-        self: &Arc<Self>,
-        target: Option<SshTarget>,
-        operation: Value,
-    ) -> Result<Value> {
+    async fn dispatch(&self, target: Option<SshTarget>, operation: Value) -> Result<Value> {
         if self.stopping.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(anyhow!("SSH monitoring is stopping for a storage move."));
         }
@@ -559,199 +494,8 @@ impl Broker {
         if op == "hello" {
             return Ok(json!({"version":VERSION}));
         }
-        if op == "askpass" {
-            let id = operation["attempt"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Missing authentication attempt"))?;
-            let (tx, rx) = oneshot::channel();
-            {
-                let mut attempts = self.attempts.lock().await;
-                let attempt = attempts
-                    .get_mut(id)
-                    .ok_or_else(|| anyhow!("Authentication attempt expired"))?;
-                if attempt.result.is_some() || attempt.answer.is_some() {
-                    return Err(anyhow!("Authentication prompt is no longer valid"));
-                }
-                attempt.prompt = Some(
-                    operation["prompt"]
-                        .as_str()
-                        .unwrap_or("SSH authentication")
-                        .chars()
-                        .take(4096)
-                        .collect(),
-                );
-                attempt.answer = Some(tx);
-            }
-            let answer = tokio::time::timeout(Duration::from_secs(180), rx).await??;
-            return Ok(json!({"answer":answer}));
-        }
-        if op.starts_with("connect_") && op != "connect_start" {
-            let id = operation["attempt"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Missing authentication attempt"))?;
-            let mut attempts = self.attempts.lock().await;
-            let attempt = attempts
-                .get_mut(id)
-                .ok_or_else(|| anyhow!("Authentication attempt expired"))?;
-            if op == "connect_cancel" {
-                if attempt.result.is_none() {
-                    if let Some(task) = attempt.task.take() {
-                        task.abort();
-                    }
-                }
-                attempts.remove(id);
-                return Ok(json!({}));
-            }
-            if op == "connect_answer" {
-                let answer = operation["answer"]
-                    .as_str()
-                    .filter(|answer| answer.len() <= 16384)
-                    .ok_or_else(|| anyhow!("Invalid SSH answer"))?;
-                let sender = attempt
-                    .answer
-                    .take()
-                    .ok_or_else(|| anyhow!("SSH prompt already answered"))?;
-                attempt.prompt = None;
-                sender
-                    .send(answer.to_owned())
-                    .map_err(|_| anyhow!("SSH prompt expired"))?;
-            }
-            return Ok(
-                json!({"prompt":attempt.prompt, "done":attempt.result.is_some(), "error":attempt.result.as_ref().and_then(|result| result.as_ref().err())}),
-            );
-        }
         let target = target.ok_or_else(|| anyhow!("Missing SSH target"))?;
-        if op == "connect_start" {
-            let id = uuid::Uuid::new_v4().to_string();
-            let mut attempts = self.attempts.lock().await;
-            attempts.retain(|_, attempt| {
-                let keep = attempt.created.elapsed() < Duration::from_secs(600);
-                if !keep {
-                    if let Some(task) = attempt.task.take() {
-                        task.abort();
-                    }
-                }
-                keep
-            });
-            if attempts.len() >= 8 {
-                return Err(anyhow!(
-                    "Close existing SSH Connect dialogs before opening another."
-                ));
-            }
-            attempts.insert(
-                id.clone(),
-                Attempt {
-                    created: std::time::Instant::now(),
-                    prompt: None,
-                    answer: None,
-                    result: None,
-                    task: None,
-                },
-            );
-            let broker = self.clone();
-            let task_id = id.clone();
-            let task = tokio::spawn(async move {
-                let result = broker
-                    .session(&target, Some(&task_id), true)
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| error.to_string());
-                if let Some(attempt) = broker.attempts.lock().await.get_mut(&task_id) {
-                    attempt.result = Some(result);
-                    attempt.answer = None;
-                    attempt.prompt = None;
-                }
-            });
-            attempts.get_mut(&id).unwrap().task = Some(task);
-            return Ok(json!({"attempt":id}));
-        }
-        if op == "status" {
-            let host = self.host(&target).await?;
-            let host = host.lock().await;
-            return Ok(
-                json!({"connected":host.session.as_ref().is_some_and(|session| session.alive()), "retryAt":state::retry_at(&host.resolved.key)?}),
-            );
-        }
-        #[cfg(unix)]
-        if op == "attach" && target.extra_opts.is_empty() {
-            super::prepared::prepare(&target, true).await?;
-        }
-        let session = self.session(&target, None, op == "attach").await?;
-        if op == "attach" {
-            return Ok(json!({}));
-        }
-        if op == "slurm" {
-            let run = operation["run"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Missing Slurm run"))?;
-            let job = operation["job"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Missing Slurm job"))?;
-            let resolved = state::resolve(&target).await?;
-            let cache = self
-                .slurm
-                .lock()
-                .await
-                .entry(resolved.key.clone())
-                .or_default()
-                .clone();
-            let mut cache = cache.lock().await;
-            if cache.sampled.is_none_or(|sampled| {
-                sampled.elapsed() >= crate::config::paced(Duration::from_secs(5))
-            }) || cache.values.get(run).is_none()
-            {
-                let mut jobs = vec![json!({"run":run, "job":job, "dir":operation["dir"]})];
-                let active = crate::store::Store::open()?.list_active_runs()?;
-                let db = state::database()?;
-                for stored in active {
-                    if stored.id == run {
-                        continue;
-                    }
-                    let descriptor = crate::jobs::BackendDescriptor::parse(&stored.backend_json)?;
-                    if descriptor.kind != "slurm_job" {
-                        continue;
-                    }
-                    let matches: bool = db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM bindings WHERE run = ?1 AND connection = ?2)",
-                        rusqlite::params![stored.id, resolved.key],
-                        |row| row.get(0),
-                    )?;
-                    if matches {
-                        if let Some(job) = descriptor.job_id {
-                            let dir = crate::jobs::slurm::run_dir(
-                                descriptor.remote_root.as_deref(),
-                                &stored.id,
-                            );
-                            jobs.push(json!({"run":stored.id, "job":job, "dir":dir}));
-                        }
-                    }
-                }
-                drop(db);
-                cache.values = session.request(json!({"op":"slurm", "jobs":jobs})).await?;
-                cache.sampled = Some(std::time::Instant::now());
-            }
-            return Ok(json!({"token":cache.values[run]}));
-        }
-        if op == "collect" {
-            let run = operation["run"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Missing run"))?;
-            let dir = operation["dir"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Missing run directory"))?;
-            if target.run_id.as_deref() != Some(run) {
-                return Err(anyhow!("Log collector target is not bound to this run"));
-            }
-            let lock = self
-                .collectors
-                .lock()
-                .await
-                .entry(run.to_owned())
-                .or_default()
-                .clone();
-            let _guard = lock.lock().await;
-            return logs::collect(&session, run, dir).await;
-        }
+        let session = self.session(&target).await?;
         session.request(operation).await
     }
 }
@@ -782,9 +526,6 @@ pub(crate) async fn run() -> Result<()> {
     )?;
     let broker = Arc::new(Broker {
         hosts: Mutex::new(HashMap::new()),
-        attempts: Mutex::new(HashMap::new()),
-        collectors: Mutex::new(HashMap::new()),
-        slurm: Mutex::new(HashMap::new()),
         shutdown: tokio::sync::Notify::new(),
         stopping: std::sync::atomic::AtomicBool::new(false),
         held: Mutex::new(HashMap::new()),
@@ -821,52 +562,45 @@ pub(crate) async fn run() -> Result<()> {
                 drop(_permit);
                 return hold::serve(&broker.held, &request.operation, stream).await;
             }
-            let idle_only = request.operation["op"] == "shutdown_if_idle";
-            let shutting_down = idle_only || request.operation["op"] == "shutdown";
+            let shutting_down = request.operation["op"] == "shutdown";
             let result = if shutting_down {
-                if limits.available_permits() == 127
-                    && broker
-                        .attempts
-                        .lock()
-                        .await
-                        .values()
-                        .all(|attempt| attempt.result.is_some())
-                    && crate::store::Store::open()
-                        .and_then(|store| store.count_active_runs())
-                        .is_ok_and(|count| count == 0)
+                let idle = limits.available_permits() == 127;
+                match ask_active_runs()
+                    .await
+                    .map(|active| idle && active.count == 0)
                 {
-                    broker
-                        .stopping
-                        .store(true, std::sync::atomic::Ordering::SeqCst);
-                    broker.held.lock().await.clear();
-                    let mut error = None;
-                    for host in broker.hosts.lock().await.values() {
-                        if let Some(session) = &host.lock().await.session {
-                            if let Err(failure) = session.stop_and_wait().await {
-                                error = Some(failure);
+                    Err(error) => Err(error),
+                    Ok(true) => {
+                        broker
+                            .stopping
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        broker.held.lock().await.clear();
+                        let mut error = None;
+                        for host in broker.hosts.lock().await.values() {
+                            if let Some(session) = &host.lock().await.session {
+                                if let Err(failure) = session.stop_and_wait().await {
+                                    error = Some(failure);
+                                }
                             }
                         }
-                    }
-                    match error {
-                        Some(error) => {
-                            broker
-                                .stopping
-                                .store(false, std::sync::atomic::Ordering::SeqCst);
-                            Err(error)
+                        match error {
+                            Some(error) => {
+                                broker
+                                    .stopping
+                                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                                Err(error)
+                            }
+                            None => Ok(json!({})),
                         }
-                        None => Ok(json!({})),
                     }
-                } else if idle_only {
-                    Ok(json!({"busy":true}))
-                } else {
-                    Err(anyhow!(
+                    Ok(false) => Err(anyhow!(
                         "SSH monitoring is busy; finish active work before moving storage."
-                    ))
+                    )),
                 }
             } else {
                 broker.dispatch(request.target, request.operation).await
             };
-            let stop = shutting_down && result.as_ref().is_ok_and(|value| value["busy"] != true);
+            let stop = shutting_down && result.is_ok();
             let response = match result {
                 Ok(value) => Response {
                     value: Some(value),
@@ -910,33 +644,5 @@ pub(crate) async fn shutdown_idle() -> Result<()> {
             "SSH monitoring service has not stopped yet; retry the storage move."
         ));
     }
-    Ok(())
-}
-
-pub(crate) async fn askpass() -> Result<()> {
-    let path = std::path::PathBuf::from(
-        std::env::var_os("ORX_SSH_ASKPASS_ENDPOINT")
-            .ok_or_else(|| anyhow!("Missing SSH prompt bridge"))?,
-    );
-    let bridge: Value = serde_json::from_slice(&std::fs::read(path)?)?;
-    let endpoint: Endpoint = serde_json::from_value(bridge["endpoint"].clone())?;
-    let attempt = bridge["attempt"]
-        .as_str()
-        .ok_or_else(|| anyhow!("Missing SSH authentication attempt"))?;
-    let prompt = std::env::args()
-        .nth(1)
-        .unwrap_or_else(|| "SSH authentication".into());
-    let value = exchange(
-        &endpoint,
-        None,
-        json!({"op":"askpass", "attempt":attempt, "prompt":prompt}),
-    )
-    .await?;
-    println!(
-        "{}",
-        value["answer"]
-            .as_str()
-            .ok_or_else(|| anyhow!("SSH prompt cancelled"))?
-    );
     Ok(())
 }

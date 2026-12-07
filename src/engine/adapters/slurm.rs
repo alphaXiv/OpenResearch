@@ -58,11 +58,9 @@ impl Slurm {
             .map_err(|error| LaunchError::Rejected {
                 reason: error.to_string(),
             })?;
-        let metadata =
-            crate::jobs::BackendDescriptor::parse(&intent.run.backend_json).map_err(|error| {
-                LaunchError::Rejected {
-                    reason: error.to_string(),
-                }
+        let metadata = crate::jobs::BackendDescriptor::from_value(&intent.run.backend_json)
+            .map_err(|error| LaunchError::Rejected {
+                reason: error.to_string(),
             })?;
         if payload_options.cancel_sh.is_some()
             || payload_options.container.is_some()
@@ -129,16 +127,8 @@ impl Slurm {
         }
     }
 
-    async fn query(
-        &self,
-        names: Vec<String>,
-        legacy: Vec<SlurmLegacyRun>,
-    ) -> Result<Vec<SlurmJob>> {
-        match self
-            .ssh
-            .request(Request::SlurmQueue { names, legacy })
-            .await?
-        {
+    async fn query(&self, names: Vec<String>) -> Result<Vec<SlurmJob>> {
+        match self.ssh.request(Request::SlurmQueue { names }).await? {
             Response::SlurmQueue { jobs, .. } => Ok(jobs),
             response => bail!("Unexpected Slurm queue reply: {response:?}"),
         }
@@ -181,7 +171,7 @@ impl Backend for Slurm {
             }
             Err(error) => return self.ssh.unanswered(error),
         }
-        match self.query(vec![intent.run.id.clone()], Vec::new()).await {
+        match self.query(vec![intent.run.id.clone()]).await {
             Ok(jobs) => match jobs.into_iter().find(|job| {
                 job.run == intent.run.id && (job.state != "UNKNOWN" || !job.job.is_empty())
             }) {
@@ -216,24 +206,9 @@ impl Backend for Slurm {
     async fn observe(&self, runs: &[WatchedRun], budget: Duration) -> Vec<(String, Observation)> {
         let mut result = Vec::new();
         let mut names = Vec::new();
-        let mut legacy = Vec::new();
         for run in runs {
             match self.ssh.validate(run) {
-                Ok(()) => {
-                    names.push(run.id.clone());
-                    if let Handle::Legacy { descriptor } = &run.handle {
-                        if let Some(job) = &descriptor.job_id {
-                            legacy.push(SlurmLegacyRun {
-                                run: run.id.clone(),
-                                job: job.clone(),
-                                dir: super::ssh::legacy_dir(&crate::jobs::slurm::run_dir(
-                                    descriptor.remote_root.as_deref(),
-                                    &run.id,
-                                )),
-                            });
-                        }
-                    }
-                }
+                Ok(()) => names.push(run.id.clone()),
                 Err(error) => result.push((
                     run.id.clone(),
                     Observation::Unreconciled {
@@ -249,7 +224,7 @@ impl Backend for Slurm {
         let now = self.clock.monotonic();
         let due = now >= queue.next || names.iter().any(|name| !queue.jobs.contains_key(name));
         if due {
-            match self.query(names.clone(), legacy.clone()).await {
+            match self.query(names.clone()).await {
                 Ok(jobs) => {
                     queue.jobs = jobs.into_iter().map(|job| (job.run.clone(), job)).collect();
                     queue.next = now + Duration::from_secs(30);
@@ -281,9 +256,6 @@ impl Backend for Slurm {
                     if !receipt {
                         if let Some(job) = queue.jobs.get(&name) {
                             summary.state = job.summary.state.clone();
-                            if legacy.iter().any(|old| old.run == name) {
-                                summary.notify_len = job.summary.notify_len;
-                            }
                         } else {
                             summary.state = RunState::Unreconciled {
                                 detail: "Scheduler returned no job".into(),
@@ -320,13 +292,8 @@ impl Backend for Slurm {
                 detail: error.to_string(),
             };
         }
-        let request = match &run.handle {
-            Handle::Legacy { descriptor } => Request::SlurmCancelLegacy {
-                job: descriptor.job_id.clone().unwrap_or_default(),
-            },
-            _ => Request::Cancel {
-                run: run.id.clone(),
-            },
+        let request = Request::Cancel {
+            run: run.id.clone(),
         };
         if let Err(error) = self.ssh.request(request).await {
             return CancelOutcome::Undelivered {
@@ -339,9 +306,6 @@ impl Backend for Slurm {
     }
 
     async fn cleanup(&self, run: &WatchedRun) -> CancelOutcome {
-        if matches!(run.handle, Handle::Legacy { .. }) {
-            return self.cancel(run).await;
-        }
         Backend::cleanup(self.ssh.as_ref(), run).await
     }
 

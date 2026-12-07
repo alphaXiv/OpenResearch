@@ -134,7 +134,7 @@ struct Lifecycle {
     state: String,
     retry_at: Option<i64>,
     slug: String,
-    settings: Option<String>,
+    settings: Option<Value>,
     parent: Option<StoredRun>,
     earlier: Option<StoredRun>,
     log_error: Option<String>,
@@ -151,7 +151,7 @@ impl Lifecycle {
             .engine_run_state(&row.id)?
             .filter(|_| super::is_engine_row(row));
         let launch = state.as_ref().and_then(|state| state.launch.as_ref());
-        let backend = crate::store::public_backend(&row.backend_json, launch).unwrap_or_default();
+        let backend = crate::store::public_backend(&row.backend_json, launch);
         let run = crate::plane::Run::from_store(store, row)?;
         let state_word = run.display_status().into_owned();
         let experiment = store.get_local_experiment(&row.experiment_id)?;
@@ -186,7 +186,7 @@ impl Lifecycle {
         }
         Ok(Self {
             phase: Phase::parse(&row.status),
-            contact: run.contact.clone(),
+            contact: run.contact.clone().unwrap_or(Contact::Live),
             started_at: state.as_ref().and_then(|state| state.started_at),
             timeout_ms: backend["timeoutSecs"]
                 .as_i64()
@@ -195,11 +195,11 @@ impl Lifecycle {
             state: state_word,
             retry_at: store.signal_collection_retry_at(&row.id)?,
             slug,
-            settings: store.run_monitor_json(&row.experiment_id)?,
+            settings: store.experiment_monitor_settings(&row.experiment_id)?,
             parent,
             earlier,
             log_error: run.log_error,
-            rules: super::rules::frozen(&row.id, store.run_monitor_config(&row.id)?.as_deref())
+            rules: super::rules::frozen(&row.id, store.run_monitor_config(&row.id)?.as_ref())
                 .map_err(|error| format!("{error:#}")),
             stop: store
                 .run_stop(&row.id)
@@ -261,7 +261,7 @@ impl Lifecycle {
             self.started_at,
             self.slug,
             self.retry_at,
-            super::view::etag(self.settings.as_deref()),
+            super::view::etag(self.settings.as_ref()),
             self.parent.as_ref().map(|p| (&p.id, p.updated_at)),
             self.earlier.as_ref().map(|p| (&p.id, p.updated_at)),
             self.log_error,
@@ -348,7 +348,7 @@ pub(crate) fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<St
         )));
     }
     Ok(store
-        .signal_collection_pending(run)?
+        .collection_pending(run, crate::store::CollectionKind::Signal)?
         .then(|| READING_FINAL_LOG.to_owned()))
 }
 
@@ -434,9 +434,9 @@ pub(crate) fn default_view(snapshot: Option<&Snapshot>) -> Value {
 
 fn view_of(life: &Lifecycle, snapshot: Option<&Snapshot>) -> (Value, Value, Option<String>) {
     let experiment = &life.run.experiment_id;
-    let problem = match super::view::stored(experiment, life.settings.as_deref()) {
-        Ok(None) => None,
-        Ok(Some(markup)) => match super::view::compile(&markup) {
+    let problem = match super::view::stored(life.settings.as_ref()) {
+        None => None,
+        Some(markup) => match super::view::compile(&markup) {
             Ok(compiled) => {
                 let from = json!({"experimentId": experiment, "markup": markup, "isDefault": false});
                 return (compiled.tree, from, None);
@@ -446,7 +446,6 @@ fn view_of(life: &Lifecycle, snapshot: Option<&Snapshot>) -> (Value, Value, Opti
                 &format!("The default view is shown. Run `orx exp view set {experiment} --file PATH` with a view this orx reads."),
             )),
         },
-        Err(error) => Some(format!("{error:#}")),
     };
     let tree = default_view(snapshot);
     let from = json!({"experimentId": experiment, "markup": super::view::markup(&tree), "isDefault": true});
@@ -763,7 +762,7 @@ fn evaluate(
         known.max(at)
     };
     let (configured, plan_problem) =
-        match super::view::stored_plan(&life.run.experiment_id, life.settings.as_deref()) {
+        match super::view::stored_plan(&life.run.experiment_id, life.settings.as_ref()) {
             Ok(plan) => (plan, None),
             Err(error) => (Vec::new(), Some(format!("{error:#}"))),
         };
@@ -988,7 +987,7 @@ fn evaluate(
     let parent_ended = life
         .parent
         .as_ref()
-        .is_some_and(|p| Phase::parse(&p.status).is_some_and(Phase::is_terminal));
+        .is_some_and(|p| crate::store::is_terminal_status(&p.status));
     let compared = parent.map(|parent| (parent, parent_ended));
     let at_step = versus(&view, snapshot, compared, Compare::Step);
     let at_end = if life.live() {
@@ -1435,7 +1434,7 @@ fn evaluate(
         "setup": setup,
         "disagrees": disagrees,
         "revising": life.revising,
-        "brief": brief(life.settings.as_deref()),
+        "brief": brief(life.settings.as_ref()),
         "rules": rules.iter().map(super::rules::Rule::shown).collect::<Vec<_>>(),
         "statusText": text,
     });
@@ -1459,14 +1458,11 @@ fn evaluate(
     }
 }
 
-fn brief(settings: Option<&str>) -> Value {
-    let settings: Value = settings
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or(Value::Null);
+fn brief(settings: Option<&Value>) -> Value {
     super::view::BRIEF_LABELS
         .iter()
         .filter_map(|label| {
-            let text = settings["brief"][label].as_str()?.trim();
+            let text = settings?["brief"][label].as_str()?.trim();
             (!text.is_empty()).then(|| json!({"label": label, "text": text}))
         })
         .collect()
@@ -1975,7 +1971,11 @@ fn watch(
         None => {
             let mut ids = held.clone();
             ids.extend(store.list_active_runs()?.into_iter().map(|run| run.id));
-            ids.extend(store.pending_signal_collections(false, 1024)?);
+            ids.extend(store.pending_collections(
+                crate::store::CollectionKind::Signal,
+                false,
+                1024,
+            )?);
             ids.extend(store.pending_flag_review_runs()?);
             ids
         }
@@ -2006,7 +2006,7 @@ fn watch(
             }
         }
         let failed = advanced.is_err();
-        let ended = Phase::parse(&run.status).is_some_and(Phase::is_terminal);
+        let ended = crate::store::is_terminal_status(&run.status);
         let agent_work = advanced.as_ref().is_ok_and(|projection| {
             projection.summary["tone"] == "revising"
                 || matches!(
@@ -2046,7 +2046,7 @@ fn check_rules(
     {
         return Ok(());
     }
-    let rules = super::rules::frozen(&run.id, store.run_monitor_config(&run.id)?.as_deref())?;
+    let rules = super::rules::frozen(&run.id, store.run_monitor_config(&run.id)?.as_ref())?;
     if rules.is_empty() {
         return Ok(());
     }
@@ -2158,7 +2158,7 @@ fn check_rules(
 }
 
 pub(crate) fn advance(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
-    publish(store, run, now, SINK.get()).map(|(projection, _)| projection)
+    publish(store, run, now, SINK.get(), false).map(|(projection, _)| projection)
 }
 
 fn publish(
@@ -2166,13 +2166,14 @@ fn publish(
     run: &StoredRun,
     now: i64,
     sink: Option<&Sink>,
+    wait: bool,
 ) -> Result<(Arc<Projection>, Option<Value>)> {
     let slot = slot(store, &run.id)?;
     let _turn = match slot.turn.try_lock() {
         Ok(turn) => turn,
         Err(std::sync::TryLockError::WouldBlock) => match slot.held()? {
-            Some(held) => return Ok((held.projection.clone(), None)),
-            None => slot.turn.lock().unwrap_or_else(PoisonError::into_inner),
+            Some(held) if !wait => return Ok((held.projection.clone(), None)),
+            _ => slot.turn.lock().unwrap_or_else(PoisonError::into_inner),
         },
         Err(std::sync::TryLockError::Poisoned(turn)) => turn.into_inner(),
     };
@@ -2483,7 +2484,9 @@ fn project(
 
 pub(crate) fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value)> {
     for _ in 0..3 {
-        let projection = advance(store, run, crate::store::now_ms()).context(MONITOR_UNREAD)?;
+        let projection = publish(store, run, crate::store::now_ms(), SINK.get(), true)
+            .map(|(projection, _)| projection)
+            .context(MONITOR_UNREAD)?;
         if projection.snapshot.is_some() || projection.published.generation.is_empty() {
             let monitor = projection.monitor();
             return Ok((projection, monitor));

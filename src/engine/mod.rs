@@ -4,7 +4,6 @@ pub mod clock;
 pub(crate) mod estimate;
 pub(crate) mod flags;
 pub mod handle;
-pub mod legacy;
 pub mod locks;
 pub(crate) mod media;
 pub(crate) mod monitor;
@@ -13,7 +12,6 @@ pub mod process;
 pub mod reconcile;
 pub(crate) mod rules;
 pub mod runtime;
-pub mod ssh_config_cleanup;
 pub mod submit;
 pub mod transport;
 pub(crate) mod view;
@@ -24,6 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
 use async_trait::async_trait;
+use serde::Deserialize;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::error::{anyhow, Result};
@@ -32,7 +31,6 @@ use crate::store::{Contact, EngineRunState, LaunchSpec, Quote, Store, StoredRun,
 use bus::Bus;
 use clock::Clock;
 use handle::Handle;
-use locks::RunLocks;
 pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -169,7 +167,6 @@ pub enum Recovery {
 #[derive(Debug)]
 pub enum CancelOutcome {
     Verified,
-    Survivors { count: usize },
     Pending,
     Undelivered { detail: String },
 }
@@ -324,11 +321,8 @@ pub trait Backend: Send + Sync {
     ) -> Result<LogPage>;
 }
 
-pub(crate) const ORPHANED_RUN_SETTLE_MS: i64 = 5 * 60 * 1000;
-
 #[derive(Default)]
 struct Memory {
-    locks: RunLocks,
     gates: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
     outages: HashMap<String, Duration>,
     retries: HashMap<String, (u32, Duration)>,
@@ -349,7 +343,7 @@ pub struct Engine {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 impl Engine {
@@ -380,15 +374,6 @@ impl Engine {
 
     fn try_gate(&self, run_id: &str) -> Option<OwnedMutexGuard<()>> {
         self.gate(run_id).try_lock_owned().ok()
-    }
-
-    fn own(&self, run_id: &str) -> Result<bool> {
-        let paths = self.store().supervisor_lock_paths(run_id)?;
-        self.memory().locks.acquire(run_id, paths)
-    }
-
-    pub fn holds(&self, run_id: &str) -> bool {
-        self.memory().locks.holds(run_id)
     }
 
     pub async fn apply_observations(
@@ -429,22 +414,19 @@ impl Engine {
     }
 
     pub async fn deliver_cancel(&self, backend: &dyn Backend, run_id: &str) -> Result<()> {
-        if !self.own(run_id)? {
-            return Ok(());
-        }
+        locks::hold(run_id);
         let (run, state) = self.load(run_id)?;
         let phase = phase_of(&run)?;
         let wanted = reconcile::is_tombstone(phase, &state.contact)
             || (matches!(phase, Phase::Starting | Phase::Running)
-                && self.store().accept_run_cancel(run_id, None)?.is_some());
+                && self.store().accept_run_stop(run_id, None, None)?.is_some());
         let Some(handle) = handle_of(&run) else {
             return Ok(());
         };
         let deliverable = matches!(
             state.contact,
             Contact::Live | Contact::Unreconciled { .. } | Contact::Stopping { .. }
-        ) || matches!(&handle, Handle::OpenResearch { .. })
-            || matches!(&handle, Handle::Legacy { descriptor } if descriptor.kind == "openresearch_job");
+        ) || matches!(&handle, Handle::OpenResearch { .. });
         if !wanted || !deliverable {
             return Ok(());
         }
@@ -516,16 +498,14 @@ fn phase_of(run: &StoredRun) -> Result<Phase> {
 }
 
 pub fn is_engine_row(run: &StoredRun) -> bool {
-    serde_json::from_str::<serde_json::Value>(&run.backend_json)
-        .is_ok_and(|value| value["kind"] == "engine")
+    run.backend_json["kind"] == "engine"
 }
 
 pub fn handle_of(run: &StoredRun) -> Option<Handle> {
-    let value: serde_json::Value = serde_json::from_str(&run.backend_json).ok()?;
-    if value["kind"] == "engine" {
-        return serde_json::from_value(value.get("handle")?.clone()).ok();
+    if is_engine_row(run) {
+        return Handle::deserialize(run.backend_json.get("handle")?).ok();
     }
-    let descriptor = BackendDescriptor::parse(&run.backend_json).ok()?;
+    let descriptor = BackendDescriptor::from_value(&run.backend_json).ok()?;
     descriptor.job_id.is_some().then(|| Handle::Legacy {
         descriptor: Box::new(descriptor),
     })

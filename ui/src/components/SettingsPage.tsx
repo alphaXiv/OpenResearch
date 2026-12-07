@@ -1886,7 +1886,7 @@ function SshSection() {
             const engine = engineByAlias.get(h.host);
             const engineShown = !connecting && engine !== undefined && ENGINE_HOST_SHOWN.has(engine.status)
               && !(engine.status === "live" && executionTest) ? engine : null;
-            const keyHost = engine?.class === "key" && !engine.connectRequired;
+            const keyHost = engine?.class === "key";
             const keyAction = !keyHost || engineShown?.status === "needs_auth" ? null : engineShown?.status === "backoff" ? "retry" : "test";
             const open = expandedHosts[h.host] ?? false;
             const hasTerminal = connecting || Boolean(connectionError);
@@ -5750,7 +5750,7 @@ function DisconnectedMachineSettings({ host }: { host: string }) {
               <span dir="auto" className="truncate text-base font-medium text-text">{machines.machineName(host)}</span>
               <StatusIndicator
                 tone={needsSetup ? "warning" : state === "connected" ? "success" : state === "disconnected" ? "neutral" : "info"}
-                live={!needsSetup && (state === "connecting" || state === "updating")}
+                live={!needsSetup && state === "connecting"}
                 stale={!needsSetup && state === "disconnected"}
                 className="text-xs text-subtext"
               >

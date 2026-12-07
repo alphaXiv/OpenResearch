@@ -313,7 +313,7 @@ fn bundled_launch(bin: &Path) -> Option<BundledLaunch> {
     }
     let best = std::fs::read_dir(dir.join("versions"))
         .ok()?
-        .filter_map(|entry| entry.ok())
+        .filter_map(std::result::Result::ok)
         .filter(|entry| entry.file_type().map(|t| t.is_dir()).unwrap_or(false))
         .filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -347,7 +347,7 @@ fn version_dir_key(name: &str) -> Option<(u64, u64)> {
         return None;
     }
     let time: u64 = match (parts.next(), parts.next(), parts.next(), parts.next()) {
-        (Some(h), Some(mi), Some(s), None) => format!("{}{}{}", h, mi, s).parse().ok()?,
+        (Some(h), Some(mi), Some(s), None) => format!("{h}{mi}{s}").parse().ok()?,
         (None, None, None, None) => 0,
         _ => return None,
     };

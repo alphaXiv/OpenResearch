@@ -205,7 +205,10 @@ pub fn valid_terminal_id(id: &str) -> bool {
 impl WorkspaceState {
     pub fn validate(&self) -> Result<()> {
         if self.version != 1
-            || self.last_task_id.as_ref().is_some_and(|id| id.is_empty())
+            || self
+                .last_task_id
+                .as_ref()
+                .is_some_and(std::string::String::is_empty)
             || !self.last_location.as_deref().is_none_or(valid_location)
             || self.tasks.iter().any(|(id, task)| {
                 id.is_empty()
@@ -231,8 +234,8 @@ impl WorkspaceState {
         Ok(())
     }
 
-    pub fn from_stored(json: &str) -> Option<Self> {
-        let state: Self = serde_json::from_str(json).ok()?;
+    pub fn from_stored(json: serde_json::Value) -> Option<Self> {
+        let state: Self = serde_json::from_value(json).ok()?;
         state.validate().ok()?;
         Some(state)
     }
@@ -252,8 +255,8 @@ impl GlobalWorkspaceState {
         Ok(())
     }
 
-    pub fn from_stored(json: &str) -> Option<Self> {
-        let state: Self = serde_json::from_str(json).ok()?;
+    pub fn from_stored(json: serde_json::Value) -> Option<Self> {
+        let state: Self = serde_json::from_value(json).ok()?;
         state.validate().ok()?;
         Some(state)
     }

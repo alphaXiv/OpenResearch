@@ -1,5 +1,27 @@
 import { expect, send, test } from '../src/test.ts'
 
+test('the swarm, Director and member links open a usable Director workspace', async ({ page, project, orx }) => {
+  const { preferredAgent } = await (await page.request.get(`${orx.url}/api/settings/ui-state`)).json()
+  const goal = 'Compare the two routes to the observatory.'
+  const created = await page.request.post(`${orx.url}/api/projects/${project.id}/swarms`, {
+    data: { goal, launchTurns: false, config: { agents: [{ ...preferredAgent, count: 1 }] } },
+  })
+  await expect(created).toBeOK()
+  const { swarm, members } = await created.json() as {
+    swarm: { sessionId: string; companionSessionId: string }
+    members: { sessionId: string }[]
+  }
+  const tasks = `${orx.url}/projects/${project.id}/tasks`
+  const directorUrl = `${tasks}/${swarm.companionSessionId}`
+  for (const sessionId of [swarm.sessionId, swarm.companionSessionId, members[0].sessionId]) {
+    await page.goto(`${tasks}/${sessionId}`)
+    await expect(page).toHaveURL(directorUrl)
+    await page.getByRole('button', { name: /^Board(?: \(\d+\+?\))?$/ }).click()
+    await expect(page.getByRole('feed', { name: 'Swarm message board' })).toContainText(goal)
+    await expect(page).toHaveURL(directorUrl)
+  }
+})
+
 test('the right pane follows the main chat while another chat is finishing work', async ({ page, project, agent, orx }) => {
   const filesUrl = `${orx.url}/api/projects/${project.id}/files`
   const { dir } = await (await page.request.get(filesUrl)).json() as { dir: string }

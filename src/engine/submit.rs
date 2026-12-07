@@ -4,7 +4,7 @@ use super::{
     handle_of, phase_of, process, Backend, Engine, Fence, Handle, LaunchError, Phase, Recovery,
     RunIntent,
 };
-use crate::error::{anyhow, Result};
+use crate::error::Result;
 use crate::store::{Contact, EngineRunState, SubmissionFence, SubmittingRun};
 
 fn end_attempt(
@@ -37,9 +37,7 @@ impl Engine {
 
     pub async fn launch_inserted(&self, backend: &dyn Backend, run_id: &str) -> Result<()> {
         let run_id = run_id.to_string();
-        if !self.own(&run_id)? {
-            return Err(anyhow!("Run {run_id} is locked by another process"));
-        }
+        super::locks::hold(&run_id);
         let _gate = self.gate(&run_id).lock_owned().await;
         if let Some(error) = self.launch(backend, &run_id, 1).await? {
             self.recover_gated(backend, &run_id, Some(error)).await?;
@@ -131,9 +129,7 @@ impl Engine {
         run_id: &str,
         mut launch_error: Option<String>,
     ) -> Result<()> {
-        if !self.own(run_id)? {
-            return Ok(());
-        }
+        super::locks::hold(run_id);
         loop {
             let now = self.clock.monotonic();
             let backing_off = self
@@ -262,9 +258,10 @@ impl Engine {
         run_id: &str,
         accept: impl FnOnce(&crate::store::Store) -> Result<Option<i64>>,
     ) -> Result<bool> {
-        if !self.own(run_id)? || accept(&self.store())?.is_none() {
+        if accept(&self.store())?.is_none() {
             return Ok(false);
         }
+        super::locks::hold(run_id);
         self.memory().retries.remove(run_id);
         if let Some(_gate) = self.try_gate(run_id) {
             self.commit(run_id, |phase, state| {
@@ -289,14 +286,14 @@ impl Engine {
     }
 
     pub fn abandon(&self, run_id: &str) -> Result<bool> {
-        if !self.own(run_id)?
-            || self
-                .store()
-                .accept_run_cancel(run_id, Some("Abandoned."))?
-                .is_none()
+        if self
+            .store()
+            .accept_run_stop(run_id, Some("Abandoned."), None)?
+            .is_none()
         {
             return Ok(false);
         }
+        super::locks::hold(run_id);
         self.memory().retries.remove(run_id);
         let now = self.clock.wall_ms();
         self.commit(run_id, |_, _| Change {

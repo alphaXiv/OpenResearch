@@ -1,4 +1,11 @@
-use super::*;
+use diesel::prelude::*;
+use diesel::sql_types::Text;
+use diesel::OptionalExtension;
+use serde_json::Value;
+
+use super::schema::chat_sessions;
+use super::{Store, StoredChatSession};
+use crate::error::{anyhow, Result};
 use crate::local::acp::Definition;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -14,10 +21,16 @@ impl Store {
         session_id: &str,
         state: &AcpSessionState,
     ) -> Result<()> {
-        self.conn.execute(
-            "INSERT OR IGNORE INTO acp_sessions (session_id, launch_json, configuration_json) VALUES (?1, ?2, ?3)",
-            params![session_id, serde_json::to_string(&state.launch)?, serde_json::to_string(&state.configuration)?],
-        )?;
+        diesel::update(
+            chat_sessions::table
+                .filter(chat_sessions::id.eq(session_id))
+                .filter(chat_sessions::acp_launch.is_null()),
+        )
+        .set((
+            chat_sessions::acp_launch.eq(serde_json::to_value(&state.launch)?),
+            chat_sessions::acp_configuration.eq(&state.configuration),
+        ))
+        .execute(&mut *self.conn())?;
         Ok(())
     }
 
@@ -40,22 +53,22 @@ impl Store {
     }
 
     pub fn acp_session_state(&self, session_id: &str) -> Result<Option<AcpSessionState>> {
-        let saved: Option<(String, String)> = self
-            .conn
-            .query_row(
-                "SELECT launch_json, configuration_json FROM acp_sessions WHERE session_id = ?1",
-                [session_id],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
+        let saved: Option<(Value, Option<Value>)> = chat_sessions::table
+            .filter(chat_sessions::id.eq(session_id))
+            .filter(chat_sessions::acp_launch.is_not_null())
+            .select((
+                chat_sessions::acp_launch.assume_not_null(),
+                chat_sessions::acp_configuration,
+            ))
+            .first(&mut *self.conn())
             .optional()?;
-        saved
-            .map(|(launch, configuration)| {
-                Ok(AcpSessionState {
-                    launch: serde_json::from_str(&launch)?,
-                    configuration: serde_json::from_str(&configuration)?,
-                })
-            })
-            .transpose()
+        let Some((launch, configuration)) = saved else {
+            return Ok(None);
+        };
+        Ok(Some(AcpSessionState {
+            launch: serde_json::from_value(launch)?,
+            configuration: configuration.unwrap_or_else(|| serde_json::json!([])),
+        }))
     }
 
     pub fn apply_acp_configuration_update(
@@ -81,7 +94,15 @@ impl Store {
         path: &str,
         value: &serde_json::Value,
     ) -> Result<()> {
-        let changed = self.conn.execute("UPDATE acp_sessions SET configuration_json = json_set(configuration_json, ?2, json(?3)) WHERE session_id = ?1", params![session_id, path, value.to_string()])?;
+        let changed = diesel::sql_query(
+            "UPDATE chat_sessions
+             SET acp_configuration = jsonb_set(COALESCE(acp_configuration, jsonb('[]')), ?2, json(?3))
+             WHERE id = ?1 AND acp_launch IS NOT NULL",
+        )
+        .bind::<Text, _>(session_id)
+        .bind::<Text, _>(path)
+        .bind::<Text, _>(value.to_string())
+        .execute(&mut *self.conn())?;
         if changed != 1 {
             return Err(anyhow!("ACP session no longer exists"));
         }
@@ -93,10 +114,13 @@ impl Store {
         session_id: &str,
         configuration: &serde_json::Value,
     ) -> Result<()> {
-        let changed = self.conn.execute(
-            "UPDATE acp_sessions SET configuration_json = ?2 WHERE session_id = ?1",
-            params![session_id, serde_json::to_string(configuration)?],
-        )?;
+        let changed = diesel::update(
+            chat_sessions::table
+                .filter(chat_sessions::id.eq(session_id))
+                .filter(chat_sessions::acp_launch.is_not_null()),
+        )
+        .set(chat_sessions::acp_configuration.eq(configuration))
+        .execute(&mut *self.conn())?;
         if changed != 1 {
             return Err(anyhow!("ACP session no longer exists"));
         }

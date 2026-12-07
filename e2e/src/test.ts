@@ -18,7 +18,7 @@ export async function send(page: Page, text: string) {
 const size = (file: string) => statSync(file, { throwIfNoEntry: false })?.size ?? 0
 const since = (file: string, offset: number) => (size(file) ? readFileSync(file).subarray(offset).toString() : '')
 
-export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean }) => Promise<Orx>; project: Project }, { agent: Agent; runs: Runs; outside: Outside; orx: Orx }>({
+export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) => Promise<Orx>; project: Project }, { agent: Agent; runs: Runs; outside: Outside; orx: Orx }>({
   agent: [
     async ({}, use) => {
       const agent = await startAgentScripts()
@@ -48,7 +48,7 @@ export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; ap
       const orx = await startOrx({ agent, outside })
       await orx.onboard()
       await use(orx)
-      await orx.stop()
+      await orx.close()
       if (!process.env.ORX_E2E_KEEP) rmSync(orx.root, { recursive: true, force: true })
     },
     { scope: 'worker', timeout: 60_000 },
@@ -63,7 +63,7 @@ export const test = base.extend<{ launchOrx: (options?: { ownBuild?: boolean; ap
       return orx
     })
     for (const orx of launched) {
-      await orx.stop()
+      await orx.close()
       await info.attach('launched orx.log', { path: orx.log })
       if (size(orx.agentLog)) await info.attach('launched agent.log', { path: orx.agentLog })
       if (!process.env.ORX_E2E_KEEP && info.status === info.expectedStatus) rmSync(orx.root, { recursive: true, force: true })

@@ -1,0 +1,8 @@
+[print_schema]
+file = "src/store/schema.rs"
+sqlite_integer_primary_key_is_bigint = true
+patch_file = "src/store/schema.patch"
+filter = { except_tables = ["^chat_search"] }
+
+[migrations_directory]
+dir = "migrations"

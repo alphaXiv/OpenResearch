@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 
 use crate::error::{anyhow, bail, Result};
 use crate::output::print_table;
+use crate::plane::local_plane::ApiClient;
 
 #[derive(Subcommand, Debug)]
 pub enum AgentsCommand {
@@ -54,10 +55,10 @@ pub enum AgentsCommand {
 }
 
 pub async fn run(args: crate::AgentsArgs) -> Result<()> {
-    let dashboard = Dashboard::from_env()?;
+    let client = ApiClient::discover().await?;
     match args.command {
         None => {
-            let rows = rows(&dashboard).await?;
+            let rows = rows(&client).await?;
             if args.json {
                 println!("{}", serde_json::to_string_pretty(&rows)?);
             } else {
@@ -90,7 +91,7 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
                     edit["icon"]["color"] = json!(color);
                 }
             }
-            let row = label(&dashboard, &key, edit).await?;
+            let row = label(&client, &key, edit).await?;
             show(&row, args.json)?;
         }
         Some(AgentsCommand::AddEndpoint {
@@ -111,77 +112,20 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
             let request = json!({
                 "name": name, "baseUrl": url, "apiKey": key, "model": model, "contextWindow": context,
             });
-            let row = add_endpoint(&dashboard, request, logo).await?;
+            let row = add_endpoint(&client, request, logo).await?;
             show(&row, args.json)?;
         }
     }
     Ok(())
 }
 
-pub(crate) struct Dashboard {
-    base: String,
-    token: Option<String>,
-    http: reqwest::Client,
-}
-
-impl Dashboard {
-    fn from_env() -> Result<Self> {
-        let port = crate::local::chat::trusted_up_port()?.ok_or_else(|| {
-            anyhow!("`orx agents` talks to the OpenResearch dashboard that started this chat; run it from an OpenResearch chat.")
-        })?;
-        let token = std::env::var(crate::local::chat::UP_AUTH_TOKEN_ENV)
-            .ok()
-            .filter(|token| !token.is_empty());
-        Self::new(port, token)
-    }
-
-    pub(crate) fn new(port: u16, token: Option<String>) -> Result<Self> {
-        Ok(Self {
-            base: format!("http://127.0.0.1:{port}"),
-            token,
-            http: crate::net::loopback_client().build()?,
-        })
-    }
-
-    async fn call(
-        &self,
-        method: reqwest::Method,
-        path: &str,
-        body: Option<Value>,
-    ) -> Result<Value> {
-        let mut request = self.http.request(method, format!("{}{path}", self.base));
-        if let Some(token) = &self.token {
-            request = request.bearer_auth(token);
-        }
-        if let Some(body) = body {
-            request = request.json(&body);
-        }
-        let response = request.send().await.map_err(|error| {
-            anyhow!("Could not reach the OpenResearch dashboard at {}: {error}. Check that OpenResearch is still running.", self.base)
-        })?;
-        let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            bail!("Chats on a remote OpenResearch host can't use `orx agents`. Ask the user to make this change in OpenResearch.");
-        }
-        let text = response.text().await?;
-        if !status.is_success() {
-            let message = serde_json::from_str::<Value>(&text)
-                .ok()
-                .and_then(|body| body["error"].as_str().map(str::to_owned))
-                .unwrap_or_else(|| format!("The dashboard answered {status}: {}", text.trim()));
-            bail!("{message}");
-        }
-        Ok(serde_json::from_str(&text)?)
-    }
-}
-
-pub(crate) async fn rows(dashboard: &Dashboard) -> Result<Vec<Value>> {
+async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
     let get = reqwest::Method::GET;
     let (harnesses, providers, endpoints, ui) = tokio::try_join!(
-        dashboard.call(get.clone(), "/api/harnesses", None),
-        dashboard.call(get.clone(), "/api/opencode/providers", None),
-        dashboard.call(get.clone(), "/api/local-models", None),
-        dashboard.call(get, "/api/settings/ui-state", None),
+        client.call::<Value>(get.clone(), "harnesses", None),
+        client.call::<Value>(get.clone(), "opencode/providers", None),
+        client.call::<Value>(get.clone(), "local-models", None),
+        client.call::<Value>(get, "settings/ui-state", None),
     )?;
     let harnesses = harnesses["harnesses"]
         .as_array()
@@ -299,32 +243,28 @@ fn row(key: &Value, kind: &str, name: &Value, on: bool, removable: bool, logo: &
     row
 }
 
-async fn find(dashboard: &Dashboard, key: &str) -> Result<Value> {
-    rows(dashboard)
+async fn find(client: &ApiClient, key: &str) -> Result<Value> {
+    rows(client)
         .await?
         .into_iter()
         .find(|row| row["key"] == key)
         .ok_or_else(|| anyhow!("No row `{key}`. Run `orx agents` for the keys."))
 }
 
-pub(crate) async fn label(dashboard: &Dashboard, key: &str, edit: Value) -> Result<Value> {
-    if edit.as_object().is_some_and(|edit| edit.is_empty()) {
+async fn label(client: &ApiClient, key: &str, edit: Value) -> Result<Value> {
+    if edit.as_object().is_some_and(serde_json::Map::is_empty) {
         bail!("Pass --name, --logo, --emoji, --clear-name or --clear-logo.");
     }
-    let path = format!("/api/agents/{}", urlencoding::encode(key));
-    dashboard
-        .call(reqwest::Method::PATCH, &path, Some(edit))
+    let path = format!("agents/{}", urlencoding::encode(key));
+    client
+        .call::<Value>(reqwest::Method::PATCH, &path, Some(&edit))
         .await?;
-    find(dashboard, key).await
+    find(client, key).await
 }
 
-pub(crate) async fn add_endpoint(
-    dashboard: &Dashboard,
-    request: Value,
-    logo: Option<String>,
-) -> Result<Value> {
-    let added = dashboard
-        .call(reqwest::Method::POST, "/api/local-models", Some(request))
+async fn add_endpoint(client: &ApiClient, request: Value, logo: Option<String>) -> Result<Value> {
+    let added: Value = client
+        .call(reqwest::Method::POST, "local-models", Some(&request))
         .await?;
     let id = added["model"]
         .as_str()
@@ -337,8 +277,8 @@ pub(crate) async fn add_endpoint(
         })?;
     let key = format!("opencode:{id}");
     match logo {
-        Some(logo) => label(dashboard, &key, json!({"logo": logo})).await,
-        None => find(dashboard, &key).await,
+        Some(logo) => label(client, &key, json!({"logo": logo})).await,
+        None => find(client, &key).await,
     }
 }
 

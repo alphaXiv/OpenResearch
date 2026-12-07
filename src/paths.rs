@@ -6,6 +6,10 @@
 use std::path::{Component, Prefix};
 use std::path::{Path, PathBuf};
 
+pub fn absolute(path: &Path) -> std::io::Result<PathBuf> {
+    std::path::absolute(path).map(plain)
+}
+
 pub fn canonicalize<P: AsRef<Path>>(path: P) -> std::io::Result<PathBuf> {
     std::fs::canonicalize(path).map(plain)
 }

@@ -7,8 +7,23 @@ description: "Plan, configure, and propose a multi-agent Research Swarm. Use whe
 
 A Research Swarm launches a coordinated team of agents, each in its own Git
 worktree, sharing a live board where they claim distinct hypotheses, run
-experiments in parallel, and review each other's finished runs across labs. You
-stay attached as the swarm's **Director** once the user launches it.
+experiments in parallel, and review each other's finished runs across labs. Once
+the user launches the swarm, this chat compacts its planning context and boots a
+fresh **Director** session loaded with `orx-swarm-director` to run the live
+swarm autonomously.
+
+## Ask before you prepare
+
+Preparing a swarm reads the tree, may build and commit a baseline harness, and
+checks models and compute. Unless the user asked for a swarm or ran `/swarm`,
+first ask whether they want one, and do none of the preparation below until
+they say yes. Ask with your question tool, which shows the user a card (if you
+have none, ask in one message and end your turn). Say what makes a swarm worth
+it for this work, say that nothing starts until they click **Start swarm**, and
+offer **Set up a swarm** and **Keep going here**.
+
+On **Keep going here**, carry on with the tree yourself and do not offer again
+unless the user raises it or the work changes materially.
 
 ## Before calling `propose_swarm`
 
@@ -71,13 +86,17 @@ Call `propose_swarm` with the complete configuration: `title`, `goal` (clear
 primary metric, baseline, and guardrails), `kickoffNotes` (baseline commit,
 evaluation command/protocol, suggested disjoint starting lanes, and ruled-out
 dead ends), `agents`, `computeBackend`, `maxConcurrentRuns`, `timeLimitMinutes`,
-`spendLimitUsd`, `autoPostRuns`, and `assignReviewers`.
+`spendLimitUsd`, `computeSpendLimitUsd`, `autoPostRuns`, and `assignReviewers`.
+`spendLimitUsd` caps what agents spend on tokens; agents signed in with a
+subscription don't count toward it. `computeSpendLimitUsd` caps runs on
+metered backends (Modal, Hugging Face Jobs, OpenResearch Cloud). Pass `null` for
+no limit.
 
 - **Editing an open card:** Calling `propose_swarm` again while a card is open
   in this chat **edits and replaces that same card in place** — it never creates
   a second card. You can update **every** field on the card this way (title,
   goal, kickoff notes, agent roster, counts, efforts, roles, compute backend,
-  concurrency, time limit, spend limit, and reviewer/auto-post flags). Any
+  concurrency, time limit, spend limits, and reviewer/auto-post flags). Any
   omitted field keeps its current value on the open card; pass the full `agents`
   array whenever changing the roster.
 - After calling `propose_swarm`, briefly summarize why you chose this roster and

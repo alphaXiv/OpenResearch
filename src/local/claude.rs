@@ -485,7 +485,8 @@ impl ClaudeClient {
             }
             steers.push(steer.id.clone());
         }
-        self.send_user_message(&steer.text).await
+        self.send_user_message(&steer.text, &steer_uuid(steer))
+            .await
     }
 
     pub fn hold_steers(&self, steers: &[crate::local::chat::SteerMessage]) {
@@ -493,9 +494,10 @@ impl ClaudeClient {
         held.extend(steers.iter().map(|steer| steer.id.clone()));
     }
 
-    pub async fn send_user_message(&self, text: &str) -> Result<()> {
+    pub async fn send_user_message(&self, text: &str, uuid: &str) -> Result<()> {
         let msg = json!({
             "type": "user",
+            "uuid": uuid,
             "message": { "role": "user", "content": [{ "type": "text", "text": text }] },
         });
         self.write_line(&msg).await
@@ -535,9 +537,10 @@ impl ClaudeClient {
         mut rx: mpsc::UnboundedReceiver<TurnEvent>,
         timeout: Duration,
     ) -> Result<()> {
-        self.send_user_message("/compact").await?;
+        let command = uuid::Uuid::new_v4().to_string();
+        self.send_user_message("/compact", &command).await?;
         let settle = async {
-            let mut saw_user_echo = false;
+            let mut started = false;
             let mut saw_compacting = false;
             let mut compact_outcome: Option<Result<(), String>> = None;
             while let Some(event) = rx.recv().await {
@@ -551,13 +554,8 @@ impl ClaudeClient {
                         {
                             saw_compacting = true;
                         }
-                        if !saw_compacting
-                            && !crate::local::harness::claude::belongs_to_current_turn(
-                                &line,
-                                "/compact",
-                                &mut saw_user_echo,
-                            )
-                        {
+                        if !saw_compacting && !started {
+                            started = started_command(&line) == Some(command.as_str());
                             continue;
                         }
                         if system && subtype == Some("status") {
@@ -592,7 +590,7 @@ impl ClaudeClient {
                             // Local commands can return result.success even when compact_result failed.
                             compact_outcome
                                 .unwrap_or_else(|| {
-                                    if saw_user_echo {
+                                    if started {
                                         Ok(())
                                     } else {
                                         Err("Claude did not confirm compaction".to_string())
@@ -714,6 +712,19 @@ impl Drop for TurnRoute {
 pub(crate) fn starts_segment(event: &Value) -> bool {
     event.get("type").and_then(Value::as_str) == Some("system")
         && event.get("subtype").and_then(Value::as_str) == Some("init")
+}
+
+pub(crate) fn started_command(event: &Value) -> Option<&str> {
+    if event.get("type").and_then(Value::as_str) != Some("command_lifecycle")
+        || event.get("state").and_then(Value::as_str) != Some("started")
+    {
+        return None;
+    }
+    event.get("command_uuid").and_then(Value::as_str)
+}
+
+pub(crate) fn steer_uuid(steer: &crate::local::chat::SteerMessage) -> String {
+    uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, steer.id.as_bytes()).to_string()
 }
 
 fn reported_permission_mode(event: &Value) -> Option<PermissionMode> {
@@ -920,10 +931,6 @@ async fn spawn_client(
         "--output-format",
         "stream-json",
         "--include-partial-messages",
-        // Echo each submitted user message back on stdout — the exact boundary
-        // between `--resume`/startup replay output (which can carry a stale
-        // `result` that would end the turn instantly) and the turn we sent;
-        // the harness ignores events until the echo arrives.
         "--replay-user-messages",
         "--verbose",
         "--permission-mode",
@@ -1792,16 +1799,10 @@ impl ClaudeHost {
         if keep::handing_off() {
             return;
         }
-        let clients = self
-            .inner
-            .lock()
-            .await
-            .drain()
-            .map(|(_, client)| client)
-            .collect::<Vec<_>>();
+        let clients = std::mem::take(&mut *self.inner.lock().await);
         futures::future::join_all(
             clients
-                .into_iter()
+                .into_values()
                 .map(|client| stop_client_at(client, "shutdown", Instant::now(), true)),
         )
         .await;

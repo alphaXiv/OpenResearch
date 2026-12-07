@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { ChatMessage, ChatPart, OrxSource, SwarmDetail, SwarmPost } from "../../api";
+import type { ChatMessage, ChatPart, OrxSource, SwarmDetail, SwarmPost, SwarmPostMeta } from "../../api";
 
 export interface SwarmPostJumpTarget {
   postId: number;
@@ -16,6 +16,14 @@ export interface SwarmBoardContextValue {
 }
 
 export const SwarmBoardContext = createContext<SwarmBoardContextValue | null>(null);
+
+export function isBreakthrough(meta: SwarmPostMeta | null | undefined): boolean {
+  return meta?.signal === "breakthrough";
+}
+
+export function mentionsOperator(post: SwarmPost): boolean {
+  return post.authorKind !== "user" && post.mentions.includes("operator");
+}
 
 const LEGACY_MENTION_COUNT_RE = /^Swarm mention update \((\d+) posts?\)$/i;
 const INLINE_POST_ID_RE = /\[#(\d+)\]/g;

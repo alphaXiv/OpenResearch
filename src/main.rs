@@ -321,18 +321,6 @@ pub enum ProjectCommand {
         no_artifacts: bool,
     },
 
-    /// From a chat: propose making it a project of its own. The user reviews
-    /// the name and folder in the chat; creating it moves the chat's committed
-    /// work there, and the chat continues in that project.
-    Create {
-        /// The project's name.
-        #[arg(long)]
-        name: String,
-        /// Folder for its code; it must be new or empty (default: ~/OpenResearch/<name>).
-        #[arg(long)]
-        path: Option<String>,
-    },
-
     /// Delete a project's published openresearch.sh link and its file.
     Unpublish {
         /// Project id from `orx projects`; defaults to the chat's or the current folder's project.
@@ -660,7 +648,7 @@ pub enum ExpCommand {
         /// Give up and exit non-zero after this many seconds (default 1800).
         #[arg(long)]
         timeout: Option<u64>,
-        /// Seconds between retries while the local database is busy (default 5).
+        /// Ignored; kept so scripts that pass it keep working.
         #[arg(long, hide = true)]
         interval: Option<u64>,
     },
@@ -722,7 +710,9 @@ pub enum ViewCommand {
 }
 
 #[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ExpRunArgs {
+    #[serde(rename = "experimentId")]
     pub exp_id: String,
     /// Estimate stage and total duration from the parent, and their cost on the chosen compute,
     /// without launching a run.
@@ -781,6 +771,7 @@ pub struct ExpRunArgs {
     pub container: Option<String>,
     /// Run directly on the SSH host, overriding its saved container.
     #[arg(long)]
+    #[serde(default)]
     pub no_container: bool,
     /// Repo-relative path to the k8s manifest on the experiment branch (with
     /// `--backend k8s`; default .orx/k8s.yaml). The manifest declares the run's
@@ -841,20 +832,21 @@ pub struct ExpRunArgs {
     pub sbatch_args: Vec<String>,
     /// Launch even when another run is already in flight for this experiment.
     #[arg(long)]
+    #[serde(default)]
     pub force: bool,
-    /// Internal attribution forwarded through the local orx up API.
+    /// The chat that ran `orx exp run`, which `orx up` takes from the request's caller.
     #[arg(skip)]
+    #[serde(skip)]
     pub chat_session_id: Option<String>,
     #[arg(long, hide = true)]
     pub invocation_context: Option<String>,
     /// The native agent CLI whose shell ran `orx exp run`, read once in that process.
     #[arg(skip)]
     pub agent_origin: Option<String>,
-    /// Handled by `orx up` for a caller: launch evidence comes only from the request.
+    /// The Codex thread whose turn ran `orx exp run`, read once in that process.
     #[arg(skip)]
-    pub forwarded: bool,
-    #[arg(skip)]
-    pub telemetry_suppressed: bool,
+    #[serde(default)]
+    pub codex_thread_id: Option<String>,
     /// The caller's compute settings, which must be the server's.
     #[arg(skip)]
     #[serde(default)]
@@ -892,31 +884,17 @@ impl ExpRunArgs {
     pub(crate) fn invocation_identity(
         &self,
     ) -> crate::error::Result<Option<crate::store::InvocationIdentity>> {
-        let context = self
-            .invocation_context
-            .clone()
-            .or_else(|| (!self.forwarded).then(|| std::env::var("ORX_INVOCATION_CONTEXT").ok())?);
-        let identity: Option<crate::store::InvocationIdentity> = match context {
-            Some(json) => Some(serde_json::from_str(&json)?),
-            None if !self.forwarded && self.launching_chat_session().is_some() => {
-                std::env::var("CODEX_THREAD_ID")
-                    .ok()
-                    .and_then(|thread| crate::local::harness::codex::running_turn_identity(&thread))
-            }
-            None => None,
+        let identity: Option<crate::store::InvocationIdentity> = match &self.invocation_context {
+            Some(json) => Some(serde_json::from_str(json)?),
+            None => self
+                .codex_thread_id
+                .as_deref()
+                .and_then(crate::local::harness::codex::running_turn_identity),
         };
         if let Some(identity) = &identity {
             identity.validate()?;
         }
         Ok(identity)
-    }
-
-    pub fn launching_chat_session(&self) -> Option<String> {
-        self.chat_session_id.clone().or_else(|| {
-            (!self.forwarded)
-                .then(crate::local::chat::launching_chat_session)
-                .flatten()
-        })
     }
 }
 
@@ -1064,6 +1042,84 @@ pub enum SwarmCommand {
     },
     /// Show all swarm members and their current state.
     Who,
+    /// Ask a non-blocking question (routed to the Director, or directly to the operator from the Director).
+    Ask {
+        /// Short 1-line summary of the question.
+        #[arg(long)]
+        title: Option<String>,
+        /// Optional multiple-choice option (repeatable).
+        #[arg(long = "option")]
+        options: Vec<String>,
+        /// Allow selecting multiple options.
+        #[arg(long)]
+        multi_select: bool,
+        /// What productive work you will continue doing while waiting.
+        #[arg(long)]
+        fallback: Option<String>,
+        #[arg(required = true, num_args = 1..)]
+        question: Vec<String>,
+    },
+    /// Merge a duplicate question into an existing one and subscribe to its answer.
+    Dedupe {
+        duplicate_id: String,
+        existing_id: String,
+    },
+    /// Dismiss an open question you asked (or any open question as the Director).
+    Dismiss {
+        question_id: String,
+        #[arg(long)]
+        note: Option<String>,
+    },
+    /// List open (or all) non-blocking swarm questions.
+    Questions {
+        /// Which questions to list. Defaults to `open`.
+        #[arg(long, value_enum)]
+        status: Option<SwarmQuestionStatus>,
+        /// Only questions waiting on this audience.
+        #[arg(long, value_enum)]
+        audience: Option<SwarmQuestionAudience>,
+    },
+    /// Triage a member question as the Director (`answer`, `escalate`, or `dismiss`).
+    Triage {
+        question_id: String,
+        #[arg(long, value_enum)]
+        action: SwarmTriageAction,
+        #[arg(long = "answer")]
+        answers: Vec<String>,
+        #[arg(long)]
+        note: Option<String>,
+        #[arg(long)]
+        director_note: Option<String>,
+        #[arg(long = "option")]
+        options: Vec<String>,
+        /// Escalate as multi-select; pass `false` to clear it.
+        #[arg(long, num_args = 0..=1, default_missing_value = "true")]
+        multi_select: Option<bool>,
+    },
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SwarmQuestionStatus {
+    Open,
+    Answered,
+    Dismissed,
+    All,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SwarmQuestionAudience {
+    Director,
+    Operator,
+}
+
+#[derive(ValueEnum, Clone, Copy, Debug, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SwarmTriageAction {
+    Answer,
+    Escalate,
+    Dismiss,
 }
 
 #[derive(Args, Debug)]
@@ -1273,7 +1329,7 @@ pub struct DeleteArgs {
 
 #[derive(Subcommand, Debug, Clone, Copy)]
 pub enum DeleteCommand {
-    /// Delete only orx.db and its SQLite sidecars. Project folders are untouched.
+    /// Delete only the database (store.db, and the orx.db older versions used) and their SQLite sidecars. Project folders are untouched.
     #[command(alias = "db")]
     Database,
     /// Delete the running orx executable and its matching installer receipt.
@@ -1338,12 +1394,6 @@ async fn run_cli() {
         }
         return;
     }
-    if std::env::var_os("ORX_SSH_ASKPASS_ENDPOINT").is_some() {
-        if jobs::ssh::service::askpass().await.is_err() {
-            std::process::exit(1);
-        }
-        return;
-    }
     if std::env::args().nth(1).as_deref() == Some("ssh-service") {
         let result = if std::env::args().nth(2).as_deref() == Some("stop") {
             jobs::ssh::service::shutdown_idle().await
@@ -1401,7 +1451,7 @@ async fn run_cli() {
             let commands = command
                 .get_subcommands()
                 .filter(|command| !command.is_hide_set())
-                .map(|command| command.get_name())
+                .map(clap::Command::get_name)
                 .collect::<Vec<_>>()
                 .join(", ");
             let hint = format!("Available commands: {commands}. Run `{path} --help` for usage.");
@@ -1512,7 +1562,7 @@ async fn run_cli() {
     session.finish(result.is_ok()).await;
 
     if let Err(err) = result {
-        eprintln!("{}", err);
+        eprintln!("{err}");
         show_error_dialog(&err.to_string());
         // sysexits' EX_TEMPFAIL: the app's sign-in dialog says to try again in a moment.
         let code = if err.is::<client::AlphaXivUnavailable>() {
@@ -1712,13 +1762,13 @@ fn command_name(command: &Command) -> &'static str {
 
 async fn dispatch(command: Command) -> error::Result<()> {
     let uses_lock = command_uses_lifecycle_lock(&command);
-    if uses_lock {
+    if matches!(&command, Command::Up(args) if args.remote.is_none()) {
         local::storage::prepare().await?;
     }
     let lifecycle_lock = uses_lock.then(store::open_lifecycle_lock).transpose()?;
     let _lifecycle_guard = lifecycle_lock
         .as_ref()
-        .map(|lock| lock.read())
+        .map(fd_lock::RwLock::read)
         .transpose()?;
 
     match command {
@@ -1786,28 +1836,8 @@ async fn dispatch(command: Command) -> error::Result<()> {
 }
 
 fn command_uses_lifecycle_lock(command: &Command) -> bool {
-    !matches!(
+    matches!(
         command,
-        Command::Login(_)
-            | Command::Logout
-            | Command::Alphaxiv(_)
-            | Command::Agents(_)
-            | Command::InstallSkills(_)
-            | Command::Instructions(_)
-            | Command::Swarm(_)
-            | Command::Discover(_)
-            | Command::Paper(_)
-            | Command::Version(_)
-            | Command::Delete(_)
-            | Command::Telemetry(_)
-            | Command::Feedback(_)
-            | Command::PlanGate
-            | Command::InvocationGate
-            | Command::AlphaxivMcp
-            | Command::Mcp
-            | Command::AntigravityGate
-            | Command::PublishBranch(_)
-            | Command::RemoteHost(_)
-            | Command::AgentSurface { .. }
+        Command::Up(_) | Command::Skills(_) | Command::Templates(_) | Command::Update(_)
     )
 }

@@ -326,7 +326,7 @@ impl Ssh {
         let options: LaunchOptions =
             serde_json::from_value(intent.launch.options.clone()).map_err(rejected)?;
         let mut env = crate::config::launch_env(&intent.run).map_err(rejected)?;
-        let metadata = BackendDescriptor::parse(&intent.run.backend_json).map_err(rejected)?;
+        let metadata = BackendDescriptor::from_value(&intent.run.backend_json).map_err(rejected)?;
         if let Some(sha) = &metadata.source_digest {
             let path = metadata
                 .source_path
@@ -570,7 +570,7 @@ pub(super) fn observations(run: String, summary: &Summary) -> Vec<(String, Obser
                 RunState::Lost { .. } | RunState::Cancelled { .. }
             )
         },
-        |processes| processes.is_empty(),
+        std::vec::Vec::is_empty,
     );
     if let (Some(processes), RunState::Exited { receipt }) = (processes, &summary.state) {
         if receipt.reason == ExitReason::Exited && !processes.is_empty() {
@@ -669,13 +669,6 @@ impl Backend for Ssh {
     }
 
     async fn observe(&self, runs: &[WatchedRun], budget: Duration) -> Vec<(String, Observation)> {
-        if !runs.is_empty()
-            && runs
-                .iter()
-                .all(|run| matches!(run.handle, Handle::Legacy { .. }))
-        {
-            tokio::time::sleep(budget).await;
-        }
         let mut result = Vec::new();
         let mut native = Vec::new();
         for run in runs {
@@ -688,44 +681,7 @@ impl Backend for Ssh {
                 ));
                 continue;
             }
-            if let Handle::Legacy { descriptor } = &run.handle {
-                let request = Request::InspectLegacy {
-                    dir: legacy_dir(descriptor.job_id.as_deref().unwrap_or_default()),
-                };
-                let observation = match self.request(request).await {
-                    Ok(Response::InspectLegacy { inspection }) => {
-                        if inspection.pid.is_some() && !inspection.alive {
-                            result.push((run.id.clone(), Observation::Lingering { pids: vec![] }));
-                        }
-                        if let Some(code) = inspection.exit_code {
-                            Observation::Exited {
-                                started_at: None,
-                                finished_at: None,
-                                code: Some(code),
-                                signal: None,
-                            }
-                        } else if inspection.alive {
-                            Observation::Running { started_at: None }
-                        } else {
-                            Observation::Unreconciled {
-                                detail: if inspection.receipt_unreadable {
-                                    "Legacy receipt unreadable"
-                                } else {
-                                    "Legacy process gone without a receipt"
-                                }
-                                .into(),
-                            }
-                        }
-                    }
-                    Err(error) => self.disconnected(error.to_string()),
-                    response => Observation::Unreconciled {
-                        detail: format!("Unexpected legacy reply: {response:?}"),
-                    },
-                };
-                result.push((run.id.clone(), observation));
-            } else {
-                native.push(run.id.clone());
-            }
+            native.push(run.id.clone());
         }
         if !native.is_empty() {
             match self.changes(&native, budget).await {
@@ -750,35 +706,6 @@ impl Backend for Ssh {
                 detail: error.to_string(),
             };
         }
-        if let Handle::Legacy { descriptor } = &run.handle {
-            let container =
-                descriptor
-                    .ssh_container
-                    .as_ref()
-                    .map(|container| proto::ContainerRun {
-                        reference: container.reference.clone(),
-                        id: container.id.clone(),
-                        started_at: container.started_at.clone(),
-                        run_dir: container.run_dir.clone(),
-                    });
-            return match self
-                .request(Request::CancelLegacy {
-                    dir: legacy_dir(descriptor.job_id.as_deref().unwrap_or_default()),
-                    container,
-                })
-                .await
-            {
-                Ok(Response::CancelLegacy {
-                    outcome: LegacyCancelOutcome::GroupGone,
-                }) => CancelOutcome::Verified,
-                Ok(Response::CancelLegacy {
-                    outcome: LegacyCancelOutcome::Survivors { pids },
-                }) => CancelOutcome::Survivors { count: pids.len() },
-                result => CancelOutcome::Undelivered {
-                    detail: format!("Legacy cancel was not acknowledged: {result:?}"),
-                },
-            };
-        }
         match self
             .request(Request::Cancel {
                 run: run.id.clone(),
@@ -794,12 +721,10 @@ impl Backend for Ssh {
 
     async fn cleanup(&self, run: &WatchedRun) -> CancelOutcome {
         let outcome = self.cancel(run).await;
-        if matches!(run.handle, Handle::Legacy { .. })
-            || matches!(
-                outcome,
-                CancelOutcome::Verified | CancelOutcome::Undelivered { .. }
-            )
-        {
+        if matches!(
+            outcome,
+            CancelOutcome::Verified | CancelOutcome::Undelivered { .. }
+        ) {
             return outcome;
         }
         match Ssh::cleanup(self, run).await {
