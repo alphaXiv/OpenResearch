@@ -55,11 +55,8 @@ orx up
 
 `orx up`, yerel panoyu `http://127.0.0.1:4791` adresinde açar.
 
-Yönetilen bir Mac'te cihaz yönetimi politikaları, `install.sh` ile kurulan
-CLI'yi imzalanmadığı için engelleyebilir. Bunun yerine imzalanmış ve noter
-onaylı masaüstü uygulamasını kullanın. `orx` komutunu terminaliniz için
-uygulamanın Ayarlar → Güncellemeler → **`orx` komutunu yükle** bölümünden de
-kurabilirsiniz.
+`orx` komutunu terminaliniz için masaüstü uygulamasının Ayarlar → Güncellemeler →
+**`orx` komutunu yükle** bölümünden de kurabilirsiniz.
 
 </details>
 

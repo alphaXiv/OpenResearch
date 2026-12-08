@@ -55,7 +55,7 @@ orx up
 
 `orx up` mở bảng điều khiển cục bộ tại `http://127.0.0.1:4791`.
 
-Trên máy Mac do tổ chức quản lý, chính sách quản lý thiết bị có thể chặn CLI cài bằng `install.sh` vì CLI chưa được ký. Hãy dùng ứng dụng desktop đã được ký và công chứng. Bạn cũng có thể cài lệnh `orx` cho terminal từ **Cài đặt → Cập nhật → Cài đặt lệnh `orx`**.
+Bạn cũng có thể cài lệnh `orx` cho terminal từ **Cài đặt → Cập nhật → Cài đặt lệnh `orx`** trong ứng dụng desktop.
 
 </details>
 
