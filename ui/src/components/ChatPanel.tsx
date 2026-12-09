@@ -5110,6 +5110,7 @@ export function ChatPanel({
   const threadRef = useRef<HTMLDivElement>(null);
   const localFind = useState<number | null>(null);
   const [findRequest, setFindRequest] = find ?? localFind;
+  const [titleDraft, setTitleDraft] = useState<{ sessionId: string; text: string } | null>(null);
   const [branchReturn, setBranchReturn] = useState<{ sessionId: string; leafId: string } | null>(null);
   const searchRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
   const openFind = useCallback(() => setFindRequest(Date.now()), [setFindRequest]);
@@ -7265,7 +7266,9 @@ export function ChatPanel({
       title: m.chat_panel_delete(),
       description: lastOfUnnamed
         ? m.chat_delete_scratch_session_confirm({ title: autoDir(title) })
-        : m.chat_delete_session_confirm({ title: autoDir(title) }),
+        : session.sideParentSessionId
+          ? m.side_chat_delete_confirm({ title: autoDir(title) })
+          : m.chat_delete_session_confirm({ title: autoDir(title) }),
       confirmLabel: m.chat_panel_delete(),
       destructive: true,
       onCancel: "close",
@@ -8215,7 +8218,30 @@ export function ChatPanel({
                   })}
                 </nav>
               )}
-              {activeSession.title?.trim() ? (
+              {titleDraft?.sessionId === activeSession.id ? (
+                <>
+                  <input
+                    autoFocus
+                    onFocus={(event) => event.currentTarget.select()}
+                    aria-label={m.side_chat_title()}
+                    value={titleDraft.text}
+                    onChange={(event) => setTitleDraft({ sessionId: activeSession.id, text: event.target.value })}
+                    onBlur={() => {
+                      const next = titleDraft.text.trim();
+                      setTitleDraft(null);
+                      if (next && next !== (activeSession.title?.trim() || "")) rename(activeSession, next);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                      }
+                    }}
+                    className="h-7 min-w-0 flex-1 rounded-sm border border-focus-border bg-background px-1.5 text-base text-text outline-none"
+                  />
+                  <EscapeScope onEscape={() => setTitleDraft(null)} />
+                </>
+              ) : activeSession.title?.trim() ? (
                 <PaperTitle variant="header" className="flex-initial" title={activeSession.title.trim()}>
                   <TitleReveal
                     key={activeTitleReveal ?? "static"}
@@ -8231,6 +8257,11 @@ export function ChatPanel({
               )}
             </>}
           </div>
+          {embedded && activeSession?.sideParentSessionId && !hideDelete && titleDraft?.sessionId !== activeSession.id && (
+            <IconButton aria-label={m.side_chat_rename()} data-tip={m.side_chat_rename()} onClick={() => setTitleDraft({ sessionId: activeSession.id, text: activeSession.title?.trim() || "" })}>
+              <Pencil size={16} />
+            </IconButton>
+          )}
           {embedded && activeSession && !hideDelete && (
             <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => removeSession(activeSession)}>
               <Trash2 size={16} />
