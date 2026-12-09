@@ -55,9 +55,7 @@ orx up
 
 `orx up`은 `http://127.0.0.1:4791`에서 로컬 대시보드를 엽니다.
 
-관리 대상 Mac에서는 `install.sh`로 설치한 CLI가 아직 서명되지 않아 기기 관리 정책에 의해 차단될 수 있습니다.
-서명 및 공증된 데스크톱 앱을 사용하세요. 앱의
-Settings → Updates → **Install the `orx` command**에서 터미널용 `orx`도 설치할 수 있습니다.
+데스크톱 앱의 Settings → Updates → **Install the `orx` command**에서 터미널용 `orx`도 설치할 수 있습니다.
 
 </details>
 
