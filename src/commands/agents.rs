@@ -42,6 +42,11 @@ pub enum AgentsCommand {
         /// The model's context window in tokens.
         #[arg(long, default_value_t = 32768)]
         context: usize,
+        /// The maximum output tokens the endpoint accepts for the model.
+        /// Endpoints that cap generation well below their context window
+        /// should set this so chat compaction does not stall at 4096 tokens.
+        #[arg(long)]
+        output: Option<usize>,
         /// The endpoint's API key.
         #[arg(long, conflicts_with = "key_env")]
         key: Option<String>,
@@ -99,6 +104,7 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
             url,
             model,
             context,
+            output,
             key,
             key_env,
             logo,
@@ -109,9 +115,12 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
                 })?,
                 None => key.unwrap_or_default(),
             };
-            let request = json!({
+            let mut request = json!({
                 "name": name, "baseUrl": url, "apiKey": key, "model": model, "contextWindow": context,
             });
+            if let Some(output) = output {
+                request["outputTokens"] = json!(output);
+            }
             let row = add_endpoint(&client, request, logo).await?;
             show(&row, args.json)?;
         }
