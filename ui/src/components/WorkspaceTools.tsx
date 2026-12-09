@@ -314,7 +314,7 @@ function SideChatPicker({ parentId, sessions, onSelect, onCreate, onRename, onDe
                           onChange={(event) => setRenaming({ id: session.id, draft: event.target.value })}
                           onBlur={commit}
                           onKeyDown={(event) => {
-                            if (event.key === "Enter") {
+                            if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                               event.preventDefault();
                               commit();
                             }

@@ -8232,7 +8232,7 @@ export function ChatPanel({
                       if (next && next !== (activeSession.title?.trim() || "")) rename(activeSession, next);
                     }}
                     onKeyDown={(event) => {
-                      if (event.key === "Enter") {
+                      if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                         event.preventDefault();
                         event.currentTarget.blur();
                       }
