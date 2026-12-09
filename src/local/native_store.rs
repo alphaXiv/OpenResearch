@@ -1001,10 +1001,11 @@ fn detach_hard_link(path: &Path) -> std::io::Result<()> {
         .and_then(|name| name.to_str())
         .unwrap_or("config");
     let staged = path.with_file_name(format!(".{name}.orx-staged-{}", uuid::Uuid::new_v4()));
-    std::fs::copy(path, &staged)?;
-    std::fs::rename(&staged, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&staged);
-    })
+    std::fs::copy(path, &staged)
+        .and_then(|_| std::fs::rename(&staged, path))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&staged);
+        })
 }
 
 fn adopt_managed_file(from: &Path, to: &Path) -> Result<()> {
