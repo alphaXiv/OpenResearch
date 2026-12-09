@@ -399,6 +399,7 @@ export interface ComposerEditorHandle {
   focus: (at?: "end") => void;
   setText: (text: string, cursor: number) => void;
   insertToken: (token: string) => void;
+  caretOnEdgeLine: (edge: "first" | "last") => boolean;
 }
 
 export function ComposerEditor({
@@ -643,6 +644,17 @@ export function ComposerEditor({
       const after = view.state.sliceDoc(at, at + 1);
       const insert = `${before && !/\s/.test(before) ? " " : ""}${token}${/\s/.test(after) ? "" : " "}`;
       view.dispatch({ changes: { from: at, insert }, selection: { anchor: at + insert.length }, scrollIntoView: true });
+    },
+    caretOnEdgeLine(edge) {
+      const view = viewRef.current;
+      if (!view) return false;
+      const { main } = view.state.selection;
+      if (!main.empty) return false;
+      const line = view.state.doc.lineAt(main.head);
+      if (line.number !== (edge === "first" ? 1 : view.state.doc.lines)) return false;
+      const caret = view.coordsAtPos(main.head);
+      const end = view.coordsAtPos(edge === "first" ? line.from : line.to);
+      return !caret || !end || Math.abs(caret.top - end.top) < 1;
     },
   }), []);
 
