@@ -9117,7 +9117,8 @@ export function ChatPanel({
                     }
                     if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || bashMode) return;
                     const older = e.key === "ArrowUp";
-                    const browsing = recalled.current?.sessionId === activeId && recalled.current.shown === draft ? recalled.current : null;
+                    const last = recalled.current;
+                    const browsing = last && last.sessionId === activeId && last.shown === draft && sentTexts[last.index] === last.shown ? last : null;
                     const index = (browsing?.index ?? -1) + (older ? 1 : -1);
                     if (older ? index >= sentTexts.length : !browsing) return;
                     if (!composerRef.current?.caretOnEdgeLine(older ? "first" : "last")) return;
