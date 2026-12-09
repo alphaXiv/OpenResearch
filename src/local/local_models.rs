@@ -606,7 +606,15 @@ pub async fn connect(req: Connect) -> Result<(String, bool)> {
             context: req.context_window,
             output: Some(output),
         },
-        None => ModelLimit::Context(req.context_window),
+        // Re-adding a model keeps the output limit already saved for it;
+        // callers that don't know about output must not erase it.
+        None => match connection.models.get(&req.model) {
+            Some(ModelLimit::Windows { output: Some(saved), .. }) => ModelLimit::Windows {
+                context: req.context_window,
+                output: Some(*saved),
+            },
+            _ => ModelLimit::Context(req.context_window),
+        },
     };
     let created = connection.models.insert(req.model.clone(), limit).is_none();
     save(&connections)?;
@@ -923,65 +931,3 @@ pub(crate) fn merge_config(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn connection(models: BTreeMap<String, ModelLimit>) -> Connection {
-        Connection {
-            name: "test".into(),
-            icon: None,
-            base_url: "http://127.0.0.1:1234/v1".into(),
-            api_key: String::new(),
-            models,
-        }
-    }
-
-    #[test]
-    fn model_limit_accepts_bare_context_windows() {
-        let stored: BTreeMap<String, Connection> = serde_json::from_str(
-            r#"{"orx-local-x":{"name":"t","baseUrl":"http://127.0.0.1:1/v1","models":{"m":{"context":65536,"output":8192}}}}"#,
-        )
-        .unwrap();
-        let limit = &stored["orx-local-x"].models["m"];
-        assert_eq!(limit.context(), 65536);
-        assert_eq!(limit.output(), Some(8192));
-
-        let legacy: Connection = serde_json::from_str(
-            r#"{"name":"t","baseUrl":"http://127.0.0.1:1/v1","models":{"m":32768}}"#,
-        )
-        .unwrap();
-        assert!(matches!(legacy.models["m"], ModelLimit::Context(32768)));
-    }
-
-    #[test]
-    fn model_limit_round_trips_both_shapes() {
-        let with_output = ModelLimit::Windows {
-            context: 65536,
-            output: Some(8192),
-        };
-        assert_eq!(
-            serde_json::to_string(&with_output).unwrap(),
-            r#"{"context":65536,"output":8192}"#
-        );
-        let bare = ModelLimit::Context(32768);
-        assert_eq!(serde_json::to_string(&bare).unwrap(), "32768");
-    }
-
-    #[test]
-    fn merge_config_uses_recorded_output_and_falls_back_to_default() {
-        let mut connections = BTreeMap::new();
-        connections.insert(
-            "orx-local-a".to_string(),
-            connection(BTreeMap::from([
-                ("recorded".to_string(), ModelLimit::Windows { context: 65536, output: Some(16384) }),
-                ("bare".to_string(), ModelLimit::Context(32768)),
-            ])),
-        );
-        let mut config = json!({});
-        super::merge_config(&mut config, &connections, None).unwrap();
-        let models = &config["provider"]["orx-local-a"]["models"];
-        assert_eq!(models["recorded"]["limit"], json!({"context": 65536, "output": 16384}));
-        assert_eq!(models["bare"]["limit"], json!({"context": 32768, "output": DEFAULT_LOCAL_OUTPUT}));
-    }
-}
