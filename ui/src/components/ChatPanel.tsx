@@ -8210,6 +8210,7 @@ export function ChatPanel({
                     variant="header"
                     className="flex-initial cursor-text"
                     title={activeSession.title?.trim() || m.chat_untitled()}
+                    onMouseDown={(event) => event.preventDefault()}
                     onDoubleClick={() => setRenamingSessionId(activeSession.id)}
                   >
                     <TitleReveal

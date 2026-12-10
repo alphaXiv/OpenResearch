@@ -58,6 +58,62 @@ for (const grouping of ['projects', 'inbox', 'done']) {
   })
 }
 
+for (const platform of [
+  { name: 'macOS', flag: '__ORX_MAC_TITLEBAR__', height: 44 },
+  { name: 'Windows', flag: '__ORX_WIN_TITLEBAR__', height: 32 },
+]) {
+  test(`header rename excludes ${platform.name} native titlebar gestures`, async ({ page, project, orx }) => {
+    await page.addInitScript((flag) => {
+      const messages: string[] = []
+      Object.assign(window, {
+        [flag]: true,
+        __ORX_DESKTOP__: true,
+        __testTitlebarMessages: messages,
+        ipc: { postMessage: (message: string) => messages.push(message) },
+      })
+      localStorage.setItem('sidebar-grouping', 'projects')
+    }, platform.flag)
+    const created = await page.request.post(`${orx.url}/api/chat/sessions`, { data: { projectId: project.id } })
+    expect(created.ok()).toBe(true)
+    const { session } = await created.json()
+    const named = await page.request.patch(`${orx.url}/api/chat/sessions/${session.id}`, { data: { title: 'Rename without resizing' } })
+    expect(named.ok()).toBe(true)
+    await project.open(page)
+    await page.getByRole('complementary').getByRole('button', { name: /^Rename without resizing/ }).click()
+    const header = page.locator('.chat-header')
+    const title = header.getByText('Rename without resizing', { exact: true })
+    const bounds = await title.boundingBox()
+    if (!bounds) throw new Error('The chat title has no box')
+    expect(bounds.y + bounds.height / 2).toBeLessThan(platform.height)
+    const headerBounds = await header.boundingBox()
+    if (!headerBounds) throw new Error('The chat header has no box')
+    const background = { x: headerBounds.width / 2, y: 6 }
+    const titlebarMessages = () => page.evaluate(() => (Reflect.get(window, '__testTitlebarMessages') as string[]).filter((message) => message.startsWith('titlebar:')))
+
+    await header.dblclick({ position: background })
+    await expect.poll(titlebarMessages).toEqual(['titlebar:zoom'])
+    await page.evaluate(() => { (Reflect.get(window, '__testTitlebarMessages') as string[]).length = 0 })
+
+    await title.dblclick()
+    const input = header.getByRole('textbox', { name: 'Session title' })
+    await expect(input).toBeFocused()
+    await expect(input).toHaveValue('Rename without resizing')
+    expect(await titlebarMessages()).toEqual([])
+    await input.press('Escape')
+    await title.hover()
+    await page.mouse.down()
+    await page.mouse.move(bounds.x + bounds.width / 2 + 10, bounds.y + bounds.height / 2 + 2)
+    await page.mouse.up()
+    expect(await titlebarMessages()).toEqual([])
+
+    await page.mouse.move(headerBounds.x + background.x, headerBounds.y + background.y)
+    await page.mouse.down()
+    await page.mouse.move(headerBounds.x + background.x + 10, headerBounds.y + background.y)
+    await page.mouse.up()
+    expect(await titlebarMessages()).toEqual(['titlebar:drag'])
+  })
+}
+
 test('the open chat title supports double-click, keyboard editing and cancellation', async ({ page, project, agent, orx }) => {
   agent.script('Edit the open chat.', [{ say: 'The chat is ready.' }])
   await project.open(page)
