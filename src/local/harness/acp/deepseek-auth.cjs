@@ -11,15 +11,12 @@ function readOptional(path) {
   catch (error) { if (error.code === 'ENOENT') return undefined; throw error; }
 }
 
-function entryPoint(executable) {
-  if (extname(executable).toLowerCase() !== '.cmd') return executable;
-  const entry = readFileSync(executable, 'utf8').match(/"%dp0%\\([^"]+\.[cm]?js)"/);
-  return entry ? join(dirname(executable), entry[1]) : executable;
-}
-
 async function check() {
   const [executable, argumentsJson] = process.argv.slice(1);
-  const entry = entryPoint(executable);
+  const shim = extname(executable).toLowerCase() === '.cmd'
+    ? readFileSync(executable, 'utf8').match(/"%dp0%\\([^"]+\.[cm]?js)"/)
+    : null;
+  const entry = shim ? join(dirname(executable), shim[1]) : executable;
   const vendor = createRequire(realpathSync(entry));
   const { parse } = vendor('yaml');
   const profile = parse(execFileSync(process.execPath, [entry, ...JSON.parse(argumentsJson), '--dump-config'], {
