@@ -2536,6 +2536,9 @@ export function createApi(
   const resetUsage = (body: { profile?: string; creditId?: string; attempt: string }) =>
     post<{ outcome: ResetOutcome }>("/api/usage/reset", body).then((r) => r.outcome);
 
+  const clearUsageLimit = (body: { harness: string; profile?: string | null }) =>
+    post<{ ok: boolean }>("/api/usage/limit/clear", body).then(() => undefined);
+
   const getPendingWork = (signal?: AbortSignal) => get<PendingWork>("/api/pending-work", signal);
 
   const getBuildNotes = (signal?: AbortSignal) => get<BuildNotes | null>("/api/update/notes", signal);
@@ -3400,6 +3403,7 @@ export function createApi(
     getUsage,
     refreshUsage,
     resetUsage,
+    clearUsageLimit,
     getPendingWork,
     getBuildNotes,
     applyUpdate,
