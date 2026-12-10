@@ -66,8 +66,14 @@ test('completed logs survive a data directory rename and copy', async ({ page, a
   }
   const showLog = async () => {
     await project.open(page)
-    await page.getByRole('button', { name: 'Experiments' }).click()
-    const baseline = page.getByRole('list', { name: 'Experiments' }).getByRole('listitem').filter({ hasText: 'Baseline' })
+    const openExperiments = page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Experiments', exact: true })
+    await expect(openExperiments).toBeVisible()
+    if (await openExperiments.getAttribute('aria-pressed') !== 'true') {
+      await openExperiments.click()
+    }
+    const experiments = page.getByRole('list', { name: 'Experiments' })
+    await expect(experiments).toBeVisible()
+    const baseline = experiments.getByRole('listitem').filter({ hasText: 'Baseline' })
     await baseline.getByRole('button', { name: 'Logs' }).click()
     await expect(page.getByText(logText)).toBeVisible()
   }
