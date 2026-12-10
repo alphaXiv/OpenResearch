@@ -1313,7 +1313,10 @@ pub(crate) fn repair_kept_log_paths(data_dir: &std::path::Path) -> Result<()> {
         };
         let path = entry.path();
         if !entry.file_type()?.is_file() {
-            return Err(anyhow!("Expected a saved log manifest at {}", path.display()));
+            return Err(anyhow!(
+                "Expected a saved log manifest at {}",
+                path.display()
+            ));
         }
         let bytes = std::fs::read(&path).with_context(|| format!("Read {}", path.display()))?;
         let mut ranges: Vec<Value> = serde_json::from_slice(&bytes)
