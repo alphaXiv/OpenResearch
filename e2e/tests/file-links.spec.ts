@@ -1,4 +1,6 @@
+import { writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import path from 'node:path'
 import { expect, send, test } from '../src/test.ts'
 
 test('find in an open file follows matches and returns focus to the file', async ({ page, project, agent, orx }) => {
@@ -7,7 +9,7 @@ test('find in an open file follows matches and returns focus to the file', async
   const { dir } = await listing.json()
   agent.script('Write the notes.', [
     { run: [
-      `printf '# Notes\\n\\nRead the **first** result.\\n\\nRead the first result again.\\n' > '${dir}/notes.md'`,
+      `printf '# Notes\\n\\nRead the\\n**first** result.\\n\\nRead the first result again.\\n\\n    start\\n    ${'x'.repeat(240)} wide  marker\\n' > '${dir}/notes.md'`,
       "printf 'alpha\\nbeta\\nalpha\\n' > scratch.txt",
     ].join('\n') },
     { say: 'Read the first result in <file path="notes.md" />. The working copy is <file path="scratch.txt" />.' },
@@ -17,7 +19,7 @@ test('find in an open file follows matches and returns focus to the file', async
   await page.getByRole('button', { name: /notes\.md/ }).click()
   const file = page.getByRole('region', { name: /^notes\.md/ })
   await file.getByText('first', { exact: true }).click()
-  await page.keyboard.press('ControlOrMeta+f')
+  await page.evaluate(() => window.dispatchEvent(new CustomEvent('orx:command', { detail: 'chat.find' })))
   const find = file.getByRole('searchbox', { name: 'Find in document' })
   const count = file.getByRole('search').getByRole('status')
   await expect(find).toBeFocused()
@@ -27,9 +29,17 @@ test('find in an open file follows matches and returns focus to the file', async
   await expect(count).toHaveText('2 / 2')
   await find.press('Shift+Enter')
   await expect(count).toHaveText('1 / 2')
+  await find.fill('wide marker')
+  await expect(count).toHaveText('0')
+  await find.fill('wide  marker')
+  await expect(count).toHaveText('1 / 1')
+  const code = file.locator('pre')
+  await expect.poll(() => code.evaluate((element) =>
+    element.scrollWidth > element.clientWidth && element.scrollLeft + element.clientWidth >= element.scrollWidth - 1)).toBe(true)
   await find.fill('missing phrase')
   await expect(count).toHaveText('0')
-  await find.press('Escape')
+  await file.locator('.file-view-body').focus()
+  await page.keyboard.press('Escape')
   await expect(find).toHaveCount(0)
   await expect(file.locator('.file-view-body')).toBeFocused()
   await file.getByRole('button', { name: 'View source' }).click()
@@ -50,9 +60,59 @@ test('find in an open file follows matches and returns focus to the file', async
   const editorFind = workingCopy.getByRole('searchbox', { name: 'Find in document' })
   await editorFind.fill('ALPHA')
   await expect(workingCopy.getByRole('search').getByRole('status')).toHaveText('1 / 2')
-  await editorFind.press('Escape')
+  await editor.press('Escape')
   await expect(editor).toBeFocused()
   await expect(editor).toHaveValue('alpha\nbeta\nalpha\n')
+})
+
+test('find includes file references in rendered checkout Markdown', async ({ page, project, agent }) => {
+  agent.script('Write a guide.', [
+    { run: "printf 'See [data.csv](data.csv) here.\\n' > guide.md && printf 'a,b\\n' > data.csv" },
+    { say: 'Open <file path="guide.md" />.' },
+  ])
+  await project.open(page)
+  await send(page, 'Write a guide.')
+  await page.getByRole('button', { name: /guide\.md/ }).click()
+  const guide = page.getByRole('region', { name: /^guide\.md/ })
+  await guide.getByRole('button', { name: /data\.csv/ }).focus()
+  await page.keyboard.press('ControlOrMeta+f')
+  await guide.getByRole('searchbox').fill('See data.csv here')
+  await expect(guide.getByRole('search').getByRole('status')).toHaveText('1 / 1')
+})
+
+test('saving a TeX edit while finding keeps the source visible', async ({ page, launchOrx, agent }) => {
+  const pdf = await page.pdf()
+  const orx = await launchOrx({ seed(root) {
+    writeFileSync(path.join(root, 'sample.pdf'), pdf)
+    writeFileSync(path.join(root, 'bin', 'pdflatex'), '#!/bin/sh\nexit 0\n', { mode: 0o755 })
+    writeFileSync(path.join(root, 'bin', 'latexmk'), [
+      '#!/bin/sh',
+      'for arg do case "$arg" in -output-directory=*) out=${arg#*=} ;; esac; done',
+      `cp '${root}/sample.pdf' "$out/draft.pdf"`,
+    ].join('\n'), { mode: 0o755 })
+  } })
+  await orx.onboard()
+  const project = await orx.createProject('draft')
+  agent.script('Write a draft.', [
+    { run: "printf 'Original draft.\\n' > draft.tex" },
+    { say: 'Open <file path="draft.tex" />.' },
+  ])
+  await project.open(page)
+  await send(page, 'Write a draft.')
+  await page.getByRole('button', { name: /draft\.tex/ }).click()
+  const file = page.getByRole('region', { name: /^draft\.tex/ })
+  await file.getByRole('button', { name: 'View source' }).click()
+  const editor = file.getByRole('textbox', { name: 'draft.tex' })
+  await editor.fill('Revised draft.')
+  const compile = page.waitForResponse((response) => response.url().endsWith('/file/latex'))
+  await editor.press('ControlOrMeta+f')
+  expect((await (await compile).json()).ok).toBe(true)
+  const find = file.getByRole('searchbox')
+  await find.fill('Revised')
+  await expect(file.getByRole('search').getByRole('status')).toHaveText('1 / 1')
+  await find.press('Escape')
+  await expect(editor).toBeFocused()
+  await expect(editor).toHaveValue('Revised draft.')
 })
 
 test('file citations in chat and experiment descriptions open existing artifacts and never missing ones', async ({ page, project, agent, orx }) => {
@@ -138,6 +198,24 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
 
   const message = page.locator('.md').filter({ hasText: 'Built' })
   const paper = page.getByText('Attention is enough.', { exact: true })
+  await test.step('find from the focused HTML preview opens its source', async () => {
+    await message.getByRole('button', { name: /dash\.html/ }).click()
+    const file = page.getByRole('region', { name: /^dash\.html/ })
+    const contents = file.frameLocator('iframe').getByRole('link', { name: 'contents' })
+    await contents.focus()
+    await contents.press('ControlOrMeta+f')
+    const search = file.getByRole('searchbox')
+    await expect(search).toBeFocused()
+    await search.fill('margin-top:200vh')
+    await expect(file.getByRole('search').getByRole('status')).toHaveText('1 / 1')
+    await file.getByRole('button', { name: 'Rendered view' }).click()
+    await expect(search).toHaveCount(0)
+    await contents.focus()
+    await contents.press('ControlOrMeta+f')
+    await expect(search).toBeFocused()
+    await search.press('Escape')
+    await file.getByRole('button', { name: 'Rendered view' }).click()
+  })
   await test.step('a relative link in the file pane opens its file', async () => {
     await message.getByRole('button', { name: /dash\.html/ }).click()
     const pane = page.getByRole('region', { name: /^dash\.html/ }).frameLocator('iframe')

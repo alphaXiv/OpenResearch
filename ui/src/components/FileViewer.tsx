@@ -45,6 +45,7 @@ import {
 import { CodeView } from "./CodeView";
 import { CodeEditor } from "./CodeEditor";
 import { FileFind } from "./FileFind";
+import { appHotkeys } from "../hotkeys";
 import { commandRegion, subscribeCommandRegion } from "../keyboardRegion";
 import { ArtifactMarkdown } from "./ArtifactsTab";
 import type { TabOpenIntent } from "../tabPreview";
@@ -355,12 +356,14 @@ export function FileViewer({
   };
 
   const liveTex = isLatex && onDisk && !viaPrunedWorktree;
+  const [findOpen, setFindOpen] = useState(false);
   const latex = useLatexCompile({
     projectId,
     filePath,
     sessionId,
     enabled: liveTex,
     autoRun,
+    revealOnCompile: !findOpen,
     onManualAction: activate,
     ready: data != null && !data.notFound,
     source: editable ? draft : (data?.content ?? ""),
@@ -390,20 +393,20 @@ export function FileViewer({
     !showingPdf;
   const canCopyContents = data !== null && !data.notFound && !data.binary && !mediaKind && !showingPdf;
   const canSelectContents = canCopyContents && !showingEditor && (!(isHtml || isCsv) || showSource);
-  const [findOpen, setFindOpen] = useState(false);
   const findInput = useRef<HTMLInputElement>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const region = useSyncExternalStore(subscribeCommandRegion, commandRegion);
-  useHotkey("Mod+F", () => {
+  const openFind = () => {
+    if ((isHtml || isCsv) && !showSource) onShowSourceChange?.(true);
     if (findOpen) {
       findInput.current?.focus();
       findInput.current?.select();
       return;
     }
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if ((isHtml || isCsv) && !showSource) onShowSourceChange?.(true);
     setFindOpen(true);
-  }, { enabled: canCopyContents && region === "right", ignoreInputs: false, requireReset: true, conflictBehavior: "allow" });
+  };
+  useHotkey(appHotkeys["chat.find"], openFind, { enabled: canCopyContents && region === "right", capture: true, ignoreInputs: false, requireReset: true, conflictBehavior: "allow" });
 
   const copyContents = async () => {
     if (!data) return;
@@ -605,7 +608,7 @@ export function FileViewer({
             }
             data-tip-align="end"
             aria-label={latex.showPdf ? m.common_view_source() : m.file_viewer_show_compiled_pdf()}
-            onClick={() => latex.setShowPdf(!latex.showPdf)}
+            onClick={() => { setFindOpen(false); latex.setShowPdf(!latex.showPdf); }}
           >
             {latex.showPdf ? (
               <Code size={14} />
@@ -650,7 +653,10 @@ export function FileViewer({
             data-tip={showSource ? m.common_rendered_view() : m.common_view_source()}
             data-tip-align="end"
             aria-label={showSource ? m.common_rendered_view() : m.common_view_source()}
-            onClick={() => onShowSourceChange?.(!showSource)}
+            onClick={() => {
+              if (showSource && (isHtml || isCsv)) setFindOpen(false);
+              onShowSourceChange?.(!showSource);
+            }}
           >
             <Code size={14} />
           </IconButton>
@@ -794,7 +800,7 @@ export function FileViewer({
         </div>
       )}
       {findOpen && canCopyContents && (
-        <FileFind key={`${sourceKey}:${showSource}:${showingEditor}`} bodyRef={bodyRef} inputRef={findInput} content={showingEditor ? draft : data.content} onClose={() => {
+        <FileFind key={`${sourceKey}:${showSource}:${showingEditor}`} bodyRef={bodyRef} inputRef={findInput} active={region === "right"} content={showingEditor ? draft : data.content} onClose={() => {
           setFindOpen(false);
           const target = returnFocus.current;
           if (target?.isConnected && target !== document.body) target.focus();
@@ -906,6 +912,7 @@ export function FileViewer({
             name={filePath}
             resolveSrc={resolveAssetSrc}
             onOpenLink={onOpenFile && openHtmlLink}
+            onFind={openFind}
           />
         ) : isCsv && !showSource ? (
           <CsvTable

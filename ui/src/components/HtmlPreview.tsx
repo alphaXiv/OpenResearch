@@ -143,6 +143,15 @@ const LINK_SCRIPT = `<script>
   });
 </script>`;
 
+const FIND_SCRIPT = `<script>
+  if (navigator.userActivation) window.addEventListener("keydown", (event) => {
+    const mod = navigator.platform.startsWith("Mac") ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (!mod || event.shiftKey || event.altKey || event.isComposing || event.key.toLowerCase() !== "f") return;
+    event.preventDefault();
+    window.parent.postMessage({type: "orx-html-find"}, "*");
+  }, true);
+</script>`;
+
 async function completeSource(
   html: string,
   truncated: boolean,
@@ -167,6 +176,7 @@ export function HtmlPreview({
   name,
   resolveSrc,
   onOpenLink,
+  onFind,
   fitContent = false,
 }: {
   html: string;
@@ -175,9 +185,11 @@ export function HtmlPreview({
   name: string;
   resolveSrc: (src: string) => string | null;
   onOpenLink?: (href: string) => void;
+  onFind?: () => void;
   fitContent?: boolean;
 }) {
-  const prepared = useMemo<{ inputs: unknown[]; page: { source: string; partial: boolean } | null }>(() => ({ inputs: [html, truncated, url, resolveSrc, fitContent], page: null }), [html, truncated, url, resolveSrc, fitContent]);
+  const findable = Boolean(onFind);
+  const prepared = useMemo<{ inputs: unknown[]; page: { source: string; partial: boolean } | null }>(() => ({ inputs: [html, truncated, url, resolveSrc, fitContent, findable], page: null }), [html, truncated, url, resolveSrc, fitContent, findable]);
   const [page, setPage] = useState<{ source: string; partial: boolean } | null>(null);
   const frame = useRef<HTMLIFrameElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
@@ -188,13 +200,17 @@ export function HtmlPreview({
 
   const onOpenLinkRef = useRef(onOpenLink);
   onOpenLinkRef.current = onOpenLink;
+  const onFindRef = useRef(onFind);
+  onFindRef.current = onFind;
   useEffect(() => {
     const follow = ({ source, data }: MessageEvent<unknown>) => {
       if (source !== frame.current?.contentWindow || typeof data !== "object" || data === null
-        || !("type" in data) || data.type !== "orx-html-link" || !("href" in data) || typeof data.href !== "string") return;
+        || !("type" in data)) return;
       // The frame's scripts can post this unprompted: a click in it both focuses it and activates this page.
       // Older WebKit has no userActivation: refuse rather than trust the frame.
       if (document.activeElement !== frame.current || !("userActivation" in navigator) || !navigator.userActivation.isActive) return;
+      if (data.type === "orx-html-find") { onFindRef.current?.(); return; }
+      if (data.type !== "orx-html-link" || !("href" in data) || typeof data.href !== "string") return;
       const href = withScheme(data.href);
       if (OPENABLE.test(href)) window.open(href, "_blank", "noopener,noreferrer");
       else if (!isExternalMarkdownTarget(href)) onOpenLinkRef.current?.(href);
@@ -240,7 +256,7 @@ export function HtmlPreview({
     setMetricPicker(null);
     void completeSource(html, truncated, url, controller.signal)
       .then(async ({ text, partial }) => ({
-        source: await assembleDocument(text, resolveSrc, controller.signal) + LINK_SCRIPT + (fitContent ? `<script>
+        source: await assembleDocument(text, resolveSrc, controller.signal) + LINK_SCRIPT + (findable ? FIND_SCRIPT : "") + (fitContent ? `<script>
           new ResizeObserver(() => parent.postMessage({type: "orx-html-size", height: document.body.scrollHeight}, "*")).observe(document.body);
           const metricSelect = document.querySelector('#metrics');
           if (document.querySelector('#data') && document.querySelector('#chart') && metricSelect instanceof HTMLSelectElement && metricSelect.options.length > 1) {
@@ -268,7 +284,7 @@ export function HtmlPreview({
       cancelled = true;
       controller.abort();
     };
-  }, [html, truncated, url, resolveSrc, fitContent, prepared]);
+  }, [html, truncated, url, resolveSrc, fitContent, findable, prepared]);
 
   useLayoutEffect(() => {
     const element = viewport.current;

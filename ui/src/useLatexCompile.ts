@@ -39,6 +39,7 @@ export function useLatexCompile({
   sessionId,
   enabled,
   autoRun = true,
+  revealOnCompile,
   onManualAction,
   ready,
   source,
@@ -48,6 +49,7 @@ export function useLatexCompile({
   sessionId?: string;
   enabled: boolean;
   autoRun?: boolean;
+  revealOnCompile: boolean;
   onManualAction?: () => void;
   ready: boolean;
   source: string;
@@ -74,6 +76,8 @@ export function useLatexCompile({
 
   const sourceRef = useRef(source);
   sourceRef.current = source;
+  const revealOnCompileRef = useRef(revealOnCompile);
+  revealOnCompileRef.current = revealOnCompile;
 
   // The in-flight guard lives in a ref, not in a setState updater: React
   // double-invokes updaters under StrictMode, so a guard inside one lets two
@@ -101,7 +105,7 @@ export function useLatexCompile({
           setBuiltWithErrors(result.hadErrors);
           setNote(result.note);
           if (result.hadErrors) setLog(result.log.trim() || null);
-          showPdfPane(true);
+          if (revealOnCompileRef.current) showPdfPane(true);
           return;
         }
         setCompiled(null);
