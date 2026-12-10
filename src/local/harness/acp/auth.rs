@@ -34,10 +34,6 @@ pub(super) async fn detect(definition: &Definition, info: &mut HarnessInfo) {
                 .await
                 .map(|output| devin_status(&output.stdout))
                 .unwrap_or(Status::Unknown),
-            "kiro-cli" => native_result(&definition.executable, &["whoami", "--format", "json"])
-                .await
-                .map(kiro_status)
-                .unwrap_or(Status::Unknown),
             "kimi" => {
                 let status = config_auth::kimi(&context);
                 if status == Status::Keyring {
@@ -82,7 +78,6 @@ pub(super) async fn detect(definition: &Definition, info: &mut HarnessInfo) {
     let setup = match logo.as_str() {
         "dsh" => "Configure the selected provider in DeepSeek Harness's Models settings. The default ACP provider needs DEEPSEEK_API_KEY.",
         "devin" => "Run `devin auth login`, then re-check.",
-        "kiro-cli" => "Run `kiro-cli login`, then re-check.",
         "kimi" => "Run `kimi login`, or configure the selected provider's API key, then re-check.",
         "mcode" => "Run `mcode login --region global`, or configure a provider with `mcode provider`, then re-check.",
         "pi-acp" => "Run `pi` and use `/login`, or configure a provider API key or local model, then re-check.",
@@ -114,18 +109,13 @@ pub(super) async fn detect(definition: &Definition, info: &mut HarnessInfo) {
 }
 
 async fn native_output(executable: &str, args: &[&str]) -> Option<std::process::Output> {
-    native_result(executable, args)
-        .await
-        .filter(|output| output.status.success())
-}
-
-async fn native_result(executable: &str, args: &[&str]) -> Option<std::process::Output> {
     let mut command = super::super::managed::command(&executable_path(executable)?);
     command.args(args).stdin(std::process::Stdio::null());
     command.env("NO_COLOR", "1");
-    detect_spawn_output_timed(command, Duration::from_secs(20))
+    let output = detect_spawn_output_timed(command, Duration::from_secs(20))
         .await?
-        .ok()
+        .ok()?;
+    output.status.success().then_some(output)
 }
 
 async fn deepseek(definition: &Definition) -> Status {
@@ -210,19 +200,6 @@ async fn kimi_keyring(definition: &Definition, context: &Context) -> Status {
             .map(|token| config_auth::oauth_status(&token))
             .unwrap_or(Status::Unknown),
         _ => Status::Unknown,
-    }
-}
-
-fn kiro_status(output: std::process::Output) -> Status {
-    let Ok(account) = serde_json::from_slice::<Value>(&output.stdout) else {
-        return Status::Unknown;
-    };
-    if output.status.success() && account["accountType"].is_string() {
-        Status::Configured
-    } else if account.get("account") == Some(&Value::Null) {
-        Status::Missing
-    } else {
-        Status::Unknown
     }
 }
 

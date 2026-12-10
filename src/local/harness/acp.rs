@@ -137,7 +137,10 @@ impl Harness for Acp {
                             .as_str()
                             .map(str::to_owned)
                     });
-                auth::detect(&self.0, &mut info).await;
+                let kiro = info.logo.as_deref() == Some("kiro-cli");
+                if !kiro {
+                    auth::detect(&self.0, &mut info).await;
+                }
                 match crate::local::acp::discover_models(&self.0).await {
                     Ok(configuration) => {
                         info.configured_model = current_model(&configuration).map(str::to_owned);
@@ -145,6 +148,20 @@ impl Harness for Acp {
                         if !models.is_empty() {
                             info.models = models;
                         }
+                    }
+                    Err(error) if kiro => {
+                        info.agent_ready = false;
+                        if error
+                            .downcast_ref::<agent_client_protocol::Error>()
+                            .is_some_and(|rpc| {
+                                rpc.code == agent_client_protocol::ErrorCode::AuthRequired
+                            })
+                        {
+                            info.auth_state = super::detect::HarnessAuthState::NeedsLogin;
+                        } else {
+                            info.auth_check_failed = true;
+                        }
+                        info.agent_note = Some(error.to_string());
                     }
                     Err(error) => {
                         if info.agent_ready {

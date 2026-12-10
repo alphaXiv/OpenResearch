@@ -1045,9 +1045,7 @@ async fn connect(
         .and_then(|name| name.to_str())
     {
         Some("grok") if definition.arguments == ["agent", "stdio"] => delegated.set_agent("grok"),
-        Some("kiro-cli") if definition.arguments.first().is_some_and(|arg| arg == "acp") => {
-            delegated.set_agent("kiro-cli");
-        }
+        Some("kiro-cli") if definition.arguments == ["acp"] => delegated.set_agent("kiro-cli"),
         _ => {}
     }
     let request_tools = delegated.clone();
@@ -1108,7 +1106,7 @@ async fn connect(
             )
             .on_receive_request(
                 async move |request: UntypedMessage, responder, connection| {
-                    if request.method.starts_with('_') {
+                    if request.method == "_kiro/terminal/shell_type" {
                         return responder.respond_with_error(agent_client_protocol::Error::method_not_found());
                     }
                     if !requests.owns(&request.params) {

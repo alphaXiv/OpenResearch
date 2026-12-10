@@ -102,13 +102,9 @@ async function prompt(request: Message) {
 }
 
 async function start(request: Message) {
+  const errorCode = Number(process.argv.find(arg => arg.startsWith('--session-error='))?.split('=')[1])
+  if (errorCode) return send({ id: request.id, error: { code: errorCode, message: 'Cannot open session' } })
   const sessionId = `e2e-${crypto.randomUUID()}`
-  if (process.argv.includes('--probe-extension')) {
-    const probe = await ask('_example/optional_method', { sessionId })
-    if (probe.error?.code !== -32601) {
-      return send({ id: request.id, error: { code: -32603, message: 'Expected Method not found for the optional extension' } })
-    }
-  }
   if (!request.params?.mcpServers?.length) oneShots.add(sessionId)
   else if (control) {
     const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }

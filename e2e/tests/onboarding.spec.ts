@@ -15,7 +15,7 @@ test('a first run connects an agent, creates a project and streams its first rep
     await wizard.getByRole('button', { name: 'Custom ACP agent' }).click()
     const dialog = page.getByRole('dialog', { name: 'Connect a coding agent' })
     await dialog.getByRole('textbox', { name: 'Name' }).fill('E2E Agent')
-    await dialog.getByRole('textbox', { name: 'Launch command' }).fill(`${process.execPath} ${FAKE_AGENT} --probe-extension`)
+    await dialog.getByRole('textbox', { name: 'Launch command' }).fill(`${process.execPath} ${FAKE_AGENT}`)
     await dialog.getByRole('button', { name: 'Test connection' }).click()
     await expect(dialog.getByRole('status')).toHaveText('Connected · 1.0.0')
     await dialog.getByRole('button', { name: 'Save' }).click()
@@ -66,32 +66,21 @@ test('a first run connects an agent, creates a project and streams its first rep
   })
 })
 
-test('Kiro signs in through onboarding and distinguishes failed account checks from signing out', async ({ page, launchOrx }) => {
+test('Kiro signs in through onboarding before selecting a model', async ({ page, launchOrx }) => {
   const orx = await launchOrx({
     seed(root) {
       writeFileSync(path.join(root, 'bin', 'kiro-cli'), `#!/bin/sh
-case "$*" in
-  'whoami --format json')
-    if [ -f "$0.failed" ]; then exit 2; fi
-    if [ -f "$0.account" ]; then cat "$0.account"; else echo '{"account":null}'; exit 1; fi ;;
+case "$1" in
   login)
     echo 'Press Enter to sign in'
     read -r answer || exit 1
-    echo '{"accountType":"BuilderId"}' > "$0.account" ;;
-  acp) exec '${process.execPath}' '${FAKE_AGENT}' ;;
-  --version) echo 'kiro-cli 3.8.2' ;;
+    echo 0 > "$0.status" ;;
+  acp) exec '${process.execPath}' '${FAKE_AGENT}' --session-error="$(cat "$0.status" 2>/dev/null || echo -32000)" ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o755 })
     },
   })
-  const account = async () => {
-    const response = await page.request.get(`${orx.url}/api/harnesses?refresh=1&retry=1`)
-    expect(response.ok()).toBe(true)
-    const { harnesses } = await response.json()
-    return harnesses.find((h: { name: string }) => h.name === 'Kiro CLI')
-  }
-  expect(await account()).toMatchObject({ authState: 'needsLogin', agentReady: false })
   await page.goto(orx.url)
   await page.getByRole('button', { name: 'Continue' }).click()
   await page.getByRole('button', { name: /^Other providers/ }).click()
@@ -103,12 +92,10 @@ esac
   await expect(terminal).toContainText('Press Enter to sign in')
   await terminal.getByRole('textbox').press('Enter')
   await expect(page.getByRole('dialog', { name: 'Models from Kiro CLI' })).toBeVisible()
-  expect(await account()).toMatchObject({ authState: 'ready', agentReady: true })
-
-  const cli = path.join(orx.root, 'bin', 'kiro-cli')
-  writeFileSync(`${cli}.failed`, '')
-  expect(await account()).toMatchObject({ authState: 'unknown', authCheckFailed: true })
-  unlinkSync(`${cli}.failed`)
-  writeFileSync(`${cli}.account`, 'invalid JSON')
-  expect(await account()).toMatchObject({ authState: 'unknown', authCheckFailed: true })
+  writeFileSync(path.join(orx.root, 'bin', 'kiro-cli.status'), '-32603')
+  const response = await page.request.get(`${orx.url}/api/harnesses?refresh=1&retry=1`)
+  expect(response.ok()).toBe(true)
+  expect((await response.json()).harnesses).toContainEqual(expect.objectContaining({
+    name: 'Kiro CLI', authState: 'unknown', agentReady: false, authCheckFailed: true,
+  }))
 })
