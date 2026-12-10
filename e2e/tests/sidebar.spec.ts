@@ -114,6 +114,51 @@ for (const platform of [
   })
 }
 
+test('side chats retain a single header rename action and their list menu', async ({ page, project, orx }) => {
+  const created = await page.request.post(`${orx.url}/api/chat/sessions`, { data: { projectId: project.id } })
+  expect(created.ok()).toBe(true)
+  const { session: parent } = await created.json()
+  const named = await page.request.patch(`${orx.url}/api/chat/sessions/${parent.id}`, { data: { title: 'Main conversation' } })
+  expect(named.ok()).toBe(true)
+  const child = await page.request.post(`${orx.url}/api/chat/sessions/${parent.id}/side`, { data: {} })
+  expect(child.ok()).toBe(true)
+  const { session } = await child.json()
+  const childNamed = await page.request.patch(`${orx.url}/api/chat/sessions/${session.id}`, { data: { title: 'Side conversation' } })
+  expect(childNamed.ok()).toBe(true)
+  await project.open(page)
+  await page.getByRole('complementary').getByRole('button', { name: /^Main conversation/ }).click()
+  const picker = page.getByRole('dialog', { name: /^Side chats/ })
+  await page.getByRole('button', { name: 'Side chat', exact: true }).press('ArrowDown')
+  await picker.getByRole('button', { name: /^Side conversation/ }).click()
+
+  const side = page.locator('[data-side-chat]')
+  const rename = side.getByRole('button', { name: 'Rename side chat', exact: true })
+  await expect(rename).toHaveCount(1)
+  await expect(side.getByRole('button', { name: 'Rename', exact: true })).toHaveCount(0)
+  await rename.click()
+  const input = side.getByRole('textbox', { name: 'Side chat title', exact: true })
+  await expect(input).toBeFocused()
+  await input.fill('Renamed side conversation')
+  await input.press('Enter')
+  await expect(side.locator('.chat-header').getByText('Renamed side conversation', { exact: true })).toBeVisible()
+  await expect(rename).toBeFocused()
+  await rename.click()
+  await input.fill('Discard this side chat name')
+  await input.press('Escape')
+  await expect(input).toBeHidden()
+  await expect(side.locator('.chat-header').getByText('Renamed side conversation', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Side chat', exact: true }).press('ArrowDown')
+  await picker.getByRole('button', { name: 'Options for Renamed side conversation', exact: true }).click()
+  await expect(picker.getByRole('menuitem', { name: 'Rename', exact: true })).toBeVisible()
+  await expect(picker.getByRole('menuitem', { name: 'Delete', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect.poll(async () => {
+    const response = await page.request.get(`${orx.url}/api/chat/sessions/${session.id}`)
+    return (await response.json()).session.title
+  }).toBe('Renamed side conversation')
+})
+
 test('the open chat title supports double-click, keyboard editing and cancellation', async ({ page, project, agent, orx }) => {
   agent.script('Edit the open chat.', [{ say: 'The chat is ready.' }])
   await project.open(page)

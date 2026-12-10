@@ -150,13 +150,16 @@ fn long_paths() -> &'static [&'static str] {
 
 #[cfg(not(windows))]
 pub fn git_command() -> Command {
-    crate::process::command("git")
+    let mut command = crate::process::command("git");
+    command.stdin(Stdio::null());
+    command
 }
 
 #[cfg(windows)]
 pub fn git_command() -> Command {
     use std::os::windows::process::CommandExt;
     let mut command = crate::process::command("git");
+    command.stdin(Stdio::null());
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     command
 }

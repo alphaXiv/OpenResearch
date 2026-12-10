@@ -646,6 +646,17 @@ export const mutRefreshUsage = mutations.define({
   refetchOnSuccess: false,
 });
 
+export const mutClearUsageLimit = mutations.define({
+  id: "usage/limit/clear",
+  mutate: (ws: Workspace, harness: string, profile: string | null | undefined) =>
+    ws.api.clearUsageLimit({ harness, profile: profile ?? null }),
+  optimistic: () => {},
+  key: ({ args: [ws, harness, profile] }) => [ws.identity, harness, profile ?? ""],
+  describe: "clear the usage limit",
+  describeResult: null,
+  refetchOnSuccess: false,
+});
+
 export const mutRetryEngineHost = mutations.define({
   id: "settings/engine-host-retry",
   mutate: (ws: Workspace, alias: string) => ws.api.retryEngineHost(alias),

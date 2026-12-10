@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import * as m from "../paraglide/messages.js";
 import { EscapeScope } from "./EscapeScope";
 
-export function SessionTitleInput({ title, className, onRename, onClose }: {
+export function SessionTitleInput({ title, label = m.chat_panel_session_title(), className, onRename, onClose }: {
   title: string | null;
+  label?: string;
   className: string;
   onRename: (title: string) => void;
   onClose: (restoreFocus: boolean) => void;
@@ -30,7 +31,7 @@ export function SessionTitleInput({ title, className, onRename, onClose }: {
       <input
         ref={inputRef}
         className={className}
-        aria-label={m.chat_panel_session_title()}
+        aria-label={label}
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onClick={(event) => event.stopPropagation()}
