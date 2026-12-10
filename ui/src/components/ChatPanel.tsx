@@ -35,7 +35,7 @@ import { LibraryPicker } from "./LibraryPicker";
 import { ProjectInfoCard } from "./ProjectInfoCard";
 import { PendingProjectMove, projectLabel, showCreateProject } from "./NoProject";
 import { mutCreateScratchProject, mutUpdateProject } from "../queries/projects";
-import { mutSetChatLitSources } from "../queries/settings";
+import { mutSetChatLitSources, mutClearUsageLimit } from "../queries/settings";
 import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
 import { MachineIcon, useMachineUiState } from "./RemoteIcon";
 import { ProjectIconTile, initialsMark } from "./ProjectIcon";
@@ -6885,6 +6885,14 @@ export function ChatPanel({
     activeHarness && entry.harness === activeHarness.id && (entry.profile ?? null) === (activeHarness.profile?.id ?? null);
   const usageLimit = usage?.limits?.find(accountOf);
   const limitTimerStopped = openSession?.limitTimerStopped ?? false;
+  const limitTurn = messages.at(-1)?.parts
+    .find((part) => isTurnStatusPart(part) && isUsageLimitPart(part))?.state?.input;
+  const limitRetry = usageLimit && activeHarness && limitTurn?.turnId && limitTurn.recoveryAction
+    && (!limitTurn.harness
+      || (limitTurn.harness === activeHarness.id && (limitTurn.profile ?? null) === (activeHarness.profile?.id ?? null)))
+    ? { turnId: limitTurn.turnId, action: limitTurn.recoveryAction }
+    : undefined;
+  const clearLimit = useMutate(mutClearUsageLimit);
 
   const compaction = messages.at(-1)?.parts.find((part) => part.tool === "compacted")?.state?.status;
   const compacting = compaction === "running" || (compaction === "completed" && !usageLimit && !limitTimerStopped);
@@ -8805,6 +8813,15 @@ export function ChatPanel({
               stopped={limitTimerStopped}
               queued={queued.length}
               plan={usage?.plans?.find(accountOf)}
+              retry={limitRetry && {
+                run: () => void recoverFailedTurn(limitRetry.turnId, limitRetry.action),
+                busy: busy || recoveringTurnId !== null,
+                recovering: recoveringTurnId === limitRetry.turnId,
+              }}
+              clear={!limitRetry && usageLimit && activeHarness ? {
+                run: () => { clearLimit.run(workspace, activeHarness.id, activeHarness.profile?.id); },
+                busy: clearLimit.isPending,
+              } : undefined}
             />
           )}
           {dockedSwarmProposal && (
