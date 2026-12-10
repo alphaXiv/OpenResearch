@@ -10,6 +10,7 @@ import {
 } from "react";
 import { WorkspaceDomContext } from "./WorkspaceDom";
 import { useWorkspace } from "./workspace";
+import { showChatUnlockDialog } from "./chatLockDialog";
 
 import { EscapeScope } from "./components/EscapeScope";
 import { navigateKeyboardList } from "./keyboardNavigation";
@@ -18,6 +19,7 @@ import { chatSearchRanges } from "./chatSearch";
 import { useQuery } from "@tanstack/react-query";
 import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "./queries/projects";
 import { mutUpdateUiState } from "./queries/settings";
+import { mutDeleteChatSession, mutPatchChatSession } from "./queries/chat";
 import type { Viewport } from "@xyflow/react";
 
 import { useBlocker, useRouter, useRouterState } from "@tanstack/react-router";
@@ -140,7 +142,7 @@ import { WorkspaceConnection } from "./components/WorkspaceConnection";
 import { useMachines } from "./machineSelection";
 import { delegateModelLabel } from "./delegates";
 import { useModelName } from "./components/pickerAgents";
-import type { SwarmMember } from "./api";
+import type { ChatSession, SwarmMember } from "./api";
 import { AgentShapeMark } from "./components/swarm/AgentShapeMark";
 import {
   SwarmBoardContext,
@@ -1486,6 +1488,26 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     });
   }, [closeSwarmTab, createSwarm, isCurrentScope, openStartedSwarm, openSwarmTab, workspaceScope]);
 
+  const renameSideChat = useCallback((session: ChatSession, title: string) => {
+    mutPatchChatSession.run(workspace, session, { title });
+  }, [workspace]);
+  const deleteSideChat = useCallback((session: ChatSession) => {
+    if (session.locked) {
+      showChatUnlockDialog(workspace, session);
+      return;
+    }
+    showConfirmDialog({
+      title: m.side_chat_delete(),
+      description: m.side_chat_delete_confirm({ title: autoDir(session.title?.trim() || m.side_chat_untitled()) }),
+      confirmLabel: m.chat_panel_delete(),
+      destructive: true,
+      onCancel: "close",
+      onConfirm: async () => {
+        await mutDeleteChatSession.runAsHeadlessPromise(workspace, session, {});
+      },
+    });
+  }, [showConfirmDialog, workspace]);
+
   const startSideChat = useCallback(async (parentSessionId: string, question: string) => {
     if (!question.trim()) {
       focusSideTab(null);
@@ -2230,6 +2252,8 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             onSideChat={activeSessionId ? () => void startSideChat(activeSessionId, "") : undefined}
             sessions={sessionsQuery.data ?? []}
             onSelectSideChat={focusSideTab}
+            onRenameSideChat={renameSideChat}
+            onDeleteSideChat={deleteSideChat}
             onOpenDelegate={openDelegate}
           />
         )}

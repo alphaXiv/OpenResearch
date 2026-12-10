@@ -1367,6 +1367,7 @@ fn router(
         .route("/api/usage", get(usage::usage))
         .route("/api/usage/refresh", post(usage::refresh))
         .route("/api/usage/reset", post(usage::reset))
+        .route("/api/usage/limit/clear", post(usage::clear_limit))
         .route(
             "/api/usage/antigravity-invocations",
             post(usage::record_antigravity_invocation),

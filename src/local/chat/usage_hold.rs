@@ -36,23 +36,25 @@ impl ChatHost {
     }
 
     pub(crate) fn lift_usage_limit(self: &Arc<Self>, account: Account<'_>) {
-        self.lift(account, None);
+        let (harness, _) = account;
+        if let Err(error) = self.clear_usage_limit(account) {
+            eprintln!("orx up: could not clear {harness}'s usage limit: {error:#}");
+        }
     }
 
-    fn lift(self: &Arc<Self>, account: Account<'_>, reset_at: Option<i64>) {
+    pub(crate) fn clear_usage_limit(self: &Arc<Self>, account: Account<'_>) -> Result<()> {
+        self.lift(account, None)
+    }
+
+    fn lift(self: &Arc<Self>, account: Account<'_>, reset_at: Option<i64>) -> Result<()> {
         let (harness, profile) = account;
         let lifted =
-            Store::open().and_then(|store| store.clear_usage_limit(harness, profile, reset_at));
-        match lifted {
-            Ok(Some(limit)) => {
-                self.emit_event("usage.changed", json!({}));
-                self.release_account(limit);
-            }
-            Ok(None) => {}
-            Err(error) => {
-                eprintln!("orx up: could not clear {harness}'s usage limit: {error:#}")
-            }
+            Store::open().and_then(|store| store.clear_usage_limit(harness, profile, reset_at))?;
+        if let Some(limit) = lifted {
+            self.emit_event("usage.changed", json!({}));
+            self.release_account(limit);
         }
+        Ok(())
     }
 
     pub(crate) fn arm_usage_limits(self: &Arc<Self>) {
@@ -79,10 +81,15 @@ impl ChatHost {
             if host.exiting.load(std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
-            host.lift(
+            if let Err(error) = host.lift(
                 (limit.harness.as_str(), limit.profile.as_deref()),
                 Some(limit.reset_at),
-            );
+            ) {
+                eprintln!(
+                    "orx up: could not clear {}'s usage limit: {error:#}",
+                    limit.harness
+                );
+            }
         });
     }
 

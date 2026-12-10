@@ -123,22 +123,22 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
     data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
-    async onboard() {
+    async onboard(prefix = '') {
       const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
-      const { id: harness } = await api<{ id: string }>('/api/harnesses/acp', agent)
+      const { id: harness } = await api<{ id: string }>(`${prefix}/api/harnesses/acp`, agent)
       let model: string | undefined
       await expect
         .poll(
           async () => {
-            const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
+            const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>(`${prefix}/api/harnesses`)
             model = harnesses.find((h) => h.id === harness)?.defaultModel
             return model
           },
           { message: `${agent.name} reports its default model`, timeout: 30_000 },
         )
         .toBeTruthy()
-      await api('/api/onboarding/complete', { harness, model })
-      await api('/api/settings/ui-state', { tourCompleted: true })
+      await api(`${prefix}/api/onboarding/complete`, { harness, model })
+      await api(`${prefix}/api/settings/ui-state`, { tourCompleted: true })
     },
     async createProject(name: string): Promise<Project> {
       const path = `${home}/projects/${name}`

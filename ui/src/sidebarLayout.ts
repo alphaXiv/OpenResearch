@@ -1,4 +1,4 @@
-import type { ChatSession, Project, RemoteSessionStatus } from "./api";
+import type { ChatSession, Project, RemoteSessionInfo, RemoteSessionStatus } from "./api";
 import type { ShownRun } from "./runMonitor/types";
 import type { Workspace } from "./workspace";
 
@@ -22,6 +22,7 @@ export type SidebarRow =
   | { kind: "inbox"; section: "inbox" | "working"; machine: SidebarMachine | null; project: Project; session: ChatSession; run: ShownRun | null; swarm?: boolean }
   | { kind: "done"; machine: SidebarMachine | null; project: Project; session: ChatSession }
   | { kind: "machine"; machine: SidebarMachine; error: string }
+  | { kind: "host"; host: string; workspace: Workspace | null; session: RemoteSessionInfo | null; collapsed: boolean }
   | { kind: "spacer"; height: number }
   | { kind: "more"; machine?: SidebarMachine | null; project: Project }
   | { kind: "status"; machine?: SidebarMachine | null; project: Project; pending: boolean; error: boolean; retry: () => void; empty?: string };
