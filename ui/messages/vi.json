@@ -1,4 +1,9 @@
 {
+  "chat_lock": "Khóa cuộc trò chuyện",
+  "chat_unlock": "Mở khóa cuộc trò chuyện",
+  "chat_locked": "Đã khóa",
+  "chat_locked_delete_title": "Cuộc trò chuyện này đã khóa",
+  "chat_locked_delete_description": "Hãy mở khóa cuộc trò chuyện này trước khi xóa.",
   "workspace_active_experiments": "Các thí nghiệm đang hoạt động",
   "files_empty_description": "Các tệp trong không gian làm việc này sẽ xuất hiện ở đây. Yêu cầu agent tạo một tệp để bắt đầu.",
   "experiments_empty_description": "Các thí nghiệm và lượt chạy của chúng sẽ xuất hiện ở đây. Yêu cầu agent thiết lập thí nghiệm để bắt đầu.",

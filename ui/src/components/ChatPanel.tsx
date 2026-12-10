@@ -130,6 +130,8 @@ import {
   LibraryBig,
   Lightbulb,
   LogIn,
+  Lock,
+  LockOpen,
   MessageSquareQuote,
   MessagesSquare,
   Minimize2,
@@ -3760,6 +3762,7 @@ function SessionRow({
   onOpen,
   onRename,
   onSetArchived,
+  onSetLocked,
   onMarkBelowDone,
   onMoveToProject,
   onDelete,
@@ -3786,6 +3789,7 @@ function SessionRow({
   onOpen: () => void;
   onRename: (title: string) => void;
   onSetArchived: (archived: boolean) => void;
+  onSetLocked: (locked: boolean) => void;
   onMarkBelowDone?: () => void;
   onMoveToProject?: { label: string; run: () => void };
   onDelete: () => void;
@@ -3898,6 +3902,11 @@ function SessionRow({
     };
   }, [inbox, swarm, swarmDetailQuery.data]);
   const title = session.title?.trim() || m.chat_untitled();
+  const lockMark = session.locked ? (
+    <Tooltip content={m.chat_locked()} className="inline-flex shrink-0 text-subtext">
+      <Lock size={13} aria-hidden="true" />
+    </Tooltip>
+  ) : null;
   const attention = runMark === "waiting" ? m.chat_run_needs_attention() : runMark === "flagged" ? m.chat_run_flagged() : waiting ? m.chat_panel_waiting_for_your_input() : null;
   const sessionDescription = `${title} · ${harnessLabel(session.harness, session.harnessName)}${modelName ? ` · ${modelName}` : ""}${machineName ? ` · ${machineName}` : ""}${attention ? ` · ${attention}` : ""}`;
   const [editing, setEditing] = useState(false);
@@ -4140,6 +4149,7 @@ function SessionRow({
             <span className="inline-block align-top"><TitleReveal key={revealTitle ?? "static"} title={title} animate={revealTitle !== undefined} /></span>
           </span>
         )}
+        {lockMark}
         {flagMark}
         {!editing && <span className="session-logo shrink-0 text-xs tabular-nums text-muted">{timeAgo(session.updatedAt)}</span>}
         {!editing && (
@@ -4165,6 +4175,7 @@ function SessionRow({
                 <span className="inline-block align-top"><TitleReveal key={revealTitle ?? "static"} title={title} animate={revealTitle !== undefined} /></span>
               </span>
             )}
+            {lockMark}
             {flagMark}
             {!session.archived && !editing && (
               <button
@@ -4239,6 +4250,7 @@ function SessionRow({
           </span>
         </span>
       </>}
+      {plain && lockMark}
       {plain && swarm && !editing && openSwarmQuestionsTip && (
         <Tooltip
           content={openSwarmQuestionsTip}
@@ -4324,6 +4336,8 @@ function SessionRow({
           onClose={() => setMenuAt(null)}
           onRename={startEditing}
           onSetArchived={() => onSetArchived(!session.archived)}
+          locked={session.locked === true}
+          onSetLocked={() => onSetLocked(!session.locked)}
           onMarkBelowDone={onMarkBelowDone}
           onMoveToProject={onMoveToProject}
           onProjectSettings={project.unnamed ? undefined : onProjectSettings}
@@ -4336,13 +4350,15 @@ function SessionRow({
   );
 }
 
-function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived, onMarkBelowDone, onMoveToProject, onProjectSettings, onTurnOnStatus, onDelete }: {
+function SessionMenu({ at, label, archiveLabel, locked, onClose, onRename, onSetArchived, onSetLocked, onMarkBelowDone, onMoveToProject, onProjectSettings, onTurnOnStatus, onDelete }: {
   at: { x: number; y: number };
   label: string;
   archiveLabel: string;
+  locked: boolean;
   onClose: () => void;
   onRename: () => void;
   onSetArchived: () => void;
+  onSetLocked: () => void;
   onMarkBelowDone?: () => void;
   onMoveToProject?: { label: string; run: () => void };
   onProjectSettings?: () => void;
@@ -4375,6 +4391,10 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
               {onMoveToProject && <Menu.Item nativeButton render={item} onClick={onMoveToProject.run}>{onMoveToProject.label}</Menu.Item>}
               {onProjectSettings && <Menu.Item nativeButton render={item} onClick={onProjectSettings}>{m.sidebar_project_settings()}</Menu.Item>}
               {onTurnOnStatus && <Menu.Item nativeButton render={item} onClick={onTurnOnStatus}>{m.status_report_turn_on()}</Menu.Item>}
+              <Menu.Item nativeButton render={item} onClick={onSetLocked}>
+                {locked ? m.chat_unlock() : m.chat_lock()}
+                {locked ? <LockOpen size={13} aria-hidden="true" /> : <Lock size={13} aria-hidden="true" />}
+              </Menu.Item>
               <Menu.Separator className="my-1 border-t border-border" />
               <Menu.Item nativeButton render={<MenuItem size="compact" danger className="data-highlighted:bg-surface" />} onClick={onDelete}>{m.chat_panel_delete()}</Menu.Item>
             </Menu.Popup>
@@ -4396,6 +4416,7 @@ interface SidebarActions {
   openChatProjectSettings: (project: Project, machine: string | null) => void;
   rename: (session: ChatSession, title: string, machine: string | null) => void;
   setArchived: (session: ChatSession, archived: boolean, working: boolean, machine: string | null) => void;
+  setLocked: (session: ChatSession, locked: boolean, machine: string | null) => void;
   markBelowDone: (session: ChatSession, machine: string | null) => void;
   markIdleDone: () => Promise<void>;
   moveToProject: (session: ChatSession, project: Project, machine: string | null) => void;
@@ -4469,7 +4490,7 @@ const SidebarSessionRow = memo(({
   markBelowDone,
   machine,
   ...row
-}: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onMarkBelowDone" | "onMoveToProject" | "onDelete" | "onProjectSettings" | "unread" | "modelName" | "harnessLogo"> & {
+}: Omit<React.ComponentProps<typeof SessionRow>, "onOpen" | "onOpenExperiment" | "onRename" | "onSetArchived" | "onSetLocked" | "onMarkBelowDone" | "onMoveToProject" | "onDelete" | "onProjectSettings" | "unread" | "modelName" | "harnessLogo"> & {
   actions: React.RefObject<SidebarActions>;
   project: Project;
   markBelowDone: boolean;
@@ -4496,6 +4517,7 @@ const SidebarSessionRow = memo(({
       onOpenExperiment={(projectId, experimentId) => actions.current.openExperiment(session, projectId, experimentId, machine)}
       onRename={(title) => actions.current.rename(session, title, machine)}
       onSetArchived={(archived) => actions.current.setArchived(session, archived, working, machine)}
+      onSetLocked={(locked) => actions.current.setLocked(session, locked, machine)}
       onMarkBelowDone={markBelowDone ? () => actions.current.markBelowDone(session, machine) : undefined}
       onMoveToProject={session.pendingProject ? undefined : {
         label: project.scratch ? m.create_project_menu() : m.create_project_move_menu(),
@@ -7257,6 +7279,18 @@ export function ChatPanel({
 
   function removeSession(session: ChatSession, machine: SidebarMachine | null = null) {
     const target = machine?.workspace ?? workspace;
+    if (session.locked) {
+      showConfirmDialog({
+        title: m.chat_locked_delete_title(),
+        description: m.chat_locked_delete_description(),
+        confirmLabel: m.chat_unlock(),
+        onCancel: "close",
+        onConfirm: async () => {
+          await mutPatchChatSession.runAsHeadlessPromise(target, session, { locked: false }, {});
+        },
+      });
+      return;
+    }
     const title = session.title?.trim() || m.chat_untitled();
     const unnamed = (machine?.projects ?? sidebarProjects).find((project) => project.id === session.projectId)?.unnamed;
     const siblings = queryClient.getQueryData(target.queries.listChatSessionsQuery(session.projectId).queryKey)?.filter((row) => row.id !== session.id && !row.sideParentSessionId);
@@ -7269,16 +7303,15 @@ export function ChatPanel({
       confirmLabel: m.chat_panel_delete(),
       destructive: true,
       onCancel: "close",
-      onConfirm: () => {
+      onConfirm: async () => {
         const active = !machine && session.id === railActiveId;
+        await mutDeleteChatSession.runAsHeadlessPromise(target, session, {});
+        if (!machine) forgetSession(session.id);
         if (active && !lastOfUnnamed) onActiveSessionChangeRef.current(null, { replace: true });
-        mutDeleteChatSession.runWithOptions(target, session, { onSuccessData: () => {
-          if (!machine) forgetSession(session.id);
-          if (!lastOfUnnamed) return;
-          target.setScopedQueryData(target.queries.listProjectsQuery().queryKey, (rows) => rows?.filter((row) => row.id !== session.projectId));
-          target.invalidation.removeProject(session.projectId);
-          if (active) void navigate({ to: "/projects", replace: true });
-        } });
+        if (!lastOfUnnamed) return;
+        target.setScopedQueryData(target.queries.listProjectsQuery().queryKey, (rows) => rows?.filter((row) => row.id !== session.projectId));
+        target.invalidation.removeProject(session.projectId);
+        if (active) void navigate({ to: "/projects", replace: true });
       },
     });
   }
@@ -7805,6 +7838,7 @@ export function ChatPanel({
     },
     rename: (s, title, machine) => rename(s, title, sidebarMachine(machine)),
     setArchived: (s, archived, working, machine) => setArchived(s, archived, working, sidebarMachine(machine)),
+    setLocked: (s, locked, machine) => mutPatchChatSession.run(sidebarMachine(machine)?.workspace ?? workspace, s, { locked }),
     markBelowDone: (session, machine) => void markBelowDone(session, sidebarMachine(machine)),
     markIdleDone: async () => (await idleChats()).forEach((chat) => setArchived(chat.session, true, false, chat.machine)),
     moveToProject: (s, project, machine) => {
@@ -8231,6 +8265,17 @@ export function ChatPanel({
               )}
             </>}
           </div>
+          {activeSession && (
+            <Tooltip interactive content={activeSession.locked ? m.chat_unlock() : m.chat_lock()}>
+              <IconButton
+                aria-label={activeSession.locked ? m.chat_unlock() : m.chat_lock()}
+                aria-pressed={activeSession.locked === true}
+                onClick={() => mutPatchChatSession.run(workspace, activeSession, { locked: !activeSession.locked })}
+              >
+                {activeSession.locked ? <Lock size={16} /> : <LockOpen size={16} />}
+              </IconButton>
+            </Tooltip>
+          )}
           {embedded && activeSession && !hideDelete && (
             <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => removeSession(activeSession)}>
               <Trash2 size={16} />

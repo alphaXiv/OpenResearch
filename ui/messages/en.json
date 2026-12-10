@@ -1,4 +1,9 @@
 {
+  "chat_lock": "Lock chat",
+  "chat_unlock": "Unlock chat",
+  "chat_locked": "Locked",
+  "chat_locked_delete_title": "This chat is locked",
+  "chat_locked_delete_description": "Unlock this chat before deleting it.",
   "workspace_active_experiments": "Active Experiments",
   "files_empty_description": "Files in this workspace will appear here. Ask the agent to create a file to get started.",
   "experiments_empty_description": "Experiments and their runs will appear here. Ask the agent to set up an experiment to get started.",

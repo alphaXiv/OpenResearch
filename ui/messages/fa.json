@@ -1,4 +1,9 @@
 {
+  "chat_lock": "قفل گفتگو",
+  "chat_unlock": "باز کردن قفل گفتگو",
+  "chat_locked": "قفل‌شده",
+  "chat_locked_delete_title": "این گفتگو قفل است",
+  "chat_locked_delete_description": "پیش از حذف این گفتگو، قفل آن را باز کنید.",
   "workspace_active_experiments": "آزمایش‌های فعال",
   "files_empty_description": "فایل‌های این فضای کاری اینجا نمایش داده می‌شوند. برای شروع، از عامل بخواهید فایلی ایجاد کند.",
   "experiments_empty_description": "آزمایش‌ها و اجراهای آن‌ها اینجا نمایش داده می‌شوند. برای شروع، از عامل بخواهید آزمایشی راه‌اندازی کند.",

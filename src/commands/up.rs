@@ -1782,6 +1782,9 @@ impl From<crate::error::Error> for ApiError {
         if err.is::<local::resolve::NotFound>() {
             return Self(StatusCode::NOT_FOUND, format!("{err:#}"));
         }
+        if err.is::<crate::store::LockedChatDeletion>() {
+            return Self(StatusCode::CONFLICT, err.to_string());
+        }
         Self(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
     }
 }
@@ -3531,6 +3534,13 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
     {
         return Ok(Json(json!({ "ok": false })));
     }
+    let sessions = store.list_chat_sessions_by_project(&id)?;
+    store.ensure_chats_unlocked(
+        &sessions
+            .iter()
+            .map(|session| session.id.clone())
+            .collect::<Vec<_>>(),
+    )?;
     let in_flight: Vec<_> = store
         .list_runs_by_project(&id)?
         .into_iter()
@@ -3561,7 +3571,6 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
             in_flight.len()
         )));
     }
-    let sessions = store.list_chat_sessions_by_project(&id)?;
     let mut _session_deletions = Vec::with_capacity(sessions.len());
     for session in &sessions {
         _session_deletions.push(
@@ -10689,6 +10698,7 @@ async fn create_chat_session(
         plan_reset_pending: false,
         reasoning_level: nonempty(req.reasoning_level),
         archived: false,
+        locked: false,
         context_usage_json: None,
         bootstrap_context: None,
         goal: None,
@@ -10871,6 +10881,7 @@ struct UpdateChatSessionReq {
     service_tier: Option<String>,
     reasoning_level: Option<String>,
     archived: Option<bool>,
+    locked: Option<bool>,
     title: Option<String>,
     plan_mode: Option<bool>,
     permission_mode: Option<String>,
@@ -11073,6 +11084,17 @@ async fn update_chat_session(
             .chat
             .set_title(&id, title)
             .await?
+            .ok_or_else(|| not_found("chat session"))?
+    } else if let Some(locked) = req.locked {
+        let current = Store::open()?
+            .get_chat_session(&id)?
+            .ok_or_else(|| not_found("chat session"))?;
+        let _admission = state.admit_project(&current.project_id)?;
+        state
+            .chat
+            .set_locked(&id, locked)
+            .await
+            .map_err(refused)?
             .ok_or_else(|| not_found("chat session"))?
     } else if let Some(archived) = req.archived {
         if archived {

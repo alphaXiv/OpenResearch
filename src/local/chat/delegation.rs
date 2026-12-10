@@ -176,6 +176,7 @@ pub fn delegate_session(
         plan_reset_pending: false,
         reasoning_level: effort,
         archived: false,
+        locked: false,
         context_usage_json: None,
         bootstrap_context: None,
         goal: None,

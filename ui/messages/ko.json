@@ -1,4 +1,9 @@
 {
+  "chat_lock": "채팅 잠금",
+  "chat_unlock": "채팅 잠금 해제",
+  "chat_locked": "잠김",
+  "chat_locked_delete_title": "이 채팅은 잠겨 있습니다",
+  "chat_locked_delete_description": "이 채팅을 삭제하려면 먼저 잠금을 해제하세요.",
   "workspace_active_experiments": "활성 실험",
   "files_empty_description": "이 작업 공간의 파일이 여기에 표시됩니다. 에이전트에게 파일 생성을 요청하여 시작하세요.",
   "experiments_empty_description": "실험과 실행 내역이 여기에 표시됩니다. 에이전트에게 실험 설정을 요청하여 시작하세요.",
