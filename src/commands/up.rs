@@ -1221,6 +1221,7 @@ fn router(
             "/api/settings/vercel",
             get(vercel_settings).post(set_vercel),
         )
+        .route("/api/settings/boxd", get(boxd_settings).post(set_boxd))
         .route("/api/settings/vercel/scopes", post(vercel_scopes_route))
         .route("/api/settings/env", get(env_settings).post(set_env_var))
         .route(

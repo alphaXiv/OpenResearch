@@ -268,9 +268,12 @@ impl Store {
             let after_quit = match (phase.is_terminal(), backend.as_deref()) {
                 (true, _) if row.unreported => AfterQuit::Reports,
                 (true, _) => continue,
-                (false, Some("local_job" | "tinker_job" | "vercel_job" | "openresearch_job")) => {
-                    AfterQuit::NeedsApp
-                }
+                (
+                    false,
+                    Some(
+                        "local_job" | "tinker_job" | "vercel_job" | "boxd_job" | "openresearch_job",
+                    ),
+                ) => AfterQuit::NeedsApp,
                 (false, _) => AfterQuit::Continues,
             };
             runs.push(PendingRun {
