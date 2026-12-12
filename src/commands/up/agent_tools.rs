@@ -98,7 +98,7 @@ pub(crate) fn tools(harness: &str) -> Value {
     let chat_id = json!({ "type": "string", "description": "A chat's id, such as `chat_…`." });
     let chat_ids = json!({ "type": "array", "items": { "type": "string" }, "description": "Chat ids, such as `chat_…`." });
     let request_id = json!({ "type": "string", "description": "Optional key you keep across retries of this call: a retry with the same key returns what the first call did instead of doing it again." });
-    json!([
+    let mut tools = json!([
         {
             "name": "models",
             "description": "List the versioned models you can delegate to. Each line is a model, the routes that can run it in the order orx prefers, and the effort levels its first route takes.",
@@ -231,7 +231,12 @@ pub(crate) fn tools(harness: &str) -> Value {
             "description": "Stop a chat you delegated to, and every chat it delegated to in turn. Their queued messages stay queued.",
             "inputSchema": { "type": "object", "properties": { "chatId": chat_id }, "required": ["chatId"] },
         },
-    ])
+    ]);
+    tools
+        .as_array_mut()
+        .unwrap()
+        .extend(crate::gigalean::TOOLS.iter().cloned());
+    tools
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -609,6 +614,15 @@ async fn call(
     args: &Value,
 ) -> Result<String> {
     match name {
+        name if name.starts_with("gigalean_") => {
+            let disabled = crate::local::disabled_lit_sources(
+                &Store::open()?,
+                Some(&caller.id),
+                Some(&caller.project_id),
+            )?;
+            crate::commands::paper::ensure_source_enabled(crate::LitSource::Gigalean, &disabled)?;
+            crate::gigalean::call(name, args).await
+        }
         "models" => {
             let models = models(state, None).await?;
             if models.is_empty() {

@@ -650,6 +650,7 @@
   "activity_searched_openalex": "OpenAlexలో శోధించింది",
   "activity_searched_biorxiv": "bioRxivలో శోధించింది",
   "activity_searched_pubmed": "PubMedలో శోధించింది",
+  "activity_searched_gigalean": "GigaLeanలో శోధించింది",
   "activity_searched_literature": "సాహిత్యంలో శోధించింది",
   "activity_for_query": "“{query}” కోసం {activity}",
   "activity_for_queries": "{count} క్వెరీల కోసం {activity}",

@@ -650,6 +650,7 @@
   "activity_searched_openalex": "Buscó en OpenAlex",
   "activity_searched_biorxiv": "Buscó en bioRxiv",
   "activity_searched_pubmed": "Buscó en PubMed",
+  "activity_searched_gigalean": "Buscó en GigaLean",
   "activity_searched_literature": "Buscó en la literatura",
   "activity_for_query": "{activity}: “{query}”",
   "activity_for_queries": "{activity} para {count} consultas",

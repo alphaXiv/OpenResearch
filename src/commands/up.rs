@@ -7566,6 +7566,7 @@ fn lit_sources_json() -> Value {
         "openalex": enabled(crate::LitSource::Openalex.as_str()),
         "biorxiv": enabled(crate::LitSource::Biorxiv.as_str()),
         "pubmed": enabled(crate::LitSource::Pubmed.as_str()),
+        "gigalean": enabled(crate::LitSource::Gigalean.as_str()),
     })
 }
 
@@ -7595,23 +7596,19 @@ struct SetLitSourcesReq {
     openalex: bool,
     biorxiv: bool,
     pubmed: bool,
+    gigalean: Option<bool>,
 }
 
 async fn set_lit_sources_settings(Json(req): Json<SetLitSourcesReq>) -> ApiResult {
     tokio::task::spawn_blocking(move || {
-        let mut disabled = Vec::new();
-        for (enabled, source) in [
-            (req.alphaxiv, crate::LitSource::Alphaxiv),
-            (req.openalex, crate::LitSource::Openalex),
-            (req.biorxiv, crate::LitSource::Biorxiv),
-            (req.pubmed, crate::LitSource::Pubmed),
-        ] {
-            if !enabled {
-                disabled.push(source.as_str().to_string());
-            }
-        }
-        crate::telemetry::set_disabled_lit_sources(disabled)
-            .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
+        crate::telemetry::set_lit_sources([
+            (crate::LitSource::Alphaxiv, Some(req.alphaxiv)),
+            (crate::LitSource::Openalex, Some(req.openalex)),
+            (crate::LitSource::Biorxiv, Some(req.biorxiv)),
+            (crate::LitSource::Pubmed, Some(req.pubmed)),
+            (crate::LitSource::Gigalean, req.gigalean),
+        ])
+        .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
         Ok(Json(lit_sources_json()))
     })
     .await

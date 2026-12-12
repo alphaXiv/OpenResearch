@@ -1,7 +1,6 @@
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use futures::TryStreamExt;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -287,30 +286,5 @@ async fn forward(message: &Value, signed_in: bool) -> Result<Value> {
             .await?
             .error_for_status()?
     };
-    if !response
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/event-stream"))
-    {
-        return Ok(response.json().await?);
-    }
-    let stream = response.bytes_stream().map_err(std::io::Error::other);
-    let mut lines = BufReader::new(tokio_util::io::StreamReader::new(stream)).lines();
-    let mut data = String::new();
-    while let Some(line) = lines.next_line().await? {
-        if line.is_empty() {
-            if !data.is_empty() {
-                let reply: Value = serde_json::from_str(&data)?;
-                if reply.get("id") == message.get("id") {
-                    return Ok(reply);
-                }
-                data.clear();
-            }
-        } else if let Some(value) = line.strip_prefix("data:") {
-            data.push_str(value.strip_prefix(' ').unwrap_or(value));
-            data.push('\n');
-        }
-    }
-    Err(anyhow!("alphaXiv closed the stream before replying."))
+    crate::net::mcp_reply(response, message, "alphaXiv").await
 }

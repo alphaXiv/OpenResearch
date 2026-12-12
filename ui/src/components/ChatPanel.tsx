@@ -1615,6 +1615,14 @@ function reportPaths(activity: ToolActivity): string[] {
 function shelvedPapers(part: ChatPart, activity: ToolActivity): ShelfPaper[] {
   const lit = activity.litCall;
   if (lit?.kind !== "paper" || part.state?.status !== "completed") return [];
+  if (lit.source === "gigalean") {
+    const output = part.state.output ?? "";
+    return Array.from(output.matchAll(/^# (\S+)\r?\nRepository: .+\r?\nFormalization: \S+/gm), (match) => ({
+      source: lit.source,
+      id: `gigalean:${match[1]}`,
+      output: match[0],
+    }));
+  }
   const ids = activity.paperIds ?? (lit.id ? [lit.id] : []);
   return ids.map((id) => ({
     source: ids.length === 1 ? lit.source : parseOrxLit(["orx", "paper", id])?.source ?? lit.source,

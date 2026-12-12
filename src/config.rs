@@ -26,6 +26,10 @@ pub fn biorxiv_api_url() -> String {
     std::env::var("BIORXIV_API_URL").unwrap_or_else(|_| "https://api.biorxiv.org".to_string())
 }
 
+pub fn gigalean_api_url() -> String {
+    std::env::var("GIGALEAN_API_URL").unwrap_or_else(|_| "https://api.gigalean.org".to_string())
+}
+
 pub fn pubmed_api_url() -> String {
     std::env::var("PUBMED_API_URL")
         .unwrap_or_else(|_| "https://eutils.ncbi.nlm.nih.gov/entrez/eutils".to_string())

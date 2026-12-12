@@ -650,6 +650,7 @@
   "activity_searched_openalex": "OpenAlex'te arama yaptı",
   "activity_searched_biorxiv": "bioRxiv'de arama yaptı",
   "activity_searched_pubmed": "PubMed'de arama yaptı",
+  "activity_searched_gigalean": "GigaLean'de arama yaptı",
   "activity_searched_literature": "Literatürde arama yaptı",
   "activity_for_query": "{activity}: “{query}”",
   "activity_for_queries": "{activity}: {count} sorgu",

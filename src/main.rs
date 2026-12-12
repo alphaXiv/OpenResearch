@@ -10,6 +10,7 @@ mod engine;
 mod error;
 mod file_lock;
 mod folder_picker;
+mod gigalean;
 mod invocation;
 mod jobs;
 mod keep;
@@ -124,7 +125,7 @@ enum Command {
     /// Call one paper-retrieval primitive; the caller owns the search loop.
     Discover(DiscoverArgs),
 
-    /// Fetch a paper: alphaXiv report/full-text, or OpenAlex/bioRxiv/PubMed metadata.
+    /// Fetch a paper: alphaXiv report/full-text, metadata or a GigaLean formalization.
     /// The source is auto-detected from the id (override with `--source`).
     Paper(PaperArgs),
 
@@ -1198,6 +1199,8 @@ pub enum LitSource {
     Biorxiv,
     /// PubMed biomedical literature (NCBI E-utilities).
     Pubmed,
+    /// GigaLean formalized papers and proof repositories.
+    Gigalean,
 }
 
 impl LitSource {
@@ -1207,6 +1210,7 @@ impl LitSource {
             LitSource::Openalex => "openalex",
             LitSource::Biorxiv => "biorxiv",
             LitSource::Pubmed => "pubmed",
+            LitSource::Gigalean => "gigalean",
         }
     }
 
@@ -1216,6 +1220,7 @@ impl LitSource {
             LitSource::Openalex => "OpenAlex",
             LitSource::Biorxiv => "bioRxiv",
             LitSource::Pubmed => "PubMed",
+            LitSource::Gigalean => "GigaLean",
         }
     }
 }
@@ -1239,6 +1244,16 @@ pub enum DiscoverCommand {
     Biorxiv(DiscoverySearchArgs),
     /// PubMed biomedical literature search through NCBI E-utilities.
     Pubmed(DiscoverySearchArgs),
+    /// Search GigaLean formalizations by topic, paper slug or arXiv id.
+    Gigalean {
+        query: String,
+        /// Restrict results to a GigaLean domain slug.
+        #[arg(long)]
+        domain: Option<String>,
+        /// Maximum number of formalizations.
+        #[arg(long, default_value_t = 15, value_parser = clap::value_parser!(u32).range(1..=100))]
+        limit: u32,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1341,13 +1356,13 @@ pub enum DeleteCommand {
 #[derive(Args, Debug)]
 pub struct PaperArgs {
     /// Paper id: an arXiv id / URL (alphaXiv), a DOI (bioRxiv `10.1101/…` or any
-    /// other), an OpenAlex `W…` id, or a PubMed PMID / URL. The source is auto-detected.
+    /// other), an OpenAlex `W…` id, a PubMed PMID / URL or a gigalean:<paper_id>.
     pub id: String,
     /// Force the source instead of auto-detecting it from the id.
     #[arg(long, value_enum)]
     pub source: Option<LitSource>,
     /// Fetch the full extracted paper text instead of the report (alphaXiv only;
-    /// OpenAlex/bioRxiv/PubMed have no extracted full text and point you at a full-text link).
+    /// other sources provide metadata and links).
     #[arg(long)]
     pub full: bool,
 }
