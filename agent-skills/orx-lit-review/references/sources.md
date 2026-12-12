@@ -21,6 +21,12 @@ structured JSON result. No login is required.
   (`PubMed phrases not found: …`) while stdout stays the JSON results; fix the
   query when a term you relied on is listed.
 
+- `gigalean` searches formalizations by public topic or paper ID. Optional
+  flags are `--domain` and `--limit` (1–100). Each result has a display title,
+  empty abstract, null date and a `formalization` object with repository,
+  source URL, file count and a sample path when available. Keep distinct
+  repositories for the same paper together.
+
 Every primitive returns the same JSON shape: `source`, self-routing `id`,
 title, abstract, and publication date. alphaXiv results may include votes and
 full-text snippets; OpenAlex and bioRxiv results may include citations.

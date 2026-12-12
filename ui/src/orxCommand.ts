@@ -1,11 +1,11 @@
-export type LitSource = "alphaxiv" | "openalex" | "biorxiv" | "pubmed";
+export type LitSource = "alphaxiv" | "openalex" | "biorxiv" | "pubmed" | "gigalean";
 
 export type OrxLitCall =
   | { kind: "paper"; source: LitSource; id?: string }
   | {
       kind: "discover";
       source: LitSource;
-      strategy: "keyword" | "embedding" | "openalex" | "biorxiv" | "pubmed";
+      strategy: "keyword" | "embedding" | "openalex" | "biorxiv" | "pubmed" | "gigalean";
       query?: string;
     };
 
@@ -14,7 +14,7 @@ export function containsShellGlob(value: string): boolean {
 }
 
 function asSource(value: string | undefined): LitSource | undefined {
-  return value === "alphaxiv" || value === "openalex" || value === "biorxiv" || value === "pubmed"
+  return value === "alphaxiv" || value === "openalex" || value === "biorxiv" || value === "pubmed" || value === "gigalean"
     ? value
     : undefined;
 }
@@ -22,6 +22,7 @@ function asSource(value: string | undefined): LitSource | undefined {
 function detectPaperSource(id: string): LitSource {
   const value = id.trim();
   const lower = value.toLowerCase();
+  if (lower.startsWith("gigalean:")) return "gigalean";
   if (lower.includes("biorxiv.org")) return "biorxiv";
   if (lower.includes("openalex.org")) return "openalex";
   if (
@@ -174,6 +175,7 @@ export function parseOrxLit(command: string | readonly string[]): OrxLitCall | n
   const positionals: string[] = [];
   const valueFlags = new Set([
     "--limit",
+    "--domain",
     "--published-after",
     "--published-before",
     "--prioritize",
@@ -211,11 +213,10 @@ export function parseOrxLit(command: string | readonly string[]): OrxLitCall | n
     strategy !== "embedding" &&
     strategy !== "openalex" &&
     strategy !== "biorxiv" &&
-    strategy !== "pubmed"
+    strategy !== "pubmed" &&
+    strategy !== "gigalean"
   ) return null;
-  const discoverSource = strategy === "openalex" || strategy === "biorxiv" || strategy === "pubmed"
-    ? strategy
-    : "alphaxiv";
+  const discoverSource = strategy === "keyword" || strategy === "embedding" ? "alphaxiv" : strategy;
   return { kind, source: discoverSource, strategy, query: positionals[1] || undefined };
 }
 

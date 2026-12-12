@@ -4626,7 +4626,7 @@
         "type": "null"
       },
       "input": {
-        "$ref": "#/$defs/LitSourcesSettings"
+        "$ref": "#/$defs/SetLitSourcesReq"
       },
       "output": {
         "$ref": "#/$defs/LitSourcesSettings"
@@ -11997,13 +11997,17 @@
         },
         "pubmed": {
           "type": "boolean"
+        },
+        "gigalean": {
+          "type": "boolean"
         }
       },
       "required": [
         "alphaxiv",
         "openalex",
         "biorxiv",
-        "pubmed"
+        "pubmed",
+        "gigalean"
       ]
     },
     "LocalExperiment": {
@@ -17296,6 +17300,36 @@
           ]
         }
       }
+    },
+    "SetLitSourcesReq": {
+      "type": "object",
+      "properties": {
+        "alphaxiv": {
+          "type": "boolean"
+        },
+        "openalex": {
+          "type": "boolean"
+        },
+        "biorxiv": {
+          "type": "boolean"
+        },
+        "pubmed": {
+          "type": "boolean"
+        },
+        "gigalean": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "alphaxiv",
+        "openalex",
+        "biorxiv",
+        "pubmed"
+      ]
     },
     "SetModalTokenReq": {
       "type": "object",

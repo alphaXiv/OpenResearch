@@ -6,6 +6,17 @@ pub(super) struct LitSourcesSettings {
     openalex: bool,
     biorxiv: bool,
     pubmed: bool,
+    gigalean: bool,
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub(super) struct SetLitSourcesReq {
+    alphaxiv: bool,
+    openalex: bool,
+    biorxiv: bool,
+    pubmed: bool,
+    #[serde(default)]
+    gigalean: Option<bool>,
 }
 
 fn lit_sources_json() -> LitSourcesSettings {
@@ -16,6 +27,7 @@ fn lit_sources_json() -> LitSourcesSettings {
         openalex: enabled(crate::LitSource::Openalex.as_str()),
         biorxiv: enabled(crate::LitSource::Biorxiv.as_str()),
         pubmed: enabled(crate::LitSource::Pubmed.as_str()),
+        gigalean: enabled(crate::LitSource::Gigalean.as_str()),
     }
 }
 
@@ -90,7 +102,7 @@ impl command::Command for SetLitSources {
     const METHOD: Option<Method> = Some(Method::POST);
     const PATH: &'static str = "/api/settings/lit-sources";
     type Path = ();
-    type Input = LitSourcesSettings;
+    type Input = SetLitSourcesReq;
     type Output = LitSourcesSettings;
     type Error = ApiError;
     type Cx = command::Cx;
@@ -98,22 +110,25 @@ impl command::Command for SetLitSources {
     async fn handle(
         _: command::Cx,
         (): (),
-        req: LitSourcesSettings,
+        req: SetLitSourcesReq,
     ) -> std::result::Result<LitSourcesSettings, ApiError> {
         tokio::task::spawn_blocking(move || {
-            let mut disabled = Vec::new();
-            for (enabled, source) in [
-                (req.alphaxiv, crate::LitSource::Alphaxiv),
-                (req.openalex, crate::LitSource::Openalex),
-                (req.biorxiv, crate::LitSource::Biorxiv),
-                (req.pubmed, crate::LitSource::Pubmed),
-            ] {
-                if !enabled {
-                    disabled.push(source.as_str().to_string());
+            system::settings::mutate_settings(|s| {
+                for (source, enabled) in [
+                    (crate::LitSource::Alphaxiv, Some(req.alphaxiv)),
+                    (crate::LitSource::Openalex, Some(req.openalex)),
+                    (crate::LitSource::Biorxiv, Some(req.biorxiv)),
+                    (crate::LitSource::Pubmed, Some(req.pubmed)),
+                    (crate::LitSource::Gigalean, req.gigalean),
+                ] {
+                    let Some(enabled) = enabled else { continue };
+                    s.disabled_lit_sources.retain(|d| d != source.as_str());
+                    if !enabled {
+                        s.disabled_lit_sources.push(source.as_str().to_string());
+                    }
                 }
-            }
-            system::settings::set_disabled_lit_sources(disabled)
-                .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
+            })
+            .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
             Ok(lit_sources_json())
         })
         .await

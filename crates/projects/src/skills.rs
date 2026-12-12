@@ -106,7 +106,7 @@ Method:
 pub const CATALOG: &[Skill] = &[
     Skill {
         name: "lit-review",
-        description: "Multi-hop literature review across alphaXiv, OpenAlex, bioRxiv, and PubMed",
+        description: "Multi-hop literature review across alphaXiv, OpenAlex, bioRxiv, PubMed and GigaLean",
         template: LIT_REVIEW_TEMPLATE,
         empty_request: "(none given — ask the user what topic to review before searching)",
     },
