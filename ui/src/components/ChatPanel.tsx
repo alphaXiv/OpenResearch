@@ -5951,6 +5951,17 @@ export function ChatPanel({
   const activeLeafId = activeId ? (state.activeLeafBySession[activeId] ?? null) : null;
   activeLeafRef.current = activeLeafId;
   const messages = useMemo(() => activePath(allMessages, activeLeafId), [allMessages, activeLeafId]);
+  const sentTexts = useMemo(() => {
+    const texts: string[] = [];
+    for (const message of messages) {
+      if (message.role !== "user" || shellExchangePart(message) || message.parts.some((part) => part.orx)) continue;
+      const text = message.parts.filter((part) => part.type === "text").map((part) => part.text ?? "").join("\n");
+      const shown = (message.parts.some((part) => part.type === "image" && part.text) ? withoutAttachmentTokens(text) : text).trim();
+      if (shown && shown !== texts[0]) texts.unshift(shown);
+    }
+    return texts;
+  }, [messages]);
+  const recalled = useRef<{ sessionId: string | null; index: number; draft: string; shown: string } | null>(null);
   const viewedSessionId = mainView === "chat" ? activeId : null;
   useEffect(() => {
     if (embedded) return;
@@ -9191,6 +9202,17 @@ export function ChatPanel({
                         return;
                       }
                     }
+                    if ((e.key !== "ArrowUp" && e.key !== "ArrowDown") || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || bashMode) return;
+                    const older = e.key === "ArrowUp";
+                    const last = recalled.current;
+                    const browsing = last && last.sessionId === activeId && last.shown === draft && sentTexts[last.index] === last.shown ? last : null;
+                    const index = (browsing?.index ?? -1) + (older ? 1 : -1);
+                    if (older ? index >= sentTexts.length : !browsing) return;
+                    if (!composerRef.current?.caretOnEdgeLine(older ? "first" : "last")) return;
+                    e.preventDefault();
+                    const text = browsing && index < 0 ? browsing.draft : sentTexts[index];
+                    recalled.current = index < 0 ? null : { sessionId: activeId, index, draft: browsing?.draft ?? draft, shown: text };
+                    composerRef.current.setText(text, text.length);
                   }}
                   onSubmit={(e) => {
                     if (askingNative) questions.next();
