@@ -1040,16 +1040,13 @@ async fn connect(
     let mut delegated = super::delegated::Delegated::new(cwd);
     delegated.set_session(session_id, &definition.id, up_port);
     let delegated = Arc::new(delegated);
-    if Path::new(&definition.executable)
+    match Path::new(&definition.executable)
         .file_stem()
-        .is_some_and(|name| name == "grok")
-        && definition
-            .arguments
-            .iter()
-            .map(String::as_str)
-            .eq(["agent", "stdio"])
+        .and_then(|name| name.to_str())
     {
-        delegated.set_agent("grok");
+        Some("grok") if definition.arguments == ["agent", "stdio"] => delegated.set_agent("grok"),
+        Some("kiro-cli") if definition.arguments == ["acp"] => delegated.set_agent("kiro-cli"),
+        _ => {}
     }
     let request_tools = delegated.clone();
     let notifications = io.clone();
@@ -1109,6 +1106,9 @@ async fn connect(
             )
             .on_receive_request(
                 async move |request: UntypedMessage, responder, connection| {
+                    if request.method == "_kiro/terminal/shell_type" {
+                        return responder.respond_with_error(agent_client_protocol::Error::method_not_found());
+                    }
                     if !requests.owns(&request.params) {
                         if matches!(request.method.as_str(), "session/request_permission" | "terminal/wait_for_exit") {
                             request_wire.processed();

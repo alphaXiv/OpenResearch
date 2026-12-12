@@ -102,6 +102,8 @@ async function prompt(request: Message) {
 }
 
 async function start(request: Message) {
+  const errorCode = Number(process.argv.find(arg => arg.startsWith('--session-error='))?.split('=')[1])
+  if (errorCode) return send({ id: request.id, error: { code: errorCode, message: 'Cannot open session' } })
   const sessionId = `e2e-${crypto.randomUUID()}`
   if (!request.params?.mcpServers?.length) oneShots.add(sessionId)
   else if (control) {
