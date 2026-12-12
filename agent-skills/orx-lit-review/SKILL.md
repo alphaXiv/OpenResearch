@@ -42,6 +42,7 @@ orx discover embedding "<semantic description in the user's terms>"
 orx discover openalex "<scholarly search query>"
 orx discover biorxiv "<biology preprint query>"
 orx discover pubmed "<biomedical query>"
+orx discover gigalean "<formalization topic or arXiv id>"
 ```
 
 alphaXiv's tools are connectors too: `discover_papers` ranks candidates for a
@@ -63,7 +64,9 @@ alphaXiv tools, run them with `orx alphaxiv call <tool> '<json>'`.
    math or physics (exact full-text evidence, semantic coverage, or both);
    OpenAlex for journal, conference, citation or cross-disciplinary coverage;
    bioRxiv for biology and life-science preprints; PubMed for biomedical,
-   clinical and life-science journals. Never ritual calls for unrelated topics;
+   clinical and life-science journals. For formal proofs use `orx-gigalean`.
+   GigaLean has no publication dates or ranking controls, so use IDs from
+   in-window papers for that follow-up. Never ritual calls for unrelated topics;
    query several sources concurrently when the corpus is genuinely ambiguous or
    interdisciplinary. If an alphaXiv keyword query mixes other terms with
    acronym tokens (2–10 characters, starting with a letter, only letters,

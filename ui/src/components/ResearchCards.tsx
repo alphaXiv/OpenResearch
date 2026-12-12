@@ -57,7 +57,7 @@ function PaperCard({ paper, discovered, note, oneLine = false }: {
   return (
     <a
       className="paper-card relative flex min-w-0 gap-2.5 no-underline rounded-lg border border-border-variant bg-surface px-2.5 py-2 hover:border-border focus-visible:outline-2 focus-visible:outline-focus"
-      href={paperUrl(paper.source, paper.id)}
+      href={paperUrl(paper.source, paper.id, paper.output)}
       target="_blank"
       rel="noopener noreferrer"
     >

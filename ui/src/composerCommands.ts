@@ -2,6 +2,7 @@ import type { SkillInfo } from "./api";
 import { m } from "./paraglide/messages.js";
 
 export function commandDisplayName(name: string): string {
+  if (name === "orx-gigalean") return "GigaLean";
   const base = name.split("@")[0].replace(/[~^]$/, "");
   return base.charAt(0).toUpperCase() + base.slice(1).replaceAll("-", " ");
 }

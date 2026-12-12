@@ -650,6 +650,7 @@
   "activity_searched_openalex": "Поиск в OpenAlex",
   "activity_searched_biorxiv": "Поиск в bioRxiv",
   "activity_searched_pubmed": "Поиск в PubMed",
+  "activity_searched_gigalean": "Поиск в GigaLean",
   "activity_searched_literature": "Поиск литературы",
   "activity_for_query": "{activity} по запросу «{query}»",
   "activity_for_queries": "{activity}: запросов — {count}",

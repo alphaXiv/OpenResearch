@@ -10,7 +10,7 @@ import { mutSetChatLitSources, mutSetLitSources, mutUpdateProjectSettings } from
 import { LitSourceLogo, LIT_SOURCE_NAME, type LitSource } from "./LitSourceLogo";
 import { IconButton, MenuItem, SwitchIndicator, Tooltip, showAlert } from "./ui";
 
-export const LIT_SOURCES: LitSource[] = ["alphaxiv", "openalex", "biorxiv", "pubmed"];
+export const LIT_SOURCES: LitSource[] = ["alphaxiv", "openalex", "biorxiv", "pubmed", "gigalean"];
 
 const showError = (error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error");
 

@@ -216,8 +216,19 @@ pub(crate) fn disabled_lit_sources() -> Vec<String> {
         .unwrap_or_default()
 }
 
-pub(crate) fn set_disabled_lit_sources(disabled: Vec<String>) -> std::io::Result<()> {
-    mutate_settings(|s| s.disabled_lit_sources = disabled)
+pub(crate) fn set_lit_sources(
+    updates: impl IntoIterator<Item = (crate::LitSource, Option<bool>)>,
+) -> std::io::Result<()> {
+    mutate_settings(|s| {
+        for (source, enabled) in updates {
+            let Some(enabled) = enabled else { continue };
+            s.disabled_lit_sources
+                .retain(|name| name != source.as_str());
+            if !enabled {
+                s.disabled_lit_sources.push(source.as_str().to_owned());
+            }
+        }
+    })
 }
 
 pub(crate) fn github_for_new_projects() -> bool {

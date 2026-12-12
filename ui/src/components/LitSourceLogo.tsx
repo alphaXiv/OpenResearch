@@ -1,5 +1,6 @@
 import alphaxivSvg from "../assets/lit-sources/alphaxiv.svg?raw";
 import biorxivSvg from "../assets/lit-sources/biorxiv.svg?raw";
+import gigaleanSvg from "../assets/lit-sources/gigalean.svg?raw";
 import openalexSvg from "../assets/lit-sources/openalex.svg?raw";
 import pubmedSvg from "../assets/lit-sources/pubmed.svg?raw";
 import type { LitSource } from "../orxCommand";
@@ -10,6 +11,7 @@ export const LIT_SOURCE_NAME: Record<LitSource, string> = {
   openalex: "OpenAlex",
   biorxiv: "bioRxiv",
   pubmed: "PubMed",
+  gigalean: "GigaLean",
 };
 
 const LIT_SOURCE_HTML: Record<LitSource, { __html: string }> = {
@@ -17,6 +19,7 @@ const LIT_SOURCE_HTML: Record<LitSource, { __html: string }> = {
   openalex: { __html: openalexSvg },
   biorxiv: { __html: biorxivSvg },
   pubmed: { __html: pubmedSvg },
+  gigalean: { __html: gigaleanSvg },
 };
 
 export function LitSourceLogo({
@@ -49,7 +52,11 @@ function doiFrom(id: string): string | null {
   return m[0].replace(/[.,)]+$/, "").replace(/v\d+(\.[a-z][a-z-]*)*$/i, "");
 }
 
-export function paperUrl(source: LitSource, id: string): string {
+export function paperUrl(source: LitSource, id: string, output?: string): string {
+  if (source === "gigalean") {
+    const pinned = /^Formalization: (https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:blob|tree)\/[a-f0-9]{40}(?:\/\S*)?)\s*$/mi.exec(output ?? "")?.[1];
+    return pinned ?? "https://gigalean.org/#papers";
+  }
   const s = id.trim();
   if (source === "alphaxiv") {
     const last = s.split(/[?#]/)[0].split("/").pop() || s;

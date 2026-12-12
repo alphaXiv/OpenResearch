@@ -650,6 +650,7 @@
   "activity_searched_openalex": "Đã tìm kiếm OpenAlex",
   "activity_searched_biorxiv": "Đã tìm kiếm bioRxiv",
   "activity_searched_pubmed": "Đã tìm kiếm PubMed",
+  "activity_searched_gigalean": "Đã tìm kiếm GigaLean",
   "activity_searched_literature": "Đã tìm kiếm tài liệu khoa học",
   "activity_for_query": "{activity} cho \"{query}\"",
   "activity_for_queries": "{activity} cho {count} truy vấn",

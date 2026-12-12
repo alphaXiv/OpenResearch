@@ -13,10 +13,11 @@ pub async fn run(args: crate::PaperArgs) -> Result<()> {
         LitSource::Openalex => run_openalex(&args.id, args.full).await,
         LitSource::Biorxiv => run_biorxiv(&args.id, args.full).await,
         LitSource::Pubmed => run_pubmed(&args.id, args.full).await,
+        LitSource::Gigalean => run_gigalean(&args.id, args.full).await,
     }
 }
 
-fn ensure_source_enabled(source: LitSource, disabled: &[String]) -> Result<()> {
+pub(super) fn ensure_source_enabled(source: LitSource, disabled: &[String]) -> Result<()> {
     if disabled.iter().any(|d| d == source.as_str()) {
         return Err(anyhow!(
             "{} is turned off in the chat's Data sources menu. Ask the user to turn it on there, or use another source.",
@@ -87,6 +88,55 @@ async fn run_biorxiv(raw: &str, full: bool) -> Result<()> {
             "No bioRxiv preprint found for {doi}. If it's a medRxiv or non-bioRxiv DOI, try `orx paper {doi} --source openalex`; or search with `orx discover biorxiv <query>`."
         )),
     }
+}
+
+async fn run_gigalean(raw: &str, full: bool) -> Result<()> {
+    let raw = raw.trim();
+    let id = if raw.to_ascii_lowercase().starts_with("gigalean:") {
+        raw[9..].trim()
+    } else {
+        raw
+    };
+    if id.is_empty() {
+        return Err(anyhow!(
+            "Pass a paper id from `orx discover gigalean <query>`."
+        ));
+    }
+    let arxiv = parse_paper_id(id);
+    let arxiv = versionless_id(&arxiv);
+    let is_arxiv = id.starts_with("https://arxiv.org/")
+        || id.starts_with("https://www.alphaxiv.org/")
+        || id.to_ascii_lowercase().starts_with("arxiv:")
+        || (versionless_id(id) == arxiv && crate::client::is_arxiv_id(arxiv));
+    let query = if is_arxiv { arxiv } else { id };
+    let papers = crate::gigalean::papers(query, None, 100).await?;
+    let mut matches = papers
+        .iter()
+        .filter(|paper| {
+            paper.paper_id.eq_ignore_ascii_case(id)
+                || (is_arxiv
+                    && versionless_id(strip_arxiv_citation_prefix(&paper.paper_id))
+                        .eq_ignore_ascii_case(arxiv))
+        })
+        .peekable();
+    let Some(first) = matches.peek() else {
+        return Err(anyhow!("No exact GigaLean match for {id} in the returned results. Check the id with `orx discover gigalean <query>`."));
+    };
+    println!("# {}", first.paper_id);
+    for paper in matches {
+        println!("Repository: {}", paper.repo);
+        println!("Formalization: {}", paper.url);
+        println!("Domain: {} ({})", paper.primary_domain, paper.subarea);
+        println!("Files: {}", paper.file_count);
+        if let Some(path) = &paper.sample_path {
+            println!("Sample path: {path}");
+        }
+        println!();
+    }
+    if full {
+        println!("GigaLean provides formalization metadata and links only. Read the original publication for full text.");
+    }
+    Ok(())
 }
 
 async fn run_pubmed(raw: &str, full: bool) -> Result<()> {
@@ -236,6 +286,9 @@ fn format_authors(names: &[String]) -> String {
 
 fn detect_source(input: &str) -> LitSource {
     let lower = input.trim().to_ascii_lowercase();
+    if lower.starts_with("gigalean:") {
+        return LitSource::Gigalean;
+    }
     if lower.contains("biorxiv.org") {
         return LitSource::Biorxiv;
     }

@@ -944,6 +944,7 @@ export interface LitSourcesSettings {
   openalex: boolean;
   biorxiv: boolean;
   pubmed: boolean;
+  gigalean: boolean;
 }
 
 export interface ProjectDefaultsSettings {
