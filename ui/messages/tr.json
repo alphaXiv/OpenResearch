@@ -1,4 +1,9 @@
 {
+  "chat_lock": "Sohbeti kilitle",
+  "chat_unlock": "Sohbetin kilidini aç",
+  "chat_locked": "Kilitli",
+  "chat_locked_delete_title": "Bu sohbet kilitli",
+  "chat_locked_delete_description": "Bu sohbeti silmeden önce kilidini açın.",
   "workspace_active_experiments": "Etkin Deneyler",
   "files_empty_description": "Bu çalışma alanındaki dosyalar burada görünür. Başlamak için ajandan bir dosya oluşturmasını isteyin.",
   "experiments_empty_description": "Deneyler ve çalıştırmaları burada görünür. Başlamak için ajandan bir deney kurmasını isteyin.",

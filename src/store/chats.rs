@@ -33,6 +33,7 @@ pub struct StoredChatSession {
     pub plan_reset_pending: bool,
     pub reasoning_level: Option<String>,
     pub archived: bool,
+    pub locked: bool,
     pub context_usage_json: Option<serde_json::Value>,
     pub bootstrap_context: Option<String>,
     pub goal: Option<String>,
@@ -132,6 +133,7 @@ impl Store {
                 c::plan_reset_pending.eq(s.plan_reset_pending),
                 c::reasoning_level.eq(&s.reasoning_level),
                 c::archived.eq(s.archived),
+                c::locked.eq(s.locked),
                 c::bootstrap_context.eq(&s.bootstrap_context),
                 c::active_leaf_id.eq(&s.active_leaf_id),
                 c::created_at.eq(s.created_at),
@@ -407,6 +409,7 @@ impl Store {
     pub fn delete_chat_session(&self, id: &str) -> Result<()> {
         use schema::chat_sessions;
         let tx = self.begin_immediate()?;
+        self.ensure_chats_unlocked(&[id.to_owned()])?;
         let has_children = diesel::select(diesel::dsl::exists(
             chat_sessions::table.filter(chat_sessions::side_parent_session_id.eq(id)),
         ))
@@ -693,6 +696,46 @@ impl Store {
         self.update_chat_session(id, schema::chat_sessions::archived.eq(archived))
     }
 
+    pub fn set_chat_session_locked(&self, id: &str, locked: bool) -> Result<()> {
+        self.update_chat_session(id, schema::chat_sessions::locked.eq(locked))
+    }
+
+    pub fn ensure_chats_unlocked(&self, ids: &[String]) -> Result<()> {
+        use schema::chat_sessions as c;
+        let locked = c::table
+            .filter(c::id.eq_any(ids))
+            .filter(c::locked.eq(true))
+            .select(StoredChatSession::as_select())
+            .load::<StoredChatSession>(&mut *self.conn())?;
+        if !locked.is_empty() {
+            let names = locked
+                .iter()
+                .map(|chat| chat.title.as_deref().unwrap_or(&chat.id))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Err(LockedChatDeletion(names).into());
+        }
+        Ok(())
+    }
+
+    pub fn chat_session_deletion_ids(&self, id: &str) -> Result<Vec<String>> {
+        Ok(diesel::sql_query(
+            "WITH RECURSIVE deleting(id) AS (
+                 SELECT ?1
+                 UNION
+                 SELECT s.id FROM chat_sessions s JOIN deleting d ON s.side_parent_session_id = d.id
+                 UNION
+                 SELECT m.session_id FROM swarm_members m
+                 JOIN swarms w ON w.id = m.swarm_id JOIN deleting d ON w.session_id = d.id
+             ) SELECT id FROM deleting",
+        )
+        .bind::<Text, _>(id)
+        .load::<IdRow>(&mut *self.conn())?
+        .into_iter()
+        .map(|row| row.id)
+        .collect())
+    }
+
     pub fn set_chat_session_title(&self, id: &str, title: &str, source: &str) -> Result<()> {
         use schema::chat_sessions as c;
         self.update_chat_session(
@@ -916,6 +959,17 @@ impl Store {
         })
     }
 }
+
+#[derive(Debug)]
+pub struct LockedChatDeletion(String);
+
+impl std::fmt::Display for LockedChatDeletion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Locked chats cannot be deleted: {}. Unlock them before deleting the chat or its project.", self.0)
+    }
+}
+
+impl std::error::Error for LockedChatDeletion {}
 
 fn remove_attachment(dir: &std::path::Path, file_name: &str) {
     let _ = std::fs::remove_file(crate::local::chat::attachment_path(dir, file_name));

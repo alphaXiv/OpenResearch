@@ -1,4 +1,9 @@
 {
+  "chat_lock": "Zablokuj czat",
+  "chat_unlock": "Odblokuj czat",
+  "chat_locked": "Zablokowany",
+  "chat_locked_delete_title": "Ten czat jest zablokowany",
+  "chat_locked_delete_description": "Odblokuj ten czat przed jego usunięciem.",
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "projects_delete_artifacts_kept": "Artefakty zostaną zachowane, chyba że wybierzesz poniższą opcję. Puste foldery artefaktów są usuwane automatycznie.",
   "projects_delete_artifacts_remove": "Trwale usuń pliki artefaktów tego projektu",

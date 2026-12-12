@@ -1,4 +1,9 @@
 {
+  "chat_lock": "चैट लॉक करें",
+  "chat_unlock": "चैट अनलॉक करें",
+  "chat_locked": "लॉक है",
+  "chat_locked_delete_title": "यह चैट लॉक है",
+  "chat_locked_delete_description": "इस चैट को हटाने से पहले अनलॉक करें।",
   "workspace_active_experiments": "सक्रिय प्रयोग",
   "files_empty_description": "इस वर्कस्पेस की फ़ाइलें यहाँ दिखेंगी। शुरू करने के लिए एजेंट से एक फ़ाइल बनाने को कहें।",
   "experiments_empty_description": "प्रयोग और उनके रन यहाँ दिखेंगे। शुरू करने के लिए एजेंट से एक प्रयोग सेट अप करने को कहें।",

@@ -9,7 +9,7 @@ import { statusLabel } from "./StatusBadge";
 
 import { TARGET_LABELS } from "../computeTargets";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, Ellipsis, FlaskConical, HelpCircle, FolderOpen, Package, GitBranch, Cpu, MessagesSquare, Plus, Search, Terminal } from "lucide-react";
+import { ChevronDown, ChevronRight, Ellipsis, FlaskConical, HelpCircle, FolderOpen, Package, GitBranch, Cpu, Lock, MessagesSquare, Plus, Search, Terminal } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Menu } from "@base-ui/react/menu";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
@@ -332,6 +332,7 @@ function SideChatPicker({ parentId, sessions, onSelect, onCreate, onRename, onDe
                           <span className="flex min-w-0 items-center gap-2">
                             {session.busy ? <Spinner /> : <MessagesSquare size={14} className="shrink-0" />}
                             <span className="truncate">{title}</span>
+                            {session.locked && <Lock size={12} className="shrink-0 text-subtext" role="img" aria-label={m.chat_locked()} />}
                           </span>
                           <span className="shrink-0 text-xs text-muted">{timeAgo(session.updatedAt)}</span>
                         </MenuItem>

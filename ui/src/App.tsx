@@ -10,6 +10,7 @@ import {
 } from "react";
 import { WorkspaceDomContext } from "./WorkspaceDom";
 import { useWorkspace } from "./workspace";
+import { showChatUnlockDialog } from "./chatLockDialog";
 
 import { EscapeScope } from "./components/EscapeScope";
 import { navigateKeyboardList } from "./keyboardNavigation";
@@ -1491,13 +1492,19 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     mutPatchChatSession.run(workspace, session, { title });
   }, [workspace]);
   const deleteSideChat = useCallback((session: ChatSession) => {
+    if (session.locked) {
+      showChatUnlockDialog(workspace, session);
+      return;
+    }
     showConfirmDialog({
       title: m.side_chat_delete(),
       description: m.side_chat_delete_confirm({ title: autoDir(session.title?.trim() || m.side_chat_untitled()) }),
       confirmLabel: m.chat_panel_delete(),
       destructive: true,
       onCancel: "close",
-      onConfirm: () => mutDeleteChatSession.run(workspace, session),
+      onConfirm: async () => {
+        await mutDeleteChatSession.runAsHeadlessPromise(workspace, session, {});
+      },
     });
   }, [showConfirmDialog, workspace]);
 

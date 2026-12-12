@@ -1774,6 +1774,7 @@ export interface ChatSession {
   reasoningLevel: string | null;
   archived: boolean;
   sideParentSessionId?: string | null;
+  locked?: boolean;
   delegate?: {
     parentId: string;
     depth: number;
@@ -1806,6 +1807,7 @@ export interface ChatSession {
 export interface ChatSessionPatch {
   title?: string;
   archived?: boolean;
+  locked?: boolean;
   notifyParent?: false;
   planMode?: boolean;
   goal?: string | null;

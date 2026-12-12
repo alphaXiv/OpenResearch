@@ -1,4 +1,9 @@
 {
+  "chat_lock": "قفل المحادثة",
+  "chat_unlock": "إلغاء قفل المحادثة",
+  "chat_locked": "مقفلة",
+  "chat_locked_delete_title": "هذه المحادثة مقفلة",
+  "chat_locked_delete_description": "ألغِ قفل هذه المحادثة قبل حذفها.",
   "workspace_active_experiments": "التجارب النشطة",
   "files_empty_description": "ستظهر ملفات مساحة العمل هنا. اطلب من الوكيل إنشاء ملف للبدء.",
   "experiments_empty_description": "ستظهر التجارب وعمليات تشغيلها هنا. اطلب من الوكيل إعداد تجربة للبدء.",

@@ -468,15 +468,11 @@ export const mutPatchChatSession = mutations.define({
 export const mutDeleteChatSession = mutations.define({
   id: "chat/session/delete",
   mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">) => ws.api.deleteChatSession(session.id),
-  optimistic({ helpers, args: [ws, session], onRestore }) {
-    const cache = helpers(ws.queryClient);
-    cache.arrayRemove(ws.queries.listChatSessionsQuery(session.projectId), (row) => row.id === session.id);
-    const family = ws.queries.listSidebarChatSessionsQuery("all").queryKey.slice(0, -1);
-    const known = findSidebarRow(ws.queryClient, family, session.id);
-    editSidebarLists(ws.queryClient, family, (data, filter) => putSidebarRow(data, filter, session.id, null));
-    onRestore(() => {
-      if (known) editSidebarLists(ws.queryClient, family, (data, filter) => putSidebarRow(data, filter, session.id, known));
-      void ws.queryClient.invalidateQueries({ queryKey: family });
+  optimistic({ args: [ws, session], onSuccess }) {
+    onSuccess(() => {
+      ws.setScopedQueryData(ws.queries.listChatSessionsQuery(session.projectId).queryKey, (rows) => rows?.filter((row) => row.id !== session.id));
+      const family = ws.queries.listSidebarChatSessionsQuery("all").queryKey.slice(0, -1);
+      editSidebarLists(ws.queryClient, family, (data, filter) => putSidebarRow(data, filter, session.id, null));
     });
   },
   key: ({ args: [ws, session] }) => [ws.identity, session.id],

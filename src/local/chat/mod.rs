@@ -1233,6 +1233,7 @@ pub fn import_native_chat(
         plan_reset_pending: false,
         reasoning_level: None,
         archived: false,
+        locked: false,
         context_usage_json: None,
         bootstrap_context: None,
         goal: None,
@@ -1345,6 +1346,7 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         "planMode": s.plan_mode,
         "reasoningLevel": s.reasoning_level,
         "archived": s.archived,
+        "locked": s.locked,
         "createdAt": s.created_at,
         "updatedAt": s.updated_at,
         "busy": busy,
@@ -8882,10 +8884,37 @@ impl ChatHost {
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
+    pub async fn set_locked(
+        &self,
+        session_id: &str,
+        locked: bool,
+    ) -> Result<Option<StoredChatSession>> {
+        let session = {
+            let deleting = self.deleting_sessions.lock().unwrap();
+            let store = Store::open()?;
+            let Some(session) = store.get_chat_session(session_id)? else {
+                return Ok(None);
+            };
+            if store
+                .list_chat_sessions_by_project(&session.project_id)?
+                .iter()
+                .any(|chat| deleting.contains(&chat.id))
+            {
+                return Err(anyhow!("A chat in this project is being deleted. Try changing the lock again when deletion finishes."));
+            }
+            store.set_chat_session_locked(session_id, locked)?;
+            store.get_chat_session(session_id)?
+        };
+        Ok(self.emit_session(session).await)
+    }
+
     pub async fn delete_session(self: &Arc<Self>, session_id: &str) -> Result<()> {
         let _deleting = self
             .begin_session_delete(session_id)
             .ok_or_else(|| anyhow!("session deletion is already in progress"))?;
+        let store = Store::open()?;
+        store.ensure_chats_unlocked(&store.chat_session_deletion_ids(session_id)?)?;
+        drop(store);
         let mut preserved_companion_id: Option<String> = None;
         if let Some(swarm) = Store::open()?.get_swarm_by_session(session_id)? {
             let (members, companion_id) = {
@@ -10826,6 +10855,7 @@ fn side_chat_session(
         plan_reset_pending: false,
         reasoning_level: parent.reasoning_level.clone(),
         archived: false,
+        locked: false,
         context_usage_json: None,
         bootstrap_context,
         goal: None,

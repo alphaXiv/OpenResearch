@@ -31,7 +31,7 @@ pub use artifacts::log_path;
 pub(crate) use artifacts::{RUN_ARTIFACTS_POLL, RUN_ARTIFACTS_WAIT};
 pub use chat_runs::RunDismissal;
 pub use chat_subscriptions::{ReadyChatSubscription, ToldEvent};
-pub use chats::{ChatProjectMove, StoredChatSession};
+pub use chats::{ChatProjectMove, LockedChatDeletion, StoredChatSession};
 pub(crate) use collections::CollectionKind;
 pub(crate) use costs::{BilledRun, Per, Quote};
 pub(crate) use data_dir::{

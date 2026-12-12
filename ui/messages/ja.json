@@ -1,4 +1,9 @@
 {
+  "chat_lock": "チャットをロック",
+  "chat_unlock": "チャットのロックを解除",
+  "chat_locked": "ロック中",
+  "chat_locked_delete_title": "このチャットはロックされています",
+  "chat_locked_delete_description": "削除する前に、このチャットのロックを解除してください。",
   "workspace_active_experiments": "進行中の実験",
   "files_empty_description": "このワークスペースのファイルがここに表示されます。エージェントにファイルの作成を依頼して始めましょう。",
   "experiments_empty_description": "実験と実行履歴がここに表示されます。エージェントに実験の設定を依頼して始めましょう。",

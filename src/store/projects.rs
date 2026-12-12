@@ -223,6 +223,12 @@ impl Store {
         id: &str,
         native_purge: Option<impl FnOnce() -> Result<()>>,
     ) -> Result<()> {
+        let session_ids = self
+            .list_chat_sessions_by_project(id)?
+            .into_iter()
+            .map(|session| session.id)
+            .collect::<Vec<_>>();
+        self.ensure_chats_unlocked(&session_ids)?;
         let _native_deletion = native_purge
             .is_some()
             .then(|| self.lock_native_deletion())
