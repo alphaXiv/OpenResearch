@@ -322,6 +322,7 @@ import { Button, IconButton, LoadingRow, MENU_LABEL, MENU_SEPARATOR, MenuItem, s
 import { Boundary } from "./ui/Boundary";
 import { QuestionDock, useQuestions } from "./QuestionDock";
 import { PaperTitle } from "./PaperTitle";
+import { SessionTitleInput } from "./SessionTitleInput";
 import type { Swarm, SwarmDetail, SwarmMember, SwarmQuestion } from "../api";
 import { AgentShapeMark } from "./swarm/AgentShapeMark";
 import { SwarmIcon } from "./swarm/SwarmIcon";
@@ -3902,8 +3903,6 @@ function SessionRow({
   const attention = runMark === "waiting" ? m.chat_run_needs_attention() : runMark === "flagged" ? m.chat_run_flagged() : waiting ? m.chat_panel_waiting_for_your_input() : null;
   const sessionDescription = `${title} · ${harnessLabel(session.harness, session.harnessName)}${modelName ? ` · ${modelName}` : ""}${machineName ? ` · ${machineName}` : ""}${attention ? ` · ${attention}` : ""}`;
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState("");
-  const inputRef = useRef<HTMLInputElement>(null);
   const titleRef = useRef<HTMLSpanElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
   const cardId = useId();
@@ -4014,21 +4013,8 @@ function SessionRow({
 
   function startEditing() {
     closeCard();
-    setDraft(session.title?.trim() || "");
     setEditing(true);
   }
-  function commit() {
-    const next = draft.trim();
-    setEditing(false);
-    if (next && next !== (session.title?.trim() || "")) onRename(next);
-  }
-
-  useEffect(() => {
-    if (editing) {
-      inputRef.current?.focus();
-      inputRef.current?.select();
-    }
-  }, [editing]);
 
   const flagMark = runFlag && !editing && (
     <Tooltip content={runMark === "waiting" ? m.chat_run_needs_attention() : m.chat_run_flagged()} className="shrink-0 text-ink-amber">
@@ -4037,26 +4023,15 @@ function SessionRow({
   );
 
   const titleInput = (
-    <input
-      ref={inputRef}
+    <SessionTitleInput
+      title={session.title}
       className={!plain
         ? "-my-1 -ms-1.5 h-6 min-w-0 flex-1 rounded-sm border border-focus-border bg-background ps-1.5 text-text outline-none [font:inherit]"
         : "session-title-input"}
-      aria-label={m.chat_panel_session_title()}
-      value={draft}
-      onChange={(e) => setDraft(e.target.value)}
-      onClick={(e) => e.stopPropagation()}
-      onBlur={commit}
-      onKeyDown={(e) => {
-        e.stopPropagation();
-        if (e.key === "Enter") {
-          e.preventDefault();
-          commit();
-        } else if (e.key === "Escape") {
-          e.stopPropagation();
-          e.preventDefault();
-          setEditing(false);
-        }
+      onRename={onRename}
+      onClose={(restoreFocus) => {
+        setEditing(false);
+        if (restoreFocus) requestAnimationFrame(() => ref.current?.focus());
       }}
     />
   );
@@ -4370,7 +4345,7 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
               onClick={(event) => event.stopPropagation()}
               onContextMenu={(event) => event.preventDefault()}
             >
-              <Menu.Item nativeButton render={item} onClick={onRename}>{m.chat_panel_rename()}</Menu.Item>
+              <Menu.Item nativeButton render={item} onClick={() => requestAnimationFrame(onRename)}>{m.chat_panel_rename()}</Menu.Item>
               <Menu.Item nativeButton render={item} onClick={onSetArchived}>{archiveLabel}</Menu.Item>
               {onMarkBelowDone && <Menu.Item nativeButton render={item} onClick={onMarkBelowDone}>{m.chat_inbox_mark_below_done()}</Menu.Item>}
               {onMoveToProject && <Menu.Item nativeButton render={item} onClick={onMoveToProject.run}>{onMoveToProject.label}</Menu.Item>}
@@ -5108,6 +5083,9 @@ export function ChatPanel({
   const preparingSend = useRef(false);
   const [launch, setLaunch] = useState<{ projectId: string; sessionId: string | null; reached?: boolean; left?: boolean; message: ChatMessage } | null>(null);
   const [titleReveals, setTitleReveals] = useState<Map<string, number>>(new Map());
+  const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null);
+  const renameButtonRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => setRenamingSessionId(null), [activeId]);
   const seenTitles = useRef(new Map<string, string | null>());
   // Tombstones: a turn finishing in the same instant as a delete can emit its
   // final chat.session upsert *after* chat.session.deleted; ignoring upserts
@@ -5117,7 +5095,6 @@ export function ChatPanel({
   const threadRef = useRef<HTMLDivElement>(null);
   const localFind = useState<number | null>(null);
   const [findRequest, setFindRequest] = find ?? localFind;
-  const [titleDraft, setTitleDraft] = useState<{ sessionId: string; text: string } | null>(null);
   const [branchReturn, setBranchReturn] = useState<{ sessionId: string; leafId: string } | null>(null);
   const searchRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
   const openFind = useCallback(() => setFindRequest(Date.now()), [setFindRequest]);
@@ -8265,38 +8242,41 @@ export function ChatPanel({
                   })}
                 </nav>
               )}
-              {titleDraft?.sessionId === activeSession.id ? (
+              {renamingSessionId === activeSession.id ? (
+                <SessionTitleInput
+                  key={activeSession.id}
+                  title={activeSession.title}
+                  label={embedded && activeSession.sideParentSessionId ? m.side_chat_title() : undefined}
+                  className="h-7 min-w-0 flex-1 rounded-sm border border-focus-border bg-background px-1.5 text-base text-text outline-none"
+                  onRename={(title) => rename(activeSession, title)}
+                  onClose={(restoreFocus) => {
+                    setRenamingSessionId(null);
+                    if (restoreFocus) requestAnimationFrame(() => renameButtonRef.current?.focus());
+                  }}
+                />
+              ) : (
                 <>
-                  <input
-                    autoFocus
-                    onFocus={(event) => event.currentTarget.select()}
-                    aria-label={m.side_chat_title()}
-                    value={titleDraft.text}
-                    onChange={(event) => setTitleDraft({ sessionId: activeSession.id, text: event.target.value })}
-                    onBlur={() => {
-                      const next = titleDraft.text.trim();
-                      setTitleDraft(null);
-                      if (next && next !== (activeSession.title?.trim() || "")) rename(activeSession, next);
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
-                        event.preventDefault();
-                        event.currentTarget.blur();
-                      }
-                    }}
-                    className="h-7 min-w-0 flex-1 rounded-sm border border-focus-border bg-background px-1.5 text-base text-text outline-none"
-                  />
-                  <EscapeScope onEscape={() => setTitleDraft(null)} />
+                  <PaperTitle
+                    variant="header"
+                    className="flex-initial cursor-text"
+                    title={activeSession.title?.trim() || m.chat_untitled()}
+                    onMouseDown={(event) => event.preventDefault()}
+                    onDoubleClick={() => setRenamingSessionId(activeSession.id)}
+                  >
+                    <TitleReveal
+                      key={activeTitleReveal ?? "static"}
+                      title={activeSession.title?.trim() || m.chat_untitled()}
+                      animate={activeTitleReveal !== undefined}
+                    />
+                  </PaperTitle>
+                  {(!embedded || !activeSession.sideParentSessionId) && <Tooltip interactive content={m.chat_panel_rename()}>
+                    <IconButton ref={renameButtonRef} size="small" aria-label={m.chat_panel_rename()} onClick={() => setRenamingSessionId(activeSession.id)}>
+                      <Pencil size={14} />
+                    </IconButton>
+                  </Tooltip>}
+                  {!activeSession.title?.trim() && busy && <Spinner />}
                 </>
-              ) : activeSession.title?.trim() ? (
-                <PaperTitle variant="header" className="flex-initial" title={activeSession.title.trim()}>
-                  <TitleReveal
-                    key={activeTitleReveal ?? "static"}
-                    title={activeSession.title.trim()}
-                    animate={activeTitleReveal !== undefined}
-                  />
-                </PaperTitle>
-              ) : busy ? <Spinner /> : null}
+              )}
               {savesProject ? null : activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
                 <span className="min-w-0 truncate rounded-md border border-border bg-surface px-2.5 py-0.5 text-sm font-normal text-subtext" title={projectName}>
                   {projectName}
@@ -8304,8 +8284,8 @@ export function ChatPanel({
               )}
             </>}
           </div>
-          {embedded && activeSession?.sideParentSessionId && !hideDelete && titleDraft?.sessionId !== activeSession.id && (
-            <IconButton aria-label={m.side_chat_rename()} data-tip={m.side_chat_rename()} onClick={() => setTitleDraft({ sessionId: activeSession.id, text: activeSession.title?.trim() || "" })}>
+          {embedded && activeSession?.sideParentSessionId && !hideDelete && renamingSessionId !== activeSession.id && (
+            <IconButton ref={renameButtonRef} aria-label={m.side_chat_rename()} data-tip={m.side_chat_rename()} onClick={() => setRenamingSessionId(activeSession.id)}>
               <Pencil size={16} />
             </IconButton>
           )}
