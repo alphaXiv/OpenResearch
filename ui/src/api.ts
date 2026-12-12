@@ -1958,7 +1958,7 @@ export interface LocalModelConnection {
   logo?: string;
   baseUrl: string;
   hasApiKey: boolean;
-  models: Record<string, number>;
+  models: Record<string, number | { context: number; output?: number }>;
 }
 
 export interface OpenCodeProvider {

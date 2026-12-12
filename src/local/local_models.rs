@@ -19,7 +19,37 @@ pub struct Connection {
     pub base_url: String,
     #[serde(default)]
     pub api_key: String,
-    pub models: BTreeMap<String, usize>,
+    pub models: BTreeMap<String, ModelLimit>,
+}
+
+/// One model on a connection: a bare context window, or a context window
+/// plus the maximum output tokens the endpoint accepts. Older files stored
+/// the bare number, which keeps deserializing as [`ModelLimit::Context`].
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum ModelLimit {
+    Context(usize),
+    Windows {
+        context: usize,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output: Option<usize>,
+    },
+}
+
+impl ModelLimit {
+    fn context(&self) -> usize {
+        match self {
+            Self::Context(context) => *context,
+            Self::Windows { context, .. } => *context,
+        }
+    }
+
+    fn output(&self) -> Option<usize> {
+        match self {
+            Self::Context(_) => None,
+            Self::Windows { output, .. } => *output,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -39,6 +69,11 @@ pub struct Connect {
     pub probe: Probe,
     pub model: String,
     pub context_window: usize,
+    /// The maximum output tokens the endpoint accepts for this model.
+    /// Endpoints that cap generation below their context window need this
+    /// so chat compaction does not stall at the fallback output limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<usize>,
 }
 
 fn path() -> PathBuf {
@@ -566,10 +601,22 @@ pub async fn connect(req: Connect) -> Result<(String, bool)> {
         models: BTreeMap::new(),
     });
     connection.api_key = req.probe.api_key;
-    let created = connection
-        .models
-        .insert(req.model.clone(), req.context_window)
-        .is_none();
+    let limit = match req.output_tokens {
+        Some(output) => ModelLimit::Windows {
+            context: req.context_window,
+            output: Some(output),
+        },
+        // Re-adding a model keeps the output limit already saved for it;
+        // callers that don't know about output must not erase it.
+        None => match connection.models.get(&req.model) {
+            Some(ModelLimit::Windows { output: Some(saved), .. }) => ModelLimit::Windows {
+                context: req.context_window,
+                output: Some(*saved),
+            },
+            _ => ModelLimit::Context(req.context_window),
+        },
+    };
+    let created = connection.models.insert(req.model.clone(), limit).is_none();
     save(&connections)?;
     Ok((format!("{id}/{}", req.model), created))
 }
@@ -622,6 +669,11 @@ pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Re
 }
 
 const IDENTIFIED_HOSTS: &[&str] = &["openresearch.sh", "alphaxiv.org"];
+
+/// The output limit OpenCode runs a connection's model at when the
+/// connection does not say. Chat compaction summarizes under this cap, so
+/// endpoints that accept longer generations should record their real limit.
+const DEFAULT_LOCAL_OUTPUT: usize = 4096;
 
 fn merge_hosted(
     config: &mut Value,
@@ -849,7 +901,7 @@ pub(crate) fn merge_config(
         let models: BTreeMap<_, _> = c
             .models
             .iter()
-            .map(|(model, context)| {
+            .map(|(model, limit)| {
                 (
                     model.clone(),
                     json!({
@@ -858,7 +910,7 @@ pub(crate) fn merge_config(
                         } else {
                             format!("{} · {}", model, c.name)
                         },
-                        "limit": {"context": context, "output": 4096}
+                        "limit": {"context": limit.context(), "output": limit.output().unwrap_or(DEFAULT_LOCAL_OUTPUT)}
                     }),
                 )
             })
@@ -878,3 +930,4 @@ pub(crate) fn merge_config(
     }
     Ok(())
 }
+
