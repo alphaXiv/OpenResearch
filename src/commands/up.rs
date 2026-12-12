@@ -11780,7 +11780,7 @@ async fn edit_queued_chat(
 ) -> ApiResult {
     reject_if_stopping(&state)?;
     reject_if_moving(&state)?;
-    match state.chat.edit_queued(&id, &item_id, &req.text)? {
+    match state.chat.edit_queued(&id, &item_id, &req.text).await? {
         local::chat::EditQueuedOutcome::Edited => Ok(Json(json!({ "ok": true }))),
         local::chat::EditQueuedOutcome::Conflict(reason) => {
             Err(ApiError(StatusCode::CONFLICT, reason.into()))

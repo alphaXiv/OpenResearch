@@ -5356,12 +5356,20 @@ impl ChatHost {
         Ok(())
     }
 
-    pub fn edit_queued(
-        &self,
+    pub async fn edit_queued(
+        self: &Arc<Self>,
         session_id: &str,
         item_id: &str,
         text: &str,
     ) -> Result<EditQueuedOutcome> {
+        let lock = self
+            .submission_locks
+            .lock()
+            .await
+            .entry(session_id.to_string())
+            .or_default()
+            .clone();
+        let _submission = lock.lock().await;
         let _mutation = self.queue_persistence.lock().unwrap();
         if self.steer_pending(session_id, item_id) {
             return Ok(EditQueuedOutcome::Conflict(

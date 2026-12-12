@@ -7248,8 +7248,15 @@ export function ChatPanel({
     ? lastParked
     : undefined;
 
+  const composerNow = useRef({ activeId, draft });
+  composerNow.current = { activeId, draft };
+
   function appendToQueued(target: NonNullable<typeof lastParked>) {
-    editQueued(target.id, `${target.text.trimEnd()}\n\n${draft.trim()}`, () => composerRef.current?.setText("", 0));
+    const appended = { activeId, draft };
+    editQueued(target.id, `${target.text.trimEnd()}\n\n${draft.trim()}`, () => {
+      const now = composerNow.current;
+      if (now.activeId === appended.activeId && now.draft === appended.draft) composerRef.current?.setText("", 0);
+    });
   }
 
   function commitQueuedEdit() {
