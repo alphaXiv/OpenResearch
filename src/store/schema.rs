@@ -102,6 +102,7 @@ diesel::table! {
         limit_timer_stopped_at -> Nullable<BigInt>,
         created_at -> BigInt,
         updated_at -> BigInt,
+        history_revision -> Text,
     }
 }
 

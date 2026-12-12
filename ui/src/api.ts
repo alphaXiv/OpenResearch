@@ -3085,15 +3085,22 @@ export function createApi(
       (r) => r.session,
     );
 
-  const getChatMessages = (sessionId: string, signal?: AbortSignal) =>
-    get<{ messages: ChatMessage[]; queued?: QueuedMessage[]; activeLeafId?: string | null }>(
-      `/api/chat/sessions/${sessionId}/messages`,
-      signal,
-    ).then((r) => ({
-      messages: r.messages,
-      queued: r.queued ?? [],
-      activeLeafId: r.activeLeafId ?? null,
-    }));
+  const getChatMessages = async (sessionId: string, signal?: AbortSignal, known?: { version: string; messages: ChatMessage[] }) => {
+    type History = { messages?: ChatMessage[]; queued?: QueuedMessage[]; activeLeafId?: string | null; historyVersion?: string };
+    const path = `/api/chat/sessions/${encodeURIComponent(sessionId)}/messages`;
+    const snapshot = (body: History, messages: ChatMessage[]) => ({
+      messages, queued: body.queued ?? [], activeLeafId: body.activeLeafId ?? null,
+      ...(body.historyVersion ? { historyVersion: body.historyVersion } : {}),
+    });
+    if (known) {
+      const response = await get<History>(`${path}?knownHistory=${encodeURIComponent(known.version)}`, signal);
+      if (response.messages || response.historyVersion === known.version) {
+        return snapshot(response, response.messages ?? known.messages);
+      }
+    }
+    const response = await get<History & { messages: ChatMessage[] }>(path, signal);
+    return snapshot(response, response.messages);
+  };
 
   const cancelQueuedMessage = (sessionId: string, itemId: string) =>
     writeResponse(`/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}`, {

@@ -6,7 +6,7 @@ import type { WorkspaceClient } from "./client";
 import { readLiveSnapshot, mergeLiveList, markLiveUpdate } from "./live";
 import { mutations } from "./mutations";
 import type { Workspace } from "../workspace";
-import { CancelledError, InfiniteQueryObserver, infiniteQueryOptions, notifyManager, queryOptions, useQueryClient, type InfiniteData, type InfiniteQueryObserverResult, type QueryClient, type QueryKey } from "@tanstack/react-query";
+import { CancelledError, InfiniteQueryObserver, infiniteQueryOptions, notifyManager, queryOptions, replaceEqualDeep, useQueryClient, type InfiniteData, type InfiniteQueryObserverResult, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type * as api from "../api";
 import type { ShownRun } from "../runMonitor/types";
@@ -18,6 +18,8 @@ export function createChatQueries(
 ) {
   const { workspaceKey, deletedSessionIds } = client;
   const { onChatEvent } = events;
+  type ChatHistory = Awaited<ReturnType<typeof api.getChatMessages>>;
+  const historyVersions = new WeakMap<api.ChatMessage[], string>();
 
   const listChatSessionsQuery = (projectId: string) => queryOptions({
     queryKey: workspaceKey("listChatSessions", projectId),
@@ -73,8 +75,14 @@ export function createChatQueries(
     queryOptions({
       queryKey: workspaceKey("getChatMessages", sessionId),
       queryFn: async ({ signal, client, queryKey }) => {
-        const before = client.getQueryData<Awaited<ReturnType<typeof api.getChatMessages>>>(queryKey);
-        const data = await readLiveSnapshot(client, queryKey, () => api.getChatMessages(sessionId, signal), (incoming, current, changed) => {
+        const before = client.getQueryData<ChatHistory>(queryKey);
+        const data = await readLiveSnapshot(client, queryKey, async (): Promise<ChatHistory> => {
+          const messages = client.getQueryData<ChatHistory>(queryKey)?.messages;
+          const version = messages && historyVersions.get(messages);
+          const response = await api.getChatMessages(sessionId, signal, version ? { version, messages } : undefined);
+          if (response.historyVersion) historyVersions.set(response.messages, response.historyVersion);
+          return { messages: response.messages, queued: response.queued, activeLeafId: response.activeLeafId };
+        }, (incoming, current, changed) => {
           if (!current) return incoming;
           const messageIds = new Set([...changed].filter((id) => id.startsWith("message:")).map((id) => id.slice(8)));
           return {
@@ -84,19 +92,24 @@ export function createChatQueries(
           };
         });
         signal.throwIfAborted();
-        const current = client.getQueryData<Awaited<ReturnType<typeof api.getChatMessages>>>(queryKey);
-        const newUser = before !== undefined && data.messages.some((message) => message.role === "user" && !before.messages.some((old) => old.id === message.id));
-        const optimistic = newUser
-          ? []
-          : (current?.messages.filter((message) =>
-              message.id.startsWith("local-"),
-            ) ?? []);
+        const current = client.getQueryData<ChatHistory>(queryKey);
+        const pending = current?.messages.filter((message) => message.id.startsWith("local-")) ?? [];
+        const previousIds = pending.length && before && before.messages !== data.messages ? new Set(before.messages.map((message) => message.id)) : undefined;
+        const newUser = previousIds && data.messages.some((message) => message.role === "user" && !previousIds.has(message.id));
+        const optimistic = newUser ? [] : pending;
         const localLeaf = optimistic.some((message) => message.id === current?.activeLeafId);
         return {
           ...data,
-          messages: [...data.messages, ...optimistic.filter((message) => !data.messages.some((row) => row.id === message.id))],
+          messages: optimistic.length ? [...data.messages, ...optimistic.filter((message) => !data.messages.some((row) => row.id === message.id))] : data.messages,
           activeLeafId: current && (localLeaf || (!current.activeLeafId?.startsWith("local-") && current.activeLeafId !== before?.activeLeafId)) ? current.activeLeafId : data.activeLeafId,
         };
+      },
+      structuralSharing: (previous, incoming) => {
+        const history = incoming as ChatHistory | undefined;
+        const shared = replaceEqualDeep(previous, history);
+        const version = history && historyVersions.get(history.messages);
+        if (shared && version) historyVersions.set(shared.messages, version);
+        return shared;
       },
       staleTime: Infinity,
       refetchOnMount: (query) => (Date.now() - query.state.dataUpdatedAt > 2_000 ? "always" : false),

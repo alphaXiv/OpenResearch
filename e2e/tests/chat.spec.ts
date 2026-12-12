@@ -31,6 +31,48 @@ test('a reply streams in as the agent writes it and is still there after a reloa
   })
 })
 
+test('returning to a chat reuses its history and still sees queued and streaming changes', async ({ page, project, agent, orx }) => {
+  agent.script('Review the transcript.', [
+    { say: 'First observation.' }, { hold: 'history-first' },
+    { say: ' Second observation.' }, { hold: 'history-second' },
+  ])
+  agent.script('Review the figures next.', [{ say: 'Figures reviewed.' }])
+  await project.open(page)
+  await send(page, 'Review the transcript.')
+  await agent.reached('history-first')
+  await expect(page.getByText('First observation.', { exact: true })).toBeVisible()
+  const session = new URL(page.url()).pathname.split('/').at(-1)
+  const path = `/api/chat/sessions/${session}/messages`
+  const loaded = page.waitForResponse((reply) => new URL(reply.url()).pathname === path && !new URL(reply.url()).search)
+  await page.reload()
+  const full = await (await loaded).json()
+  await expect(page.getByText('First observation.', { exact: true })).toBeVisible()
+
+  const conditional = `${path}?knownHistory=${encodeURIComponent(full.historyVersion)}`
+  const refocused = page.waitForResponse((reply) => reply.url() === `${orx.url}${conditional}`)
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })))
+  const unchanged = await (await refocused).json()
+  expect(unchanged).not.toHaveProperty('messages')
+  expect(unchanged.historyVersion).toBe(full.historyVersion)
+  await expect(page.getByText('First observation.', { exact: true })).toBeVisible()
+
+  await send(page, 'Review the figures next.')
+  const read = async () => {
+    const response = await page.request.get(`${orx.url}${conditional}`)
+    expect(response.ok()).toBe(true)
+    return await response.json() as { messages?: { id: string }[]; queued: { text: string }[]; historyVersion: string }
+  }
+  await expect.poll(async () => (await read()).queued.map((item) => item.text)).toContain('Review the figures next.')
+  expect(await read()).not.toHaveProperty('messages')
+  agent.release('history-first')
+  await agent.reached('history-second')
+  await expect(page.getByText('First observation. Second observation.', { exact: true })).toBeVisible()
+  await expect.poll(async () => (await read()).messages?.map((message) => message.id)).toEqual(full.messages.map((message: { id: string }) => message.id))
+  expect((await read()).historyVersion).not.toBe(full.historyVersion)
+  agent.release('history-second')
+  await expect(page.getByText('Figures reviewed.', { exact: true })).toBeVisible()
+})
+
 test('a message sent during a turn waits in the queue and runs when the turn ends', async ({ page, project, agent }) => {
   agent.script('Write the data loader.', [{ say: 'Writing the loader. ' }, { hold: 'busy' }, { say: 'The loader is done.' }])
   agent.script('Then add a validation split.', [{ say: 'Added a 10% validation split.' }])

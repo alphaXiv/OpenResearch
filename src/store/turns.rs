@@ -1,5 +1,6 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
+use diesel::sqlite::SqliteConnection;
 
 use super::rows::IdRow;
 use super::{now_ms, schema, Store};
@@ -29,6 +30,27 @@ pub struct StoredChatMessage {
     pub result_native_session_id: Option<String>,
     pub result_native_message_id: Option<String>,
     pub native_harness: Option<String>,
+}
+
+pub(crate) struct StoredChatHistory {
+    pub(crate) revision: String,
+    pub(crate) active_leaf_id: Option<String>,
+    pub(crate) messages: Option<Vec<StoredChatMessage>>,
+}
+
+fn load_chat_messages_since(
+    conn: &mut SqliteConnection,
+    session_id: &str,
+    since: i64,
+) -> diesel::QueryResult<Vec<StoredChatMessage>> {
+    diesel::sql_query(
+        // rowid tiebreak: a user message and its reply can share a millisecond.
+        "SELECT * FROM chat_messages
+         WHERE session_id = ?1 AND created_at >= ?2 ORDER BY created_at ASC, rowid ASC",
+    )
+    .bind::<Text, _>(session_id)
+    .bind::<BigInt, _>(since)
+    .load(conn)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -823,6 +845,37 @@ impl Store {
         self.list_chat_messages_since(session_id, i64::MIN)
     }
 
+    pub(crate) fn chat_history(
+        &self,
+        session_id: &str,
+        known_revision: Option<&str>,
+    ) -> Result<Option<StoredChatHistory>> {
+        use schema::chat_sessions;
+        self.conn().transaction(|conn| {
+            let header = chat_sessions::table
+                .find(session_id)
+                .select((
+                    chat_sessions::history_revision,
+                    chat_sessions::active_leaf_id,
+                ))
+                .first::<(String, Option<String>)>(conn)
+                .optional()?;
+            let Some((revision, active_leaf_id)) = header else {
+                return Ok(None);
+            };
+            let messages = if known_revision == Some(revision.as_str()) {
+                None
+            } else {
+                Some(load_chat_messages_since(conn, session_id, i64::MIN)?)
+            };
+            Ok(Some(StoredChatHistory {
+                revision,
+                active_leaf_id,
+                messages,
+            }))
+        })
+    }
+
     pub fn unconfirmed_chat_replies(
         &self,
         session_id: &str,
@@ -843,14 +896,11 @@ impl Store {
         session_id: &str,
         since: i64,
     ) -> Result<Vec<StoredChatMessage>> {
-        Ok(diesel::sql_query(
-            // rowid tiebreak: a user message and its reply can share a millisecond.
-            "SELECT * FROM chat_messages
-             WHERE session_id = ?1 AND created_at >= ?2 ORDER BY created_at ASC, rowid ASC",
-        )
-        .bind::<diesel::sql_types::Text, _>(session_id)
-        .bind::<diesel::sql_types::BigInt, _>(since)
-        .load::<StoredChatMessage>(&mut *self.conn())?)
+        Ok(load_chat_messages_since(
+            &mut self.conn(),
+            session_id,
+            since,
+        )?)
     }
 
     pub fn has_chat_messages(&self, session_id: &str) -> Result<bool> {
