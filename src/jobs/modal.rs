@@ -635,7 +635,7 @@ pub async fn stream_logs(
     }
 }
 
-const TOKEN_CHECK_LIMIT: Duration = Duration::from_secs(10);
+const TOKEN_CHECK_LIMIT: Duration = Duration::from_secs(60);
 
 pub struct ModalStatus {
     pub modal_importable: bool,
