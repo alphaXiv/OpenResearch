@@ -46,9 +46,10 @@ and read those lines yourself before you cite them.
   another's, gets `worktree: "own"`: a fresh worktree from the project's
   baseline. It is still your delegate, so it stays out of the sidebar. Commit
   first and name the commit in the task when it should start from your work. Its changes never merge here automatically: to take them, ask it to
-  commit and name the commit, then `git cherry-pick` that commit here. Its
-  worktree shares this repository, so the commit is reachable by hash only
-  until the delegate is deleted, which removes the worktree.
+  commit and name every commit of the work, then `git cherry-pick` them here
+  in order. Its worktree shares this repository, so do it before the
+  delegate is deleted: that removes the worktree and leaves its commits
+  unreferenced, to be pruned by Git later.
 - **Independent chats.** `notify: false` starts a chat that is not your
   delegate: your side chat, or with `worktree: "own"` a top-level chat in the
   user's sidebar. Start a top-level chat only when the user asks for one. You
