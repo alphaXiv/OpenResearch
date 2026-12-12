@@ -2,7 +2,7 @@ const { execFileSync } = require('node:child_process');
 const { readFileSync, realpathSync, statSync } = require('node:fs');
 const { createRequire } = require('node:module');
 const { homedir } = require('node:os');
-const { join } = require('node:path');
+const { dirname, extname, join } = require('node:path');
 const { parseEnv } = require('node:util');
 const { pathToFileURL } = require('node:url');
 
@@ -13,9 +13,13 @@ function readOptional(path) {
 
 async function check() {
   const [executable, argumentsJson] = process.argv.slice(1);
-  const vendor = createRequire(realpathSync(executable));
+  const shim = extname(executable).toLowerCase() === '.cmd'
+    ? readFileSync(executable, 'utf8').match(/"%dp0%\\([^"]+\.[cm]?js)"/)
+    : null;
+  const entry = shim ? join(dirname(executable), shim[1]) : executable;
+  const vendor = createRequire(realpathSync(entry));
   const { parse } = vendor('yaml');
-  const profile = parse(execFileSync(process.execPath, [executable, ...JSON.parse(argumentsJson), '--dump-config'], {
+  const profile = parse(execFileSync(process.execPath, [entry, ...JSON.parse(argumentsJson), '--dump-config'], {
     encoding: 'utf8', timeout: 10000, stdio: ['ignore', 'pipe', 'ignore'],
   }), { logLevel: 'silent' });
   if (!Array.isArray(profile)) return 'unknown';
