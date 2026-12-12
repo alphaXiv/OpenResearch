@@ -45,7 +45,10 @@ and read those lines yourself before you cite them.
   second approach's experiment branch, or whose edits could overlap yours or
   another's, gets `worktree: "own"`: a fresh worktree from the project's
   baseline. It is still your delegate, so it stays out of the sidebar. Commit
-  first and name the commit in the task when it should start from your work. Its changes never merge here automatically.
+  first and name the commit in the task when it should start from your work. Its changes never merge here automatically: to take them, ask it to
+  commit and name the commit, then `git cherry-pick` that commit here. Its
+  worktree shares this repository, so the commit is reachable by hash only
+  until the delegate is deleted, which removes the worktree.
 - **Independent chats.** `notify: false` starts a chat that is not your
   delegate: your side chat, or with `worktree: "own"` a top-level chat in the
   user's sidebar. Start a top-level chat only when the user asks for one. You
