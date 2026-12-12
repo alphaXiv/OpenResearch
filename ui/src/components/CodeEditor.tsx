@@ -134,7 +134,7 @@ export function CodeEditor({
               {i + 1}
             </span>
             {/* Out-of-flow numbers leave a blank line with no line box at all. */}
-            {isBlankLine(line) ? <br /> : line}
+            <span data-file-find-line>{isBlankLine(line) ? <br /> : line}</span>
           </div>
         ))}
       </div>
