@@ -63,7 +63,7 @@ export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, 
     ? { parentId: sessionId, sessions, onSelect: selectSideChat, onCreate: sideChat, onRename: onRenameSideChat, onDelete: onDeleteSideChat }
     : null;
 
-  const experimentRows = activeWorkspaceRuns(experiments, runs, sessionId);
+  const experimentRows = activeWorkspaceRuns(experiments, runs);
   const compute = useQuery({ ...getComputeSettingsQuery(projectId), enabled: expanded });
   const defaultBackend = compute.data?.projectDefault?.backend ?? compute.data?.configuredDefaultBackend ?? compute.data?.defaultBackend;
   const computeLabel = defaultBackend ? TARGET_LABELS[defaultBackend]() : compute.isPending ? "…" : compute.isError ? m.model_picker_unavailable() : m.settings_not_set();

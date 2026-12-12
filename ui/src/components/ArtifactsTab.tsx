@@ -498,12 +498,14 @@ function TreeRows({
 export function ArtifactsTab({
   project,
   artifacts,
+  taskScoped,
   onOpenFile,
   canRenameFile,
   remote = false,
 }: {
   project: Project;
   artifacts: ProjectArtifacts | null;
+  taskScoped?: boolean;
   onOpenFile: (path: string) => void;
   canRenameFile: (path: string) => boolean;
   remote?: boolean;
@@ -649,7 +651,7 @@ export function ArtifactsTab({
       <WorkspaceEmptyState
         icon={Package}
         title={m.artifacts_tab_no_artifacts_yet()}
-        description={m.artifacts_tab_this_is_the_project_s_durable_output_space()}
+        description={taskScoped ? m.artifacts_task_empty() : m.artifacts_tab_this_is_the_project_s_durable_output_space()}
       />
     );
   }

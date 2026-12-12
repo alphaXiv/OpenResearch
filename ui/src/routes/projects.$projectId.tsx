@@ -23,7 +23,6 @@ export const Route = createFileRoute("/projects/$projectId")({
 
 function ProjectLayout() {
   const { projectId } = Route.useParams();
-  const { pane } = Route.useSearch();
   const router = useRouter();
   const location = useRouterState({ select: (state) => state.location });
   useEffect(() => {
@@ -31,7 +30,7 @@ function ProjectLayout() {
     if (search === null) return;
     void router.navigate({ href: `${location.pathname}${search}${location.hash ? `#${location.hash}` : ""}`, replace: true });
   }, [location, router]);
-  return <><Outlet /><App projectId={projectId} pane={pane} runtime={useRuntime()} /></>;
+  return <><Outlet /><App projectId={projectId} runtime={useRuntime()} /></>;
 }
 
 export function normalizedPaneSearch(searchStr: string): string | null {
