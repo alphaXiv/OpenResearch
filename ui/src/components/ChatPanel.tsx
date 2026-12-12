@@ -4887,21 +4887,6 @@ export function ChatPanel({
     setGroupingChosen(true);
   }, [groupingChosen, projectsLoaded, sidebarProjects, setSidebarGrouping]);
   const doneExpanded = sidebarGrouping === "inbox" && !collapsedInbox.includes("done");
-  const closeDone = useCallback(() => setCollapsedInbox((collapsed) => {
-    if (collapsed.includes("done")) return collapsed;
-    const next = [...collapsed, "done"];
-    try { localStorage.setItem("sidebar-inbox-collapsed", JSON.stringify(next)); } catch {}
-    return next;
-  }), []);
-  useEffect(() => {
-    if (!doneExpanded) return;
-    const away = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest("[data-done-area], [role=menu], [role=dialog], [data-session-hover-card]")) return;
-      closeDone();
-    };
-    document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
-  }, [doneExpanded, closeDone]);
   const doneLists = useSidebarLists([workspace, ...otherMachines.map((machine) => machine.workspace)].map((listed, index) => ({
     workspace: listed,
     enabled: !embedded && sidebarGrouping === "inbox" && !filteredProject && listReachable(index) && (doneExpanded || openLists[index].isSuccess && !openLists[index].data.pages.at(0)?.totals),
@@ -7818,7 +7803,6 @@ export function ChatPanel({
       else void navigate({ to: "/projects/$projectId/tasks/new", params: { projectId: project.id } });
     },
     openSession: (s, project, machine) => {
-      closeDone();
       if (machine) { showOn(machine, taskLocation(project.id, s.id)); return; }
       onActiveSessionChange(s.id, { projectId: project.id });
       if (project.id === DEMO_PROJECT_ID) {
@@ -7924,7 +7908,6 @@ export function ChatPanel({
         {/* A spacer, not a margin: sticky keeps a row's margin box inside its wrapper. */}
         <div style={{ height: top }} />
         <div data-rail-key={ghostKey ? undefined : key} data-rail-ghost={ghostKey} inert={Boolean(ghostKey)}
-          data-done-area={row.kind === "done" || (row.kind === "section" && row.section === "done") ? "" : undefined}
           className={`${pinTop ? "sticky" : "relative"} ${ghostKey ? "" : "pointer-events-auto"}`}
           style={{ height, top: pinTop ? top : undefined }}>
           {renderRailRow({ row, top, index })}
@@ -8186,7 +8169,7 @@ export function ChatPanel({
       {sidebarScrollable && !allMachinesHidden && (
         <div ref={railPins} className="pointer-events-none absolute inset-x-0 bottom-0 ps-1 pe-1">
           {sidebarRows.flatMap((row, index) => row.kind === "section" ? [
-            <div key={sidebarRowKey(row)} data-pin={row.section} data-done-area={row.section === "done" ? "" : undefined} className="pointer-events-auto invisible">{renderRailRow({ row, top: railTops[index], index })}</div>,
+            <div key={sidebarRowKey(row)} data-pin={row.section} className="pointer-events-auto invisible">{renderRailRow({ row, top: railTops[index], index })}</div>,
           ] : [])}
         </div>
       )}
