@@ -15,13 +15,13 @@ test('a reply streams in as the agent writes it and is still there after a reloa
     await agent.reached('mid-reply')
     await expect(page.getByText('Start with AdamW at 3e-4.')).toBeVisible()
     await expect(page.getByText('Sweep the learning rate')).toBeHidden()
-    await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
   })
 
   await test.step('the rest arrives and the turn ends', async () => {
     agent.release('mid-reply')
     await expect(page.getByText('Start with AdamW at 3e-4. Sweep the learning rate once the baseline runs.')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Stop' })).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
   })
 
   await test.step('a reload shows the same transcript', async () => {
@@ -62,7 +62,7 @@ test('Stop ends the turn and the queued messages run next, in order', async ({ p
   const queued = page.getByText('Queued', { exact: true })
   await expect(queued).toHaveCount(2)
 
-  await page.getByRole('button', { name: 'Stop' }).click()
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
   await expect(page.getByText('Saved the checkpoint.')).toBeVisible()
   await expect(queued).toHaveCount(0)
   await expect(page.getByText('Epoch 2 of 10.')).toBeHidden()
