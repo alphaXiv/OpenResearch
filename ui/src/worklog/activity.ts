@@ -32,6 +32,7 @@ export interface ToolActivity {
   command?: string;
   litCall?: OrxLitCall;
   paperIds?: string[];
+  paperOutput?: string;
   queries?: string[];
   runIds?: string[];
   experimentIds?: string[];
@@ -221,6 +222,8 @@ function computeToolActivity(part: ChatPart): ToolActivity {
   const toolNames = [tool, part.state?.title];
   const alphaxivTool = toolNames.map((name) => name?.match(ALPHAXIV_TOOL)?.[1]).find((name) => name != null);
   if (alphaxivTool) return alphaxivActivity(alphaxivTool.toLowerCase(), normalizedInput);
+  const gigalean = toolNames.map((name) => name?.match(ORX_TOOL)?.[1]?.toLowerCase()).find((name) => name?.startsWith("gigalean_"));
+  if (gigalean) return gigaleanActivity(gigalean, normalizedInput);
   const orxTool = toolNames.map((name) => name?.match(ORX_TOOL)?.[1]?.toLowerCase()).find((name) => name != null && ORX_TOOLS.has(name));
   if (orxTool) return orxToolActivity(orxTool, normalizedInput, part.state?.output);
   const toolSegments = tool.toLowerCase().split(/(?::|\.|__)+/);
@@ -486,7 +489,7 @@ function shellActivity(part: ChatPart, input: Record<string, unknown>): ToolActi
   if (!rawCommand && !commandArgv?.length) {
     const titled = part.state?.title ? withVariables(meaningfulCommand(part.state.title)) : "";
     const orx = titled ? orxShellActivity({ command: titled, commandArgv: null, output, runIds: [], experimentIds: [], legacyIds: [] }) : null;
-    if (orx?.kind === "project") return orx;
+    if (orx?.kind === "project" || orx?.litCall) return orx;
     return { kind: "command", icon: "terminal", label: m.chat_panel_ran_a_command(), progressLabel: m.activity_running_a_command() };
   }
   const script = shellBody(rawCommand ?? commandArgv?.join(" ") ?? "");
@@ -517,6 +520,43 @@ function shellActivity(part: ChatPart, input: Record<string, unknown>): ToolActi
     more: summary.more.length > 0 ? summary.more : undefined,
     command,
   });
+}
+
+const GIGALEAN_SEARCH_TOOLS = new Set([
+  "gigalean_search",
+  "gigalean_search_papers",
+  "gigalean_hybrid_search",
+  "gigalean_type_search",
+  "gigalean_type_search_batch",
+  "gigalean_subgoal_retrieve",
+  "gigalean_leaderboard",
+]);
+
+function gigaleanActivity(tool: string, input: Record<string, unknown>): ToolActivity {
+  if (GIGALEAN_SEARCH_TOOLS.has(tool)) {
+    const queries = exactInputStringArray(input, "queries") ?? [];
+    const query = inputString(input, "query", "goal_statement") ?? (queries.length === 1 ? queries[0] : null);
+    const label = queries.length > 1
+      ? m.activity_for_queries({ activity: m.activity_searched_gigalean(), count: fmtNumber(queries.length) })
+      : query
+        ? m.activity_for_query({ activity: m.activity_searched_gigalean(), query: autoDir(query) })
+        : m.activity_searched_gigalean();
+    return {
+      kind: "search",
+      label,
+      progressLabel: query ? m.activity_searching_literature_for({ query: autoDir(query) }) : m.activity_searching_literature(),
+      litCall: { kind: "discover", source: "gigalean", strategy: "gigalean", query: query ?? undefined },
+    };
+  }
+  const target = inputString(input, "path", "decl_id", "block_id", "declaration", "repo")
+    ?? tool.replace(/^gigalean_/, "").replaceAll("_", " ");
+  return {
+    kind: "read",
+    label: m.activity_read_target({ target: ltr(target) }),
+    progressLabel: m.activity_reading_target({ target: ltr(target) }),
+    litCall: { kind: "paper", source: "gigalean" },
+    paperIds: [],
+  };
 }
 
 const ORX_TOOL = /^(?:tool: )?(?:mcp__)?orx(?:__|[:/_])([a-z_]+)$/i;
