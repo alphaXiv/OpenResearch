@@ -2024,6 +2024,15 @@ function SwitchNotice({ part }: { part: ChatPart }) {
   );
 }
 
+function TurnTime({ at }: { at: number }) {
+  const date = new Date(at);
+  return (
+    <time dateTime={date.toISOString()} className="text-xs text-subtext tabular-nums me-2">
+      {date.toLocaleTimeString(getLocale(), { hour: "numeric", minute: "2-digit" })}
+    </time>
+  );
+}
+
 function ForkControls({
   text,
   createdAt,
@@ -2050,7 +2059,6 @@ function ForkControls({
   citeRef?: string;
 }) {
   const many = count > 1;
-  const sentAt = new Date(createdAt);
   const copy = () => { void copyToClipboard(text); };
   return (
     <div
@@ -2084,9 +2092,7 @@ function ForkControls({
         </>
       )}
       <div className="flex items-center gap-0.5 opacity-0 group-hover/turn:opacity-100 group-focus-within/turn:opacity-100 transition-opacity duration-80 ease-standard">
-        <time dateTime={sentAt.toISOString()} className="text-xs text-subtext tabular-nums me-2">
-          {sentAt.toLocaleTimeString(getLocale(), { hour: "numeric", minute: "2-digit" })}
-        </time>
+        <TurnTime at={createdAt} />
         <IconButton size="small" aria-label={m.md_copy()} disabled={!text} onClick={copy}>
           <Copy size={14} />
         </IconButton>
@@ -2335,8 +2341,10 @@ export const Message = memo(({
   const predictingAnswer = predictTextTail && response.answerMessageId === message.id;
   const copyText = predictingAnswer && !message.completedAt ? "" : responseText({ ...message, parts: response.answer });
   const answerRef = messageRef(response.answerMessageId ?? message.id);
+  const answer = turns.find((turn) => turn.id === response.answerMessageId) ?? message;
   const copyRow = copyText && (
-    <div className="mt-2 flex justify-end opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
+    <div className="mt-2 flex items-center justify-end opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
+      <TurnTime at={answer.completedAt ?? answer.createdAt} />
       <Tooltip interactive content={m.chat_copy_response()}>
         <IconButton
           size="small"
