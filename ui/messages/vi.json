@@ -3142,5 +3142,9 @@
   "swarm_question_composer_placeholder": "Viết câu trả lời hoặc thảo luận với Director.",
   "swarm_question_submit_to_swarm": "Gửi tới bầy đàn",
   "swarm_question_ask_director": "Hỏi Director",
-  "swarm_question_paused_hint": "Tiếp tục bầy đàn để gửi câu trả lời."
+  "swarm_question_paused_hint": "Tiếp tục bầy đàn để gửi câu trả lời.",
+  "file_viewer_read_only_preview": "Xem trước chỉ đọc",
+  "file_viewer_edit_preview": "Chỉnh sửa bản xem trước",
+  "artifacts_tab_edit_in_tab": "Chỉnh sửa trong thẻ",
+  "tab_unsaved_aria": "{label} (thay đổi chưa lưu)"
 }

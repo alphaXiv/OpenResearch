@@ -3142,5 +3142,9 @@
   "swarm_question_composer_placeholder": "సమాధానం రాయండి, లేదా Directorతో చర్చించండి.",
   "swarm_question_submit_to_swarm": "స్వార్మ్‌కు సమర్పించండి",
   "swarm_question_ask_director": "Director‌ను అడగండి",
-  "swarm_question_paused_hint": "సమాధానం సమర్పించడానికి స్వార్మ్‌ను కొనసాగించండి."
+  "swarm_question_paused_hint": "సమాధానం సమర్పించడానికి స్వార్మ్‌ను కొనసాగించండి.",
+  "file_viewer_read_only_preview": "చదవడానికి మాత్రమే ప్రివ్యూ",
+  "file_viewer_edit_preview": "ప్రివ్యూను సవరించండి",
+  "artifacts_tab_edit_in_tab": "ట్యాబ్‌లో సవరించండి",
+  "tab_unsaved_aria": "{label} (సేవ్ చేయని మార్పులు)"
 }

@@ -3142,5 +3142,9 @@
   "swarm_question_composer_placeholder": "回答を書くか、ディレクターと相談してください。",
   "swarm_question_submit_to_swarm": "スウォームに送信",
   "swarm_question_ask_director": "ディレクターに質問",
-  "swarm_question_paused_hint": "回答を送信するにはスウォームを再開してください。"
+  "swarm_question_paused_hint": "回答を送信するにはスウォームを再開してください。",
+  "file_viewer_read_only_preview": "読み取り専用プレビュー",
+  "file_viewer_edit_preview": "プレビューを編集",
+  "artifacts_tab_edit_in_tab": "タブで編集",
+  "tab_unsaved_aria": "{label}（未保存の変更）"
 }

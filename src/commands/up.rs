@@ -1185,6 +1185,7 @@ fn router(
         .route(
             "/api/projects/{id}/files",
             get(list_artifacts)
+                .put(write_artifact_file)
                 .patch(manage_artifact_file)
                 .delete(delete_artifact),
         )
@@ -4728,6 +4729,25 @@ enum WriteProjectFileOutcome {
     },
 }
 
+fn write_file_outcome_response(outcome: WriteProjectFileOutcome) -> Response {
+    match outcome {
+        WriteProjectFileOutcome::Saved(value) => Json(value).into_response(),
+        WriteProjectFileOutcome::Conflict {
+            current_version,
+            exists,
+        } => (
+            StatusCode::CONFLICT,
+            Json(json!({
+                "error": "file changed on disk",
+                "code": "fileChanged",
+                "currentVersion": current_version,
+                "exists": exists,
+            })),
+        )
+            .into_response(),
+    }
+}
+
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum FileAction {
@@ -4970,22 +4990,7 @@ async fn write_project_file(
     .await
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))??;
 
-    Ok(match outcome {
-        WriteProjectFileOutcome::Saved(value) => Json(value).into_response(),
-        WriteProjectFileOutcome::Conflict {
-            current_version,
-            exists,
-        } => (
-            StatusCode::CONFLICT,
-            Json(json!({
-                "error": "file changed on disk",
-                "code": "fileChanged",
-                "currentVersion": current_version,
-                "exists": exists,
-            })),
-        )
-            .into_response(),
-    })
+    Ok(write_file_outcome_response(outcome))
 }
 
 #[derive(Deserialize)]
@@ -5796,29 +5801,135 @@ async fn delete_artifact(
     .await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WriteArtifactFileReq {
+    path: String,
+    content: String,
+    expected_version: Option<String>,
+}
+
+async fn write_artifact_file(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<WriteArtifactFileReq>,
+) -> std::result::Result<Response, ApiError> {
+    reject_if_moving(&state)?;
+    let outcome = tokio::task::spawn_blocking(move || {
+        let _admission = state.admit_project(&id)?;
+        if !local::files::is_safe_rel_path(&req.path) {
+            return Err(bad_request("invalid path"));
+        }
+        if req.content.len() as u64 > FILE_WRITE_LIMIT {
+            return Err(bad_request("file too large to save"));
+        }
+        if !matches!(
+            local::files::presentation_for_path(&req.path),
+            local::files::FilePresentation::Text | local::files::FilePresentation::Unknown
+        ) {
+            return Err(bad_request("not an editable text file"));
+        }
+        let store = Store::open()?;
+        let project = local::resolve::resolve_project(&store, &id)?;
+        let full = match local::files::file_path(&project, &req.path) {
+            Ok(path) => path,
+            Err(error) => {
+                let is_denied = error.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|io| io.kind() == std::io::ErrorKind::PermissionDenied)
+                });
+                if is_denied {
+                    return Err(bad_request("path escapes artifacts directory"));
+                }
+                let is_not_found = error.chain().any(|cause| {
+                    cause
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+                });
+                if is_not_found {
+                    if req.expected_version.is_some() {
+                        return Ok(WriteProjectFileOutcome::Conflict {
+                            current_version: None,
+                            exists: false,
+                        });
+                    }
+                    return Err(not_found("file"));
+                }
+                return Err(ApiError::from(anyhow!("save failed: {error}")));
+            }
+        };
+        if full.is_dir() {
+            return Err(bad_request("path is a directory"));
+        }
+        if let Some(expected) = req.expected_version.as_deref() {
+            let current = file_version_on_disk(&full)?;
+            if current != expected {
+                return Ok(WriteProjectFileOutcome::Conflict {
+                    current_version: Some(current),
+                    exists: true,
+                });
+            }
+        }
+        std::fs::write(&full, req.content.as_bytes())
+            .map_err(|e| ApiError::from(anyhow!("save failed: {e}")))?;
+        Ok(WriteProjectFileOutcome::Saved(json!({
+            "ok": true,
+            "bytesWritten": req.content.len(),
+            "version": file_version(req.content.as_bytes()),
+        })))
+    })
+    .await
+    .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))??;
+
+    Ok(write_file_outcome_response(outcome))
+}
+
 async fn serve_artifact(
     Path(id): Path<String>,
     Query(q): Query<ArtifactPathQuery>,
     method: Method,
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
-    let (type_path, file) = tokio::task::spawn_blocking(move || {
+    let compute_version = method == Method::GET;
+    let (type_path, file, presentation, version) = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
         let project = local::resolve::resolve_project(&store, &id)?;
         let path = local::files::file_path(&project, &q.path).map_err(|_| not_found("file"))?;
-        let file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
+        let mut file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
         let metadata = file
             .metadata()
             .map_err(|e| ApiError::from(anyhow!("stat failed: {e}")))?;
         if !metadata.is_file() {
             return Err(not_found("file"));
         }
-        Ok((path.to_string_lossy().into_owned(), file))
+        let type_path = path.to_string_lossy().into_owned();
+        let presentation = local::files::presentation_for_path(&type_path);
+        let version = if compute_version
+            && matches!(
+                presentation,
+                local::files::FilePresentation::Text | local::files::FilePresentation::Unknown
+            )
+            && metadata.len() <= FILE_READ_LIMIT
+        {
+            Some(if metadata.len() == 0 {
+                file_version(b"")
+            } else {
+                let mut hasher = Sha256::new();
+                std::io::copy(&mut file, &mut hasher)
+                    .map_err(|e| ApiError::from(anyhow!("read failed: {e}")))?;
+                std::io::Seek::seek(&mut file, std::io::SeekFrom::Start(0))
+                    .map_err(|e| ApiError::from(anyhow!("seek failed: {e}")))?;
+                format!("{:x}", hasher.finalize())
+            })
+        } else {
+            None
+        };
+        Ok((type_path, file, presentation, version))
     })
     .await
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))??;
-    let presentation = local::files::presentation_for_path(&type_path);
-    crate::commands::file_serve::disk_response(
+    let mut response = crate::commands::file_serve::disk_response(
         &type_path,
         file,
         presentation,
@@ -5827,7 +5938,15 @@ async fn serve_artifact(
         "no-cache",
     )
     .await
-    .map_err(ApiError::from)
+    .map_err(ApiError::from)?;
+    if let Some(version) = version {
+        if let Ok(value) = axum::http::HeaderValue::from_str(&version) {
+            response
+                .headers_mut()
+                .insert("x-openresearch-version", value);
+        }
+    }
+    Ok(response)
 }
 
 fn spawn_background_tasks(check_updates: bool) {

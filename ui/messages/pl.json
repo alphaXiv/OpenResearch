@@ -3142,5 +3142,9 @@
   "swarm_question_composer_placeholder": "Napisz odpowiedź albo omów ją z Director.",
   "swarm_question_submit_to_swarm": "Wyślij do roju",
   "swarm_question_ask_director": "Zapytaj Director",
-  "swarm_question_paused_hint": "Wznów rój, aby wysłać odpowiedź."
+  "swarm_question_paused_hint": "Wznów rój, aby wysłać odpowiedź.",
+  "file_viewer_read_only_preview": "Podgląd tylko do odczytu",
+  "file_viewer_edit_preview": "Edytuj podgląd",
+  "artifacts_tab_edit_in_tab": "Edytuj w karcie",
+  "tab_unsaved_aria": "{label} (niezapisane zmiany)"
 }

@@ -3142,5 +3142,9 @@
   "swarm_question_composer_placeholder": "输入回答，或与总监讨论。",
   "swarm_question_submit_to_swarm": "提交给集群",
   "swarm_question_ask_director": "询问总监",
-  "swarm_question_paused_hint": "恢复集群后才能提交回答。"
+  "swarm_question_paused_hint": "恢复集群后才能提交回答。",
+  "file_viewer_read_only_preview": "只读预览",
+  "file_viewer_edit_preview": "编辑预览",
+  "artifacts_tab_edit_in_tab": "在标签页中编辑",
+  "tab_unsaved_aria": "{label}（未保存的更改）"
 }

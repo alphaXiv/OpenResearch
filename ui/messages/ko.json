@@ -3142,5 +3142,9 @@
   "swarm_question_composer_placeholder": "답변을 작성하거나 디렉터와 논의하세요.",
   "swarm_question_submit_to_swarm": "스웜에 제출",
   "swarm_question_ask_director": "디렉터에게 질문",
-  "swarm_question_paused_hint": "답변을 제출하려면 스웜을 재개하세요."
+  "swarm_question_paused_hint": "답변을 제출하려면 스웜을 재개하세요.",
+  "file_viewer_read_only_preview": "읽기 전용 미리보기",
+  "file_viewer_edit_preview": "미리보기 편집",
+  "artifacts_tab_edit_in_tab": "탭에서 편집",
+  "tab_unsaved_aria": "{label} (저장되지 않은 변경 사항)"
 }

@@ -3142,5 +3142,9 @@
   "swarm_question_composer_placeholder": "उत्तर लिखें, या Director से इस पर चर्चा करें।",
   "swarm_question_submit_to_swarm": "स्वॉर्म को भेजें",
   "swarm_question_ask_director": "Director से पूछें",
-  "swarm_question_paused_hint": "उत्तर भेजने के लिए स्वॉर्म फिर से शुरू करें।"
+  "swarm_question_paused_hint": "उत्तर भेजने के लिए स्वॉर्म फिर से शुरू करें।",
+  "file_viewer_read_only_preview": "केवल-पढ़ने के लिए पूर्वावलोकन",
+  "file_viewer_edit_preview": "पूर्वावलोकन संपादित करें",
+  "artifacts_tab_edit_in_tab": "टैब में संपादित करें",
+  "tab_unsaved_aria": "{label} (असहेजे गए परिवर्तन)"
 }
