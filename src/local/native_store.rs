@@ -1060,8 +1060,43 @@ fn copy_tree(source: &Path, destination: &Path) -> std::io::Result<()> {
             continue;
         };
         if old.len() != new.len() || old.modified()? != new.modified()? {
+            clear_read_only_attribute(&to)?;
             std::fs::copy(&from, &to)?;
         }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn clear_read_only_attribute(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut permissions = std::fs::metadata(path)?.permissions();
+    if permissions.readonly() {
+        permissions.set_mode(permissions.mode() | 0o200);
+        std::fs::set_permissions(path, permissions)?;
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn clear_read_only_attribute(path: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileAttributesW, SetFileAttributesW, FILE_ATTRIBUTE_READONLY, INVALID_FILE_ATTRIBUTES,
+    };
+
+    let verbatim = std::fs::canonicalize(path)?;
+    let wide: Vec<u16> = verbatim.as_os_str().encode_wide().chain([0]).collect();
+    // SAFETY: `wide` is a NUL-terminated buffer that outlives both calls.
+    let attributes = unsafe { GetFileAttributesW(wide.as_ptr()) };
+    if attributes == INVALID_FILE_ATTRIBUTES {
+        return Err(std::io::Error::last_os_error());
+    }
+    let cleared = attributes & !FILE_ATTRIBUTE_READONLY;
+    // SAFETY: `wide` is a NUL-terminated buffer that outlives the call.
+    if cleared != attributes && unsafe { SetFileAttributesW(wide.as_ptr(), cleared) } == 0 {
+        return Err(std::io::Error::last_os_error());
     }
     Ok(())
 }
@@ -1150,4 +1185,50 @@ fn create_junction(source: &Path, destination: &Path) -> std::io::Result<()> {
         "mklink /J: {}",
         String::from_utf8_lossy(detail).trim()
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_tree_refreshes_a_newer_read_only_file_under_a_long_path() {
+        let root = std::env::temp_dir().join(format!("orx-copy-tree-{}", uuid::Uuid::new_v4()));
+        let mut source = root.join("source");
+        let mut destination = root.join("destination");
+        for _ in 0..8 {
+            let segment = "a".repeat(40);
+            source.push(&segment);
+            destination.push(&segment);
+        }
+        std::fs::create_dir_all(&source).unwrap();
+        std::fs::create_dir_all(&destination).unwrap();
+        let source_file = source.join("pack.idx");
+        let destination_file = destination.join("pack.idx");
+        std::fs::write(&source_file, b"new bytes").unwrap();
+        std::fs::write(&destination_file, b"old bytes").unwrap();
+        let newer = std::fs::metadata(&destination_file)
+            .unwrap()
+            .modified()
+            .unwrap()
+            + std::time::Duration::from_secs(3600);
+        std::fs::File::options()
+            .write(true)
+            .open(&source_file)
+            .unwrap()
+            .set_modified(newer)
+            .unwrap();
+        let mut permissions = std::fs::metadata(&destination_file).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&destination_file, permissions).unwrap();
+
+        copy_tree(&source, &destination).unwrap();
+
+        assert_eq!(std::fs::read(&destination_file).unwrap(), b"new bytes");
+        assert!(!std::fs::metadata(&destination_file)
+            .unwrap()
+            .permissions()
+            .readonly());
+        std::fs::remove_dir_all(&root).ok();
+    }
 }
