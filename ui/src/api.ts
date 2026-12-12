@@ -1866,6 +1866,7 @@ export interface QueuedMessage {
   orx?: OrxSource | null;
   planMode?: boolean;
   canSteer?: boolean;
+  canEdit?: boolean;
   dispatchState?: "queued" | "retrying" | "blocked" | "steering";
   nextRetryAt?: number | null;
   error?: string | null;
@@ -3105,6 +3106,9 @@ export function createApi(
       `/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}`,
     );
 
+  const editQueuedMessage = (sessionId: string, itemId: string, text: string) =>
+    patch<{ ok: boolean }>(`/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}`, { text });
+
   const steerQueuedMessage = (sessionId: string, itemId: string) =>
     post<{ ok: boolean; steered: boolean }>(
       `/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}/steer`,
@@ -3541,6 +3545,7 @@ export function createApi(
     cancelQueuedMessage,
     retryQueuedMessage,
     steerQueuedMessage,
+    editQueuedMessage,
     sendChatMessage,
     getChatSubmission,
     compactChatSession,

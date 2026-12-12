@@ -665,6 +665,20 @@ export const mutRetryQueuedMessage = mutations.define({
   describeResult: null,
 });
 
+export const mutEditQueuedMessage = mutations.define({
+  id: "chat/queue/edit",
+  mutate: (ws: Workspace, sessionId: string, itemId: string, text: string) => ws.api.editQueuedMessage(sessionId, itemId, text),
+  optimistic({ helpers, args: [ws, sessionId, itemId, text] }) {
+    helpers(ws.queryClient).updateExisting(ws.queries.getChatMessagesQuery(sessionId), (snapshot) => ({
+      ...snapshot,
+      queued: snapshot.queued.map((item) => item.id === itemId ? { ...item, text } : item),
+    }));
+  },
+  key: ({ args: [ws, sessionId] }) => [ws.identity, sessionId],
+  describe: "edit the queued message",
+  describeResult: null,
+});
+
 export const mutSteerQueuedMessage = mutations.define({
   id: "chat/queue/steer",
   mutate: (ws: Workspace, sessionId: string, itemId: string) => ws.api.steerQueuedMessage(sessionId, itemId),

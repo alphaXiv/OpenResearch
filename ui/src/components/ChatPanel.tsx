@@ -70,6 +70,7 @@ import {
   mutSetChatConfiguration,
   mutSetChatReportEnabled,
   mutSteerQueuedMessage,
+  mutEditQueuedMessage,
   sortsAfter,
   useSidebarLists,
 } from "../queries/chat";
@@ -5117,6 +5118,7 @@ export function ChatPanel({
   const threadRef = useRef<HTMLDivElement>(null);
   const localFind = useState<number | null>(null);
   const [findRequest, setFindRequest] = find ?? localFind;
+  const [editingQueued, setEditingQueued] = useState<{ id: string; text: string } | null>(null);
   const [titleDraft, setTitleDraft] = useState<{ sessionId: string; text: string } | null>(null);
   const [branchReturn, setBranchReturn] = useState<{ sessionId: string; leafId: string } | null>(null);
   const searchRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
@@ -7231,6 +7233,34 @@ export function ChatPanel({
     });
   }
 
+  function editQueued(itemId: string, text: string, onEdited?: () => void) {
+    if (!activeId) return;
+    setSettingsError(null);
+    mutEditQueuedMessage.runWithOptions(workspace, activeId, itemId, text, {
+      onSuccessData: () => onEdited?.(),
+      onError: (error) => setSettingsError(m.chat_edit_queued_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
+    });
+  }
+
+  const lastParked = parked.at(-1);
+  const appendTarget = lastParked && lastParked.canEdit === true && (lastParked.dispatchState ?? "queued") === "queued"
+    && editingQueued?.id !== lastParked.id && draft.trim() && attachments.length === 0 && annotations.length === 0
+    ? lastParked
+    : undefined;
+
+  function appendToQueued(target: NonNullable<typeof lastParked>) {
+    editQueued(target.id, `${target.text.trimEnd()}\n\n${draft.trim()}`, () => composerRef.current?.setText("", 0));
+  }
+
+  function commitQueuedEdit() {
+    const editing = editingQueued;
+    if (!editing) return;
+    setEditingQueued(null);
+    const original = parked.find((item) => item.id === editing.id)?.text;
+    const next = editing.text.trim();
+    if (next && next !== original?.trim()) editQueued(editing.id, next);
+  }
+
   function steerQueued(itemId: string) {
     if (!activeId) return;
     setSettingsError(null);
@@ -8657,10 +8687,35 @@ export function ChatPanel({
                   {q.dispatchState === "blocked"
                     ? <TriangleAlert size={14} className="shrink-0 text-accent-amber" />
                     : <Clock size={14} className="shrink-0 text-muted" />}
-                  <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text">
-                    {q.text}
-                  </span>
-                  {q.dispatchState !== "blocked" && (
+                  {editingQueued?.id === q.id ? (
+                    <textarea
+                      dir="auto"
+                      autoFocus
+                      rows={1}
+                      aria-label={m.chat_edit_queued_message()}
+                      value={editingQueued.text}
+                      onFocus={(event) => event.currentTarget.setSelectionRange(event.currentTarget.value.length, event.currentTarget.value.length)}
+                      onChange={(event) => setEditingQueued({ id: q.id, text: event.target.value })}
+                      onBlur={commitQueuedEdit}
+                      onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                        if (event.key === "Escape") {
+                          event.stopPropagation();
+                          event.preventDefault();
+                          setEditingQueued(null);
+                        } else if (event.key === "Enter" && !event.shiftKey) {
+                          event.preventDefault();
+                          event.currentTarget.blur();
+                        }
+                      }}
+                      className="min-w-0 flex-1 resize-none field-sizing-content max-h-40 rounded-sm border border-focus-border bg-background px-1.5 py-0.5 text-sm text-text outline-none"
+                    />
+                  ) : (
+                    <span className="flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-text">
+                      {q.text}
+                    </span>
+                  )}
+                  {q.dispatchState !== "blocked" && editingQueued?.id !== q.id && (
                     <span className="shrink-0 text-sm text-muted">
                       {q.dispatchState === "retrying" ? queuedRetryLabel(q.nextRetryAt, queueClock)
                         : limitTimerStopped ? m.chat_queued_waiting()
@@ -8691,7 +8746,19 @@ export function ChatPanel({
                       )}
                     </>
                   ) : (
-                    <>
+                    editingQueued?.id === q.id ? null : <>
+                      {(q.dispatchState ?? "queued") === "queued" && q.canEdit === true && (
+                        <Tooltip content={m.chat_edit_queued_message()}>
+                          <button
+                            type="button"
+                            aria-label={m.a11y_edit_queued_message({ text: autoDir(q.text) })}
+                            onClick={() => setEditingQueued({ id: q.id, text: q.text })}
+                            className="shrink-0 inline-flex items-center justify-center w-4 h-4 p-0 border-0 rounded-full text-muted bg-transparent cursor-pointer [&:hover]:text-text"
+                          >
+                            <Pencil size={12} />
+                          </button>
+                        </Tooltip>
+                      )}
                       {canSteerTurn && (q.dispatchState ?? "queued") === "queued" && q.canSteer === true && (
                         <Button
                           type="button"
@@ -9196,6 +9263,7 @@ export function ChatPanel({
                     if (askingNative) questions.next();
                     else if (askingSwarm) void askDirectorFromSwarmQuestion();
                     else if (bashMode) void runShell();
+                    else if (matchesKeyboardEvent(e, "Alt+Enter") && appendTarget) appendToQueued(appendTarget);
                     else void send({ queue: matchesKeyboardEvent(e, "Mod+Enter") });
                   }}
                 />

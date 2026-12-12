@@ -3723,6 +3723,19 @@ pub enum SteerQueuedOutcome {
     Conflict(&'static str),
 }
 
+pub enum EditQueuedOutcome {
+    Edited,
+    Conflict(&'static str),
+}
+
+fn queued_editable(message: &QueuedMessage) -> bool {
+    message.orx.is_empty()
+        && message.transcript_text.is_none()
+        && message.images.is_empty()
+        && message.dispatch_attempts == 0
+        && message.dispatch_error.is_none()
+}
+
 fn reset_exhausted_queued_message(message: &QueuedMessage) -> Option<QueuedMessage> {
     if !queued_delivery_exhausted(message) {
         return None;
@@ -4876,6 +4889,7 @@ impl ChatHost {
                             "text": queued_label(m),
                             "planMode": m.overrides.plan_mode,
                             "canSteer": queued_steer_ineligible_reason(m, session.as_ref(), settings.as_ref()).is_none(),
+                            "canEdit": queued_editable(m),
                             "dispatchState": if error.is_some() {
                                 if m.next_retry_at.is_some() { "retrying" } else { "blocked" }
                             } else { "queued" },
@@ -5340,6 +5354,48 @@ impl ChatHost {
                 .remove(session_id);
         }
         Ok(())
+    }
+
+    pub fn edit_queued(
+        &self,
+        session_id: &str,
+        item_id: &str,
+        text: &str,
+    ) -> Result<EditQueuedOutcome> {
+        let _mutation = self.queue_persistence.lock().unwrap();
+        if self.steer_pending(session_id, item_id) {
+            return Ok(EditQueuedOutcome::Conflict(
+                "This queued message is already being sent.",
+            ));
+        }
+        let store = Store::open()?;
+        {
+            let mut map = self.queued.lock().unwrap();
+            let Some(item) = map
+                .get_mut(session_id)
+                .and_then(|queue| queue.iter_mut().find(|message| message.id == item_id))
+            else {
+                return Ok(EditQueuedOutcome::Conflict(
+                    "This queued message was already sent or removed.",
+                ));
+            };
+            if !queued_editable(item) {
+                return Ok(EditQueuedOutcome::Conflict(
+                    "This queued message can't be edited.",
+                ));
+            }
+            if text.trim().is_empty() && item.annotations.is_empty() {
+                return Ok(EditQueuedOutcome::Conflict(
+                    "A queued message can't be empty. Remove it instead.",
+                ));
+            }
+            let mut edited = item.clone();
+            edited.text = text.to_string();
+            store.update_queued_chat_message(item_id, &serde_json::to_value(&edited)?)?;
+            *item = edited;
+        }
+        self.emit_queued(session_id);
+        Ok(EditQueuedOutcome::Edited)
     }
 
     pub fn cancel_queued(self: &Arc<Self>, session_id: &str, item_id: &str) -> Result<bool> {

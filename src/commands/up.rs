@@ -1555,7 +1555,9 @@ fn router(
         )
         .route(
             "/api/chat/sessions/{id}/queue/{itemId}",
-            axum::routing::delete(cancel_queued_chat).post(retry_queued_chat),
+            axum::routing::delete(cancel_queued_chat)
+                .post(retry_queued_chat)
+                .patch(edit_queued_chat),
         )
         .route(
             "/api/chat/sessions/{id}/queue/{itemId}/steer",
@@ -11764,6 +11766,26 @@ async fn retry_queued_chat(
         ));
     }
     Ok(Json(json!({ "ok": true, "retried": retried })))
+}
+
+#[derive(Deserialize)]
+struct EditQueuedReq {
+    text: String,
+}
+
+async fn edit_queued_chat(
+    State(state): State<AppState>,
+    Path((id, item_id)): Path<(String, String)>,
+    Json(req): Json<EditQueuedReq>,
+) -> ApiResult {
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    match state.chat.edit_queued(&id, &item_id, &req.text)? {
+        local::chat::EditQueuedOutcome::Edited => Ok(Json(json!({ "ok": true }))),
+        local::chat::EditQueuedOutcome::Conflict(reason) => {
+            Err(ApiError(StatusCode::CONFLICT, reason.into()))
+        }
+    }
 }
 
 async fn steer_queued_chat(
