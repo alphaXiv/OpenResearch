@@ -130,8 +130,9 @@ function MermaidDiagram({ code }: { code: string }) {
       if (!cancelled) setFailure({ code, message: error instanceof Error ? error.message : String(error) });
     };
     import("pele/lazy")
-      .then(({ mountAsync }) => mountAsync(element, code, { images: false, onError: fail }))
+      .then(({ mountAsync }) => (cancelled ? undefined : mountAsync(element, code, { images: false, onError: fail })))
       .then((result) => {
+        if (!result) return;
         if (cancelled) result.destroy();
         else if (result.error) fail(result.error);
         else mounted = result;
