@@ -564,7 +564,7 @@ impl Store {
         native_id: Option<&str>,
         fork_at: Option<&str>,
         marker: &StoredChatMessage,
-        plan_mode: bool,
+        (plan_mode, plan_reset_pending): (bool, bool),
     ) -> Result<()> {
         use schema::chat_sessions as c;
         let tx = self.begin_immediate()?;
@@ -588,8 +588,7 @@ impl Store {
                 c::context_usage_json.eq(None::<serde_json::Value>),
                 c::active_leaf_id.eq(&marker.id),
                 c::plan_mode.eq(plan_mode),
-                c::plan_reset_pending
-                    .eq(agent.harness == "codex" && native_id.is_some() && !plan_mode),
+                c::plan_reset_pending.eq(plan_reset_pending),
                 c::updated_at.eq(now_ms()),
                 c::native_fork_at.eq(fork_at),
                 c::profile_id.eq(agent.profile.as_deref()),

@@ -332,7 +332,7 @@ pub trait Harness: Send + Sync {
         model: Option<&str>,
         profile: Option<&str>,
     ) -> Option<String> {
-        let model = if self.id() == "opencode" {
+        let model = if self.one_shot_needs_model() {
             Some(model.filter(|model| !model.trim().is_empty())?)
         } else {
             None
@@ -356,6 +356,10 @@ pub trait Harness: Send + Sync {
 
     fn one_shot_honours_model(&self) -> bool {
         true
+    }
+
+    fn one_shot_needs_model(&self) -> bool {
+        false
     }
 
     fn runs_without_tools(&self) -> bool {
@@ -482,14 +486,18 @@ pub fn registry() -> Vec<Box<dyn Harness>> {
     registry_with_acp(crate::local::acp::registered_definitions())
 }
 
-fn registry_with_acp(definitions: Vec<crate::local::acp::Definition>) -> Vec<Box<dyn Harness>> {
-    let mut harnesses: Vec<Box<dyn Harness>> = vec![
+fn builtins() -> Vec<Box<dyn Harness>> {
+    vec![
         Box::new(claude::ClaudeCode),
         Box::new(codex::Codex),
         Box::new(opencode::OpenCode),
         Box::new(cursor::Cursor),
         Box::new(antigravity::Antigravity),
-    ];
+    ]
+}
+
+fn registry_with_acp(definitions: Vec<crate::local::acp::Definition>) -> Vec<Box<dyn Harness>> {
+    let mut harnesses = builtins();
     harnesses.extend(
         definitions
             .into_iter()
@@ -686,13 +694,39 @@ pub enum CompactOutcome {
 }
 
 pub fn chat_harness(id: &str) -> Option<Box<dyn Harness>> {
-    registry()
+    let harnesses = if id.starts_with("acp:") {
+        registry()
+    } else {
+        builtins()
+    };
+    harnesses
         .into_iter()
         .find(|h| h.id() == id && h.supports_chat())
 }
 
 pub fn runs_on_acp_host(id: &str) -> bool {
     id.starts_with("acp:") || id == "antigravity"
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BranchResume {
+    Fork,
+    Replay,
+    Rewind,
+}
+
+pub fn branch_resume(id: &str) -> BranchResume {
+    if id == "claude-code" {
+        BranchResume::Fork
+    } else if id.starts_with("acp:") {
+        BranchResume::Replay
+    } else {
+        BranchResume::Rewind
+    }
+}
+
+pub fn needs_plan_reset(id: &str) -> bool {
+    id == "codex"
 }
 
 pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harness>> {
@@ -708,7 +742,7 @@ pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harness>> {
 }
 
 pub fn is_chat_harness(id: &str) -> bool {
-    registry().iter().any(|h| h.id() == id && h.supports_chat())
+    chat_harness(id).is_some()
 }
 
 async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo> {
