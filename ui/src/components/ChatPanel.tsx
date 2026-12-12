@@ -252,7 +252,7 @@ import { baseName } from "../worklog/steps";
 import { codeSummary, leadActivity, mixedSummary } from "../worklog/summary";
 import { FileScopeContext } from "./FileReference";
 import { FILE_CARD_CLASS, FileCardContent } from "./FileTypeIcon";
-import { FigureReveal, PaperShelf, pluralMessage, ReportCard, RunCard, SourceStrip, type ShelfPaper } from "./ResearchCards";
+import { FigureReveal, PaperShelf, pluralMessage, shelfKey, ReportCard, RunCard, SourceStrip, type ShelfPaper } from "./ResearchCards";
 import { discoveredPapers, linkedPapers, paperKey, type CitedPaper, type PaperMeta } from "../researchActivity";
 import { ChatLitSources, useChatLitSources } from "./LitSourcesPicker";
 import type { LitSource } from "./LitSourceLogo";
@@ -1617,11 +1617,16 @@ function shelvedPapers(part: ChatPart, activity: ToolActivity): ShelfPaper[] {
   if (lit?.kind !== "paper" || part.state?.status !== "completed") return [];
   if (lit.source === "gigalean") {
     const output = part.state.output ?? "";
-    return Array.from(output.matchAll(/^# (\S+)\r?\nRepository: .+\r?\nFormalization: \S+/gm), (match) => ({
-      source: lit.source,
-      id: `gigalean:${match[1]}`,
-      output: match[0],
-    }));
+    return output.split(/^# /m).slice(1).flatMap((block) => {
+      const id = /^(\S+)\r?\nRepository: /.exec(block)?.[1];
+      if (!id) return [];
+      return Array.from(block.matchAll(/^Repository: (.+)\r?\nFormalization: \S+/gm), (match) => ({
+        source: lit.source,
+        id: `gigalean:${id}`,
+        repository: match[1],
+        output: `# ${id}\n${match[0]}`,
+      }));
+    });
   }
   const ids = activity.paperIds ?? (lit.id ? [lit.id] : []);
   return ids.map((id) => ({
@@ -1683,7 +1688,7 @@ function ResearchToolRun({ parts, pendingTail, discovered, ...props }: ToolGroup
         for (const part of facetParts) {
           const papers = shelvedPapers(part, toolActivity(part));
           for (const paper of papers) {
-            const key = `${paper.source}:${paper.id}`;
+            const key = shelfKey(paper);
             const shelved = shelf.get(key) ?? { ...paper, partIds: [] };
             shelved.partIds?.push(part.id);
             shelf.set(key, shelved);

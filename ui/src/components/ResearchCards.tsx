@@ -21,7 +21,12 @@ export function pluralMessage<T>(count: number, one: (params: T) => string, othe
 
 const fmtYear = (year: number) => new Intl.NumberFormat(getLocale(), { useGrouping: false }).format(year);
 
+export function shelfKey(paper: ShelfPaper): string {
+  return JSON.stringify([paper.source, paper.id, paper.repository]);
+}
+
 export interface ShelfPaper {
+  repository?: string;
   source: LitSource;
   id: string;
   output?: string;
@@ -51,7 +56,7 @@ function PaperCard({ paper, discovered, note, oneLine = false }: {
   const title = resolved?.title?.replace(/\s+/g, " ").trim() || header?.title || discovered?.title || paper.id;
   const authors = resolved?.authors?.length ? resolved.authors : header?.authors;
   const year = resolved?.publishedAt ? new Date(resolved.publishedAt).getUTCFullYear() : header?.year ?? discovered?.year;
-  const byLine = authors?.length ? byline(authors) : year || note ? null : ltr(paper.id);
+  const byLine = paper.repository ?? (authors?.length ? byline(authors) : year || note ? null : ltr(paper.id));
   const rest = [year ? fmtYear(year) : null, note].filter(Boolean).join(" · ");
 
   return (
@@ -78,7 +83,7 @@ export function PaperShelf({ papers, discovered }: { papers: ShelfPaper[]; disco
   return (
     <div className="paper-shelf mt-0.5 mb-2 ms-7 grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-1.5">
       {papers.map((paper) => (
-        <PaperCard key={`${paper.source}:${paper.id}`} paper={paper} discovered={discovered.get(paper.id)} />
+        <PaperCard key={shelfKey(paper)} paper={paper} discovered={discovered.get(paper.id)} />
       ))}
     </div>
   );

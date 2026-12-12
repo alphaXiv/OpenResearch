@@ -10,6 +10,7 @@ const mcp = (name?: string, args = {}) => {
 test('a chat can find formalizations and turn off both GigaLean commands and tools', async ({ launchOrx, page, agent }) => {
   const calls: { name: string; arguments: Record<string, unknown> }[] = []
   const pinned = 'https://github.com/example/lean/blob/0123456789abcdef0123456789abcdef01234567/Proof.lean'
+  const second = pinned.replace('example/lean', 'another/repo')
   const paper = { paper_id: 'arXiv:2501.03234', repo: 'example/lean', primary_domain: 'analysis', subarea: 'Entropy', file_count: 2, sample_path: 'Proof.lean', url: pinned }
   const server = createServer(async (request, response) => {
     if (request.url !== '/mcp/v1' || request.method !== 'POST' || request.headers.authorization) return response.writeHead(400).end()
@@ -22,7 +23,7 @@ test('a chat can find formalizations and turn off both GigaLean commands and too
     const text = typeSearch ? '{"decl_id":"pinned-decl"}'
       : query === 'unavailable' ? 'Index unavailable'
       : query === 'broken' ? 'bad response'
-      : JSON.stringify([{ ...paper, paper_id: 'arXiv:2501.032340', repo: 'near/miss' }, paper, { ...paper, repo: 'another/repo' }])
+      : JSON.stringify([{ ...paper, paper_id: 'arXiv:2501.032340', repo: 'near/miss' }, paper, { ...paper, repo: 'another/repo', url: second }])
     const reply = JSON.stringify({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text }], isError: query === 'unavailable' } })
     if (typeSearch) return response.writeHead(200, { 'content-type': 'text/event-stream' }).end(`data: ${reply}\n\n`)
     response.writeHead(200, { 'content-type': 'application/json' }).end(reply)
@@ -86,7 +87,8 @@ test('a chat can find formalizations and turn off both GigaLean commands and too
     await send(page, 'Find public declarations')
     await expect(page.getByText('Public checks finished.')).toBeVisible({ timeout: 30_000 })
     await page.getByRole('button', { name: /^1 paper ·/ }).last().click()
-    await expect(page.locator(`a[href="${pinned}"]`).first()).toBeVisible()
+    await expect(page.getByRole('link', { name: /example\/lean/ }).first()).toHaveAttribute('href', pinned)
+    await expect(page.getByRole('link', { name: /another\/repo/ }).first()).toHaveAttribute('href', second)
     const output = await messages()
     expect(output).toContain('READ_ONLY_OK')
     expect(output).toContain('"id": "gigalean:arXiv:2501.03234"')
