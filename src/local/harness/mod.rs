@@ -156,21 +156,23 @@ pub(crate) fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
     let signs_in = ["claude_", "codex_", "cursor_"]
         .iter()
         .any(|agent| kind.starts_with(agent));
-    if signs_in
-        && !api_key
-        && says(&[
-            "please run /login",
-            "oauth token has expired",
-            "authentication_error",
-            "\"httpstatuscode\":401",
-            "401 unauthorized",
-            "\"unauthorized\"",
-            "sign in again",
-            "signing in again",
-            "log in again",
-            "not logged in",
-            "authentication required",
-        ])
+    let opencode_signed_out = kind.starts_with("opencode_") && says(&["request failed: 401"]);
+    if opencode_signed_out
+        || signs_in
+            && !api_key
+            && says(&[
+                "please run /login",
+                "oauth token has expired",
+                "authentication_error",
+                "\"httpstatuscode\":401",
+                "401 unauthorized",
+                "\"unauthorized\"",
+                "sign in again",
+                "signing in again",
+                "log in again",
+                "not logged in",
+                "authentication required",
+            ])
     {
         Some(FailureCause::SignIn)
     } else if says(&[
