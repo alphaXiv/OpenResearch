@@ -3,11 +3,15 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::commands::up::api_v2 as v2;
+use crate::commands::up::runs::{
+    ArchiveExperiment, ArchiveExperimentRequest, CancelRun, CancelRunReq, CancelledRun,
+    DeleteExperiment, ExperimentPath, GetExperiment, RunPath, UpdateExperiment,
+    UpdateExperimentReq,
+};
 use crate::commands::up::LaunchSettings;
-use crate::plane::local_plane::{api, ApiClient};
-use crate::plane::Run;
+use crate::plane::local_plane::{api, invoke, ApiClient};
 use crate::{ExpCommand, ViewCommand};
-use store::LocalExperiment;
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ExpArgs) -> Result<()> {
@@ -21,8 +25,7 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
         ExpCommand::Run(run) => launch(*run).await,
         ExpCommand::View { command } => view(command).await,
         ExpCommand::Abandon { run } => {
-            let path = format!("runs/{}/abandon", urlencoding::encode(&run));
-            api::<Value>(reqwest::Method::POST, &path, None).await?;
+            invoke::<v2::Abandon>(&RunPath { id: run.clone() }, &()).await?;
             println!(
                 "Run {run} abandoned; its cancel stays pending until the job is confirmed gone."
             );
@@ -40,24 +43,23 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
             struct Flag {
                 state: String,
             }
-            #[derive(Deserialize)]
-            struct Chosen {
-                flag: Flag,
-            }
             let choice = match (keep, stop) {
                 (true, _) => "keep",
                 (_, true) => "stop",
                 _ => "ask",
             };
-            let request = serde_json::json!({
-                "flagId": flag,
-                "choice": choice,
-                "reason": reason,
-                "requestId": uuid::Uuid::new_v4().to_string(),
-            });
-            let path = format!("runs/{}/flag", urlencoding::encode(&run));
-            let chosen: Chosen = api(reqwest::Method::POST, &path, Some(&request)).await?;
-            println!("\u{2713} Flag {flag} on run {run}: {}.", chosen.flag.state);
+            let chosen = invoke::<v2::ChooseFlag>(
+                &RunPath { id: run.clone() },
+                &v2::FlagRequest {
+                    flag_id: flag.clone(),
+                    choice: choice.to_owned(),
+                    reason,
+                    request_id: Some(uuid::Uuid::new_v4().to_string()),
+                },
+            )
+            .await?;
+            let chosen: Flag = serde_json::from_value(chosen.flag)?;
+            println!("\u{2713} Flag {flag} on run {run}: {}.", chosen.state);
             Ok(())
         }
         ExpCommand::Wait {
@@ -100,9 +102,13 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
         } => cancel(exp_id, run, reason).await,
         ExpCommand::Wake { exp_id } => wake(&exp_id).await,
         ExpCommand::Revise { exp_id, run } => {
-            let path = format!("runs/{}/revise", urlencoding::encode(&run));
-            let body = serde_json::json!({ "experimentId": exp_id });
-            api::<Value>(reqwest::Method::POST, &path, Some(&body)).await?;
+            invoke::<v2::Revise>(
+                &RunPath { id: run.clone() },
+                &v2::ReviseRequest {
+                    experiment_id: exp_id.clone(),
+                },
+            )
+            .await?;
             println!(
                 "\u{2713} Run {run} shows as Revising until experiment {exp_id}'s next run starts or this turn ends."
             );
@@ -112,14 +118,6 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
 }
 
 async fn launch(mut args: crate::ExpRunArgs) -> Result<()> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Launched {
-        run: Run,
-        backend: String,
-        warnings: Vec<String>,
-        demo_run_label: Option<String>,
-    }
     let in_chat = system::session::launching_chat_session().is_some();
     args.agent_origin = crate::agent_origin();
     args.caller_config_dir = Some(crate::commands::up::absolute_config_dir());
@@ -155,12 +153,11 @@ async fn launch(mut args: crate::ExpRunArgs) -> Result<()> {
     if args.invocation_context.is_none() && in_chat {
         args.codex_thread_id = std::env::var("CODEX_THREAD_ID").ok();
     }
-    let body = serde_json::to_value(args)?;
-    let launched: Launched = api(reqwest::Method::POST, "runs", Some(&body)).await?;
+    let launched = invoke::<v2::CreateRun>(&(), &args).await?;
     for warning in &launched.warnings {
         eprintln!("{warning}");
     }
-    let run = launched.run;
+    let run = launched.run.run;
     if run.status == "failed" {
         return Err(anyhow!(
             "Compute submission failed for run {}: {}",
@@ -193,39 +190,19 @@ async fn set_settings(
         .map(|(settings, _)| settings))
 }
 
-#[derive(Deserialize)]
-struct StatusRun {
-    #[serde(flatten)]
-    run: Run,
-    #[serde(default)]
-    backend: Value,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Status {
-    experiment: LocalExperiment,
-    parent_branch: Option<String>,
-    project_run_command: Option<String>,
-    runs: Vec<StatusRun>,
-    selected: Option<String>,
-    monitor: Value,
-    monitor_error: Option<String>,
-    #[serde(default)]
-    scheduler: Value,
-}
-
 async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool) -> Result<()> {
     use serde_json::json;
 
-    let mut path = format!(
-        "experiments/{}/status?scheduler={scheduler}",
-        urlencoding::encode(exp_id)
-    );
-    if let Some(run) = run_id {
-        path.push_str(&format!("&run={}", urlencoding::encode(run)));
-    }
-    let status: Status = api(reqwest::Method::GET, &path, None).await?;
+    let status = invoke::<v2::ExperimentStatus>(
+        &ExperimentPath {
+            id: exp_id.to_owned(),
+        },
+        &v2::StatusQuery {
+            scheduler,
+            run: run_id.map(str::to_owned),
+        },
+    )
+    .await?;
     let exp = &status.experiment;
     let rows = &status.runs;
     let selected = rows
@@ -308,7 +285,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
             exp.project_id
         ),
     }
-    let backend = |row: &StatusRun| {
+    let backend = |row: &crate::commands::up::ApiRun| {
         serde_json::from_value::<crate::jobs::BackendDescriptor>(row.backend.clone())
     };
     match rows.first() {
@@ -360,7 +337,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
                     if backend.job_id.is_some() {
                         println!("  {}", crate::local::slurm::status_resources(&backend));
                     }
-                    let scheduler = &status.scheduler;
+                    let scheduler = status.scheduler.as_ref().unwrap_or(&Value::Null);
                     if let Some(details) = scheduler.get("details") {
                         println!("  scheduler: {details}");
                     } else if let Some(unknown) = scheduler["unknown"].as_str() {
@@ -399,33 +376,19 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
 }
 
 async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<String>) -> Result<()> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Listed {
-        id: String,
-        experiment_id: String,
-        status: String,
-    }
-    #[derive(Deserialize)]
-    struct Listing {
-        runs: Vec<Listed>,
-    }
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Cancelled {
-        #[serde(default)]
-        already_terminal: bool,
-        run: Option<Run>,
-    }
     let query = match (&exp_id, &run) {
-        (_, Some(id)) => format!("run={}", urlencoding::encode(id)),
-        (Some(exp_id), None) => format!("experiment={}", urlencoding::encode(exp_id)),
+        (_, Some(id)) => v2::RunsQuery {
+            run: Some(id.clone()),
+            ..Default::default()
+        },
+        (Some(exp_id), None) => v2::RunsQuery {
+            experiment: Some(exp_id.clone()),
+            ..Default::default()
+        },
         (None, None) => return Err(anyhow!("Pass an experiment id or --run <id>.")),
     };
     let client = ApiClient::discover().await?;
-    let listing: Listing = client
-        .call(reqwest::Method::GET, &format!("runs?{query}"), None)
-        .await?;
+    let listing = client.invoke::<v2::ListRuns>(&(), &query).await?;
     if let (Some(id), true) = (&run, listing.runs.is_empty()) {
         return Err(anyhow!(
             "Run {id} was not found. `orx runs` lists their ids."
@@ -456,14 +419,20 @@ async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<Stri
         println!("  {id}");
     }
     for id in in_flight {
-        let path = format!("runs/{}/cancel", urlencoding::encode(id));
-        let body = serde_json::json!({ "reason": reason });
-        let cancelled: Cancelled = client
-            .call(reqwest::Method::POST, &path, Some(&body))
+        let cancelled = client
+            .invoke::<CancelRun>(
+                &RunPath { id: id.to_owned() },
+                &Some(CancelRunReq {
+                    reason: reason.clone(),
+                }),
+            )
             .await?;
-        let Some(run) = cancelled.run.filter(|_| !cancelled.already_terminal) else {
-            println!("Run {id} has already finished.");
-            continue;
+        let run = match cancelled {
+            CancelledRun::Cancelled { run, .. } => run.run,
+            CancelledRun::AlreadyTerminal { .. } => {
+                println!("Run {id} has already finished.");
+                continue;
+            }
         };
         println!(
             "\u{2713} Cancel requested for run {id}: {}.",
@@ -480,41 +449,27 @@ async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<Stri
 }
 
 async fn wake(exp_id: &str) -> Result<()> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Woken {
-        run_id: String,
-        outcome: String,
-    }
-    let path = format!("experiments/{}/wake", urlencoding::encode(exp_id));
-    let Woken {
+    let v2::Woken {
         run_id: run,
         outcome,
-    } = api(reqwest::Method::POST, &path, None).await?;
-    match outcome.as_str() {
-        "cancelled" => println!("Run {run} was cancelled; no wake-up scheduled."),
-        "scheduled" => println!("Wake-up scheduled for run {run}."),
-        "queued" => println!("Run {run} already finished; its result is queued for this chat."),
-        "delivered" => println!("Run {run} already delivered its result to this chat."),
-        other => {
-            return Err(anyhow!(
-                "OpenResearch answered `orx exp wake {exp_id}` with {other}, which this orx can't read; check the run with `orx exp status {exp_id}`."
-            ))
+    } = invoke::<v2::Wake>(&experiment_path(exp_id), &()).await?;
+    match outcome {
+        v2::WakeOutcome::Cancelled => println!("Run {run} was cancelled; no wake-up scheduled."),
+        v2::WakeOutcome::Scheduled => println!("Wake-up scheduled for run {run}."),
+        v2::WakeOutcome::Queued => {
+            println!("Run {run} already finished; its result is queued for this chat.")
+        }
+        v2::WakeOutcome::Delivered => {
+            println!("Run {run} already delivered its result to this chat.")
         }
     }
     Ok(())
 }
 
-fn experiment_path(exp_id: &str) -> String {
-    format!("experiments/{}", urlencoding::encode(exp_id))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Experiment {
-    experiment: LocalExperiment,
-    #[serde(default)]
-    previous_parent_id: Option<String>,
+fn experiment_path(exp_id: &str) -> ExperimentPath {
+    ExperimentPath {
+        id: exp_id.to_owned(),
+    }
 }
 
 async fn desc(exp_id: &str, set: Option<String>, stdin: bool) -> Result<()> {
@@ -531,14 +486,18 @@ async fn desc(exp_id: &str, set: Option<String>, stdin: bool) -> Result<()> {
     let path = experiment_path(exp_id);
     match set {
         Some(description) => {
-            let body = serde_json::json!({ "description": description });
-            api::<Value>(reqwest::Method::PATCH, &path, Some(&body)).await?;
+            invoke::<UpdateExperiment>(
+                &path,
+                &UpdateExperimentReq {
+                    description: Some(description),
+                    parent: None,
+                },
+            )
+            .await?;
             println!("\u{2713} Description saved.");
         }
         None => {
-            let Experiment {
-                experiment: exp, ..
-            } = api(reqwest::Method::GET, &path, None).await?;
+            let exp = invoke::<GetExperiment>(&path, &()).await?.experiment;
             match exp.description.as_deref().filter(|d| !d.trim().is_empty()) {
                 Some(d) => println!("{d}"),
                 None => eprintln!(
@@ -867,13 +826,14 @@ fn checked(report: &serde_json::Value) -> String {
 }
 
 async fn archive(exp_id: &str, direction: &str, archived: bool) -> Result<()> {
-    #[derive(Deserialize)]
-    struct Archived {
-        ids: Vec<String>,
-    }
-    let body = serde_json::json!({ "direction": direction, "archived": archived });
-    let path = format!("{}/archive", experiment_path(exp_id));
-    let changed: Archived = api(reqwest::Method::PATCH, &path, Some(&body)).await?;
+    let changed = invoke::<ArchiveExperiment>(
+        &experiment_path(exp_id),
+        &ArchiveExperimentRequest {
+            direction: direction.to_owned(),
+            archived,
+        },
+    )
+    .await?;
     println!(
         "{} {} experiment(s).",
         if archived { "Archived" } else { "Restored" },
@@ -883,14 +843,7 @@ async fn archive(exp_id: &str, direction: &str, archived: bool) -> Result<()> {
 }
 
 async fn delete(exp_id: &str) -> Result<()> {
-    #[derive(Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Deleted {
-        experiment: LocalExperiment,
-        runs: u64,
-        branch_commit: Option<String>,
-    }
-    let deleted: Deleted = api(reqwest::Method::DELETE, &experiment_path(exp_id), None).await?;
+    let deleted = invoke::<DeleteExperiment>(&experiment_path(exp_id), &()).await?;
     println!(
         "Deleted experiment {} ({}) and {} run(s).",
         deleted.experiment.id,
@@ -905,11 +858,12 @@ async fn delete(exp_id: &str) -> Result<()> {
 }
 
 async fn reparent(exp_id: &str, parent: Option<String>) -> Result<()> {
-    let body = serde_json::json!({ "parent": parent });
-    let moved: Experiment = api(
-        reqwest::Method::PATCH,
+    let moved = invoke::<UpdateExperiment>(
         &experiment_path(exp_id),
-        Some(&body),
+        &UpdateExperimentReq {
+            description: None,
+            parent: Some(parent.clone()),
+        },
     )
     .await?;
     let before = &moved.experiment;

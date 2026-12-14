@@ -262,17 +262,17 @@ impl command::Command for ResetUsage {
     }
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct AntigravityInvocation {
-    payload: Value,
-    execution_id: Option<String>,
+pub(crate) struct AntigravityInvocation {
+    pub(crate) payload: Value,
+    pub(crate) execution_id: Option<String>,
 }
 
-pub(super) struct RecordAntigravityInvocation;
+pub(crate) struct RecordAntigravityInvocation;
 
-#[derive(Serialize, schemars::JsonSchema)]
-pub(super) struct InvocationRecorded {}
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub(crate) struct InvocationRecorded {}
 
 impl command::Command for RecordAntigravityInvocation {
     const NAME: &'static str = "usage.antigravityInvocation";

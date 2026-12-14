@@ -3,18 +3,15 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::commands::up::caller::Caller;
+use crate::commands::up::runs::{ExperimentList, ListExperiments};
+use crate::commands::up::{GetProject, ProjectIdPath, UpdateProject, UpdateProjectReq};
 use crate::local::resolve::CURRENT_PROJECT;
-use crate::plane::local_plane::api;
+use crate::plane::local_plane::{api, invoke};
 use crate::ProjectCommand;
 use account::credentials::Credentials;
 use account::openresearch::PublishedProject;
-use store::{LocalExperiment, LocalProject};
+use store::LocalProject;
 use system::error::{anyhow, Result};
-
-#[derive(Deserialize)]
-struct Found {
-    project: LocalProject,
-}
 
 #[derive(Deserialize)]
 struct Counts {
@@ -24,6 +21,9 @@ struct Counts {
 }
 
 pub async fn run(args: crate::ProjectArgs) -> Result<()> {
+    let at = |project_id: &Option<String>| ProjectIdPath {
+        id: project_id.as_deref().unwrap_or(CURRENT_PROJECT).to_owned(),
+    };
     let route = |project_id: Option<String>, rest: &str| {
         format!(
             "projects/{}{rest}",
@@ -32,15 +32,11 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
     };
     match args.command {
         ProjectCommand::View { project_id, all } => {
-            #[derive(Deserialize)]
-            struct Viewed {
-                project: LocalProject,
-                experiments: Vec<LocalExperiment>,
-            }
-            let Viewed {
+            let ExperimentList {
                 project,
                 mut experiments,
-            } = api(Method::GET, &route(project_id, "/experiments"), None).await?;
+            } = invoke::<ListExperiments>(&at(&project_id), &()).await?;
+            let project: LocalProject = serde_json::from_value(project)?;
             let id = &project.id;
             println!("{} (local)", project.name);
             println!("  id:      {id}");
@@ -95,15 +91,17 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             if name.is_some_and(str::is_empty) {
                 return Err(anyhow!("--name cannot be empty."));
             }
-            let mut change = json!({});
-            if let Some(name) = name {
-                change["name"] = json!(name);
-            }
-            if let Some(run_command) = run_command {
-                change["runCommand"] = json!(run_command);
-            }
-            let Found { project } =
-                api(Method::PATCH, &route(project_id, ""), Some(&change)).await?;
+            let project = invoke::<UpdateProject>(
+                &at(&project_id),
+                &UpdateProjectReq {
+                    name: name.map(str::to_owned),
+                    run_command: run_command.map(Some),
+                    icon: None,
+                },
+            )
+            .await?
+            .project
+            .project;
             println!("\u{2713} Project updated.");
             println!("  id:      {}", project.id);
             println!("  name:    {}", project.name);
@@ -175,7 +173,10 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             Ok(())
         }
         ProjectCommand::Unpublish { project_id } => {
-            let Found { project } = api(Method::GET, &route(project_id, ""), None).await?;
+            let project = invoke::<GetProject>(&at(&project_id), &())
+                .await?
+                .project
+                .project;
             let creds = signed_in().await?;
             let link = account::openresearch::find_published_project(&creds, &project.id)
                 .await?

@@ -1,6 +1,7 @@
 use std::io::{Read as _, SeekFrom, Write as _};
 
-use reqwest::Method;
+use crate::commands::up::api_v2::{ListRuns, LogQuery, ReadLog, RunLog, RunRows, RunsQuery};
+use crate::commands::up::runs::RunPath;
 
 use crate::plane::local_plane::ApiClient;
 use system::error::{anyhow, Result};
@@ -65,20 +66,13 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
     if args.follow {
         return client.logs(&args.run_id).await;
     }
-    #[derive(serde::Deserialize)]
-    struct Listed {
-        id: String,
-        status: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct Listing {
-        runs: Vec<Listed>,
-    }
-    let Listing { runs } = client
-        .call(
-            Method::GET,
-            &format!("runs?run={}", urlencoding::encode(&args.run_id)),
-            None,
+    let RunRows { runs } = client
+        .invoke::<ListRuns>(
+            &(),
+            &RunsQuery {
+                run: Some(args.run_id.clone()),
+                ..RunsQuery::default()
+            },
         )
         .await?;
     let run = runs.into_iter().next().ok_or_else(|| {
@@ -91,11 +85,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
         std::io::stdout().flush()?;
         if system::session::launching_chat_session().is_some() {
             client
-                .call::<serde_json::Value>(
-                    Method::POST,
-                    &format!("runs/{}/log/read", urlencoding::encode(&run.id)),
-                    None,
-                )
+                .relay::<ReadLog>(&RunPath { id: run.id.clone() }, &())
                 .await?;
         }
         Ok::<_, system::error::Error>(())
@@ -150,16 +140,19 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
 
 async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
     let page = |start: u64, end: u64| async move {
-        client
-            .call::<crate::engine::LogPage>(
-                Method::GET,
-                &format!(
-                    "runs/{}/log?start={start}&end={end}",
-                    urlencoding::encode(run_id)
-                ),
-                None,
+        let page = client
+            .invoke::<RunLog>(
+                &RunPath {
+                    id: run_id.to_owned(),
+                },
+                &LogQuery {
+                    start,
+                    end,
+                    ident: None,
+                },
             )
-            .await
+            .await?;
+        Ok::<_, system::error::Error>(serde_json::from_value::<crate::engine::LogPage>(page)?)
     };
     let total = match page(u64::MAX - 1, u64::MAX).await? {
         crate::engine::LogPage::Reset { info: Some(info) } => info.len,

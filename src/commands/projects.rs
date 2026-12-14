@@ -2,12 +2,13 @@ use store::LocalProject;
 use system::error::Result;
 
 pub async fn run(args: crate::ProjectsArgs) -> Result<()> {
-    #[derive(serde::Deserialize)]
-    struct Listed {
-        projects: Vec<LocalProject>,
-    }
-    let Listed { mut projects } =
-        crate::plane::local_plane::api(reqwest::Method::GET, "projects", None).await?;
+    let mut projects: Vec<LocalProject> =
+        crate::plane::local_plane::invoke::<crate::commands::up::ListProjects>(&(), &())
+            .await?
+            .projects
+            .into_iter()
+            .map(|view| view.project)
+            .collect();
     projects.retain(|project| !project.is_scratch());
 
     if args.json {

@@ -101,17 +101,29 @@ pub fn validate_identity(name: &str, icon: Option<&Value>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Edit {
-    #[serde(default, deserialize_with = "present")]
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schemars(with = "Option<String>")]
-    name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "present")]
+    pub name: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(with = "Option<String>")]
+    pub logo: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schemars(with = "Option<Value>")]
-    icon: Option<Option<Value>>,
-    #[serde(default, deserialize_with = "present")]
-    #[schemars(with = "Option<String>")]
-    logo: Option<Option<String>>,
+    pub icon: Option<Option<Value>>,
 }
 
 pub(crate) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(

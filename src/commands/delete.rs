@@ -110,7 +110,8 @@ async fn stop_idle_server() -> Result<Option<u32>> {
     let response = system::net::loopback_client()
         .build()?
         .post(format!(
-            "http://127.0.0.1:{port}/api/headless/stop-if-idle"
+            "http://127.0.0.1:{port}{}",
+            <crate::commands::up::StopHeadlessIfIdle as crate::commands::up::command::Command>::PATH
         ))
         .bearer_auth(&server.token)
         .timeout(Duration::from_secs(10))

@@ -13,10 +13,9 @@ pub(crate) struct RunDir {
 }
 
 pub async fn run(args: crate::TensorboardArgs) -> Result<()> {
-    let found: RunDir = crate::plane::local_plane::api(
-        reqwest::Method::GET,
-        &format!("runs/{}/tensorboard", urlencoding::encode(&args.run_id)),
-        None,
+    let found = crate::plane::local_plane::invoke::<crate::commands::up::runs::RunTensorboard>(
+        &crate::commands::up::runs::RunPath { id: args.run_id },
+        &(),
     )
     .await?;
     println!("{}", viewer_command(found));

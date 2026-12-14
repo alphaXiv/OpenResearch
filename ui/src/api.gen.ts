@@ -200,7 +200,7 @@ export type Dismissed = { dismissed: boolean };
 
 export type Done = { ok: boolean };
 
-export type Edit = { name?: string | null; icon?: unknown; logo?: string | null };
+export type Edit = { name?: string | null; logo?: string | null; icon?: unknown };
 
 export type Empty = Record<string, unknown>;
 
@@ -262,7 +262,7 @@ export type Filter = { project?: string | null; experiment?: string | null; run?
 
 export type FlagChosen = { flag: unknown; run: ApiRun };
 
-export type FlagRequest = { flagId: string; choice: string; requestId?: string | null; reason?: string | null };
+export type FlagRequest = { flagId: string; choice: string; reason?: string | null; requestId?: string | null };
 
 export type ForkChatReq = { messageId: string; text?: string | null };
 
@@ -392,7 +392,7 @@ export type MetricsRequest = { runs: string[]; metrics: string[]; points: number
 
 export type MetricsRunReport = { report: RunMetrics; target: TrackioTarget };
 
-export type MilestoneNoted = { noted: boolean } | { noted: boolean; why: string };
+export type MilestoneNoted = { noted: boolean; why: string } | { noted: boolean };
 
 export type MilestoneRequest = { note: string };
 
@@ -552,7 +552,7 @@ export type ProjectRunList = { runs: ApiRun[]; experimentTitles: Record<string, 
 
 export type ProjectRuns = { dashboardUrl?: string | null; project: string; runs: string[]; dashboardSign?: string | null };
 
-export type ProjectRunsQuery = { experiment?: string | null; stages?: boolean };
+export type ProjectRunsQuery = { stages?: boolean; experiment?: string | null };
 
 export type ProjectSettings = { compute?: ComputeDefault | null; agent?: StoredAgentSelection | null; disabledLitSources?: string[] | null; slurm?: SlurmDefaults; k8sNamespace?: string | null };
 

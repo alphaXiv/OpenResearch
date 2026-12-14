@@ -285,11 +285,15 @@ struct Listing {
 }
 
 async fn runs(client: &ApiClient, id: Option<&str>) -> Result<Vec<serde_json::Value>> {
-    let path = match id {
-        Some(id) => format!("runs?run={}", urlencoding::encode(id)),
-        None => "runs".to_owned(),
+    let query = crate::commands::up::api_v2::RunsQuery {
+        run: id.map(str::to_owned),
+        ..Default::default()
     };
-    let listing: Listing = client.call(reqwest::Method::GET, &path, None).await?;
+    let listing: Listing = serde_json::from_value(
+        client
+            .relay::<crate::commands::up::api_v2::ListRuns>(&(), &query)
+            .await?,
+    )?;
     Ok(listing.runs)
 }
 

@@ -12,6 +12,7 @@ use system::now_ms;
     PartialEq,
     Eq,
     Serialize,
+    Deserialize,
     Queryable,
     QueryableByName,
     Selectable,

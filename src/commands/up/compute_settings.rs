@@ -6,23 +6,23 @@ use std::collections::BTreeMap;
 type Answer<T> = std::result::Result<T, ApiError>;
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct HostPath {
+pub(crate) struct HostPath {
     host: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct RemoteSessionPath {
+pub(crate) struct RemoteSessionPath {
     id: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub(super) struct BackendPath {
-    backend: String,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct BackendPath {
+    pub(crate) backend: String,
 }
 
 macro_rules! command {
     ($name:ident, $key:literal, $method:ident, $path:literal, $agent:expr, $params:ty, $input:ty, $output:ty, |$cx:pat_param, $p:pat_param, $i:pat_param| $body:expr) => {
-        pub(super) struct $name;
+        pub(crate) struct $name;
 
         impl Command for $name {
             const NAME: &'static str = $key;
@@ -43,7 +43,7 @@ macro_rules! command {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct HfSettings {
+pub(crate) struct HfSettings {
     configured: bool,
     source: Option<&'static str>,
     masked_token: Option<String>,
@@ -207,7 +207,7 @@ command!(
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct TinkerSettings {
+pub(crate) struct TinkerSettings {
     validation_status: crate::jobs::tinker::KeyStatus,
     process_env: bool,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
@@ -256,7 +256,7 @@ command!(
 );
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct SetTinkerKeyReq {
+pub(crate) struct SetTinkerKeyReq {
     key: String,
 }
 
@@ -300,12 +300,12 @@ async fn set_tinker_key(req: SetTinkerKeyReq) -> Answer<TinkerSettings> {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct SetHfTokenReq {
+pub(crate) struct SetHfTokenReq {
     token: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct SetHfNamespaceReq {
+pub(crate) struct SetHfNamespaceReq {
     namespace: Option<String>,
 }
 
@@ -415,7 +415,7 @@ fn vercel_process_env() -> bool {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct VercelScopes {
+pub(crate) struct VercelScopes {
     teams: Vec<vercel::Team>,
     team_id: String,
     projects: Vec<vercel::Project>,
@@ -454,7 +454,7 @@ async fn vercel_scopes(
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct VercelSettings {
+pub(crate) struct VercelSettings {
     configured: bool,
     process_env: bool,
     oidc: bool,
@@ -533,7 +533,7 @@ command!(
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct VercelScopesReq {
+pub(crate) struct VercelScopesReq {
     token: Option<String>,
     team_id: Option<String>,
 }
@@ -548,7 +548,7 @@ fn vercel_request_token(token: Option<String>) -> Result<String, ApiError> {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SetVercelReq {
+pub(crate) struct SetVercelReq {
     token: Option<String>,
     team_id: String,
     project_id: Option<String>,
@@ -602,7 +602,7 @@ use crate::jobs::modal;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ModalSettings {
+pub(crate) struct ModalSettings {
     token_configured: bool,
     token_source: Option<&'static str>,
     masked_token_id: Option<String>,
@@ -612,7 +612,7 @@ pub(super) struct ModalSettings {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SavedModalToken {
+pub(crate) struct SavedModalToken {
     token_configured: bool,
     token_source: &'static str,
     process_env: bool,
@@ -658,7 +658,7 @@ command!(
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SetModalTokenReq {
+pub(crate) struct SetModalTokenReq {
     token_id: String,
     token_secret: String,
 }
@@ -700,7 +700,7 @@ use crate::jobs::kubernetes as k8s;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct K8sSettings {
+pub(crate) struct K8sSettings {
     configured: bool,
     contexts: Vec<String>,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
@@ -753,7 +753,7 @@ command!(
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SetK8sSettingsReq {
+pub(crate) struct SetK8sSettingsReq {
     context: Option<String>,
     namespace: Option<String>,
 }
@@ -1086,7 +1086,7 @@ fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SshSettings {
+pub(crate) struct SshSettings {
     hosts: Vec<Value>,
     default_host: Option<String>,
 }
@@ -1161,7 +1161,7 @@ command!(
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(super) struct SaveSshSettingsReq {
+pub(crate) struct SaveSshSettingsReq {
     host: String,
     container: Option<String>,
     remote_root: Option<String>,
@@ -1206,7 +1206,7 @@ command!(
 );
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct SaveSshDefaultReq {
+pub(crate) struct SaveSshDefaultReq {
     host: Option<String>,
 }
 
@@ -1230,7 +1230,7 @@ pub(super) fn ssh_config_path() -> Result<std::path::PathBuf> {
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(super) struct SshConfigFile {
+pub(crate) struct SshConfigFile {
     path: &'static str,
     content: String,
 }
@@ -1279,11 +1279,11 @@ command!(
     |_, (), req| save_ssh_config(req).await
 );
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SaveSshConfigReq {
-    content: String,
-    previous_content: String,
+pub(crate) struct SaveSshConfigReq {
+    pub(crate) content: String,
+    pub(crate) previous_content: String,
 }
 
 async fn save_ssh_config(req: SaveSshConfigReq) -> Answer<OkReply> {
@@ -1336,13 +1336,13 @@ async fn save_ssh_config(req: SaveSshConfigReq) -> Answer<OkReply> {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct SshPreflightReq {
+pub(crate) struct SshPreflightReq {
     pub(super) host: String,
     pub(super) container: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(super) struct MasterStatus {
+pub(crate) struct MasterStatus {
     running: bool,
 }
 
@@ -1375,7 +1375,7 @@ fn master_running(host: &str) -> bool {
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(super) struct SshPreflight {
+pub(crate) struct SshPreflight {
     #[serde(flatten)]
     test: SshHostTest,
     #[schemars(schema_with = "system::schema::nullable::<ContainerCheck>")]
@@ -1383,7 +1383,7 @@ pub(super) struct SshPreflight {
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(super) struct ContainerCheck {
+pub(crate) struct ContainerCheck {
     reference: String,
     ready: bool,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
@@ -1431,12 +1431,12 @@ async fn ssh_preflight(req: SshPreflightReq) -> Answer<SshPreflight> {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct AddSshHostReq {
+pub(crate) struct AddSshHostReq {
     command: String,
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(super) struct HostAdded {
+pub(crate) struct HostAdded {
     host: String,
 }
 
@@ -1492,7 +1492,7 @@ command!(
 );
 
 #[derive(Serialize, JsonSchema)]
-pub(super) struct RemoteHosts {
+pub(crate) struct RemoteHosts {
     hosts: Vec<Value>,
 }
 
@@ -1517,7 +1517,7 @@ command!(
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct AddRemoteHostReq {
+pub(crate) struct AddRemoteHostReq {
     command: String,
     keep_matched: bool,
 }
@@ -1542,7 +1542,7 @@ command!(
 );
 
 #[derive(Serialize, JsonSchema)]
-pub(super) struct RemoteHostUpdated {
+pub(crate) struct RemoteHostUpdated {
     host: String,
     changed: bool,
 }
@@ -1572,7 +1572,7 @@ command!(
 );
 
 #[derive(Serialize, JsonSchema)]
-pub(super) struct RemoteSessions {
+pub(crate) struct RemoteSessions {
     sessions: Vec<remote::gateway::RemoteSessionInfo>,
 }
 
@@ -1594,21 +1594,21 @@ command!(
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct CreateRemoteSessionReq {
+pub(crate) struct CreateRemoteSessionReq {
     host: String,
     #[serde(default)]
     ui_preferences: remote::gateway::RemoteUiPreferences,
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(super) struct OpenedSession {
+pub(crate) struct OpenedSession {
     #[serde(flatten)]
     session: remote::gateway::RemoteSessionInfo,
     #[serde(skip)]
     created: bool,
 }
 
-pub(super) struct CreateRemoteSession;
+pub(crate) struct CreateRemoteSession;
 
 impl Command for CreateRemoteSession {
     const NAME: &'static str = "remote.createSession";
@@ -1839,7 +1839,7 @@ use crate::jobs::slurm;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SlurmSettings {
+pub(crate) struct SlurmSettings {
     host: Option<String>,
     partition: Option<String>,
     account: Option<String>,
@@ -1890,7 +1890,7 @@ command!(
     |_, (), ()| slurm_settings().await
 );
 
-pub(super) struct SetSlurmSettings;
+pub(crate) struct SetSlurmSettings;
 
 impl Command for SetSlurmSettings {
     const NAME: &'static str = "settings.setSlurm";
@@ -1912,7 +1912,7 @@ impl Command for SetSlurmSettings {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SetSlurmSettingsReq {
+pub(crate) struct SetSlurmSettingsReq {
     host: Option<String>,
     partition: Option<String>,
     account: Option<String>,
@@ -1927,7 +1927,7 @@ pub(super) struct SetSlurmSettingsReq {
 }
 
 #[derive(Debug)]
-pub(super) enum SlurmSaveError {
+pub(crate) enum SlurmSaveError {
     Fields(BTreeMap<&'static str, Vec<String>>),
     Api(ApiError),
 }
@@ -2117,13 +2117,13 @@ async fn set_slurm_settings(
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct SlurmPreflightReq {
+pub(crate) struct SlurmPreflightReq {
     host: String,
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SlurmPreflight {
+pub(crate) struct SlurmPreflight {
     reachable: bool,
     slurm_found: bool,
     tools_found: bool,
@@ -2164,7 +2164,7 @@ use crate::jobs::ray;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct RaySettings {
+pub(crate) struct RaySettings {
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     address: Option<String>,
     resolved_address: String,
@@ -2219,7 +2219,7 @@ command!(
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SetRaySettingsReq {
+pub(crate) struct SetRaySettingsReq {
     address: Option<String>,
 }
 
@@ -2247,13 +2247,13 @@ async fn set_ray_settings(req: SetRaySettingsReq) -> Answer<RaySettings> {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct RayPreflightReq {
+pub(crate) struct RayPreflightReq {
     address: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct RayPreflight {
+pub(crate) struct RayPreflight {
     reachable: bool,
     address: String,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
@@ -2292,10 +2292,10 @@ async fn ray_preflight(req: RayPreflightReq) -> RayPreflight {
     }
 }
 
-pub(super) struct TrackioProjectRuns;
-pub(super) struct TrackioRunMetrics;
-pub(super) struct TrackioMetrics;
-pub(super) struct TrackioPreflight;
+pub(crate) struct TrackioProjectRuns;
+pub(crate) struct TrackioRunMetrics;
+pub(crate) struct TrackioMetrics;
+pub(crate) struct TrackioPreflight;
 
 impl command::Command for TrackioProjectRuns {
     const NAME: &'static str = "trackio.projectRuns";
@@ -2332,7 +2332,7 @@ impl command::Command for TrackioProjectRuns {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub(super) struct TrackioRunPath {
+pub(crate) struct TrackioRunPath {
     id: String,
     run: String,
 }
@@ -2360,11 +2360,11 @@ impl command::Command for TrackioRunMetrics {
     }
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-pub(super) struct MetricsRequest {
-    runs: Vec<String>,
-    metrics: Vec<String>,
-    points: usize,
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub(crate) struct MetricsRequest {
+    pub(crate) runs: Vec<String>,
+    pub(crate) metrics: Vec<String>,
+    pub(crate) points: usize,
 }
 
 impl command::Command for TrackioMetrics {
@@ -2432,7 +2432,7 @@ impl command::Command for TrackioPreflight {
 }
 
 #[derive(Clone, PartialEq)]
-pub(super) enum SshReadiness {
+pub(crate) enum SshReadiness {
     Ready,
     NoUsableKey,
     Unverified { reason: String },
@@ -2467,7 +2467,7 @@ pub(super) fn openresearch_summary(logged_in: bool, ssh: &SshReadiness) -> Strin
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ComputeTarget {
+pub(crate) struct ComputeTarget {
     id: &'static str,
     configured: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2496,7 +2496,7 @@ fn target(id: &'static str, configured: bool, summary: impl Into<String>) -> Com
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ComputeSettings {
+pub(crate) struct ComputeSettings {
     default_backend: String,
     default_flavor: Option<String>,
     configured_default_backend: Option<String>,
@@ -2508,7 +2508,7 @@ pub(super) struct ComputeSettings {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ProjectCompute {
+pub(crate) struct ProjectCompute {
     project_default: Option<store::ComputeDefault>,
     project_slurm: store::SlurmDefaults,
     project_k8s_namespace: Option<String>,
@@ -2516,7 +2516,7 @@ pub(super) struct ProjectCompute {
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(super) struct ProjectRef {
+pub(crate) struct ProjectRef {
     id: String,
     name: String,
 }
@@ -2649,10 +2649,10 @@ fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ComputeSettingsQuery {
-    project_id: Option<String>,
+pub(crate) struct ComputeSettingsQuery {
+    pub(crate) project_id: Option<String>,
 }
 
 fn requested_project(
@@ -2720,12 +2720,13 @@ command!(
     |cx, (), req| set_compute_default(cx.caller()?, req).await
 );
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SetComputeDefaultReq {
-    backend: Option<String>,
-    flavor: Option<String>,
-    project_id: Option<String>,
+pub(crate) struct SetComputeDefaultReq {
+    pub(crate) backend: Option<String>,
+    pub(crate) flavor: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) project_id: Option<String>,
 }
 
 async fn set_compute_default(
@@ -2778,14 +2779,14 @@ command!(
 
 #[derive(Serialize, JsonSchema)]
 #[serde(untagged)]
-pub(super) enum OpenResearchSettings {
+pub(crate) enum OpenResearchSettings {
     SignedOut(SignedOut),
     SignedIn(SignedIn),
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SignedOut {
+pub(crate) struct SignedOut {
     logged_in: bool,
     api_url: Option<String>,
     orgs: Vec<String>,
@@ -2796,7 +2797,7 @@ pub(super) struct SignedOut {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SignedIn {
+pub(crate) struct SignedIn {
     logged_in: bool,
     api_url: String,
     orgs: Vec<String>,
@@ -2809,7 +2810,7 @@ pub(super) struct SignedIn {
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(super) struct KeyToAdd {
+pub(crate) struct KeyToAdd {
     path: &'static str,
     fingerprint: Option<String>,
 }
@@ -2975,7 +2976,7 @@ pub(crate) async fn openresearch_account() -> std::result::Result<OpenResearchAc
     }
 }
 
-pub(super) struct GetOpenResearchAccount;
+pub(crate) struct GetOpenResearchAccount;
 
 impl command::Command for GetOpenResearchAccount {
     const NAME: &'static str = "account.openresearch";
@@ -3001,7 +3002,7 @@ pub(crate) async fn openresearch_logout() -> std::result::Result<Acknowledged, A
     Ok(Acknowledged { ok: true })
 }
 
-pub(super) struct LogoutOpenResearch;
+pub(crate) struct LogoutOpenResearch;
 
 impl command::Command for LogoutOpenResearch {
     const NAME: &'static str = "account.openresearch.logout";

@@ -81,15 +81,11 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
 }
 
 async fn reported_model(chat: &str) -> Result<Option<String>> {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Chat {
-        reported_model: Option<String>,
-    }
-    let chat: Chat = crate::plane::local_plane::api(
-        reqwest::Method::GET,
-        &format!("chat/sessions/{}", urlencoding::encode(chat)),
-        None,
+    let chat = crate::plane::local_plane::invoke::<crate::commands::up::GetChatSession>(
+        &crate::commands::up::SessionPath {
+            id: chat.to_owned(),
+        },
+        &(),
     )
     .await?;
     Ok(chat.reported_model)

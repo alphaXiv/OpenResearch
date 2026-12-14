@@ -172,17 +172,9 @@ pub fn disabled_lit_sources(
 }
 
 pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Effective {
-        disabled_lit_sources: Vec<String>,
-    }
-    let effective: Effective = crate::plane::local_plane::api(
-        reqwest::Method::GET,
-        "settings/lit-sources/effective",
-        None,
-    )
-    .await?;
+    let effective =
+        crate::plane::local_plane::invoke::<crate::commands::up::EffectiveLitSources>(&(), &())
+            .await?;
     Ok(effective.disabled_lit_sources)
 }
 

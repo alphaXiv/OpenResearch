@@ -2,7 +2,9 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
 use system::error::anyhow;
 
-use crate::plane::local_plane::api;
+use crate::commands::up::api_v2::{Compute, ComputeActionPath, ComputeArgs};
+use crate::commands::up::compute_settings as settings;
+use crate::plane::local_plane::{invoke, relay};
 use account::credentials::require_credentials;
 use account::openresearch::{list_catalog, list_cpu_catalog, Disk};
 use system::error::Result;
@@ -489,21 +491,40 @@ async fn set_default(
     flavor: Option<String>,
     machine: bool,
 ) -> Result<Value> {
-    let mut body = json!({"backend": backend, "flavor": flavor});
-    if !machine {
-        body["projectId"] = json!(crate::local::resolve::CURRENT_PROJECT);
-    }
-    api(
-        reqwest::Method::POST,
-        "settings/compute/default",
-        Some(&body),
+    relay::<settings::SetComputeDefault>(
+        &(),
+        &settings::SetComputeDefaultReq {
+            backend: backend.map(str::to_owned),
+            flavor,
+            project_id: (!machine).then(|| crate::local::resolve::CURRENT_PROJECT.to_owned()),
+        },
     )
     .await
 }
 
 async fn configure(backend: Backend, body: &Value) -> Result<Value> {
-    let path = format!("compute/configure/{}", backend.name());
-    api(reqwest::Method::POST, &path, Some(body)).await
+    relay::<settings::ConfigureBackend>(
+        &settings::BackendPath {
+            backend: backend.name().to_owned(),
+        },
+        body,
+    )
+    .await
+}
+
+async fn show(backend: Backend) -> Result<Value> {
+    match backend {
+        Backend::Local => relay::<settings::GetLocalSettings>(&(), &()).await,
+        Backend::Ssh => relay::<settings::GetSshSettings>(&(), &()).await,
+        Backend::Slurm => relay::<settings::GetSlurmSettings>(&(), &()).await,
+        Backend::Ray => relay::<settings::GetRaySettings>(&(), &()).await,
+        Backend::Hf => relay::<settings::GetHfSettings>(&(), &()).await,
+        Backend::Modal => relay::<settings::GetModalSettings>(&(), &()).await,
+        Backend::Tinker => relay::<settings::GetTinkerSettings>(&(), &()).await,
+        Backend::K8s => relay::<settings::GetK8sSettings>(&(), &()).await,
+        Backend::Vercel => relay::<settings::GetVercelSettings>(&(), &()).await,
+        Backend::Openresearch => relay::<settings::GetOpenResearchSettings>(&(), &()).await,
+    }
 }
 
 async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
@@ -530,24 +551,15 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
         ComputeCommand::Connect(ConnectArgs { check: args }) => check(&args, "connect").await?,
         ComputeCommand::Catalog(a) => return catalog(a, json_output).await,
         ComputeCommand::Status => {
-            api(
-                reqwest::Method::GET,
-                &format!(
-                    "settings/compute?projectId={}",
-                    crate::local::resolve::CURRENT_PROJECT
-                ),
-                None,
+            relay::<settings::GetComputeSettings>(
+                &(),
+                &settings::ComputeSettingsQuery {
+                    project_id: Some(crate::local::resolve::CURRENT_PROJECT.to_owned()),
+                },
             )
             .await?
         }
-        ComputeCommand::Show { backend } => {
-            api(
-                reqwest::Method::GET,
-                &format!("settings/{}", backend.name()),
-                None,
-            )
-            .await?
-        }
+        ComputeCommand::Show { backend } => show(backend).await?,
         ComputeCommand::Default { command } => match command {
             DefaultCommand::Set {
                 backend,
@@ -561,9 +573,7 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
             configure(backend, &(*args).body()?).await?
         }
         ComputeCommand::SshConfig { command } => match command {
-            SshConfigCommand::Show => {
-                api(reqwest::Method::GET, "settings/ssh/config", None).await?
-            }
+            SshConfigCommand::Show => relay::<settings::GetSshConfig>(&(), &()).await?,
             SshConfigCommand::Set {
                 file,
                 previous_file,
@@ -571,13 +581,12 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
                 if file == "-" && previous_file == "-" {
                     return Err(anyhow!("Only one input can use stdin."));
                 }
-                api(
-                    reqwest::Method::PUT,
-                    "settings/ssh/config",
-                    Some(&json!({
-                        "content": read_input(&file)?,
-                        "previousContent": read_input(&previous_file)?,
-                    })),
+                relay::<settings::SaveSshConfig>(
+                    &(),
+                    &settings::SaveSshConfigReq {
+                        content: read_input(&file)?,
+                        previous_content: read_input(&previous_file)?,
+                    },
                 )
                 .await?
             }
@@ -617,7 +626,15 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
 }
 
 async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
-    let body = json!({"backend":args.backend.name(), "host":args.host, "container":args.container, "noContainer":args.no_container, "address":args.address, "callerPythonOverrides":crate::jobs::caller_python_overrides()});
+    let body = ComputeArgs {
+        backend: Some(args.backend.name().to_owned()),
+        host: args.host.clone(),
+        container: args.container.clone(),
+        no_container: args.no_container,
+        address: args.address.clone(),
+        caller_python_overrides: Some(crate::jobs::caller_python_overrides()),
+        prompt: None,
+    };
     if action == "connect" && matches!(args.backend, Backend::Ssh | Backend::Slurm) {
         use std::io::IsTerminal as _;
         if !std::io::stdin().is_terminal() {
@@ -628,10 +645,11 @@ async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
         });
         return crate::plane::local_plane::connect(body, prompt).await;
     }
-    api(
-        reqwest::Method::POST,
-        &format!("compute/{action}"),
-        Some(&body),
+    invoke::<Compute>(
+        &ComputeActionPath {
+            action: action.to_owned(),
+        },
+        &body,
     )
     .await
 }

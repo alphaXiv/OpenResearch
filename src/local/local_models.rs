@@ -22,7 +22,7 @@ pub struct Connection {
     pub models: BTreeMap<String, usize>,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Probe {
     pub base_url: String,
@@ -30,10 +30,11 @@ pub struct Probe {
     pub api_key: String,
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Connect {
     pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub icon: Option<Value>,
     #[serde(flatten)]
     pub probe: Probe,

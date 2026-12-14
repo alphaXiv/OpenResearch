@@ -8640,19 +8640,15 @@
           "type": [
             "string",
             "null"
-          ],
-          "default": null
-        },
-        "icon": {
-          "default": null
+          ]
         },
         "logo": {
           "type": [
             "string",
             "null"
-          ],
-          "default": null
-        }
+          ]
+        },
+        "icon": true
       }
     },
     "Empty": {
@@ -9349,12 +9345,10 @@
           ]
         },
         "wait": {
-          "type": "boolean",
-          "default": false
+          "type": "boolean"
         },
         "follow": {
-          "type": "boolean",
-          "default": false
+          "type": "boolean"
         }
       }
     },
@@ -9380,13 +9374,13 @@
         "choice": {
           "type": "string"
         },
-        "requestId": {
+        "reason": {
           "type": [
             "string",
             "null"
           ]
         },
-        "reason": {
+        "requestId": {
           "type": [
             "string",
             "null"
@@ -11024,17 +11018,6 @@
           "properties": {
             "noted": {
               "type": "boolean"
-            }
-          },
-          "required": [
-            "noted"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
-            "noted": {
-              "type": "boolean"
             },
             "why": {
               "type": "string"
@@ -11043,6 +11026,17 @@
           "required": [
             "noted",
             "why"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "noted": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "noted"
           ]
         }
       ]
@@ -13087,15 +13081,15 @@
     "ProjectRunsQuery": {
       "type": "object",
       "properties": {
+        "stages": {
+          "type": "boolean",
+          "default": false
+        },
         "experiment": {
           "type": [
             "string",
             "null"
           ]
-        },
-        "stages": {
-          "type": "boolean",
-          "default": false
         }
       }
     },
@@ -18760,8 +18754,7 @@
           "type": [
             "string",
             "null"
-          ],
-          "default": null
+          ]
         }
       }
     },
@@ -18778,12 +18771,9 @@
           "type": [
             "string",
             "null"
-          ],
-          "default": null
+          ]
         },
-        "icon": {
-          "default": null
-        }
+        "icon": true
       }
     },
     "UpdateSkillReq": {

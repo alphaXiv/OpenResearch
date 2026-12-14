@@ -459,13 +459,13 @@ async fn older_cli() -> ApiError {
 
 type ApiResult<T> = std::result::Result<T, ApiError>;
 
-pub(super) struct Unavailable {
+pub(crate) struct Unavailable {
     host: Option<String>,
     since: i64,
     contact: &'static str,
 }
 
-pub(super) enum RunError {
+pub(crate) enum RunError {
     Api(ApiError),
     Unavailable(Unavailable),
     TooSoon { error: String, not_before: i64 },
@@ -533,7 +533,7 @@ async fn hello(
     ))
 }
 
-#[derive(Default, Deserialize, Serialize, JsonSchema)]
+#[derive(Default, Deserialize, Serialize)]
 pub(crate) struct Filter {
     pub project: Option<String>,
     pub experiment: Option<String>,
@@ -577,15 +577,15 @@ impl Filter {
     }
 }
 
-pub(super) struct CreateRun;
+pub(crate) struct CreateRun;
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct LaunchedRun {
-    run: super::ApiRun,
-    backend: String,
-    warnings: Vec<String>,
-    demo_run_label: Option<&'static str>,
+pub(crate) struct LaunchedRun {
+    pub(crate) run: super::ApiRun,
+    pub(crate) backend: String,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) demo_run_label: Option<String>,
 }
 
 impl Command for CreateRun {
@@ -620,16 +620,28 @@ impl Command for CreateRun {
             run,
             backend,
             warnings,
-            demo_run_label: crate::local::demo::run_label(&experiment),
+            demo_run_label: crate::local::demo::run_label(&experiment).map(str::to_owned),
         })
     }
 }
 
-pub(super) struct ListRuns;
+pub(crate) struct ListRuns;
 
-#[derive(Serialize, JsonSchema)]
-pub(super) struct RunRows {
-    runs: Vec<StoredRun>,
+#[derive(Default, Deserialize, Serialize, JsonSchema)]
+#[schemars(rename = "Filter")]
+pub(crate) struct RunsQuery {
+    pub(crate) project: Option<String>,
+    pub(crate) experiment: Option<String>,
+    pub(crate) run: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) wait: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) follow: bool,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct RunRows {
+    pub(crate) runs: Vec<StoredRun>,
 }
 
 impl Command for ListRuns {
@@ -638,12 +650,19 @@ impl Command for ListRuns {
     const PATH: &'static str = "/api/runs";
     const AGENT: Agent = Agent::CLI;
     type Path = ();
-    type Input = Filter;
+    type Input = RunsQuery;
     type Output = RunRows;
     type Error = ApiError;
 
-    async fn handle(_: Cx, (): (), filter: Filter) -> ApiResult<RunRows> {
+    async fn handle(_: Cx, (): (), query: RunsQuery) -> ApiResult<RunRows> {
         let api = installed()?.clone();
+        let filter = Filter {
+            project: query.project,
+            experiment: query.experiment,
+            run: query.run,
+            wait: query.wait,
+            follow: query.follow,
+        };
         super::blocking_api(move || {
             Ok(RunRows {
                 runs: filter.rows(&api)?,
@@ -653,27 +672,27 @@ impl Command for ListRuns {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub(super) struct StatusQuery {
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct StatusQuery {
     #[serde(default)]
-    scheduler: bool,
-    run: Option<String>,
+    pub(crate) scheduler: bool,
+    pub(crate) run: Option<String>,
 }
 
-pub(super) struct ExperimentStatus;
+pub(crate) struct ExperimentStatus;
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct StatusView {
-    experiment: store::LocalExperiment,
-    parent_branch: Option<String>,
-    project_run_command: Option<String>,
-    runs: Vec<super::ApiRun>,
-    selected: Option<String>,
-    monitor: Value,
-    monitor_error: Option<String>,
+pub(crate) struct StatusView {
+    pub(crate) experiment: store::LocalExperiment,
+    pub(crate) parent_branch: Option<String>,
+    pub(crate) project_run_command: Option<String>,
+    pub(crate) runs: Vec<super::ApiRun>,
+    pub(crate) selected: Option<String>,
+    pub(crate) monitor: Value,
+    pub(crate) monitor_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    scheduler: Option<Value>,
+    pub(crate) scheduler: Option<Value>,
 }
 
 impl Command for ExperimentStatus {
@@ -782,18 +801,18 @@ async fn slurm_scheduler(backend: &Value) -> Value {
     }
 }
 
-pub(super) struct Wake;
+pub(crate) struct Wake;
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct Woken {
-    run_id: String,
-    outcome: WakeOutcome,
+pub(crate) struct Woken {
+    pub(crate) run_id: String,
+    pub(crate) outcome: WakeOutcome,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) enum WakeOutcome {
+pub(crate) enum WakeOutcome {
     Cancelled,
     Scheduled,
     Queued,
@@ -864,11 +883,11 @@ impl Command for Wake {
     }
 }
 
-pub(super) struct Estimate;
+pub(crate) struct Estimate;
 
-#[derive(Serialize, JsonSchema)]
-pub(super) struct Estimated {
-    text: String,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct Estimated {
+    pub(crate) text: String,
 }
 
 impl Command for Estimate {
@@ -895,18 +914,18 @@ impl Command for Estimate {
     }
 }
 
-pub(super) struct Milestone;
+pub(crate) struct Milestone;
 
-#[derive(Deserialize, JsonSchema)]
-pub(super) struct MilestoneRequest {
-    note: String,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct MilestoneRequest {
+    pub(crate) note: String,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub(super) enum MilestoneNoted {
-    Noted { noted: bool },
+pub(crate) enum MilestoneNoted {
     Skipped { noted: bool, why: String },
+    Noted { noted: bool },
 }
 
 impl Command for Milestone {
@@ -955,18 +974,18 @@ impl Command for Milestone {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ReviseRequest {
-    experiment_id: String,
+pub(crate) struct ReviseRequest {
+    pub(crate) experiment_id: String,
 }
 
-pub(super) struct Revise;
+pub(crate) struct Revise;
 
-#[derive(Serialize, JsonSchema)]
-pub(super) struct Revised {
-    run: super::ApiRun,
-    revising: bool,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct Revised {
+    pub(crate) run: super::ApiRun,
+    pub(crate) revising: bool,
 }
 
 impl Command for Revise {
@@ -1054,13 +1073,13 @@ impl Command for Revise {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct FlagRequest {
-    flag_id: String,
-    choice: String,
-    request_id: Option<String>,
-    reason: Option<String>,
+pub(crate) struct FlagRequest {
+    pub(crate) flag_id: String,
+    pub(crate) choice: String,
+    pub(crate) reason: Option<String>,
+    pub(crate) request_id: Option<String>,
 }
 
 async fn choose(
@@ -1267,12 +1286,12 @@ fn plan_choice(
     Ok(Some((choices, touched)))
 }
 
-pub(super) struct ChooseFlag;
+pub(crate) struct ChooseFlag;
 
-#[derive(Serialize, JsonSchema)]
-pub(super) struct FlagChosen {
-    flag: Value,
-    run: super::ApiRun,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct FlagChosen {
+    pub(crate) flag: Value,
+    pub(crate) run: super::ApiRun,
 }
 
 impl Command for ChooseFlag {
@@ -1332,7 +1351,7 @@ fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
     Ok(())
 }
 
-pub(super) struct Abandon;
+pub(crate) struct Abandon;
 
 impl Command for Abandon {
     const NAME: &'static str = "runs.abandon";
@@ -1411,7 +1430,7 @@ pub(crate) fn host_view(
     })
 }
 
-pub(super) struct PendingWork;
+pub(crate) struct PendingWork;
 
 impl Command for PendingWork {
     const NAME: &'static str = "pendingWork.get";
@@ -1533,9 +1552,9 @@ pub(super) struct HostAliasPath {
     alias: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub(super) struct ComputeActionPath {
-    action: String,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct ComputeActionPath {
+    pub(crate) action: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1544,7 +1563,7 @@ pub(crate) enum ComputeAction {
     Test,
 }
 
-#[derive(Default, Deserialize, JsonSchema)]
+#[derive(Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ComputeArgs {
     pub backend: Option<String>,
@@ -1554,16 +1573,17 @@ pub(crate) struct ComputeArgs {
     pub no_container: bool,
     pub address: Option<String>,
     pub caller_python_overrides: Option<std::collections::BTreeMap<String, String>>,
-    pub(super) prompt: Option<PromptEndpoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt: Option<PromptEndpoint>,
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub(super) struct PromptEndpoint {
-    port: u16,
-    token: String,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct PromptEndpoint {
+    pub(crate) port: u16,
+    pub(crate) token: String,
 }
 
-pub(super) struct Compute;
+pub(crate) struct Compute;
 
 impl Command for Compute {
     const NAME: &'static str = "compute.check";
@@ -1631,11 +1651,11 @@ impl Command for Compute {
     }
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub(super) struct LogQuery {
-    start: u64,
-    end: u64,
-    ident: Option<String>,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct LogQuery {
+    pub(crate) start: u64,
+    pub(crate) end: u64,
+    pub(crate) ident: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -2206,7 +2226,7 @@ async fn monitor(
     ([(axum::http::header::ETAG, etag)], Json(body)).into_response()
 }
 
-pub(super) struct RunLog;
+pub(crate) struct RunLog;
 
 impl Command for RunLog {
     const NAME: &'static str = "runs.log";
@@ -2249,7 +2269,7 @@ impl Command for RunLog {
     }
 }
 
-pub(super) struct ReadLog;
+pub(crate) struct ReadLog;
 
 impl Command for ReadLog {
     const NAME: &'static str = "runs.readLog";

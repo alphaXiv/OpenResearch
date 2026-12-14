@@ -4,14 +4,14 @@ use schemars::JsonSchema;
 
 type Answer<T> = std::result::Result<T, ApiError>;
 
-#[derive(Deserialize, JsonSchema)]
-pub(super) struct RunPath {
-    pub(super) id: String,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct RunPath {
+    pub(crate) id: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
-pub(super) struct ExperimentPath {
-    pub(super) id: String,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct ExperimentPath {
+    pub(crate) id: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -20,12 +20,12 @@ pub(super) struct CommitPath {
     sha: String,
 }
 
-pub(super) struct ListExperiments;
+pub(crate) struct ListExperiments;
 
-#[derive(Serialize, JsonSchema)]
-pub(super) struct ExperimentList {
-    experiments: Vec<store::LocalExperiment>,
-    project: Value,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct ExperimentList {
+    pub(crate) experiments: Vec<store::LocalExperiment>,
+    pub(crate) project: Value,
 }
 
 impl Command for ListExperiments {
@@ -49,26 +49,26 @@ impl Command for ListExperiments {
     }
 }
 
-pub(super) struct CreateExperiment;
+pub(crate) struct CreateExperiment;
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct CreateExperimentReq {
-    title: String,
-    description: Option<String>,
-    parent: Option<String>,
+pub(crate) struct CreateExperimentReq {
+    pub(crate) title: String,
+    pub(crate) description: Option<String>,
+    pub(crate) parent: Option<String>,
     #[serde(default)]
-    baseline: bool,
-    run_command: Option<String>,
+    pub(crate) baseline: bool,
+    pub(crate) run_command: Option<String>,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct CreatedExperiment {
-    experiment: store::LocalExperiment,
-    defaulted_parent: bool,
-    warnings: Vec<String>,
-    repo: String,
+pub(crate) struct CreatedExperiment {
+    pub(crate) experiment: store::LocalExperiment,
+    pub(crate) defaulted_parent: bool,
+    pub(crate) warnings: Vec<String>,
+    pub(crate) repo: String,
 }
 
 impl Command for CreateExperiment {
@@ -141,11 +141,11 @@ impl Command for CreateExperiment {
     }
 }
 
-pub(super) struct GetExperiment;
+pub(crate) struct GetExperiment;
 
-#[derive(Serialize, JsonSchema)]
-pub(super) struct ExperimentDetail {
-    experiment: store::LocalExperiment,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct ExperimentDetail {
+    pub(crate) experiment: store::LocalExperiment,
 }
 
 impl Command for GetExperiment {
@@ -173,21 +173,26 @@ impl Command for GetExperiment {
     }
 }
 
-pub(super) struct UpdateExperiment;
+pub(crate) struct UpdateExperiment;
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct UpdateExperimentReq {
-    description: Option<String>,
-    #[serde(default, deserialize_with = "double_option")]
-    parent: Option<Option<String>>,
+pub(crate) struct UpdateExperimentReq {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) description: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) parent: Option<Option<String>>,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct UpdatedExperiment {
-    experiment: store::LocalExperiment,
-    previous_parent_id: Option<String>,
+pub(crate) struct UpdatedExperiment {
+    pub(crate) experiment: store::LocalExperiment,
+    pub(crate) previous_parent_id: Option<String>,
 }
 
 impl Command for UpdateExperiment {
@@ -234,18 +239,18 @@ impl Command for UpdateExperiment {
     }
 }
 
-pub(super) struct ArchiveExperiment;
+pub(crate) struct ArchiveExperiment;
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ArchiveExperimentRequest {
-    direction: String,
-    archived: bool,
+pub(crate) struct ArchiveExperimentRequest {
+    pub(crate) direction: String,
+    pub(crate) archived: bool,
 }
 
-#[derive(Serialize, JsonSchema)]
-pub(super) struct ArchivedExperiments {
-    ids: Vec<String>,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct ArchivedExperiments {
+    pub(crate) ids: Vec<String>,
 }
 
 impl Command for ArchiveExperiment {
@@ -283,15 +288,15 @@ impl Command for ArchiveExperiment {
     }
 }
 
-pub(super) struct DeleteExperiment;
+pub(crate) struct DeleteExperiment;
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct DeletedExperiment {
+pub(crate) struct DeletedExperiment {
     ok: bool,
-    branch_commit: Option<String>,
-    experiment: store::LocalExperiment,
-    runs: usize,
+    pub(crate) branch_commit: Option<String>,
+    pub(crate) experiment: store::LocalExperiment,
+    pub(crate) runs: usize,
 }
 
 impl Command for DeleteExperiment {
@@ -346,22 +351,22 @@ impl Command for DeleteExperiment {
     }
 }
 
-pub(super) struct ListProjectRuns;
+pub(crate) struct ListProjectRuns;
 
-#[derive(Deserialize, JsonSchema)]
-pub(super) struct ProjectRunsQuery {
-    experiment: Option<String>,
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub(crate) struct ProjectRunsQuery {
     #[serde(default)]
-    stages: bool,
+    pub(crate) stages: bool,
+    pub(crate) experiment: Option<String>,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ProjectRunList {
-    runs: Vec<ApiRun>,
-    experiment_titles: serde_json::Map<String, Value>,
+pub(crate) struct ProjectRunList {
+    pub(crate) runs: Vec<ApiRun>,
+    pub(crate) experiment_titles: serde_json::Map<String, Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    stages: Option<serde_json::Map<String, Value>>,
+    pub(crate) stages: Option<serde_json::Map<String, Value>>,
 }
 
 impl Command for ListProjectRuns {
@@ -414,7 +419,7 @@ impl Command for ListProjectRuns {
     }
 }
 
-pub(super) struct RunTensorboard;
+pub(crate) struct RunTensorboard;
 
 impl Command for RunTensorboard {
     const NAME: &'static str = "runs.tensorboard";
@@ -567,17 +572,17 @@ impl Command for SshServiceActiveRuns {
     }
 }
 
-pub(super) struct CancelRun;
+pub(crate) struct CancelRun;
 
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct CancelRunReq {
-    reason: Option<String>,
+pub(crate) struct CancelRunReq {
+    pub(crate) reason: Option<String>,
 }
 
-#[derive(Serialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(untagged, rename_all_fields = "camelCase")]
-pub(super) enum CancelledRun {
+pub(crate) enum CancelledRun {
     AlreadyTerminal { ok: bool, already_terminal: bool },
     Cancelled { ok: bool, run: Box<ApiRun> },
 }

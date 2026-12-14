@@ -8,14 +8,12 @@ use store::{Per, Quote, Store};
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
-    #[derive(serde::Deserialize)]
-    struct Estimate {
-        text: String,
-    }
-    let path = format!("experiments/{}/estimate", urlencoding::encode(&args.exp_id));
-    let body = serde_json::to_value(&args)?;
-    let estimate: Estimate =
-        crate::plane::local_plane::api(reqwest::Method::POST, &path, Some(&body)).await?;
+    let path = crate::commands::up::runs::ExperimentPath {
+        id: args.exp_id.clone(),
+    };
+    let estimate =
+        crate::plane::local_plane::invoke::<crate::commands::up::api_v2::Estimate>(&path, &args)
+            .await?;
     print!("{}", estimate.text);
     Ok(())
 }

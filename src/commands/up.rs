@@ -52,12 +52,12 @@ pub(crate) mod model_feed;
 mod network;
 mod project_settings;
 mod public_feed;
-mod runs;
+pub(crate) mod runs;
 mod search;
 mod swarm;
 mod system_metrics;
 mod terminals;
-mod usage;
+pub(crate) mod usage;
 use command::ErrorBody as _;
 use compute_settings::*;
 
@@ -1292,13 +1292,13 @@ fn not_found(what: &str) -> ApiError {
 
 type ApiResult = std::result::Result<Json<Value>, ApiError>;
 
-#[derive(Serialize, schemars::JsonSchema)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ApiRun {
+pub(crate) struct ApiRun {
     #[serde(flatten)]
-    run: crate::plane::Run,
+    pub(crate) run: crate::plane::Run,
     project_id: String,
-    backend: Value,
+    pub(crate) backend: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
     lost_reason: Option<String>,
@@ -1306,7 +1306,7 @@ pub(super) struct ApiRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     chat_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    log_collection: Option<&'static str>,
+    log_collection: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     log_collection_error: Option<String>,
     monitor: Option<Value>,
@@ -1357,7 +1357,7 @@ impl ApiRun {
             chat_session_id: run.chat_session_id.clone(),
             log_collection: collection
                 .as_ref()
-                .map(|(failed, _)| if *failed { "failed" } else { "pending" }),
+                .map(|(failed, _)| if *failed { "failed" } else { "pending" }.to_owned()),
             log_collection_error: collection.and_then(|(_, error)| error),
             monitor: run_monitor_summary(store, run),
             outcome: run_outcome(store, run),
@@ -2164,13 +2164,13 @@ fn project_json(p: &store::LocalProject) -> Value {
     serde_json::to_value(ProjectView::of(p.clone())).expect("ProjectView serializes")
 }
 
-struct ListProjects;
+pub(crate) struct ListProjects;
 
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProjectView {
     #[serde(flatten)]
-    project: store::LocalProject,
+    pub(crate) project: store::LocalProject,
     artifacts_dir: String,
     files_dir: String,
     path: String,
@@ -2196,9 +2196,9 @@ impl ProjectView {
     }
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
-struct ProjectList {
-    projects: Vec<ProjectView>,
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub(crate) struct ProjectList {
+    pub(crate) projects: Vec<ProjectView>,
 }
 
 impl command::Command for ListProjects {
@@ -2626,17 +2626,17 @@ impl command::Command for CreateProject {
     }
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-struct ProjectIdPath {
-    id: String,
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub(crate) struct ProjectIdPath {
+    pub(crate) id: String,
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
-struct ProjectOutput {
-    project: ProjectView,
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub(crate) struct ProjectOutput {
+    pub(crate) project: ProjectView,
 }
 
-struct GetProject;
+pub(crate) struct GetProject;
 
 impl command::Command for GetProject {
     const NAME: &'static str = "projects.get";
@@ -3820,16 +3820,25 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct UpdateProjectReq {
-    name: Option<String>,
-    #[serde(default, deserialize_with = "double_option")]
+pub(crate) struct UpdateProjectReq {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) name: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schemars(with = "Option<String>")]
-    run_command: Option<Option<String>>,
-    #[serde(default, deserialize_with = "double_option")]
+    pub(crate) run_command: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schemars(with = "Option<Value>")]
-    icon: Option<Option<Value>>,
+    pub(crate) icon: Option<Option<Value>>,
 }
 
 fn validate_project_icon(icon: &Value) -> std::result::Result<(), ApiError> {
@@ -3856,7 +3865,7 @@ fn validate_project_icon(icon: &Value) -> std::result::Result<(), ApiError> {
     Ok(())
 }
 
-struct UpdateProject;
+pub(crate) struct UpdateProject;
 
 impl command::Command for UpdateProject {
     const NAME: &'static str = "projects.update";
@@ -8128,17 +8137,17 @@ impl command::Command for ApplyUpdate {
     }
 }
 
-struct AppWindowState;
-struct QuitAppWindow;
-struct StopHeadlessIfIdle;
+pub(crate) struct AppWindowState;
+pub(crate) struct QuitAppWindow;
+pub(crate) struct StopHeadlessIfIdle;
 
 #[derive(Serialize, schemars::JsonSchema)]
-struct AppWindowBusy {
+pub(crate) struct AppWindowBusy {
     busy: bool,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
-struct HeadlessStopping {
+pub(crate) struct HeadlessStopping {
     stopping: bool,
 }
 
@@ -8415,7 +8424,7 @@ impl command::Command for SetProfile {
     }
 }
 
-struct GetUiState;
+pub(crate) struct GetUiState;
 
 impl command::Command for GetUiState {
     const NAME: &'static str = "settings.uiState.get";
@@ -8764,12 +8773,12 @@ impl command::Command for GetLitSources {
     }
 }
 
-struct EffectiveLitSources;
+pub(crate) struct EffectiveLitSources;
 
-#[derive(Serialize, schemars::JsonSchema)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct DisabledLitSources {
-    disabled_lit_sources: Vec<String>,
+pub(crate) struct DisabledLitSources {
+    pub(crate) disabled_lit_sources: Vec<String>,
 }
 
 impl command::Command for EffectiveLitSources {
@@ -9950,7 +9959,7 @@ async fn local_runtime() -> Json<Value> {
     }))
 }
 
-enum OpenCodeError {
+pub(crate) enum OpenCodeError {
     Unlisted(command::UnlistedCode, String),
     Api(ApiError),
 }
@@ -10012,7 +10021,7 @@ impl schemars::JsonSchema for OpenCodeError {
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
-struct OkReply {
+pub(crate) struct OkReply {
     ok: bool,
 }
 
@@ -10032,7 +10041,7 @@ async fn require_opencode() -> std::result::Result<local::opencode::ResolvedBina
     Ok(local::opencode::resolve_binary().await?)
 }
 
-struct ListLocalModels;
+pub(crate) struct ListLocalModels;
 
 impl command::Command for ListLocalModels {
     const NAME: &'static str = "localModels.list";
@@ -10128,11 +10137,11 @@ impl command::Command for CheckLocalModel {
     }
 }
 
-struct ConnectLocalModel;
+pub(crate) struct ConnectLocalModel;
 
-#[derive(Serialize, schemars::JsonSchema)]
-struct ConnectedModel {
-    model: String,
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub(crate) struct ConnectedModel {
+    pub(crate) model: String,
     created: bool,
 }
 
@@ -10206,7 +10215,7 @@ async fn recheck_opencode(state: &AppState) {
     });
 }
 
-struct ListOpenCodeProviders;
+pub(crate) struct ListOpenCodeProviders;
 
 impl command::Command for ListOpenCodeProviders {
     const NAME: &'static str = "opencode.providers.list";
@@ -10523,11 +10532,11 @@ const HARNESS_CACHE_TTL: Duration = Duration::from_secs(60);
 
 const FILL_RETRY_FLOOR: Duration = Duration::from_secs(5);
 
-#[derive(Deserialize, Default, schemars::JsonSchema)]
-struct HarnessQuery {
-    refresh: Option<u8>,
-    retry: Option<u8>,
-    harness: Option<String>,
+#[derive(Serialize, Deserialize, Default, schemars::JsonSchema)]
+pub(crate) struct HarnessQuery {
+    pub(crate) refresh: Option<u8>,
+    pub(crate) retry: Option<u8>,
+    pub(crate) harness: Option<String>,
 }
 
 fn overlay_claude_auth(payload: &mut Value, snapshot: &local::harness::claude::AuthSnapshot) {
@@ -10788,7 +10797,7 @@ impl command::Command for HarnessSnapshot {
     }
 }
 
-struct ListHarnesses;
+pub(crate) struct ListHarnesses;
 
 impl command::Command for ListHarnesses {
     const NAME: &'static str = "harnesses.list";
@@ -10832,7 +10841,7 @@ impl command::Command for ListHarnesses {
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
-struct Empty {}
+pub(crate) struct Empty {}
 
 struct AllowClaudeRootFullAccess;
 
@@ -10939,12 +10948,12 @@ async fn remove_harness_install(state: AppState, id: String) -> std::result::Res
     Ok(())
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-struct AgentKeyPath {
-    key: String,
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub(crate) struct AgentKeyPath {
+    pub(crate) key: String,
 }
 
-struct EditAgent;
+pub(crate) struct EditAgent;
 
 impl command::Command for EditAgent {
     const NAME: &'static str = "agents.edit";
@@ -11955,9 +11964,9 @@ impl command::Command for DismissShownRun {
     }
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-struct SessionPath {
-    id: String,
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub(crate) struct SessionPath {
+    pub(crate) id: String,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -12209,14 +12218,14 @@ fn new_chat_settings(
     })
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct ChatSessionDetail {
+pub(crate) struct ChatSessionDetail {
     session: Value,
-    reported_model: Option<String>,
+    pub(crate) reported_model: Option<String>,
 }
 
-struct GetChatSession;
+pub(crate) struct GetChatSession;
 
 impl command::Command for GetChatSession {
     const NAME: &'static str = "chats.get";

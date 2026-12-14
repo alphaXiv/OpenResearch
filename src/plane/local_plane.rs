@@ -2,6 +2,8 @@ use std::time::{Duration, Instant};
 
 use super::Run;
 use crate::commands::remote_host::RELAUNCH_WAIT;
+use crate::commands::up::command::Command;
+use reqwest::Method;
 use system::error::{anyhow, Result};
 
 fn experiment_wait_progress(run: Option<(&str, &str)>, last_status: &mut Option<String>) {
@@ -41,15 +43,42 @@ pub(crate) async fn api<T: serde::de::DeserializeOwned>(
     ApiClient::discover().await?.call(method, path, body).await
 }
 
+pub(crate) async fn invoke<C: Command>(path: &C::Path, input: &C::Input) -> Result<C::Output>
+where
+    C::Path: serde::Serialize,
+    C::Input: serde::Serialize,
+    C::Output: serde::de::DeserializeOwned,
+{
+    ApiClient::discover().await?.invoke::<C>(path, input).await
+}
+
+pub(crate) async fn relay<C: Command>(path: &C::Path, input: &C::Input) -> Result<serde_json::Value>
+where
+    C::Path: serde::Serialize,
+    C::Input: serde::Serialize,
+{
+    ApiClient::discover().await?.relay::<C>(path, input).await
+}
+
+fn text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => urlencoding::encode(text).into_owned(),
+        other => other.to_string(),
+    }
+}
+
 pub(crate) async fn connect(
-    mut body: serde_json::Value,
+    mut body: crate::commands::up::api_v2::ComputeArgs,
     prompt: remote::transport::Prompt,
 ) -> Result<serde_json::Value> {
     use axum::response::IntoResponse as _;
     use sha2::{Digest as _, Sha256};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let token = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
-    body["prompt"] = serde_json::json!({"port":listener.local_addr()?.port(), "token":token});
+    body.prompt = Some(crate::commands::up::api_v2::PromptEndpoint {
+        port: listener.local_addr()?.port(),
+        token: token.clone(),
+    });
     let auth = crate::commands::remote_host::RemoteAuth::new(&token);
     let app = axum::Router::new().route(
         "/prompt",
@@ -80,7 +109,13 @@ pub(crate) async fn connect(
     );
     let mut server = tokio::task::JoinSet::new();
     server.spawn(async move { axum::serve(listener, app).await });
-    api(reqwest::Method::POST, "compute/connect", Some(&body)).await
+    invoke::<crate::commands::up::api_v2::Compute>(
+        &crate::commands::up::api_v2::ComputeActionPath {
+            action: "connect".to_owned(),
+        },
+        &body,
+    )
+    .await
 }
 
 pub(crate) async fn refused(response: reqwest::Response) -> system::error::Error {
@@ -199,7 +234,6 @@ impl ApiClient {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<T> {
-        use reqwest::Method;
         let repeatable = method == Method::GET;
         let response = self
             .send_waiting(repeatable, None, |client| {
@@ -225,6 +259,77 @@ impl ApiClient {
                 "OpenResearch answered {path} with something this orx can't read ({error}): {text}"
             )
         })
+    }
+
+    pub(crate) async fn invoke<C: Command>(
+        &self,
+        path: &C::Path,
+        input: &C::Input,
+    ) -> Result<C::Output>
+    where
+        C::Path: serde::Serialize,
+        C::Input: serde::Serialize,
+        C::Output: serde::de::DeserializeOwned,
+    {
+        let (method, url, body) = Self::route::<C>(path, input)?;
+        self.call(method, &url, body.as_ref()).await
+    }
+
+    pub(crate) async fn relay<C: Command>(
+        &self,
+        path: &C::Path,
+        input: &C::Input,
+    ) -> Result<serde_json::Value>
+    where
+        C::Path: serde::Serialize,
+        C::Input: serde::Serialize,
+    {
+        let (method, url, body) = Self::route::<C>(path, input)?;
+        self.call(method, &url, body.as_ref()).await
+    }
+
+    fn route<C: Command>(
+        path: &C::Path,
+        input: &C::Input,
+    ) -> Result<(Method, String, Option<serde_json::Value>)>
+    where
+        C::Path: serde::Serialize,
+        C::Input: serde::Serialize,
+    {
+        let method = C::METHOD.ok_or_else(|| anyhow!("{} has no route", C::NAME))?;
+        let params = serde_json::to_value(path)?;
+        let mut url = C::PATH
+            .trim_start_matches("/api/")
+            .split('/')
+            .map(|segment| {
+                match segment
+                    .strip_prefix('{')
+                    .and_then(|name| name.strip_suffix('}'))
+                {
+                    Some(name) => text(&params[name]),
+                    None => segment.to_owned(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        let input = serde_json::to_value(input)?;
+        let body = if C::QUERY || method == Method::GET || method == Method::DELETE {
+            let query = input
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(_, value)| !value.is_null())
+                .map(|(name, value)| format!("{name}={}", text(value)))
+                .collect::<Vec<_>>()
+                .join("&");
+            if !query.is_empty() {
+                url = format!("{url}?{query}");
+            }
+            None
+        } else {
+            Some(input).filter(|input| !input.is_null())
+        };
+        Ok((method, url, body))
     }
 
     pub async fn wait(

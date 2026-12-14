@@ -16,7 +16,7 @@ use super::agent_tools::SwarmToolAccess;
 use super::AppState;
 use store::StoredChatSession;
 
-pub(super) struct Cx {
+pub(crate) struct Cx {
     pub(super) state: AppState,
     headers: HeaderMap,
     agent: Option<StoredChatSession>,
@@ -43,13 +43,13 @@ impl Cx {
 }
 
 #[derive(Clone, Copy, Serialize)]
-pub(super) struct Agent {
+pub(crate) struct Agent {
     pub(super) tool: Option<Tool>,
     pub(super) cli: bool,
 }
 
 #[derive(Clone, Copy, Serialize)]
-pub(super) struct Tool {
+pub(crate) struct Tool {
     name: &'static str,
     #[serde(skip_serializing_if = "<[_]>::is_empty")]
     aliases: &'static [&'static str],
@@ -88,7 +88,7 @@ impl Agent {
     }
 }
 
-pub(super) trait Command: 'static {
+pub(crate) trait Command: 'static {
     const NAME: &'static str;
     const METHOD: Option<Method>;
     const PATH: &'static str;
@@ -189,14 +189,14 @@ async fn serve<C: Command>(cx: Cx, path: C::Path, request: Request) -> Response 
     }
 }
 
-pub(super) trait ErrorBody {
+pub(crate) trait ErrorBody {
     fn status(&self) -> StatusCode;
     fn detail(self) -> ErrorDetail;
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(untagged)]
-pub(super) enum ErrorDetail {
+pub(crate) enum ErrorDetail {
     FileChanged {
         error: String,
         code: FileChangedCode,
@@ -229,14 +229,14 @@ pub(super) enum ErrorDetail {
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(super) enum FileChangedCode {
+pub(crate) enum FileChangedCode {
     #[serde(rename = "fileChanged")]
     FileChanged,
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) enum UnlistedCode {
+pub(crate) enum UnlistedCode {
     Unreachable,
     NeedsKey,
     NoModels,

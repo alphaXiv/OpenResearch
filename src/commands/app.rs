@@ -362,14 +362,13 @@ fn start_server(port: u16) -> std::io::Result<std::process::Child> {
 }
 
 #[cfg(desktop_app)]
-async fn ask_server(
+async fn ask_server<C: crate::commands::up::command::Command>(
     port: u16,
-    method: reqwest::Method,
-    path: &str,
 ) -> anyhow::Result<reqwest::Response> {
+    let method = C::METHOD.ok_or_else(|| anyhow::anyhow!("{} has no route", C::NAME))?;
     let response = system::net::loopback_client()
         .build()?
-        .request(method, format!("http://127.0.0.1:{port}{path}"))
+        .request(method, format!("http://127.0.0.1:{port}{}", C::PATH))
         .timeout(std::time::Duration::from_secs(5))
         .send()
         .await?;
@@ -379,7 +378,7 @@ async fn ask_server(
 #[cfg(desktop_app)]
 async fn server_busy(port: u16) -> bool {
     let busy = async {
-        let state: serde_json::Value = ask_server(port, reqwest::Method::GET, "/api/app-window")
+        let state: serde_json::Value = ask_server::<crate::commands::up::AppWindowState>(port)
             .await?
             .json()
             .await?;
@@ -1325,7 +1324,7 @@ mod imp {
                         return;
                     }
                     tokio::spawn(async move {
-                        if let Err(error) = super::ask_server(port, reqwest::Method::POST, "/api/app-window/quit").await {
+                        if let Err(error) = super::ask_server::<crate::commands::up::QuitAppWindow>(port).await {
                             eprintln!("openresearch app: could not ask the server to quit: {error:#}");
                         }
                     });
@@ -2020,7 +2019,7 @@ mod imp {
         let read = tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async {
                 let work: serde_json::Value =
-                    super::ask_server(port, reqwest::Method::GET, "/api/pending-work")
+                    super::ask_server::<crate::commands::up::api_v2::PendingWork>(port)
                         .await?
                         .json()
                         .await?;

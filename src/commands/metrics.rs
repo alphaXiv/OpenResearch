@@ -17,14 +17,16 @@ pub(crate) struct RunReport {
 }
 
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
-    let request = serde_json::json!({
-        "runs": args.run_ids,
-        "metrics": args.metrics,
-        "points": args.points,
-    });
-    let answer: Answer =
-        crate::plane::local_plane::api(reqwest::Method::POST, "trackio/metrics", Some(&request))
-            .await?;
+    let answer =
+        crate::plane::local_plane::invoke::<crate::commands::up::compute_settings::TrackioMetrics>(
+            &(),
+            &crate::commands::up::compute_settings::MetricsRequest {
+                runs: args.run_ids,
+                metrics: args.metrics,
+                points: args.points,
+            },
+        )
+        .await?;
     let mut reports = Vec::new();
     let mut text = Vec::new();
     for RunReport { report, target } in answer.runs {
