@@ -843,7 +843,7 @@ fn move_repository(from: &Path, to: &Path, staged: &Path) -> Result<()> {
             ))
         }
     }
-    let copied = super::storage::copy_verified(from, staged)
+    let copied = system::paths::copy_verified(from, staged)
         .and_then(|()| std::fs::rename(staged, to).map_err(Into::into));
     if let Err(error) = copied {
         let _ = std::fs::remove_dir_all(staged);

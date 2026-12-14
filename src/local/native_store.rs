@@ -1129,18 +1129,6 @@ pub(crate) fn create_symlink(source: &Path, destination: &Path) -> std::io::Resu
     std::os::unix::fs::symlink(source, destination)
 }
 
-pub(crate) fn copy_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
-    let target = std::fs::read_link(source)?;
-    #[cfg(unix)]
-    return std::os::unix::fs::symlink(target, destination);
-    #[cfg(windows)]
-    if source.metadata()?.is_dir() {
-        std::os::windows::fs::symlink_dir(target, destination)
-    } else {
-        std::os::windows::fs::symlink_file(target, destination)
-    }
-}
-
 /// Without Developer Mode, Windows refuses symlinks; a junction reads back like one,
 /// a hard link does not (see `reconcile_link`).
 #[cfg(windows)]

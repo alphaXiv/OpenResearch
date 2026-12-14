@@ -77,3 +77,84 @@ fn plain(path: PathBuf) -> PathBuf {
     out.extend(components.filter(|part| !matches!(part, Component::RootDir)));
     out
 }
+
+pub fn copy_verified(source: &Path, target: &Path) -> crate::error::Result<()> {
+    std::fs::create_dir(target)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_verified(&from, &to)?;
+        } else if kind.is_symlink() {
+            copy_symlink(&from, &to)?;
+            if std::fs::read_link(&from)? != std::fs::read_link(&to)? {
+                return Err(crate::error::anyhow!(
+                    "Symlink copy verification failed: {}",
+                    from.display()
+                ));
+            }
+        } else if kind.is_file() {
+            let file = std::fs::File::create_new(&to)?;
+            // Keep a writable handle for Windows after copy applies read-only source permissions.
+            std::fs::copy(&from, &to)?;
+            verify_file(&from, &to)?;
+            file.sync_all()?;
+        } else {
+            return Err(crate::error::anyhow!(
+                "Cannot migrate special file: {}",
+                from.display()
+            ));
+        }
+    }
+    std::fs::set_permissions(target, std::fs::metadata(source)?.permissions())?;
+    sync_directory(target)?;
+    Ok(())
+}
+
+pub fn sync_directory(path: &Path) -> crate::error::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(path)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+fn verify_file(source: &Path, target: &Path) -> crate::error::Result<()> {
+    if hash(source)? != hash(target)? {
+        return Err(crate::error::anyhow!(
+            "Copy verification failed: {}",
+            source.display()
+        ));
+    }
+    Ok(())
+}
+
+fn hash(path: &Path) -> crate::error::Result<Vec<u8>> {
+    use sha2::Digest as _;
+    use std::io::Read as _;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut digest = sha2::Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            return Ok(digest.finalize().to_vec());
+        }
+        digest.update(&buffer[..count]);
+    }
+}
+
+pub fn copy_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let target = std::fs::read_link(source)?;
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, destination);
+    #[cfg(windows)]
+    if source.metadata()?.is_dir() {
+        std::os::windows::fs::symlink_dir(target, destination)
+    } else {
+        std::os::windows::fs::symlink_file(target, destination)
+    }
+}
