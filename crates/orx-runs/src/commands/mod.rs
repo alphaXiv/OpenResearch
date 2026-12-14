@@ -17,12 +17,13 @@ pub struct Cx {
     pub remote: bool,
 }
 
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiRun {
     #[serde(flatten)]
     pub run: crate::plane::Run,
     pub project_id: String,
+    #[schemars(with = "Option<serde_json::Map<String, Value>>")]
     pub backend: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
@@ -31,11 +32,29 @@ pub struct ApiRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub log_collection: Option<String>,
+    pub log_collection: Option<LogCollection>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub log_collection_error: Option<String>,
+    #[schemars(with = "Option<crate::engine::monitor::RunMonitorSummary<'static>>")]
     pub monitor: Option<Value>,
-    pub outcome: Option<Value>,
+    pub outcome: Option<RunOutcome>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LogCollection {
+    Pending,
+    Failed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RunOutcome {
+    pub by: crate::store::StopBy,
+    pub at: i64,
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<crate::engine::rules::RunRule>")]
+    pub rule: Option<Value>,
 }
 
 impl ApiRun {
@@ -63,9 +82,13 @@ impl ApiRun {
                 }),
             notice_error: store.run_notice_error(&run.id)?,
             chat_session_id: run.chat_session_id.clone(),
-            log_collection: collection
-                .as_ref()
-                .map(|(failed, _)| if *failed { "failed" } else { "pending" }.to_owned()),
+            log_collection: collection.as_ref().map(|(failed, _)| {
+                if *failed {
+                    LogCollection::Failed
+                } else {
+                    LogCollection::Pending
+                }
+            }),
             log_collection_error: collection.and_then(|(_, error)| error),
             monitor: run_monitor_summary(store, run),
             outcome: run_outcome(store, run),
@@ -73,7 +96,7 @@ impl ApiRun {
     }
 }
 
-pub fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
+pub fn run_outcome(store: &Store, run: &StoredRun) -> Option<RunOutcome> {
     if run.status != "cancelled" {
         return None;
     }
@@ -84,14 +107,17 @@ pub fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
             return None;
         }
     };
-    let mut outcome = json!({"by": stop.by, "at": stop.at, "reason": stop.reason});
-    if let Some(rule) = stop.rule {
-        outcome["rule"] = match crate::engine::rules::parse_rule(&rule) {
-            Ok(rule) => rule.shown(),
-            Err(_) => rule,
-        };
-    }
-    Some(outcome)
+    Some(RunOutcome {
+        by: stop.by,
+        at: stop.at,
+        reason: stop.reason,
+        rule: stop
+            .rule
+            .map(|rule| match crate::engine::rules::parse_rule(&rule) {
+                Ok(rule) => json!(rule.shown()),
+                Err(_) => rule,
+            }),
+    })
 }
 
 pub fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Value> {

@@ -142,7 +142,7 @@ export const namedStages = (monitor: RunMonitor) => monitor.phases.length > 1 &&
 export function statedFlag(run: Run, fetched: RunMonitor | null): RunMonitorSummary["flag"] {
   if (!fetched || monitorBehind(run.monitor, fetched)) return run.monitor?.flag ?? null;
   const flag = fetched.flags.find((flag) => flag.id === fetched.flagId);
-  return flag && unsettled(flag.state) ? { id: flag.id, state: flag.state, handback: flag.handback } : null;
+  return flag && unsettled(flag.state) ? { id: flag.id, state: flag.state, template: flag.template, text: flag.text ?? null, bindings: flag.bindings ?? null, handback: flag.handback } : null;
 }
 
 export function runTone(run: Run, monitor: RunMonitor | null = null): Tone {

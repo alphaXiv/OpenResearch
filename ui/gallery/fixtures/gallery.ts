@@ -68,7 +68,12 @@ function sample(name: string, monitor: RunMonitor = running, patch: RunPatch = {
     host: "lab-gpu",
     contact: null,
     cancelling: false,
+    cancelUnconfirmed: null,
+    waitingReason: null,
     lostReason: null,
+    noticeError: null,
+    monitor: null,
+    outcome: null,
     ...patch,
   };
   const data = { ...monitor, runId: id, viewFrom: { ...monitor.viewFrom, experimentId } };
@@ -91,7 +96,7 @@ function sample(name: string, monitor: RunMonitor = running, patch: RunPatch = {
     estimate: data.estimate,
     segments: data.progress?.segments,
     limitEndsAt: data.limit?.endsAt ?? null,
-    flag: flag && { ...flag, text: record?.text, template: record?.template, bindings: record?.bindings },
+    flag: flag && { ...flag, text: record?.text ?? null, template: record?.template ?? null, bindings: record?.bindings ?? null },
     setup: data.setup,
     logError: data.logError,
     rev: data.rev,
@@ -103,7 +108,7 @@ function sample(name: string, monitor: RunMonitor = running, patch: RunPatch = {
   };
 
   return {
-    item: { sessionId, run: { ...run, monitor: summary }, experimentName: name, experimentSlug: experimentId, runNo: 1, runCount: 1 },
+    item: { sessionId, run: { ...run, monitor: summary }, experimentName: name, experimentSlug: experimentId, runNo: 1, runCount: 1, watch: null },
     monitor: data,
   };
 }
@@ -192,8 +197,8 @@ watchedBatch[0].item.watch = {
 
 export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
   { name: "Lifecycle", specimens: [
-    one("Submitting", silent, { status: "submitting", startedAt: null }),
-    one("Starting · queued on Slurm", silent, { status: "starting", startedAt: null, waitingReason: "Waiting for a GPU allocation.", backend: { kind: "slurm_job", partition: "gpu" } }),
+    one("Submitting", silent, { status: "submitting", startedAt: undefined }),
+    one("Starting · queued on Slurm", silent, { status: "starting", startedAt: undefined, waitingReason: "Waiting for a GPU allocation.", backend: { kind: "slurm_job", partition: "gpu" } }),
     one("Setup · before the first count", setup),
     one("Setup · first report expected", { ...setup, setup: { ...setup.setup!, startsAt: now + 40_000 } }),
     one("Setup · named preparation stage", { ...setup, phases: [{ ...setup.phases[0], name: "tokenize" }, plain.phases[0]], setup: { ...setup.setup!, stage: "tokenize", startsAt: now - 1000 } }),
@@ -220,10 +225,10 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     one("Failed · exit code", plain, { ...end("failed"), exitCode: 137 }),
     one("Failed · error from the log", { ...plain, logError: "RuntimeError: CUDA out of memory while allocating a training batch." }, end("failed")),
     one("Failed · no recorded reason", silent, end("failed")),
-    one("Cancelled by you", plain, { ...stopped, outcome: { by: "user", at: now - 90_000 } }),
+    one("Cancelled by you", plain, { ...stopped, outcome: { by: "user", at: now - 90_000, reason: null } }),
     one("Cancelled by the agent", plain, { ...stopped, outcome: { by: "agent", at: now - 90_000, reason: "Two consecutive validation passes regressed." } }),
-    one("Cancelled by the agent · reason in chat", plain, { ...stopped, outcome: { by: "agent", at: now - 90_000 } }),
-    one("Cancelled by a rule", plain, { ...stopped, outcome: { by: "rule", at: now - 90_000, rule: { ...askRule, does: "stop" } } }),
+    one("Cancelled by the agent · reason in chat", plain, { ...stopped, outcome: { by: "agent", at: now - 90_000, reason: null } }),
+    one("Cancelled by a rule", plain, { ...stopped, outcome: { by: "rule", at: now - 90_000, reason: null, rule: { ...askRule, does: "stop" } } }),
     one("Revising after a stop", { ...plain, revising: true }, stopped),
     one("Lost · no contact detail recorded", silent, end("lost")),
     one("Lost · outcome unavailable", plain, { ...end("lost"), contact: unknown }),
@@ -232,7 +237,7 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     one("Folded Setup · completed and upcoming stages", folded, {}, { level: "line", pin: "stage", lineage: "diff" }),
     one("Unplanned stage · a skipped planned stage", unplanned, {}, { level: "line", pin: "stage" }),
     one("Local hardware and a failed diff read", plain, { backend: { kind: "local_job" }, host: null }, { level: "line", pin: "stage", lineage: "error" }),
-    one("Launch failed before any stage", silent, { ...end("failed"), startedAt: null, backend: { kind: "openresearch_job", flavor: "l40s" }, resultMarkdown: "The provider had no capacity. Launch again." }, { pin: "stage" }),
+    one("Launch failed before any stage", silent, { ...end("failed"), startedAt: undefined, backend: { kind: "openresearch_job", flavor: "l40s" }, resultMarkdown: "The provider had no capacity. Launch again." }, { pin: "stage" }),
     one("Missing SSH machine name", plain, { host: null }, { level: "line", pin: "stage" }),
     one("Stage details for a run without named stages", bare, {}, { level: "line", pin: "stage" }),
     one("Stage details loading", plain, {}, { level: "line", pin: "stage", read: "loading" }),
@@ -270,7 +275,7 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     ...(["keep", "stop", "ask"] as const).map((sending) => one(`Flag · sending ${sending}`, warning("look", "waiting"), {}, { choice: { sending } })),
     one("Flag · choice refused", warning("look", "waiting"), {}, { choice: { error: "The run owner changed. Try again." } }),
     one("Flag kept · returns to the run strip", { ...warning("look", "kept", { choice: { c: "keep", by: "user", at: now } }), sentence: null }),
-    one("Flag stopped · returns to the ended line", { ...warning("look", "stopped", { choice: { c: "stop", by: "user", at: now } }), sentence: null }, { ...stopped, outcome: { by: "user", at: now } }),
+    one("Flag stopped · returns to the ended line", { ...warning("look", "stopped", { choice: { c: "stop", by: "user", at: now } }), sentence: null }, { ...stopped, outcome: { by: "user", at: now, reason: null } }),
   ] },
   { name: "Freshness and contact", specimens: [
     one("Stale · no update since", { ...plain, asOf: now - 6 * 60_000, availability: { state: "stale", reason: null } }, {}, { level: "line", pin: "eta" }),
@@ -288,10 +293,10 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     one("Needs authentication · SSH Connect", plain, { contact: sshAuth }),
     one("Needs authentication · cluster credentials", plain, { contact: sshAuth, backend: { kind: "k8s_job" }, host: null }),
     one("Needs authentication · rented box may still cost money", plain, { contact: sshAuth, backend: { kind: "openresearch_job", flavor: "l40s" }, host: null }),
-    one("Unconfirmed launch", silent, { status: "submitting", startedAt: null, contact: unknown }),
+    one("Unconfirmed launch", silent, { status: "submitting", startedAt: undefined, contact: unknown }),
     one("Cancelling", plain, { cancelling: true }),
-    one("Cancellation pending · launch still submitting", silent, { status: "submitting", startedAt: null, cancelling: true }),
-    one("Cancellation pending · launch unconfirmed", silent, { status: "submitting", startedAt: null, cancelling: true, contact: unknown }),
+    one("Cancellation pending · launch still submitting", silent, { status: "submitting", startedAt: undefined, cancelling: true }),
+    one("Cancellation pending · launch unconfirmed", silent, { status: "submitting", startedAt: undefined, cancelling: true, contact: unknown }),
     one("Cancellation pending · unreachable", plain, { cancelling: true, contact: sshUnreachable }, { retryHost: true }),
     one("Cancellation pending · needs authentication", plain, { cancelling: true, contact: sshAuth }),
     one("Cancellation pending · stop unconfirmed", plain, { cancelling: true, contact: unknown }),

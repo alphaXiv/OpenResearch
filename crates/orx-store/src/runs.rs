@@ -62,7 +62,7 @@ pub struct NotifyCursor {
     pub generation: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum StopBy {
     User,
@@ -98,11 +98,24 @@ impl StopContext {
 )]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Contact {
+    #[schemars(skip)]
     Live,
-    Unreachable { since: i64, cause: String },
-    NeedsAuth { since: i64, cause: String },
-    Unreconciled { since: i64, detail: String },
-    Stopping { since: i64, count: usize },
+    Unreachable {
+        since: i64,
+        cause: String,
+    },
+    NeedsAuth {
+        since: i64,
+        cause: String,
+    },
+    Unreconciled {
+        since: i64,
+        detail: String,
+    },
+    Stopping {
+        since: i64,
+        count: usize,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -881,7 +894,9 @@ pub fn is_terminal_status(status: &str) -> bool {
     Phase::parse(status).is_some_and(Phase::is_terminal)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(rename = "RunStatus")]
 pub enum Phase {
     Submitting,
     Starting,

@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use base64::Engine as _;
 use schemars::JsonSchema;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::commands::ApiRun;
 use crate::engine::bus::RunEvent;
@@ -27,7 +27,7 @@ pub enum PageEvent {
         experiment: crate::store::model::LocalExperiment,
     },
     #[serde(rename = "run.updated")]
-    RunUpdated { run: Value },
+    RunUpdated { run: Box<ApiRun> },
     #[serde(rename = "run.log", rename_all = "camelCase")]
     RunLog {
         run_id: String,
@@ -92,7 +92,7 @@ impl RunFeed {
                 };
                 return Ok((
                     vec![PageEvent::RunUpdated {
-                        run: json!(ApiRun::new(store, &run)?),
+                        run: Box::new(ApiRun::new(store, &run)?),
                     }],
                     false,
                 ));
@@ -130,7 +130,7 @@ impl RunFeed {
                 self.followed.remove(&run.id);
             }
             out.push(PageEvent::RunUpdated {
-                run: json!(ApiRun::new(store, &run)?),
+                run: Box::new(ApiRun::new(store, &run)?),
             });
         }
         Ok((out, true))

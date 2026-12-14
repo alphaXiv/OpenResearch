@@ -21,7 +21,7 @@ export interface AcpTest {
 
 export interface ActiveRun {
   sessionId: string;
-  run: unknown;
+  run: ApiRun;
   experimentName: string | null;
 }
 
@@ -64,7 +64,7 @@ export interface AnnouncementReply {
 export interface ApiRun {
   id: string;
   experimentId: string;
-  status: string;
+  status: RunStatus;
   commitSha?: string;
   resultMarkdown?: string;
   updatedAt: number;
@@ -81,15 +81,15 @@ export interface ApiRun {
   endedAt?: number;
   logError?: string;
   projectId: string;
-  backend: unknown;
+  backend: Record<string, unknown> | null;
   command?: string;
   lostReason: string | null;
   noticeError: string | null;
   chatSessionId?: string;
-  logCollection?: string;
+  logCollection?: LogCollection;
   logCollectionError?: string;
-  monitor: unknown;
-  outcome: unknown;
+  monitor: RunMonitorSummary | null;
+  outcome: RunOutcome | null;
 }
 
 export interface ArchivedExperiments {
@@ -126,6 +126,12 @@ export interface BackendSpend {
   unpriced: number;
 }
 
+export type Better = "lower" | "higher";
+
+export type Binding =
+  | Versus
+  | SignalValue | null;
+
 export interface BugReportSettings {
   linear: boolean;
 }
@@ -144,9 +150,9 @@ export interface ChatCompute {
 }
 
 export interface ChatExperiment {
-  experiment: unknown;
+  experiment: LocalExperiment;
   projectName: string;
-  currentRun: unknown;
+  currentRun: ExperimentRun | null;
 }
 
 export interface ChatExperiments {
@@ -199,6 +205,14 @@ export interface ChatSearchPage {
 export interface ChatSpend {
   agent: Money[];
   compute: ChatCompute | null;
+}
+
+export interface ChatWatch {
+  lookId: string;
+  at: number;
+  runIds: string[];
+  keys: Record<string, string>;
+  summary: WatchSummary | null;
 }
 
 export type ChatWorktree =
@@ -268,7 +282,6 @@ export interface ConnectedModel {
 }
 
 export type Contact =
-  | { type: "live"; }
   | { since: number; cause: string; type: "unreachable"; }
   | { since: number; cause: string; type: "needs_auth"; }
   | { since: number; detail: string; type: "unreconciled"; }
@@ -316,6 +329,8 @@ export interface DataDirValidation {
 
 export type Day = string;
 
+export type DegradedState = "stale" | "rebuilding";
+
 export interface DeletedExperiment {
   ok: boolean;
   branchCommit: string | null;
@@ -351,6 +366,8 @@ export interface DiscoveredModels {
 export interface Dismissed {
   dismissed: boolean;
 }
+
+export type Does = "stop" | "ask";
 
 export interface Done {
   ok: boolean;
@@ -389,6 +406,17 @@ export type ErrorBody =
   | PageUnavailable
   | Message;
 
+export interface Estimate {
+  loMs: number | null;
+  midMs: number | null;
+  hiMs: number | null;
+  at: number;
+  pending: boolean;
+  pastLimitMs?: number | null;
+  floor: boolean;
+  untimed?: string[];
+}
+
 export interface EstimateReply {
   text: string;
 }
@@ -410,6 +438,38 @@ export interface ExperimentList {
 
 export interface ExperimentReply {
   experiment: LocalExperiment;
+}
+
+export interface ExperimentRun {
+  id: string;
+  experimentId: string;
+  status: RunStatus;
+  commitSha?: string;
+  resultMarkdown?: string;
+  updatedAt: number;
+  startedAt?: number;
+  exitCode?: number;
+  contact: Contact | null;
+  cancelling: boolean;
+  cancelError?: string;
+  cancelUnconfirmed: number[] | null;
+  waitingReason: string | null;
+  host: string | null;
+  cancelReason?: string;
+  createdAt: number;
+  endedAt?: number | null;
+  logError?: string;
+  projectId: string;
+  backend: Record<string, unknown> | null;
+  command?: string;
+  lostReason: string | null;
+  noticeError: string | null;
+  chatSessionId?: string;
+  logCollection?: LogCollection;
+  logCollectionError?: string;
+  monitor: RunMonitorSummary | null;
+  outcome: RunOutcome | null;
+  cancelRequested: boolean;
 }
 
 export interface ExperimentStatus {
@@ -450,6 +510,17 @@ export interface FileManagerInfo {
 }
 
 export type FilePresentation = "image" | "audio" | "video" | "pdf" | "text" | "unknown" | "download";
+
+export type FlagState = "raised" | "waking" | "agent_looking" | "waiting" | "asking";
+
+export interface FlagSummary {
+  id: string;
+  state: FlagState;
+  template: string | null;
+  text: string | null;
+  bindings: Record<string, Binding> | null;
+  handback?: number | null;
+}
 
 export type GitConfigScope = "local" | "global";
 
@@ -521,6 +592,12 @@ export interface HarnessSetupCommands {
   login: string;
   update: string;
   requiresNpm: boolean;
+}
+
+export interface Headline {
+  name: string;
+  label: string;
+  value: SignalValue | null;
 }
 
 export interface HfOrg {
@@ -683,6 +760,8 @@ export interface LogChunk {
   eof: boolean;
 }
 
+export type LogCollection = "pending" | "failed";
+
 export type MaybeSwarm =
   | unknown
   | NoSwarm;
@@ -727,6 +806,8 @@ export interface Money {
   micros: number;
   currency: string;
 }
+
+export type MonitorTone = "starting" | "running" | "flag" | "done" | "failed" | "stopped" | "revising";
 
 export interface MoveOutcome {
   path: string;
@@ -1227,7 +1308,7 @@ export interface RunEngineSettings {
 export interface RunInstance {
   id: string;
   experimentId: string;
-  status: string;
+  status: RunStatus;
   commitSha?: string;
   resultMarkdown?: string;
   updatedAt: number;
@@ -1244,21 +1325,58 @@ export interface RunInstance {
   endedAt?: number;
   logError?: string;
   projectId: string;
-  backend: unknown;
+  backend: Record<string, unknown> | null;
   command?: string;
   lostReason: string | null;
   noticeError: string | null;
   chatSessionId?: string;
-  logCollection?: string;
+  logCollection?: LogCollection;
   logCollectionError?: string;
-  monitor: unknown;
-  outcome: unknown;
+  monitor: RunMonitorSummary | null;
+  outcome: RunOutcome | null;
   projectName?: string;
+}
+
+export interface RunMonitorSummary {
+  tone: MonitorTone;
+  whole: number | null;
+  stageOrder: StageOrder;
+  stage: SummaryStage | null;
+  headline: Headline | null;
+  logError: string | null;
+  sentence: Sentence | null;
+  bindings: Record<string, Binding>;
+  signals: Record<string, SignalSpec>;
+  estimate: Estimate | null;
+  limitEndsAt: number | null;
+  flag: FlagSummary | null;
+  setup: Setup | null;
+  generation: string;
+  asOf: number;
+  availability?: SummaryAvailability;
+  unavailable?: string;
+  segments?: Segment[];
+  rev: number;
+}
+
+export interface RunOutcome {
+  by: StopBy;
+  at: number;
+  reason: string | null;
+  rule?: RunRule;
 }
 
 export interface RunReply {
   run: ApiRun;
 }
+
+export interface RunRule {
+  name: string;
+  does: Does;
+  text: string;
+}
+
+export type RunStatus = "submitting" | "starting" | "running" | "done" | "failed" | "cancelled" | "lost";
 
 export interface RunningAgents {
   running: boolean;
@@ -1293,9 +1411,19 @@ export interface ScrollPosition {
   left: number;
 }
 
+export interface Segment {
+  weight: number;
+  fill: number | null;
+}
+
 export type Sent =
   | TurnReply
   | Steered;
+
+export interface Sentence {
+  template: string;
+  t: number;
+}
 
 export interface SessionList {
   sessions: unknown[];
@@ -1314,6 +1442,12 @@ export interface SessionWorktree {
   diff: unknown;
 }
 
+export interface Setup {
+  line: string | null;
+  stage: string | null;
+  startsAt: number | null;
+}
+
 export type SetupCommandsByAgent = Record<string, HarnessSetupCommands>;
 
 export interface SharedProjectReply {
@@ -1322,12 +1456,12 @@ export interface SharedProjectReply {
 
 export interface ShownRun {
   sessionId: string;
-  run: unknown;
+  run: ApiRun;
   experimentName: string | null;
   experimentSlug: string;
   runNo: number;
   runCount: number;
-  watch: unknown;
+  watch: ChatWatch | null;
 }
 
 export type ShownRunList =
@@ -1350,6 +1484,28 @@ export interface SidebarPage {
   total: number;
   totals: unknown;
 }
+
+export type SignalFormat = "duration" | "compact";
+
+export type SignalPick = "latest" | "best";
+
+export interface SignalSpec {
+  label?: string;
+  unit?: string;
+  digits?: number;
+  better?: Better;
+  smooth?: number;
+  as?: SignalFormat;
+  scale?: number;
+  sign?: boolean;
+  pick?: SignalPick;
+  labels?: Record<string, string>;
+  vs?: VersusBy;
+}
+
+export type SignalValue =
+  | number
+  | string;
 
 export interface SkillContent {
   name: string;
@@ -1468,6 +1624,12 @@ export interface SshSettings {
   defaultHost: string | null;
 }
 
+export interface StageOrder {
+  index: number | null;
+  count: number | null;
+  first: number | null;
+}
+
 export interface Started {
   started: boolean;
 }
@@ -1481,6 +1643,8 @@ export interface Steered {
   ok: boolean;
   steered: boolean;
 }
+
+export type StopBy = "user" | "agent" | "rule";
 
 export interface StoredAgentSelection {
   profile: string | null;
@@ -1515,6 +1679,18 @@ export interface StoredRunList {
 
 export interface SubmissionState {
   accepted: boolean;
+}
+
+export interface SummaryAvailability {
+  state: DegradedState;
+  reason: string | null;
+}
+
+export interface SummaryStage {
+  name: string;
+  done: number | null;
+  of: number | null;
+  unit: string | null;
 }
 
 export interface SwarmList {
@@ -1688,7 +1864,7 @@ export type UiEvent =
   | { event: "project.updated"; data: { project: Project; }; }
   | { event: "files.updated"; data: { projectId: string; }; }
   | { event: "experiment.updated"; data: { experiment: LocalExperiment; }; }
-  | { event: "run.updated"; data: { run: unknown; }; }
+  | { event: "run.updated"; data: { run: ApiRun; }; }
   | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string; }; }
   | { event: "run.monitor"; data: unknown; }
   | { event: "host.updated"; data: EngineHost; };
@@ -1817,6 +1993,21 @@ export interface VercelTeam {
   id: string;
   name: string;
   plan: VercelPlan | null;
+}
+
+export interface Versus {
+  d: number;
+  good: boolean;
+  flat: boolean;
+  mag: number;
+  parent: number;
+  step?: number;
+}
+
+export type VersusBy = "step" | "final";
+
+export interface WatchSummary {
+  template: string;
 }
 
 export interface WorkingTreeDiff {

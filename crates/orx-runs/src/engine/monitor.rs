@@ -12,6 +12,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+mod wire;
+pub use wire::*;
+
 const STALE_AFTER_MS: i64 = 90_000;
 
 const FINAL_LOG_GRACE_MS: i64 = 15_000;
@@ -806,7 +809,7 @@ fn evaluate(
             fill.or(finished.then_some(1.0))
         }
     };
-    let segments: Vec<Value> = output.as_ref().map_or_else(Vec::new, |o| {
+    let segments: Vec<Segment> = output.as_ref().map_or_else(Vec::new, |o| {
         if o.whole.is_none() {
             let fill = snapshot
                 .and_then(Snapshot::progress)
@@ -814,11 +817,17 @@ fn evaluate(
                 .map(|fill| fill.clamp(0.0, 1.0))
                 .or(o.phase_fraction);
 
-            return vec![json!({"weight": 1.0, "fill": finished(fill)})];
+            return vec![Segment {
+                weight: 1.0,
+                fill: finished(fill),
+            }];
         }
         o.segments
             .iter()
-            .map(|s| json!({"weight": s.weight, "fill": finished(s.fill)}))
+            .map(|s| Segment {
+                weight: s.weight,
+                fill: finished(s.fill),
+            })
             .collect()
     });
     let progressed = snapshot.and_then(Snapshot::progress);
@@ -852,42 +861,46 @@ fn evaluate(
                 !phase.name.is_empty() || matches!(phase.source.as_str(), "detected" | "pattern")
             }) && !s.several_bars()
         });
-    let estimating = || {
-        json!({
-            "loMs": null, "midMs": null, "hiMs": null, "at": at, "pending": true,
-            "pastLimitMs": null, "floor": floor,
-        })
+    let estimating = || Estimate {
+        lo_ms: None,
+        mid_ms: None,
+        hi_ms: None,
+        at,
+        pending: true,
+        past_limit_ms: Some(None),
+        floor,
+        untimed: None,
     };
-    let estimate = match output.as_ref() {
+    let estimated = match output.as_ref() {
         Some(output) => output.estimate.as_ref().map(|eta| {
             let range = eta.range;
-            let mut estimate = json!({
-                "loMs": range.map(|r| r.lo_ms.round() as i64),
-                "midMs": range.map(|r| r.mid_ms.round() as i64),
-                "hiMs": range.map(|r| r.hi_ms.round() as i64),
-                "at": laptop(eta.at),
-                "pending": eta.pending,
-                "pastLimitMs": eta.past_limit_ms.map(|ms| ms.round() as i64),
-                "floor": floor || eta.floor,
-            });
-            if eta.floor {
-                let from = current.unwrap_or(0);
-                estimate["untimed"] = stages
-                    .iter()
-                    .enumerate()
-                    .filter(|(index, stage)| {
-                        !stage.skipped
-                            && stage.prior.is_none()
-                            && (*index > from || *index == from && stage.of.is_none())
-                    })
-                    .map(|(_, stage)| json!(stage.name))
-                    .collect();
+            let from = current.unwrap_or(0);
+            Estimate {
+                lo_ms: range.map(|r| r.lo_ms.round() as i64),
+                mid_ms: range.map(|r| r.mid_ms.round() as i64),
+                hi_ms: range.map(|r| r.hi_ms.round() as i64),
+                at: laptop(eta.at),
+                pending: eta.pending,
+                past_limit_ms: Some(eta.past_limit_ms.map(|ms| ms.round() as i64)),
+                floor: floor || eta.floor,
+                untimed: eta.floor.then(|| {
+                    stages
+                        .iter()
+                        .enumerate()
+                        .filter(|(index, stage)| {
+                            !stage.skipped
+                                && stage.prior.is_none()
+                                && (*index > from || *index == from && stage.of.is_none())
+                        })
+                        .map(|(_, stage)| stage.name.clone())
+                        .collect()
+                }),
             }
-            estimate
         }),
         None => Some(estimating()),
     };
-    let estimate = estimate.filter(|_| started && life.live());
+    let estimated = estimated.filter(|_| started && life.live());
+    let estimate = estimated.as_ref().map(|estimate| json!(estimate));
     let rules = life.rules.as_deref().unwrap_or_default();
     let budget = rules.iter().find_map(|rule| match rule.when {
         super::rules::When::CostAbove { usd } => Some(usd),
@@ -1230,23 +1243,25 @@ fn evaluate(
         let starts_at = starts_at
             .filter(|starts_at| starts_at.is_finite())
             .map(|starts_at| starts_at.round() as i64);
-        json!({ "line": line, "stage": stage, "startsAt": starts_at })
+        json!(Setup {
+            line,
+            stage,
+            starts_at,
+        })
     });
 
     let first_data = first_observed.or(guess);
-    let stage_order = json!({
-        "index": current,
-        "count": planned.then_some(stages.len()),
-        "first": first_data,
-    });
+    let stage_order = StageOrder {
+        index: current,
+        count: planned.then_some(stages.len()),
+        first: first_data,
+    };
 
     let headline_name = headline(&view, &latest, &versus);
-    let headline = headline_name.map(|name| {
-        json!({
-            "name": name,
-            "label": view["signals"][name]["label"].as_str().unwrap_or(name),
-            "value": latest.get(name),
-        })
+    let headline = headline_name.map(|name| Headline {
+        name,
+        label: view["signals"][name]["label"].as_str().unwrap_or(name),
+        value: latest.get(name),
     });
     let mut referenced: serde_json::Map<String, Value> = view["signals"]
         .as_object()
@@ -1280,65 +1295,61 @@ fn evaluate(
         watch["sentence"] = Value::Null;
     }
     let sentence = watch["sentence"].clone();
-    let summary_estimate = estimate
-        .as_ref()
-        .and_then(Value::as_object)
-        .map(|estimate| {
-            let mut estimate = estimate.clone();
-            estimate.remove("pastLimitMs");
-            estimate
-        });
     let flagged = open.is_some() && (life.live() || life.phase == Some(Phase::Done));
-    let mut summary = json!({
-        "tone": match (life.revising, flagged) {
+    let degraded = matches!(state, "stale" | "rebuilding");
+    let summary = json!(RunMonitorSummary {
+        tone: match (life.revising, flagged) {
             (true, _) => "revising",
             (false, true) => "flag",
             (false, false) => tone(life.phase),
         },
-        "whole": whole,
-        "stageOrder": stage_order,
-        "stage": current.map(|index| {
+        whole,
+        stage_order,
+        stage: current.map(|index| {
             let stage = &stages[index];
-            json!({"name": stage.name, "done": progressed.and_then(|phase| phase.done), "of": stage.of, "unit": stage.unit})
-        }),
-        "headline": headline,
-        "logError": life.log_error,
-        "sentence": sentence,
-        "bindings": referenced,
-        "signals": view["signals"],
-        "estimate": summary_estimate,
-        "limitEndsAt": life.ends_at(),
-        "flag": open.map(|flag| {
-            let mut summary = json!({
-                "id": flag["id"], "state": flag["state"], "template": flag["template"],
-                "text": super::flags::sentence(flag), "bindings": flag["bindings"],
-            });
-            if let Some(handback) = flag.get("handback") {
-                summary["handback"] = handback.clone();
+            SummaryStage {
+                name: &stage.name,
+                done: progressed.and_then(|phase| phase.done),
+                of: stage.of,
+                unit: stage.unit.as_deref(),
             }
-            summary
         }),
-
-        "setup": setup,
-        "generation": generation,
-        "asOf": as_of,
+        headline,
+        log_error: life.log_error.as_deref(),
+        sentence: sentence.clone(),
+        bindings: referenced,
+        signals: &view["signals"],
+        estimate: estimated.map(|estimate| Estimate {
+            past_limit_ms: None,
+            ..estimate
+        }),
+        limit_ends_at: life.ends_at(),
+        flag: open.map(|flag| FlagSummary {
+            id: flag["id"].clone(),
+            state: flag["state"].clone(),
+            template: flag["template"].clone(),
+            text: super::flags::sentence(flag).map(str::to_owned),
+            bindings: flag["bindings"].clone(),
+            handback: flag.get("handback").cloned(),
+        }),
+        setup: setup.as_ref(),
+        generation,
+        as_of,
+        availability: degraded.then(|| SummaryAvailability {
+            state,
+            reason: reason.clone(),
+        }),
+        unavailable: (!degraded && state == "unavailable").then(|| {
+            if fold.error.is_some() {
+                SIGNALS_UNREADABLE
+            } else {
+                reason.as_deref().unwrap_or(SIGNALS_UNREADABLE)
+            }
+        }),
+        segments: (started && (planned && stages.len() > 1 || whole.is_none()))
+            .then_some(&segments[..]),
+        rev: None,
     });
-    if matches!(state, "stale" | "rebuilding") {
-        summary["availability"] = json!({"state": state, "reason": reason});
-    } else if state == "unavailable" {
-        let message = if fold.error.is_some() {
-            SIGNALS_UNREADABLE
-        } else {
-            reason.as_deref().unwrap_or(SIGNALS_UNREADABLE)
-        };
-        summary["unavailable"] = json!(message);
-    }
-    if started && (planned && stages.len() > 1 || whole.is_none()) {
-        summary["segments"] = segments
-            .iter()
-            .map(|s| json!({"weight": s["weight"], "fill": s["fill"]}))
-            .collect();
-    }
     let text = status_text(
         life,
         fold,

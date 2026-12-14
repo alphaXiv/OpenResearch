@@ -151,7 +151,7 @@ export function noticeRun<R extends Parameters<typeof runNotice>[0] & Pick<Run, 
   return newestFirst.find((run) => runNotice(run) !== null) ?? null;
 }
 
-export function runApiProvider(run: Pick<Run, "backend">): string | null {
+export function runApiProvider(run: Partial<Pick<Run, "backend">>): string | null {
   const handle = run.backend?.handle;
   if (typeof handle === "object" && handle !== null && "type" in handle && handle.type === "Api" && "provider" in handle && typeof handle.provider === "string") return handle.provider;
   const descriptor = typeof handle === "object" && handle !== null && "descriptor" in handle ? handle.descriptor : run.backend;

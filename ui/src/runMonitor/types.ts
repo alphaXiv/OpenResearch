@@ -1,4 +1,6 @@
 import type { ChatActiveRun } from "../api";
+import type { RunRule, ShownRun as ChatShownRun } from "../api.gen";
+export type { ChatWatch, RunMonitorSummary, RunOutcome, RunRule, ShownRun as ChatShownRun } from "../api.gen";
 
 /** A measurement as the server keeps it; JSON can't carry NaN, so it arrives as "NaN", "Infinity" or "-Infinity". */
 export type SignalValue = number | string | null;
@@ -21,12 +23,6 @@ export type VersusBy = "step" | "final";
 export interface Sentence {
   template: string;
   t: number;
-}
-
-export interface RunRule {
-  name: string;
-  text: string;
-  does: "stop" | "ask";
 }
 
 export interface SignalSpec {
@@ -151,35 +147,6 @@ export interface StageOrder {
   first: number | null;
 }
 
-export interface RunMonitorSummary {
-  tone: "starting" | "running" | "flag" | "done" | "failed" | "stopped" | "revising";
-  whole: number | null;
-  stage: { name: string; done: number | null; of: number | null; unit: string | null } | null;
-  stageOrder: StageOrder;
-  headline: { name: string; label: string; value: SignalValue } | null;
-  sentence: Sentence | null;
-  bindings: Bindings;
-  signals: Signals;
-  estimate: Omit<Estimate, "pastLimitMs"> | null;
-  segments?: Progress["segments"];
-  unavailable?: string;
-  availability?: { state: "stale" | "rebuilding"; reason: string | null };
-  limitEndsAt: number | null;
-  flag: { id: string; state: FlagState; handback?: number | null; template?: string | null; text?: string | null; bindings?: Bindings | null } | null;
-  setup: Setup | null;
-  logError: string | null;
-  rev: number;
-  generation: string;
-  asOf: number;
-}
-
-export interface RunOutcome {
-  by: "user" | "agent" | "rule";
-  rule?: RunRule;
-  at: number;
-  reason?: string | null;
-}
-
 export interface Phase {
   name: string;
   of: number | null;
@@ -292,20 +259,5 @@ export type RunMonitorEvent =
     appendRows: RunMonitor["rows"];
     dropRows: Record<string, number>;
   });
-
-export interface ChatShownRun extends ChatActiveRun {
-  experimentSlug: string;
-  runNo: number;
-  runCount: number;
-  watch?: ChatWatch | null;
-}
-
-export interface ChatWatch {
-  lookId: string;
-  at: number;
-  runIds: string[];
-  keys: Record<string, string>;
-  summary: { template: string } | null;
-}
 
 export type ShownRun = ChatActiveRun & Partial<Pick<ChatShownRun, "experimentSlug" | "runNo" | "runCount" | "watch">>;

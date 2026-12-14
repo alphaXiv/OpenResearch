@@ -3366,26 +3366,42 @@ fn far_worse(vs: &Value, spec: &Value) -> bool {
     }
 }
 
-pub fn chat_summary(store: &Store, chat: &str) -> Result<Value> {
+#[derive(Clone, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatWatch {
+    pub look_id: String,
+    pub at: i64,
+    pub run_ids: Vec<String>,
+    pub keys: BTreeMap<String, String>,
+    pub summary: Option<WatchSummary>,
+}
+
+#[derive(Clone, serde::Serialize, schemars::JsonSchema)]
+pub struct WatchSummary {
+    pub template: String,
+}
+
+pub fn chat_summary(store: &Store, chat: &str) -> Result<Option<ChatWatch>> {
     let Some(look) = store
         .chat_watch_looks(chat, 0)?
         .into_iter()
         .rev()
         .find(|look| look.state == "done")
     else {
-        return Ok(Value::Null);
+        return Ok(None);
     };
     let runs = store.watch_look_runs(look.id)?;
-    let keys: Map<String, Value> = runs
-        .iter()
-        .map(|row| (row.key.clone(), json!(row.run_id)))
-        .collect();
-    Ok(json!({
-        "lookId": look.id.to_string(),
-        "at": look.done_at.unwrap_or(look.created_at),
-        "runIds": runs.iter().map(|row| row.run_id.clone()).collect::<Vec<_>>(),
-        "keys": keys,
-        "summary": look.summary_template.map(|template| json!({"template": template})),
+    Ok(Some(ChatWatch {
+        look_id: look.id.to_string(),
+        at: look.done_at.unwrap_or(look.created_at),
+        run_ids: runs.iter().map(|row| row.run_id.clone()).collect(),
+        keys: runs
+            .iter()
+            .map(|row| (row.key.clone(), row.run_id.clone()))
+            .collect(),
+        summary: look
+            .summary_template
+            .map(|template| WatchSummary { template }),
     }))
 }
 

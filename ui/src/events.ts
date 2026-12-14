@@ -328,7 +328,7 @@ export function createEvents(client: WorkspaceClient) {
         });
         on("run.updated", (d) => {
           emitProjectActivityEvent();
-          ref.current.onRun(d.run as Run);
+          ref.current.onRun(d.run);
         });
         on("run.monitor", (d) => {
           const event = d as RunMonitorEvent;

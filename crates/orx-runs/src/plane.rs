@@ -3,11 +3,12 @@ use crate::store::{RunStoreExt, Store, StoredRun};
 
 pub use orx_system::labels::LABELS;
 
-#[derive(serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: String,
     pub experiment_id: String,
+    #[schemars(with = "crate::store::Phase")]
     pub status: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit_sha: Option<String>,

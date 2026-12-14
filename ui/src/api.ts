@@ -7,9 +7,9 @@ import type { GlobalWorkspace, ProjectWorkspace } from "./workspaceState";
 import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
-import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
+import type { ChartEdit, ChatShownRun, Flag, RunMonitor } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
-import { commands, type Init, type AcpDefinition, type SkillListing, type CompleteOnboardingReq as OnboardingSelection, type ComputeDefault, type ComputeTargetId, type HarnessId, type ProjectSettingsEdit, type RunBannerLevel, type StoredAgentSelectionReq as AgentSelection, type SidebarCursor, type AgentIcon, type ReleaseChannel, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
+import { commands, type ApiRun as Run, type Init, type AcpDefinition, type SkillListing, type CompleteOnboardingReq as OnboardingSelection, type ComputeDefault, type ComputeTargetId, type HarnessId, type ProjectSettingsEdit, type RunBannerLevel, type StoredAgentSelectionReq as AgentSelection, type SidebarCursor, type AgentIcon, type ReleaseChannel, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
 export type { LitSource };
 export type { AcpDefinition, AcpPreset, AgentSpend, BackendSpend, ChatCompute, ChatSpend, HarnessSetupCommands, LocalModelConnection, Money, OpenCodeProvider, OpenCodeSignIn, PlanResets, PlanUsage, PlanWindow, ResetCredit, ResetOutcome, SkillDiscovery, UsageLimit, UsageReport, AgentIcon, AgentIconColor, Instructions, LatexTemplate, UserSkill, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
 export type {
@@ -87,6 +87,7 @@ export type {
   UpdateChanges as Changes,
   UpdateStatus,
 } from "./api.gen";
+export type { ActiveRun as ChatActiveRun, ApiRun as Run, ChatExperiment as SessionExperiment, Contact as RunContact, RunInstance as Instance, RunStatus } from "./api.gen";
 export type { DiffPayload, LocalExperiment as Experiment, TrackioMetric, TrackioPoint, TrackioPreflight, TrackioRunMetrics, TrackioRuns } from "./api.gen";
 export type { ArtifactEntry, FileActionResult, FilePresentation, LatexCompileResult, LatexEngine, OverleafLink, OverleafSettings, OverleafState, OverleafSyncResult, PaperHit, ProjectArtifacts, ProjectStarterPrompts, PublicProject, PublishedProject, ResolvedPaper, StarterPrompt } from "./api.gen";
 
@@ -126,48 +127,6 @@ export class FileChangedError extends Error {
     this.currentVersion = currentVersion;
     this.exists = exists;
   }
-}
-
-export interface SessionExperiment {
-  experiment: Experiment;
-  projectName: string;
-  currentRun: (Pick<Run, "status" | "createdAt" | "endedAt" | "contact" | "cancelling" | "cancelUnconfirmed" | "host" | "lostReason"> & { cancelRequested: boolean }) | null;
-}
-
-export type RunStatus = "submitting" | "starting" | "running" | "done" | "failed" | "cancelled" | "lost";
-
-export type RunContact =
-  | { type: "unreachable" | "needs_auth"; since: number; cause: string }
-  | { type: "unreconciled"; since: number; detail: string }
-  | { type: "stopping"; since: number; count: number };
-
-export interface Run {
-  id: string;
-  experimentId: string;
-  projectId: string;
-  status: RunStatus;
-  backend?: Record<string, unknown> | null;
-  command?: string | null;
-  commitSha?: string | null;
-  resultMarkdown?: string | null;
-  createdAt: number;
-  updatedAt: number;
-  startedAt?: number | null;
-  endedAt?: number | null;
-  exitCode?: number | null;
-  contact: RunContact | null;
-  cancelling: boolean;
-  cancelUnconfirmed?: number[] | null;
-  waitingReason?: string | null;
-  cancelError?: string | null;
-  lostReason: string | null;
-  host: string | null;
-  noticeError?: string | null;
-  chatSessionId?: string | null;
-  logCollection?: "pending" | "failed";
-  logCollectionError?: string;
-  monitor?: RunMonitorSummary | null;
-  outcome?: RunOutcome | null;
 }
 
 export class HttpError extends Error {
@@ -224,10 +183,6 @@ export type ChatReportChoice = { same: true } | ChatReportRoute;
 
 
 
-
-export interface Instance extends Run {
-  projectName?: string;
-}
 
 export type LogIdent = string;
 
@@ -1199,12 +1154,6 @@ export interface OpenCodeFormField {
 
 export type CitedMessage = { projectId: string | null; sessionId: string; messageId: string; harness: HarnessId | null; preview: string };
 
-export interface ChatActiveRun {
-  sessionId: string;
-  run: Run;
-  experimentName: string | null;
-}
-
 export interface ShareChoice {
   chats: string[];
   logs: boolean;
@@ -1484,23 +1433,23 @@ export function createApi(
     cmd.experiments.list(projectId, signal).then((r) => r.experiments);
 
   const getSessionExperiments = (sessionId: string, signal?: AbortSignal) =>
-    cmd.chats.experiments(sessionId, signal).then((r) => r.experiments as SessionExperiment[]);
+    cmd.chats.experiments(sessionId, signal).then((r) => r.experiments);
 
   const deleteExperiment = (id: string) => cmd.experiments.delete(id);
   const setExperimentArchived = (id: string, direction: "ancestors" | "descendants" | "only" | "region" | "taskRegion", archived: boolean) =>
     cmd.experiments.archive(id, { direction, archived });
 
   const listRuns = (projectId: string, signal?: AbortSignal) =>
-    cmd.runs.listProject(projectId, {}, signal).then((r) => r.runs as Run[]);
+    cmd.runs.listProject(projectId, {}, signal).then((r) => r.runs);
 
-  const listInstances = () => cmd.runs.instances().then((r) => r.instances as Instance[]);
+  const listInstances = () => cmd.runs.instances().then((r) => r.instances);
 
   const cancelRun = (runId: string) =>
     post<{ ok: boolean }>(`/api/runs/${runId}/cancel`).then(() => undefined);
 
   const cleanupRun = (runId: string) => cmd.runs.cleanup(runId).then(() => undefined);
 
-  const abandonRun = (runId: string) => cmd.runs.abandon(runId).then((run) => run as Run);
+  const abandonRun = (runId: string) => cmd.runs.abandon(runId);
 
   const fetchLogPage = (runId: string, start: number, end: number, ident: LogIdent | null, signal?: AbortSignal) =>
     (cmd.runs.log(runId, { start, end, ident }, signal) as Promise<LogPage>).catch((error: unknown) => {
@@ -2248,10 +2197,10 @@ export function createApi(
   const cancelOpenCodeSignIn = (attempt: string) => cmd.opencode.cancelSignIn(attempt);
 
   const listChatActiveRuns = (signal?: AbortSignal) =>
-    cmd.chats.activeRuns(signal) as Promise<ChatActiveRun[]>;
+    cmd.chats.activeRuns(signal);
 
   const listChatShownRuns = (signal?: AbortSignal) =>
-    (cmd.chats.shownRuns({ includeFailures: true }, signal) as Promise<ChatShownRun[] | { runs: ChatShownRun[]; failedSessions: string[] }>)
+    cmd.chats.shownRuns({ includeFailures: true }, signal)
       .then((data) => Array.isArray(data) ? { runs: data } : data)
       .catch(unless(404, null));
 

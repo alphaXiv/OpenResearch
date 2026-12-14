@@ -666,10 +666,20 @@ impl Command for Submission {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatExperiment {
-    #[schemars(with = "Value")]
     pub experiment: crate::model::LocalExperiment,
     pub project_name: String,
-    pub current_run: Option<Value>,
+    pub current_run: Option<ExperimentRun>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ExperimentRun {
+    #[serde(flatten)]
+    pub run: ApiRun,
+    pub cancel_requested: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<i64>", extend("x-nullable" = true))]
+    pub ended_at: Option<Option<i64>>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -701,10 +711,11 @@ impl Command for Experiments {
                 let current_run = row
                     .current_run
                     .map(|run| {
-                        let mut value = serde_json::to_value(ApiRun::new(&store, &run)?)?;
-                        value["cancelRequested"] = json!(run.cancel_requested);
-                        value["endedAt"] = json!(run.ended_at);
-                        Ok::<_, crate::error::Error>(value)
+                        Ok::<_, crate::error::Error>(ExperimentRun {
+                            run: ApiRun::new(&store, &run)?,
+                            cancel_requested: run.cancel_requested,
+                            ended_at: run.ended_at.is_none().then_some(None),
+                        })
                     })
                     .transpose()?;
 
@@ -1529,7 +1540,6 @@ impl Command for SetReportModel {
 #[serde(rename_all = "camelCase")]
 pub struct ActiveRun {
     pub session_id: String,
-    #[schemars(with = "Value")]
     pub run: ApiRun,
     pub experiment_name: Option<String>,
 }
@@ -1567,13 +1577,12 @@ impl Command for ActiveRuns {
 #[serde(rename_all = "camelCase")]
 pub struct ShownRun {
     pub session_id: String,
-    #[schemars(with = "Value")]
     pub run: ApiRun,
     pub experiment_name: Option<String>,
     pub experiment_slug: String,
     pub run_no: i64,
     pub run_count: i64,
-    pub watch: Value,
+    pub watch: Option<crate::engine::watch::ChatWatch>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -1621,7 +1630,7 @@ pub fn shown_runs(store: &Store) -> Result<ShownRunsWithFailures> {
                 experiment_slug: item.experiment_slug,
                 run_no: item.run_no,
                 run_count: item.run_count,
-                watch: Value::Null,
+                watch: None,
             })
         })
         .collect::<Vec<_>>();
@@ -1631,7 +1640,7 @@ pub fn shown_runs(store: &Store) -> Result<ShownRunsWithFailures> {
         if !watched.contains_key(&chat) {
             let watch = crate::engine::watch::chat_summary(store, &chat).unwrap_or_else(|error| {
                 eprintln!("orx up: could not read chat {chat}'s watcher summary: {error:#}");
-                Value::Null
+                None
             });
             watched.insert(chat.clone(), watch);
         }

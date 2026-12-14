@@ -5380,7 +5380,9 @@
         "sessionId": {
           "type": "string"
         },
-        "run": true,
+        "run": {
+          "$ref": "#/outputs/ApiRun"
+        },
         "experimentName": {
           "type": [
             "string",
@@ -5623,7 +5625,7 @@
           "type": "string"
         },
         "status": {
-          "type": "string"
+          "$ref": "#/outputs/RunStatus"
         },
         "commitSha": {
           "type": [
@@ -5723,7 +5725,13 @@
         "projectId": {
           "type": "string"
         },
-        "backend": true,
+        "backend": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "command": {
           "type": [
             "string",
@@ -5749,9 +5757,13 @@
           ]
         },
         "logCollection": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/outputs/LogCollection"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "logCollectionError": {
@@ -5760,8 +5772,26 @@
             "null"
           ]
         },
-        "monitor": true,
-        "outcome": true
+        "monitor": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RunMonitorSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RunOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       },
       "required": [
         "id",
@@ -5917,6 +5947,30 @@
         "unpriced"
       ]
     },
+    "Better": {
+      "type": "string",
+      "enum": [
+        "lower",
+        "higher"
+      ]
+    },
+    "Binding": {
+      "anyOf": [
+        {
+          "$ref": "#/outputs/Versus"
+        },
+        {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SignalValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      ]
+    },
     "BugReportSettings": {
       "type": "object",
       "properties": {
@@ -5982,11 +6036,22 @@
     "ChatExperiment": {
       "type": "object",
       "properties": {
-        "experiment": true,
+        "experiment": {
+          "$ref": "#/outputs/LocalExperiment"
+        },
         "projectName": {
           "type": "string"
         },
-        "currentRun": true
+        "currentRun": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ExperimentRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       },
       "required": [
         "experiment",
@@ -6194,6 +6259,47 @@
       "required": [
         "agent",
         "compute"
+      ]
+    },
+    "ChatWatch": {
+      "type": "object",
+      "properties": {
+        "lookId": {
+          "type": "string"
+        },
+        "at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "runIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "keys": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "summary": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/WatchSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "lookId",
+        "at",
+        "runIds",
+        "keys",
+        "summary"
       ]
     },
     "ChatWorktree": {
@@ -6513,18 +6619,6 @@
         {
           "type": "object",
           "properties": {
-            "type": {
-              "type": "string",
-              "const": "live"
-            }
-          },
-          "required": [
-            "type"
-          ]
-        },
-        {
-          "type": "object",
-          "properties": {
             "since": {
               "type": "integer",
               "format": "int64"
@@ -6772,6 +6866,13 @@
     "Day": {
       "type": "string"
     },
+    "DegradedState": {
+      "type": "string",
+      "enum": [
+        "stale",
+        "rebuilding"
+      ]
+    },
     "DeletedExperiment": {
       "type": "object",
       "properties": {
@@ -6916,6 +7017,13 @@
         "dismissed"
       ]
     },
+    "Does": {
+      "type": "string",
+      "enum": [
+        "stop",
+        "ask"
+      ]
+    },
     "Done": {
       "type": "object",
       "properties": {
@@ -7058,6 +7166,67 @@
         }
       ]
     },
+    "Estimate": {
+      "type": "object",
+      "properties": {
+        "loMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "midMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "hiMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "pending": {
+          "type": "boolean"
+        },
+        "pastLimitMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "x-nullable": true
+        },
+        "floor": {
+          "type": "boolean"
+        },
+        "untimed": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "loMs",
+        "midMs",
+        "hiMs",
+        "at",
+        "pending",
+        "floor"
+      ]
+    },
     "EstimateReply": {
       "type": "object",
       "properties": {
@@ -7130,6 +7299,208 @@
       },
       "required": [
         "experiment"
+      ]
+    },
+    "ExperimentRun": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "experimentId": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/outputs/RunStatus"
+        },
+        "commitSha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resultMarkdown": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "startedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "exitCode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "contact": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/Contact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelling": {
+          "type": "boolean"
+        },
+        "cancelError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cancelUnconfirmed": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "waitingReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cancelReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "endedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "x-nullable": true
+        },
+        "logError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "backend": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lostReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "noticeError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chatSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logCollection": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/LogCollection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logCollectionError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "monitor": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RunMonitorSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RunOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "experimentId",
+        "status",
+        "updatedAt",
+        "contact",
+        "cancelling",
+        "cancelUnconfirmed",
+        "waitingReason",
+        "host",
+        "createdAt",
+        "projectId",
+        "backend",
+        "lostReason",
+        "noticeError",
+        "monitor",
+        "outcome",
+        "cancelRequested"
       ]
     },
     "ExperimentStatus": {
@@ -7282,6 +7653,63 @@
         "text",
         "unknown",
         "download"
+      ]
+    },
+    "FlagState": {
+      "type": "string",
+      "enum": [
+        "raised",
+        "waking",
+        "agent_looking",
+        "waiting",
+        "asking"
+      ]
+    },
+    "FlagSummary": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/outputs/FlagState"
+        },
+        "template": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bindings": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/outputs/Binding"
+          }
+        },
+        "handback": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "x-nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "state",
+        "template",
+        "text",
+        "bindings"
       ]
     },
     "GitConfigScope": {
@@ -7576,6 +8004,32 @@
         "login",
         "update",
         "requiresNpm"
+      ]
+    },
+    "Headline": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SignalValue"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "label",
+        "value"
       ]
     },
     "HfOrg": {
@@ -8273,6 +8727,13 @@
         "eof"
       ]
     },
+    "LogCollection": {
+      "type": "string",
+      "enum": [
+        "pending",
+        "failed"
+      ]
+    },
     "MaybeSwarm": {
       "anyOf": [
         true,
@@ -8437,6 +8898,18 @@
       "required": [
         "micros",
         "currency"
+      ]
+    },
+    "MonitorTone": {
+      "type": "string",
+      "enum": [
+        "starting",
+        "running",
+        "flag",
+        "done",
+        "failed",
+        "stopped",
+        "revising"
       ]
     },
     "MoveOutcome": {
@@ -10612,7 +11085,7 @@
           "type": "string"
         },
         "status": {
-          "type": "string"
+          "$ref": "#/outputs/RunStatus"
         },
         "commitSha": {
           "type": [
@@ -10712,7 +11185,13 @@
         "projectId": {
           "type": "string"
         },
-        "backend": true,
+        "backend": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
         "command": {
           "type": [
             "string",
@@ -10738,9 +11217,13 @@
           ]
         },
         "logCollection": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/outputs/LogCollection"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "logCollectionError": {
@@ -10749,8 +11232,26 @@
             "null"
           ]
         },
-        "monitor": true,
-        "outcome": true,
+        "monitor": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RunMonitorSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RunOutcome"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "projectName": {
           "type": [
             "string",
@@ -10777,6 +11278,197 @@
         "outcome"
       ]
     },
+    "RunMonitorSummary": {
+      "type": "object",
+      "properties": {
+        "tone": {
+          "$ref": "#/outputs/MonitorTone"
+        },
+        "whole": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "stageOrder": {
+          "$ref": "#/outputs/StageOrder"
+        },
+        "stage": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SummaryStage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "headline": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/Headline"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sentence": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/Sentence"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "bindings": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/outputs/Binding"
+          }
+        },
+        "signals": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/outputs/SignalSpec"
+          }
+        },
+        "estimate": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/Estimate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limitEndsAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "flag": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/FlagSummary"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "setup": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/Setup"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "generation": {
+          "type": "string"
+        },
+        "asOf": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "availability": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SummaryAvailability"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unavailable": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "segments": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/outputs/Segment"
+          }
+        },
+        "rev": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "tone",
+        "whole",
+        "stageOrder",
+        "stage",
+        "headline",
+        "logError",
+        "sentence",
+        "bindings",
+        "signals",
+        "estimate",
+        "limitEndsAt",
+        "flag",
+        "setup",
+        "generation",
+        "asOf",
+        "rev"
+      ]
+    },
+    "RunOutcome": {
+      "type": "object",
+      "properties": {
+        "by": {
+          "$ref": "#/outputs/StopBy"
+        },
+        "at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RunRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "by",
+        "at",
+        "reason"
+      ]
+    },
     "RunReply": {
       "type": "object",
       "properties": {
@@ -10786,6 +11478,37 @@
       },
       "required": [
         "run"
+      ]
+    },
+    "RunRule": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "does": {
+          "$ref": "#/outputs/Does"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "does",
+        "text"
+      ]
+    },
+    "RunStatus": {
+      "type": "string",
+      "enum": [
+        "submitting",
+        "starting",
+        "running",
+        "done",
+        "failed",
+        "cancelled",
+        "lost"
       ]
     },
     "RunningAgents": {
@@ -10896,6 +11619,26 @@
         "left"
       ]
     },
+    "Segment": {
+      "type": "object",
+      "properties": {
+        "weight": {
+          "type": "number",
+          "format": "double"
+        },
+        "fill": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "required": [
+        "weight",
+        "fill"
+      ]
+    },
     "Sent": {
       "anyOf": [
         {
@@ -10904,6 +11647,22 @@
         {
           "$ref": "#/outputs/Steered"
         }
+      ]
+    },
+    "Sentence": {
+      "type": "object",
+      "properties": {
+        "template": {
+          "type": "string"
+        },
+        "t": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "template",
+        "t"
       ]
     },
     "SessionList": {
@@ -10957,6 +11716,35 @@
         "diff"
       ]
     },
+    "Setup": {
+      "type": "object",
+      "properties": {
+        "line": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "startsAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "required": [
+        "line",
+        "stage",
+        "startsAt"
+      ]
+    },
     "SetupCommandsByAgent": {
       "type": "object",
       "additionalProperties": {
@@ -10980,7 +11768,9 @@
         "sessionId": {
           "type": "string"
         },
-        "run": true,
+        "run": {
+          "$ref": "#/outputs/ApiRun"
+        },
         "experimentName": {
           "type": [
             "string",
@@ -10998,7 +11788,16 @@
           "type": "integer",
           "format": "int64"
         },
-        "watch": true
+        "watch": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ChatWatch"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       },
       "required": [
         "sessionId",
@@ -11089,6 +11888,125 @@
         "next",
         "total",
         "totals"
+      ]
+    },
+    "SignalFormat": {
+      "type": "string",
+      "enum": [
+        "duration",
+        "compact"
+      ]
+    },
+    "SignalPick": {
+      "type": "string",
+      "enum": [
+        "latest",
+        "best"
+      ]
+    },
+    "SignalSpec": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "digits": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "better": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/Better"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "smooth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "as": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SignalFormat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "scale": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "sign": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "pick": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SignalPick"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "labels": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "vs": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/VersusBy"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "SignalValue": {
+      "anyOf": [
+        {
+          "type": "number",
+          "format": "double"
+        },
+        {
+          "type": "string"
+        }
       ]
     },
     "SkillContent": {
@@ -11596,6 +12514,40 @@
         "defaultHost"
       ]
     },
+    "StageOrder": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "count": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "first": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "index",
+        "count",
+        "first"
+      ]
+    },
     "Started": {
       "type": "object",
       "properties": {
@@ -11635,6 +12587,14 @@
       "required": [
         "ok",
         "steered"
+      ]
+    },
+    "StopBy": {
+      "type": "string",
+      "enum": [
+        "user",
+        "agent",
+        "rule"
       ]
     },
     "StoredAgentSelection": {
@@ -11795,6 +12755,58 @@
       },
       "required": [
         "accepted"
+      ]
+    },
+    "SummaryAvailability": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/outputs/DegradedState"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "reason"
+      ]
+    },
+    "SummaryStage": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "done": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "of": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "done",
+        "of",
+        "unit"
       ]
     },
     "SwarmList": {
@@ -13043,7 +14055,9 @@
             "data": {
               "type": "object",
               "properties": {
-                "run": true
+                "run": {
+                  "$ref": "#/outputs/ApiRun"
+                }
               },
               "required": [
                 "run"
@@ -13698,6 +14712,61 @@
         "id",
         "name",
         "plan"
+      ]
+    },
+    "Versus": {
+      "type": "object",
+      "properties": {
+        "d": {
+          "type": "number",
+          "format": "double"
+        },
+        "good": {
+          "type": "boolean"
+        },
+        "flat": {
+          "type": "boolean"
+        },
+        "mag": {
+          "type": "number",
+          "format": "double"
+        },
+        "parent": {
+          "type": "number",
+          "format": "double"
+        },
+        "step": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "required": [
+        "d",
+        "good",
+        "flat",
+        "mag",
+        "parent"
+      ]
+    },
+    "VersusBy": {
+      "type": "string",
+      "enum": [
+        "step",
+        "final"
+      ]
+    },
+    "WatchSummary": {
+      "type": "object",
+      "properties": {
+        "template": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "template"
       ]
     },
     "WorkingTreeDiff": {

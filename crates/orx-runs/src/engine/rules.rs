@@ -9,7 +9,8 @@ const MAX_SECONDS: u64 = 30 * 24 * 3600;
 const KINDS: &str =
     "nonFinite, compare, noImprovement, worseThanParent, noProgress, costAbove, projectedFinishPastLimit";
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum Does {
     Stop,
     Ask,
@@ -60,6 +61,13 @@ pub enum When {
         usd: f64,
     },
     FinishPastLimit,
+}
+
+#[derive(serde::Serialize, Deserialize, schemars::JsonSchema)]
+pub struct RunRule {
+    pub name: String,
+    pub does: Does,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -128,10 +136,12 @@ impl Rule {
         })
     }
 
-    pub fn shown(&self) -> Value {
-        let mut shown = self.json();
-        shown.as_object_mut().map(|rule| rule.remove("when"));
-        shown
+    pub fn shown(&self) -> RunRule {
+        RunRule {
+            name: self.name.clone(),
+            does: self.does,
+            text: self.text.clone(),
+        }
     }
 }
 
