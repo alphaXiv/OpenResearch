@@ -1224,7 +1224,6 @@
   "file_viewer_deleted_on_disk": "Este archivo se eliminó del disco. Tus cambios no se han descartado.",
   "file_viewer_reload_from_disk": "Recargar desde el disco",
   "file_viewer_overwrite_disk_file": "Sobrescribir el archivo en disco",
-  "file_viewer_update_remote_to_edit_safely": "Actualiza orx en la máquina remota para editar este archivo de forma segura.",
   "file_viewer_discard_unsaved_changes": "¿Descartar los cambios sin guardar y cerrar este archivo?",
   "file_viewer_pdf_out_of_date": "El PDF compilado está desactualizado",
   "file_viewer_show_compiled_pdf": "Mostrar el PDF compilado",

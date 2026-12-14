@@ -86,7 +86,7 @@ export function pickerAgents(harnesses: Harness[], providers: OpenCodeProvider[]
   });
 }
 
-export function agentFor(agents: PickerAgent[], h: Harness, model: string | null): PickerAgent | undefined {
+export function agentFor(agents: PickerAgent[], h: Harness, model: string | null | undefined): PickerAgent | undefined {
   if (h.id !== "opencode") return agents.find((agent) => agent.key === harnessKey(h));
   const provider = model && modelProvider(model);
   return agents.find((agent) => agent.harness.id === "opencode" && agent.provider === provider);

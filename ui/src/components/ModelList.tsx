@@ -481,6 +481,6 @@ function FreeBadge() {
   return <span className={cn(BADGE, "bg-accent-green-subtle text-accent-green")}>{m.model_picker_free()}</span>;
 }
 
-export function offerOn(line: PickerLine | undefined, agent: PickerAgent | undefined, model: string | null): PickerOffer | undefined {
+export function offerOn(line: PickerLine | undefined, agent: PickerAgent | undefined, model: string | null | undefined): PickerOffer | undefined {
   return line?.offers.find((offer) => offer.tile === agent && offer.model.id === model);
 }

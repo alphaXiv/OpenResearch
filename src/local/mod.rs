@@ -94,6 +94,18 @@ pub const BACKENDS: &[&str] = &[
     "openresearch",
 ];
 
+pub struct ComputeTargetId;
+
+impl schemars::JsonSchema for ComputeTargetId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ComputeTargetId".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "type": "string", "enum": BACKENDS })
+    }
+}
+
 pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
 
 pub const FLAVOR_REQUIRED_BACKENDS: &[&str] = &["hf", "modal", "openresearch"];

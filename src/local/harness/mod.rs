@@ -38,7 +38,7 @@ pub use api::{
 pub(crate) use claude::question_prompt;
 pub(crate) use codex::codex_luna;
 pub(crate) use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
-pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo};
+pub use detect::{HarnessAuthState, HarnessId, HarnessInfo, ModelInfo};
 pub use options::{HarnessOptions, PermissionMode, REASONING_DEFAULT_ID};
 pub use plan_gate::command_is_readonly;
 pub use plan_gate::decide as plan_gate_decide;

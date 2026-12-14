@@ -1250,7 +1250,6 @@
   "file_viewer_deleted_on_disk": "Bu dosya diskte silindi. Düzenlemeleriniz atılmadı.",
   "file_viewer_reload_from_disk": "Diskten yeniden yükle",
   "file_viewer_overwrite_disk_file": "Diskteki dosyanın üzerine yaz",
-  "file_viewer_update_remote_to_edit_safely": "Bu dosyayı güvenle düzenlemek için uzak makinede orx'i güncelleyin.",
   "file_viewer_discard_unsaved_changes": "Kaydedilmemiş değişiklikler atılsın ve bu dosya kapatılsın mı?",
   "file_viewer_pdf_out_of_date": "Derlenmiş PDF güncel değil",
   "file_viewer_show_compiled_pdf": "Derlenmiş PDF'i göster",

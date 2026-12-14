@@ -1224,7 +1224,6 @@
   "file_viewer_deleted_on_disk": "디스크에서 이 파일이 삭제되었습니다. 수정 사항은 유지됩니다.",
   "file_viewer_reload_from_disk": "디스크에서 다시 불러오기",
   "file_viewer_overwrite_disk_file": "디스크 파일 덮어쓰기",
-  "file_viewer_update_remote_to_edit_safely": "이 파일을 안전하게 편집하려면 원격 컴퓨터의 orx를 업데이트하세요.",
   "file_viewer_discard_unsaved_changes": "저장하지 않은 변경 사항을 버리고 이 파일을 닫을까요?",
   "file_viewer_pdf_out_of_date": "컴파일된 PDF가 최신 상태가 아닙니다",
   "file_viewer_show_compiled_pdf": "컴파일된 PDF 표시",

@@ -12,6 +12,7 @@ use crate::workspace_state::GlobalWorkspaceState;
 #[serde(rename_all = "camelCase")]
 pub struct StoredAgentSelection {
     pub profile: Option<String>,
+    #[schemars(with = "crate::local::harness::HarnessId")]
     pub harness: String,
     pub model: Option<String>,
     pub service_tier: Option<String>,
@@ -53,7 +54,6 @@ pub struct StoredUiState {
     #[diesel(deserialize_as = Lossy<Option<StoredAgentSelection>>)]
     pub preferred_agent: Option<StoredAgentSelection>,
     #[diesel(column_name = workspace_state_json, deserialize_as = Lossy<serde_json::Value>)]
-    #[schemars(with = "Option<serde_json::Value>")]
     pub workspace: Option<GlobalWorkspaceState>,
     pub nested_delegation: bool,
     pub opencode_free_models: bool,

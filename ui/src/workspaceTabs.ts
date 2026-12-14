@@ -45,7 +45,7 @@ export function rememberWorkspace(state: RightPaneSessionState, scroll: TaskWork
     history: state.tabHistory.map(rightTabKey),
     expanded: Object.fromEntries([["files", [...state.filesToggled]], ...state.codeTabs.map((tab): [string, string[]] => [rightTabKey(tab), [...tab.toggled]])]),
     scroll, sourceModes, filesView: state.filesView, scope: state.scope, panelMax: state.panelMax,
-    treeViewport: state.treeViewport, ...(state.terminalTabOpen && state.terminalId ? { terminalId: state.terminalId } : {}) };
+    ...(state.treeViewport ? { treeViewport: state.treeViewport } : {}), ...(state.terminalTabOpen && state.terminalId ? { terminalId: state.terminalId } : {}) };
 }
 
 export function restoreWorkspace(saved: TaskWorkspace | undefined, pane: Pane | undefined): RightPaneSessionState {

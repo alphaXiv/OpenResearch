@@ -1,11 +1,10 @@
 use axum::http::StatusCode;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::{Command, Cx, ErrorBody, FileChanged, IntoErrorBody, Method};
 use crate::commands::up::{
-    api_rel_path, bad_request, blocking_api, confined_checkout_file, decode_project_file_text,
+    api_rel_path, bad_request, blocking_api, CheckoutRoot, confined_checkout_file, decode_project_file_text,
     file_version, file_version_on_disk, linked, manage_local_file, not_found, overleaf_live_target,
     paper_dir, reject_if_moving, resolve_checkout_root, resolve_project_tex, touches_git_dir,
     validated_absolute_file_path, validated_project_file_path, AbsoluteFileQuery, ApiError,
@@ -108,7 +107,7 @@ pub(crate) struct CodeTreeQuery {
 #[derive(Serialize, JsonSchema)]
 #[schemars(rename = "CodeTree")]
 pub(crate) struct CodeTreeListing {
-    pub(crate) root: &'static str,
+    pub(crate) root: CheckoutRoot,
     pub(crate) path: Option<String>,
     pub(crate) branch: Option<String>,
     pub(crate) entries: Vec<String>,
@@ -150,7 +149,7 @@ impl Command for CodeTree {
                     let sha = local::git::resolve_branch_commit(&root, name)?
                         .ok_or_else(|| not_found("branch"))?;
                     let entries = local::git::list_tree_files(&root, &sha)?;
-                    ("branch", Some(name.to_string()), entries)
+                    (CheckoutRoot::Branch, Some(name.to_string()), entries)
                 }
                 None => {
                     let branch = local::git::current_branch(&root);
@@ -209,9 +208,9 @@ impl Command for Get {
                     FilePresentation::Text | FilePresentation::Unknown
                 ) {
                     return if local::git::file_size_at(&root, &sha, &rel)?.is_some() {
-                        Ok(ProjectFileResponse::non_text(rel, "branch", presentation))
+                        Ok(ProjectFileResponse::non_text(rel, CheckoutRoot::Branch, presentation))
                     } else {
-                        Ok(ProjectFileResponse::missing(rel, "branch", presentation))
+                        Ok(ProjectFileResponse::missing(rel, CheckoutRoot::Branch, presentation))
                     };
                 }
                 return match local::git::file_bytes_at_capped(&root, &sha, &rel, FILE_READ_LIMIT)?
@@ -225,7 +224,7 @@ impl Command for Get {
                         };
                         Ok(ProjectFileResponse::text(
                             rel,
-                            "branch",
+                            CheckoutRoot::Branch,
                             content,
                             truncated,
                             binary,
@@ -233,7 +232,7 @@ impl Command for Get {
                             None,
                         ))
                     }
-                    None => Ok(ProjectFileResponse::missing(rel, "branch", presentation)),
+                    None => Ok(ProjectFileResponse::missing(rel, CheckoutRoot::Branch, presentation)),
                 };
             }
             let (root, root_kind) =
@@ -305,7 +304,7 @@ pub(crate) struct WriteFileRequest {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SavedFile {
     pub(crate) ok: bool,
-    pub(crate) root: &'static str,
+    pub(crate) root: CheckoutRoot,
     pub(crate) bytes_written: usize,
     pub(crate) version: String,
 }
@@ -354,7 +353,7 @@ impl Command for Write {
                 let project = local::resolve::resolve_project(&store, &id)?;
                 let (root, root_kind) =
                     resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
-                if req.session_id.is_some() && root_kind == "clone" {
+                if req.session_id.is_some() && root_kind == CheckoutRoot::Clone {
                     return Err(bad_request(
                         "this session's worktree is no longer available — reload the file",
                     ));
@@ -442,7 +441,7 @@ impl Command for Manage {
             let project = local::resolve::resolve_project(&store, &id)?;
             let (root, root_kind) =
                 resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
-            if req.session_id.is_some() && root_kind == "clone" {
+            if req.session_id.is_some() && root_kind == CheckoutRoot::Clone {
                 return Err(bad_request(
                     "this session's worktree is no longer available — reload the files",
                 ));
@@ -1048,7 +1047,7 @@ impl Command for ImportOverleafSession {
 #[derive(Serialize, JsonSchema)]
 pub(crate) struct OverleafLive {
     pub(crate) key: String,
-    pub(crate) status: Option<Value>,
+    pub(crate) status: Option<local::overleaf_live::Status>,
 }
 
 pub(crate) struct StartOverleafLive;
@@ -1082,7 +1081,7 @@ impl Command for StartOverleafLive {
             let (key, status) = local::overleaf_live::start(config, req.retry);
             Ok(OverleafLive {
                 key,
-                status: Some(status.json()),
+                status: Some(status),
             })
         })
         .await
@@ -1133,7 +1132,7 @@ impl Command for Absolute {
             let full = match crate::paths::canonicalize(&abs) {
                 Ok(p) => p,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Ok(ProjectFileResponse::missing(display, "abs", presentation))
+                    return Ok(ProjectFileResponse::missing(display, CheckoutRoot::Abs, presentation))
                 }
                 Err(e) => return Err(ApiError::from(anyhow!("read failed: {e}"))),
             };
@@ -1144,12 +1143,12 @@ impl Command for Absolute {
                 presentation,
                 FilePresentation::Text | FilePresentation::Unknown
             ) {
-                return Ok(ProjectFileResponse::non_text(display, "abs", presentation));
+                return Ok(ProjectFileResponse::non_text(display, CheckoutRoot::Abs, presentation));
             }
             let file = match std::fs::File::open(&full) {
                 Ok(f) => f,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                    return Ok(ProjectFileResponse::missing(display, "abs", presentation))
+                    return Ok(ProjectFileResponse::missing(display, CheckoutRoot::Abs, presentation))
                 }
                 Err(e) => return Err(ApiError::from(anyhow!("read failed: {e}"))),
             };
@@ -1167,7 +1166,7 @@ impl Command for Absolute {
             };
             Ok(ProjectFileResponse::text(
                 display,
-                "abs",
+                CheckoutRoot::Abs,
                 content,
                 truncated,
                 binary,

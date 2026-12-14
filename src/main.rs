@@ -1207,8 +1207,9 @@ pub enum FeedbackKind {
     Frustration,
 }
 
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq, schemars::JsonSchema)]
 #[value(rename_all = "lower")]
+#[serde(rename_all = "lowercase")]
 pub enum LitSource {
     /// alphaXiv (arXiv corpus: CS, math, physics, stats — the default).
     Alphaxiv,

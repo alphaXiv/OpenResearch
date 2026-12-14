@@ -7,10 +7,15 @@ use crate::error::{anyhow, Result};
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceState {
+    #[schemars(schema_with = "version_one")]
     pub version: u32,
     pub last_task_id: Option<String>,
     pub last_location: Option<String>,
     pub tasks: BTreeMap<String, TaskWorkspace>,
+}
+
+fn version_one(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({ "type": "integer", "const": 1 })
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]

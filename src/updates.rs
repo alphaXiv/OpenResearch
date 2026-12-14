@@ -408,7 +408,35 @@ pub enum InstallChannel {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(rename = "InstallChannel")]
+pub enum InstallKind {
+    Installer,
+    #[serde(rename = "app-bundle")]
+    AppBundle,
+    AppImage,
+    Portable,
+    Cargo,
+    Homebrew,
+    Nix,
+    Unknown,
+}
+
 impl InstallChannel {
+    pub fn kind(&self) -> InstallKind {
+        match self {
+            InstallChannel::Installer { .. } => InstallKind::Installer,
+            InstallChannel::AppBundle(_) => InstallKind::AppBundle,
+            InstallChannel::AppImage(_) => InstallKind::AppImage,
+            InstallChannel::Portable(_) => InstallKind::Portable,
+            InstallChannel::Cargo => InstallKind::Cargo,
+            InstallChannel::Homebrew => InstallKind::Homebrew,
+            InstallChannel::Nix => InstallKind::Nix,
+            InstallChannel::Unknown => InstallKind::Unknown,
+        }
+    }
+
     pub fn as_str(&self) -> &'static str {
         match self {
             InstallChannel::Installer { .. } => "installer",
@@ -1214,7 +1242,7 @@ pub struct UpdateStatus {
     pub current: String,
     pub latest: Option<String>,
     pub latest_tag: Option<String>,
-    pub channel: &'static str,
+    pub channel: InstallKind,
     pub release_channel: ReleaseChannel,
     pub release_channels_available: bool,
     pub waiting_for_stable: bool,
@@ -1310,7 +1338,7 @@ pub fn status() -> UpdateStatus {
                 v.to_string()
             }
         }),
-        channel: channel.map(InstallChannel::as_str).unwrap_or("unknown"),
+        channel: channel.map_or(InstallKind::Unknown, InstallChannel::kind),
         release_channel: crate::telemetry::update_channel(),
         release_channels_available: desktop,
         self_updates: channel.map(InstallChannel::self_updates).unwrap_or(false),

@@ -145,6 +145,7 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
                 ? "download"
                 : "text"
               : (metadata?.presentation ?? "download"),
+            version: null,
           };
         };
         const fromCheckout = async (): Promise<api.ProjectFile | null> => {

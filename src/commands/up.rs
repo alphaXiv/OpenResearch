@@ -2359,11 +2359,20 @@ async fn blocking_api<T: Send + 'static>(
 
 const FILE_READ_LIMIT: u64 = 512 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum CheckoutRoot {
+    Worktree,
+    Clone,
+    Branch,
+    Abs,
+}
+
 fn resolve_checkout_root(
     store: &Store,
     project: &local::model::LocalProject,
     session_id: Option<&str>,
-) -> std::result::Result<(std::path::PathBuf, &'static str), ApiError> {
+) -> std::result::Result<(std::path::PathBuf, CheckoutRoot), ApiError> {
     let session_id = session_id.map(str::trim).filter(|s| !s.is_empty());
     let worktree = match session_id {
         Some(s) => {
@@ -2381,11 +2390,11 @@ fn resolve_checkout_root(
         None => None,
     };
     match worktree {
-        Some(r) => Ok((r, "worktree")),
+        Some(r) => Ok((r, CheckoutRoot::Worktree)),
         None => Ok((
             crate::paths::canonicalize(&project.repo_path)
                 .map_err(|e| ApiError::from(anyhow!("repo clone unavailable: {e}")))?,
-            "clone",
+            CheckoutRoot::Clone,
         )),
     }
 }
@@ -2407,7 +2416,7 @@ pub(crate) struct ProjectFileResponse {
     truncated: bool,
     binary: bool,
     not_found: bool,
-    root: &'static str,
+    root: CheckoutRoot,
     presentation: local::files::FilePresentation,
     version: Option<String>,
 }
@@ -2415,7 +2424,7 @@ pub(crate) struct ProjectFileResponse {
 impl ProjectFileResponse {
     fn missing(
         path: String,
-        root: &'static str,
+        root: CheckoutRoot,
         presentation: local::files::FilePresentation,
     ) -> Self {
         Self {
@@ -2432,7 +2441,7 @@ impl ProjectFileResponse {
 
     fn non_text(
         path: String,
-        root: &'static str,
+        root: CheckoutRoot,
         presentation: local::files::FilePresentation,
     ) -> Self {
         Self {
@@ -2449,7 +2458,7 @@ impl ProjectFileResponse {
 
     fn text(
         path: String,
-        root: &'static str,
+        root: CheckoutRoot,
         content: String,
         truncated: bool,
         binary: bool,
@@ -2825,7 +2834,7 @@ fn resolve_project_tex(
     let store = Store::open()?;
     let project = local::resolve::resolve_project(&store, id)?;
     let (root, root_kind) = resolve_checkout_root(&store, &project, session_id)?;
-    if session_id.is_some() && root_kind == "clone" {
+    if session_id.is_some() && root_kind == CheckoutRoot::Clone {
         return Err(bad_request(
             "this session's worktree is no longer available — reload the file",
         ));
@@ -3668,6 +3677,7 @@ async fn restart_after_update(
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StoredAgentSelectionReq {
     profile: Option<String>,
+    #[schemars(with = "crate::local::harness::HarnessId")]
     harness: String,
     model: Option<String>,
     service_tier: Option<String>,

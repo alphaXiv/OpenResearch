@@ -179,6 +179,7 @@ const BOTTLENECK_REPORT: &str =
 #[serde(rename_all = "camelCase")]
 pub struct DemoSelection {
     pub profile: Option<String>,
+    #[schemars(with = "crate::local::harness::HarnessId")]
     pub harness: String,
     pub model: Option<String>,
     pub permission_mode: Option<String>,

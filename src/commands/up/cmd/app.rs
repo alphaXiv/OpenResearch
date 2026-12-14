@@ -106,6 +106,7 @@ impl Command for FileManager {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CompleteOnboardingReq {
     profile: Option<String>,
+    #[schemars(with = "crate::local::harness::HarnessId")]
     harness: String,
     model: Option<String>,
     permission_mode: Option<String>,

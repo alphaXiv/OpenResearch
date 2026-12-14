@@ -1342,7 +1342,9 @@
       },
       "output": {
         "type": "array",
-        "items": true
+        "items": {
+          "$ref": "#/outputs/EngineHost"
+        }
       }
     },
     {
@@ -1446,7 +1448,9 @@
       "input": {
         "in": "none"
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/EngineHost"
+      }
     },
     {
       "name": "compute.saveHf",
@@ -5805,7 +5809,7 @@
             "null"
           ],
           "items": {
-            "type": "string"
+            "$ref": "#/outputs/LitSource"
           }
         }
       },
@@ -5973,6 +5977,15 @@
         "models"
       ]
     },
+    "CheckoutRoot": {
+      "type": "string",
+      "enum": [
+        "worktree",
+        "clone",
+        "branch",
+        "abs"
+      ]
+    },
     "CitedMessage": {
       "type": "object",
       "properties": {
@@ -6010,7 +6023,7 @@
       "type": "object",
       "properties": {
         "root": {
-          "type": "string"
+          "$ref": "#/outputs/CheckoutRoot"
         },
         "path": {
           "type": [
@@ -6046,7 +6059,7 @@
       "type": "object",
       "properties": {
         "backend": {
-          "type": "string"
+          "$ref": "#/outputs/ComputeTargetId"
         },
         "flavor": {
           "type": [
@@ -6220,6 +6233,21 @@
         "runs",
         "others",
         "gpus"
+      ]
+    },
+    "ComputeTargetId": {
+      "type": "string",
+      "enum": [
+        "local",
+        "tinker",
+        "hf",
+        "modal",
+        "k8s",
+        "ssh",
+        "slurm",
+        "ray",
+        "vercel",
+        "openresearch"
       ]
     },
     "ConnectedModel": {
@@ -6484,7 +6512,8 @@
             "null"
           ],
           "format": "uint64",
-          "minimum": 0
+          "minimum": 0,
+          "x-nullable": true
         },
         "sameFilesystem": {
           "type": [
@@ -6538,7 +6567,8 @@
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-nullable": true
         }
       },
       "required": [
@@ -6555,7 +6585,7 @@
           ]
         },
         "harness": {
-          "type": "string"
+          "$ref": "#/outputs/HarnessId"
         },
         "model": {
           "type": [
@@ -6656,6 +6686,56 @@
     },
     "Done2": {
       "type": "object"
+    },
+    "EngineHost": {
+      "type": "object",
+      "properties": {
+        "alias": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/outputs/HostStatus"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/HostAuthClass"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sinceMs": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "nextRetryMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "alias",
+        "root",
+        "status",
+        "class",
+        "sinceMs",
+        "nextRetryMs",
+        "cause"
+      ]
     },
     "EnvSettings": {
       "type": "object",
@@ -6961,6 +7041,13 @@
         "download"
       ]
     },
+    "GitConfigScope": {
+      "type": "string",
+      "enum": [
+        "local",
+        "global"
+      ]
+    },
     "GitIdentity": {
       "type": "object",
       "properties": {
@@ -6977,15 +7064,23 @@
           ]
         },
         "nameSource": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/outputs/GitConfigScope"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "emailSource": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/outputs/GitConfigScope"
+            },
+            {
+              "type": "null"
+            }
           ]
         }
       },
@@ -7048,6 +7143,16 @@
         "userEmail",
         "ghInstalled",
         "githubAuthenticated"
+      ]
+    },
+    "GitState": {
+      "type": "string",
+      "enum": [
+        "notRepository",
+        "unborn",
+        "ready",
+        "detached",
+        "invalid"
       ]
     },
     "GithubLogin": {
@@ -7134,6 +7239,41 @@
         "syncStatus"
       ]
     },
+    "GlobalWorkspaceState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lastLocation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "railOpen": {
+          "type": "boolean"
+        },
+        "panelWidth": {
+          "type": "number",
+          "format": "double"
+        },
+        "railWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "experimentsView": {
+          "$ref": "#/outputs/WorkspaceExperimentsView"
+        }
+      },
+      "required": [
+        "lastLocation",
+        "railOpen",
+        "panelWidth",
+        "experimentsView"
+      ]
+    },
     "HarnessAuthState": {
       "type": "string",
       "enum": [
@@ -7141,6 +7281,24 @@
         "needsLogin",
         "unknown",
         "unsupported"
+      ]
+    },
+    "HarnessId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex",
+            "opencode",
+            "cursor",
+            "antigravity"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^acp:"
+        }
       ]
     },
     "HfOrg": {
@@ -7268,6 +7426,36 @@
         "namespaceSource",
         "namespaceError",
         "orgs"
+      ]
+    },
+    "HostAuthClass": {
+      "type": "string",
+      "enum": [
+        "key",
+        "interactive"
+      ]
+    },
+    "HostStatus": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "connecting",
+        "live",
+        "backoff",
+        "needs_auth"
+      ]
+    },
+    "InstallChannel": {
+      "type": "string",
+      "enum": [
+        "installer",
+        "app-bundle",
+        "appimage",
+        "portable",
+        "cargo",
+        "homebrew",
+        "nix",
+        "unknown"
       ]
     },
     "InstalledCli": {
@@ -7509,6 +7697,30 @@
       },
       "required": [
         "templates"
+      ]
+    },
+    "LitSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "alphaxiv",
+          "description": "alphaXiv (arXiv corpus: CS, math, physics, stats — the default)."
+        },
+        {
+          "type": "string",
+          "const": "openalex",
+          "description": "OpenAlex (general scholarly graph across all disciplines)."
+        },
+        {
+          "type": "string",
+          "const": "biorxiv",
+          "description": "bioRxiv biology preprints (searched via OpenAlex, fetched via bioRxiv)."
+        },
+        {
+          "type": "string",
+          "const": "pubmed",
+          "description": "PubMed biomedical literature (NCBI E-utilities)."
+        }
       ]
     },
     "LitSourcesSettings": {
@@ -8093,13 +8305,14 @@
           }
         },
         "sshKeyStatus": {
-          "type": "string"
+          "$ref": "#/outputs/SshKeyStatus"
         },
         "sshKeyPath": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-nullable": true
         },
         "sshKeyToAdd": {
           "anyOf": [
@@ -8109,7 +8322,8 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "x-nullable": true
         },
         "error": {
           "type": [
@@ -8206,11 +8420,57 @@
         "key": {
           "type": "string"
         },
-        "status": true
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/OverleafLiveStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       },
       "required": [
         "key",
         "status"
+      ]
+    },
+    "OverleafLiveState": {
+      "type": "string",
+      "enum": [
+        "connecting",
+        "live",
+        "stopped"
+      ]
+    },
+    "OverleafLiveStatus": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/outputs/OverleafLiveState"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "needsSession": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "error",
+        "needsSession",
+        "note"
       ]
     },
     "OverleafRemote": {
@@ -8706,7 +8966,7 @@
           "type": "boolean"
         },
         "root": {
-          "type": "string"
+          "$ref": "#/outputs/CheckoutRoot"
         },
         "presentation": {
           "$ref": "#/outputs/FilePresentation"
@@ -8887,22 +9147,28 @@
           ]
         },
         "gitState": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/outputs/GitState"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "githubOwner": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-nullable": true
         },
         "githubRepo": {
           "type": [
             "string",
             "null"
-          ]
+          ],
+          "x-nullable": true
         }
       },
       "required": [
@@ -8986,7 +9252,7 @@
             "null"
           ],
           "items": {
-            "type": "string"
+            "$ref": "#/outputs/LitSource"
           }
         },
         "slurm": {
@@ -9203,7 +9469,9 @@
       "properties": {
         "hosts": {
           "type": "array",
-          "items": true
+          "items": {
+            "$ref": "#/outputs/SshHost"
+          }
         }
       },
       "required": [
@@ -9743,7 +10011,7 @@
           "type": "boolean"
         },
         "root": {
-          "type": "string"
+          "$ref": "#/outputs/CheckoutRoot"
         },
         "bytesWritten": {
           "type": "integer",
@@ -10167,7 +10435,9 @@
         },
         "hosts": {
           "type": "array",
-          "items": true
+          "items": {
+            "$ref": "#/outputs/SshHost"
+          }
         }
       },
       "required": [
@@ -10245,6 +10515,95 @@
         "container"
       ]
     },
+    "SshHost": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "hostname": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "user": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "port": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "identityFile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "saved": {
+          "type": "boolean"
+        },
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "container": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-nullable": true
+        },
+        "remoteRoot": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-nullable": true
+        },
+        "keepRemoteRuns": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "masterRunning": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "lastTest": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SshPreflight"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
+    "SshKeyStatus": {
+      "type": "string",
+      "enum": [
+        "matched",
+        "no_local_match",
+        "none_registered",
+        "unknown"
+      ]
+    },
     "SshKeyToAdd": {
       "type": "object",
       "properties": {
@@ -10274,12 +10633,48 @@
         "running"
       ]
     },
+    "SshPreflight": {
+      "type": "object",
+      "properties": {
+        "reachable": {
+          "type": "boolean"
+        },
+        "toolsFound": {
+          "type": "boolean"
+        },
+        "missingTools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "testedAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "reachable",
+        "toolsFound",
+        "missingTools",
+        "error",
+        "testedAt"
+      ]
+    },
     "SshSettings": {
       "type": "object",
       "properties": {
         "hosts": {
           "type": "array",
-          "items": true
+          "items": {
+            "$ref": "#/outputs/SshHost"
+          }
         },
         "defaultHost": {
           "type": [
@@ -10344,7 +10739,7 @@
           ]
         },
         "harness": {
-          "type": "string"
+          "$ref": "#/outputs/HarnessId"
         },
         "model": {
           "type": [
@@ -11617,7 +12012,9 @@
                 "key": {
                   "type": "string"
                 },
-                "status": true
+                "status": {
+                  "$ref": "#/outputs/OverleafLiveStatus"
+                }
               },
               "required": [
                 "key",
@@ -11795,7 +12192,9 @@
               "type": "string",
               "const": "host.updated"
             },
-            "data": true
+            "data": {
+              "$ref": "#/outputs/EngineHost"
+            }
           },
           "required": [
             "event",
@@ -11823,7 +12222,16 @@
             }
           ]
         },
-        "workspace": true,
+        "workspace": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/GlobalWorkspaceState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nestedDelegation": {
           "type": "boolean"
         },
@@ -11988,7 +12396,7 @@
           ]
         },
         "channel": {
-          "type": "string"
+          "$ref": "#/outputs/InstallChannel"
         },
         "releaseChannel": {
           "$ref": "#/outputs/ReleaseChannel"
@@ -12320,6 +12728,13 @@
         "trackio"
       ]
     },
+    "WorkspaceExperimentsView": {
+      "type": "string",
+      "enum": [
+        "tree",
+        "table"
+      ]
+    },
     "WorkspaceFileSource": {
       "type": "string",
       "enum": [
@@ -12545,8 +12960,7 @@
       "properties": {
         "version": {
           "type": "integer",
-          "format": "uint32",
-          "minimum": 0
+          "const": 1
         },
         "lastTaskId": {
           "type": [
@@ -12977,7 +13391,7 @@
             "null"
           ],
           "items": {
-            "type": "string"
+            "$ref": "#/inputs/LitSource"
           }
         }
       }
@@ -13291,7 +13705,7 @@
           ]
         },
         "harness": {
-          "type": "string"
+          "$ref": "#/inputs/HarnessId"
         },
         "model": {
           "type": [
@@ -13348,7 +13762,7 @@
       "type": "object",
       "properties": {
         "backend": {
-          "type": "string"
+          "$ref": "#/inputs/ComputeTargetId"
         },
         "flavor": {
           "type": [
@@ -13359,6 +13773,21 @@
       },
       "required": [
         "backend"
+      ]
+    },
+    "ComputeTargetId": {
+      "type": "string",
+      "enum": [
+        "local",
+        "tinker",
+        "hf",
+        "modal",
+        "k8s",
+        "ssh",
+        "slurm",
+        "ray",
+        "vercel",
+        "openresearch"
       ]
     },
     "ControlSwarmBody": {
@@ -13797,6 +14226,40 @@
         "messageId"
       ]
     },
+    "GlobalWorkspaceState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lastLocation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "railOpen": {
+          "type": "boolean"
+        },
+        "panelWidth": {
+          "type": "number",
+          "format": "double"
+        },
+        "railWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "experimentsView": {
+          "$ref": "#/inputs/WorkspaceExperimentsView"
+        }
+      },
+      "required": [
+        "railOpen",
+        "panelWidth",
+        "experimentsView"
+      ]
+    },
     "GpusQuery": {
       "type": "object",
       "properties": {
@@ -13806,6 +14269,24 @@
       },
       "required": [
         "backend"
+      ]
+    },
+    "HarnessId": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex",
+            "opencode",
+            "cursor",
+            "antigravity"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^acp:"
+        }
       ]
     },
     "HarnessQuery": {
@@ -13882,6 +14363,30 @@
       },
       "required": [
         "stopped"
+      ]
+    },
+    "LitSource": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "alphaxiv",
+          "description": "alphaXiv (arXiv corpus: CS, math, physics, stats — the default)."
+        },
+        {
+          "type": "string",
+          "const": "openalex",
+          "description": "OpenAlex (general scholarly graph across all disciplines)."
+        },
+        {
+          "type": "string",
+          "const": "biorxiv",
+          "description": "bioRxiv biology preprints (searched via OpenAlex, fetched via bioRxiv)."
+        },
+        {
+          "type": "string",
+          "const": "pubmed",
+          "description": "PubMed biomedical literature (NCBI E-utilities)."
+        }
       ]
     },
     "LitSourcesSettings": {
@@ -14103,7 +14608,7 @@
             "null"
           ],
           "items": {
-            "type": "string"
+            "$ref": "#/inputs/LitSource"
           },
           "default": null
         }
@@ -14563,7 +15068,7 @@
             "null"
           ],
           "items": {
-            "type": "string"
+            "$ref": "#/inputs/LitSource"
           },
           "default": null
         },
@@ -14803,6 +15308,13 @@
       },
       "required": [
         "attempt"
+      ]
+    },
+    "RunBannerLevel": {
+      "type": "string",
+      "enum": [
+        "line",
+        "strip"
       ]
     },
     "RunFilter": {
@@ -15306,7 +15818,16 @@
             }
           ]
         },
-        "workspace": true,
+        "workspace": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/GlobalWorkspaceState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "nestedDelegation": {
           "type": [
             "boolean",
@@ -15372,9 +15893,13 @@
         },
         "modelSightings": true,
         "runBanner": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/inputs/RunBannerLevel"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "runWatching": {
@@ -15638,7 +16163,7 @@
           ]
         },
         "harness": {
-          "type": "string"
+          "$ref": "#/inputs/HarnessId"
         },
         "model": {
           "type": [
@@ -15977,6 +16502,13 @@
         "trackio"
       ]
     },
+    "WorkspaceExperimentsView": {
+      "type": "string",
+      "enum": [
+        "tree",
+        "table"
+      ]
+    },
     "WorkspaceFileSource": {
       "type": "string",
       "enum": [
@@ -16201,8 +16733,7 @@
       "properties": {
         "version": {
           "type": "integer",
-          "format": "uint32",
-          "minimum": 0
+          "const": 1
         },
         "lastTaskId": {
           "type": [

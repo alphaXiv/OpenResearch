@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use super::projects::Project;
 use super::{Command, Cx, Method, ENGINE_BODY_LIMIT};
 use crate::commands::up::{
-    api_v2, bad_request, blocking_api, check_agent, delete_project_inner, diff_json,
+    api_v2, bad_request, blocking_api, check_agent, CheckoutRoot, delete_project_inner, diff_json,
     harnesses_payload, new_chat_settings, not_found, present_nullable_string, project_settings,
     reject_if_moving, reject_if_stopping, report_routes, resolve_checkout_root,
     session_checkout_root, sidebar_row_json, sidebar_session_json, sidebar_totals, swarm,
@@ -231,6 +231,7 @@ pub(crate) struct NewChat {
     pub(crate) plan_mode: bool,
     pub(crate) reasoning_level: Option<String>,
     #[serde(default)]
+    #[schemars(with = "Option<Vec<crate::LitSource>>")]
     pub(crate) disabled_lit_sources: Option<Vec<String>>,
 }
 
@@ -999,11 +1000,11 @@ impl Command for Worktree {
                 .ok_or_else(|| not_found("chat session"))?;
             let project = local::resolve::resolve_project(&store, &session.project_id)?;
             let (root, root_kind) = resolve_checkout_root(&store, &project, Some(&id))?;
-            if root_kind != "worktree" {
+            if root_kind != CheckoutRoot::Worktree {
                 return Ok(ChatWorktree::Missing(NoWorktree { exists: false }));
             }
             let branch = local::git::current_branch(&root);
-            let baseline = project.baseline_branch.clone();
+            let baseline = project.baseline_branch;
             let base = local::git::merge_base(&root, &baseline, "HEAD")?
                 .unwrap_or_else(|| "HEAD".to_string());
             let files = local::git::changed_files(&root, &base)?;
@@ -2430,6 +2431,7 @@ impl Command for Respond {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChatLitSourceSettings {
+    #[schemars(with = "Option<Vec<crate::LitSource>>")]
     disabled_lit_sources: Option<Vec<String>>,
 }
 

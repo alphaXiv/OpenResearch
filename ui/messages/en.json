@@ -1224,7 +1224,6 @@
   "file_viewer_deleted_on_disk": "This file was deleted on disk. Your edits have not been discarded.",
   "file_viewer_reload_from_disk": "Reload from disk",
   "file_viewer_overwrite_disk_file": "Overwrite disk file",
-  "file_viewer_update_remote_to_edit_safely": "Update orx on the remote machine to edit this file safely.",
   "file_viewer_discard_unsaved_changes": "Discard unsaved changes and close this file?",
   "file_viewer_pdf_out_of_date": "Compiled PDF is out of date",
   "file_viewer_show_compiled_pdf": "Show compiled PDF",

@@ -1224,7 +1224,6 @@
   "file_viewer_deleted_on_disk": "Tệp này đã bị xóa trên đĩa. Các chỉnh sửa của bạn chưa bị hủy.",
   "file_viewer_reload_from_disk": "Tải lại từ đĩa",
   "file_viewer_overwrite_disk_file": "Ghi đè tệp trên đĩa",
-  "file_viewer_update_remote_to_edit_safely": "Cập nhật orx trên máy từ xa để chỉnh sửa tệp này một cách an toàn.",
   "file_viewer_discard_unsaved_changes": "Hủy các thay đổi chưa được lưu và đóng tệp này?",
   "file_viewer_pdf_out_of_date": "PDF đã biên dịch đã lỗi thời",
   "file_viewer_show_compiled_pdf": "Hiển thị PDF đã biên dịch",

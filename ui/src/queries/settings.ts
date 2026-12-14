@@ -451,7 +451,13 @@ export const mutUpdateUiState = mutations.define({
     const before = ws.queryClient.getQueryData(options.queryKey);
     if (!before) return;
     const fields = Object.keys(changes) as (keyof UiStatePatch)[];
-    ws.setScopedQueryData(options.queryKey, (state) => state && { ...state, ...changes });
+    ws.setScopedQueryData(options.queryKey, (state) => state && {
+      ...state,
+      ...changes,
+      preferredAgent: changes.preferredAgent
+        ? { profile: null, model: null, serviceTier: null, permissionMode: null, reasoningLevel: null, ...changes.preferredAgent }
+        : state.preferredAgent,
+    });
     void ws.queryClient.cancelQueries({ queryKey: options.queryKey, exact: true });
     helpers(ws.queryClient).refetchOnSettled(options);
     const shown = ws.queryClient.getQueryData(options.queryKey);

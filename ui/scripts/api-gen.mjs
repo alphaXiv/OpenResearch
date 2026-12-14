@@ -87,6 +87,7 @@ function ts(s) {
 
 function one(type, s) {
   if (type === "integer" || type === "number") return "number";
+  if (type === "string" && /^\^[\w:.-]+$/.test(s.pattern ?? "")) return `\`${s.pattern.slice(1)}\${string}\``;
   if (type === "string" || type === "boolean" || type === "null") return type;
   if (type === "array") return s.prefixItems ? `[${s.prefixItems.map(ts).join(", ")}]` : `${wrap(ts(s.items))}[]`;
   const fields = fieldsOf(s);
@@ -95,9 +96,19 @@ function one(type, s) {
   return "Record<string, never>";
 }
 
+let omitted = false;
+
+function present(s) {
+  if (!omitted || s["x-nullable"]) return s;
+  if (Array.isArray(s.type) && s.type.includes("null")) return { ...s, type: s.type.filter((type) => type !== "null") };
+  if (s.anyOf?.some((member) => member.type === "null")) return { ...s, anyOf: s.anyOf.filter((member) => member.type !== "null") };
+  return s;
+}
+
 function fieldsOf(s) {
   const required = new Set(s.required ?? []);
-  return Object.entries(s.properties ?? {}).map(([name, field]) => `${key(name)}${required.has(name) ? "" : "?"}: ${ts(field)};`);
+  return Object.entries(s.properties ?? {}).map(([name, field]) =>
+    required.has(name) ? `${key(name)}: ${ts(field)};` : `${key(name)}?: ${ts(present(field))};`);
 }
 
 function declare(name, s) {
@@ -109,7 +120,11 @@ function declare(name, s) {
 }
 
 const declarations = [];
-for (const [name, definition] of Object.entries(schema.outputs)) declarations.push(declare(name, definition));
+for (const [name, definition] of Object.entries(schema.outputs)) {
+  omitted = names.inputs[name] !== name;
+  declarations.push(declare(name, definition));
+  omitted = false;
+}
 for (const [name, definition] of Object.entries(schema.inputs))
   if (names.inputs[name] !== name || !(name in schema.outputs)) declarations.push(declare(names.inputs[name], definition));
 

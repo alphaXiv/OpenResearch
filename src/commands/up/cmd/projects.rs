@@ -376,6 +376,7 @@ impl Command for Update {
 pub(crate) struct DeletedProject {
     pub(crate) ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-nullable" = true))]
     pub(crate) artifacts_error: Option<Option<String>>,
 }
 

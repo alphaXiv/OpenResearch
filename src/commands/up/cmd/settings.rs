@@ -322,6 +322,7 @@ pub(crate) struct DataDirValidation {
     #[serde(skip_serializing_if = "Option::is_none")]
     tree_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-nullable" = true))]
     free_bytes: Option<Option<u64>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     same_filesystem: Option<bool>,
@@ -1056,7 +1057,6 @@ pub(crate) struct SetUiStateReq {
     tour_completed: Option<bool>,
     #[serde(default)]
     preferred_agent: Option<StoredAgentSelectionReq>,
-    #[schemars(with = "Option<Value>")]
     workspace: Option<GlobalWorkspaceState>,
     nested_delegation: Option<bool>,
     opencode_free_models: Option<bool>,
@@ -1067,6 +1067,7 @@ pub(crate) struct SetUiStateReq {
     model_section_order: Option<Vec<String>>,
     collapsed_model_sections: Option<Vec<String>>,
     model_sightings: Option<Value>,
+    #[schemars(with = "Option<crate::store::RunBannerLevel>")]
     run_banner: Option<String>,
     run_watching: Option<bool>,
     status_for_new_chats: Option<bool>,

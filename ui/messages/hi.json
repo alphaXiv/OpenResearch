@@ -1224,7 +1224,6 @@
   "file_viewer_deleted_on_disk": "यह फ़ाइल डिस्क से हटा दी गई थी। आपके बदलाव मिटाए नहीं गए हैं।",
   "file_viewer_reload_from_disk": "डिस्क से फिर से लोड करें",
   "file_viewer_overwrite_disk_file": "डिस्क फ़ाइल अधिलेखित करें",
-  "file_viewer_update_remote_to_edit_safely": "इस फ़ाइल को सुरक्षित रूप से संपादित करने के लिए रिमोट मशीन पर orx अपडेट करें।",
   "file_viewer_discard_unsaved_changes": "सेव न किए गए बदलाव छोड़ें और यह फ़ाइल बंद करें?",
   "file_viewer_pdf_out_of_date": "कंपाइल की गई PDF पुरानी है",
   "file_viewer_show_compiled_pdf": "कंपाइल की गई PDF दिखाएं",

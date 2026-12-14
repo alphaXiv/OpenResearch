@@ -64,7 +64,10 @@ pub(crate) enum UiEvent {
         paths: Vec<String>,
     },
     #[serde(rename = "overleaf.live")]
-    OverleafLive { key: String, status: Value },
+    OverleafLive {
+        key: String,
+        status: crate::local::overleaf_live::Status,
+    },
     #[serde(rename = "update.status")]
     UpdateStatus(Value),
     #[serde(rename = "project.updated")]
@@ -86,7 +89,7 @@ pub(crate) enum UiEvent {
     #[serde(rename = "run.monitor")]
     RunMonitor(Value),
     #[serde(rename = "host.updated")]
-    HostUpdated(Value),
+    HostUpdated(crate::commands::up::api_v2::EngineHost),
 }
 
 impl UiEvent {

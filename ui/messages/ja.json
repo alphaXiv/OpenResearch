@@ -1224,7 +1224,6 @@
   "file_viewer_deleted_on_disk": "ディスク上のファイルが削除されました。編集内容は保持されています。",
   "file_viewer_reload_from_disk": "ディスクから再読み込み",
   "file_viewer_overwrite_disk_file": "ディスク上のファイルを上書き",
-  "file_viewer_update_remote_to_edit_safely": "このファイルを安全に編集するには、リモートコンピューターの orx を更新してください。",
   "file_viewer_discard_unsaved_changes": "未保存の変更を破棄してこのファイルを閉じますか？",
   "file_viewer_pdf_out_of_date": "コンパイル済み PDF が古くなっています",
   "file_viewer_show_compiled_pdf": "コンパイル済み PDF を表示",

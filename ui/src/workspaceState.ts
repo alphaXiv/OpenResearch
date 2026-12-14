@@ -1,44 +1,12 @@
-export type Pane =
-  | { kind: "home"; view: "experiments" | "files" | "artifacts" | "terminal" }
-  | { kind: "experiment"; experimentId: string; view: "overview" | "terminal" | "trackio"; runId?: string }
-  | { kind: "file"; path: string; source?: "repo" | "artifacts" | "abs"; sessionId?: string; ref?: string; line?: number; branchLabel?: string }
-  | { kind: "code"; experimentId: string; branch: string; view: "files" | "changes" }
-  | { kind: "plan"; sessionId: string; promptId: string }
-  | { kind: "subagent"; sessionId: string; spawnPartId: string }
-  | { kind: "side"; sessionId: string | null };
+import type { GlobalWorkspaceState, TaskWorkspace, WorkspacePane, WorkspaceState } from "./api.gen";
 
-export interface TaskWorkspace {
-  tabs: Pane[];
-  active: Pane | null;
-  previewKey: string | null;
-  history: string[];
-  expanded: Record<string, string[]>;
-  scroll: Record<string, { top: number; left: number }>;
-  sourceModes: Record<string, boolean>;
-  filesView: "files" | "changes";
-  scope: "agent" | "project";
-  panelMax: boolean;
-  treeViewport?: { x: number; y: number; zoom: number } | null;
-  terminalId?: string;
-}
-
-export interface ProjectWorkspace {
-  version: 1;
-  lastTaskId: string | null;
-  lastLocation: string | null;
-  tasks: Record<string, TaskWorkspace>;
-}
+export type { TaskWorkspace };
+export type Pane = WorkspacePane;
+export type ProjectWorkspace = WorkspaceState;
+export type GlobalWorkspace = GlobalWorkspaceState;
 
 export function getTaskWorkspace(workspace: ProjectWorkspace | null | undefined, key: string): TaskWorkspace | undefined {
   return workspace && Object.hasOwn(workspace.tasks, key) ? workspace.tasks[key] : undefined;
-}
-
-export interface GlobalWorkspace {
-  lastLocation: string | null;
-  railOpen: boolean;
-  panelWidth: number;
-  railWidth?: number;
-  experimentsView: "tree" | "table";
 }
 
 export const settingsTabs = ["general", "appearance", "settings", "agents", "compute", "integrations", "openresearch", "instances", "environment", "storage", "project"] as const;

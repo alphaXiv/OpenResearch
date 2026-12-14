@@ -16,7 +16,9 @@ const MANAGED_IGNORE_START: &str = "# >>> OpenResearch large-file exclusions >>>
 const MANAGED_IGNORE_END: &str = "# <<< OpenResearch large-file exclusions <<<";
 const PROJECT_TOO_LARGE: &str = "This project is too large to import. After excluding files 50 MB or larger, the remaining files exceed OpenResearch's 1 GB limit.";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(rename = "GitState")]
 pub enum RepositoryState {
     NotRepository,
     Unborn,
@@ -26,16 +28,6 @@ pub enum RepositoryState {
 }
 
 impl RepositoryState {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::NotRepository => "notRepository",
-            Self::Unborn => "unborn",
-            Self::Ready => "ready",
-            Self::Detached => "detached",
-            Self::Invalid => "invalid",
-        }
-    }
-
     pub fn is_initialized(self) -> bool {
         matches!(self, Self::Unborn | Self::Ready | Self::Detached)
     }
@@ -1092,13 +1084,21 @@ fn config_value(path: &Path, scope: &str, key: &str) -> Option<String> {
         .filter(|value| !value.trim().is_empty())
 }
 
+#[derive(Clone, Copy, Debug, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(rename = "GitConfigScope")]
+pub enum ConfigScope {
+    Local,
+    Global,
+}
+
 pub fn identity(
     path: &Path,
 ) -> (
     Option<String>,
     Option<String>,
-    Option<String>,
-    Option<String>,
+    Option<ConfigScope>,
+    Option<ConfigScope>,
 ) {
     let local_name = config_value(path, "--local", "user.name");
     let local_email = config_value(path, "--local", "user.email");
@@ -1110,19 +1110,17 @@ pub fn identity(
         .or_else(|| config_value(path, "--global", "user.email"));
     let name_source = name.as_ref().map(|_| {
         if local_name.is_some() {
-            "local"
+            ConfigScope::Local
         } else {
-            "global"
+            ConfigScope::Global
         }
-        .to_string()
     });
     let email_source = email.as_ref().map(|_| {
         if local_email.is_some() {
-            "local"
+            ConfigScope::Local
         } else {
-            "global"
+            ConfigScope::Global
         }
-        .to_string()
     });
     (name, email, name_source, email_source)
 }

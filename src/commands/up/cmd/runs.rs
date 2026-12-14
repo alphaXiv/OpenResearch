@@ -639,10 +639,10 @@ impl Command for Hosts {
     const PATH: &'static str = "/api/compute/hosts";
     type Path = ();
     type Input = ();
-    type Output = Vec<Value>;
+    type Output = Vec<api_v2::EngineHost>;
     type Error = ApiError;
 
-    async fn handle(_: Cx, (): (), (): ()) -> Result<Vec<Value>, ApiError> {
+    async fn handle(_: Cx, (): (), (): ()) -> Result<Vec<api_v2::EngineHost>, ApiError> {
         let api = api_v2::installed()?;
         let store = api.store();
         let hosts: Result<Vec<_>> = store
@@ -662,10 +662,10 @@ impl Command for RetryHost {
     const PATH: &'static str = "/api/compute/hosts/{alias}/retry";
     type Path = String;
     type Input = ();
-    type Output = Value;
+    type Output = api_v2::EngineHost;
     type Error = ApiError;
 
-    async fn handle(_: Cx, alias: String, (): ()) -> Result<Value, ApiError> {
+    async fn handle(_: Cx, alias: String, (): ()) -> Result<api_v2::EngineHost, ApiError> {
         use crate::engine::transport::{HostClass, Status};
         let api = api_v2::installed()?;
         let states = api.commands.host_states(&alias);

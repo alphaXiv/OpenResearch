@@ -1218,7 +1218,6 @@
   "file_viewer_deleted_on_disk": "此文件已从磁盘删除。您的编辑未被丢弃。",
   "file_viewer_reload_from_disk": "从磁盘重新加载",
   "file_viewer_overwrite_disk_file": "覆盖磁盘文件",
-  "file_viewer_update_remote_to_edit_safely": "请更新远程计算机上的 orx，以安全编辑此文件。",
   "file_viewer_discard_unsaved_changes": "要丢弃未保存的更改并关闭此文件吗？",
   "file_viewer_pdf_out_of_date": "已编译的 PDF 不是最新版本",
   "file_viewer_show_compiled_pdf": "显示已编译的 PDF",

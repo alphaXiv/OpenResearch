@@ -589,14 +589,44 @@ pub(super) async fn set_k8s_settings(req: SetK8sSettingsReq) -> Result<K8sSettin
     Ok(k8s_settings().await)
 }
 
-pub(super) fn list_ssh_hosts() -> Vec<Value> {
+#[derive(Clone, Default, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SshHost {
+    pub(crate) host: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hostname: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    port: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    identity_file: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    saved: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-nullable" = true))]
+    container: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-nullable" = true))]
+    remote_root: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    keep_remote_runs: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    master_running: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_test: Option<SshHostTest>,
+}
+
+pub(super) fn list_ssh_hosts() -> Vec<SshHost> {
     let Some(home) = crate::config::home_dir() else {
         return Vec::new();
     };
     ssh_hosts_in(&home)
 }
 
-pub(super) fn list_remote_hosts() -> Vec<Value> {
+pub(super) fn list_remote_hosts() -> Vec<SshHost> {
     let home = crate::config::home_dir().unwrap_or_default();
     let mut reader = SshHostReader::new(&home);
     reader.read_file(&crate::jobs::ssh::hosts::List::Remotes.path());
@@ -613,10 +643,8 @@ pub(super) fn list_remote_hosts() -> Vec<Value> {
             })
             .collect();
     for entry in &mut reader.hosts {
-        if let Some(host) = entry.get("host").and_then(Value::as_str) {
-            if let Some(command) = commands.get(host) {
-                entry["command"] = json!(command);
-            }
+        if let Some(command) = commands.get(&entry.host) {
+            entry.command = Some(command.clone());
         }
     }
     reader.hosts
@@ -624,11 +652,11 @@ pub(super) fn list_remote_hosts() -> Vec<Value> {
 
 const SSH_INCLUDE_MAX_DEPTH: usize = 16;
 
-fn ssh_hosts_in(home: &std::path::Path) -> Vec<Value> {
+fn ssh_hosts_in(home: &std::path::Path) -> Vec<SshHost> {
     let mut reader = SshHostReader::new(home);
     reader.read_file(&crate::jobs::ssh::hosts::List::Compute.path());
     for host in &mut reader.hosts {
-        host["saved"] = json!(true);
+        host.saved = true;
     }
     reader.read_file(&home.join(".ssh").join("config"));
     reader.hosts
@@ -636,7 +664,7 @@ fn ssh_hosts_in(home: &std::path::Path) -> Vec<Value> {
 
 struct SshHostReader<'a> {
     home: &'a std::path::Path,
-    hosts: Vec<Value>,
+    hosts: Vec<SshHost>,
     current: Vec<usize>,
     stack: Vec<std::path::PathBuf>,
 }
@@ -701,18 +729,16 @@ impl<'a> SshHostReader<'a> {
                 }
                 _ => {}
             }
-            let field = match key.as_str() {
-                "hostname" => "hostname",
-                "user" => "user",
-                "port" => "port",
-                "identityfile" => "identityFile",
+            let field: fn(&mut SshHost) -> &mut Option<String> = match key.as_str() {
+                "hostname" => |host| &mut host.hostname,
+                "user" => |host| &mut host.user,
+                "port" => |host| &mut host.port,
+                "identityfile" => |host| &mut host.identity_file,
                 _ => continue,
             };
             let value = args.join(" ");
             for &i in &self.current {
-                if self.hosts[i].get(field).is_none() {
-                    self.hosts[i][field] = json!(value);
-                }
+                field(&mut self.hosts[i]).get_or_insert_with(|| value.clone());
             }
         }
         self.current = enclosing;
@@ -720,14 +746,13 @@ impl<'a> SshHostReader<'a> {
     }
 
     fn host_index(&mut self, name: &str) -> usize {
-        if let Some(i) = self
-            .hosts
-            .iter()
-            .position(|h| h.get("host").and_then(Value::as_str) == Some(name))
-        {
+        if let Some(i) = self.hosts.iter().position(|h| h.host == name) {
             return i;
         }
-        self.hosts.push(json!({ "host": name }));
+        self.hosts.push(SshHost {
+            host: name.to_owned(),
+            ..Default::default()
+        });
         self.hosts.len() - 1
     }
 }
@@ -903,7 +928,7 @@ fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SshSettings {
-    hosts: Vec<Value>,
+    hosts: Vec<SshHost>,
     default_host: Option<String>,
 }
 
@@ -912,16 +937,11 @@ pub(super) async fn ssh_settings() -> Result<SshSettings, ApiError> {
         let mut hosts = list_ssh_hosts();
         let settings = crate::config::ssh_settings()?;
         for host in &mut hosts {
-            let options = host
-                .get("host")
-                .and_then(Value::as_str)
-                .and_then(|host| settings.hosts.get(host))
-                .cloned()
-                .unwrap_or_default();
-            host["container"] = json!(options.container);
-            host["remoteRoot"] = json!(options.remote_root);
-            host["keepRemoteRuns"] = json!(options.keep_remote_runs);
-            host["masterRunning"] = json!(host["host"].as_str().map(master_running));
+            let options = settings.hosts.get(&host.host).cloned().unwrap_or_default();
+            host.container = Some(options.container);
+            host.remote_root = Some(options.remote_root);
+            host.keep_remote_runs = Some(options.keep_remote_runs);
+            host.master_running = Some(master_running(&host.host));
         }
         let tests: HashMap<String, SshHostTest> = Store::open()
             .and_then(|s| s.host_tests())
@@ -933,14 +953,7 @@ pub(super) async fn ssh_settings() -> Result<SshSettings, ApiError> {
             .map(|t| (t.host.clone(), t))
             .collect();
         for h in &mut hosts {
-            let Some(t) = h
-                .get("host")
-                .and_then(Value::as_str)
-                .and_then(|a| tests.get(a))
-            else {
-                continue;
-            };
-            h["lastTest"] = json!(t);
+            h.last_test = tests.get(&h.host).cloned();
         }
         Ok(SshSettings {
             hosts,
@@ -1189,7 +1202,7 @@ fn remove_saved_host(list: crate::jobs::ssh::hosts::List, host: &str) -> Result<
     let known = list_ssh_hosts()
         .into_iter()
         .chain(list_remote_hosts())
-        .any(|entry| entry.get("host").and_then(Value::as_str) == Some(host));
+        .any(|entry| entry.host == host);
     if !known {
         if let Err(error) = crate::local::keychain::save(host, &Default::default()) {
             eprintln!("orx up: {error:#}");
@@ -1208,7 +1221,7 @@ pub(super) async fn remove_compute_host(host: String) -> Result<OkReply, ApiErro
 
 #[derive(Serialize, JsonSchema)]
 pub(crate) struct RemoteHosts {
-    hosts: Vec<Value>,
+    hosts: Vec<SshHost>,
 }
 
 pub(super) async fn remote_hosts() -> Result<RemoteHosts, ApiError> {
@@ -1263,13 +1276,10 @@ pub(super) async fn update_remote_host(
                             .is_some_and(|settings| settings.matched_remotes.contains(&existing));
                         crate::commands::up_remote::set_keeps_matched(&existing, false)?;
                         crate::commands::up_remote::set_keeps_matched(&block.host, keep)?;
-                        let known =
-                            list_ssh_hosts()
-                                .into_iter()
-                                .chain(list_remote_hosts())
-                                .any(|entry| {
-                                    entry.get("host").and_then(Value::as_str) == Some(&existing)
-                                });
+                        let known = list_ssh_hosts()
+                            .into_iter()
+                            .chain(list_remote_hosts())
+                            .any(|entry| entry.host == existing);
                         if !known {
                             if let Err(error) =
                                 crate::local::keychain::save(&existing, &Default::default())
@@ -1317,7 +1327,7 @@ pub(super) async fn require_saved_remote(host: &str) -> Result<(), ApiError> {
     let saved = tokio::task::spawn_blocking(move || {
         list_remote_hosts()
             .iter()
-            .any(|candidate| candidate.get("host").and_then(Value::as_str) == Some(&host))
+            .any(|candidate| candidate.host == host)
     })
     .await
     .map_err(|e| ApiError::from(anyhow!("ssh task failed: {e}")))?;
@@ -1332,10 +1342,7 @@ pub(super) async fn require_configured_ssh_host(host: &str) -> Result<(), ApiErr
     let hosts = tokio::task::spawn_blocking(list_ssh_hosts)
         .await
         .map_err(|e| ApiError::from(anyhow!("ssh task failed: {e}")))?;
-    if hosts
-        .iter()
-        .any(|candidate| candidate.get("host").and_then(Value::as_str) == Some(host))
-    {
+    if hosts.iter().any(|candidate| candidate.host == host) {
         Ok(())
     } else {
         Err(bad_request(
@@ -1397,7 +1404,7 @@ pub(crate) struct SlurmSettings {
     keep_remote_runs: bool,
     sbatch_args: Vec<String>,
     request_one_task: bool,
-    hosts: Vec<Value>,
+    hosts: Vec<SshHost>,
 }
 
 pub(super) fn slurm_settings_json() -> SlurmSettings {
@@ -2002,6 +2009,15 @@ pub(crate) struct SshKeyToAdd {
     fingerprint: Option<String>,
 }
 
+#[derive(Clone, Copy, PartialEq, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum SshKeyStatus {
+    Matched,
+    NoLocalMatch,
+    NoneRegistered,
+    Unknown,
+}
+
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OpenResearchSettings {
@@ -2009,10 +2025,12 @@ pub(crate) struct OpenResearchSettings {
     api_url: Option<String>,
     orgs: Vec<String>,
     organizations: Option<Vec<crate::client::Org>>,
-    ssh_key_status: &'static str,
+    ssh_key_status: SshKeyStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-nullable" = true))]
     ssh_key_path: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-nullable" = true))]
     ssh_key_to_add: Option<Option<SshKeyToAdd>>,
     error: Option<String>,
 }
@@ -2024,7 +2042,7 @@ pub(super) async fn openresearch_settings() -> Result<OpenResearchSettings, ApiE
             api_url: None,
             orgs: Vec::new(),
             organizations: None,
-            ssh_key_status: "unknown",
+            ssh_key_status: SshKeyStatus::Unknown,
             ssh_key_path: None,
             ssh_key_to_add: None,
             error: None,
@@ -2046,22 +2064,22 @@ pub(super) async fn openresearch_settings() -> Result<OpenResearchSettings, ApiE
             .map(tilde);
     };
     let ssh_key_status = match crate::local::ssh_identity::check(&creds).await {
-        KeyStatus::Matched { .. } => "matched",
+        KeyStatus::Matched { .. } => SshKeyStatus::Matched,
         KeyStatus::NoLocalMatch { local, .. } => {
             note_key(&local);
-            "no_local_match"
+            SshKeyStatus::NoLocalMatch
         }
         KeyStatus::NoneRegistered { local } => {
             note_key(&local);
-            "none_registered"
+            SshKeyStatus::NoneRegistered
         }
         KeyStatus::Unknown { reason } => {
             error.get_or_insert(reason);
-            "unknown"
+            SshKeyStatus::Unknown
         }
     };
     let ssh_key_to_add = match ssh_key_status {
-        "no_local_match" | "none_registered" => Some(SshKeyToAdd {
+        SshKeyStatus::NoLocalMatch | SshKeyStatus::NoneRegistered => Some(SshKeyToAdd {
             path: crate::commands::ssh_key::DEFAULT_KEY,
             fingerprint: crate::commands::ssh_key::default_key_fingerprint().await,
         }),

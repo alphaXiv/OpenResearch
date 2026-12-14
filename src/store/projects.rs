@@ -53,6 +53,7 @@ pub struct ProjectSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<StoredAgentSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Vec<crate::LitSource>>")]
     pub disabled_lit_sources: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "SlurmDefaults::is_empty")]
     pub slurm: SlurmDefaults,
@@ -83,6 +84,7 @@ impl SlurmDefaults {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ComputeDefault {
+    #[schemars(with = "crate::local::ComputeTargetId")]
     pub backend: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flavor: Option<String>,

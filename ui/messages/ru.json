@@ -1224,7 +1224,6 @@
   "file_viewer_deleted_on_disk": "Этот файл удалён с диска. Ваши правки не потеряны.",
   "file_viewer_reload_from_disk": "Перезагрузить с диска",
   "file_viewer_overwrite_disk_file": "Перезаписать файл на диске",
-  "file_viewer_update_remote_to_edit_safely": "Обновите orx на удалённой машине, чтобы безопасно редактировать этот файл.",
   "file_viewer_discard_unsaved_changes": "Отменить несохранённые изменения и закрыть файл?",
   "file_viewer_pdf_out_of_date": "Собранный PDF устарел",
   "file_viewer_show_compiled_pdf": "Показать собранный PDF",

@@ -887,20 +887,62 @@ async fn choose_flag(
     Ok(Json(json!({"flag": flag, "run": api.view(&run)?})))
 }
 
+#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(rename = "HostStatus")]
+pub(crate) enum HostStatusView {
+    Idle,
+    Connecting,
+    Live,
+    Backoff,
+    NeedsAuth,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum HostAuthClass {
+    Key,
+    Interactive,
+}
+
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct EngineHost {
+    alias: String,
+    root: String,
+    status: HostStatusView,
+    class: Option<HostAuthClass>,
+    since_ms: i64,
+    next_retry_ms: Option<i64>,
+    cause: Option<String>,
+}
+
 pub(crate) fn host_view(
     store: &Store,
     alias: &str,
     root: &str,
     state: &crate::engine::transport::HostState,
-) -> Result<Value> {
+) -> Result<EngineHost> {
     use crate::engine::transport::{HostClass, Status};
     let class = store.host_auth(alias)?.class;
-    Ok(json!({
-        "alias": alias, "root": root,
-        "status": match state.status { Status::Idle => "idle", Status::Connecting => "connecting", Status::Live => "live", Status::Backoff => "backoff", Status::NeedsAuth => "needs_auth" },
-        "class": class.map(|class| match class { HostClass::Key => "key", HostClass::Interactive => "interactive" }),
-        "sinceMs": state.since_ms, "nextRetryMs": state.next_retry_ms, "cause": state.cause,
-    }))
+    Ok(EngineHost {
+        alias: alias.to_owned(),
+        root: root.to_owned(),
+        status: match state.status {
+            Status::Idle => HostStatusView::Idle,
+            Status::Connecting => HostStatusView::Connecting,
+            Status::Live => HostStatusView::Live,
+            Status::Backoff => HostStatusView::Backoff,
+            Status::NeedsAuth => HostStatusView::NeedsAuth,
+        },
+        class: class.map(|class| match class {
+            HostClass::Key => HostAuthClass::Key,
+            HostClass::Interactive => HostAuthClass::Interactive,
+        }),
+        since_ms: state.since_ms,
+        next_retry_ms: state.next_retry_ms,
+        cause: state.cause.clone(),
+    })
 }
 
 async fn dashboard_pending_work(State(api): State<Arc<Api>>) -> super::ApiResult {

@@ -1223,7 +1223,6 @@
   "file_viewer_deleted_on_disk": "حُذف هذا الملف من القرص. لم تُتجاهل تعديلاتك.",
   "file_viewer_reload_from_disk": "إعادة التحميل من القرص",
   "file_viewer_overwrite_disk_file": "استبدال الملف على القرص",
-  "file_viewer_update_remote_to_edit_safely": "حدّث orx على الجهاز البعيد لتعديل هذا الملف بأمان.",
   "file_viewer_discard_unsaved_changes": "تجاهل التغييرات غير المحفوظة وإغلاق هذا الملف؟",
   "file_viewer_pdf_out_of_date": "ملف PDF المُجمَّع غير محدَّث",
   "file_viewer_show_compiled_pdf": "عرض ملف PDF المُجمَّع",

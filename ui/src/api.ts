@@ -9,7 +9,7 @@ import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
 import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
-import { commands, type SidebarCursor, type AgentIcon, type UserSkill, type ReleaseChannel, type ComputeGpus, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
+import { commands, type CompleteOnboardingReq as OnboardingSelection, type ComputeDefault, type ComputeTargetId, type HarnessId, type ProjectSettingsEdit, type RunBannerLevel, type StoredAgentSelectionReq as AgentSelection, type UiState, type SidebarCursor, type AgentIcon, type UserSkill, type ReleaseChannel, type ComputeGpus, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
 export type { LitSource };
 export type { AgentIcon, AgentIconColor, Instructions, LatexTemplate, UserSkill, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
 export type {
@@ -54,6 +54,38 @@ export type {
   TinkerSettings,
   VercelScopes,
   VercelSettings,
+} from "./api.gen";
+export type {
+  ProjectFile as AbsoluteFile,
+  CheckoutRoot,
+  CodeTree,
+  ComputeDefault,
+  ComputeTargetId,
+  EngineHost,
+  HarnessId,
+  HostStatus,
+  InstallChannel,
+  OpenResearchSettings,
+  OverleafLive,
+  OverleafLiveStatus,
+  ProjectFile,
+  ProjectGitStatus,
+  ProjectPathStatus,
+  ProjectSettings,
+  ProjectSettingsEdit,
+  RunBannerLevel,
+  SlurmDefaults,
+  SlurmSettings,
+  SshExecutionPreflight,
+  SshHost,
+  SshPreflight,
+  SshSettings,
+  StoredAgentSelectionReq as AgentSelection,
+  CompleteOnboardingReq as OnboardingSelection,
+  ChatLitSourceSettings as ChatLitSources,
+  UiState,
+  UpdateChanges as Changes,
+  UpdateStatus,
 } from "./api.gen";
 export type { DiffPayload, LocalExperiment as Experiment, TrackioMetric, TrackioPoint, TrackioPreflight, TrackioRunMetrics, TrackioRuns } from "./api.gen";
 export type { ArtifactEntry, FileActionResult, FilePresentation, LatexCompileResult, LatexEngine, OverleafLink, OverleafSettings, OverleafState, OverleafSyncResult, PaperHit, ProjectArtifacts, ProjectStarterPrompts, PublicProject, PublishedProject, ResolvedPaper, StarterPrompt } from "./api.gen";
@@ -158,41 +190,10 @@ export class FieldErrors extends RejectedResponseError {
   }
 }
 
-export interface OnboardingSelection {
-  harness: HarnessId;
-  profile?: string | null;
-  model: string | null;
-  serviceTier?: string | null;
-  permissionMode: string | null;
-  reasoningLevel: string | null;
-}
-
-export type AgentSelection = OnboardingSelection;
-
-export interface UiState {
-  workspace: GlobalWorkspace | null;
-  onboardingCompleted: boolean;
-  tourCompleted: boolean;
-  preferredAgent: AgentSelection | null;
-  nestedDelegation: boolean;
-  opencodeFreeModels: boolean;
-  runWatching?: boolean;
-  statusForNewChats?: boolean;
-  opencodeReviewModel: string | null;
-  favoriteModels: string[];
-  hiddenModels: string[];
-  hiddenAgents: string[];
-  modelSectionOrder: string[];
-  collapsedModelSections: string[];
-  runBanner?: RunBannerLevel;
-  seenNudges?: string[];
-  createdAt?: number | null;
-  machineIcon?: AgentIcon | null;
-  machineNames?: Record<string, string>;
-}
 
 
-export type RunBannerLevel = "line" | "strip";
+
+
 
 export interface ChatReport {
   body: string | null;
@@ -214,18 +215,6 @@ export interface ChatReportRoute {
 export type ChatReportChoice = { same: true } | ChatReportRoute;
 
 
-export interface ProjectPathStatus {
-  gitVersion: string | null;
-  gitInstallable?: boolean;
-  resolvedPath: string | null;
-  exists: boolean | null;
-  directory: boolean | null;
-  empty: boolean | null;
-  initialized: boolean | null;
-  gitState?: "notRepository" | "unborn" | "ready" | "detached" | "invalid" | null;
-  githubOwner?: string | null;
-  githubRepo?: string | null;
-}
 
 
 
@@ -249,19 +238,8 @@ export type LogPage =
   }
   | { kind: "reset"; info: { ident: LogIdent; len: number } | null };
 
-export type HostStatus = "idle" | "connecting" | "live" | "backoff" | "needs_auth";
 
-export interface EngineHost {
-  alias: string;
-  root: string;
-  status: HostStatus;
-  class: "key" | "interactive" | null;
-  sinceMs: number;
-  nextRetryMs: number | null;
-  cause: string | null;
-}
 
-export type CheckoutRoot = "worktree" | "clone" | "branch";
 
 export interface CheckoutRef {
   sessionId?: string;
@@ -274,18 +252,7 @@ const checkoutQuery = (opts: CheckoutRef, params: URLSearchParams = new URLSearc
   return params;
 };
 
-export interface ProjectFile {
-  path: string;
-  content: string;
-  truncated: boolean;
-  binary: boolean;
-  notFound: boolean;
-  root: CheckoutRoot;
-  presentation: FilePresentation;
-  version?: string | null;
-}
 
-export type AbsoluteFile = Omit<ProjectFile, "root">;
 
 export type FileAction =
   { action: "rename"; newName: string } | { action: "duplicate" | "delete" };
@@ -296,28 +263,11 @@ export type FileAction =
 
 
 
-export interface OverleafLiveStatus {
-  state: "connecting" | "live" | "stopped";
-  error: string | null;
-  needsSession: boolean;
-  note: string | null;
-}
 
-export interface OverleafLive {
-  key: string;
-  status: OverleafLiveStatus | null;
-}
 
 export type OverleafResolution = "keep-local" | "take-overleaf";
 
 
-export interface CodeTree {
-  root: CheckoutRoot;
-  path?: string;
-  branch: string | null;
-  entries: string[];
-  truncated: boolean;
-}
 
 export type ChangedStatus = "added" | "modified" | "deleted" | "renamed" | "untracked";
 
@@ -345,21 +295,7 @@ export const githubBranchUrl = (owner: string, repo: string, branch: string) =>
 export type HfTokenSource = "env" | "openresearchEnv" | "hfCache";
 export type HfValidationStatus = "missing" | "valid" | "invalid" | "unreachable";
 
-export type InstallChannel =
-  | "installer"
-  | "app-bundle"
-  | "appimage"
-  | "portable"
-  | "cargo"
-  | "homebrew"
-  | "nix"
-  | "unknown";
 
-export interface Changes {
-  features: number;
-  fixes: number;
-  other: number;
-}
 
 export type AfterQuit = "reports" | "continues" | "needsApp";
 
@@ -389,27 +325,6 @@ export interface PendingWork {
   runs: PendingRun[];
 }
 
-export interface UpdateStatus {
-  current: string;
-  latest: string | null;
-  latestTag: string | null;
-  channel: InstallChannel;
-  releaseChannel: ReleaseChannel;
-  releaseChannelsAvailable: boolean;
-  waitingForStable: boolean;
-  waitingForCanary: boolean;
-  selfUpdates: boolean;
-  autoUpdate: boolean;
-  envDisabled: boolean;
-  updateAvailable: boolean;
-  changes: Changes | null;
-  installedVersion: string | null;
-  installedTag: string | null;
-  restartRequired: boolean;
-  canRestart: boolean;
-  instance: string;
-  build: string;
-}
 
 export type ModalTokenSource = "env" | "syncedEnv" | "modalToml";
 
@@ -422,22 +337,7 @@ export interface EnvVarChange {
   projectId?: string;
 }
 
-export interface SshHost {
-  container?: string | null;
-  host: string;
-  saved?: boolean;
-  hostname?: string;
-  user?: string;
-  port?: string;
-  identityFile?: string;
-  command?: string;
-  lastTest?: SshPreflight;
-}
 
-export interface SshSettings { hosts: SshHost[]; defaultHost: string | null }
-export interface SshExecutionPreflight extends SshPreflight {
-  container: { reference: string; ready: boolean; error: string | null } | null;
-}
 
 export type BuildChannel = "production" | "development";
 
@@ -454,38 +354,8 @@ export interface RemoteStopPreview {
   attachmentCount: number;
 }
 
-export interface SshPreflight {
-  reachable: boolean;
-  toolsFound: boolean;
-  missingTools?: string[];
-  error: string | null;
-  testedAt: number;
-}
 
-export interface SlurmSettings {
-  host: string | null;
-  partition: string | null;
-  account: string | null;
-  qos?: string | null;
-  timeLimit: string | null;
-  cpusPerTask: number | null;
-  mem: string | null;
-  sbatchArgs?: string[];
-  requestOneTask?: boolean;
-  hosts: SshHost[];
-}
 
-export type ComputeTargetId =
-  | "local"
-  | "tinker"
-  | "hf"
-  | "modal"
-  | "k8s"
-  | "ssh"
-  | "slurm"
-  | "ray"
-  | "vercel"
-  | "openresearch";
 
 export interface ComputeTargetSummary {
   id: ComputeTargetId;
@@ -507,26 +377,9 @@ export interface ComputeSettings {
   projectDefault?: ComputeDefault | null;
 }
 
-export interface ComputeDefault {
-  backend: ComputeTargetId;
-  flavor?: string | null;
-}
 
-export interface ProjectSettings {
-  compute?: ComputeDefault;
-  agent?: AgentSelection;
-  disabledLitSources?: LitSource[];
-  slurm?: SlurmDefaults;
-  k8sNamespace?: string;
-}
 
-export interface SlurmDefaults {
-  account?: string;
-  partition?: string;
-  qos?: string;
-}
 
-export type ProjectSettingsEdit = { [Key in Exclude<keyof ProjectSettings, "slurm">]?: ProjectSettings[Key] | null } & { slurm?: SlurmDefaults };
 
 export type OpenResearchAccount = Extract<GenOpenResearchAccount, { loggedIn: boolean }>;
 
@@ -538,15 +391,6 @@ export class AlphaXivNotConnectedError extends Error {}
 export interface AlphaXivFolder { id: string; name: string; parentId: string | null; paperCount: number }
 export interface AlphaXivPaper { paperGroupId: string; title: string; authors: string[]; authorCount: number; url: string }
 export interface AlphaXivPage { papers: AlphaXivPaper[]; nextCursor: string | null }
-export interface OpenResearchSettings {
-  loggedIn: boolean;
-  apiUrl: string | null;
-  organizations?: { id: string; name: string; createdBy: string }[] | null;
-  sshKeyStatus?: "matched" | "no_local_match" | "none_registered" | "unknown";
-  sshKeyPath?: string | null;
-  sshKeyToAdd?: { path: string; fingerprint: string | null } | null;
-  error: string | null;
-}
 
 
 
@@ -580,34 +424,7 @@ export interface ArtifactFileMetadata {
   presentation: FilePresentation;
 }
 
-export interface ChatLitSources {
-  disabledLitSources: LitSource[] | null;
-}
 
-export interface ProjectGitStatus {
-  path: string;
-  gitVersion: string | null;
-  initialized: boolean;
-  baselineBranch: string;
-  currentBranch: string | null;
-  clean: boolean | null;
-  remotes: { name: string; url: string }[];
-  identity: {
-    name: string | null;
-    email: string | null;
-    nameSource: "local" | "global" | null;
-    emailSource: "local" | "global" | null;
-  };
-  github: {
-    ghInstalled: boolean;
-    authenticated: boolean;
-    enabled: boolean;
-    owner: string;
-    repo: string;
-    url: string | null;
-    syncStatus: string | null;
-  };
-}
 
 export type OnboardingStep = "welcome" | "environment" | "profile";
 export type FirstActionSurface = "demo" | "project";
@@ -633,13 +450,6 @@ type UiEvent =
 
 export type WorkspacePane = "search" | "files" | "artifacts" | "experiments" | "terminal" | "compute" | "side_chat" | "changes" | "subagent" | "active_experiment";
 
-export type HarnessId =
-  | "claude-code"
-  | "codex"
-  | "opencode"
-  | "cursor"
-  | "antigravity"
-  | `acp:${string}`;
 
 export interface HarnessModel {
   id: string;
@@ -762,13 +572,13 @@ export function reconcileServiceTier(
 export function reconcileReasoning(
   harness: Harness | undefined,
   modelId: string | null | undefined,
-  current: string | null,
+  current: string | null | undefined,
 ): string | null {
   // Harness not resolved yet — detection is async, and it can also fail. "We
   // don't know what this model offers" is not "this model offers nothing", so
   // leave the stored level alone; resetting it here would let a send that races
   // the harness fetch overwrite a deliberate choice.
-  if (!harness) return current;
+  if (!harness) return current ?? null;
   const { choices, defaultId } = reasoningFor(harness, modelId);
   // A model with no reasoning control: the picker is hidden, so the user can no
   // longer clear a level themselves. Return the sentinel rather than `null` —
@@ -1696,7 +1506,7 @@ export function createApi(
   const listProjectActivity = (signal?: AbortSignal): Promise<ProjectActivity[]> =>
     cmd.projects.activity(signal).then((r) => r.activity);
 
-  const getUiState = (signal?: AbortSignal) => cmd.settings.uiState(signal) as Promise<UiState>;
+  const getUiState = (signal?: AbortSignal) => cmd.settings.uiState(signal);
 
   const getModelFeed = (signal?: AbortSignal) => cmd.app.modelFeed(signal);
 
@@ -1706,7 +1516,7 @@ export function createApi(
   const dismissAnnouncement = (id: string) => cmd.app.dismissAnnouncement({ id });
 
   const getProjectUiState = (projectId: string, signal?: AbortSignal) =>
-    cmd.workspace.get(projectId, signal).then((state) => state as ProjectWorkspace | null);
+    cmd.workspace.get(projectId, signal);
 
   const saveProjectUiState = (projectId: string, state: ProjectWorkspace, keepalive = false) =>
     post<ProjectWorkspace>(`/api/projects/${encodeURIComponent(projectId)}/ui-state`, state, keepalive);
@@ -1731,13 +1541,13 @@ export function createApi(
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
     machineNames?: Record<string, string>;
-  }) => cmd.settings.setUiState(body) as Promise<UiState>;
+  }) => cmd.settings.setUiState(body);
 
   const completeOnboarding = (selection: OnboardingSelection) =>
-    cmd.app.completeOnboarding(selection) as Promise<{ project: Project; selection: OnboardingSelection }>;
+    cmd.app.completeOnboarding(selection);
 
   const getProjectPathStatus = (path = "", signal?: AbortSignal) => {
-    return cmd.projectPath.status({ path: path || undefined }, signal).then((status) => status as ProjectPathStatus);
+    return cmd.projectPath.status({ path: path || undefined }, signal);
   };
 
   const installGit = () => cmd.git.install();
@@ -1833,19 +1643,19 @@ export function createApi(
     return json<LogPage>(response);
   }
 
-  const listEngineHosts = (signal?: AbortSignal) => cmd.compute.hosts(signal).then((hosts) => hosts as EngineHost[]);
+  const listEngineHosts = (signal?: AbortSignal) => cmd.compute.hosts(signal);
 
-  const retryEngineHost = (alias: string) => cmd.compute.retryHost(alias).then((host) => host as EngineHost);
+  const retryEngineHost = (alias: string) => cmd.compute.retryHost(alias);
 
   const getRunDiff = (runId: string, signal?: AbortSignal) => cmd.runs.diff(runId, signal);
 
   const getExperimentDiff = (experimentId: string, signal?: AbortSignal) => cmd.experiments.diff(experimentId, signal);
 
   const getProjectFile = (projectId: string, path: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
-    cmd.files.get(projectId, { path, sessionId: opts.sessionId || undefined, ref: opts.ref || undefined }, signal).then((file) => file as ProjectFile);
+    cmd.files.get(projectId, { path, sessionId: opts.sessionId || undefined, ref: opts.ref || undefined }, signal);
 
   const getAbsoluteFile = (path: string, signal?: AbortSignal) =>
-    cmd.files.absolute({ path }, signal).then((file): AbsoluteFile => file);
+    cmd.files.absolute({ path }, signal);
 
   const saveProjectFile = (
     projectId: string,
@@ -1853,8 +1663,7 @@ export function createApi(
     content: string,
     opts: { sessionId?: string; expectedVersion: string },
   ) =>
-    cmd.files.write(projectId, { path, content, sessionId: opts.sessionId, expectedVersion: opts.expectedVersion })
-      .then((saved) => saved as { ok: boolean; root: CheckoutRoot; bytesWritten: number; version: string });
+    cmd.files.write(projectId, { path, content, sessionId: opts.sessionId, expectedVersion: opts.expectedVersion });
 
   const manageProjectFile = (
     projectId: string,
@@ -1930,14 +1739,14 @@ export function createApi(
       path,
       sessionId: opts.sessionId,
       retry: opts.retry,
-    }).then((live) => live as OverleafLive);
+    });
 
   const stopOverleafLive = (
     projectId: string,
     path: string,
     opts: { sessionId?: string } = {},
   ) =>
-    cmd.overleaf.stopLive(projectId, { path, sessionId: opts.sessionId || undefined }).then((live) => live as OverleafLive);
+    cmd.overleaf.stopLive(projectId, { path, sessionId: opts.sessionId || undefined });
 
   const getOverleafState = (
     projectId: string,
@@ -1980,7 +1789,7 @@ export function createApi(
     cmd.overleaf.status(projectId, { path, sessionId: opts.sessionId || undefined }, signal);
 
   const getCodeTree = (projectId: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
-    cmd.files.codeTree(projectId, { sessionId: opts.sessionId || undefined, ref: opts.ref || undefined }, signal).then((tree) => tree as CodeTree);
+    cmd.files.codeTree(projectId, { sessionId: opts.sessionId || undefined, ref: opts.ref || undefined }, signal);
 
   const getSessionWorktree = (sessionId: string, signal?: AbortSignal) =>
     cmd.chats.worktree(sessionId, signal) as Promise<SessionWorktree>;
@@ -1993,7 +1802,7 @@ export function createApi(
   const getTinkerSettings = (signal?: AbortSignal) => cmd.compute.tinker(signal);
   const saveTinkerKey = (key: string) => cmd.compute.saveTinker({ key });
 
-  const getUpdateStatus = (signal?: AbortSignal) => cmd.app.update(signal) as Promise<UpdateStatus>;
+  const getUpdateStatus = (signal?: AbortSignal) => cmd.app.update(signal);
 
   const getUsage = (chat: string | null, signal?: AbortSignal) =>
     fetch(chat ? `/api/usage?${new URLSearchParams({ chat })}` : "/api/usage", { signal }).then((r) => r.status === 404 ? null : json<UsageReport>(r));
@@ -2010,16 +1819,16 @@ export function createApi(
 
   const getBuildNotes = (signal?: AbortSignal) => cmd.app.updateNotes(signal);
 
-  const applyUpdate = () => cmd.app.applyUpdate() as Promise<UpdateStatus>;
+  const applyUpdate = () => cmd.app.applyUpdate();
 
   const restartApp = (stopAgents = false) =>
     post<{ restarting: boolean; version: string }>("/api/update/restart", { stopAgents });
 
   const setAutoUpdate = (enabled: boolean) =>
-    cmd.app.autoUpdate({ enabled }) as Promise<UpdateStatus>;
+    cmd.app.autoUpdate({ enabled });
 
   const setReleaseChannel = (channel: ReleaseChannel) =>
-    cmd.app.updateChannel({ channel }) as Promise<UpdateStatus>;
+    cmd.app.updateChannel({ channel });
 
   const installCli = (force = false) =>
     cmd.app.installCli({ force });
@@ -2050,7 +1859,7 @@ export function createApi(
     cmd.settings.setDataDir({ path }).then((result) => { replaceWorkspace(); return result; });
 
   const moveDataDir = (path: string) => cmd.settings.moveDataDir({ path });
-  const getSshSettings = (signal?: AbortSignal) => cmd.compute.ssh(signal) as Promise<SshSettings>;
+  const getSshSettings = (signal?: AbortSignal) => cmd.compute.ssh(signal);
   const saveSshHost = (body: { host: string; container: string | null }) => cmd.compute.saveSsh(body);
   const saveSshDefault = (host: string | null) => cmd.compute.sshDefault({ host });
   const testSshExecution = (host: string, container: string | null) => cmd.compute.sshPreflight({ host, container });
@@ -2065,7 +1874,7 @@ export function createApi(
   const removeComputeHost = (host: string) => cmd.compute.removeSshHost(host);
 
   const listRemoteHosts = (signal?: AbortSignal) =>
-    cmd.remote.hosts(signal).then((r) => r.hosts as SshHost[]);
+    cmd.remote.hosts(signal).then((r) => r.hosts);
 
   const addRemoteHost = (command: string, keepMatched: boolean) =>
     cmd.remote.addHost({ command, keepMatched }).then((r) => r.host);
@@ -2122,7 +1931,7 @@ export function createApi(
       },
     });
 
-  const getSlurmSettings = (signal?: AbortSignal) => cmd.compute.slurm(signal) as Promise<SlurmSettings>;
+  const getSlurmSettings = (signal?: AbortSignal) => cmd.compute.slurm(signal);
 
   const saveSlurmSettings = (body: {
     host?: string;
@@ -2134,7 +1943,7 @@ export function createApi(
     mem?: string;
     sbatchArgs?: string[];
     requestOneTask?: boolean;
-  }) => cmd.compute.saveSlurm(body) as Promise<SlurmSettings>;
+  }) => cmd.compute.saveSlurm(body);
 
   const getRaySettings = (signal?: AbortSignal) => cmd.compute.ray(signal);
 
@@ -2161,10 +1970,10 @@ export function createApi(
   }) => post<ComputeSettings>("/api/settings/compute/default", body);
 
   const getProjectSettings = (projectId: string, signal?: AbortSignal) =>
-    cmd.projectSettings.get(projectId, signal).then((settings) => settings as ProjectSettings);
+    cmd.projectSettings.get(projectId, signal);
 
   const updateProjectSettings = (projectId: string, edit: ProjectSettingsEdit) =>
-    cmd.projectSettings.update(projectId, edit).then((settings) => settings as ProjectSettings);
+    cmd.projectSettings.update(projectId, edit);
 
   const getPublicNetwork = (signal?: AbortSignal) => cmd.settings.network(signal);
 
@@ -2195,7 +2004,7 @@ export function createApi(
   const addOpenResearchSshKey = () => cmd.account.addSshKey();
 
   const getOpenResearchSettings = (signal?: AbortSignal) =>
-    cmd.account.settings(signal) as Promise<OpenResearchSettings>;
+    cmd.account.settings(signal);
 
   const getArtifacts = (projectId: string, signal?: AbortSignal) =>
     cmd.artifacts.list(projectId, signal);
@@ -2251,10 +2060,10 @@ export function createApi(
   const setLitSources = (body: LitSourcesSettings) => cmd.settings.setLitSources(body);
 
   const getChatLitSources = (sessionId: string, signal?: AbortSignal) =>
-    cmd.chats.litSources(sessionId, signal) as Promise<ChatLitSources>;
+    cmd.chats.litSources(sessionId, signal);
 
   const setChatLitSources = (sessionId: string, disabledLitSources: LitSource[] | null) =>
-    cmd.chats.setLitSources(sessionId, { disabledLitSources }) as Promise<ChatLitSources>;
+    cmd.chats.setLitSources(sessionId, { disabledLitSources });
 
   const getProjectDefaults = (signal?: AbortSignal) => cmd.settings.projects(signal);
 
@@ -2270,21 +2079,21 @@ export function createApi(
   const allowClaudeRootFullAccess = () => cmd.harnesses.allowClaudeRootFullAccess();
 
   const getProjectGitStatus = (projectId: string, signal?: AbortSignal) =>
-    cmd.git.status(projectId, signal).then((status) => status as ProjectGitStatus);
+    cmd.git.status(projectId, signal);
 
   const initializeProjectGit = (projectId: string) =>
-    cmd.git.init(projectId).then((status) => status as ProjectGitStatus);
+    cmd.git.init(projectId);
 
   const enableProjectGithub = (projectId: string, organization?: string) =>
     cmd.github.enable(projectId, {
       ...(organization ? { organization } : {}),
-    }).then((r) => r as { project: Project; git: ProjectGitStatus });
+    });
 
   const disableProjectGithub = (projectId: string) =>
-    cmd.github.disable(projectId).then((r) => r as { project: Project; git: ProjectGitStatus });
+    cmd.github.disable(projectId);
 
   const pushProjectGithub = (projectId: string) =>
-    cmd.github.push(projectId).then((r) => r as { project: Project; git: ProjectGitStatus });
+    cmd.github.push(projectId);
 
   async function shareProject(projectId: string, options: ShareChoice) {
     const res = await writeResponse(`/api/projects/${projectId}/share`, {

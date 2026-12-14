@@ -296,11 +296,8 @@ export function FileViewer({
     !data.truncated &&
     !mediaKind &&
     !viaPrunedWorktree;
-  const unsafeRemoteEdit = editableText && data.version === undefined;
   const hasDraft = editState !== null && isDirtyFileBuffer(editState);
-  const editable = !unsafeRemoteEdit && (
-    (editableText && typeof data.version === "string") || hasDraft
-  );
+  const editable = (editableText && typeof data.version === "string") || hasDraft;
   // The editor replaces the read-only view for editable files — except markdown,
   // which stays rendered until its source toggle is on.
   // A <textarea> normalizes line endings to LF, so track the buffer in LF and
@@ -382,8 +379,7 @@ export function FileViewer({
   });
 
   const showingPdf = isLatex && latex.showPdf && latex.compiled != null;
-  const showingUnsafeDraft = unsafeRemoteEdit && hasDraft;
-  const showingEditor = (editable || showingUnsafeDraft) &&
+  const showingEditor = editable &&
     !(rendersByDefault && !showSource) &&
     !showingPdf;
   const canCopyContents = data !== null && !data.notFound && !data.binary && !mediaKind && !showingPdf;
@@ -684,11 +680,6 @@ export function FileViewer({
           {m.file_viewer_not_in_artifacts_showing_root({ root: loaded.file.root === "worktree" ? m.file_viewer_session_worktree() : m.file_viewer_project_clone() })}
         </div>
       )}
-      {unsafeRemoteEdit && (
-        <div className="file-view-note shrink-0 border-b border-b-border-variant py-2.5 px-4 text-sm text-accent-amber">
-          {m.file_viewer_update_remote_to_edit_safely()}
-        </div>
-      )}
       {error && data !== null && (
         <div className="file-view-note shrink-0 border-b border-b-border-variant py-2.5 px-4 text-sm text-accent-red">
           {m.file_viewer_failed_to_load_file()} {ltr(error)}
@@ -819,7 +810,6 @@ export function FileViewer({
             }}
             onSave={() => void saveAndCompile()}
             onBlur={() => { if (!confirmingFileDiscard) void saveAndCompile(); }}
-            readOnly={showingUnsafeDraft}
             path={path}
             highlightLine={line}
             scrollRequest={settledLineScrollRequest}

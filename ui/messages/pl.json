@@ -1224,7 +1224,6 @@
   "file_viewer_deleted_on_disk": "Plik usunięto z dysku. Twoje zmiany nie zostały odrzucone.",
   "file_viewer_reload_from_disk": "Wczytaj ponownie z dysku",
   "file_viewer_overwrite_disk_file": "Nadpisz plik na dysku",
-  "file_viewer_update_remote_to_edit_safely": "Zaktualizuj orx na zdalnym komputerze, aby bezpiecznie edytować ten plik.",
   "file_viewer_discard_unsaved_changes": "Odrzucić niezapisane zmiany i zamknąć plik?",
   "file_viewer_pdf_out_of_date": "Skompilowany PDF jest nieaktualny",
   "file_viewer_show_compiled_pdf": "Pokaż skompilowany PDF",

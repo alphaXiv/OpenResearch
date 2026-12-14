@@ -1224,7 +1224,6 @@
   "file_viewer_deleted_on_disk": "ఈ ఫైల్ డిస్క్ నుండి తొలగించబడింది. మీ మార్పులు తీసివేయబడలేదు.",
   "file_viewer_reload_from_disk": "డిస్క్ నుండి మళ్లీ లోడ్ చేయండి",
   "file_viewer_overwrite_disk_file": "డిస్క్ ఫైల్‌ను ఓవర్‌రైట్ చేయండి",
-  "file_viewer_update_remote_to_edit_safely": "ఈ ఫైల్‌ను సురక్షితంగా సవరించడానికి రిమోట్ మెషిన్‌లో orxను అప్‌డేట్ చేయండి.",
   "file_viewer_discard_unsaved_changes": "సేవ్ చేయని మార్పులను విస్మరించి ఈ ఫైల్‌ను మూసివేయాలా?",
   "file_viewer_pdf_out_of_date": "కంపైల్ చేసిన PDF పాతది",
   "file_viewer_show_compiled_pdf": "కంపైల్ చేసిన PDF చూపండి",

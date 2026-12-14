@@ -1218,7 +1218,6 @@
   "file_viewer_deleted_on_disk": "این فایل از روی دیسک حذف شده است. ویرایش‌های شما حذف نشده‌اند.",
   "file_viewer_reload_from_disk": "بارگذاری مجدد از دیسک",
   "file_viewer_overwrite_disk_file": "بازنویسی فایل روی دیسک",
-  "file_viewer_update_remote_to_edit_safely": "برای ویرایش ایمن این فایل، orx را روی دستگاه ریموت به‌روز کنید.",
   "file_viewer_discard_unsaved_changes": "تغییرات ذخیره‌نشده حذف و فایل بسته شود؟",
   "file_viewer_pdf_out_of_date": "PDF کامپایل‌شده به‌روز نیست",
   "file_viewer_show_compiled_pdf": "نمایش PDF کامپایل‌شده",

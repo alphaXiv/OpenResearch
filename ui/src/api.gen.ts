@@ -30,8 +30,8 @@ export type AgentIconColor = "gray" | "red" | "orange" | "amber" | "green" | "te
 export interface Announcement {
   id: string;
   message: string;
-  link?: AnnouncementLink | null;
-  until?: Day | null;
+  link?: AnnouncementLink;
+  until?: Day;
 }
 
 export interface AnnouncementLink {
@@ -47,29 +47,29 @@ export interface ApiRun {
   id: string;
   experimentId: string;
   status: string;
-  commitSha?: string | null;
-  resultMarkdown?: string | null;
+  commitSha?: string;
+  resultMarkdown?: string;
   updatedAt: number;
-  startedAt?: number | null;
-  exitCode?: number | null;
+  startedAt?: number;
+  exitCode?: number;
   contact: Contact | null;
   cancelling: boolean;
-  cancelError?: string | null;
+  cancelError?: string;
   cancelUnconfirmed: number[] | null;
   waitingReason: string | null;
   host: string | null;
-  cancelReason?: string | null;
+  cancelReason?: string;
   createdAt: number;
-  endedAt?: number | null;
-  logError?: string | null;
+  endedAt?: number;
+  logError?: string;
   projectId: string;
   backend: unknown;
-  command?: string | null;
+  command?: string;
   lostReason: string | null;
   noticeError: string | null;
-  chatSessionId?: string | null;
-  logCollection?: string | null;
-  logCollectionError?: string | null;
+  chatSessionId?: string;
+  logCollection?: string;
+  logCollectionError?: string;
   monitor: unknown;
   outcome: unknown;
 }
@@ -84,7 +84,7 @@ export interface ArtifactEntry {
   isDir: boolean;
   size: number;
   modifiedAt: number;
-  presentation?: FilePresentation | null;
+  presentation?: FilePresentation;
   children?: ArtifactEntry[];
 }
 
@@ -125,7 +125,7 @@ export type ChatList =
   | SessionList;
 
 export interface ChatLitSourceSettings {
-  disabledLitSources: string[] | null;
+  disabledLitSources: LitSource[] | null;
 }
 
 export interface ChatMessages {
@@ -171,6 +171,8 @@ export interface CheckedModels {
   models: string[];
 }
 
+export type CheckoutRoot = "worktree" | "clone" | "branch" | "abs";
+
 export interface CitedMessage {
   projectId: string | null;
   sessionId: string;
@@ -180,7 +182,7 @@ export interface CitedMessage {
 }
 
 export interface CodeTree {
-  root: string;
+  root: CheckoutRoot;
   path: string | null;
   branch: string | null;
   entries: string[];
@@ -188,7 +190,7 @@ export interface CodeTree {
 }
 
 export interface ComputeDefault {
-  backend: string;
+  backend: ComputeTargetId;
   flavor?: string | null;
 }
 
@@ -219,6 +221,8 @@ export interface ComputeMachine {
   others: number | null;
   gpus: ComputeGpu[];
 }
+
+export type ComputeTargetId = "local" | "tinker" | "hf" | "modal" | "k8s" | "ssh" | "slurm" | "ray" | "vercel" | "openresearch";
 
 export interface ConnectedModel {
   model: string;
@@ -266,10 +270,10 @@ export type DataDirSource = "env" | "config" | "xdg" | "default";
 
 export interface DataDirValidation {
   ok: boolean;
-  error?: string | null;
-  treeBytes?: number | null;
+  error?: string;
+  treeBytes?: number;
   freeBytes?: number | null;
-  sameFilesystem?: boolean | null;
+  sameFilesystem?: boolean;
 }
 
 export type Day = string;
@@ -288,7 +292,7 @@ export interface DeletedProject {
 
 export interface DemoSelection {
   profile: string | null;
-  harness: string;
+  harness: HarnessId;
   model: string | null;
   permissionMode: string | null;
   reasoningLevel: string | null;
@@ -316,9 +320,19 @@ export interface Done {
 
 export type Done2 = Record<string, never>;
 
+export interface EngineHost {
+  alias: string;
+  root: string;
+  status: HostStatus;
+  class: HostAuthClass | null;
+  sinceMs: number;
+  nextRetryMs: number | null;
+  cause: string | null;
+}
+
 export interface EnvSettings {
   vars: EnvVar[];
-  projectVars?: EnvVar[] | null;
+  projectVars?: EnvVar[];
 }
 
 export interface EnvVar {
@@ -399,11 +413,13 @@ export interface FileManagerInfo {
 
 export type FilePresentation = "image" | "audio" | "video" | "pdf" | "text" | "unknown" | "download";
 
+export type GitConfigScope = "local" | "global";
+
 export interface GitIdentity {
   name: string | null;
   email: string | null;
-  nameSource: string | null;
-  emailSource: string | null;
+  nameSource: GitConfigScope | null;
+  emailSource: GitConfigScope | null;
 }
 
 export type GitInstalled = Record<string, never>;
@@ -420,6 +436,8 @@ export interface GitSettings {
   ghInstalled: boolean;
   githubAuthenticated: boolean;
 }
+
+export type GitState = "notRepository" | "unborn" | "ready" | "detached" | "invalid";
 
 export interface GithubLogin {
   login: string | null;
@@ -444,7 +462,19 @@ export interface GithubSync {
   syncStatus: string | null;
 }
 
+export interface GlobalWorkspaceState {
+  lastLocation: string | null;
+  railOpen: boolean;
+  panelWidth: number;
+  railWidth?: number;
+  experimentsView: WorkspaceExperimentsView;
+}
+
 export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
+
+export type HarnessId =
+  | "claude-code" | "codex" | "opencode" | "cursor" | "antigravity"
+  | `acp:${string}`;
 
 export interface HfOrg {
   name: string;
@@ -469,6 +499,12 @@ export interface HfSettings {
   orgs: HfOrg[];
 }
 
+export type HostAuthClass = "key" | "interactive";
+
+export type HostStatus = "idle" | "connecting" | "live" | "backoff" | "needs_auth";
+
+export type InstallChannel = "installer" | "app-bundle" | "appimage" | "portable" | "cargo" | "homebrew" | "nix" | "unknown";
+
 export interface InstalledCli {
   link: string;
   dir: string;
@@ -492,7 +528,7 @@ export interface K8sPreflight {
   reachable: boolean;
   canCreateJobs: boolean;
   canPatchJobs: boolean;
-  error?: string | null;
+  error?: string;
 }
 
 export interface K8sSettings {
@@ -530,6 +566,12 @@ export interface LatexTemplate {
 export interface LatexTemplateList {
   templates: LatexTemplate[];
 }
+
+export type LitSource =
+  | "alphaxiv"
+  | "openalex"
+  | "biorxiv"
+  | "pubmed";
 
 export interface LitSourcesSettings {
   alphaxiv: boolean;
@@ -598,7 +640,7 @@ export interface MessageReply {
 
 export interface MilestoneAnswer {
   noted: boolean;
-  why?: string | null;
+  why?: string;
 }
 
 export interface ModalSettings {
@@ -619,8 +661,8 @@ export interface ModelNudge {
   id: string;
   model: string;
   kind: NudgeKind;
-  until?: string | null;
-  message?: string | null;
+  until?: string;
+  message?: string;
   colors: NudgeColors;
 }
 
@@ -652,7 +694,7 @@ export interface NoWorktree {
 export interface NudgeColors {
   from: string;
   to: string;
-  icon?: string | null;
+  icon?: string;
 }
 
 export type NudgeKind = "new" | "trial";
@@ -675,7 +717,7 @@ export interface OpenResearchSettings {
   apiUrl: string | null;
   orgs: string[];
   organizations: Org[] | null;
-  sshKeyStatus: string;
+  sshKeyStatus: SshKeyStatus;
   sshKeyPath?: string | null;
   sshKeyToAdd?: SshKeyToAdd | null;
   error: string | null;
@@ -703,7 +745,16 @@ export interface OverleafLink {
 
 export interface OverleafLive {
   key: string;
-  status: unknown;
+  status: OverleafLiveStatus | null;
+}
+
+export type OverleafLiveState = "connecting" | "live" | "stopped";
+
+export interface OverleafLiveStatus {
+  state: OverleafLiveState;
+  error: string | null;
+  needsSession: boolean;
+  note: string | null;
 }
 
 export interface OverleafRemote {
@@ -712,7 +763,7 @@ export interface OverleafRemote {
 
 export interface OverleafSession {
   hasSession: boolean;
-  source?: string | null;
+  source?: string;
 }
 
 export interface OverleafSettings {
@@ -788,7 +839,7 @@ export interface Project {
   runCommand: string | null;
   paperId: string | null;
   icon?: ProjectIcon;
-  proposal?: string | null;
+  proposal?: string;
   createdAt: number;
   updatedAt: number;
   artifactsDir: string;
@@ -833,7 +884,7 @@ export interface ProjectFile {
   truncated: boolean;
   binary: boolean;
   notFound: boolean;
-  root: string;
+  root: CheckoutRoot;
   presentation: FilePresentation;
   version: string | null;
 }
@@ -865,13 +916,13 @@ export interface ProjectList {
 
 export interface ProjectPathStatus {
   gitVersion: string | null;
-  gitInstallable?: boolean | null;
+  gitInstallable?: boolean;
   resolvedPath: string | null;
   exists: boolean | null;
   directory: boolean | null;
   empty: boolean | null;
   initialized: boolean | null;
-  gitState: string | null;
+  gitState: GitState | null;
   githubOwner?: string | null;
   githubRepo?: string | null;
 }
@@ -883,10 +934,10 @@ export interface ProjectReply {
 export interface ProjectRunList {
   runs: ApiRun[];
   experimentTitles: Record<string, string>;
-  stages?: Record<string, unknown[]> | null;
+  stages?: Record<string, unknown[]>;
 }
 
-export type ProjectSettings = { compute?: ComputeDefault | null; agent?: StoredAgentSelection | null; disabledLitSources?: string[] | null; slurm?: SlurmDefaults; k8sNamespace?: string | null; };
+export type ProjectSettings = { compute?: ComputeDefault; agent?: StoredAgentSelection; disabledLitSources?: LitSource[]; slurm?: SlurmDefaults; k8sNamespace?: string; };
 
 export interface ProjectStarterPrompts {
   prompts: StarterPrompt[] | null;
@@ -942,7 +993,7 @@ export interface RaySettings {
 export type ReleaseChannel = "stable" | "canary";
 
 export interface RemoteHosts {
-  hosts: unknown[];
+  hosts: SshHost[];
 }
 
 export interface RemoteInstallPaths {
@@ -1006,7 +1057,7 @@ export interface ResolvedPaper {
   paperId: string;
   title: string | null;
   authors?: string[];
-  publishedAt?: number | null;
+  publishedAt?: number;
   repoUrl: string | null;
   repoStars: number | null;
 }
@@ -1026,32 +1077,32 @@ export interface RunInstance {
   id: string;
   experimentId: string;
   status: string;
-  commitSha?: string | null;
-  resultMarkdown?: string | null;
+  commitSha?: string;
+  resultMarkdown?: string;
   updatedAt: number;
-  startedAt?: number | null;
-  exitCode?: number | null;
+  startedAt?: number;
+  exitCode?: number;
   contact: Contact | null;
   cancelling: boolean;
-  cancelError?: string | null;
+  cancelError?: string;
   cancelUnconfirmed: number[] | null;
   waitingReason: string | null;
   host: string | null;
-  cancelReason?: string | null;
+  cancelReason?: string;
   createdAt: number;
-  endedAt?: number | null;
-  logError?: string | null;
+  endedAt?: number;
+  logError?: string;
   projectId: string;
   backend: unknown;
-  command?: string | null;
+  command?: string;
   lostReason: string | null;
   noticeError: string | null;
-  chatSessionId?: string | null;
-  logCollection?: string | null;
-  logCollectionError?: string | null;
+  chatSessionId?: string;
+  logCollection?: string;
+  logCollectionError?: string;
   monitor: unknown;
   outcome: unknown;
-  projectName?: string | null;
+  projectName?: string;
 }
 
 export interface RunReply {
@@ -1065,7 +1116,7 @@ export interface RunningAgents {
 
 export interface SavedFile {
   ok: boolean;
-  root: string;
+  root: CheckoutRoot;
   bytesWritten: number;
   version: string;
 }
@@ -1182,7 +1233,7 @@ export interface SlurmSettings {
   keepRemoteRuns: boolean;
   sbatchArgs: string[];
   requestOneTask: boolean;
-  hosts: unknown[];
+  hosts: SshHost[];
 }
 
 export interface SshConfigFile {
@@ -1199,6 +1250,23 @@ export interface SshExecutionPreflight {
   container: ContainerCheck | null;
 }
 
+export interface SshHost {
+  host: string;
+  hostname?: string;
+  user?: string;
+  port?: string;
+  identityFile?: string;
+  saved?: boolean;
+  command?: string;
+  container?: string | null;
+  remoteRoot?: string | null;
+  keepRemoteRuns?: boolean;
+  masterRunning?: boolean;
+  lastTest?: SshPreflight;
+}
+
+export type SshKeyStatus = "matched" | "no_local_match" | "none_registered" | "unknown";
+
 export interface SshKeyToAdd {
   path: string;
   fingerprint: string | null;
@@ -1208,8 +1276,16 @@ export interface SshMasterStatus {
   running: boolean;
 }
 
+export interface SshPreflight {
+  reachable: boolean;
+  toolsFound: boolean;
+  missingTools: string[];
+  error: string | null;
+  testedAt: number;
+}
+
 export interface SshSettings {
-  hosts: unknown[];
+  hosts: SshHost[];
   defaultHost: string | null;
 }
 
@@ -1229,7 +1305,7 @@ export interface Steered {
 
 export interface StoredAgentSelection {
   profile: string | null;
-  harness: string;
+  harness: HarnessId;
   model: string | null;
   serviceTier: string | null;
   permissionMode: string | null;
@@ -1277,20 +1353,20 @@ export interface SwarmQuestionReply {
 export interface SystemMetrics {
   cpuPercent: number;
   cpuCores: number;
-  cpuBrand?: string | null;
-  perCoreCpu?: number[] | null;
+  cpuBrand?: string;
+  perCoreCpu?: number[];
   loadAvg: number[] | null;
   memUsedBytes: number;
   memTotalBytes: number;
   memPercent: number;
-  memCachedBytes?: number | null;
-  memAvailableBytes?: number | null;
-  swapUsedBytes?: number | null;
-  swapTotalBytes?: number | null;
-  diskUsedBytes?: number | null;
-  diskTotalBytes?: number | null;
-  diskReadBytesPerSec?: number | null;
-  diskWriteBytesPerSec?: number | null;
+  memCachedBytes?: number;
+  memAvailableBytes?: number;
+  swapUsedBytes?: number;
+  swapTotalBytes?: number;
+  diskUsedBytes?: number;
+  diskTotalBytes?: number;
+  diskReadBytesPerSec?: number;
+  diskWriteBytesPerSec?: number;
   processes: ProcessSample[];
   sampledAt: number;
 }
@@ -1306,8 +1382,8 @@ export interface TaskWorkspace {
   filesView: WorkspaceFilesView;
   scope: WorkspaceScope;
   panelMax: boolean;
-  treeViewport?: TreeViewport | null;
-  terminalId?: string | null;
+  treeViewport?: TreeViewport;
+  terminalId?: string;
 }
 
 export interface TelemetrySettings {
@@ -1426,21 +1502,21 @@ export type UiEvent =
   | { event: "datadir.move.done"; data: unknown; }
   | { event: "datadir.move.error"; data: { error: string; }; }
   | { event: "overleaf.pulled"; data: { key: string; projectId: string; sessionId: string | null; paths: string[]; }; }
-  | { event: "overleaf.live"; data: { key: string; status: unknown; }; }
+  | { event: "overleaf.live"; data: { key: string; status: OverleafLiveStatus; }; }
   | { event: "update.status"; data: unknown; }
   | { event: "project.updated"; data: { project: unknown; }; }
   | { event: "files.updated"; data: { projectId: string; }; }
   | { event: "experiment.updated"; data: { experiment: unknown; }; }
   | { event: "run.updated"; data: { run: unknown; }; }
-  | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string | null; }; }
+  | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string; }; }
   | { event: "run.monitor"; data: unknown; }
-  | { event: "host.updated"; data: unknown; };
+  | { event: "host.updated"; data: EngineHost; };
 
 export interface UiState {
   onboardingCompleted: boolean;
   tourCompleted: boolean;
   preferredAgent: StoredAgentSelection | null;
-  workspace: unknown;
+  workspace: GlobalWorkspaceState | null;
   nestedDelegation: boolean;
   opencodeFreeModels: boolean;
   opencodeReviewModel: string | null;
@@ -1474,7 +1550,7 @@ export interface UpdateStatus {
   current: string;
   latest: string | null;
   latestTag: string | null;
-  channel: string;
+  channel: InstallChannel;
   releaseChannel: ReleaseChannel;
   releaseChannelsAvailable: boolean;
   waitingForStable: boolean;
@@ -1556,6 +1632,8 @@ export interface WorkingTreeDiff {
 
 export type WorkspaceExperimentView = "overview" | "terminal" | "trackio";
 
+export type WorkspaceExperimentsView = "tree" | "table";
+
 export type WorkspaceFileSource = "repo" | "artifacts" | "abs";
 
 export type WorkspaceFilesView = "files" | "changes";
@@ -1564,8 +1642,8 @@ export type WorkspaceHomeView = "experiments" | "files" | "artifacts" | "termina
 
 export type WorkspacePane =
   | { view: WorkspaceHomeView; kind: "home"; }
-  | { experimentId: string; view: WorkspaceExperimentView; runId?: string | null; kind: "experiment"; }
-  | { path: string; source?: WorkspaceFileSource | null; sessionId?: string | null; ref?: string | null; line?: number | null; branchLabel?: string | null; kind: "file"; }
+  | { experimentId: string; view: WorkspaceExperimentView; runId?: string; kind: "experiment"; }
+  | { path: string; source?: WorkspaceFileSource; sessionId?: string; ref?: string; line?: number; branchLabel?: string; kind: "file"; }
   | { experimentId: string; branch: string; view: WorkspaceFilesView; kind: "code"; }
   | { sessionId: string; promptId: string; kind: "plan"; }
   | { sessionId: string; spawnPartId: string; kind: "subagent"; }
@@ -1574,7 +1652,7 @@ export type WorkspacePane =
 export type WorkspaceScope = "agent" | "project";
 
 export interface WorkspaceState {
-  version: number;
+  version: 1;
   lastTaskId: string | null;
   lastLocation: string | null;
   tasks: Record<string, TaskWorkspace>;
@@ -1663,7 +1741,7 @@ export interface ChatEdit {
 }
 
 export interface ChatLitSourceSettingsInput {
-  disabledLitSources?: string[] | null;
+  disabledLitSources?: LitSource[] | null;
 }
 
 export interface ChatProjectMove {
@@ -1737,7 +1815,7 @@ export interface CompileLatexRequest {
 
 export interface CompleteOnboardingReq {
   profile?: string | null;
-  harness: string;
+  harness: HarnessId;
   model?: string | null;
   permissionMode?: string | null;
   reasoningLevel?: string | null;
@@ -1842,6 +1920,14 @@ export interface ForkRequest {
   text?: string | null;
 }
 
+export interface GlobalWorkspaceStateInput {
+  lastLocation?: string | null;
+  railOpen: boolean;
+  panelWidth: number;
+  railWidth?: number | null;
+  experimentsView: WorkspaceExperimentsView;
+}
+
 export interface GpusQuery {
   backend: string;
 }
@@ -1918,7 +2004,7 @@ export interface NewChat {
   permissionMode?: string | null;
   planMode?: boolean;
   reasoningLevel?: string | null;
-  disabledLitSources?: string[] | null;
+  disabledLitSources?: LitSource[] | null;
 }
 
 export interface NewProject {
@@ -2021,7 +2107,7 @@ export interface ProjectRunsQuery {
 export interface ProjectSettingsEdit {
   compute?: ComputeDefault | null;
   agent?: StoredAgentSelectionReq | null;
-  disabledLitSources?: string[] | null;
+  disabledLitSources?: LitSource[] | null;
   slurm?: SlurmDefaults | null;
   k8sNamespace?: string | null;
 }
@@ -2209,7 +2295,7 @@ export interface SetTinkerKeyReq {
 export interface SetUiStateReq {
   tourCompleted?: boolean | null;
   preferredAgent?: StoredAgentSelectionReq | null;
-  workspace?: unknown;
+  workspace?: GlobalWorkspaceStateInput | null;
   nestedDelegation?: boolean | null;
   opencodeFreeModels?: boolean | null;
   opencodeReviewModel?: string | null;
@@ -2219,7 +2305,7 @@ export interface SetUiStateReq {
   modelSectionOrder?: string[] | null;
   collapsedModelSections?: string[] | null;
   modelSightings?: unknown;
-  runBanner?: string | null;
+  runBanner?: RunBannerLevel | null;
   runWatching?: boolean | null;
   statusForNewChats?: boolean | null;
   seenNudges?: string[] | null;
@@ -2287,7 +2373,7 @@ export interface StarterPromptsQuery {
 
 export interface StoredAgentSelectionReq {
   profile?: string | null;
-  harness: string;
+  harness: HarnessId;
   model?: string | null;
   serviceTier?: string | null;
   permissionMode?: string | null;
@@ -2360,7 +2446,7 @@ export type WorkspacePaneInput =
   | { sessionId?: string | null; kind: "side"; };
 
 export interface WorkspaceStateInput {
-  version: number;
+  version: 1;
   lastTaskId?: string | null;
   lastLocation?: string | null;
   tasks: Record<string, TaskWorkspaceInput>;
@@ -2480,14 +2566,14 @@ export function commands(send: Send) {
       configure: (backend: string, input: unknown, signal?: AbortSignal) => send<unknown>("POST", `/api/compute/configure/${encodeURIComponent(backend)}`, input, signal),
       gpus: (input: GpusQuery, signal?: AbortSignal) => send<ComputeGpus>("GET", `/api/compute/gpus${query(input)}`, undefined, signal),
       hf: (signal?: AbortSignal) => send<HfSettings>("GET", `/api/settings/hf`, undefined, signal),
-      hosts: (signal?: AbortSignal) => send<unknown[]>("GET", `/api/compute/hosts`, undefined, signal),
+      hosts: (signal?: AbortSignal) => send<EngineHost[]>("GET", `/api/compute/hosts`, undefined, signal),
       k8s: (signal?: AbortSignal) => send<K8sSettings>("GET", `/api/settings/k8s`, undefined, signal),
       local: (signal?: AbortSignal) => send<LocalHardware>("GET", `/api/settings/local`, undefined, signal),
       modal: (signal?: AbortSignal) => send<ModalSettings>("GET", `/api/settings/modal`, undefined, signal),
       ray: (signal?: AbortSignal) => send<RaySettings>("GET", `/api/settings/ray`, undefined, signal),
       rayPreflight: (input: RayPreflightReq, signal?: AbortSignal) => send<RayPreflight>("POST", `/api/settings/ray/preflight`, input, signal),
       removeSshHost: (host: string, signal?: AbortSignal) => send<OkReply>("DELETE", `/api/settings/ssh/hosts/${encodeURIComponent(host)}`, undefined, signal),
-      retryHost: (alias: string, signal?: AbortSignal) => send<unknown>("POST", `/api/compute/hosts/${encodeURIComponent(alias)}/retry`, undefined, signal),
+      retryHost: (alias: string, signal?: AbortSignal) => send<EngineHost>("POST", `/api/compute/hosts/${encodeURIComponent(alias)}/retry`, undefined, signal),
       saveHf: (input: SetHfTokenReq, signal?: AbortSignal) => send<HfSettings>("POST", `/api/settings/hf`, input, signal),
       saveHfNamespace: (input: SetHfNamespaceReq, signal?: AbortSignal) => send<HfSettings>("POST", `/api/settings/hf/namespace`, input, signal),
       saveK8s: (input: SetK8sSettingsReq, signal?: AbortSignal) => send<K8sSettings>("POST", `/api/settings/k8s`, input, signal),

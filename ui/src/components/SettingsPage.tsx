@@ -1230,21 +1230,19 @@ export function RunWatchingRow() {
           onClick={() => mutUpdateUiState.run(workspace, { runWatching: !uiState.runWatching })}
         />
       </div>
-      {forNewChats !== undefined && (
-        <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
-          <div>
-            <div className="project-default-title text-base font-medium">{m.settings_status_new_chats()}</div>
-            <p>{uiState.runWatching ? m.settings_status_new_chats_description() : m.settings_status_new_chats_needs_watching({ setting: m.settings_watch_runs() })}</p>
-          </div>
-          <Switch
-            type="button"
-            checked={uiState.runWatching && forNewChats}
-            disabled={!uiState.runWatching}
-            aria-label={m.settings_status_new_chats()}
-            onClick={() => mutUpdateUiState.run(workspace, { statusForNewChats: !forNewChats })}
-          />
+      <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
+        <div>
+          <div className="project-default-title text-base font-medium">{m.settings_status_new_chats()}</div>
+          <p>{uiState.runWatching ? m.settings_status_new_chats_description() : m.settings_status_new_chats_needs_watching({ setting: m.settings_watch_runs() })}</p>
         </div>
-      )}
+        <Switch
+          type="button"
+          checked={uiState.runWatching && forNewChats}
+          disabled={!uiState.runWatching}
+          aria-label={m.settings_status_new_chats()}
+          onClick={() => mutUpdateUiState.run(workspace, { statusForNewChats: !forNewChats })}
+        />
+      </div>
     </>
   );
 }
@@ -1747,7 +1745,7 @@ function HostTestCell({ test, connecting, masterRunning, containerFailed = false
       </span>
     );
   if (test === undefined) return <Badge className={CONNECTION_BADGE_IDLE_CLASS}>{m.settings_page_not_checked()}</Badge>;
-  const missingTools = test.missingTools ?? [];
+  const { missingTools } = test;
   const disconnected = test.reachable && test.toolsFound && masterRunning === false;
   const badge = !test.reachable || containerFailed ? (
     <Badge className="rounded-sm" variant="error">{m.settings_page_failed()}</Badge>
@@ -2091,8 +2089,8 @@ function SlurmSection() {
     setTimeLimit(s.timeLimit ?? "");
     setCpusPerTask(s.cpusPerTask === null ? "" : String(s.cpusPerTask));
     setMem(s.mem ?? "");
-    setSbatchArgs((s.sbatchArgs ?? []).join("\n"));
-    setRequestOneTask(s.requestOneTask ?? true);
+    setSbatchArgs(s.sbatchArgs.join("\n"));
+    setRequestOneTask(s.requestOneTask);
   };
   const sbatchArgList = sbatchArgs.split("\n").map((line) => line.trim()).filter(Boolean);
   const edited = (field: string, set: (value: string) => void) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -2118,9 +2116,9 @@ function SlurmSection() {
     && timeLimit.trim() === (s.timeLimit ?? "")
     && cpusPerTask.trim() === (s.cpusPerTask === null ? "" : String(s.cpusPerTask))
     && mem.trim() === (s.mem ?? "")
-    && sbatchArgList.join("\n") === (s.sbatchArgs ?? []).join("\n")
-    && requestOneTask === (s.requestOneTask ?? true);
-  const launchOptions = settings?.sbatchArgs !== undefined;
+    && sbatchArgList.join("\n") === s.sbatchArgs.join("\n")
+    && requestOneTask === s.requestOneTask;
+  const launchOptions = settings !== null;
 
   const previousSettings = useRef<SlurmSettings | null>(null);
   const editsMatch = useEffectEvent(matchesSaved);

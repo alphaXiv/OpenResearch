@@ -89,6 +89,23 @@ pub(crate) async fn detect_spawn_child(
     spawn_with_permit(cmd, permit).await
 }
 
+pub struct HarnessId;
+
+impl schemars::JsonSchema for HarnessId {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "HarnessId".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "anyOf": [
+                { "type": "string", "enum": crate::telemetry::harness::IDS },
+                { "type": "string", "pattern": "^acp:" },
+            ],
+        })
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum HarnessAuthState {

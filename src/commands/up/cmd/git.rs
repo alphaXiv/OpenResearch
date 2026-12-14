@@ -57,8 +57,8 @@ pub(crate) struct GitRemote {
 pub(crate) struct GitIdentity {
     pub(crate) name: Option<String>,
     pub(crate) email: Option<String>,
-    pub(crate) name_source: Option<String>,
-    pub(crate) email_source: Option<String>,
+    pub(crate) name_source: Option<local::git::ConfigScope>,
+    pub(crate) email_source: Option<local::git::ConfigScope>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -535,10 +535,12 @@ pub(crate) struct ProjectPathStatus {
     pub(crate) directory: Option<bool>,
     pub(crate) empty: Option<bool>,
     pub(crate) initialized: Option<bool>,
-    pub(crate) git_state: Option<&'static str>,
+    pub(crate) git_state: Option<local::git::RepositoryState>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-nullable" = true))]
     pub(crate) github_owner: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-nullable" = true))]
     pub(crate) github_repo: Option<Option<String>>,
 }
 
@@ -593,7 +595,7 @@ impl Command for PathStatus {
                 directory: Some(directory),
                 empty,
                 initialized: Some(initialized),
-                git_state: git_state.map(local::git::RepositoryState::as_str),
+                git_state,
                 github_owner: Some(github_owner),
                 github_repo: Some(github_repo),
             })
@@ -751,6 +753,7 @@ pub(crate) struct ProjectSettingsEdit {
     #[serde(default, deserialize_with = "present")]
     agent: Option<Option<StoredAgentSelectionReq>>,
     #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<Option<Vec<crate::LitSource>>>")]
     disabled_lit_sources: Option<Option<Vec<String>>>,
     #[serde(default)]
     slurm: Option<SlurmDefaults>,
