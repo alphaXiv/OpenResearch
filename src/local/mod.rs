@@ -23,6 +23,7 @@ pub mod native_store;
 pub mod opencode;
 pub mod opencode_signin;
 pub mod overleaf;
+pub mod overleaf_credentials;
 pub mod overleaf_live;
 pub mod portable_git;
 pub mod prices;

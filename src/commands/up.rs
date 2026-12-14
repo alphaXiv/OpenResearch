@@ -336,7 +336,24 @@ pub async fn run(args: UpArgs) -> Result<()> {
         spawn_restart_when_idle(state.clone());
     }
     let live_events = state.chat.clone();
-    local::overleaf_live::set_event_sink(Box::new(move |event| live_events.emit(event)));
+    local::overleaf_live::set_event_sink(Box::new(move |event| {
+        live_events.emit(match event {
+            local::overleaf_live::LiveEvent::Status { key, status } => {
+                UiEvent::OverleafLive { key, status }
+            }
+            local::overleaf_live::LiveEvent::Pulled {
+                key,
+                project_id,
+                session_id,
+                paths,
+            } => UiEvent::OverleafPulled {
+                key,
+                project_id,
+                session_id,
+                paths,
+            },
+        })
+    }));
 
     let app = router(state.clone(), api.clone(), remote_auth.clone(), reach)
         .into_make_service_with_connect_info::<SocketAddr>();

@@ -14,7 +14,6 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::local::overleaf::{
     confined_path, hash, text_doc, to_checkout, write_pulled, Baseline, Project, CLOUD_HOST,
 };
-use crate::ui_event::UiEvent;
 use system::error::{anyhow, Result};
 
 const DEFAULT_COOKIE_NAME: &str = "overleaf_session2";
@@ -31,7 +30,7 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const RETRY_AFTER_NETWORK_ERROR: Duration = Duration::from_secs(5);
 
 pub fn session() -> Option<(String, String)> {
-    crate::config::overleaf_session()
+    super::overleaf_credentials::session()
 }
 
 pub fn set_session(host: &str, raw: &str) -> Result<()> {
@@ -45,13 +44,13 @@ pub fn set_session(host: &str, raw: &str) -> Result<()> {
     } else {
         host
     };
-    crate::config::set_overleaf_session(&host, &normalized)?;
+    super::overleaf_credentials::set_session(&host, &normalized)?;
     stop_all();
     Ok(())
 }
 
 pub fn clear_session() -> Result<()> {
-    crate::config::clear_overleaf_session()?;
+    super::overleaf_credentials::clear_session()?;
     stop_all();
     Ok(())
 }
@@ -1299,7 +1298,7 @@ impl<'a> Connection<'a> {
             self.config.scope.folder.as_deref(),
             &std::mem::take(&mut self.pulled),
         );
-        emit_event(UiEvent::OverleafPulled {
+        emit_event(LiveEvent::Pulled {
             key: self.shared.key.to_string(),
             project_id: self.config.scope.project_id.to_string(),
             session_id: self.config.scope.session_id.clone(),
@@ -1586,7 +1585,7 @@ impl Shared {
 
     fn set_status(&self, status: Status) {
         *lock(&self.status) = status.clone();
-        emit_event(UiEvent::OverleafLive {
+        emit_event(LiveEvent::Status {
             key: self.key.to_string(),
             status,
         });
@@ -1658,14 +1657,27 @@ static SESSIONS: LazyLock<Mutex<HashMap<String, Entry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static REAPER: Once = Once::new();
 
-type EventSink = Box<dyn Fn(UiEvent) + Send + Sync>;
+pub enum LiveEvent {
+    Status {
+        key: String,
+        status: Status,
+    },
+    Pulled {
+        key: String,
+        project_id: String,
+        session_id: Option<String>,
+        paths: Vec<String>,
+    },
+}
+
+type EventSink = Box<dyn Fn(LiveEvent) + Send + Sync>;
 static EVENT_SINK: OnceLock<EventSink> = OnceLock::new();
 
 pub fn set_event_sink(sink: EventSink) {
     let _ = EVENT_SINK.set(sink);
 }
 
-fn emit_event(event: UiEvent) {
+fn emit_event(event: LiveEvent) {
     if let Some(sink) = EVENT_SINK.get() {
         sink(event);
     }

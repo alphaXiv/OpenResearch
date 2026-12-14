@@ -27,15 +27,15 @@ const MAX_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
 const STDERR_TAIL_BYTES: usize = 2 * 1024;
 
 pub fn token() -> Option<String> {
-    crate::config::overleaf_token()
+    super::overleaf_credentials::token()
 }
 
 pub fn set_token(token: &str) -> Result<()> {
-    crate::config::set_overleaf_token(token)
+    super::overleaf_credentials::set_token(token)
 }
 
 pub fn clear_token() -> Result<()> {
-    crate::config::clear_overleaf_token()
+    super::overleaf_credentials::clear_token()
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -54,7 +54,7 @@ pub(crate) fn cache_root() -> PathBuf {
     system::shell_env::var("ORX_CACHE_DIR")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
-        .or_else(crate::config::settings_cache_dir)
+        .or_else(|| system::settings::persisted_cache_dir().map(PathBuf::from))
         .unwrap_or_else(|| {
             system::config::home_dir()
                 .unwrap_or_else(|| PathBuf::from("."))
