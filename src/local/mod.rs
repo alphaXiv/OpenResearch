@@ -15,6 +15,7 @@ pub mod native_chats;
 pub mod native_store;
 pub mod opencode;
 pub mod opencode_signin;
+pub mod playbook;
 pub mod prices;
 pub mod remote_cleanup;
 pub mod resolve;

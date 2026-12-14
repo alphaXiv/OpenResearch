@@ -2,7 +2,7 @@ use anyhow::Context;
 use clap::CommandFactory;
 use serde_json::{json, Value};
 
-use super::opencode::{playbook_md, ProjectState};
+use super::playbook::{playbook_md, ProjectState};
 use projects::agent_skills::{self, SkillSet};
 use store::LocalProject;
 
@@ -27,7 +27,7 @@ fn sample_project() -> LocalProject {
 
 fn fixed_prompts() -> Vec<(String, String)> {
     [
-        ("chat-format.md", super::opencode::CHAT_FORMAT),
+        ("chat-format.md", super::playbook::CHAT_FORMAT),
         ("orx skill", crate::commands::skill::SKILL_MD),
         ("global orx skill", super::harness::CLAUDE_SKILL),
         ("Codex /orx prompt", super::harness::CODEX_PROMPT),

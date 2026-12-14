@@ -80,7 +80,7 @@ impl SessionEvents for ChatEvents {
         let project = self.project()?;
         let session_id = self.session_id.clone();
         let (repo, playbook) = tokio::task::spawn_blocking(move || {
-            crate::local::opencode::ensure_playbook(&project, &session_id, skills_dir)
+            crate::local::playbook::ensure_playbook(&project, &session_id, skills_dir)
         })
         .await
         .map_err(|e| anyhow!("playbook task failed: {e}"))??;
@@ -92,7 +92,7 @@ impl SessionEvents for ChatEvents {
         let project = self.project()?;
         let session_id = self.session_id.clone();
         tokio::task::spawn_blocking(move || {
-            crate::local::opencode::ensure_playbook(&project, &session_id, skills_dir)
+            crate::local::playbook::ensure_playbook(&project, &session_id, skills_dir)
         })
         .await
         .map_err(|e| anyhow!("playbook task failed: {e}"))?
