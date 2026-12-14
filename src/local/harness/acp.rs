@@ -22,8 +22,9 @@ use crate::local::acp::{
     host::{Client, Event, Stop},
     Definition,
 };
-use crate::local::chat::{
-    DeliveryState, NativePermissionChoice, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt,
+use crate::local::chat::{ResumeCtx, TurnCtx};
+use crate::local::harness::api::{
+    DeliveryState, NativePermissionChoice, PromptAnswer, WirePart, WirePrompt,
 };
 use crate::store::{Store, TokenUsage};
 
@@ -1057,7 +1058,7 @@ struct ToolUpdates {
     calls: HashMap<String, Value>,
     terminals: HashMap<String, String>,
     text_break: bool,
-    session_cost: Option<crate::store::Cost>,
+    session_cost: Option<orx_system::usage::Cost>,
 }
 
 impl ToolUpdates {
@@ -1178,7 +1179,7 @@ fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Resu
                     tools.session_cost = Some(cost);
                 }
                 if let Some(used_tokens) = update["used"].as_u64() {
-                    ctx.report_usage(crate::local::chat::ContextUsage {
+                    ctx.report_usage(crate::local::harness::api::ContextUsage {
                         used_tokens,
                         context_window: update["size"].as_u64(),
                         ..Default::default()
@@ -1191,8 +1192,8 @@ fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Resu
     Ok(())
 }
 
-fn usage_cost(cost: &Value) -> Option<crate::store::Cost> {
-    crate::store::Cost::of(cost["amount"].as_f64()?, cost["currency"].as_str()?)
+fn usage_cost(cost: &Value) -> Option<orx_system::usage::Cost> {
+    orx_system::usage::Cost::of(cost["amount"].as_f64()?, cost["currency"].as_str()?)
 }
 
 fn permission_input(tool: &Value) -> Option<Value> {

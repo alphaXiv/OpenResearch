@@ -47,7 +47,7 @@ pub struct Connect {
 }
 
 fn path() -> PathBuf {
-    crate::store::data_dir().join("local-models.json")
+    crate::data_dir::data_dir().join("local-models.json")
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -360,11 +360,7 @@ fn write_providers(path: &Path, records: &BTreeMap<String, Provider>) -> Result<
         path.parent()
             .ok_or_else(|| anyhow!("Provider settings have no directory"))?,
     )?;
-    crate::local::git::atomic_write_with_mode(
-        path,
-        &serde_json::to_vec_pretty(records)?,
-        Some(0o600),
-    )
+    crate::paths::atomic_write_with_mode(path, &serde_json::to_vec_pretty(records)?, Some(0o600))
 }
 
 pub(crate) async fn refresh_alias_models(
@@ -596,8 +592,8 @@ pub async fn connect(req: Connect) -> Result<(String, bool)> {
 }
 
 fn save(connections: &BTreeMap<String, Connection>) -> Result<()> {
-    std::fs::create_dir_all(crate::store::data_dir())?;
-    crate::local::git::atomic_write_with_mode(
+    std::fs::create_dir_all(crate::data_dir::data_dir())?;
+    crate::paths::atomic_write_with_mode(
         &path(),
         &serde_json::to_vec_pretty(connections)?,
         Some(0o600),
@@ -623,7 +619,7 @@ pub fn remove(id: &str, model: Option<&str>) -> Result<()> {
 }
 
 pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Result<()> {
-    crate::local::chat::prepare_env(cmd);
+    crate::local::shell_env::prepare_env(cmd);
     let connections = read()?;
     let records = providers()?;
     let hosted = crate::commands::up::model_feed::hosted_endpoints();

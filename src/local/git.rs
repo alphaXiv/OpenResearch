@@ -232,26 +232,7 @@ pub fn common_git_dir(path: &Path) -> Result<PathBuf> {
     crate::paths::canonicalize(resolved).map_err(Into::into)
 }
 
-pub(crate) struct TemporaryDirectory(PathBuf);
-
-impl TemporaryDirectory {
-    pub(crate) fn new(prefix: &str) -> Result<Self> {
-        let base = std::env::temp_dir();
-        let path = base.join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path)?;
-        Ok(Self(path))
-    }
-
-    pub(crate) fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TemporaryDirectory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+pub(crate) use crate::paths::TemporaryDirectory;
 
 fn repository_git_dir(path: &Path) -> Result<PathBuf> {
     let value = PathBuf::from(git(Some(path), &["rev-parse", "--git-dir"])?);
@@ -292,7 +273,7 @@ fn scan_git_dir(work_tree: &Path, operation: &TemporaryDirectory) -> Result<Path
     if is_repository_root(work_tree) {
         return repository_git_dir(work_tree);
     }
-    let git_dir = operation.0.join("scan.git");
+    let git_dir = operation.path().join("scan.git");
     let git_dir_arg = git_dir
         .to_str()
         .ok_or_else(|| anyhow!("Temporary Git path is not valid UTF-8."))?;
@@ -322,7 +303,7 @@ fn path_from_git_bytes(path: &[u8]) -> Result<PathBuf> {
 fn initial_snapshot(path: &Path) -> Result<InitialSnapshot> {
     let operation = TemporaryDirectory::new("orx-initial-snapshot-scan")?;
     let git_dir = scan_git_dir(path, &operation)?;
-    let index_file = operation.0.join("index");
+    let index_file = operation.path().join("index");
     git_context_bytes(path, &git_dir, &index_file, &["read-tree", "--empty"])?;
     let bytes = git_context_bytes(
         path,
@@ -659,7 +640,7 @@ fn create_initial_commit(
     excluded_paths: &[Vec<u8>],
 ) -> Result<()> {
     let operation = TemporaryDirectory::new("orx-initial-snapshot-commit")?;
-    let hooks_dir = operation.0.join("hooks");
+    let hooks_dir = operation.path().join("hooks");
     std::fs::create_dir(&hooks_dir)?;
     let index_path = repository_index_path(path)?;
     let index_backup = file_backup(&index_path)?;

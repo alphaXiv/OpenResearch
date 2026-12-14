@@ -197,7 +197,7 @@ impl TurnSlot {
         if self.background.is_empty() {
             self.background_since = None;
         } else if was_empty {
-            self.background_since = Some(crate::store::now_ms());
+            self.background_since = Some(orx_system::clock::now_ms());
         }
         changed
     }
@@ -374,7 +374,7 @@ impl ClaudeClient {
             .ok_or_else(|| anyhow!("Claude Code's keeper has no output"))?
             .lines();
         let now = Instant::now();
-        let age = crate::store::now_ms()
+        let age = orx_system::clock::now_ms()
             .saturating_sub(record.started_at_ms)
             .max(0) as u64;
         let mut turn = TurnSlot::new(now, resume_at.unwrap_or(keeper.start()));
@@ -479,7 +479,7 @@ impl ClaudeClient {
         self.auth_generation.load(Ordering::Acquire)
     }
 
-    pub async fn send_steer(&self, steer: &crate::local::chat::SteerMessage) -> Result<()> {
+    pub async fn send_steer(&self, steer: &crate::local::harness::api::SteerMessage) -> Result<()> {
         {
             let mut steers = self.steers.lock().unwrap();
             if let Some(chat) = self.chat.upgrade() {
@@ -491,7 +491,7 @@ impl ClaudeClient {
             .await
     }
 
-    pub fn hold_steers(&self, steers: &[crate::local::chat::SteerMessage]) {
+    pub fn hold_steers(&self, steers: &[crate::local::harness::api::SteerMessage]) {
         let mut held = self.steers.lock().unwrap();
         held.extend(steers.iter().map(|steer| steer.id.clone()));
     }
@@ -725,7 +725,7 @@ pub(crate) fn started_command(event: &Value) -> Option<&str> {
     event.get("command_uuid").and_then(Value::as_str)
 }
 
-pub(crate) fn steer_uuid(steer: &crate::local::chat::SteerMessage) -> String {
+pub(crate) fn steer_uuid(steer: &crate::local::harness::api::SteerMessage) -> String {
     uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, steer.id.as_bytes()).to_string()
 }
 
@@ -1005,7 +1005,7 @@ async fn spawn_client(
     if access != FullAccess::NeedsRootConsent {
         cmd.arg("--allow-dangerously-skip-permissions");
     }
-    crate::local::chat::prepare_env(&mut cmd);
+    crate::local::shell_env::prepare_env(&mut cmd);
     if access == FullAccess::RootConsented {
         cmd.env("IS_SANDBOX", "1");
     }
@@ -1042,7 +1042,7 @@ async fn spawn_client(
         spec.chat.up_port(),
     )?;
     if let Some(model) = &invocation_model {
-        let identity = crate::store::InvocationIdentity {
+        let identity = orx_system::usage::InvocationIdentity {
             harness: "claude-code".into(),
             model: model.clone(),
             provider: None,
@@ -1055,7 +1055,7 @@ async fn spawn_client(
         gate: gate.map(|(_, token)| token),
         auth: AuthIdentity::of(auth),
         generation: 0,
-        started_at_ms: crate::store::now_ms(),
+        started_at_ms: orx_system::clock::now_ms(),
         background: BTreeMap::new(),
         invocation_model,
         skills: spec.skills,
@@ -1063,7 +1063,7 @@ async fn spawn_client(
     let kept = keep::spawn(keep::Keep {
         command: cmd.as_std(),
         io: keep::Io::Pipes {
-            stderr: Some(crate::store::data_dir().join("agent-claude.log")),
+            stderr: Some(crate::data_dir::data_dir().join("agent-claude.log")),
         },
         retain: keep::LOSSLESS,
         owner: record.owner(&spec.session_id),

@@ -85,7 +85,7 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        crate::local::chat::kill_shell_group(self.child.id());
+        crate::process::kill_shell_group(self.child.id());
     }
 }
 
@@ -363,7 +363,7 @@ impl SignIns {
         let expires = started["time"]["expires"]
             .as_i64()
             .ok_or_else(|| anyhow!("OpenCode returned no sign-in expiry"))?;
-        let remaining = expires.saturating_sub(crate::store::now_ms()).max(0) as u64;
+        let remaining = expires.saturating_sub(orx_system::clock::now_ms()).max(0) as u64;
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(remaining).min(ATTEMPT_TIMEOUT);
         let (status, receiver) = watch::channel(Status::Pending);

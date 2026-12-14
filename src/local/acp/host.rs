@@ -347,7 +347,7 @@ impl Client {
     /// (agy never closes an async one), so this asks the processes instead.
     pub(crate) fn running_a_command(&self) -> bool {
         self.delegated.running_a_terminal()
-            || crate::local::chat::runs_a_detached_command(self.wire.keeper.pid())
+            || crate::process::runs_a_detached_command(self.wire.keeper.pid())
     }
 
     pub fn native_id(&self) -> Option<String> {
@@ -889,7 +889,7 @@ pub(super) async fn spawn_here(
     session_id: &str,
 ) -> Result<Arc<Client>> {
     let (mut command, executable) = command(definition, cwd)?;
-    let directory = crate::store::data_dir();
+    let directory = crate::data_dir::data_dir();
     std::fs::create_dir_all(&directory)
         .map_err(|error| anyhow!("Could not create {}: {error}", directory.display()))?;
     let path = directory.join(format!(
@@ -922,7 +922,7 @@ fn stderr_path(definition: &Definition, session_id: &str) -> std::path::PathBuf 
     if definition.id == "antigravity" {
         crate::local::harness::antigravity::log_path(session_id)
     } else {
-        crate::store::data_dir().join(format!("agent-acp-{session_id}.log"))
+        crate::data_dir::data_dir().join(format!("agent-acp-{session_id}.log"))
     }
 }
 
@@ -1003,7 +1003,7 @@ fn command(
             .args(["-e", include_str!("zcode-runtime.cjs")])
             .arg(&executable)
             .arg("--orx-launch");
-        crate::local::chat::prepare_env(&mut command);
+        crate::local::shell_env::prepare_env(&mut command);
         crate::local::harness::managed::environment(&mut command, &executable);
         command
     } else {

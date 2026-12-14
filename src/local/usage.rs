@@ -110,7 +110,7 @@ pub struct BackendSpend {
 #[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSpend {
-    pub agent: Vec<crate::store::Cost>,
+    pub agent: Vec<orx_system::usage::Cost>,
     pub compute: Option<ChatCompute>,
 }
 
@@ -499,7 +499,7 @@ impl Plans {
                 reader,
                 read,
                 Instant::now(),
-                crate::telemetry::iso8601_utc(crate::store::now_ms()),
+                orx_system::clock::iso8601_utc(orx_system::clock::now_ms()),
             );
         }))
         .await;

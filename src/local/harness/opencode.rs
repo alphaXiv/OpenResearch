@@ -15,9 +15,10 @@ use super::{
     TurnFailure, TurnOutcome, TurnResult,
 };
 use crate::error::{anyhow, Result};
-use crate::local::chat::{
-    ContextUsage, DeliveryState, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt,
-    WireQuestionOption, WireToolState,
+use crate::local::chat::{ResumeCtx, TurnCtx};
+use crate::local::harness::api::{
+    ContextUsage, DeliveryState, PromptAnswer, WirePart, WirePrompt, WireQuestionOption,
+    WireToolState,
 };
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::find_opencode;
@@ -614,7 +615,7 @@ fn rewrite_json(path: &Path, mode: Option<u32>, change: impl FnOnce(&mut Value))
     change(&mut value);
     let mut bytes = serde_json::to_vec_pretty(&value)?;
     bytes.push(b'\n');
-    crate::local::git::atomic_write_with_mode(&path, &bytes, mode)
+    crate::paths::atomic_write_with_mode(&path, &bytes, mode)
         .map_err(|error| anyhow!("Could not write {}: {error}", path.display()))
 }
 
@@ -914,12 +915,12 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     v2::run_turn(ctx, store, binary, database).await
 }
 
-fn opencode_native_usage(tokens: &Value) -> crate::store::TokenUsage {
+fn opencode_native_usage(tokens: &Value) -> orx_system::usage::TokenUsage {
     let field = |name| tokens.get(name).and_then(Value::as_u64);
     let cache_read_tokens = tokens.pointer("/cache/read").and_then(Value::as_u64);
     let cache_write_tokens = tokens.pointer("/cache/write").and_then(Value::as_u64);
     let reasoning_tokens = field("reasoning");
-    crate::store::TokenUsage {
+    orx_system::usage::TokenUsage {
         input_tokens: field("input").and_then(|input| {
             input
                 .checked_add(cache_read_tokens?)
@@ -932,11 +933,11 @@ fn opencode_native_usage(tokens: &Value) -> crate::store::TokenUsage {
     }
 }
 
-fn opencode_cost(value: &Value) -> Option<crate::store::Cost> {
+fn opencode_cost(value: &Value) -> Option<orx_system::usage::Cost> {
     value
         .get("cost")
         .and_then(Value::as_f64)
-        .and_then(|dollars| crate::store::Cost::of(dollars, "USD"))
+        .and_then(|dollars| orx_system::usage::Cost::of(dollars, "USD"))
 }
 
 fn opencode_used_tokens(tokens: Option<&Value>) -> Option<u64> {

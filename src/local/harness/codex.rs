@@ -614,7 +614,7 @@ fn parse_plan(result: &Value) -> Read {
         return Read::Failed("Codex reported usage in a form orx can't read yet.".into());
     };
     let main = limits.rate_limits;
-    let rfc3339 = |seconds: i64| crate::telemetry::iso8601_utc(seconds * 1000);
+    let rfc3339 = |seconds: i64| orx_system::clock::iso8601_utc(seconds * 1000);
 
     let others = limits.rate_limits_by_limit_id.unwrap_or_default();
     let models = others
@@ -2876,7 +2876,7 @@ async fn ensure_codex_pre_accept(
                     "Restarting Codex app-server",
                     retry_number as i64 + 1,
                     Some(ORX_MAX_ATTEMPTS as i64),
-                    Some(crate::config::now_ms() + delay.as_millis() as i64),
+                    Some(orx_system::clock::now_ms() + delay.as_millis() as i64),
                 );
                 tokio::time::sleep(delay).await;
             }
@@ -3730,7 +3730,7 @@ async fn codex_pre_accept_request(
                     ctx.sink.fail("server_overloaded", error.to_string());
                     return Err(anyhow!("codex {method} failed: {error}"));
                 };
-                let next_retry_at = crate::config::now_ms() + delay.as_millis() as i64;
+                let next_retry_at = orx_system::clock::now_ms() + delay.as_millis() as i64;
                 ctx.sink.show_retry(
                     "orx",
                     "Codex app-server is overloaded",
@@ -3787,7 +3787,7 @@ async fn codex_resume_thread(
                     "Codex app-server is overloaded",
                     retry_number as i64 + 1,
                     Some(ORX_MAX_ATTEMPTS as i64),
-                    Some(crate::config::now_ms() + delay.as_millis() as i64),
+                    Some(orx_system::clock::now_ms() + delay.as_millis() as i64),
                 );
                 tokio::time::sleep(delay).await;
             }
@@ -3810,7 +3810,7 @@ async fn codex_resume_thread(
                     "Reconnecting to Codex",
                     retry_number as i64 + 1,
                     Some(ORX_MAX_ATTEMPTS as i64),
-                    Some(crate::config::now_ms() + delay.as_millis() as i64),
+                    Some(orx_system::clock::now_ms() + delay.as_millis() as i64),
                 );
                 CodexHost::shared()
                     .kill_session(&ctx.input.session_id)
@@ -3898,7 +3898,7 @@ async fn start_thread(ctx: &mut Turn<'_>, client: &CodexClient, params: Value) -
 /// clone and worktree). Canonicalized because codex requires absolute roots
 /// and seatbelt matches real paths (`/var` vs `/private/var`).
 async fn shared_git_dir(workspace: &Path) -> Option<PathBuf> {
-    let out = Command::from(crate::local::git::git_command())
+    let out = Command::from(crate::process::git_command())
         .args(["rev-parse", "--git-common-dir"])
         .current_dir(workspace)
         .stdin(Stdio::null())

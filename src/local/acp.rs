@@ -23,7 +23,7 @@ fn initialization() -> agent_client_protocol::schema::v1::InitializeRequest {
 pub use orx_system::settings::AcpDefinition as Definition;
 
 pub fn definitions() -> Vec<Definition> {
-    crate::telemetry::load_settings()
+    orx_system::settings::load_settings()
         .map(|settings| settings.acp_harnesses)
         .unwrap_or_default()
 }
@@ -196,7 +196,7 @@ pub fn save(definition: Definition, create: bool) -> Result<()> {
         bail!("Built-in coding agents cannot be edited; add a custom configuration instead");
     }
     let mut found = false;
-    crate::telemetry::mutate_settings(|settings| {
+    orx_system::settings::mutate_settings(|settings| {
         if let Some(saved) = settings
             .acp_harnesses
             .iter_mut()
@@ -224,7 +224,7 @@ pub fn save(definition: Definition, create: bool) -> Result<()> {
 }
 
 pub fn remove(id: &str) -> Result<()> {
-    crate::telemetry::mutate_settings(|settings| {
+    orx_system::settings::mutate_settings(|settings| {
         settings.acp_harnesses.retain(|saved| saved.id != id)
     })?;
     Ok(())

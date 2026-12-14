@@ -20,13 +20,14 @@ use super::{
     TURN_WATCHDOG,
 };
 use crate::error::{anyhow, Result};
-use crate::local::chat::{
-    find_part_mut, prepare_env, set_chat_session_env, DeliveryState, PromptAnswer, ResumeCtx,
-    TurnCtx, WirePart, WirePrompt, WireToolState,
+use crate::local::chat::{set_chat_session_env, ResumeCtx, TurnCtx};
+use crate::local::harness::api::{
+    find_part_mut, DeliveryState, PromptAnswer, WirePart, WirePrompt, WireToolState,
 };
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::{ensure_playbook, PLAYBOOK_REL};
 use crate::local::shell_env::installs;
+use crate::local::shell_env::prepare_env;
 
 const CURSOR_REINSTALL: &str = "Reinstall it from cursor.com/install";
 const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -733,7 +734,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
             cmd.args(["--resume", native_id]);
         }
         let log_name = format!("cursor-{}", uuid::Uuid::new_v4());
-        let log_path = crate::store::data_dir().join(format!("agent-{log_name}.log"));
+        let log_path = crate::data_dir::data_dir().join(format!("agent-{log_name}.log"));
         cmd.current_dir(&repo);
         prepare_env(&mut cmd);
         cmd.env("CURSOR_CONFIG_DIR", &cursor_home);
@@ -845,16 +846,16 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     Ok(())
 }
 
-fn result_usage(result: &Value, is_error: bool) -> Option<crate::store::TokenUsage> {
+fn result_usage(result: &Value, is_error: bool) -> Option<orx_system::usage::TokenUsage> {
     result
         .get("usage")
         .map(cursor_native_usage)
-        .or_else(|| (!is_error).then(crate::store::TokenUsage::default))
+        .or_else(|| (!is_error).then(orx_system::usage::TokenUsage::default))
 }
 
-fn cursor_native_usage(usage: &Value) -> crate::store::TokenUsage {
+fn cursor_native_usage(usage: &Value) -> orx_system::usage::TokenUsage {
     let field = |key| usage.get(key).and_then(Value::as_u64);
-    crate::store::TokenUsage {
+    orx_system::usage::TokenUsage {
         input_tokens: field("inputTokens")
             .and_then(|input| input.checked_add(field("cacheReadTokens")?))
             .and_then(|input| input.checked_add(field("cacheWriteTokens")?)),
@@ -891,7 +892,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
             &format!("cursor-result-{}", ctx.attempt_count_for_usage()),
             state.init_model.as_deref(),
             None,
-            crate::store::TokenUsage::default(),
+            orx_system::usage::TokenUsage::default(),
             None,
         );
     }

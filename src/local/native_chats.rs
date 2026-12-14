@@ -266,7 +266,7 @@ fn iso_ms(timestamp: Option<&Value>) -> i64 {
     timestamp
         .and_then(Value::as_str)
         .and_then(orx_system::clock::parse_iso_ms)
-        .unwrap_or_else(crate::store::now_ms)
+        .unwrap_or_else(orx_system::clock::now_ms)
 }
 
 fn content_text(content: &Value) -> String {

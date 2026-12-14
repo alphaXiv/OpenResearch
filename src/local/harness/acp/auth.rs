@@ -131,7 +131,7 @@ async fn deepseek(definition: &Definition) -> Status {
         .arg(&executable)
         .arg(serde_json::to_string(&definition.arguments).unwrap_or_default());
     command.stdin(std::process::Stdio::null());
-    crate::local::chat::prepare_env(&mut command);
+    crate::local::shell_env::prepare_env(&mut command);
     super::super::managed::environment(&mut command, &executable);
     match detect_spawn_output_timed(command, Duration::from_secs(15)).await {
         Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
@@ -158,7 +158,7 @@ async fn zcode(definition: &Definition) -> Status {
     );
     command.args(["-e", &script]).arg(&executable);
     command.stdin(std::process::Stdio::null());
-    crate::local::chat::prepare_env(&mut command);
+    crate::local::shell_env::prepare_env(&mut command);
     super::super::managed::environment(&mut command, &executable);
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
         Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
@@ -194,7 +194,7 @@ async fn kimi_keyring(definition: &Definition, context: &Context) -> Status {
     let mut command = crate::process::tokio_command(interpreter);
     command.args(["-c", "import json,keyring,sys; from kimi_cli.auth.oauth import KEYRING_SERVICE; raw=keyring.get_password(KEYRING_SERVICE,sys.argv[1]); print(json.dumps(json.loads(raw) if raw else {}))"]);
     command.arg(key).stdin(std::process::Stdio::null());
-    crate::local::chat::prepare_env(&mut command);
+    crate::local::shell_env::prepare_env(&mut command);
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
         Some(Ok(output)) if output.status.success() => serde_json::from_slice(&output.stdout)
             .map(|token| config_auth::oauth_status(&token))

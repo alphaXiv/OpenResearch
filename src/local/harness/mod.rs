@@ -21,9 +21,8 @@ use async_trait::async_trait;
 use futures::StreamExt;
 
 use crate::error::{anyhow, Result};
-use crate::local::chat::{
-    PromptAnswer, ResumeCtx, SteerMessage, SteerReceiver, TurnCtx, WirePrompt,
-};
+use crate::local::chat::{ResumeCtx, SteerReceiver, TurnCtx};
+use crate::local::harness::api::{PromptAnswer, SteerMessage, WirePrompt};
 use crate::store::Store;
 
 use api::Agent;

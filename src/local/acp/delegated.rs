@@ -229,7 +229,7 @@ impl Delegated {
             crate::process::tokio_command(program)
         };
         command.args(request.args).current_dir(cwd);
-        crate::local::chat::prepare_env(&mut command);
+        crate::local::shell_env::prepare_env(&mut command);
         for variable in request.env {
             command.env(variable.name, variable.value);
         }

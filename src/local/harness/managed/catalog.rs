@@ -399,7 +399,7 @@ pub(crate) fn command(bin: &Path) -> tokio::process::Command {
     } else {
         crate::process::tokio_command(bin)
     };
-    crate::local::chat::prepare_env(&mut command);
+    crate::local::shell_env::prepare_env(&mut command);
     environment(&mut command, bin);
     command
 }
@@ -461,7 +461,7 @@ pub(super) async fn npm_install(
         "lib/node_modules/npm/bin/npm-cli.js"
     });
     let mut command = crate::process::tokio_command(&node);
-    crate::local::chat::prepare_env(&mut command);
+    crate::local::shell_env::prepare_env(&mut command);
     let path = std::env::join_paths(
         std::iter::once(node.parent().unwrap().to_path_buf()).chain(
             crate::local::shell_env::var("PATH")

@@ -10,9 +10,9 @@ pub(crate) mod subagent;
 mod usage_hold;
 
 pub use crate::local::harness::api::{
-    find_part_mut, upsert_preserving_children, ContextUsage, MessagePhase, NativePermissionChoice,
-    PromptAnswer, Resume, SteerMessage, TextAnnotation, WireMessage, WirePart, WirePrompt,
-    WireQuestionOption, WireToolState, ORX_MESSAGE_PREFIX,
+    find_part_mut, upsert_preserving_children, ContextUsage, MessagePhase, PromptAnswer, Resume,
+    SteerMessage, TextAnnotation, WireMessage, WirePart, WirePrompt, WireToolState,
+    ORX_MESSAGE_PREFIX,
 };
 pub(crate) use crate::local::harness::api::{
     with_selected_chat_context, DeliveryState, OrxDisplay, OrxKind, OrxSource,
@@ -1295,7 +1295,7 @@ async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>, kep
     }
 }
 
-pub(crate) use crate::process::{kill_agent_tree, kill_shell_group, runs_a_detached_command};
+pub(crate) use crate::process::kill_shell_group;
 
 fn drain_shell_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     pipe: Option<R>,

@@ -375,7 +375,7 @@ pub(super) fn stale_root_sessions(
         return Ok(ids);
     }
     let connection = open_readonly(path)?;
-    let cutoff = crate::store::now_ms() - i64::try_from(settle.as_millis())?;
+    let cutoff = orx_system::clock::now_ms() - i64::try_from(settle.as_millis())?;
     for table in ["session", "session_v2"] {
         if !has_columns(&connection, table, &["id", "parent_id", "time_updated"])? {
             continue;
@@ -499,7 +499,7 @@ fn read_journal(path: &Path) -> Result<Option<MigrationJournal>> {
 }
 
 fn write_journal(path: &Path, journal: &MigrationJournal) -> Result<()> {
-    crate::local::git::atomic_write_with_mode(
+    crate::paths::atomic_write_with_mode(
         &sidecar(path, ".orx-migration.json"),
         &serde_json::to_vec(journal)?,
         Some(0o600),

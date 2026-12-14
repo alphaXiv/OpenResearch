@@ -22,16 +22,18 @@ use super::{
     ResumeAction, TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS,
 };
 use crate::error::{anyhow, Result};
-use crate::local::chat::{
-    find_part_mut, prepare_env, ContextUsage, DeliveryState, PromptAnswer, ResumeCtx, TurnCtx,
-    WirePart, WirePrompt, WireQuestionOption, WireToolState,
-};
+use crate::local::chat::{ResumeCtx, TurnCtx};
 use crate::local::claude::{
     started_command, starts_segment, steer_uuid, SpawnConfig, SpawnSpec, TurnEvent,
+};
+use crate::local::harness::api::{
+    find_part_mut, ContextUsage, DeliveryState, PromptAnswer, WirePart, WirePrompt,
+    WireQuestionOption, WireToolState,
 };
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::ensure_playbook;
 use crate::local::shell_env::installs;
+use crate::local::shell_env::prepare_env;
 use crate::local::usage::{
     remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered,
 };
@@ -1391,7 +1393,7 @@ pub(crate) enum FullAccess {
 pub(crate) fn full_access() -> FullAccess {
     if !runs_as_root() {
         FullAccess::Allowed
-    } else if crate::telemetry::claude_root_full_access() {
+    } else if orx_system::settings::claude_root_full_access() {
         FullAccess::RootConsented
     } else {
         FullAccess::NeedsRootConsent
@@ -1518,7 +1520,7 @@ pub(crate) fn write_mcp_config(
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("cannot create {}: {e}", parent.display()))?;
     }
-    crate::local::git::atomic_write_with_mode(
+    crate::paths::atomic_write_with_mode(
         &path,
         &serde_json::to_vec_pretty(&config).unwrap(),
         Some(0o600),
@@ -2001,7 +2003,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                 state.had_activity |= used > 0;
                 let cache_ttl_secs = claude_cache_ttl_secs(usage);
                 let cache_warmed_at = (cache_ttl_secs.is_some() || claude_cache_touched(usage))
-                    .then(crate::store::now_ms);
+                    .then(orx_system::clock::now_ms);
                 state.cache_ttl_seen_this_turn |= cache_ttl_secs.is_some();
                 state.cache_warmed_this_turn |= cache_warmed_at.is_some();
                 ctx.report_usage(ContextUsage {
@@ -2213,7 +2215,7 @@ fn record_message(ctx: &TurnCtx, message: &Value) {
         &format!("claude-{}:{id}", ctx.attempt_count_for_usage()),
         model,
         None,
-        crate::store::TokenUsage {
+        orx_system::usage::TokenUsage {
             input_tokens: field("input_tokens")
                 .and_then(|input| input.checked_add(field("cache_read_input_tokens")?))
                 .and_then(|input| input.checked_add(field("cache_creation_input_tokens")?)),
@@ -2231,8 +2233,8 @@ fn claude_result_usage_samples(
 ) -> Vec<(
     String,
     Option<String>,
-    crate::store::TokenUsage,
-    Option<crate::store::Cost>,
+    orx_system::usage::TokenUsage,
+    Option<orx_system::usage::Cost>,
 )> {
     event
         .get("modelUsage")
@@ -2247,7 +2249,7 @@ fn claude_result_usage_samples(
                     .get("provider")
                     .and_then(Value::as_str)
                     .map(str::to_string),
-                crate::store::TokenUsage {
+                orx_system::usage::TokenUsage {
                     input_tokens: field("inputTokens")
                         .and_then(|input| input.checked_add(field("cacheReadInputTokens")?))
                         .and_then(|input| input.checked_add(field("cacheCreationInputTokens")?)),
@@ -2259,7 +2261,7 @@ fn claude_result_usage_samples(
                 usage
                     .get("costUSD")
                     .and_then(Value::as_f64)
-                    .and_then(|dollars| crate::store::Cost::of(dollars, "USD")),
+                    .and_then(|dollars| orx_system::usage::Cost::of(dollars, "USD")),
             )
         })
         .collect()
@@ -2347,7 +2349,7 @@ fn report_result_usage(ctx: &mut TurnCtx, state: &TurnState, event: &Value) -> O
         let cache_warmed_at = (!state.cache_warmed_this_turn
             && event_used.is_some()
             && (result_ttl.is_some() || claude_cache_touched(last_usage)))
-        .then(crate::store::now_ms);
+        .then(orx_system::clock::now_ms);
         ctx.report_usage(ContextUsage {
             used_tokens: used,
             context_window,
@@ -2400,7 +2402,7 @@ struct Progress {
     prompt_uuid: Option<String>,
     finishing: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    steers: Vec<crate::local::chat::SteerMessage>,
+    steers: Vec<crate::local::harness::api::SteerMessage>,
 }
 
 fn checkpoint(
@@ -2504,7 +2506,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                         "Restarting Claude Code",
                         retry_number as i64 + 1,
                         Some(ORX_MAX_ATTEMPTS as i64),
-                        Some(crate::store::now_ms() + delay.as_millis() as i64),
+                        Some(orx_system::clock::now_ms() + delay.as_millis() as i64),
                     );
                     tokio::time::sleep(delay).await;
                 }
@@ -2538,7 +2540,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
         ctx.persist_delivery(DeliveryState::Unknown)?;
         if let Err(e) = client.send_user_message(&ctx.text, prompt_uuid).await {
             ctx.host.claude.kill_session(&ctx.session_id).await;
-            let log = crate::store::data_dir().join("agent-claude.log");
+            let log = crate::data_dir::data_dir().join("agent-claude.log");
             if forking {
                 return Err(abandon_fork(ctx, &spec, &log));
             }
@@ -2664,7 +2666,9 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 return Err(anyhow!(
                     "claude {what} — killed the wedged child{hint}. Sending another message \
                      resumes the session; see {}",
-                    crate::store::data_dir().join("agent-claude.log").display()
+                    crate::data_dir::data_dir()
+                        .join("agent-claude.log")
+                        .display()
                 ));
             }
         };
@@ -2713,7 +2717,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 commit_attempt_session(ctx, &progress.turn);
                 ctx.host.claude.kill_session(&ctx.session_id).await;
                 let _ = ctx.flush();
-                let log = crate::store::data_dir().join("agent-claude.log");
+                let log = crate::data_dir::data_dir().join("agent-claude.log");
                 if forking && !progress.accepted {
                     return Err(abandon_fork(ctx, &spec, &log));
                 }
@@ -2729,7 +2733,9 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
         let _ = ctx.flush();
         return Err(anyhow!(
             "claude ended the turn without a result; see {}",
-            crate::store::data_dir().join("agent-claude.log").display()
+            crate::data_dir::data_dir()
+                .join("agent-claude.log")
+                .display()
         ));
     }
 
@@ -2878,7 +2884,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         if auth == HarnessAuthState::Ready
             && !attempt.had_activity
             && retry_count == 0
-            && ctx.delivery_state() == crate::local::chat::DeliveryState::Rejected
+            && ctx.delivery_state() == crate::local::harness::api::DeliveryState::Rejected
         {
             retry_count += 1;
             let Some((retry_number, delay)) = ctx.schedule_orx_retry(None) else {
@@ -2894,7 +2900,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
                 "Claude Code authentication recovered",
                 retry_number as i64 + 1,
                 Some(ORX_MAX_ATTEMPTS as i64),
-                Some(crate::store::now_ms() + delay.as_millis() as i64),
+                Some(orx_system::clock::now_ms() + delay.as_millis() as i64),
             );
             tokio::time::sleep(delay).await;
             continue;

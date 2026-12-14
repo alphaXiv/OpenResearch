@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::error::{anyhow, Result};
 
-pub(crate) const UA: &str = concat!("orx/", env!("CARGO_PKG_VERSION"));
+pub(crate) use crate::net::UA;
 pub const SHALLOW_CLONE_THRESHOLD_KB: u64 = 250 * 1024;
 
 #[derive(Clone, Copy)]

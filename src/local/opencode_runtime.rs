@@ -31,11 +31,11 @@ impl ResolvedBinary {
     }
 }
 
-pub(crate) struct ProbeEnvironment(crate::local::git::TemporaryDirectory);
+pub(crate) struct ProbeEnvironment(crate::paths::TemporaryDirectory);
 
 impl ProbeEnvironment {
     pub fn new() -> Result<Self> {
-        Ok(Self(crate::local::git::TemporaryDirectory::new(
+        Ok(Self(crate::paths::TemporaryDirectory::new(
             "orx-opencode-probe",
         )?))
     }
@@ -106,7 +106,7 @@ pub(crate) async fn resolve_binary_at(path: PathBuf) -> Result<ResolvedBinary> {
     let metadata = std::fs::metadata(&path)?;
     let probe = ProbeEnvironment::new()?;
     let mut cmd = crate::process::tokio_command(&path);
-    crate::local::chat::prepare_env(&mut cmd);
+    crate::local::shell_env::prepare_env(&mut cmd);
     probe.configure(&mut cmd);
     cmd.arg("--version");
     let output = crate::local::harness::detect_spawn_output_timed(cmd, Duration::from_secs(15))
@@ -288,14 +288,14 @@ impl ServerChild {
     pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         let status = self.child.try_wait()?;
         if status.is_some() {
-            crate::local::chat::kill_shell_group(self.id.take());
+            crate::process::kill_shell_group(self.id.take());
         }
         Ok(status)
     }
 
     pub(crate) async fn kill(&mut self) -> std::io::Result<()> {
         if self.try_wait()?.is_none() {
-            crate::local::chat::kill_agent_tree(self.id.take()).await;
+            crate::process::kill_agent_tree(self.id.take()).await;
             if let Err(error) = self.child.start_kill() {
                 if self.child.try_wait()?.is_none() {
                     return Err(error);
@@ -321,7 +321,7 @@ impl ServerChild {
 
 impl Drop for ServerChild {
     fn drop(&mut self) {
-        crate::local::chat::kill_shell_group(self.id.take());
+        crate::process::kill_shell_group(self.id.take());
     }
 }
 

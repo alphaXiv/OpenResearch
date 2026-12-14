@@ -40,7 +40,7 @@ fn home_dir() -> PathBuf {
 
 pub fn opencode_db(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => crate::store::data_dir().join("agents/opencode/opencode.db"),
+        NativeStore::Isolated => crate::data_dir::data_dir().join("agents/opencode/opencode.db"),
         NativeStore::Legacy => {
             let data = user_env_path("XDG_DATA_HOME")
                 .unwrap_or_else(|| home_dir().join(".local/share"))
@@ -56,7 +56,7 @@ pub fn opencode_db(store: NativeStore) -> PathBuf {
 
 pub fn claude_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => crate::store::data_dir().join("agents/claude"),
+        NativeStore::Isolated => crate::data_dir::data_dir().join("agents/claude"),
         NativeStore::Legacy => crate::config::test_contained(
             user_env_path("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home_dir().join(".claude")),
         ),
@@ -72,7 +72,7 @@ pub fn claude_secure_storage_config_dir() -> OsString {
 
 pub fn codex_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => crate::store::data_dir().join("agents/codex"),
+        NativeStore::Isolated => crate::data_dir::data_dir().join("agents/codex"),
         NativeStore::Legacy => crate::config::test_contained(
             user_env_path("CODEX_HOME").unwrap_or_else(|| home_dir().join(".codex")),
         ),
@@ -81,7 +81,7 @@ pub fn codex_home(store: NativeStore) -> PathBuf {
 
 pub fn cursor_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => crate::store::data_dir().join("agents/cursor"),
+        NativeStore::Isolated => crate::data_dir::data_dir().join("agents/cursor"),
         NativeStore::Legacy => crate::config::test_contained(
             user_env_path("CURSOR_CONFIG_DIR")
                 .or_else(|| user_env_path("XDG_CONFIG_HOME").map(|root| root.join("cursor")))
@@ -221,7 +221,7 @@ pub fn delete_isolated_sessions(
     if ids.is_empty() {
         return Ok(());
     }
-    remove_isolated_sessions(&crate::store::data_dir().join("agents"), ids, surviving)
+    remove_isolated_sessions(&crate::data_dir::data_dir().join("agents"), ids, surviving)
 }
 
 fn remove_isolated_sessions(
@@ -717,14 +717,16 @@ pub(crate) fn claude_config_file() -> PathBuf {
 /// `CLAUDE_SECURESTORAGE_CONFIG_DIR` points, never linked: a refreshed token must land in the
 /// account's own home, and Windows' hard-link fallback would make that home's files look shared.
 pub fn prepare_claude_one_shot(home: &Path, name: &str) -> Result<PathBuf> {
-    let root = crate::store::data_dir().join("agents/one-shot").join(name);
+    let root = crate::data_dir::data_dir()
+        .join("agents/one-shot")
+        .join(name);
     let sources = ["settings.json", "settings.local.json"].map(|file| home.join(file));
     prepare_links(&root, home, &sources)?;
 
     let (account, copy) = (home.join(".claude.json"), root.join(".claude.json"));
     match std::fs::read(&account) {
         Ok(bytes) if std::fs::read(&copy).ok().as_ref() != Some(&bytes) => {
-            crate::local::git::atomic_write_with_mode(&copy, &bytes, Some(0o600))?;
+            crate::paths::atomic_write_with_mode(&copy, &bytes, Some(0o600))?;
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -746,7 +748,9 @@ pub fn prepare_codex_one_shot(home: &Path, name: &str) -> Result<PathBuf> {
     if cfg!(windows) {
         return Ok(home.to_path_buf());
     }
-    let root = crate::store::data_dir().join("agents/one-shot").join(name);
+    let root = crate::data_dir::data_dir()
+        .join("agents/one-shot")
+        .join(name);
     let sources = ["config.toml", "auth.json"].map(|file| home.join(file));
     prepare_links(&root, home, &sources)?;
     Ok(root)

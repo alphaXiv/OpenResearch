@@ -16,9 +16,11 @@ use super::{
 };
 use crate::error::{anyhow, Context, Result};
 use crate::local::acp::{host::Event, Definition};
-use crate::local::chat::{prepare_env, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt};
+use crate::local::chat::{ResumeCtx, TurnCtx};
+use crate::local::harness::api::{PromptAnswer, WirePart, WirePrompt};
 use crate::local::opencode::ensure_playbook;
 use crate::local::shell_env::installs;
+use crate::local::shell_env::prepare_env;
 
 const ERROR_MARKER: &str = "Agent execution terminated due to error.";
 const RETRY_NOTICE: &str = "Model produced invalid output.";
@@ -329,15 +331,15 @@ fn parse_agy_model_list(text: &str) -> Vec<ModelInfo> {
 }
 
 pub(crate) fn log_path(session_id: &str) -> PathBuf {
-    crate::store::data_dir().join(format!("agent-antigravity-{session_id}.log"))
+    crate::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.log"))
 }
 
 pub(crate) fn stop_error_path(session_id: &str) -> PathBuf {
-    crate::store::data_dir().join(format!("agent-antigravity-{session_id}.error.json"))
+    crate::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.error.json"))
 }
 
 pub(crate) fn approvals_path(session_id: &str) -> PathBuf {
-    crate::store::data_dir().join(format!("agent-antigravity-{session_id}.approvals"))
+    crate::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.approvals"))
 }
 
 fn read_stop_error(session_id: &str, conversation: &str) -> Option<String> {
@@ -460,7 +462,7 @@ async fn turn(ctx: &mut TurnCtx, log: &Path, logged: u64, prompted: &mut bool) -
     let started = if resuming {
         ctx.assistant.created_at
     } else {
-        crate::store::now_ms()
+        orx_system::clock::now_ms()
     };
     *prompted = true;
     let results = super::acp::prompt_session(ctx, &session).await?;
@@ -619,11 +621,11 @@ fn turn_model(session_id: &str, started: i64) -> Option<String> {
     }
 }
 
-fn turn_usage(result: &Value) -> Option<crate::store::TokenUsage> {
+fn turn_usage(result: &Value) -> Option<orx_system::usage::TokenUsage> {
     let usage = &result["usage"];
     let cache_read = usage["cachedReadTokens"].as_u64();
     let cache_write = usage["cachedWriteTokens"].as_u64();
-    let tokens = crate::store::TokenUsage {
+    let tokens = orx_system::usage::TokenUsage {
         input_tokens: Some(
             usage["inputTokens"]
                 .as_u64()?
@@ -721,7 +723,7 @@ fn compaction_outcome(result: &Value, answer: &str, cause: impl FnOnce() -> Stri
 
 fn write_hooks(repo: &Path) -> Result<()> {
     std::fs::create_dir_all(repo)?;
-    let tracked = crate::local::git::git_command()
+    let tracked = crate::process::git_command()
         .args(["ls-files", "--error-unmatch", ".agents/hooks.json"])
         .current_dir(repo)
         .stdout(Stdio::null())

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::*;
 use crate::error::Context;
 use crate::keep::KeptHandle;
-use crate::local::chat::Resume;
+use crate::local::harness::api::Resume;
 use crate::local::harness::{next_steer, SteerMessage};
 use crate::local::opencode::{steer_inbox_id, AgentEndpoint};
 
@@ -556,7 +556,7 @@ impl Turn<'_> {
             if let (true, Some(message)) = (delivered, &failure) {
                 ctx.mark_native_retry_exhausted();
                 if let Some(wait) = failure_retry_after {
-                    ctx.mark_usage_reset_at(crate::store::now_ms() + wait);
+                    ctx.mark_usage_reset_at(orx_system::clock::now_ms() + wait);
                 }
                 ctx.mark_terminal_failure("opencode_terminal", message);
                 return Err(anyhow!("OpenCode V2: {message}"));
@@ -827,7 +827,7 @@ async fn merge_projection(
                 let message = error_text(error);
                 ctx.mark_native_retry_exhausted();
                 if let Some(wait) = error_retry_after_ms(error) {
-                    ctx.mark_usage_reset_at(crate::store::now_ms() + wait);
+                    ctx.mark_usage_reset_at(orx_system::clock::now_ms() + wait);
                 }
                 ctx.mark_terminal_failure("opencode_terminal", &message);
                 return Err(anyhow!("OpenCode V2: {message}"));
