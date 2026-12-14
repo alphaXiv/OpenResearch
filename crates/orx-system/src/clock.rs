@@ -27,13 +27,19 @@ impl SystemClock {
     }
 }
 
+impl Default for SystemClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Clock for SystemClock {
     fn monotonic(&self) -> Duration {
         self.origin.elapsed()
     }
 
     fn wall_ms(&self) -> i64 {
-        crate::store::now_ms()
+        now_ms()
     }
 }
 
@@ -63,4 +69,11 @@ impl JumpDetector {
         *self = next;
         skew.unsigned_abs() > CLOCK_JUMP.as_millis() as u64
     }
+}
+
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
 }

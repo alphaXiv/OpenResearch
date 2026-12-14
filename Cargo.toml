@@ -1,15 +1,18 @@
 [package]
 name = "openresearch-cli"
-version = "0.2.32"
+version.workspace = true
 edition = "2021"
 description = "OpenResearch CLI (orx) — Rust port"
 repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system"]
+
+[workspace.package]
+version = "0.2.32"
 
 # Unfinished work belongs in a Linear issue, not in a panic waiting to ship.
 [workspace.lints.clippy]
@@ -138,6 +141,7 @@ async-trait = "0.1"
 orx-host-proto = { path = "crates/orx-host-proto" }
 orx-keep = { path = "crates/orx-keep" }
 orx-signals = { path = "crates/orx-signals" }
+orx-system = { path = "crates/orx-system" }
 sha2 = "0.10"
 hmac = "0.12"
 # Import the Overleaf editor session cookie from a local browser store, so the
@@ -213,13 +217,13 @@ security-framework = "3"
 block2 = "0.6"
 
 [build-dependencies]
-sha2 = "0.10"
 # Embeds the Windows icon in orx.exe; a no-op for other targets.
 embed-resource = "3"
 
 [dev-dependencies]
 # A paused clock, so tests reach long timeouts without waiting on them.
 tokio = { version = "1", features = ["test-util"] }
+orx-system = { path = "crates/orx-system", features = ["test-hooks"] }
 
 # The profile that 'dist' will build with
 [profile.dist]

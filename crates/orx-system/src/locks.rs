@@ -7,14 +7,14 @@ fn runs() -> MutexGuard<'static, HashSet<String>> {
     HELD.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-pub(crate) fn hold(run_id: &str) {
+pub fn hold(run_id: &str) {
     runs().insert(run_id.to_string());
 }
 
-pub(crate) fn release(run_id: &str) {
+pub fn release(run_id: &str) {
     runs().remove(run_id);
 }
 
-pub(crate) fn held(run_id: &str) -> bool {
+pub fn held(run_id: &str) -> bool {
     runs().contains(run_id)
 }

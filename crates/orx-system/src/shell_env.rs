@@ -40,7 +40,7 @@ pub fn search_path() -> Option<OsString> {
         .collect();
     let added = registry_path()
         .into_iter()
-        .chain(super::portable_git::cmd_dir())
+        .chain(portable_git_cmd_dir())
         .filter(|dir| dir.is_absolute());
     for dir in added {
         let key = path_key(&dir);
@@ -81,7 +81,7 @@ fn registry_path() -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-pub(crate) fn registry_string(
+pub fn registry_string(
     root: windows_sys::Win32::System::Registry::HKEY,
     key: &str,
     value: &str,
@@ -301,7 +301,7 @@ pub fn restore_host_gui_env(command: &mut std::process::Command) {
 /// Install the probe's answer; the first call wins. Deliberately not
 /// `env::set_var` — app mode enters inside an already-running tokio runtime,
 /// where mutating the process environment races every live thread.
-#[cfg(all(desktop_app, unix))]
+#[cfg(unix)]
 pub fn set(vars: HashMap<&'static str, OsString>) {
     let _ = OVERRIDE.set(vars);
 }
@@ -323,10 +323,10 @@ pub fn parse_probe(stdout: &str, marker: &str) -> Option<HashMap<&'static str, O
         .then_some(vars)
 }
 
-pub(crate) fn child_path() -> Option<std::ffi::OsString> {
+pub fn child_path() -> Option<std::ffi::OsString> {
     let mut path = orx_bin_dir()?.into_os_string();
-    if let Some(existing) = crate::local::shell_env::search_path().filter(|p| !p.is_empty()) {
-        path.push(crate::local::shell_env::PATH_LIST_SEPARATOR);
+    if let Some(existing) = search_path().filter(|p| !p.is_empty()) {
+        path.push(PATH_LIST_SEPARATOR);
         path.push(existing);
     }
     Some(path)
@@ -336,28 +336,59 @@ pub fn prepare_env(cmd: &mut tokio::process::Command) {
     if let Some(path) = child_path() {
         cmd.env("PATH", path);
     }
-    crate::local::shell_env::restore_host_gui_env(cmd.as_std_mut());
+    restore_host_gui_env(cmd.as_std_mut());
     for (key, value) in crate::config::list_synced_env() {
-        if crate::local::shell_env::var(&key).is_none() {
+        if var(&key).is_none() {
             cmd.env(key, value);
         }
     }
-    crate::jobs::ssh::prepare_sharing_env(cmd);
+    prepare_sharing_env(cmd);
     cmd.env("DISABLE_AUTOUPDATER", "1");
     cmd.env_remove("ORX_INVOCATION_CONTEXT");
 }
 
-pub(crate) fn orx_bin_dir() -> Option<PathBuf> {
+pub fn orx_bin_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     // A rebuild under a live `orx up` leaves current_exe unresolvable on Linux;
     // the un-canonicalized path still names the right directory.
     let exe = crate::paths::canonicalize(&exe).unwrap_or(exe);
     exe.parent()
-        .filter(|dir| {
-            dir.is_absolute()
-                && !dir
-                    .to_string_lossy()
-                    .contains(crate::local::shell_env::PATH_LIST_SEPARATOR)
-        })
+        .filter(|dir| dir.is_absolute() && !dir.to_string_lossy().contains(PATH_LIST_SEPARATOR))
         .map(std::path::Path::to_path_buf)
+}
+
+pub fn prepare_sharing_env(cmd: &mut tokio::process::Command) {
+    cmd.env_remove("ORX_SSH_PROBE");
+    #[cfg(unix)]
+    cmd.env("ORX_SSH_CONTROL_DIR", control_dir());
+    #[cfg(not(unix))]
+    cmd.env_remove("ORX_SSH_CONTROL_DIR");
+}
+
+/// Keep sockets out of config paths, which can exceed macOS's 104-byte limit.
+#[cfg(unix)]
+pub fn control_dir() -> PathBuf {
+    control_dir_for(&crate::config::config_dir())
+}
+
+#[cfg(unix)]
+pub fn control_dir_for(config_dir: &std::path::Path) -> PathBuf {
+    use std::hash::{Hash as _, Hasher as _};
+
+    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
+    let uid = unsafe { libc::geteuid() };
+    let mut namespace = std::collections::hash_map::DefaultHasher::new();
+    config_dir.hash(&mut namespace);
+    PathBuf::from("/tmp").join(format!("orx-ssh-{uid}-{:08x}", namespace.finish() as u32))
+}
+
+#[cfg(windows)]
+pub fn portable_git_base() -> Option<PathBuf> {
+    crate::config::data_local_dir().map(|dir| dir.join("OpenResearch"))
+}
+
+#[cfg(windows)]
+pub fn portable_git_cmd_dir() -> Option<PathBuf> {
+    let dir = portable_git_base()?.join("PortableGit").join("cmd");
+    dir.join("git.exe").is_file().then_some(dir)
 }

@@ -18,7 +18,6 @@ pub(crate) use crate::local::harness::api::{
     with_selected_chat_context, DeliveryState, OrxDisplay, OrxKind, OrxSource,
 };
 pub use crate::local::shell_env::prepare_env;
-pub(crate) use crate::process::runs_a_detached_command;
 pub use adoption::{adopt_kept_work, stop_kept};
 pub(crate) use agent_sink::{session_events, settle_interrupted};
 
@@ -39,8 +38,6 @@ use crate::local::harness::ResumeAction;
 use crate::local::model::LocalProject;
 use crate::local::opencode::AgentHost;
 use crate::local::shell_env::{child_path, orx_bin_dir};
-#[cfg(unix)]
-use crate::process::tree_child;
 use crate::store::{
     now_ms, ChatTurnAdmission, Store, StoredChatMessage, StoredChatSession, StoredChatTurn,
     StoredQueuedChatMessage,
@@ -1323,176 +1320,7 @@ async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>, kep
     }
 }
 
-#[cfg(unix)]
-pub(crate) fn kill_shell_group(pid: Option<u32>) {
-    if let Some(pid) = pid.and_then(|pid| libc::pid_t::try_from(pid).ok()) {
-        // SAFETY: killpg is a plain syscall on a group this process spawned.
-        unsafe {
-            libc::killpg(pid, libc::SIGKILL);
-        }
-    }
-}
-
-#[cfg(not(unix))]
-pub(crate) fn kill_shell_group(pid: Option<u32>) {
-    let Some(pid) = pid else {
-        return;
-    };
-    let result = crate::process::command("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .and_then(|mut child| {
-            crate::process::wait_with_timeout(&mut child, Duration::from_secs(5))
-        });
-    if let Err(error) = result {
-        eprintln!("orx up: could not stop command group {pid}: {error}");
-    }
-}
-
-pub(crate) async fn kill_agent_tree(pid: Option<u32>) {
-    let Some(pid) = pid else {
-        return;
-    };
-    stop_process_tree(pid);
-    #[cfg(unix)]
-    kill_shell_group(Some(pid));
-}
-
-#[cfg(unix)]
-fn stop_process_tree(pid: u32) {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return;
-    };
-    // Freeze each parent before discovering children so none escapes by forking.
-    // SAFETY: the owned child or a descendant observed while its parent was stopped.
-    if unsafe { libc::kill(pid, libc::SIGSTOP) } != 0 {
-        return;
-    }
-    let snapshot = crate::process::command("ps")
-        .args(["-axo", "pid=,ppid="])
-        .output();
-    match snapshot {
-        Ok(output) if output.status.success() => {
-            for line in String::from_utf8_lossy(&output.stdout).lines() {
-                if let Some(child) = tree_child(line, pid) {
-                    stop_process_tree(child);
-                }
-            }
-        }
-        _ => eprintln!("orx up: could not inspect agent descendants of {pid} while stopping it"),
-    }
-    // SAFETY: as above.
-    unsafe {
-        libc::kill(pid, libc::SIGKILL);
-    }
-}
-
-/// Kills `pid` and its descendants from one process snapshot. A process counts
-/// as a child only if it started after its parent: Windows keeps a dead
-/// parent's PID on its orphans and may give that PID to a new process.
-#[cfg(windows)]
-fn stop_process_tree(pid: u32) {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::Foundation::{
-        ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, FILETIME, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
-    };
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
-    use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, TerminateProcess, WaitForSingleObject,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
-    };
-
-    fn open(pid: u32) -> Option<(OwnedHandle, u64)> {
-        // SAFETY: a plain open; the handle is owned below.
-        let handle = unsafe {
-            OpenProcess(
-                PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-                0,
-                pid,
-            )
-        };
-        if handle.is_null() {
-            let error = std::io::Error::last_os_error();
-            // Invalid parameter is how Windows reports a process that already exited.
-            if error.raw_os_error() != Some(ERROR_INVALID_PARAMETER as i32) {
-                eprintln!("orx up: could not open process {pid} to stop it: {error}");
-            }
-            return None;
-        }
-        // SAFETY: the valid process handle is transferred exactly once.
-        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-        let mut times = [FILETIME::default(); 4];
-        let [created, exited, kernel, user] = &mut times;
-        // SAFETY: the handle has query access and each FILETIME is writable.
-        if unsafe { GetProcessTimes(handle.as_raw_handle(), created, exited, kernel, user) } == 0 {
-            eprintln!(
-                "orx up: could not read when process {pid} started, so not stopping it: {}",
-                std::io::Error::last_os_error()
-            );
-            return None;
-        }
-        let created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
-        Some((handle, created))
-    }
-
-    let mut processes = Vec::new();
-    // SAFETY: the snapshot is read-only and its new handle is owned below.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-    if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
-        eprintln!(
-            "orx up: could not inspect agent descendants of {pid} while stopping it: {}",
-            std::io::Error::last_os_error()
-        );
-    } else {
-        // SAFETY: the valid snapshot handle is transferred exactly once.
-        let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
-        let mut entry = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: entry has the required size and stays writable during enumeration.
-        let mut found = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
-        while found != 0 {
-            processes.push((entry.th32ProcessID, entry.th32ParentProcessID));
-            // SAFETY: the same initialized entry and live snapshot are reused.
-            found = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
-        }
-        let error = std::io::Error::last_os_error();
-        if error.raw_os_error() != Some(ERROR_NO_MORE_FILES as i32) {
-            eprintln!(
-                "orx up: could not list every agent descendant of {pid} while stopping it: {error}"
-            );
-        }
-    }
-
-    let Some(root) = open(pid) else {
-        return;
-    };
-    let mut pending = vec![(pid, root)];
-    while let Some((pid, (handle, created))) = pending.pop() {
-        let children = processes
-            .iter()
-            .filter(|&&(child, parent)| parent == pid && child != pid)
-            .filter_map(|&(child, _)| open(child).map(|opened| (child, opened)))
-            .filter(|(_, (_, child_created))| *child_created >= created);
-        pending.extend(children);
-
-        // SAFETY: the handle has terminate access.
-        if unsafe { TerminateProcess(handle.as_raw_handle(), 1) } == 0 {
-            let error = std::io::Error::last_os_error();
-            // SAFETY: the handle has synchronize access; a zero wait only polls.
-            let exited = unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } == WAIT_OBJECT_0;
-            if !exited {
-                eprintln!("orx up: could not stop process {pid}: {error}");
-            }
-        }
-    }
-}
+pub(crate) use crate::process::{kill_agent_tree, kill_shell_group, runs_a_detached_command};
 
 fn drain_shell_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     pipe: Option<R>,

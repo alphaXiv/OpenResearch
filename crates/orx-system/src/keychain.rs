@@ -4,9 +4,9 @@ use crate::error::{anyhow, Result};
 
 const SERVICE: &str = "OpenResearch SSH";
 
-pub(crate) type Answers = BTreeMap<String, String>;
+pub type Answers = BTreeMap<String, String>;
 
-pub(crate) fn load(alias: &str) -> Result<Answers> {
+pub fn load(alias: &str) -> Result<Answers> {
     match platform::read(alias)? {
         Some(bytes) => serde_json::from_slice(&bytes)
             .map_err(|error| anyhow!("The saved SSH password for {alias} is unreadable: {error}")),
@@ -14,7 +14,7 @@ pub(crate) fn load(alias: &str) -> Result<Answers> {
     }
 }
 
-pub(crate) fn save(alias: &str, answers: &Answers) -> Result<()> {
+pub fn save(alias: &str, answers: &Answers) -> Result<()> {
     if answers.is_empty() {
         return platform::delete(alias);
     }
@@ -28,7 +28,7 @@ mod platform {
 
     const NOT_FOUND: i32 = -25300;
 
-    pub(super) fn read(alias: &str) -> Result<Option<Vec<u8>>> {
+    pub fn read(alias: &str) -> Result<Option<Vec<u8>>> {
         match passwords::get_generic_password(SERVICE, alias) {
             Ok(secret) => Ok(Some(secret)),
             Err(error) if error.code() == NOT_FOUND => Ok(None),
@@ -38,13 +38,13 @@ mod platform {
         }
     }
 
-    pub(super) fn write(alias: &str, secret: &[u8]) -> Result<()> {
+    pub fn write(alias: &str, secret: &[u8]) -> Result<()> {
         passwords::set_generic_password(SERVICE, alias, secret).map_err(|error| {
             anyhow!("Could not save {alias}'s SSH password in the Keychain: {error}")
         })
     }
 
-    pub(super) fn delete(alias: &str) -> Result<()> {
+    pub fn delete(alias: &str) -> Result<()> {
         match passwords::delete_generic_password(SERVICE, alias) {
             Ok(()) => Ok(()),
             Err(error) if error.code() == NOT_FOUND => Ok(()),
@@ -71,7 +71,7 @@ mod platform {
             .collect()
     }
 
-    pub(super) fn read(alias: &str) -> Result<Option<Vec<u8>>> {
+    pub fn read(alias: &str) -> Result<Option<Vec<u8>>> {
         let target = target(alias);
         let mut credential: *mut CREDENTIALW = std::ptr::null_mut();
         // SAFETY: `target` is NUL-terminated and `credential` is a writable out-pointer, both
@@ -106,7 +106,7 @@ mod platform {
         Ok(Some(secret))
     }
 
-    pub(super) fn write(alias: &str, secret: &[u8]) -> Result<()> {
+    pub fn write(alias: &str, secret: &[u8]) -> Result<()> {
         let mut target = target(alias);
         let mut secret = secret.to_vec();
         let credential = CREDENTIALW {
@@ -128,7 +128,7 @@ mod platform {
         Ok(())
     }
 
-    pub(super) fn delete(alias: &str) -> Result<()> {
+    pub fn delete(alias: &str) -> Result<()> {
         let target = target(alias);
         // SAFETY: `target` is NUL-terminated and outlives the call.
         if unsafe { CredDeleteW(target.as_ptr(), CRED_TYPE_GENERIC, 0) } == 0 {
@@ -179,7 +179,7 @@ mod platform {
         Ok(child.wait_with_output()?)
     }
 
-    pub(super) fn read(alias: &str) -> Result<Option<Vec<u8>>> {
+    pub fn read(alias: &str) -> Result<Option<Vec<u8>>> {
         let output = secret_tool(&["lookup", "service", ATTRIBUTE, "host", alias], None)?;
         if output.status.success() {
             return Ok(Some(output.stdout));
@@ -194,7 +194,7 @@ mod platform {
         ))
     }
 
-    pub(super) fn write(alias: &str, secret: &[u8]) -> Result<()> {
+    pub fn write(alias: &str, secret: &[u8]) -> Result<()> {
         let label = format!("{SERVICE}: {alias}");
         let output = secret_tool(
             &[
@@ -211,7 +211,7 @@ mod platform {
         Ok(())
     }
 
-    pub(super) fn delete(alias: &str) -> Result<()> {
+    pub fn delete(alias: &str) -> Result<()> {
         let output = secret_tool(&["clear", "service", ATTRIBUTE, "host", alias], None)?;
         let stderr = String::from_utf8_lossy(&output.stderr);
         if !output.status.success() && !stderr.trim().is_empty() {

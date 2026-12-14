@@ -5,28 +5,21 @@ mod client;
 mod commands;
 mod compute;
 mod config;
-mod data_dir;
-mod editors;
 mod engine;
 mod error;
-mod file_lock;
 mod folder_picker;
-mod invocation;
 mod jobs;
-mod keep;
 #[allow(dead_code)]
 mod local;
-mod net;
-mod output;
-mod paths;
 mod plane;
-mod process;
 mod remote;
 mod store;
 mod telemetry;
 mod ui_event;
 mod updates;
 mod workspace_state;
+
+use orx_system::{data_dir, editors, file_lock, invocation, keep, net, output, paths, process};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 

@@ -2889,6 +2889,7 @@ dependencies = [
  "orx-host-proto",
  "orx-keep",
  "orx-signals",
+ "orx-system",
  "orx-test-support",
  "pbkdf2",
  "png",
@@ -2995,6 +2996,27 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+]
+
+[[package]]
+name = "orx-system"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "dirs 5.0.1",
+ "fd-lock",
+ "libc",
+ "orx-keep",
+ "reqwest",
+ "same-file",
+ "schemars 1.2.2",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

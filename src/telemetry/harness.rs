@@ -10,16 +10,6 @@ pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
     IDS.into_iter().find(|known| *known == id)
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct InitialSnapshot {
-    event_id: String,
-    payload: Value,
-    queued: bool,
-    /// Fields from a newer orx, kept across this version's saves.
-    #[serde(flatten)]
-    unknown: serde_json::Map<String, Value>,
-}
-
 fn state(id: &str, h: &Value) -> Value {
     let installed = h["installed"].as_bool();
     let broken = h["installBroken"] == true;

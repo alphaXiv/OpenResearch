@@ -36,7 +36,7 @@ pub fn no_run_command(project_id: &str) -> String {
 }
 
 fn resolves_on_path(bin: &str) -> bool {
-    crate::local::shell_env::find_on_path(bin).is_some()
+    crate::shell_env::find_on_path(bin).is_some()
 }
 
 fn quote_for_shell(path: &str) -> String {

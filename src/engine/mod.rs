@@ -1,10 +1,10 @@
 pub mod adapters;
 pub mod bus;
-pub mod clock;
+pub use orx_system::clock;
 pub(crate) mod estimate;
 pub(crate) mod flags;
 pub mod handle;
-pub mod locks;
+pub use orx_system::locks;
 pub(crate) mod media;
 pub(crate) mod monitor;
 pub mod notify;

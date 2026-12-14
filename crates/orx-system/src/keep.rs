@@ -33,7 +33,7 @@ pub fn handing_off() -> bool {
 type Frame = (u8, Vec<u8>, Option<oneshot::Sender<()>>);
 
 pub fn root() -> PathBuf {
-    crate::store::data_dir().join("keep")
+    crate::data_dir::data_dir().join("keep")
 }
 
 pub enum Io {
@@ -378,10 +378,8 @@ async fn keeper_program() -> Result<PathBuf> {
             }
         }
         let resolving = root.clone();
-        match tokio::task::spawn_blocking(move || {
-            crate::engine::transport::local_binary(&resolving)
-        })
-        .await
+        match tokio::task::spawn_blocking(move || crate::host_binary::local_binary(&resolving))
+            .await
         {
             Ok(Ok(host)) => {
                 *RESOLVED.lock().unwrap() = Some((root, host.clone()));
@@ -570,7 +568,7 @@ async fn hold(
                     Ok(Control::CloseStdin) => stdin = None,
                     Ok(Control::Stop | Control::Signal { signal: Signal::Kill }) => {
                         stopped = true;
-                        crate::local::chat::kill_agent_tree(pid).await;
+                        crate::process::kill_agent_tree(pid).await;
                         let _ = child.start_kill();
                     }
                     _ => {}
@@ -578,7 +576,7 @@ async fn hold(
                 Some(_) => {}
                 None => {
                     handles = false;
-                    crate::local::chat::kill_agent_tree(pid).await;
+                    crate::process::kill_agent_tree(pid).await;
                     let _ = child.start_kill();
                 }
             },
@@ -601,7 +599,7 @@ async fn hold(
             .ok()
             .and_then(std::process::ExitStatus::code),
         signal,
-        finished_at: crate::store::now_ms() as u64,
+        finished_at: crate::clock::now_ms() as u64,
         reason: stopped.then(|| "stopped".into()),
         unfinished_output,
     }));
@@ -840,7 +838,7 @@ fn lost() -> Exit {
     Exit {
         code: None,
         signal: None,
-        finished_at: crate::store::now_ms() as u64,
+        finished_at: crate::clock::now_ms() as u64,
         reason: Some("lost".into()),
         unfinished_output: false,
     }

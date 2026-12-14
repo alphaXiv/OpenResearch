@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::error::{anyhow, Context, Result};
 
-pub(crate) struct DataDirMoveLock {
+pub struct DataDirMoveLock {
     release: Option<std::sync::mpsc::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -29,7 +29,7 @@ pub enum DataDirSource {
 
 static OWNERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-pub(crate) struct OwnerClaim(());
+pub struct OwnerClaim(());
 
 impl Drop for OwnerClaim {
     fn drop(&mut self) {
@@ -47,13 +47,13 @@ pub fn data_dir() -> PathBuf {
     xdg_default_data_dir()
 }
 
-pub(crate) fn open_lifecycle_lock() -> Result<fd_lock::RwLock<std::fs::File>> {
+pub fn open_lifecycle_lock() -> Result<fd_lock::RwLock<std::fs::File>> {
     open_lifecycle_lock_in(&crate::config::config_dir())
 }
 
 /// The legacy `orx.lifecycle.lock` stays a hard link to this lock, so binaries that know only
 /// that path contend on the same file.
-pub(crate) fn open_lifecycle_lock_in(config_dir: &Path) -> Result<fd_lock::RwLock<std::fs::File>> {
+pub fn open_lifecycle_lock_in(config_dir: &Path) -> Result<fd_lock::RwLock<std::fs::File>> {
     let path = lifecycle_lock_path_in(config_dir);
     let legacy = config_dir.join("orx.lifecycle.lock");
     if !path.exists() {
@@ -75,13 +75,11 @@ pub(crate) fn open_lifecycle_lock_in(config_dir: &Path) -> Result<fd_lock::RwLoc
     open_lifecycle_lock_at(&path)
 }
 
-pub(crate) fn lifecycle_lock_path_in(config_dir: &Path) -> PathBuf {
+pub fn lifecycle_lock_path_in(config_dir: &Path) -> PathBuf {
     config_dir.join("locks/orx.lifecycle.lock")
 }
 
-pub(crate) fn open_lifecycle_lock_at(
-    path: &std::path::Path,
-) -> Result<fd_lock::RwLock<std::fs::File>> {
+pub fn open_lifecycle_lock_at(path: &std::path::Path) -> Result<fd_lock::RwLock<std::fs::File>> {
     if let Some(parent) = path.parent() {
         crate::paths::create_dir_all(parent)?;
     }
@@ -94,7 +92,7 @@ pub(crate) fn open_lifecycle_lock_at(
     Ok(fd_lock::RwLock::new(file))
 }
 
-pub(crate) fn data_dir_move_lock_path() -> PathBuf {
+pub fn data_dir_move_lock_path() -> PathBuf {
     crate::config::config_dir().join("orx.data-dir-move.lock")
 }
 
@@ -139,11 +137,11 @@ fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLo
     }
 }
 
-pub(crate) fn acquire_data_dir_move_lock() -> Result<DataDirMoveLock> {
+pub fn acquire_data_dir_move_lock() -> Result<DataDirMoveLock> {
     acquire_data_dir_lock(data_dir_move_lock_path(), true)
 }
 
-pub(crate) fn acquire_data_dir_read_lock() -> Result<DataDirMoveLock> {
+pub fn acquire_data_dir_read_lock() -> Result<DataDirMoveLock> {
     acquire_data_dir_lock(data_dir_move_lock_path(), false)
 }
 
@@ -208,16 +206,16 @@ pub fn human_bytes(n: u64) -> String {
 }
 
 #[must_use = "the process owns the store only while the claim is held"]
-pub(crate) fn claim_owner() -> OwnerClaim {
+pub fn claim_owner() -> OwnerClaim {
     OWNERS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     OwnerClaim(())
 }
 
-pub(crate) fn is_owner() -> bool {
+pub fn is_owner() -> bool {
     OWNERS.load(std::sync::atomic::Ordering::SeqCst) > 0
 }
 
-pub(crate) fn require_owner() -> Result<()> {
+pub fn require_owner() -> Result<()> {
     if is_owner() {
         return Ok(());
     }

@@ -2,7 +2,7 @@ pub mod askpass;
 mod ssh;
 
 #[cfg(unix)]
-pub(crate) use ssh::local_binary;
+pub(crate) use orx_system::host_binary::local_binary;
 pub(crate) use ssh::read_stderr;
 
 use anyhow::{anyhow, bail, Result};
@@ -132,14 +132,7 @@ impl std::fmt::Display for Unavailable {
 
 impl std::error::Error for Unavailable {}
 
-#[derive(Debug)]
-pub struct Unsupported(pub String);
-
-impl std::fmt::Display for Unsupported {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
+pub use orx_system::host_binary::Unsupported;
 
 #[derive(Clone)]
 pub struct Config {

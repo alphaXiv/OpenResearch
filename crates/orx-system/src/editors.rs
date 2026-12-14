@@ -28,7 +28,7 @@ pub fn open_in_default_app(path: &std::path::Path) -> std::io::Result<()> {
     let mut cmd = {
         let mut c = crate::process::command("xdg-open");
         c.arg(path);
-        crate::local::shell_env::restore_host_gui_env(&mut c);
+        crate::shell_env::restore_host_gui_env(&mut c);
         c
     };
 
@@ -61,7 +61,7 @@ fn reveal_command(path: &std::path::Path) -> Command {
         } else {
             path.parent().unwrap_or(path)
         });
-        crate::local::shell_env::restore_host_gui_env(&mut c);
+        crate::shell_env::restore_host_gui_env(&mut c);
         c
     };
     cmd
@@ -84,7 +84,7 @@ pub fn file_manager_name(_locale: &str) -> Option<String> {
     {
         let mut command = crate::process::command("xdg-mime");
         command.args(["query", "default", "inode/directory"]);
-        crate::local::shell_env::restore_host_gui_env(&mut command);
+        crate::shell_env::restore_host_gui_env(&mut command);
         let output = command.output().ok()?;
         if !output.status.success() {
             return None;
@@ -97,7 +97,7 @@ pub fn file_manager_name(_locale: &str) -> Option<String> {
         let home = crate::config::home_dir();
         let data_home = crate::config::env_path("XDG_DATA_HOME")
             .or_else(|| home.map(|path| path.join(".local/share")));
-        let dirs = crate::local::shell_env::host_gui_env()
+        let dirs = crate::shell_env::host_gui_env()
             .into_iter()
             .find(|(key, _)| *key == "XDG_DATA_DIRS")
             .map(|(_, value)| value)

@@ -2,18 +2,12 @@
 use crate::error::{anyhow, Context};
 use crate::error::{bail, Result};
 #[cfg(windows)]
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 #[cfg(windows)]
-fn base() -> Option<PathBuf> {
-    crate::config::data_local_dir().map(|dir| dir.join("OpenResearch"))
-}
-
+use crate::local::shell_env::portable_git_base as base;
 #[cfg(windows)]
-pub fn cmd_dir() -> Option<PathBuf> {
-    let dir = base()?.join("PortableGit").join("cmd");
-    dir.join("git.exe").is_file().then_some(dir)
-}
+pub use crate::local::shell_env::portable_git_cmd_dir as cmd_dir;
 
 #[cfg(not(windows))]
 pub async fn install() -> Result<()> {

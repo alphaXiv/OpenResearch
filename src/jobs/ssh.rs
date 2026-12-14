@@ -17,6 +17,8 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use crate::error::{anyhow, Result};
+#[cfg(unix)]
+use crate::local::shell_env::{control_dir, control_dir_for};
 
 const ROUTE_FIELDS: &str = "hostname|user|port|controlpath|proxyjump|proxycommand|identityfile|certificatefile|identityagent|identitiesonly|pubkeyauthentication|passwordauthentication|kbdinteractiveauthentication|preferredauthentications|gssapiauthentication|hostbasedauthentication|hostkeyalias|stricthostkeychecking|userknownhostsfile|globalknownhostsfile|hostkeyalgorithms|pubkeyacceptedalgorithms|proxyusefdpass|bindaddress|bindinterface";
 
@@ -29,23 +31,6 @@ fn route_configuration(output: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// Keep sockets out of config paths, which can exceed macOS's 104-byte limit.
-#[cfg(unix)]
-fn control_dir() -> PathBuf {
-    control_dir_for(&crate::config::config_dir())
-}
-
-#[cfg(unix)]
-fn control_dir_for(config_dir: &std::path::Path) -> PathBuf {
-    use std::hash::{Hash as _, Hasher as _};
-
-    // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
-    let uid = unsafe { libc::geteuid() };
-    let mut namespace = std::collections::hash_map::DefaultHasher::new();
-    config_dir.hash(&mut namespace);
-    PathBuf::from("/tmp").join(format!("orx-ssh-{uid}-{:08x}", namespace.finish() as u32))
 }
 
 #[cfg(unix)]
@@ -490,14 +475,6 @@ async fn resolved_control_path(target: &SshTarget) -> Result<PathBuf> {
         return Ok(control_path(target));
     }
     Ok(prepared::prepare(target, false).await?.path)
-}
-
-pub(crate) fn prepare_sharing_env(cmd: &mut tokio::process::Command) {
-    cmd.env_remove("ORX_SSH_PROBE");
-    #[cfg(unix)]
-    cmd.env("ORX_SSH_CONTROL_DIR", control_dir());
-    #[cfg(not(unix))]
-    cmd.env_remove("ORX_SSH_CONTROL_DIR");
 }
 
 pub(crate) async fn setup_connection_sharing(target: &SshTarget) -> Option<String> {

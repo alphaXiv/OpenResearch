@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::error::{bail, Result};
 
@@ -20,50 +20,7 @@ fn initialization() -> agent_client_protocol::schema::v1::InitializeRequest {
     )
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-#[schemars(rename = "AcpDefinition")]
-pub struct Definition {
-    #[schemars(extend("pattern" = "^acp:"))]
-    pub id: String,
-    pub name: String,
-    pub executable: String,
-    #[serde(default)]
-    pub arguments: Vec<String>,
-    #[serde(flatten)]
-    pub unknown: serde_json::Map<String, serde_json::Value>,
-}
-
-impl Definition {
-    pub fn validate(&self) -> Result<()> {
-        let Some(id) = self.id.strip_prefix("acp:") else {
-            bail!("ACP agent IDs must start with acp:");
-        };
-        uuid::Uuid::parse_str(id)?;
-        self.validate_launch()
-    }
-
-    pub fn validate_launch(&self) -> Result<()> {
-        if self.name.trim().is_empty() || self.name.contains('\0') {
-            bail!("Enter a name for the ACP agent");
-        }
-        if self.executable.trim().is_empty() || self.executable.contains('\0') {
-            bail!("Enter an executable command or absolute path");
-        }
-        let path = std::path::Path::new(&self.executable);
-        if !path.is_absolute() && path.components().count() != 1 {
-            bail!("Use an executable on PATH or an absolute path");
-        }
-        if self
-            .arguments
-            .iter()
-            .any(|argument| argument.contains('\0'))
-        {
-            bail!("Arguments cannot contain null characters");
-        }
-        Ok(())
-    }
-}
+pub use orx_system::settings::AcpDefinition as Definition;
 
 pub fn definitions() -> Vec<Definition> {
     crate::telemetry::load_settings()
