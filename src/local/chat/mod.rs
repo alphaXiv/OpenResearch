@@ -9,6 +9,7 @@ pub mod news;
 pub(crate) mod observer;
 pub mod project_move;
 pub(crate) mod queue;
+pub(crate) mod report;
 pub(crate) mod run_notices;
 pub(crate) mod settings;
 pub(crate) mod shell;

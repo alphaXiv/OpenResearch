@@ -546,7 +546,7 @@ async fn build_swarm_detail(
             } else {
                 format!("{backend}_job")
             };
-            crate::local::spend::BILLED.contains(&kind.as_str())
+            crate::engine::spend::BILLED.contains(&kind.as_str())
         });
     let mut member_rows = Vec::with_capacity(members.len());
     for member in &members {

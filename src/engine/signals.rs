@@ -153,7 +153,7 @@ async fn page(
     if let Some(backend) = backend {
         return backend.read_log(run, LogFile::Log, range, ident).await;
     }
-    let kept = crate::commands::up::api_v2::kept_log(data, &run.id)?;
+    let kept = super::logs::kept_log(data, &run.id)?;
     let Some(last) = kept.last() else {
         return Ok(LogPage::Reset { info: None });
     };
@@ -172,7 +172,7 @@ async fn page(
         start,
         end: range.end.max(start),
     };
-    let bytes = match crate::commands::up::api_v2::kept_page(&kept, &skipped, Some(&actual))? {
+    let bytes = match super::logs::kept_page(&kept, &skipped, Some(&actual))? {
         Some(LogPage::Data { bytes, .. }) => bytes,
         Some(LogPage::Reset { .. }) => {
             bail!("Run {}'s saved log has more than one identity", run.id)
@@ -211,7 +211,7 @@ async fn continues(
     let expected = base64::engine::general_purpose::STANDARD.decode(anchor)?;
     let start = old.cursor.offset.saturating_sub(expected.len() as u64);
     let kept_anchor = backend.is_some()
-        || crate::commands::up::api_v2::kept_log(data, &run.id)?
+        || super::logs::kept_log(data, &run.id)?
             .iter()
             .any(|r| r.offset <= start && old.cursor.offset <= r.offset + r.len);
     if !kept_anchor {
@@ -351,7 +351,7 @@ async fn collect_from(
     let seconds_per_byte = match (kept.as_ref().and_then(|k| k.run_duration), len) {
         (Some(duration), Some(len))
             if len > 0
-                && crate::commands::up::api_v2::kept_log(data, &run.id)?
+                && super::logs::kept_log(data, &run.id)?
                     .last()
                     .is_some_and(|range| range.eof) =>
         {
@@ -472,7 +472,7 @@ async fn collect_from(
         if terminal && eof {
             snapshot.remove_reason("collection_incomplete");
             if backend.is_none()
-                && crate::commands::up::api_v2::kept_log(data, &run.id)?
+                && super::logs::kept_log(data, &run.id)?
                     .last()
                     .is_some_and(|r| !r.eof)
             {
@@ -764,7 +764,7 @@ pub(crate) fn decide(
     released: bool,
     host: &Host,
     held: Result<Option<&Snapshot>, &str>,
-    kept: &[crate::commands::up::api_v2::KeptRange],
+    kept: &[super::logs::KeptRange],
 ) -> Next {
     let snapshot = held.ok().flatten();
     let finished = snapshot.filter(|s| finished(s) && !rebuilding(s));

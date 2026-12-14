@@ -277,7 +277,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
         (None, _) => println!("  parent:   — (root experiment)"),
     }
     let project_command = status.project_run_command.as_deref();
-    match crate::local::experiments::effective_run_command(exp, project_command) {
+    match crate::engine::experiments::effective_run_command(exp, project_command) {
         Some(cmd) if !exp.run_command.trim().is_empty() => println!("  command:  {cmd}"),
         Some(cmd) => println!("  command:  {cmd} (project default)"),
         None => println!(

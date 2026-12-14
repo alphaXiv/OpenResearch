@@ -363,3 +363,11 @@ fn create_experiment_locked(
     store.create_local_experiment(&experiment)?;
     Ok(experiment)
 }
+
+pub fn experiment_project_settings(exp_id: &str) -> Result<store::ProjectSettings> {
+    let store = Store::open()?;
+    match store.get_local_experiment(exp_id)? {
+        Some(experiment) => store.project_settings(&experiment.project_id),
+        None => Ok(Default::default()),
+    }
+}

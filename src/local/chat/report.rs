@@ -4,7 +4,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
+use crate::engine::watch::{
+    digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S,
+};
 use crate::local::chat::ChatHost;
 use crate::ui_event::UiEvent;
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
@@ -140,8 +142,8 @@ pub(crate) struct ReportView {
     writing: bool,
     #[schemars(schema_with = "system::schema::nullable::<ReportError>")]
     error: Option<ReportError>,
-    #[schemars(schema_with = "system::schema::nullable::<super::NeedsModel>")]
-    needs_model: Option<super::NeedsModel>,
+    #[schemars(schema_with = "system::schema::nullable::<crate::engine::watch::NeedsModel>")]
+    needs_model: Option<crate::engine::watch::NeedsModel>,
 }
 
 pub(crate) fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
@@ -163,7 +165,7 @@ pub(crate) fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView
             at: report.failed_at,
         }),
         needs_model: match store.get_chat_session(chat)? {
-            Some(chat) => super::needs_model(store, &chat)?,
+            Some(chat) => crate::engine::watch::needs_model(store, &chat)?,
             None => None,
         },
     }))
@@ -624,7 +626,7 @@ async fn update(
             });
         }
         let errors = errors.join("; ");
-        if last || crate::local::share::find_secret(&body).is_some() {
+        if last || system::secrets::find_secret(&body).is_some() {
             eprintln!(
                 "orx up: report: chat {chat}: a reply that was not kept ({errors}): {}",
                 logged(&answer.text)
@@ -647,7 +649,7 @@ async fn update(
 }
 
 fn logged(reply: &str) -> std::borrow::Cow<'_, str> {
-    match crate::local::share::find_secret(reply) {
+    match system::secrets::find_secret(reply) {
         Some(kind) => digest::withheld_text(kind).into(),
         None => reply.into(),
     }
@@ -725,7 +727,7 @@ fn edited(previous: &str, reply: &str) -> std::result::Result<Option<String>, St
 }
 
 fn field(text: &str, max: usize) -> Value {
-    match crate::local::share::find_secret(text) {
+    match system::secrets::find_secret(text) {
         Some(kind) => json!(digest::withheld_text(kind)),
         None => json!(digest::clip_bytes(text.trim(), max)),
     }
@@ -765,7 +767,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     .map(|m| format!("@{} ({})", m.name, m.model))
                     .unwrap_or_else(|| "agent".to_string()),
             };
-            let body = match crate::local::share::find_secret(&post.body) {
+            let body = match system::secrets::find_secret(&post.body) {
                 Some(kind) => digest::withheld_text(kind),
                 None => digest::clip_bytes(post.body.trim(), 1_400),
             };
@@ -906,8 +908,11 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     said["measures"] = json!(measures);
                 }
                 if let Some(template) = summary["sentence"]["template"].as_str() {
-                    let sentence =
-                        super::fill_values(template, &summary["bindings"], &summary["signals"]);
+                    let sentence = crate::engine::watch::fill_values(
+                        template,
+                        &summary["bindings"],
+                        &summary["signals"],
+                    );
                     said["watcher"] = field(&sentence.replace("**", ""), FIELD_BYTES);
                 }
                 if let Some(flag) = summary["flag"]["text"].as_str() {

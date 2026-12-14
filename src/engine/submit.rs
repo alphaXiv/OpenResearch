@@ -312,6 +312,218 @@ impl Engine {
     }
 }
 
+#[derive(clap::Args, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpRunArgs {
+    #[serde(rename = "experimentId")]
+    pub exp_id: String,
+    /// Estimate stage and total duration from the parent, and their cost on the chosen compute,
+    /// without launching a run.
+    #[arg(long)]
+    #[serde(skip)]
+    pub estimate: bool,
+    /// Disk in GB for a `--backend openresearch` instance (default 100).
+    #[arg(long)]
+    pub disk: Option<i64>,
+    /// Provider for a `--backend openresearch` GPU flavor. When omitted, the
+    /// cheapest qualified offer is selected.
+    #[arg(long)]
+    pub provider: Option<String>,
+    /// orx-supervised executor: `hf` (Hugging Face Jobs,
+    /// billed to your HF account), `modal` (a Modal Sandbox on your own Modal
+    /// account, billed per second), `k8s` (a Job on your own Kubernetes
+    /// cluster), `ssh` (a detached process on one of your own boxes), `slurm`
+    /// (a batch job on your Slurm cluster, submitted via its login node),
+    /// `ray` (a job on your Ray cluster, via the Ray Jobs API), `vercel` (a
+    /// CPU-only Vercel Sandbox microVM on your own Vercel project), `openresearch`
+    /// (an ephemeral OpenResearch GPU/CPU box billed to your org; needs
+    /// `orx login`), `tinker` (a local controller using remote Tinker model
+    /// compute), or `local` (a detached process on this machine). k8s,
+    /// ssh, slurm, ray, openresearch, tinker, and local are local
+    /// experiments only. The run engine in the OpenResearch server submits
+    /// the job and records its status and logs locally. Omitted on a local experiment: launches on
+    /// the configured default compute target, if set.
+    #[arg(long)]
+    pub backend: Option<String>,
+    /// Hardware flavor. With `--backend hf`: t4-small, a10g-small, a100-large,
+    /// h200, … With `--backend modal`: a Modal GPU (t4, l4, a10g, a100,
+    /// a100-80gb, l40s, h100, h200, or e.g. h100:2) or cpu/cpu-large. With
+    /// `--backend slurm`: a GPU request as a GRES spec (h100:2 → --gres=gpu:h100:2;
+    /// plain `gpu` → one GPU; `cpu` → none; omitted uses the default flavor, if
+    /// the default backend is slurm, else none). With `--backend ray`: optional
+    /// entrypoint resources (`cpu:2`, `gpu:1`, `gpu:1,mem:8GiB`; omit to reserve
+    /// nothing). With `--backend vercel`: optional vCPUs (cpu = 2, cpu-<n> or
+    /// <n>: 1 or an even number up to 32; 2 GB memory each; plans cap this at
+    /// 4 on Hobby, 8 on Pro, and 32 on Enterprise). With `--backend openresearch`: a GPU id from `orx compute`
+    /// (h100_sxm, or h100_sxm:2 for two) or a CPU flavor (cpu5c/cpu5g/cpu5m, or
+    /// cpu5c:32 for the vCPU tier). Not used by k8s (see --manifest) or ssh
+    /// (see --host).
+    #[arg(long)]
+    pub flavor: Option<String>,
+    /// The org to bill the box to (with `--backend openresearch`). Omit when
+    /// you belong to exactly one org.
+    #[arg(long)]
+    pub org: Option<String>,
+    /// The ~/.ssh/config host alias (SSH defaults to its saved default host), or the
+    /// cluster login node (with `--backend slurm`; defaults to the slurm
+    /// settings' host).
+    #[arg(long)]
+    pub host: Option<String>,
+    /// Existing running Docker container on the SSH host (name or ID).
+    #[arg(long, conflicts_with = "no_container")]
+    pub container: Option<String>,
+    /// Run directly on the SSH host, overriding its saved container.
+    #[arg(long)]
+    #[serde(default)]
+    pub no_container: bool,
+    /// Repo-relative path to the k8s manifest on the experiment branch (with
+    /// `--backend k8s`; default .orx/k8s.yaml). The manifest declares the run's
+    /// resources — image, GPUs, topology — and orx injects the run script, env
+    /// Secret, labels, and a default timeout. See `orx skill` for the contract.
+    #[arg(long)]
+    pub manifest: Option<String>,
+    /// Docker image for the job (with `--backend hf/modal`). Defaults to
+    /// python:3.12 on CPU flavors, a CUDA pytorch image otherwise. With
+    /// `--backend vercel`, a Vercel Container Registry image (default
+    /// vercel/sandbox/python:3.14). With
+    /// `--backend k8s`, set the image in the manifest instead.
+    #[arg(long)]
+    pub image: Option<String>,
+    /// Job timeout (with `--backend hf/modal/vercel/k8s/slurm/openresearch`): 90s,
+    /// 30m, 4h, 1d. Default 4h (HF's own default is only 30 minutes; Vercel
+    /// defaults to 40m on Hobby so a 45-minute session still includes 5 minutes
+    /// to read logs and the exit status, and caps a session at 24h otherwise). With
+    /// `--backend k8s` it counts from the run's start, excluding the wait for a
+    /// node or image, unless the manifest sets activeDeadlineSeconds. With `--backend slurm` it becomes `#SBATCH --time=` and
+    /// has no 4h default — unset falls back to the slurm settings, then the
+    /// cluster's own limit. With `--backend openresearch` it bounds the run's
+    /// wall clock on the box (the box itself is deleted when the run ends).
+    /// Not supported with `--backend ray` (Ray Jobs have no time limit).
+    #[arg(long)]
+    pub timeout: Option<String>,
+    /// Cores for the job (with `--backend slurm`): `#SBATCH --cpus-per-task=`.
+    /// Omitted falls back to the slurm settings, then the partition default —
+    /// which on many clusters is a single core, whatever the GPU request.
+    #[arg(long)]
+    pub cpus: Option<u32>,
+    /// Host memory for the job (with `--backend slurm`): `#SBATCH --mem=`, in
+    /// Slurm's own syntax (64G, 4000M, or a bare number for megabytes).
+    /// Omitted falls back to the slurm settings, then the partition default,
+    /// which is usually `DefMemPerCPU` × the core count — so raising `--cpus`
+    /// raises memory with it.
+    #[arg(long)]
+    pub mem: Option<String>,
+    /// Slurm partition for this run; overrides the saved default. Accepts comma-separated names.
+    #[arg(long)]
+    pub partition: Option<String>,
+    /// Slurm quality of service for this run (`#SBATCH --qos=`); overrides the saved default.
+    #[arg(long)]
+    pub qos: Option<String>,
+    /// Slurm nodes to run on (`#SBATCH --nodelist=`), e.g. node[01-04].
+    #[arg(long)]
+    pub nodelist: Option<String>,
+    /// Slurm node features to require (`#SBATCH --constraint=`), e.g. a100&ib.
+    #[arg(long)]
+    pub constraint: Option<String>,
+    /// Slurm nodes to avoid (`#SBATCH --exclude=`), e.g. node07.
+    #[arg(long)]
+    pub exclude: Option<String>,
+    /// An extra `#SBATCH` line for this run, such as --sbatch-arg='--rsc g=1'; repeatable,
+    /// written after the saved ones. Options orx writes itself are refused.
+    #[arg(long = "sbatch-arg", value_name = "ARG", allow_hyphen_values = true)]
+    #[serde(default)]
+    pub sbatch_args: Vec<String>,
+    /// Launch even when another run is already in flight for this experiment.
+    #[arg(long)]
+    #[serde(default)]
+    pub force: bool,
+    /// The chat that ran `orx exp run`, which `orx up` takes from the request's caller.
+    #[arg(skip)]
+    #[serde(skip)]
+    pub chat_session_id: Option<String>,
+    #[arg(long, hide = true)]
+    pub invocation_context: Option<String>,
+    /// The native agent CLI whose shell ran `orx exp run`, read once in that process.
+    #[arg(skip)]
+    pub agent_origin: Option<String>,
+    /// The Codex thread whose turn ran `orx exp run`, read once in that process.
+    #[arg(skip)]
+    #[serde(default)]
+    pub codex_thread_id: Option<String>,
+    /// The caller's compute settings, which must be the server's.
+    #[arg(skip)]
+    #[serde(default)]
+    pub caller_config_dir: Option<std::path::PathBuf>,
+    /// The caller's interpreter overrides (`ORX_MODAL_PYTHON`, …), which must be the server's.
+    #[arg(skip)]
+    #[serde(default)]
+    pub caller_python_overrides: std::collections::BTreeMap<String, String>,
+    /// What the caller's config dir sets for this backend; absent from an orx that sends only
+    /// the dir.
+    #[arg(skip)]
+    #[serde(default)]
+    pub caller_compute_settings: Option<std::collections::BTreeMap<String, Option<String>>>,
+}
+
+fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity> {
+    let (turn, model) = agents::codex::running_turn_model(thread)?;
+    let key = agents::codex::reroute_key(thread, &turn);
+    let rerouted = store::Store::open()
+        .ok()?
+        .native_invocation_identity("codex", &key)
+        .ok()
+        .flatten()
+        .map(|identity| identity.model);
+    Some(store::InvocationIdentity {
+        harness: "codex".into(),
+        model: rerouted.or(model)?,
+        provider: None,
+    })
+}
+
+impl ExpRunArgs {
+    pub fn run_spec(&self) -> compute::api::RunSpec {
+        compute::api::RunSpec {
+            exp_id: self.exp_id.clone(),
+            backend: self.backend.clone(),
+            flavor: self.flavor.clone(),
+            image: self.image.clone(),
+            timeout: self.timeout.clone(),
+            host: self.host.clone(),
+            container: self.container.clone(),
+            no_container: self.no_container,
+            manifest: self.manifest.clone(),
+            org: self.org.clone(),
+            disk: self.disk,
+            provider: self.provider.clone(),
+            cpus: self.cpus,
+            mem: self.mem.clone(),
+            partition: self.partition.clone(),
+            qos: self.qos.clone(),
+            nodelist: self.nodelist.clone(),
+            constraint: self.constraint.clone(),
+            exclude: self.exclude.clone(),
+            sbatch_args: self.sbatch_args.clone(),
+            caller_python_overrides: self.caller_python_overrides.clone(),
+            project: Default::default(),
+        }
+    }
+
+    pub fn invocation_identity(&self) -> system::error::Result<Option<store::InvocationIdentity>> {
+        let identity: Option<store::InvocationIdentity> = match &self.invocation_context {
+            Some(json) => Some(serde_json::from_str(json)?),
+            None => self
+                .codex_thread_id
+                .as_deref()
+                .and_then(codex_running_turn_identity),
+        };
+        if let Some(identity) = &identity {
+            identity.validate()?;
+        }
+        Ok(identity)
+    }
+}
+
 pub struct Submission {
     pub run_id: String,
     pub experiment: LocalExperiment,
@@ -322,7 +534,7 @@ pub struct Submission {
     pub telemetry_report: Option<serde_json::Value>,
 }
 
-pub async fn submit<F, Fut>(args: &crate::ExpRunArgs, insert: F) -> Result<String>
+pub async fn submit<F, Fut>(args: &ExpRunArgs, insert: F) -> Result<String>
 where
     F: FnOnce(Submission) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
@@ -332,7 +544,7 @@ where
     let backend_id = spec.backend.as_deref().unwrap_or("local");
     let backend = compute::backend(backend_id)?;
     let store = Store::open()?;
-    let own = crate::local::experiment_project_settings(&args.exp_id)?;
+    let own = super::experiments::experiment_project_settings(&args.exp_id)?;
     spec.project.k8s_namespace = own.k8s_namespace;
     spec.project.slurm = own.slurm;
     let preflight = backend.preflight(&spec).await?;
@@ -370,7 +582,7 @@ where
         .ok_or_else(|| anyhow!("Local project {} not found.", experiment.project_id))?;
     spec.project.id = project.id.clone();
     spec.project.repo_path = project.repo_path.clone();
-    let command = crate::local::experiments::effective_run_command(
+    let command = crate::engine::experiments::effective_run_command(
         &experiment,
         project.run_command.as_deref(),
     )

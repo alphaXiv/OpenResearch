@@ -94,10 +94,10 @@ impl Ledger for Engine {
     }
 
     fn seal_kept_log(&self, data_dir: &Path, run_id: &str) -> Result<()> {
-        let mut ranges = crate::commands::up::api_v2::kept_ranges(data_dir, run_id)?;
+        let mut ranges = super::logs::kept_ranges(data_dir, run_id)?;
         if let Some(last) = ranges.last_mut() {
             last.eof = true;
-            crate::commands::up::api_v2::keep_ranges(data_dir, run_id, ranges)?;
+            super::logs::keep_ranges(data_dir, run_id, ranges)?;
         }
         Ok(())
     }
@@ -112,7 +112,7 @@ fn kept_page(
     let data_dir = directory
         .parent()
         .ok_or_else(|| anyhow!("Missing log parent"))?;
-    let mut kept = crate::commands::up::api_v2::kept_log(data_dir, run)?;
+    let mut kept = super::logs::kept_log(data_dir, run)?;
     for range in &mut kept {
         let Some(name) = range.file.to_str().and_then(|f| f.strip_suffix(".part")) else {
             continue;
@@ -129,7 +129,7 @@ fn kept_page(
         std::fs::create_dir_all(directory)?;
         let path = directory.join(format!("{run}.log"));
         system::atomic_write_with_mode(&path, &[], Some(0o600))?;
-        kept.push(crate::commands::up::api_v2::KeptRange {
+        kept.push(super::logs::KeptRange {
             offset: 0,
             len: 0,
             file: path,
@@ -141,14 +141,14 @@ fn kept_page(
     last.eof = true;
     let len = last.offset + last.len;
     let ident = last.ident.clone();
-    crate::commands::up::api_v2::keep_ranges(data_dir, run, kept)?;
-    let kept = crate::commands::up::api_v2::kept_ranges(data_dir, run)?;
+    super::logs::keep_ranges(data_dir, run, kept)?;
+    let kept = super::logs::kept_ranges(data_dir, run)?;
     if range.start > len {
         return Ok(LogPage::Reset {
             info: Some(orx_host_proto::LogInfo { ident, len }),
         });
     }
-    match crate::commands::up::api_v2::kept_page(&kept, &range, expected)? {
+    match super::logs::kept_page(&kept, &range, expected)? {
         Some(page) => Ok(page),
         None => Err(anyhow!("Page not on this computer")),
     }

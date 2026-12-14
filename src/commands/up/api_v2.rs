@@ -5,7 +5,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -22,9 +21,11 @@ use super::runs::{ExperimentPath, RunPath};
 use super::ApiError;
 use super::SessionPath;
 use crate::engine::bus::RunEvent;
+use crate::engine::logs::{kept_log, kept_page};
+pub(crate) use crate::engine::runtime::{Commands, ComputeAction, ComputeArgs, PromptEndpoint};
 use crate::engine::{Engine, Phase};
 use axum::http::Method;
-use compute::api::{Backend, ByteRange, LogFile, LogPage, WatchedRun};
+use compute::api::{ByteRange, LogFile, LogPage, WatchedRun};
 use compute::handle::handle_of;
 use compute::handle::Handle;
 use schemars::JsonSchema;
@@ -32,30 +33,6 @@ use store::{Contact, Store, StoredRun};
 use system::error::{anyhow, Context, Result};
 
 static SERVER: OnceLock<Arc<Api>> = OnceLock::new();
-
-#[async_trait]
-pub(crate) trait Commands: Send + Sync {
-    async fn run(&self, args: crate::ExpRunArgs, admission: Box<dyn Send>) -> Result<String>;
-    fn backend(&self, run: &StoredRun) -> Result<Arc<dyn Backend>>;
-    async fn cancel(
-        &self,
-        run: &StoredRun,
-        reason: &str,
-        stop: Option<&store::StopContext>,
-    ) -> Result<()>;
-    async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck>;
-    async fn compute(
-        &self,
-        action: ComputeAction,
-        args: ComputeArgs,
-        prompt: Option<remote::transport::Prompt>,
-    ) -> Result<Value>;
-    fn follow_log(&self, run: &str) -> Result<Box<dyn Send>>;
-    fn collect_signals_now(&self);
-    fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)>;
-    async fn retry_host(&self, alias: &str);
-    fn host_target(&self, host: &str, slurm: bool) -> Result<remote::ssh::SshTarget>;
-}
 
 pub(crate) type Admit = Box<dyn Fn(&str) -> Result<Box<dyn Send>> + Send + Sync>;
 
@@ -139,7 +116,7 @@ impl Api {
             let store = self.store();
             let mut warnings = crate::local::trackio::launch_warnings(&store, &project, &backend)?;
             warnings.extend(store.get_local_project(&project)?.and_then(|project| {
-                crate::local::experiments::legacy_root_warning(&project, experiment)
+                crate::engine::experiments::legacy_root_warning(&project, experiment)
             }));
             warnings
         };
@@ -156,7 +133,7 @@ impl Api {
         let chat = args.chat_session_id.clone();
         let id = self.commands.run(args, admission).await.map_err(warned)?;
         if let Some(chat) = chat {
-            if let Err(error) = crate::engine::watch::report::after_turn(&self.store(), &chat) {
+            if let Err(error) = crate::local::chat::report::after_turn(&self.store(), &chat) {
                 eprintln!("orx up: report: marking chat {chat}'s launch of run {id}: {error:#}");
             }
         }
@@ -164,7 +141,7 @@ impl Api {
     }
 
     fn run(&self, id: &str) -> Result<StoredRun> {
-        crate::local::resolve::resolve_run(&self.store(), id)
+        crate::engine::resolve::resolve_run(&self.store(), id)
     }
 
     fn view(&self, run: &StoredRun) -> Result<Value> {
@@ -557,7 +534,7 @@ impl Filter {
     fn rows(&self, api: &Api) -> Result<Vec<StoredRun>> {
         let store = Store::open_at(api.data_dir.clone())?;
         if let Some(id) = &self.experiment {
-            crate::local::resolve::resolve_experiment(&store, id)?;
+            crate::engine::resolve::resolve_experiment(&store, id)?;
         }
         if let Some(id) = &self.project {
             crate::local::resolve::resolve_project(&store, id)?;
@@ -603,7 +580,7 @@ impl Command for CreateRun {
     async fn handle(cx: Cx, (): (), mut args: crate::ExpRunArgs) -> ApiResult<LaunchedRun> {
         let caller = cx.caller()?;
         let api = installed()?;
-        let experiment = crate::local::resolve::resolve_experiment(&api.store(), &args.exp_id)?;
+        let experiment = crate::engine::resolve::resolve_experiment(&api.store(), &args.exp_id)?;
         args.chat_session_id = caller.chat_session_id;
         let (id, backend, warnings) = api
             .launch(&experiment, args)
@@ -716,7 +693,7 @@ impl Command for ExperimentStatus {
         let scheduler = query.scheduler;
         let mut status = super::blocking_api(move || {
             let store = Store::open_at(api.data_dir.clone())?;
-            let experiment = crate::local::resolve::resolve_experiment(&store, &id)?;
+            let experiment = crate::engine::resolve::resolve_experiment(&store, &id)?;
             let parent_branch = match &experiment.parent_experiment_id {
                 Some(parent) => store
                     .get_local_experiment(parent)?
@@ -756,7 +733,7 @@ impl Command for ExperimentStatus {
                 .map(|row| super::ApiRun::new(&store, row))
                 .collect::<Result<Vec<_>>>()?;
             if let (Some(run), Some(row)) = (runs.first_mut(), rows.first()) {
-                run.run = crate::plane::Run::from_store(&store, row)?;
+                run.run = crate::engine::run::Run::from_store(&store, row)?;
             }
             Ok(StatusView {
                 experiment,
@@ -849,7 +826,7 @@ impl Command for Wake {
                     format!("The current chat session {session_id} no longer exists."),
                 ));
             }
-            crate::local::resolve::resolve_experiment(&store, &id)?;
+            crate::engine::resolve::resolve_experiment(&store, &id)?;
             let run = store.latest_run_for_experiment(&id)?.ok_or_else(|| {
                 ApiError(
                     StatusCode::CONFLICT,
@@ -945,7 +922,7 @@ impl Command for Milestone {
         SessionPath { id }: SessionPath,
         request: MilestoneRequest,
     ) -> ApiResult<MilestoneNoted> {
-        use crate::engine::watch::report;
+        use crate::local::chat::report;
         let api = installed()?;
         let note = request
             .note
@@ -1575,32 +1552,6 @@ pub(crate) struct ComputeActionPath {
     pub(crate) action: String,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ComputeAction {
-    Connect,
-    Test,
-}
-
-#[derive(Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ComputeArgs {
-    pub backend: Option<String>,
-    pub host: Option<String>,
-    pub container: Option<String>,
-    #[serde(default)]
-    pub no_container: bool,
-    pub address: Option<String>,
-    pub caller_python_overrides: Option<std::collections::BTreeMap<String, String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) prompt: Option<PromptEndpoint>,
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-pub(crate) struct PromptEndpoint {
-    pub(crate) port: u16,
-    pub(crate) token: String,
-}
-
 pub(crate) struct Compute;
 
 impl Command for Compute {
@@ -1697,163 +1648,6 @@ pub(crate) struct LogQuery {
     pub(crate) start: u64,
     pub(crate) end: u64,
     pub(crate) ident: Option<String>,
-}
-
-#[derive(Serialize, Deserialize)]
-pub(crate) struct KeptRange {
-    pub offset: u64,
-    pub len: u64,
-    pub file: PathBuf,
-    pub ident: compute::api::FileIdent,
-    pub eof: bool,
-}
-
-pub(crate) fn kept_ranges(data_dir: &std::path::Path, run: &str) -> Result<Vec<KeptRange>> {
-    let path = data_dir.join("run-logs").join(format!("{run}.ranges.json"));
-    match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .with_context(|| format!("Read the saved log ranges in {}", path.display())),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-        Err(error) => {
-            Err(error).with_context(|| format!("Read saved log ranges in {}", path.display()))
-        }
-    }
-}
-
-pub(crate) fn keep_ranges(
-    data_dir: &std::path::Path,
-    run: &str,
-    ranges: Vec<KeptRange>,
-) -> Result<()> {
-    let manifest = data_dir.join("run-logs").join(format!("{run}.ranges.json"));
-    let old = kept_ranges(data_dir, run)?;
-    system::atomic_write_with_mode(&manifest, &serde_json::to_vec(&ranges)?, Some(0o600))?;
-    for range in old {
-        if !ranges.iter().any(|kept| kept.file == range.file) {
-            std::fs::remove_file(range.file)?;
-        }
-    }
-    Ok(())
-}
-
-pub(crate) fn kept_log(data_dir: &std::path::Path, run: &str) -> Result<Vec<KeptRange>> {
-    let directory = data_dir.join("run-logs");
-    let mut kept = kept_ranges(data_dir, run)?;
-    let mut partials = Vec::new();
-    for suffix in ["log", "tail.log"] {
-        let marker = directory.join(format!("{run}.{suffix}.part.json"));
-        let bytes = match std::fs::read(&marker) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => {
-                return Err(error)
-                    .with_context(|| format!("Read partial log range in {}", marker.display()))
-            }
-        };
-        let (ident, offset, synced): (compute::api::FileIdent, u64, u64) =
-            serde_json::from_slice(&bytes)
-                .with_context(|| format!("Read the partial log range in {}", marker.display()))?;
-        let part = directory.join(format!("{run}.{suffix}.part"));
-        let written = match std::fs::metadata(&part) {
-            Ok(metadata) => metadata.len(),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error.into()),
-        };
-        let len = synced.min(written);
-        if len != 0 {
-            let modified = std::fs::metadata(&marker)?.modified()?;
-            partials.push((
-                modified,
-                suffix,
-                KeptRange {
-                    offset,
-                    len,
-                    file: part,
-                    ident,
-                    eof: false,
-                },
-            ));
-        }
-    }
-    let newest = partials
-        .iter()
-        .max_by_key(|partial| partial.0)
-        .map(|p| p.2.ident.clone());
-    if let Some(generation) = newest {
-        kept.retain(|range| range.ident == generation);
-        for (_, suffix, partial) in partials.into_iter().filter(|p| p.2.ident == generation) {
-            let whole = directory.join(format!("{run}.{suffix}"));
-            let superseded = |range: &KeptRange| {
-                range.file == whole && range.offset == partial.offset && range.len >= partial.len
-            };
-            if kept.iter().any(superseded) {
-                continue;
-            }
-            kept.retain(|range| range.file != whole);
-            kept.push(partial);
-        }
-        kept.sort_by_key(|range| range.offset);
-    }
-    Ok(kept)
-}
-
-pub(crate) fn kept_page(
-    kept: &[KeptRange],
-    range: &ByteRange,
-    expected: Option<&compute::api::FileIdent>,
-) -> Result<Option<LogPage>> {
-    use std::io::{Read, Seek, SeekFrom};
-    let known_len = kept
-        .iter()
-        .filter(|range| range.eof)
-        .map(|range| range.offset + range.len)
-        .max();
-    let mut cursor = range.start;
-    let mut bytes = Vec::new();
-    let mut identity = None;
-    let mut eof = false;
-    while let Some(kept) = kept
-        .iter()
-        .filter(|kept| {
-            kept.offset <= cursor
-                && (cursor < kept.offset.saturating_add(kept.len)
-                    || kept.eof && cursor == kept.offset.saturating_add(kept.len))
-        })
-        .max_by_key(|kept| kept.offset)
-    {
-        if identity.as_ref().is_some_and(|ident| *ident != kept.ident) {
-            break;
-        }
-        if expected.is_some_and(|ident| *ident != kept.ident) {
-            return Ok(Some(LogPage::Reset {
-                info: Some(orx_host_proto::LogInfo {
-                    ident: kept.ident.clone(),
-                    len: known_len.unwrap_or(kept.offset + kept.len),
-                }),
-            }));
-        }
-        identity = Some(kept.ident.clone());
-        let end = range.end.min(kept.offset + kept.len);
-        let mut file = std::fs::File::open(&kept.file)
-            .with_context(|| format!("Open kept log {}", kept.file.display()))?;
-        file.seek(SeekFrom::Start(cursor - kept.offset))?;
-        let previous = bytes.len();
-        bytes.resize(previous + (end - cursor) as usize, 0);
-        file.read_exact(&mut bytes[previous..])
-            .with_context(|| format!("Read kept log {} at byte {cursor}", kept.file.display()))?;
-        cursor = end;
-        eof = kept.eof && cursor == kept.offset + kept.len;
-        if cursor == range.end || eof {
-            break;
-        }
-    }
-    Ok(identity.map(|ident| LogPage::Data {
-        len: known_len,
-        ident,
-        start: range.start,
-        bytes,
-        eof,
-    }))
 }
 
 fn view_answer(answer: std::result::Result<Value, crate::engine::view::Refusal>) -> Response {
@@ -2389,7 +2183,7 @@ impl Command for ReadLog {
         let api = installed()?.clone();
         super::blocking_api(move || {
             let store = Store::open_at(api.data_dir.clone())?;
-            let run = crate::local::resolve::resolve_run(&store, &id)?;
+            let run = crate::engine::resolve::resolve_run(&store, &id)?;
             if let Some(chat) = &caller.chat_session_id {
                 if store::is_terminal_status(&run.status)
                     && !store.collection_pending(&run.id, store::CollectionKind::Log)?
@@ -2537,7 +2331,9 @@ async fn read_log(
         .map(|state| state.since_ms)
         .filter(|since| *since > 0)
         .unwrap_or_else(system::now_ms);
-    let host = super::run_host(&api.store(), &run).ok().flatten();
+    let host = crate::engine::run::run_host(&api.store(), &run)
+        .ok()
+        .flatten();
     Ok(Err(Unavailable {
         host,
         since,

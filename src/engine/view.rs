@@ -1413,7 +1413,7 @@ pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<
 
 impl From<system::error::Error> for Refusal {
     fn from(error: system::error::Error) -> Self {
-        if error.is::<crate::local::resolve::NotFound>() {
+        if error.is::<crate::engine::resolve::NotFound>() {
             return Self::Missing(error.to_string());
         }
         Self::Failed(format!("{error:#}"))
@@ -1461,7 +1461,7 @@ fn seen_on(
 }
 
 fn experiment_of(store: &store::Store, id: &str) -> Result<store::LocalExperiment, Refusal> {
-    Ok(crate::local::resolve::resolve_experiment(store, id)?)
+    Ok(crate::engine::resolve::resolve_experiment(store, id)?)
 }
 
 pub(crate) fn described(store: &store::Store, id: &str) -> Result<Value, Refusal> {
@@ -1675,7 +1675,7 @@ pub(crate) fn check(
     folded: Option<&orx_signals::Snapshot>,
     source: &Source,
 ) -> Result<Value, Refusal> {
-    let row = crate::local::resolve::resolve_run(store, run)?;
+    let row = crate::engine::resolve::resolve_run(store, run)?;
     let experiment = &row.experiment_id;
     let saved = stored(store.experiment_monitor_settings(experiment)?.as_ref());
     let (markup, name, fix) = match markup {

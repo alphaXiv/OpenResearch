@@ -292,7 +292,7 @@ pub(crate) fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<Termin
     }
     Ok(TerminalEvidence {
         tail,
-        last_error: crate::plane::last_error(&log).map(str::to_owned),
+        last_error: crate::engine::run::last_error(&log).map(str::to_owned),
         signals,
     })
 }
@@ -306,11 +306,14 @@ pub(crate) fn render_terminal_notice(
         .exit_code
         .map(|code| code.to_string())
         .unwrap_or_else(|| "unavailable".into());
-    let view = crate::plane::Run::new(store, run)?;
+    let view = crate::engine::run::Run::new(store, run)?;
     let duration = match (view.never_started(), run.ended_at) {
         (true, _) => "none, the run never started".into(),
         (false, Some(_)) => {
-            format!("{} ms", crate::local::run_duration_ms(run, view.started_at))
+            format!(
+                "{} ms",
+                crate::engine::run::run_duration_ms(run, view.started_at)
+            )
         }
         (false, None) => "unavailable".into(),
     };
@@ -324,7 +327,7 @@ pub(crate) fn render_terminal_notice(
         .filter(|text| !text.trim().is_empty())
         .map(|text| {
             if run.status == "failed" {
-                crate::plane::reason_words(text)
+                crate::engine::run::reason_words(text)
             } else {
                 text.to_owned()
             }
@@ -369,7 +372,7 @@ pub(crate) fn recent_log(data_dir: &std::path::Path, run_id: &str, bytes: u64) -
     use std::io::{Read, Seek, SeekFrom};
 
     let mut read = Vec::new();
-    let ranges = crate::commands::up::api_v2::kept_ranges(data_dir, run_id)?;
+    let ranges = super::logs::kept_ranges(data_dir, run_id)?;
     let logs = data_dir.join("run-logs");
     let tail = logs.join(format!("{run_id}.tail.log"));
     let current = if let Some(range) = ranges.iter().max_by_key(|range| range.offset) {

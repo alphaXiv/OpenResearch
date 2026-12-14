@@ -1,7 +1,6 @@
 use super::estimate;
 use super::signals::{cached_status, REFOLD_FAILED};
 use super::Phase;
-use crate::local::share::find_secret;
 use orx_signals::Snapshot;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -10,6 +9,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 use store::{Contact, Store, StoredRun};
 use system::error::{anyhow, Context, Result};
+use system::secrets::find_secret;
 
 const STALE_AFTER_MS: i64 = 90_000;
 
@@ -152,7 +152,7 @@ impl Lifecycle {
             .filter(|_| super::is_engine_row(row));
         let launch = state.as_ref().and_then(|state| state.launch.as_ref());
         let backend = store::public_backend(&row.backend_json, launch);
-        let run = crate::plane::Run::from_store(store, row)?;
+        let run = crate::engine::run::Run::from_store(store, row)?;
         let state_word = run.display_status().into_owned();
         let experiment = store.get_local_experiment(&row.experiment_id)?;
         let parent = match experiment
@@ -2147,7 +2147,7 @@ fn check_rules(
             record(store)?;
         }
     }
-    crate::commands::up::api_v2::notices_queued(woken);
+    crate::engine::hooks().notices_queued(woken);
     Ok(())
 }
 

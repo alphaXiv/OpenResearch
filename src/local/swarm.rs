@@ -1855,7 +1855,7 @@ pub(crate) fn swarm_spend(
                 }
             }
         }
-        compute += crate::local::spend::compute_cost_usd(store, session, swarm.started_at, now)?;
+        compute += crate::engine::spend::compute_cost_usd(store, session, swarm.started_at, now)?;
     }
     Ok(SwarmSpend {
         agents_usd: subscriptions.map(|_| agents as f64 / 1e6),
@@ -1869,7 +1869,7 @@ async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
         let store = Store::open()?;
         for session in swarm_sessions(&store, swarm)? {
             let billed = store.billed_runs::<compute::api::Quote>(
-                &crate::local::spend::BILLED,
+                &crate::engine::spend::BILLED,
                 swarm.started_at,
                 Some(&session),
             )?;
@@ -3634,7 +3634,7 @@ fn sync_swarm_run_cards(
         emit_swarm_updated(chat, swarm);
     }
     if posted_terminal {
-        let _ = crate::engine::watch::report::on_swarm_activity(chat, store, &swarm.session_id);
+        let _ = crate::local::chat::report::on_swarm_activity(chat, store, &swarm.session_id);
     }
     Ok(())
 }

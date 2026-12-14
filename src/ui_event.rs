@@ -69,7 +69,7 @@ pub enum UiEvent {
     #[serde(rename = "chat.report", rename_all = "camelCase")]
     ChatReport {
         session_id: String,
-        report: Option<crate::engine::watch::report::ReportView>,
+        report: Option<crate::local::chat::report::ReportView>,
     },
     #[serde(rename = "chat.sidebar")]
     ChatSidebar {

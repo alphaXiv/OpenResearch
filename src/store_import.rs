@@ -766,7 +766,7 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
                     format!(
                         "[orx] Run `{}` finished with status **{}**.\n",
                         run.id,
-                        crate::plane::LABELS[format!("status_{}", run.status).as_str()]
+                        crate::engine::LABELS[format!("status_{}", run.status).as_str()]
                     )
                 });
             store.insert_run_notice(
@@ -906,7 +906,7 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<Note>> {
                 format!(
                     "[orx] Run `{}` finished with status **{}**.\nReason: {LEGACY_RUN_LOST}\n",
                     run.id,
-                    crate::plane::LABELS["status_lost"]
+                    crate::engine::LABELS["status_lost"]
                 )
             });
         for chat in store.run_followers(&run.id)? {

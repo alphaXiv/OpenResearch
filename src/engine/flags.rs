@@ -332,7 +332,7 @@ pub(crate) fn follow_up_flags(store: &Store, now: i64) -> Result<()> {
             }
         }
         if changed {
-            crate::commands::up::api_v2::flag_changed(run_id);
+            crate::engine::hooks().flag_changed(run_id);
         }
     }
     Ok(())

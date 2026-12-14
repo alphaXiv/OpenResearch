@@ -1,8 +1,8 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
+use crate::engine::spend::cost;
 use crate::engine::{estimate, monitor, view};
-use crate::local::spend::cost;
 use account::openresearch::SandboxTarget;
 use compute::api::{Per, Quote};
 use store::Store;
@@ -21,11 +21,11 @@ pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
 
 pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     let store = &Store::open()?;
-    let experiment = crate::local::resolve::resolve_experiment(store, &args.exp_id)?;
+    let experiment = crate::engine::resolve::resolve_experiment(store, &args.exp_id)?;
     let settings = store.experiment_monitor_settings(&experiment.id)?;
     let plan = view::stored_plan(&experiment.id, settings.as_ref())?;
     let project = crate::local::resolve::resolve_project(store, &experiment.project_id)?;
-    let command = crate::local::experiments::effective_run_command(
+    let command = crate::engine::experiments::effective_run_command(
         &experiment,
         project.run_command.as_deref(),
     )
@@ -49,7 +49,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     let mut parent = None;
     if let Some(id) = &experiment.parent_experiment_id {
         let experiment = store.get_local_experiment(id)?.ok_or_else(|| {
-            crate::local::resolve::not_found(format!(
+            crate::engine::resolve::not_found(format!(
                 "Parent experiment {id} was not found. `orx project view` lists their ids."
             ))
         })?;

@@ -196,7 +196,7 @@ pub(crate) async fn deliver_run_notice_batch(
     let store = Store::open()?;
     match result {
         Ok(submission @ (TurnSubmission::Started(_) | TurnSubmission::Existing(_))) => {
-            if let Err(error) = crate::engine::watch::report::after_turn(&store, session_id) {
+            if let Err(error) = crate::local::chat::report::after_turn(&store, session_id) {
                 eprintln!("orx up: report: marking chat {session_id}'s results: {error:#}");
             }
             if let Some(turn) =

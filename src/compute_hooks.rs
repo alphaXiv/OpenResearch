@@ -23,6 +23,6 @@ impl compute::Hooks for Orx {
     }
 
     fn label(&self, key: &str) -> String {
-        crate::plane::LABELS[key].clone()
+        crate::engine::LABELS[key].clone()
     }
 }

@@ -50,7 +50,7 @@ impl store::Hooks for Orx {
     }
 
     fn run_display_status(&self, store: &Store, run: &StoredRun) -> Result<(String, bool)> {
-        let view = crate::plane::Run::from_store(store, run)?;
+        let view = crate::engine::run::Run::from_store(store, run)?;
         Ok((
             view.display_status().into_owned(),
             view.cancel_unconfirmed.is_some(),

@@ -2469,7 +2469,7 @@ impl command::Command for TrackioMetrics {
             let store = Store::open()?;
             let mut trackers = Vec::new();
             for id in &ids {
-                let run = crate::local::resolve::resolve_run(&store, id)?;
+                let run = crate::engine::resolve::resolve_run(&store, id)?;
                 let project = crate::local::resolve::resolve_project(&store, &run.project_id)?;
                 trackers.push((run.id, crate::local::trackio::project_for(&store, project)?));
             }

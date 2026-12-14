@@ -2,7 +2,6 @@ pub(crate) mod agent_surface;
 pub mod chat;
 pub mod datadir;
 pub mod demo;
-pub mod experiments;
 pub mod playbook;
 pub mod remote_cleanup;
 pub mod resolve;
@@ -15,16 +14,9 @@ pub mod trackio;
 pub mod turns;
 
 use compute::BACKENDS;
-use store::{Store, StoredRun};
+use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
-
-pub fn local_run(store: &Store, run_id: &str) -> Result<Option<StoredRun>> {
-    match store.get_run(run_id)? {
-        Some(run) => Ok(store.get_local_experiment(&run.experiment_id)?.map(|_| run)),
-        None => Ok(None),
-    }
-}
 
 pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
 
@@ -63,14 +55,6 @@ pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<Compute
             project: false,
         }),
     })
-}
-
-pub fn experiment_project_settings(exp_id: &str) -> Result<store::ProjectSettings> {
-    let store = Store::open()?;
-    match store.get_local_experiment(exp_id)? {
-        Some(experiment) => store.project_settings(&experiment.project_id),
-        None => Ok(Default::default()),
-    }
 }
 
 pub fn disabled_lit_sources(
@@ -145,24 +129,4 @@ pub fn fmt_ago(ms: i64) -> String {
     } else {
         format!("{}d ago", secs / 86400)
     }
-}
-
-pub fn run_duration_ms(run: &StoredRun, started_at: Option<i64>) -> i64 {
-    elapsed_ms(
-        &run.status,
-        started_at.unwrap_or(run.created_at),
-        run.updated_at,
-        run.ended_at,
-    )
-}
-
-pub fn elapsed_ms(status: &str, start: i64, updated_at: i64, ended_at: Option<i64>) -> i64 {
-    let end = ended_at.unwrap_or_else(|| {
-        if store::is_terminal_status(status) {
-            updated_at
-        } else {
-            now_ms()
-        }
-    });
-    end.saturating_sub(start).max(0)
 }

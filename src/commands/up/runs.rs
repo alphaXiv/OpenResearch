@@ -94,15 +94,15 @@ impl Command for CreateExperiment {
             let _admission = state.admit_project(&project.id)?;
             let parent = match &req.parent {
                 Some(parent_id) => Some(store.get_local_experiment(parent_id)?.ok_or_else(|| {
-                    local::resolve::not_found(format!(
+                    crate::engine::resolve::not_found(format!(
                         "Parent experiment {parent_id} was not found. Choose an existing experiment from `orx project view {}`, or omit --parent to branch off the project root.",
                         project.id
                     ))
                 })?),
                 None if req.baseline => None,
-                None => local::experiments::project_root(&store, &project.id)?,
+                None => crate::engine::experiments::project_root(&store, &project.id)?,
             };
-            let experiment = local::experiments::create_experiment(
+            let experiment = crate::engine::experiments::create_experiment(
                 &store,
                 &project,
                 parent.as_ref(),
@@ -128,7 +128,7 @@ impl Command for CreateExperiment {
             warnings.extend(
                 parent
                     .as_ref()
-                    .and_then(|p| local::experiments::legacy_root_warning(&project, p)),
+                    .and_then(|p| crate::engine::experiments::legacy_root_warning(&project, p)),
             );
             Ok(CreatedExperiment {
                 experiment,
@@ -166,7 +166,7 @@ impl Command for GetExperiment {
         blocking_api(move || {
             let store = Store::open()?;
             Ok(ExperimentDetail {
-                experiment: local::resolve::resolve_experiment(&store, &id)?,
+                experiment: crate::engine::resolve::resolve_experiment(&store, &id)?,
             })
         })
         .await
@@ -216,13 +216,17 @@ impl Command for UpdateExperiment {
         let state = cx.state;
         blocking_api(move || {
             let store = Store::open()?;
-            let mut experiment = local::resolve::resolve_experiment(&store, &id)?;
+            let mut experiment = crate::engine::resolve::resolve_experiment(&store, &id)?;
             let _admission = state.admit_project(&experiment.project_id)?;
             let previous_parent = match &req.parent {
                 Some(parent) => {
-                    local::experiments::move_experiment(&store, &experiment.id, parent.as_deref())
-                        .map_err(refused)?
-                        .parent_experiment_id
+                    crate::engine::experiments::move_experiment(
+                        &store,
+                        &experiment.id,
+                        parent.as_deref(),
+                    )
+                    .map_err(refused)?
+                    .parent_experiment_id
                 }
                 None => None,
             };
@@ -231,7 +235,7 @@ impl Command for UpdateExperiment {
                 store.update_local_experiment(&experiment)?;
             }
             Ok(UpdatedExperiment {
-                experiment: local::resolve::resolve_experiment(&store, &experiment.id)?,
+                experiment: crate::engine::resolve::resolve_experiment(&store, &experiment.id)?,
                 previous_parent_id: previous_parent,
             })
         })
@@ -269,11 +273,11 @@ impl Command for ArchiveExperiment {
         request: ArchiveExperimentRequest,
     ) -> Answer<ArchivedExperiments> {
         let direction = match request.direction.as_str() {
-            "ancestors" => local::experiments::ArchiveDirection::Ancestors,
-            "descendants" => local::experiments::ArchiveDirection::Descendants,
-            "only" => local::experiments::ArchiveDirection::Only,
-            "region" => local::experiments::ArchiveDirection::Region,
-            "taskRegion" => local::experiments::ArchiveDirection::TaskRegion,
+            "ancestors" => crate::engine::experiments::ArchiveDirection::Ancestors,
+            "descendants" => crate::engine::experiments::ArchiveDirection::Descendants,
+            "only" => crate::engine::experiments::ArchiveDirection::Only,
+            "region" => crate::engine::experiments::ArchiveDirection::Region,
+            "taskRegion" => crate::engine::experiments::ArchiveDirection::TaskRegion,
             _ => {
                 return Err(bad_request(
                     "direction must be ancestors, descendants, only, region, or taskRegion",
@@ -281,9 +285,10 @@ impl Command for ArchiveExperiment {
             }
         };
         let mut store = Store::open()?;
-        let project_id = local::resolve::resolve_experiment(&store, &id)?.project_id;
+        let project_id = crate::engine::resolve::resolve_experiment(&store, &id)?.project_id;
         let _admission = cx.state.admit_project(&project_id)?;
-        let ids = local::experiments::set_archived(&mut store, &id, direction, request.archived)?;
+        let ids =
+            crate::engine::experiments::set_archived(&mut store, &id, direction, request.archived)?;
         Ok(ArchivedExperiments { ids })
     }
 }
@@ -318,14 +323,14 @@ impl Command for DeleteExperiment {
         let chat = state.chat.clone();
         let (response, chats) = blocking_api(move || {
             let store = Store::open()?;
-            let experiment = local::resolve::resolve_experiment(&store, &id)?;
+            let experiment = crate::engine::resolve::resolve_experiment(&store, &id)?;
             let _admission = state.admit_project(&experiment.project_id)?;
             let mut chats = HashSet::new();
             for run in store.list_runs_by_experiment(&experiment.id)? {
                 chats.extend(store.run_followers(&run.id)?);
             }
-            let deleted =
-                local::experiments::delete_experiment(&store, &experiment.id).map_err(refused)?;
+            let deleted = crate::engine::experiments::delete_experiment(&store, &experiment.id)
+                .map_err(refused)?;
             Ok((
                 DeletedExperiment {
                     ok: true,
@@ -438,7 +443,7 @@ impl Command for RunTensorboard {
     ) -> Answer<crate::commands::tensorboard::RunDir> {
         blocking_api(move || {
             let store = Store::open()?;
-            let run = local::resolve::resolve_run(&store, &id)?;
+            let run = crate::engine::resolve::resolve_run(&store, &id)?;
             let launch = store
                 .engine_run_state(&run.id)?
                 .and_then(|state| state.launch);
@@ -493,7 +498,7 @@ impl Command for GetRun {
 
     async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> Answer<RunView> {
         let store = Store::open()?;
-        let run = local::resolve::resolve_run(&store, &id)?;
+        let run = crate::engine::resolve::resolve_run(&store, &id)?;
         if is_terminal_status(&run.status) {
             if let Err(error) = compute::remove_hf_staging(&run) {
                 eprintln!(
@@ -605,7 +610,7 @@ impl Command for CancelRun {
         let caller = cx.caller()?;
         reject_if_moving(&cx.state)?;
         let store = Store::open()?;
-        let run = local::resolve::resolve_run(&store, &id)?;
+        let run = crate::engine::resolve::resolve_run(&store, &id)?;
         if is_terminal_status(&run.status) {
             return Ok(CancelledRun::AlreadyTerminal {
                 ok: true,
@@ -624,7 +629,7 @@ impl Command for CancelRun {
             ),
         };
         api_v2::cancel_run(&run, &reason, Some(&stop)).await?;
-        let run = local::resolve::resolve_run(&store, &id)?;
+        let run = crate::engine::resolve::resolve_run(&store, &id)?;
         Ok(CancelledRun::Cancelled {
             ok: true,
             run: Box::new(ApiRun::new(&store, &run)?),
@@ -713,16 +718,16 @@ impl Command for RunDiff {
     async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> Answer<DiffView> {
         blocking_api(move || {
             let store = Store::open()?;
-            let run = local::resolve::resolve_run(&store, &id)?;
+            let run = crate::engine::resolve::resolve_run(&store, &id)?;
             let sha = run
                 .commit_sha
                 .clone()
                 .ok_or_else(|| bad_request("run has no commit to diff"))?;
-            let exp = local::resolve::resolve_experiment(&store, &run.experiment_id)?;
+            let exp = crate::engine::resolve::resolve_experiment(&store, &run.experiment_id)?;
             let project = local::resolve::resolve_project(&store, &exp.project_id)?;
             let base = match exp.parent_experiment_id {
                 Some(parent_id) => {
-                    local::resolve::resolve_experiment(&store, &parent_id)?.branch_name
+                    crate::engine::resolve::resolve_experiment(&store, &parent_id)?.branch_name
                 }
                 None => project.baseline_branch.clone(),
             };
@@ -747,11 +752,11 @@ impl Command for ExperimentDiff {
     async fn handle(_: Cx, ExperimentPath { id }: ExperimentPath, (): ()) -> Answer<DiffView> {
         blocking_api(move || {
             let store = Store::open()?;
-            let exp = local::resolve::resolve_experiment(&store, &id)?;
+            let exp = crate::engine::resolve::resolve_experiment(&store, &id)?;
             let project = local::resolve::resolve_project(&store, &exp.project_id)?;
             let base = match &exp.parent_experiment_id {
                 Some(parent_id) => {
-                    local::resolve::resolve_experiment(&store, parent_id)?.branch_name
+                    crate::engine::resolve::resolve_experiment(&store, parent_id)?.branch_name
                 }
                 None => project.baseline_branch.clone(),
             };
@@ -793,12 +798,12 @@ impl Command for ExperimentCommits {
     async fn handle(_: Cx, ExperimentPath { id }: ExperimentPath, (): ()) -> Answer<CommitList> {
         blocking_api(move || {
             let store = Store::open()?;
-            let exp = local::resolve::resolve_experiment(&store, &id)?;
+            let exp = crate::engine::resolve::resolve_experiment(&store, &id)?;
             let project = local::resolve::resolve_project(&store, &exp.project_id)?;
             let repo = std::path::Path::new(&project.repo_path);
             let commits = match &exp.parent_experiment_id {
                 Some(pid) => {
-                    let parent = local::resolve::resolve_experiment(&store, pid)?;
+                    let parent = crate::engine::resolve::resolve_experiment(&store, pid)?;
                     projects::git::list_commits_between(
                         repo,
                         &parent.branch_name,
@@ -848,7 +853,7 @@ impl Command for ExperimentCommitDiff {
         }
         blocking_api(move || {
             let store = Store::open()?;
-            let exp = local::resolve::resolve_experiment(&store, &id)?;
+            let exp = crate::engine::resolve::resolve_experiment(&store, &id)?;
             let project = local::resolve::resolve_project(&store, &exp.project_id)?;
             let repo = std::path::Path::new(&project.repo_path);
             Ok(diff_view(projects::git::commit_diff(repo, &sha)?))

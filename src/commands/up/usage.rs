@@ -71,7 +71,7 @@ async fn report(
             .map(|id| -> Result<ChatSpend> {
                 Ok(ChatSpend {
                     agent: store.chat_cost(&id)?,
-                    compute: local::spend::chat_compute(&store, &id, now)?,
+                    compute: crate::engine::spend::chat_compute(&store, &id, now)?,
                 })
             })
             .transpose()?;

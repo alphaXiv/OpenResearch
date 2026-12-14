@@ -1,6 +1,5 @@
-mod digest;
+pub mod digest;
 pub(super) mod reply;
-pub(crate) mod report;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -19,7 +18,7 @@ use system::error::{anyhow, Result};
 
 const LADDER_S: [u64; 5] = [60, 60, 180, 300, 600];
 const MAX_GAP_S: u64 = 1800;
-const MIN_GAP_S: u64 = 120;
+pub(crate) const MIN_GAP_S: u64 = 120;
 const RUNS_PER_LOOK: usize = 6;
 const LOOKS_PER_SLOT: usize = 4;
 const TERMINAL_GATE_S: u64 = 60;
@@ -410,7 +409,7 @@ pub(crate) fn check_pick(
     }
 }
 
-async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
+pub(crate) async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
     for profile in profiles {
         let failures = {
             let known = luna().lock().unwrap_or_else(PoisonError::into_inner);
@@ -442,7 +441,7 @@ async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
     }
 }
 
-fn paced_ms(seconds: u64) -> i64 {
+pub(crate) fn paced_ms(seconds: u64) -> i64 {
     system::config::paced(Duration::from_secs(seconds)).as_millis() as i64
 }
 
@@ -772,7 +771,7 @@ async fn instrumentation(
             std::sync::Arc::new(compiled),
             limit,
             |range, expected| {
-                crate::commands::up::api_v2::run_log(
+                crate::engine::hooks().run_log(
                     &run.run.id,
                     range,
                     expected.or_else(|| ident.clone()),
@@ -1110,7 +1109,7 @@ async fn pass(state: &mut State) -> Result<()> {
             }
         }
         tx.commit()?;
-        crate::commands::up::api_v2::notices_queued(notified);
+        crate::engine::hooks().notices_queued(notified);
     }
     start.extend(waiting);
     for chat in start {
@@ -1339,19 +1338,21 @@ async fn read_lines(
         .transpose()
         .map_err(|error| anyhow!("{error}"))?;
     let mut start = from;
-    let mut page = crate::commands::up::api_v2::run_log(
-        run,
-        ByteRange {
-            start,
-            end: start + max,
-        },
-        expected,
-    )
-    .await?;
+    let mut page = crate::engine::hooks()
+        .run_log(
+            run,
+            ByteRange {
+                start,
+                end: start + max,
+            },
+            expected,
+        )
+        .await?;
     if let LogPage::Reset { .. } = page {
         start = 0;
-        page =
-            crate::commands::up::api_v2::run_log(run, ByteRange { start, end: max }, None).await?;
+        page = crate::engine::hooks()
+            .run_log(run, ByteRange { start, end: max }, None)
+            .await?;
     }
     let LogPage::Data {
         len,
@@ -2663,7 +2664,7 @@ async fn take(id: i64) -> Result<()> {
             }
             let errors = read.errors.join("; ");
             // Scan before clipping: a partial credential can evade the scan.
-            if crate::local::share::find_secret(&format!("{}\n{errors}", answer.text)).is_some() {
+            if system::secrets::find_secret(&format!("{}\n{errors}", answer.text)).is_some() {
                 break;
             }
             let echoed = serde_json::from_str::<Value>(&answer.text).map_or_else(
@@ -2907,7 +2908,7 @@ async fn take(id: i64) -> Result<()> {
         &results,
         &flags,
     )?;
-    crate::commands::up::api_v2::notices_queued(woken);
+    crate::engine::hooks().notices_queued(woken);
     if let Some(said) = read.notes {
         notes()
             .lock()

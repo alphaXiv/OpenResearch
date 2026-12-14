@@ -10,12 +10,12 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::{watch, Notify};
 
+use super::logs::KeptRange;
 use super::signals::{Host as SignalHost, Next as SignalNext};
 use super::{
     handle_of, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage, Observation, Phase,
     WatchedRun,
 };
-use crate::commands::up::api_v2::{Commands, ComputeAction, ComputeArgs, KeptRange};
 use compute::adapters::openresearch::LegacyTransport;
 use compute::adapters::ssh::{engine_root, DEFAULT_ROOT};
 use compute::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
@@ -36,6 +36,60 @@ const KEEP_HEAD: u64 = 64 << 20;
 const KEEP_TAIL: u64 = 256 << 20;
 const COLLECTION_BUDGET: Duration = Duration::from_secs(120);
 const EARLY_COLLECTION_BUDGET: Duration = Duration::from_secs(3);
+
+#[async_trait]
+pub trait Commands: Send + Sync {
+    async fn run(
+        &self,
+        args: super::submit::ExpRunArgs,
+        admission: Box<dyn Send>,
+    ) -> Result<String>;
+    fn backend(&self, run: &StoredRun) -> Result<Arc<dyn Backend>>;
+    async fn cancel(
+        &self,
+        run: &StoredRun,
+        reason: &str,
+        stop: Option<&store::StopContext>,
+    ) -> Result<()>;
+    async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck>;
+    async fn compute(
+        &self,
+        action: ComputeAction,
+        args: ComputeArgs,
+        prompt: Option<remote::transport::Prompt>,
+    ) -> Result<Value>;
+    fn follow_log(&self, run: &str) -> Result<Box<dyn Send>>;
+    fn collect_signals_now(&self);
+    fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)>;
+    async fn retry_host(&self, alias: &str);
+    fn host_target(&self, host: &str, slurm: bool) -> Result<remote::ssh::SshTarget>;
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ComputeAction {
+    Connect,
+    Test,
+}
+
+#[derive(Default, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ComputeArgs {
+    pub backend: Option<String>,
+    pub host: Option<String>,
+    pub container: Option<String>,
+    #[serde(default)]
+    pub no_container: bool,
+    pub address: Option<String>,
+    pub caller_python_overrides: Option<std::collections::BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<PromptEndpoint>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct PromptEndpoint {
+    pub port: u16,
+    pub token: String,
+}
 
 fn box_alias(target: &SshTarget) -> Result<String> {
     let identity =
@@ -225,10 +279,8 @@ impl Runtime {
         tokio::spawn(self.clone().supervise());
         tokio::spawn(self.clone().collect_pending());
         tokio::spawn(self.clone().backfill_prices());
-        {
-            tokio::spawn(agents::prices::keep_fresh());
-            tokio::spawn(crate::local::spend::keep_modal_bills(self.data_dir.clone()));
-        }
+        tokio::spawn(agents::prices::keep_fresh());
+        tokio::spawn(super::spend::keep_modal_bills(self.data_dir.clone()));
     }
 
     fn store(&self) -> Result<MutexGuard<'_, Store>> {
@@ -681,7 +733,7 @@ impl Runtime {
     async fn backfill_prices(self: Arc<Self>) {
         let runs = match self
             .store()
-            .and_then(|store| store.unpriced_finished(&crate::local::spend::LIST_PRICED))
+            .and_then(|store| store.unpriced_finished(&super::spend::LIST_PRICED))
         {
             Ok(runs) => runs,
             Err(error) => {
@@ -1013,7 +1065,7 @@ impl Runtime {
         let desired = || super::view::run_patterns(&*self.store()?, &run.id);
         let config = desired()?;
         let pass = async {
-            if crate::commands::up::api_v2::kept_log(&self.data_dir, &run.id)?
+            if super::logs::kept_log(&self.data_dir, &run.id)?
                 .iter()
                 .all(|range| range.len == 0)
             {
@@ -1091,7 +1143,7 @@ impl Runtime {
         let mut contended = 0;
         loop {
             let held = self.held_signals(&run.id);
-            let kept = crate::commands::up::api_v2::kept_log(&self.data_dir, &run.id)?;
+            let kept = super::logs::kept_log(&self.data_dir, &run.id)?;
             let now = self.engine.clock.wall_ms();
             let next = super::signals::decide(
                 released,
@@ -1362,7 +1414,7 @@ impl Runtime {
                 }
             }
         }
-        let kept = crate::commands::up::api_v2::kept_ranges(data_dir, &run.id)?;
+        let kept = super::logs::kept_ranges(data_dir, &run.id)?;
         if kept.last().is_some_and(|last| {
             last.eof && last.ident == ident && last.offset + last.len == info.len
         }) {
@@ -1435,7 +1487,7 @@ impl Runtime {
             }
             drop(file);
             std::fs::rename(&part, &path)?;
-            let mut kept = crate::commands::up::api_v2::kept_ranges(data_dir, &run.id)?;
+            let mut kept = super::logs::kept_ranges(data_dir, &run.id)?;
             kept.retain(|range| {
                 range.ident == ident
                     && range.file != path
@@ -1452,7 +1504,7 @@ impl Runtime {
                 eof: index == last && eof,
             });
             kept.sort_by_key(|range| range.offset);
-            crate::commands::up::api_v2::keep_ranges(data_dir, &run.id, kept)?;
+            super::logs::keep_ranges(data_dir, &run.id, kept)?;
             match std::fs::remove_file(&marker) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     return Err(error.into())
@@ -1482,7 +1534,7 @@ impl Runtime {
                 root: engine_root(settings.remote_root.as_deref()),
             }
         } else {
-            let saved = crate::config::ssh_settings()?.hosts.remove(host);
+            let saved = system::settings::ssh_settings()?.hosts.remove(host);
             Key::Ssh {
                 host: host.into(),
                 root: engine_root(saved.and_then(|saved| saved.remote_root).as_deref()),
@@ -1503,7 +1555,11 @@ impl Runtime {
 
 #[async_trait]
 impl Commands for Runtime {
-    async fn run(&self, args: crate::ExpRunArgs, admission: Box<dyn Send>) -> Result<String> {
+    async fn run(
+        &self,
+        args: super::submit::ExpRunArgs,
+        admission: Box<dyn Send>,
+    ) -> Result<String> {
         let chat_session = args.chat_session_id.clone();
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
         let submitted = super::submit::submit(&args, |mut submission| async move {
@@ -1627,7 +1683,7 @@ impl Commands for Runtime {
                     .unwrap_or_default()
                     .host
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
-                None => crate::config::ssh_settings()?
+                None => system::settings::ssh_settings()?
                     .default_host
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
             };
@@ -1658,15 +1714,16 @@ impl Commands for Runtime {
                 return Err(error);
             }
         }
-        crate::commands::up::compute_settings::check(
-            backend,
-            host,
-            args.container.clone(),
-            args.no_container,
-            args.address.clone(),
-            &args.caller_python_overrides.clone().unwrap_or_default(),
-        )
-        .await
+        super::hooks()
+            .check_compute(
+                backend,
+                host,
+                args.container.clone(),
+                args.no_container,
+                args.address.clone(),
+                &args.caller_python_overrides.clone().unwrap_or_default(),
+            )
+            .await
     }
 
     fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {

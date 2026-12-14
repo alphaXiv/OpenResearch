@@ -455,7 +455,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let restart = state.restart.clone();
     let (stop_monitoring, stop) = tokio::sync::watch::channel(());
     let monitor = tokio::spawn(crate::engine::monitor::keep_current(engine, stop.clone()));
-    let reporter = tokio::spawn(crate::engine::watch::report::keep_reporting(
+    let reporter = tokio::spawn(crate::local::chat::report::keep_reporting(
         state.chat.clone(),
         stop.clone(),
     ));
@@ -1286,7 +1286,7 @@ impl From<system::error::Error> for ApiError {
         if store::is_db_locked(&err) {
             return Self(StatusCode::SERVICE_UNAVAILABLE, DB_BUSY.into());
         }
-        if err.is::<local::resolve::NotFound>() {
+        if err.is::<crate::engine::resolve::NotFound>() {
             return Self(StatusCode::NOT_FOUND, format!("{err:#}"));
         }
         Self(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
@@ -1314,7 +1314,7 @@ type ApiResult = std::result::Result<Json<Value>, ApiError>;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ApiRun {
     #[serde(flatten)]
-    pub(crate) run: crate::plane::Run,
+    pub(crate) run: crate::engine::run::Run,
     project_id: String,
     #[schemars(with = "Option<serde_json::Map<String, Value>>")]
     pub(crate) backend: Value,
@@ -1342,23 +1342,6 @@ pub(crate) struct RunOutcome {
     rule: Option<Value>,
 }
 
-pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>> {
-    use compute::handle::Handle;
-    Ok(match compute::handle::handle_of(run) {
-        Some(Handle::Ssh { host, .. } | Handle::Slurm { host, .. }) => Some(host),
-        Some(Handle::Legacy { descriptor })
-            if matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job") =>
-        {
-            descriptor.namespace
-        }
-        _ => store
-            .engine_run_state(&run.id)?
-            .and_then(|state| state.launch)
-            .filter(|launch| matches!(launch.kind.as_str(), "ssh_job" | "slurm_job"))
-            .and_then(|launch| launch.target),
-    })
-}
-
 impl ApiRun {
     fn new(store: &Store, run: &StoredRun) -> Result<Self> {
         let launch = store
@@ -1367,7 +1350,7 @@ impl ApiRun {
             .and_then(|state| state.launch);
         let collection = store.log_collection(&run.id)?;
         Ok(Self {
-            run: crate::plane::Run::new(store, run)?,
+            run: crate::engine::run::Run::new(store, run)?,
             project_id: run.project_id.clone(),
             backend: store::public_backend(&run.backend_json, launch.as_ref()),
             command: Some(run.command.clone()).filter(|c| !c.is_empty()),
@@ -12253,7 +12236,7 @@ impl command::Command for DismissShownRun {
             if store.get_chat_session(&session_id)?.is_none() {
                 return Err(not_found("chat"));
             }
-            local::resolve::resolve_run(&store, &run_id)?;
+            crate::engine::resolve::resolve_run(&store, &run_id)?;
             match store.dismiss_chat_run(&session_id, &run_id)? {
                 store::RunDismissal::Dismissed => Ok(Dismissed { dismissed: true }),
                 store::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
@@ -12572,20 +12555,20 @@ impl command::Command for ChatReport {
     const PATH: &'static str = "/api/chat/sessions/{id}/report";
     type Path = SessionPath;
     type Input = ();
-    type Output = Option<crate::engine::watch::report::ReportView>;
+    type Output = Option<crate::local::chat::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         _: command::Cx,
         SessionPath { id }: SessionPath,
         (): (),
-    ) -> std::result::Result<Option<crate::engine::watch::report::ReportView>, ApiError> {
+    ) -> std::result::Result<Option<crate::local::chat::report::ReportView>, ApiError> {
         blocking_api(move || {
             let store = Store::open()?;
             store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            Ok(crate::engine::watch::report::report_json(&store, &id)?)
+            Ok(crate::local::chat::report::report_json(&store, &id)?)
         })
         .await
     }
@@ -12599,21 +12582,21 @@ impl command::Command for RefreshChatReport {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/refresh";
     type Path = SessionPath;
     type Input = ();
-    type Output = Option<crate::engine::watch::report::ReportView>;
+    type Output = Option<crate::local::chat::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         (): (),
-    ) -> std::result::Result<Option<crate::engine::watch::report::ReportView>, ApiError> {
+    ) -> std::result::Result<Option<crate::local::chat::report::ReportView>, ApiError> {
         let state = cx.state;
         blocking_api(move || {
             let store = Store::open()?;
             let chat = store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            crate::engine::watch::report::retry(&state.chat, &store, &chat)?
+            crate::local::chat::report::retry(&state.chat, &store, &chat)?
                 .map_err(|why| ApiError(StatusCode::CONFLICT, why))
         })
         .await
@@ -12633,21 +12616,21 @@ impl command::Command for MarkChatReportRead {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/read";
     type Path = SessionPath;
     type Input = ReportReadReq;
-    type Output = Option<crate::engine::watch::report::ReportView>;
+    type Output = Option<crate::local::chat::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         req: ReportReadReq,
-    ) -> std::result::Result<Option<crate::engine::watch::report::ReportView>, ApiError> {
+    ) -> std::result::Result<Option<crate::local::chat::report::ReportView>, ApiError> {
         let state = cx.state;
         blocking_api(move || {
             let store = Store::open()?;
             store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            crate::engine::watch::report::mark_read(&state.chat, &store, &id, req.version)?
+            crate::local::chat::report::mark_read(&state.chat, &store, &id, req.version)?
                 .map_err(|why| ApiError(StatusCode::CONFLICT, why))
         })
         .await
@@ -12667,21 +12650,21 @@ impl command::Command for SetChatReportEnabled {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/enabled";
     type Path = SessionPath;
     type Input = ReportEnabledReq;
-    type Output = Option<crate::engine::watch::report::ReportView>;
+    type Output = Option<crate::local::chat::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         req: ReportEnabledReq,
-    ) -> std::result::Result<Option<crate::engine::watch::report::ReportView>, ApiError> {
+    ) -> std::result::Result<Option<crate::local::chat::report::ReportView>, ApiError> {
         let state = cx.state;
         blocking_api(move || {
             let store = Store::open()?;
             let chat = store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            crate::engine::watch::report::set_enabled(&state.chat, &store, &chat, req.enabled)?
+            crate::local::chat::report::set_enabled(&state.chat, &store, &chat, req.enabled)?
                 .map_err(|why| ApiError(StatusCode::CONFLICT, why))
         })
         .await
@@ -12766,14 +12749,14 @@ impl command::Command for SetChatReportModel {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/model";
     type Path = SessionPath;
     type Input = ReportModelReq;
-    type Output = Option<crate::engine::watch::report::ReportView>;
+    type Output = Option<crate::local::chat::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         req: ReportModelReq,
-    ) -> std::result::Result<Option<crate::engine::watch::report::ReportView>, ApiError> {
+    ) -> std::result::Result<Option<crate::local::chat::report::ReportView>, ApiError> {
         let state = cx.state;
         let pick = match (req.same, req.harness, req.model) {
             (true, None, None) => None,
@@ -12799,7 +12782,7 @@ impl command::Command for SetChatReportModel {
                 .map_err(bad_request)?;
             store.set_chat_watch_route(&chat.id, pick.as_deref())?;
             crate::engine::watch::remember_routes(&catalog);
-            Ok(crate::engine::watch::report::picked_model(
+            Ok(crate::local::chat::report::picked_model(
                 &state.chat,
                 &store,
                 &chat.id,
