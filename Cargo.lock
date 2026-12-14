@@ -3481,11 +3481,15 @@ dependencies = [
 name = "projects"
 version = "0.2.32"
 dependencies = [
+ "account",
  "aes",
+ "agents",
  "anyhow",
  "api",
+ "async-trait",
  "base64 0.22.1",
  "cbc",
+ "compute",
  "futures",
  "libc",
  "pbkdf2",

@@ -4,7 +4,6 @@ mod chat_hooks;
 mod commands;
 mod compute_hooks;
 mod config;
-mod editors;
 mod folder_picker;
 #[allow(dead_code)]
 mod local;

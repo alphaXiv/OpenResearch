@@ -1,10 +1,10 @@
 use super::*;
 use agents::profiles::present;
-use store::{ComputeDefault, ProjectSettings, SlurmDefaults};
+use store::{ComputeDefault, ProjectSettings, SlurmDefaults, StoredAgentSelection};
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ProjectSettingsEdit {
+pub struct ProjectSettingsEdit {
     #[serde(default, deserialize_with = "present")]
     #[schemars(with = "Option<ComputeDefault>")]
     compute: Option<Option<ComputeDefault>>,
@@ -21,10 +21,10 @@ pub(super) struct ProjectSettingsEdit {
     k8s_namespace: Option<Option<String>>,
 }
 
-pub(super) struct GetProjectSettings;
-pub(super) struct UpdateProjectSettings;
+pub struct GetProjectSettings;
+pub struct UpdateProjectSettings;
 
-impl command::Command for GetProjectSettings {
+impl Command for GetProjectSettings {
     const NAME: &'static str = "projects.settings";
     const METHOD: Option<Method> = Some(Method::GET);
     const PATH: &'static str = "/api/projects/{id}/settings";
@@ -32,10 +32,10 @@ impl command::Command for GetProjectSettings {
     type Input = ();
     type Output = ProjectSettings;
     type Error = ApiError;
-    type Cx = super::command::Cx;
+    type Cx = super::Cx;
 
     async fn handle(
-        _: command::Cx,
+        _: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         (): (),
     ) -> std::result::Result<ProjectSettings, ApiError> {
@@ -47,7 +47,7 @@ impl command::Command for GetProjectSettings {
     }
 }
 
-impl command::Command for UpdateProjectSettings {
+impl Command for UpdateProjectSettings {
     const NAME: &'static str = "projects.updateSettings";
     const METHOD: Option<Method> = Some(Method::PATCH);
     const PATH: &'static str = "/api/projects/{id}/settings";
@@ -55,24 +55,25 @@ impl command::Command for UpdateProjectSettings {
     type Input = ProjectSettingsEdit;
     type Output = ProjectSettings;
     type Error = ApiError;
-    type Cx = super::command::Cx;
+    type Cx = super::Cx;
 
     async fn handle(
-        cx: command::Cx,
+        cx: Cx,
         ProjectIdPath { id }: ProjectIdPath,
         edit: ProjectSettingsEdit,
     ) -> std::result::Result<ProjectSettings, ApiError> {
-        let state = cx.state;
+        let state = cx;
         let agent = match edit.agent {
             Some(Some(mut selection)) => {
-                selection.model = selected_chat_model(
-                    &state,
-                    &selection.harness,
-                    selection.profile.as_deref(),
-                    selection.model.as_deref(),
-                )
-                .await
-                .map_err(bad_request)?;
+                selection.model = state
+                    .app
+                    .selected_chat_model(
+                        &selection.harness,
+                        selection.profile.as_deref(),
+                        selection.model.as_deref(),
+                    )
+                    .await
+                    .map_err(bad_request)?;
                 Some(Some(
                     stored_agent_selection(selection).map_err(bad_request)?,
                 ))
@@ -82,12 +83,20 @@ impl command::Command for UpdateProjectSettings {
         };
         let compute = edit
             .compute
-            .map(|compute| compute.map(compute_default).transpose())
+            .map(|compute| {
+                compute
+                    .map(|target| compute_default(state.app.as_ref(), target))
+                    .transpose()
+            })
             .transpose()
             .map_err(bad_request)?;
         let disabled_lit_sources = edit
             .disabled_lit_sources
-            .map(|sources| sources.map(lit_sources).transpose())
+            .map(|sources| {
+                sources
+                    .map(|names| state.app.lit_sources(names))
+                    .transpose()
+            })
             .transpose()
             .map_err(bad_request)?;
 
@@ -127,21 +136,21 @@ impl command::Command for UpdateProjectSettings {
     }
 }
 
-pub(super) fn compute_default(target: ComputeDefault) -> Result<ComputeDefault> {
+pub fn compute_default(app: &dyn App, target: ComputeDefault) -> Result<ComputeDefault> {
     let backend = target.backend.trim().to_string();
     let flavor = target
         .flavor
         .map(|flavor| flavor.trim().to_string())
         .filter(|flavor| !flavor.is_empty());
-    local::validate_compute_default(&backend, flavor.as_deref())?;
+    app.validate_compute_default(&backend, flavor.as_deref())?;
     Ok(ComputeDefault { backend, flavor })
 }
 
-fn nonempty(value: String) -> Option<String> {
+pub fn nonempty(value: String) -> Option<String> {
     Some(value.trim().to_string()).filter(|value| !value.is_empty())
 }
 
-fn slurm_defaults(defaults: SlurmDefaults) -> Result<SlurmDefaults> {
+pub fn slurm_defaults(defaults: SlurmDefaults) -> Result<SlurmDefaults> {
     let checked = |flag: &str, value: Option<String>| -> Result<Option<String>> {
         let Some(value) = value.and_then(nonempty) else {
             return Ok(None);
@@ -156,7 +165,7 @@ fn slurm_defaults(defaults: SlurmDefaults) -> Result<SlurmDefaults> {
     })
 }
 
-fn k8s_namespace(namespace: String) -> Result<String> {
+pub fn k8s_namespace(namespace: String) -> Result<String> {
     let label = namespace.len() <= 63
         && namespace
             .bytes()
@@ -171,15 +180,52 @@ fn k8s_namespace(namespace: String) -> Result<String> {
     Ok(namespace)
 }
 
-pub(super) fn lit_sources(mut names: Vec<String>) -> Result<Vec<String>> {
-    if let Some(unknown) = names.iter().find(|name| {
-        !<crate::LitSource as clap::ValueEnum>::value_variants()
-            .iter()
-            .any(|source| source.as_str() == name.as_str())
-    }) {
-        return Err(anyhow!("Unknown literature source '{unknown}'."));
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredAgentSelectionReq {
+    pub profile: Option<String>,
+    pub harness: String,
+    pub model: Option<String>,
+    pub service_tier: Option<String>,
+    pub permission_mode: Option<String>,
+    pub reasoning_level: Option<String>,
+}
+
+pub fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAgentSelection> {
+    if !agents::is_chat_harness(&selection.harness) {
+        return Err(anyhow!("unknown agent: {}", selection.harness));
     }
-    names.sort();
-    names.dedup();
-    Ok(names)
+    let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
+    let permission_mode = nonempty(selection.permission_mode);
+    let service_tier = nonempty(selection.service_tier);
+    if permission_mode
+        .as_deref()
+        .is_some_and(|mode| agents::permission_mode_for(&selection.harness, mode).is_none())
+    {
+        return Err(anyhow!("invalid permission mode for the selected agent"));
+    }
+    if service_tier
+        .as_deref()
+        .is_some_and(|tier| agents::service_tier_for(&selection.harness, tier).is_none())
+    {
+        return Err(anyhow!("invalid speed for the selected agent"));
+    }
+    if let Some(id) = &selection.profile {
+        agents::profiles::home(id, &selection.harness)?;
+    }
+    Ok(StoredAgentSelection {
+        profile: selection.profile,
+        harness: selection.harness.clone(),
+        model: nonempty(selection.model),
+        service_tier,
+        permission_mode: preferred_permission_mode(&selection.harness, permission_mode),
+        reasoning_level: nonempty(selection.reasoning_level),
+    })
+}
+
+pub fn preferred_permission_mode(harness: &str, mode: Option<String>) -> Option<String> {
+    match mode.as_deref() {
+        Some("plan") => agents::effective_permission_id(harness, None),
+        _ => mode,
+    }
 }

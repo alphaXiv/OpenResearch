@@ -1,5 +1,6 @@
 pub mod agent_skills;
 pub mod browser_cookies;
+pub mod commands;
 pub mod files;
 pub mod git;
 pub mod github;
@@ -27,6 +28,15 @@ pub use hooks::{install_hooks, Hooks, SkillAgent};
 pub struct ComputeTarget {
     pub value: (String, Option<String>),
     pub project: bool,
+}
+
+pub fn resolve_project(store: &Store, project_id: &str) -> Result<LocalProject> {
+    store.get_local_project(project_id)?.ok_or_else(|| {
+        api::NotFound(format!(
+            "Project {project_id} was not found. `orx projects` lists their ids."
+        ))
+        .into()
+    })
 }
 
 pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<ComputeTarget>> {

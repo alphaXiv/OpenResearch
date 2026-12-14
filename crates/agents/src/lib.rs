@@ -44,7 +44,7 @@ pub use plan_gate::decide as plan_gate_decide;
 pub use plan_gate::subcommand as plan_gate_subcommand;
 pub use selection::{
     catalog_default, catalog_entry, concrete_model, resolve_entry, resolve_model, resolve_models,
-    selected_model, ModelSelectionError,
+    selected_model, ModelSelectionError, StarterAgent,
 };
 pub use system::settings::HarnessId;
 

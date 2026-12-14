@@ -2,6 +2,7 @@ pub mod bash;
 pub mod clock;
 pub mod config;
 pub mod data_dir;
+pub mod editors;
 pub mod error;
 pub mod file_lock;
 pub mod git;

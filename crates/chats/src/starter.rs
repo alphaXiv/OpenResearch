@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use agents::{OneShot, OneShotQuality};
+use agents::{OneShot, OneShotQuality, StarterAgent};
 use store::LocalProject;
 
 const PAPER_PDF: &str = "paper.pdf";
@@ -63,31 +63,7 @@ const ENTRYPOINT_PREFIXES: &[&str] = &[
     "eval",
 ];
 
-#[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema)]
-#[schemars(rename = "StarterAgent")]
-pub struct Agent {
-    pub profile: Option<String>,
-    pub harness: String,
-    pub model: Option<String>,
-}
-
-impl Agent {
-    fn missing_opencode_model(&self) -> bool {
-        self.harness == "opencode"
-            && self
-                .model
-                .as_deref()
-                .is_none_or(|model| model.trim().is_empty())
-    }
-
-    pub fn effective_model(&self) -> Option<&str> {
-        let honours =
-            agents::chat_harness(&self.harness).is_some_and(|h| h.one_shot_honours_model());
-        honours.then_some(self.model.as_deref()).flatten()
-    }
-}
-
-pub async fn prompts(project: &LocalProject, agent: &Agent, locale: &str) -> Starter {
+pub async fn prompts(project: &LocalProject, agent: &StarterAgent, locale: &str) -> Starter {
     let brief = tokio::task::spawn_blocking({
         let project = project.clone();
         move || {
@@ -131,7 +107,7 @@ pub fn prewarm(
     paper_id: Option<String>,
     path: Option<String>,
     locale: String,
-    selection: Option<Agent>,
+    selection: Option<StarterAgent>,
 ) {
     if paper_id.is_none() && path.is_none() {
         return;
@@ -171,7 +147,7 @@ async fn generate(
     brief: String,
     kind: Kind,
     paper_id: Option<&str>,
-    agent: &Agent,
+    agent: &StarterAgent,
     locale: &str,
 ) -> Option<Vec<StarterPrompt>> {
     let key = fingerprint(&brief, locale);
@@ -218,7 +194,7 @@ async fn generate_uncached(
     mut brief: String,
     kind: Kind,
     paper_id: Option<&str>,
-    agent: &Agent,
+    agent: &StarterAgent,
     locale: &str,
 ) -> Option<Vec<StarterPrompt>> {
     let harness = agents::chat_harness(&agent.harness)?;
@@ -251,12 +227,12 @@ async fn generate_uncached(
     parse_prompts(&raw)
 }
 
-pub fn preferred_agent() -> Option<Agent> {
+pub fn preferred_agent() -> Option<StarterAgent> {
     store::Store::open()
         .and_then(|store| store.ui_state())
         .ok()
         .and_then(|state| state.preferred_agent)
-        .map(|agent| Agent {
+        .map(|agent| StarterAgent {
             profile: agent.profile,
             harness: agent.harness,
             model: agent.model,
@@ -264,7 +240,7 @@ pub fn preferred_agent() -> Option<Agent> {
         .filter(|agent| agents::is_chat_harness(&agent.harness))
 }
 
-pub async fn resolve_agent(selection: Option<Agent>) -> Option<Agent> {
+pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAgent> {
     if let Some(agent) = selection {
         return (agents::is_chat_harness(&agent.harness)
             && agent.model.as_deref().is_some_and(agents::concrete_model))
@@ -297,14 +273,14 @@ pub async fn resolve_agent(selection: Option<Agent>) -> Option<Agent> {
         .await
         .into_iter()
         .find(|info| info.default_model.is_some())
-        .map(|info| Agent {
+        .map(|info| StarterAgent {
             profile: None,
             harness: info.id,
             model: info.default_model,
         })
 }
 
-pub fn warm(project: LocalProject, locale: String, selection: Option<Agent>) {
+pub fn warm(project: LocalProject, locale: String, selection: Option<StarterAgent>) {
     tokio::spawn(async move {
         let agent = resolve_agent(selection).await?;
         Some(prompts(&project, &agent, &locale).await)

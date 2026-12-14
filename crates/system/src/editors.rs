@@ -11,7 +11,7 @@ fn spawn_detached(cmd: &mut Command) -> std::io::Result<()> {
 pub fn open_in_default_app(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     let mut cmd = {
-        let mut c = system::process::command("open");
+        let mut c = crate::process::command("open");
         c.arg(path);
         c
     };
@@ -20,15 +20,15 @@ pub fn open_in_default_app(path: &std::path::Path) -> std::io::Result<()> {
         // `explorer.exe <path>` opens the file with its associated app (like a
         // double-click) and takes the path as one argv element — no cmd.exe
         // reparse, so a filename with shell metacharacters can't inject.
-        let mut c = system::process::command("explorer.exe");
+        let mut c = crate::process::command("explorer.exe");
         c.arg(path);
         c
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let mut cmd = {
-        let mut c = system::process::command("xdg-open");
+        let mut c = crate::process::command("xdg-open");
         c.arg(path);
-        system::shell_env::restore_host_gui_env(&mut c);
+        crate::shell_env::restore_host_gui_env(&mut c);
         c
     };
 
@@ -38,7 +38,7 @@ pub fn open_in_default_app(path: &std::path::Path) -> std::io::Result<()> {
 fn reveal_command(path: &std::path::Path) -> Command {
     #[cfg(target_os = "macos")]
     let cmd = {
-        let mut c = system::process::command("open");
+        let mut c = crate::process::command("open");
         c.arg("-R").arg(path);
         c
     };
@@ -46,7 +46,7 @@ fn reveal_command(path: &std::path::Path) -> Command {
     let cmd = {
         // explorer splits on commas and rejects \" escapes: quote via raw_arg (NTFS bans '"').
         use std::os::windows::process::CommandExt;
-        let mut c = system::process::command("explorer.exe");
+        let mut c = crate::process::command("explorer.exe");
         let mut arg = std::ffi::OsString::from("/select,\"");
         arg.push(path);
         arg.push("\"");
@@ -55,13 +55,13 @@ fn reveal_command(path: &std::path::Path) -> Command {
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let cmd = {
-        let mut c = system::process::command("xdg-open");
+        let mut c = crate::process::command("xdg-open");
         c.arg(if path.is_dir() {
             path
         } else {
             path.parent().unwrap_or(path)
         });
-        system::shell_env::restore_host_gui_env(&mut c);
+        crate::shell_env::restore_host_gui_env(&mut c);
         c
     };
     cmd
@@ -82,9 +82,9 @@ pub fn file_manager_name(_locale: &str) -> Option<String> {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let mut command = system::process::command("xdg-mime");
+        let mut command = crate::process::command("xdg-mime");
         command.args(["query", "default", "inode/directory"]);
-        system::shell_env::restore_host_gui_env(&mut command);
+        crate::shell_env::restore_host_gui_env(&mut command);
         let output = command.output().ok()?;
         if !output.status.success() {
             return None;
@@ -94,10 +94,10 @@ pub fn file_manager_name(_locale: &str) -> Option<String> {
         if id.is_empty() || id.contains(['/', '\\']) {
             return None;
         }
-        let home = system::config::home_dir();
-        let data_home = system::config::env_path("XDG_DATA_HOME")
+        let home = crate::config::home_dir();
+        let data_home = crate::config::env_path("XDG_DATA_HOME")
             .or_else(|| home.map(|path| path.join(".local/share")));
-        let dirs = system::shell_env::host_gui_env()
+        let dirs = crate::shell_env::host_gui_env()
             .into_iter()
             .find(|(key, _)| *key == "XDG_DATA_DIRS")
             .map(|(_, value)| value)

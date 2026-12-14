@@ -1,3 +1,4 @@
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::{HarnessInfo, ModelInfo};
@@ -158,4 +159,27 @@ pub fn selected_model(
         .filter(|m| concrete_model(m))
         .map(str::to_owned)
         .or_else(|| catalog_default(payload, harness, profile)))
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema)]
+pub struct StarterAgent {
+    pub profile: Option<String>,
+    pub harness: String,
+    pub model: Option<String>,
+}
+
+impl StarterAgent {
+    pub fn missing_opencode_model(&self) -> bool {
+        self.harness == "opencode"
+            && self
+                .model
+                .as_deref()
+                .is_none_or(|model| model.trim().is_empty())
+    }
+
+    pub fn effective_model(&self) -> Option<&str> {
+        let honours =
+            crate::chat_harness(&self.harness).is_some_and(|h| h.one_shot_honours_model());
+        honours.then_some(self.model.as_deref()).flatten()
+    }
 }

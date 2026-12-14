@@ -11,9 +11,13 @@ dist = false
 workspace = true
 
 [dependencies]
+account = { path = "../account" }
+agents = { path = "../agents" }
 anyhow.workspace = true
 api = { path = "../api" }
+async-trait.workspace = true
 base64.workspace = true
+compute = { path = "../compute" }
 futures.workspace = true
 reqwest.workspace = true
 schemars.workspace = true

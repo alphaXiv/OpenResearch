@@ -1,17 +1,10 @@
 use api::NotFound;
-use store::{LocalExperiment, LocalProject, Store, StoredRun};
+pub use projects::resolve_project;
+use store::{LocalExperiment, Store, StoredRun};
 use system::error::Result;
 
 pub fn not_found(message: String) -> system::error::Error {
     NotFound(message).into()
-}
-
-pub fn resolve_project(store: &Store, project_id: &str) -> Result<LocalProject> {
-    store.get_local_project(project_id)?.ok_or_else(|| {
-        not_found(format!(
-            "Project {project_id} was not found. `orx projects` lists their ids."
-        ))
-    })
 }
 
 pub fn local_run(store: &Store, run_id: &str) -> Result<Option<StoredRun>> {
