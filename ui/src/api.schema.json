@@ -329,6 +329,79 @@
       }
     },
     {
+      "name": "artifacts.delete",
+      "method": "DELETE",
+      "path": "/api/projects/{id}/files",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/ArtifactPathQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Done"
+      }
+    },
+    {
+      "name": "artifacts.list",
+      "method": "GET",
+      "path": "/api/projects/{id}/files",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectArtifacts"
+      }
+    },
+    {
+      "name": "artifacts.manage",
+      "method": "PATCH",
+      "path": "/api/projects/{id}/files",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/FileActionRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/FileActionResult"
+      }
+    },
+    {
+      "name": "artifacts.reveal",
+      "method": "POST",
+      "path": "/api/projects/{id}/files/reveal",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ArtifactRevealRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Done"
+      }
+    },
+    {
       "name": "compute.action",
       "method": "POST",
       "path": "/api/compute/{action}",
@@ -1062,6 +1135,687 @@
       },
       "output": {
         "$ref": "#/outputs/UpdatedExperiment"
+      }
+    },
+    {
+      "name": "files.absolute",
+      "method": "GET",
+      "path": "/api/files/abs",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/AbsoluteFileQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectFile"
+      }
+    },
+    {
+      "name": "files.codeTree",
+      "method": "GET",
+      "path": "/api/projects/{id}/code-tree",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/CodeTreeQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/CodeTree"
+      }
+    },
+    {
+      "name": "files.compileLatex",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/latex",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/CompileLatexRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/LatexCompileResult"
+      }
+    },
+    {
+      "name": "files.get",
+      "method": "GET",
+      "path": "/api/projects/{id}/file",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/ProjectFileQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectFile"
+      }
+    },
+    {
+      "name": "files.manage",
+      "method": "PATCH",
+      "path": "/api/projects/{id}/file",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/FileActionRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/FileActionResult"
+      }
+    },
+    {
+      "name": "files.open",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/open",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/CheckoutFile"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Done"
+      }
+    },
+    {
+      "name": "files.reveal",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/reveal",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/CheckoutFile"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Done"
+      }
+    },
+    {
+      "name": "files.workingTree",
+      "method": "GET",
+      "path": "/api/projects/{id}/working-tree",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/WorkingTreeDiff"
+      }
+    },
+    {
+      "name": "files.write",
+      "method": "PUT",
+      "path": "/api/projects/{id}/file",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/WriteFileRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/SavedFile"
+      }
+    },
+    {
+      "name": "git.init",
+      "method": "POST",
+      "path": "/api/projects/{id}/git/init",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectGitStatus"
+      }
+    },
+    {
+      "name": "git.install",
+      "method": "POST",
+      "path": "/api/git/install",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/GitInstalled"
+      }
+    },
+    {
+      "name": "git.status",
+      "method": "GET",
+      "path": "/api/projects/{id}/git",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectGitStatus"
+      }
+    },
+    {
+      "name": "github.account",
+      "method": "GET",
+      "path": "/api/github/account",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/GithubLogin"
+      }
+    },
+    {
+      "name": "github.disable",
+      "method": "POST",
+      "path": "/api/projects/{id}/github/disable",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/GithubReply"
+      }
+    },
+    {
+      "name": "github.enable",
+      "method": "POST",
+      "path": "/api/projects/{id}/github",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/EnableGithubRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/GithubReply"
+      }
+    },
+    {
+      "name": "github.organizations",
+      "method": "GET",
+      "path": "/api/github/organizations",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/GithubOrganizationList"
+      }
+    },
+    {
+      "name": "github.push",
+      "method": "POST",
+      "path": "/api/projects/{id}/github/push",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/GithubReply"
+      }
+    },
+    {
+      "name": "github.repoAccess",
+      "method": "GET",
+      "path": "/api/github/repo-access",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/RepoAccessQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/RepoAccess"
+      }
+    },
+    {
+      "name": "github.repoPreview",
+      "method": "GET",
+      "path": "/api/github/project-repo-preview",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/RepoPreviewQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/RepoPreview"
+      }
+    },
+    {
+      "name": "latex.engine",
+      "method": "GET",
+      "path": "/api/latex/engine",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/LatexEngine"
+      }
+    },
+    {
+      "name": "operations.get",
+      "method": "GET",
+      "path": "/api/operations/{id}",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/Operation"
+      }
+    },
+    {
+      "name": "overleaf.connect",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/overleaf",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/OverleafFileRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafState"
+      }
+    },
+    {
+      "name": "overleaf.deleteSession",
+      "method": "DELETE",
+      "path": "/api/overleaf/session",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafSession"
+      }
+    },
+    {
+      "name": "overleaf.deleteToken",
+      "method": "DELETE",
+      "path": "/api/overleaf/token",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafToken"
+      }
+    },
+    {
+      "name": "overleaf.importSession",
+      "method": "POST",
+      "path": "/api/overleaf/session/import",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ImportOverleafSessionRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafSession"
+      }
+    },
+    {
+      "name": "overleaf.link",
+      "method": "GET",
+      "path": "/api/projects/{id}/file/overleaf",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/OverleafFileQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafState"
+      }
+    },
+    {
+      "name": "overleaf.setSession",
+      "method": "POST",
+      "path": "/api/overleaf/session",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/OverleafSessionRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafSession"
+      }
+    },
+    {
+      "name": "overleaf.setToken",
+      "method": "POST",
+      "path": "/api/overleaf/token",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/OverleafTokenRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafToken"
+      }
+    },
+    {
+      "name": "overleaf.settings",
+      "method": "GET",
+      "path": "/api/overleaf/settings",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafSettings"
+      }
+    },
+    {
+      "name": "overleaf.startLive",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/overleaf/live",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/OverleafFileRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafLive"
+      }
+    },
+    {
+      "name": "overleaf.status",
+      "method": "GET",
+      "path": "/api/projects/{id}/file/overleaf/status",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/OverleafFileQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafRemote"
+      }
+    },
+    {
+      "name": "overleaf.stopLive",
+      "method": "DELETE",
+      "path": "/api/projects/{id}/file/overleaf/live",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/OverleafFileQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafLive"
+      }
+    },
+    {
+      "name": "overleaf.sync",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/overleaf/sync",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/OverleafFileRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafSyncResult"
+      }
+    },
+    {
+      "name": "overleaf.unlink",
+      "method": "DELETE",
+      "path": "/api/projects/{id}/file/overleaf",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/OverleafFileQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OverleafState"
+      }
+    },
+    {
+      "name": "papers.resolve",
+      "method": "GET",
+      "path": "/api/papers/resolve",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/PaperResolveQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ResolvedPaperReply"
+      }
+    },
+    {
+      "name": "papers.search",
+      "method": "GET",
+      "path": "/api/papers/search",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/PaperSearchQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/PaperHits"
+      }
+    },
+    {
+      "name": "projectPath.pick",
+      "method": "POST",
+      "path": "/api/project-path/pick",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/PickedFolder"
+      }
+    },
+    {
+      "name": "projectPath.status",
+      "method": "GET",
+      "path": "/api/project-path/status",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/PathStatusQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectPathStatus"
+      }
+    },
+    {
+      "name": "projectSettings.get",
+      "method": "GET",
+      "path": "/api/projects/{id}/settings",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectSettings"
+      }
+    },
+    {
+      "name": "projectSettings.update",
+      "method": "PATCH",
+      "path": "/api/projects/{id}/settings",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ProjectSettingsEdit"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectSettings"
       }
     },
     {
@@ -1893,6 +2647,91 @@
       }
     },
     {
+      "name": "sharing.get",
+      "method": "GET",
+      "path": "/api/shared-projects/{slug}",
+      "params": [
+        "slug"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/SharedProjectReply"
+      }
+    },
+    {
+      "name": "sharing.link",
+      "method": "GET",
+      "path": "/api/projects/{id}/publish",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectLink"
+      }
+    },
+    {
+      "name": "starterPrompts.get",
+      "method": "GET",
+      "path": "/api/projects/{id}/starter-prompts",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/StarterPromptsQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectStarterPrompts"
+      }
+    },
+    {
+      "name": "starterPrompts.prewarm",
+      "method": "POST",
+      "path": "/api/projects/starter-prompts/prewarm",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/PrewarmRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Prewarmed"
+      }
+    },
+    {
+      "name": "terminals.close",
+      "method": "DELETE",
+      "path": "/api/projects/{id}/terminals/{terminal_id}",
+      "params": [
+        "id",
+        "terminal_id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/Done"
+      }
+    },
+    {
       "name": "trackio.metrics",
       "method": "POST",
       "path": "/api/trackio/metrics",
@@ -1954,6 +2793,48 @@
       },
       "output": {
         "$ref": "#/outputs/TrackioRunMetrics"
+      }
+    },
+    {
+      "name": "workspace.get",
+      "method": "GET",
+      "path": "/api/projects/{id}/ui-state",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "anyOf": [
+          {
+            "$ref": "#/outputs/WorkspaceState"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    {
+      "name": "workspace.save",
+      "method": "POST",
+      "path": "/api/projects/{id}/ui-state",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/WorkspaceState"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/WorkspaceState"
       }
     }
   ],
@@ -2361,6 +3242,52 @@
         "ids"
       ]
     },
+    "ArtifactEntry": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "isDir": {
+          "type": "boolean"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "modifiedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "presentation": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/FilePresentation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/ArtifactEntry"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "isDir",
+        "size",
+        "modifiedAt"
+      ]
+    },
     "BackendCapabilities": {
       "type": "object",
       "properties": {
@@ -2519,6 +3446,59 @@
         "hits",
         "cursor",
         "requiresLongerQuery"
+      ]
+    },
+    "CodeTree": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "root",
+        "path",
+        "branch",
+        "entries",
+        "truncated"
+      ]
+    },
+    "ComputeDefault": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "flavor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "backend"
       ]
     },
     "ComputeGpu": {
@@ -3047,6 +4027,17 @@
         "byteLimit"
       ]
     },
+    "Done": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
     "EnvSettings": {
       "type": "object",
       "properties": {
@@ -3280,6 +4271,21 @@
         "fields"
       ]
     },
+    "FileActionResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "path"
+      ]
+    },
     "FileChanged": {
       "type": "object",
       "properties": {
@@ -3324,6 +4330,71 @@
         "name"
       ]
     },
+    "FilePresentation": {
+      "type": "string",
+      "enum": [
+        "image",
+        "audio",
+        "video",
+        "pdf",
+        "text",
+        "unknown",
+        "download"
+      ]
+    },
+    "GitIdentity": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nameSource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "emailSource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "email",
+        "nameSource",
+        "emailSource"
+      ]
+    },
+    "GitInstalled": {
+      "type": "object"
+    },
+    "GitRemote": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ]
+    },
     "GitSettings": {
       "type": "object",
       "properties": {
@@ -3358,6 +4429,90 @@
         "userEmail",
         "ghInstalled",
         "githubAuthenticated"
+      ]
+    },
+    "GithubLogin": {
+      "type": "object",
+      "properties": {
+        "login": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "login"
+      ]
+    },
+    "GithubOrganizationList": {
+      "type": "object",
+      "properties": {
+        "organizations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "organizations"
+      ]
+    },
+    "GithubReply": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/outputs/Project"
+        },
+        "git": {
+          "$ref": "#/outputs/ProjectGitStatus"
+        }
+      },
+      "required": [
+        "project",
+        "git"
+      ]
+    },
+    "GithubSync": {
+      "type": "object",
+      "properties": {
+        "ghInstalled": {
+          "type": "boolean"
+        },
+        "authenticated": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syncStatus": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ghInstalled",
+        "authenticated",
+        "enabled",
+        "owner",
+        "repo",
+        "url",
+        "syncStatus"
       ]
     },
     "HarnessAuthState": {
@@ -3604,6 +4759,71 @@
         "context",
         "namespace",
         "preflight"
+      ]
+    },
+    "LatexCompileResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "pdfPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hadErrors": {
+          "type": "boolean"
+        },
+        "log": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "pdfPath",
+        "engine",
+        "note",
+        "hadErrors",
+        "log"
+      ]
+    },
+    "LatexEngine": {
+      "type": "object",
+      "properties": {
+        "engine": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "engine",
+        "hint",
+        "installCommand"
       ]
     },
     "LitSourcesSettings": {
@@ -4105,6 +5325,41 @@
         "error"
       ]
     },
+    "Operation": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "totalBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "result": true,
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "phase",
+        "bytes",
+        "totalBytes",
+        "result",
+        "error"
+      ]
+    },
     "Org": {
       "type": "object",
       "properties": {
@@ -4122,6 +5377,157 @@
         "id",
         "name",
         "createdBy"
+      ]
+    },
+    "OverleafLink": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "host",
+        "url"
+      ]
+    },
+    "OverleafLive": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "status": true
+      },
+      "required": [
+        "key",
+        "status"
+      ]
+    },
+    "OverleafRemote": {
+      "type": "object",
+      "properties": {
+        "remoteChanged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "remoteChanged"
+      ]
+    },
+    "OverleafSession": {
+      "type": "object",
+      "properties": {
+        "hasSession": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "hasSession"
+      ]
+    },
+    "OverleafSettings": {
+      "type": "object",
+      "properties": {
+        "hasToken": {
+          "type": "boolean"
+        },
+        "hasSession": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hasToken",
+        "hasSession"
+      ]
+    },
+    "OverleafState": {
+      "type": "object",
+      "properties": {
+        "hasToken": {
+          "type": "boolean"
+        },
+        "hasSession": {
+          "type": "boolean"
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/OverleafLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "hasToken",
+        "hasSession",
+        "link"
+      ]
+    },
+    "OverleafSyncResult": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "pulled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pushed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "pulled",
+        "pushed",
+        "conflicts",
+        "note"
+      ]
+    },
+    "OverleafToken": {
+      "type": "object",
+      "properties": {
+        "hasToken": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hasToken"
       ]
     },
     "PageUnavailable": {
@@ -4149,6 +5555,68 @@
         "host",
         "since",
         "contact"
+      ]
+    },
+    "PaperHit": {
+      "type": "object",
+      "properties": {
+        "paperId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "snippet": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "paperId",
+        "title",
+        "snippet"
+      ]
+    },
+    "PaperHits": {
+      "type": "object",
+      "properties": {
+        "papers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/PaperHit"
+          }
+        }
+      },
+      "required": [
+        "papers"
+      ]
+    },
+    "PickedFolder": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "Prewarmed": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
       ]
     },
     "ProcessSample": {
@@ -4361,6 +5829,28 @@
         "activity"
       ]
     },
+    "ProjectArtifacts": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/ArtifactEntry"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dir",
+        "entries",
+        "truncated"
+      ]
+    },
     "ProjectDefaultsSettings": {
       "type": "object",
       "properties": {
@@ -4384,6 +5874,103 @@
         "githubAuthenticated"
       ]
     },
+    "ProjectFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "notFound": {
+          "type": "boolean"
+        },
+        "root": {
+          "type": "string"
+        },
+        "presentation": {
+          "$ref": "#/outputs/FilePresentation"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "content",
+        "truncated",
+        "binary",
+        "notFound",
+        "root",
+        "presentation",
+        "version"
+      ]
+    },
+    "ProjectGitStatus": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "gitVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "initialized": {
+          "type": "boolean"
+        },
+        "baselineBranch": {
+          "type": "string"
+        },
+        "currentBranch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clean": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "remotes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/GitRemote"
+          }
+        },
+        "identity": {
+          "$ref": "#/outputs/GitIdentity"
+        },
+        "github": {
+          "$ref": "#/outputs/GithubSync"
+        }
+      },
+      "required": [
+        "path",
+        "gitVersion",
+        "initialized",
+        "baselineBranch",
+        "currentBranch",
+        "clean",
+        "remotes",
+        "identity",
+        "github"
+      ]
+    },
     "ProjectIcon": {
       "anyOf": [
         {
@@ -4405,6 +5992,28 @@
         }
       ]
     },
+    "ProjectLink": {
+      "type": "object",
+      "properties": {
+        "signedIn": {
+          "type": "boolean"
+        },
+        "sharedProject": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/PublishedProject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "signedIn",
+        "sharedProject"
+      ]
+    },
     "ProjectList": {
       "type": "object",
       "properties": {
@@ -4417,6 +6026,80 @@
       },
       "required": [
         "projects"
+      ]
+    },
+    "ProjectPathStatus": {
+      "type": "object",
+      "properties": {
+        "gitVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gitInstallable": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "resolvedPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exists": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "directory": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "empty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "initialized": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "gitState": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "githubOwner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "githubRepo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "gitVersion",
+        "resolvedPath",
+        "exists",
+        "directory",
+        "empty",
+        "initialized",
+        "gitState"
       ]
     },
     "ProjectReply": {
@@ -4461,6 +6144,71 @@
         "experimentTitles"
       ]
     },
+    "ProjectSettings": {
+      "type": "object",
+      "properties": {
+        "compute": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ComputeDefault"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/StoredAgentSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disabledLitSources": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "slurm": {
+          "$ref": "#/outputs/SlurmDefaults"
+        },
+        "k8sNamespace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "ProjectStarterPrompts": {
+      "type": "object",
+      "properties": {
+        "prompts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/outputs/StarterPrompt"
+          }
+        },
+        "blank": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "prompts",
+        "blank"
+      ]
+    },
     "PublicNetwork": {
       "type": "object",
       "properties": {
@@ -4478,6 +6226,75 @@
       "required": [
         "ip",
         "isDatacenter"
+      ]
+    },
+    "PublicProject": {
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "byteSize": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "publisher": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "slug",
+        "url",
+        "name",
+        "byteSize",
+        "publisher"
+      ]
+    },
+    "PublishedProject": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "slug": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "sourceProjectId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "byteSize": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "publishedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "slug",
+        "url",
+        "sourceProjectId",
+        "name",
+        "byteSize",
+        "publishedAt"
       ]
     },
     "RayPreflight": {
@@ -4695,6 +6512,28 @@
         "locale"
       ]
     },
+    "RepoAccess": {
+      "type": "object",
+      "properties": {
+        "canPush": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "canPush"
+      ]
+    },
+    "RepoPreview": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo"
+      ]
+    },
     "ResearchProfile": {
       "type": "object",
       "properties": {
@@ -4732,6 +6571,63 @@
         "otherArea",
         "background",
         "papers"
+      ]
+    },
+    "ResolvedPaper": {
+      "type": "object",
+      "properties": {
+        "paperId": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "publishedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "repoUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repoStars": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "required": [
+        "paperId",
+        "title",
+        "repoUrl",
+        "repoStars"
+      ]
+    },
+    "ResolvedPaperReply": {
+      "type": "object",
+      "properties": {
+        "paper": {
+          "$ref": "#/outputs/ResolvedPaper"
+        }
+      },
+      "required": [
+        "paper"
       ]
     },
     "RunBannerLevel": {
@@ -4945,6 +6841,31 @@
         "run"
       ]
     },
+    "SavedFile": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "root": {
+          "type": "string"
+        },
+        "bytesWritten": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "root",
+        "bytesWritten",
+        "version"
+      ]
+    },
     "SavedModalToken": {
       "type": "object",
       "properties": {
@@ -4971,6 +6892,58 @@
         "maskedTokenId",
         "maskedTokenSecret"
       ]
+    },
+    "ScrollPosition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "top": {
+          "type": "number",
+          "format": "double"
+        },
+        "left": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "top",
+        "left"
+      ]
+    },
+    "SharedProjectReply": {
+      "type": "object",
+      "properties": {
+        "sharedProject": {
+          "$ref": "#/outputs/PublicProject"
+        }
+      },
+      "required": [
+        "sharedProject"
+      ]
+    },
+    "SlurmDefaults": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "partition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "qos": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "SlurmPreflight": {
       "type": "object",
@@ -5207,6 +7180,21 @@
       },
       "required": [
         "started"
+      ]
+    },
+    "StarterPrompt": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "prompt"
       ]
     },
     "StoredAgentSelection": {
@@ -5494,6 +7482,98 @@
         "memPercent",
         "processes",
         "sampledAt"
+      ]
+    },
+    "TaskWorkspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tabs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/WorkspacePane"
+          }
+        },
+        "active": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/WorkspacePane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previewKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expanded": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "scroll": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/outputs/ScrollPosition"
+          }
+        },
+        "sourceModes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "filesView": {
+          "$ref": "#/outputs/WorkspaceFilesView"
+        },
+        "scope": {
+          "$ref": "#/outputs/WorkspaceScope"
+        },
+        "panelMax": {
+          "type": "boolean"
+        },
+        "treeViewport": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/TreeViewport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "terminalId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tabs",
+        "active",
+        "previewKey",
+        "history",
+        "expanded",
+        "scroll",
+        "sourceModes",
+        "filesView",
+        "scope",
+        "panelMax"
       ]
     },
     "TelemetrySettings": {
@@ -5861,6 +7941,29 @@
           ],
           "additionalProperties": false
         }
+      ]
+    },
+    "TreeViewport": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        },
+        "zoom": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "zoom"
       ]
     },
     "UiEvent": {
@@ -6934,9 +9037,311 @@
         "name",
         "plan"
       ]
+    },
+    "WorkingTreeDiff": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "experimentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diff": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "branch",
+        "experimentId",
+        "diff",
+        "truncated"
+      ]
+    },
+    "WorkspaceExperimentView": {
+      "type": "string",
+      "enum": [
+        "overview",
+        "terminal",
+        "trackio"
+      ]
+    },
+    "WorkspaceFileSource": {
+      "type": "string",
+      "enum": [
+        "repo",
+        "artifacts",
+        "abs"
+      ]
+    },
+    "WorkspaceFilesView": {
+      "type": "string",
+      "enum": [
+        "files",
+        "changes"
+      ]
+    },
+    "WorkspaceHomeView": {
+      "type": "string",
+      "enum": [
+        "experiments",
+        "files",
+        "artifacts",
+        "terminal"
+      ]
+    },
+    "WorkspacePane": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "view": {
+              "$ref": "#/outputs/WorkspaceHomeView"
+            },
+            "kind": {
+              "type": "string",
+              "const": "home"
+            }
+          },
+          "required": [
+            "kind",
+            "view"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "experimentId": {
+              "type": "string"
+            },
+            "view": {
+              "$ref": "#/outputs/WorkspaceExperimentView"
+            },
+            "runId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "experiment"
+            }
+          },
+          "required": [
+            "kind",
+            "experimentId",
+            "view"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "$ref": "#/outputs/WorkspaceFileSource"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sessionId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "line": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "branchLabel": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "file"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "experimentId": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "view": {
+              "$ref": "#/outputs/WorkspaceFilesView"
+            },
+            "kind": {
+              "type": "string",
+              "const": "code"
+            }
+          },
+          "required": [
+            "kind",
+            "experimentId",
+            "branch",
+            "view"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string"
+            },
+            "promptId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "plan"
+            }
+          },
+          "required": [
+            "kind",
+            "sessionId",
+            "promptId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string"
+            },
+            "spawnPartId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "subagent"
+            }
+          },
+          "required": [
+            "kind",
+            "sessionId",
+            "spawnPartId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "side"
+            }
+          },
+          "required": [
+            "kind",
+            "sessionId"
+          ]
+        }
+      ]
+    },
+    "WorkspaceScope": {
+      "type": "string",
+      "enum": [
+        "agent",
+        "project"
+      ]
+    },
+    "WorkspaceState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "lastTaskId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastLocation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tasks": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/outputs/TaskWorkspace"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "lastTaskId",
+        "lastLocation",
+        "tasks"
+      ]
     }
   },
   "inputs": {
+    "AbsoluteFileQuery": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
     "AddRemoteHostReq": {
       "type": "object",
       "properties": {
@@ -7092,6 +9497,28 @@
         "archived"
       ]
     },
+    "ArtifactPathQuery": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "ArtifactRevealRequest": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
     "BugReportSettings": {
       "type": "object",
       "properties": {
@@ -7142,6 +9569,57 @@
       "required": [
         "q",
         "scope"
+      ]
+    },
+    "CheckoutFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "CodeTreeQuery": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "CompileLatexRequest": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
       ]
     },
     "CompleteOnboardingReq": {
@@ -7207,6 +9685,23 @@
         "harness"
       ]
     },
+    "ComputeDefault": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "flavor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "backend"
+      ]
+    },
     "DataDirReq": {
       "type": "object",
       "properties": {
@@ -7237,6 +9732,17 @@
       "required": [
         "id"
       ]
+    },
+    "EnableGithubRequest": {
+      "type": "object",
+      "properties": {
+        "organization": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "EnvQuery": {
       "type": "object",
@@ -7483,6 +9989,41 @@
         }
       }
     },
+    "FileActionKind": {
+      "type": "string",
+      "enum": [
+        "rename",
+        "duplicate",
+        "delete"
+      ]
+    },
+    "FileActionRequest": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "action": {
+          "$ref": "#/inputs/FileActionKind"
+        },
+        "newName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "action"
+      ]
+    },
     "GpusQuery": {
       "type": "object",
       "properties": {
@@ -7493,6 +10034,18 @@
       "required": [
         "backend"
       ]
+    },
+    "ImportOverleafSessionRequest": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
     },
     "InstallCliReq": {
       "type": "object",
@@ -7603,6 +10156,159 @@
         "path"
       ]
     },
+    "OverleafFileQuery": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "OverleafFileRequest": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "resolve": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "retry": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "OverleafSessionRequest": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "OverleafTokenRequest": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ]
+    },
+    "PaperResolveQuery": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "PaperSearchQuery": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "q"
+      ]
+    },
+    "PathStatusQuery": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "PrewarmRequest": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "paperId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "starterAgent": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/StarterAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
     "ProfilePaper": {
       "type": "object",
       "properties": {
@@ -7657,6 +10363,29 @@
         }
       }
     },
+    "ProjectFileQuery": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
     "ProjectIcon": {
       "anyOf": [
         {
@@ -7693,6 +10422,60 @@
         }
       }
     },
+    "ProjectSettingsEdit": {
+      "type": "object",
+      "properties": {
+        "compute": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/ComputeDefault"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/StoredAgentSelectionReq"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disabledLitSources": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "default": null
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/SlurmDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "k8sNamespace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
     "RayPreflightReq": {
       "type": "object",
       "properties": {
@@ -7709,6 +10492,32 @@
       "enum": [
         "stable",
         "canary"
+      ]
+    },
+    "RepoAccessQuery": {
+      "type": "object",
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner",
+        "repo"
+      ]
+    },
+    "RepoPreviewQuery": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ]
     },
     "RunFilter": {
@@ -7840,6 +10649,24 @@
       },
       "required": [
         "host"
+      ]
+    },
+    "ScrollPosition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "top": {
+          "type": "number",
+          "format": "double"
+        },
+        "left": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "top",
+        "left"
       ]
     },
     "SearchScope": {
@@ -8306,6 +11133,29 @@
         "teamId"
       ]
     },
+    "SlurmDefaults": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "partition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "qos": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "SlurmPreflightReq": {
       "type": "object",
       "properties": {
@@ -8357,6 +11207,35 @@
         "harness"
       ]
     },
+    "StarterPromptsQuery": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "StoredAgentSelectionReq": {
       "type": "object",
       "properties": {
@@ -8398,6 +11277,96 @@
         "harness"
       ]
     },
+    "TaskWorkspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tabs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/inputs/WorkspacePane"
+          }
+        },
+        "active": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/WorkspacePane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previewKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expanded": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "scroll": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/inputs/ScrollPosition"
+          }
+        },
+        "sourceModes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "filesView": {
+          "$ref": "#/inputs/WorkspaceFilesView"
+        },
+        "scope": {
+          "$ref": "#/inputs/WorkspaceScope"
+        },
+        "panelMax": {
+          "type": "boolean"
+        },
+        "treeViewport": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/TreeViewport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "terminalId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tabs",
+        "history",
+        "expanded",
+        "scroll",
+        "sourceModes",
+        "filesView",
+        "scope",
+        "panelMax"
+      ]
+    },
     "TrackioMetricsRequest": {
       "type": "object",
       "properties": {
@@ -8423,6 +11392,29 @@
         "runs",
         "metrics",
         "points"
+      ]
+    },
+    "TreeViewport": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        },
+        "zoom": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "zoom"
       ]
     },
     "UiEventReq": {
@@ -8553,6 +11545,292 @@
           ]
         }
       }
+    },
+    "WorkspaceExperimentView": {
+      "type": "string",
+      "enum": [
+        "overview",
+        "terminal",
+        "trackio"
+      ]
+    },
+    "WorkspaceFileSource": {
+      "type": "string",
+      "enum": [
+        "repo",
+        "artifacts",
+        "abs"
+      ]
+    },
+    "WorkspaceFilesView": {
+      "type": "string",
+      "enum": [
+        "files",
+        "changes"
+      ]
+    },
+    "WorkspaceHomeView": {
+      "type": "string",
+      "enum": [
+        "experiments",
+        "files",
+        "artifacts",
+        "terminal"
+      ]
+    },
+    "WorkspacePane": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "view": {
+              "$ref": "#/inputs/WorkspaceHomeView"
+            },
+            "kind": {
+              "type": "string",
+              "const": "home"
+            }
+          },
+          "required": [
+            "kind",
+            "view"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "experimentId": {
+              "type": "string"
+            },
+            "view": {
+              "$ref": "#/inputs/WorkspaceExperimentView"
+            },
+            "runId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "experiment"
+            }
+          },
+          "required": [
+            "kind",
+            "experimentId",
+            "view"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "$ref": "#/inputs/WorkspaceFileSource"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sessionId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "line": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "branchLabel": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "file"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "experimentId": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "view": {
+              "$ref": "#/inputs/WorkspaceFilesView"
+            },
+            "kind": {
+              "type": "string",
+              "const": "code"
+            }
+          },
+          "required": [
+            "kind",
+            "experimentId",
+            "branch",
+            "view"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string"
+            },
+            "promptId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "plan"
+            }
+          },
+          "required": [
+            "kind",
+            "sessionId",
+            "promptId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string"
+            },
+            "spawnPartId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "subagent"
+            }
+          },
+          "required": [
+            "kind",
+            "sessionId",
+            "spawnPartId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "side"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "WorkspaceScope": {
+      "type": "string",
+      "enum": [
+        "agent",
+        "project"
+      ]
+    },
+    "WorkspaceState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "lastTaskId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastLocation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tasks": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/inputs/TaskWorkspace"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "tasks"
+      ]
+    },
+    "WriteFileRequest": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expectedVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ]
     }
   }
 }

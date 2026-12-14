@@ -68,6 +68,16 @@ export interface ArchivedExperiments {
   ids: string[];
 }
 
+export interface ArtifactEntry {
+  name: string;
+  path: string;
+  isDir: boolean;
+  size: number;
+  modifiedAt: number;
+  presentation?: FilePresentation | null;
+  children?: ArtifactEntry[];
+}
+
 export interface BackendCapabilities {
   id: string;
   label: string;
@@ -108,6 +118,19 @@ export interface ChatSearchPage {
   hits: ChatSearchHit[];
   cursor: string | null;
   requiresLongerQuery: boolean;
+}
+
+export interface CodeTree {
+  root: string;
+  path: string | null;
+  branch: string | null;
+  entries: string[];
+  truncated: boolean;
+}
+
+export interface ComputeDefault {
+  backend: string;
+  flavor?: string | null;
 }
 
 export interface ComputeGpu {
@@ -210,6 +233,10 @@ export interface DiffPayload {
   byteLimit: number;
 }
 
+export interface Done {
+  ok: boolean;
+}
+
 export interface EnvSettings {
   vars: EnvVar[];
   projectVars?: EnvVar[] | null;
@@ -274,6 +301,11 @@ export interface FieldErrors {
   fields: Record<string, string[]>;
 }
 
+export interface FileActionResult {
+  ok: boolean;
+  path: string;
+}
+
 export interface FileChanged {
   error: string;
   code: string;
@@ -286,12 +318,51 @@ export interface FileManagerInfo {
   name: string | null;
 }
 
+export type FilePresentation = "image" | "audio" | "video" | "pdf" | "text" | "unknown" | "download";
+
+export interface GitIdentity {
+  name: string | null;
+  email: string | null;
+  nameSource: string | null;
+  emailSource: string | null;
+}
+
+export type GitInstalled = Record<string, never>;
+
+export interface GitRemote {
+  name: string;
+  url: string;
+}
+
 export interface GitSettings {
   gitVersion: string | null;
   userName: string | null;
   userEmail: string | null;
   ghInstalled: boolean;
   githubAuthenticated: boolean;
+}
+
+export interface GithubLogin {
+  login: string | null;
+}
+
+export interface GithubOrganizationList {
+  organizations: string[];
+}
+
+export interface GithubReply {
+  project: Project;
+  git: ProjectGitStatus;
+}
+
+export interface GithubSync {
+  ghInstalled: boolean;
+  authenticated: boolean;
+  enabled: boolean;
+  owner: string;
+  repo: string;
+  url: string | null;
+  syncStatus: string | null;
 }
 
 export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
@@ -346,6 +417,21 @@ export interface K8sSettings {
   context: string | null;
   namespace: string;
   preflight: K8sPreflight;
+}
+
+export interface LatexCompileResult {
+  ok: boolean;
+  pdfPath: string | null;
+  engine: string;
+  note: string | null;
+  hadErrors: boolean;
+  log: string;
+}
+
+export interface LatexEngine {
+  engine: string | null;
+  hint: string | null;
+  installCommand: string | null;
 }
 
 export interface LitSourcesSettings {
@@ -460,10 +546,61 @@ export interface OpenResearchSettings {
   error: string | null;
 }
 
+export interface Operation {
+  phase: string;
+  bytes: number;
+  totalBytes: number | null;
+  result: unknown;
+  error: string | null;
+}
+
 export interface Org {
   id: string;
   name: string;
   createdBy: string;
+}
+
+export interface OverleafLink {
+  projectId: string;
+  host: string;
+  url: string;
+}
+
+export interface OverleafLive {
+  key: string;
+  status: unknown;
+}
+
+export interface OverleafRemote {
+  remoteChanged: boolean;
+}
+
+export interface OverleafSession {
+  hasSession: boolean;
+  source?: string | null;
+}
+
+export interface OverleafSettings {
+  hasToken: boolean;
+  hasSession: boolean;
+}
+
+export interface OverleafState {
+  hasToken: boolean;
+  hasSession: boolean;
+  link: OverleafLink | null;
+}
+
+export interface OverleafSyncResult {
+  ok: boolean;
+  pulled: string[];
+  pushed: string[];
+  conflicts: string[];
+  note: string | null;
+}
+
+export interface OverleafToken {
+  hasToken: boolean;
 }
 
 export interface PageUnavailable {
@@ -471,6 +608,24 @@ export interface PageUnavailable {
   host: string | null;
   since: number;
   contact: string;
+}
+
+export interface PaperHit {
+  paperId: string;
+  title: string;
+  snippet: string | null;
+}
+
+export interface PaperHits {
+  papers: PaperHit[];
+}
+
+export interface PickedFolder {
+  path: string | null;
+}
+
+export interface Prewarmed {
+  ok: boolean;
 }
 
 export interface ProcessSample {
@@ -520,6 +675,12 @@ export interface ProjectActivityList {
   activity: ProjectActivity[];
 }
 
+export interface ProjectArtifacts {
+  dir: string;
+  entries: ArtifactEntry[];
+  truncated: boolean;
+}
+
 export interface ProjectDefaultsSettings {
   githubForNewProjects: boolean;
   githubDefaultPromptSeen: boolean;
@@ -527,12 +688,53 @@ export interface ProjectDefaultsSettings {
   githubAuthenticated: boolean;
 }
 
+export interface ProjectFile {
+  path: string;
+  content: string;
+  truncated: boolean;
+  binary: boolean;
+  notFound: boolean;
+  root: string;
+  presentation: FilePresentation;
+  version: string | null;
+}
+
+export interface ProjectGitStatus {
+  path: string;
+  gitVersion: string | null;
+  initialized: boolean;
+  baselineBranch: string;
+  currentBranch: string | null;
+  clean: boolean | null;
+  remotes: GitRemote[];
+  identity: GitIdentity;
+  github: GithubSync;
+}
+
 export type ProjectIcon =
   | AgentIcon
   | { color?: AgentIconColor; file: string; };
 
+export interface ProjectLink {
+  signedIn: boolean;
+  sharedProject: PublishedProject | null;
+}
+
 export interface ProjectList {
   projects: Project[];
+}
+
+export interface ProjectPathStatus {
+  gitVersion: string | null;
+  gitInstallable?: boolean | null;
+  resolvedPath: string | null;
+  exists: boolean | null;
+  directory: boolean | null;
+  empty: boolean | null;
+  initialized: boolean | null;
+  gitState: string | null;
+  githubOwner?: string | null;
+  githubRepo?: string | null;
 }
 
 export interface ProjectReply {
@@ -545,9 +747,34 @@ export interface ProjectRunList {
   stages?: Record<string, unknown[]> | null;
 }
 
+export type ProjectSettings = { compute?: ComputeDefault | null; agent?: StoredAgentSelection | null; disabledLitSources?: string[] | null; slurm?: SlurmDefaults; k8sNamespace?: string | null; };
+
+export interface ProjectStarterPrompts {
+  prompts: StarterPrompt[] | null;
+  blank: boolean;
+}
+
 export interface PublicNetwork {
   ip: string;
   isDatacenter: boolean | null;
+}
+
+export interface PublicProject {
+  slug: string;
+  url: string;
+  name: string;
+  byteSize: number;
+  publisher: string | null;
+}
+
+export interface PublishedProject {
+  id: string;
+  slug: string;
+  url: string;
+  sourceProjectId: string;
+  name: string;
+  byteSize: number;
+  publishedAt: string;
 }
 
 export interface RayPreflight {
@@ -601,11 +828,32 @@ export interface RemoteUiPreferences {
   locale: string | null;
 }
 
+export interface RepoAccess {
+  canPush: boolean;
+}
+
+export interface RepoPreview {
+  repo: string;
+}
+
 export interface ResearchProfile {
   researchAreas: string[];
   otherArea: string | null;
   background: string | null;
   papers: ProfilePaper[];
+}
+
+export interface ResolvedPaper {
+  paperId: string;
+  title: string | null;
+  authors?: string[];
+  publishedAt?: number | null;
+  repoUrl: string | null;
+  repoStars: number | null;
+}
+
+export interface ResolvedPaperReply {
+  paper: ResolvedPaper;
 }
 
 export type RunBannerLevel = "line" | "strip";
@@ -651,12 +899,34 @@ export interface RunReply {
   run: ApiRun;
 }
 
+export interface SavedFile {
+  ok: boolean;
+  root: string;
+  bytesWritten: number;
+  version: string;
+}
+
 export interface SavedModalToken {
   tokenConfigured: boolean;
   tokenSource: string;
   processEnv: boolean;
   maskedTokenId: string;
   maskedTokenSecret: string;
+}
+
+export interface ScrollPosition {
+  top: number;
+  left: number;
+}
+
+export interface SharedProjectReply {
+  sharedProject: PublicProject;
+}
+
+export interface SlurmDefaults {
+  account?: string | null;
+  partition?: string | null;
+  qos?: string | null;
 }
 
 export interface SlurmPreflight {
@@ -714,6 +984,11 @@ export interface Started {
   started: boolean;
 }
 
+export interface StarterPrompt {
+  title: string;
+  prompt: string;
+}
+
 export interface StoredAgentSelection {
   profile: string | null;
   harness: string;
@@ -764,6 +1039,21 @@ export interface SystemMetrics {
   diskWriteBytesPerSec?: number | null;
   processes: ProcessSample[];
   sampledAt: number;
+}
+
+export interface TaskWorkspace {
+  tabs: WorkspacePane[];
+  active: WorkspacePane | null;
+  previewKey: string | null;
+  history: string[];
+  expanded: Record<string, string[]>;
+  scroll: Record<string, ScrollPosition>;
+  sourceModes: Record<string, boolean>;
+  filesView: WorkspaceFilesView;
+  scope: WorkspaceScope;
+  panelMax: boolean;
+  treeViewport?: TreeViewport | null;
+  terminalId?: string | null;
 }
 
 export interface TelemetrySettings {
@@ -849,6 +1139,12 @@ export type TrackioTarget =
   | "Local"
   | { Space: string; }
   | { Server: string; };
+
+export interface TreeViewport {
+  x: number;
+  y: number;
+  zoom: number;
+}
 
 export type UiEvent =
   | { event: "chat.message"; data: unknown; }
@@ -976,6 +1272,43 @@ export interface VercelTeam {
   plan: VercelPlan | null;
 }
 
+export interface WorkingTreeDiff {
+  branch: string | null;
+  experimentId: string | null;
+  diff: string;
+  truncated: boolean;
+}
+
+export type WorkspaceExperimentView = "overview" | "terminal" | "trackio";
+
+export type WorkspaceFileSource = "repo" | "artifacts" | "abs";
+
+export type WorkspaceFilesView = "files" | "changes";
+
+export type WorkspaceHomeView = "experiments" | "files" | "artifacts" | "terminal";
+
+export type WorkspacePane =
+  | { view: WorkspaceHomeView; kind: "home"; }
+  | { experimentId: string; view: WorkspaceExperimentView; runId?: string | null; kind: "experiment"; }
+  | { path: string; source?: WorkspaceFileSource | null; sessionId?: string | null; ref?: string | null; line?: number | null; branchLabel?: string | null; kind: "file"; }
+  | { experimentId: string; branch: string; view: WorkspaceFilesView; kind: "code"; }
+  | { sessionId: string; promptId: string; kind: "plan"; }
+  | { sessionId: string; spawnPartId: string; kind: "subagent"; }
+  | { sessionId: string | null; kind: "side"; };
+
+export type WorkspaceScope = "agent" | "project";
+
+export interface WorkspaceState {
+  version: number;
+  lastTaskId: string | null;
+  lastLocation: string | null;
+  tasks: Record<string, TaskWorkspace>;
+}
+
+export interface AbsoluteFileQuery {
+  path: string;
+}
+
 export interface AddRemoteHostReq {
   command: string;
   keepMatched: boolean;
@@ -996,6 +1329,14 @@ export interface ArchiveRequest {
   archived: boolean;
 }
 
+export interface ArtifactPathQuery {
+  path: string;
+}
+
+export interface ArtifactRevealRequest {
+  path: string;
+}
+
 export interface ChatSearchQuery {
   q: string;
   scope: SearchScope;
@@ -1003,6 +1344,21 @@ export interface ChatSearchQuery {
   projectId?: string | null;
   limit?: number | null;
   cursor?: string | null;
+}
+
+export interface CheckoutFile {
+  path: string;
+  sessionId?: string | null;
+}
+
+export interface CodeTreeQuery {
+  ref?: string | null;
+  sessionId?: string | null;
+}
+
+export interface CompileLatexRequest {
+  path: string;
+  sessionId?: string | null;
 }
 
 export interface CompleteOnboardingReq {
@@ -1027,6 +1383,10 @@ export interface DeleteProjectQuery {
 
 export interface DismissReq {
   id: string;
+}
+
+export interface EnableGithubRequest {
+  organization?: string | null;
 }
 
 export interface EnvQuery {
@@ -1073,8 +1433,21 @@ export interface ExperimentStatusQuery {
   run?: string | null;
 }
 
+export type FileActionKind = "rename" | "duplicate" | "delete";
+
+export interface FileActionRequest {
+  path: string;
+  action: FileActionKind;
+  newName?: string | null;
+  sessionId?: string | null;
+}
+
 export interface GpusQuery {
   backend: string;
+}
+
+export interface ImportOverleafSessionRequest {
+  host?: string | null;
 }
 
 export interface InstallCliReq {
@@ -1096,6 +1469,48 @@ export interface NewProject {
   starterAgent?: StarterAgent | null;
 }
 
+export interface OverleafFileQuery {
+  path: string;
+  sessionId?: string | null;
+}
+
+export interface OverleafFileRequest {
+  path: string;
+  sessionId?: string | null;
+  project?: string | null;
+  resolve?: Record<string, string>;
+  retry?: boolean;
+}
+
+export interface OverleafSessionRequest {
+  session: string;
+  host?: string | null;
+}
+
+export interface OverleafTokenRequest {
+  token: string;
+}
+
+export interface PaperResolveQuery {
+  id: string;
+}
+
+export interface PaperSearchQuery {
+  q: string;
+}
+
+export interface PathStatusQuery {
+  path?: string | null;
+}
+
+export interface PrewarmRequest {
+  name: string;
+  paperId?: string | null;
+  path?: string | null;
+  locale?: string | null;
+  starterAgent?: StarterAgent | null;
+}
+
 export type ProfilePaperInput = { paperId: string; title?: string | null; };
 
 export type ProjectCreationMode = "blank" | "folder" | "paper";
@@ -1106,13 +1521,36 @@ export interface ProjectEdit {
   icon?: ProjectIcon | null;
 }
 
+export interface ProjectFileQuery {
+  path: string;
+  sessionId?: string | null;
+  ref?: string | null;
+}
+
 export interface ProjectRunsQuery {
   experiment?: string | null;
   stages?: boolean;
 }
 
+export interface ProjectSettingsEdit {
+  compute?: ComputeDefault | null;
+  agent?: StoredAgentSelectionReq | null;
+  disabledLitSources?: string[] | null;
+  slurm?: SlurmDefaults | null;
+  k8sNamespace?: string | null;
+}
+
 export interface RayPreflightReq {
   address?: string | null;
+}
+
+export interface RepoAccessQuery {
+  owner: string;
+  repo: string;
+}
+
+export interface RepoPreviewQuery {
+  name: string;
 }
 
 export interface RunFilter {
@@ -1275,6 +1713,13 @@ export interface StarterAgent {
   model?: string | null;
 }
 
+export interface StarterPromptsQuery {
+  profile?: string | null;
+  harness?: string | null;
+  model?: string | null;
+  locale?: string | null;
+}
+
 export interface StoredAgentSelectionReq {
   profile?: string | null;
   harness: string;
@@ -1282,6 +1727,21 @@ export interface StoredAgentSelectionReq {
   serviceTier?: string | null;
   permissionMode?: string | null;
   reasoningLevel?: string | null;
+}
+
+export interface TaskWorkspaceInput {
+  tabs: WorkspacePaneInput[];
+  active?: WorkspacePaneInput | null;
+  previewKey?: string | null;
+  history: string[];
+  expanded: Record<string, string[]>;
+  scroll: Record<string, ScrollPosition>;
+  sourceModes: Record<string, boolean>;
+  filesView: WorkspaceFilesView;
+  scope: WorkspaceScope;
+  panelMax: boolean;
+  treeViewport?: TreeViewport | null;
+  terminalId?: string | null;
 }
 
 export interface TrackioMetricsRequest {
@@ -1311,6 +1771,29 @@ export interface UiEventReq {
 export interface VercelScopesReq {
   token?: string | null;
   teamId?: string | null;
+}
+
+export type WorkspacePaneInput =
+  | { view: WorkspaceHomeView; kind: "home"; }
+  | { experimentId: string; view: WorkspaceExperimentView; runId?: string | null; kind: "experiment"; }
+  | { path: string; source?: WorkspaceFileSource | null; sessionId?: string | null; ref?: string | null; line?: number | null; branchLabel?: string | null; kind: "file"; }
+  | { experimentId: string; branch: string; view: WorkspaceFilesView; kind: "code"; }
+  | { sessionId: string; promptId: string; kind: "plan"; }
+  | { sessionId: string; spawnPartId: string; kind: "subagent"; }
+  | { sessionId?: string | null; kind: "side"; };
+
+export interface WorkspaceStateInput {
+  version: number;
+  lastTaskId?: string | null;
+  lastLocation?: string | null;
+  tasks: Record<string, TaskWorkspaceInput>;
+}
+
+export interface WriteFileRequest {
+  path: string;
+  content: string;
+  sessionId?: string | null;
+  expectedVersion?: string | null;
 }
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -1353,6 +1836,12 @@ export function commands(send: Send) {
       update: (signal?: AbortSignal) => send<UpdateStatus>("GET", `/api/update`, undefined, signal),
       updateChannel: (input: SetUpdateChannelReq, signal?: AbortSignal) => send<UpdateStatus>("POST", `/api/update/channel`, input, signal),
       updateNotes: (signal?: AbortSignal) => send<BuildNotes | null>("GET", `/api/update/notes`, undefined, signal),
+    },
+    artifacts: {
+      delete: (id: string, input: ArtifactPathQuery, signal?: AbortSignal) => send<Done>("DELETE", `/api/projects/${encodeURIComponent(id)}/files${query(input)}`, undefined, signal),
+      list: (id: string, signal?: AbortSignal) => send<ProjectArtifacts>("GET", `/api/projects/${encodeURIComponent(id)}/files`, undefined, signal),
+      manage: (id: string, input: FileActionRequest, signal?: AbortSignal) => send<FileActionResult>("PATCH", `/api/projects/${encodeURIComponent(id)}/files`, input, signal),
+      reveal: (id: string, input: ArtifactRevealRequest, signal?: AbortSignal) => send<Done>("POST", `/api/projects/${encodeURIComponent(id)}/files/reveal`, input, signal),
     },
     compute: {
       action: (action: string, input: unknown, signal?: AbortSignal) => send<unknown>("POST", `/api/compute/${encodeURIComponent(action)}`, input, signal),
@@ -1403,6 +1892,64 @@ export function commands(send: Send) {
       list: (id: string, signal?: AbortSignal) => send<ExperimentList>("GET", `/api/projects/${encodeURIComponent(id)}/experiments`, undefined, signal),
       status: (id: string, input: ExperimentStatusQuery = {}, signal?: AbortSignal) => send<ExperimentStatus>("GET", `/api/experiments/${encodeURIComponent(id)}/status${query(input)}`, undefined, signal),
       update: (id: string, input: ExperimentEdit, signal?: AbortSignal) => send<UpdatedExperiment>("PATCH", `/api/experiments/${encodeURIComponent(id)}`, input, signal),
+    },
+    files: {
+      absolute: (input: AbsoluteFileQuery, signal?: AbortSignal) => send<ProjectFile>("GET", `/api/files/abs${query(input)}`, undefined, signal),
+      codeTree: (id: string, input: CodeTreeQuery = {}, signal?: AbortSignal) => send<CodeTree>("GET", `/api/projects/${encodeURIComponent(id)}/code-tree${query(input)}`, undefined, signal),
+      compileLatex: (id: string, input: CompileLatexRequest, signal?: AbortSignal) => send<LatexCompileResult>("POST", `/api/projects/${encodeURIComponent(id)}/file/latex`, input, signal),
+      get: (id: string, input: ProjectFileQuery, signal?: AbortSignal) => send<ProjectFile>("GET", `/api/projects/${encodeURIComponent(id)}/file${query(input)}`, undefined, signal),
+      manage: (id: string, input: FileActionRequest, signal?: AbortSignal) => send<FileActionResult>("PATCH", `/api/projects/${encodeURIComponent(id)}/file`, input, signal),
+      open: (id: string, input: CheckoutFile, signal?: AbortSignal) => send<Done>("POST", `/api/projects/${encodeURIComponent(id)}/file/open`, input, signal),
+      reveal: (id: string, input: CheckoutFile, signal?: AbortSignal) => send<Done>("POST", `/api/projects/${encodeURIComponent(id)}/file/reveal`, input, signal),
+      workingTree: (id: string, signal?: AbortSignal) => send<WorkingTreeDiff>("GET", `/api/projects/${encodeURIComponent(id)}/working-tree`, undefined, signal),
+      write: (id: string, input: WriteFileRequest, signal?: AbortSignal) => send<SavedFile>("PUT", `/api/projects/${encodeURIComponent(id)}/file`, input, signal),
+    },
+    git: {
+      init: (id: string, signal?: AbortSignal) => send<ProjectGitStatus>("POST", `/api/projects/${encodeURIComponent(id)}/git/init`, undefined, signal),
+      install: (signal?: AbortSignal) => send<GitInstalled>("POST", `/api/git/install`, undefined, signal),
+      status: (id: string, signal?: AbortSignal) => send<ProjectGitStatus>("GET", `/api/projects/${encodeURIComponent(id)}/git`, undefined, signal),
+    },
+    github: {
+      account: (signal?: AbortSignal) => send<GithubLogin>("GET", `/api/github/account`, undefined, signal),
+      disable: (id: string, signal?: AbortSignal) => send<GithubReply>("POST", `/api/projects/${encodeURIComponent(id)}/github/disable`, undefined, signal),
+      enable: (id: string, input: EnableGithubRequest, signal?: AbortSignal) => send<GithubReply>("POST", `/api/projects/${encodeURIComponent(id)}/github`, input, signal),
+      organizations: (signal?: AbortSignal) => send<GithubOrganizationList>("GET", `/api/github/organizations`, undefined, signal),
+      push: (id: string, signal?: AbortSignal) => send<GithubReply>("POST", `/api/projects/${encodeURIComponent(id)}/github/push`, undefined, signal),
+      repoAccess: (input: RepoAccessQuery, signal?: AbortSignal) => send<RepoAccess>("GET", `/api/github/repo-access${query(input)}`, undefined, signal),
+      repoPreview: (input: RepoPreviewQuery, signal?: AbortSignal) => send<RepoPreview>("GET", `/api/github/project-repo-preview${query(input)}`, undefined, signal),
+    },
+    latex: {
+      engine: (signal?: AbortSignal) => send<LatexEngine>("GET", `/api/latex/engine`, undefined, signal),
+    },
+    operations: {
+      get: (id: string, signal?: AbortSignal) => send<Operation>("GET", `/api/operations/${encodeURIComponent(id)}`, undefined, signal),
+    },
+    overleaf: {
+      connect: (id: string, input: OverleafFileRequest, signal?: AbortSignal) => send<OverleafState>("POST", `/api/projects/${encodeURIComponent(id)}/file/overleaf`, input, signal),
+      deleteSession: (signal?: AbortSignal) => send<OverleafSession>("DELETE", `/api/overleaf/session`, undefined, signal),
+      deleteToken: (signal?: AbortSignal) => send<OverleafToken>("DELETE", `/api/overleaf/token`, undefined, signal),
+      importSession: (input: ImportOverleafSessionRequest, signal?: AbortSignal) => send<OverleafSession>("POST", `/api/overleaf/session/import`, input, signal),
+      link: (id: string, input: OverleafFileQuery, signal?: AbortSignal) => send<OverleafState>("GET", `/api/projects/${encodeURIComponent(id)}/file/overleaf${query(input)}`, undefined, signal),
+      setSession: (input: OverleafSessionRequest, signal?: AbortSignal) => send<OverleafSession>("POST", `/api/overleaf/session`, input, signal),
+      setToken: (input: OverleafTokenRequest, signal?: AbortSignal) => send<OverleafToken>("POST", `/api/overleaf/token`, input, signal),
+      settings: (signal?: AbortSignal) => send<OverleafSettings>("GET", `/api/overleaf/settings`, undefined, signal),
+      startLive: (id: string, input: OverleafFileRequest, signal?: AbortSignal) => send<OverleafLive>("POST", `/api/projects/${encodeURIComponent(id)}/file/overleaf/live`, input, signal),
+      status: (id: string, input: OverleafFileQuery, signal?: AbortSignal) => send<OverleafRemote>("GET", `/api/projects/${encodeURIComponent(id)}/file/overleaf/status${query(input)}`, undefined, signal),
+      stopLive: (id: string, input: OverleafFileQuery, signal?: AbortSignal) => send<OverleafLive>("DELETE", `/api/projects/${encodeURIComponent(id)}/file/overleaf/live${query(input)}`, undefined, signal),
+      sync: (id: string, input: OverleafFileRequest, signal?: AbortSignal) => send<OverleafSyncResult>("POST", `/api/projects/${encodeURIComponent(id)}/file/overleaf/sync`, input, signal),
+      unlink: (id: string, input: OverleafFileQuery, signal?: AbortSignal) => send<OverleafState>("DELETE", `/api/projects/${encodeURIComponent(id)}/file/overleaf${query(input)}`, undefined, signal),
+    },
+    papers: {
+      resolve: (input: PaperResolveQuery, signal?: AbortSignal) => send<ResolvedPaperReply>("GET", `/api/papers/resolve${query(input)}`, undefined, signal),
+      search: (input: PaperSearchQuery, signal?: AbortSignal) => send<PaperHits>("GET", `/api/papers/search${query(input)}`, undefined, signal),
+    },
+    projectPath: {
+      pick: (signal?: AbortSignal) => send<PickedFolder>("POST", `/api/project-path/pick`, undefined, signal),
+      status: (input: PathStatusQuery = {}, signal?: AbortSignal) => send<ProjectPathStatus>("GET", `/api/project-path/status${query(input)}`, undefined, signal),
+    },
+    projectSettings: {
+      get: (id: string, signal?: AbortSignal) => send<ProjectSettings>("GET", `/api/projects/${encodeURIComponent(id)}/settings`, undefined, signal),
+      update: (id: string, input: ProjectSettingsEdit, signal?: AbortSignal) => send<ProjectSettings>("PATCH", `/api/projects/${encodeURIComponent(id)}/settings`, input, signal),
     },
     projects: {
       activity: (signal?: AbortSignal) => send<ProjectActivityList>("GET", `/api/projects/activity`, undefined, signal),
@@ -1464,11 +2011,26 @@ export function commands(send: Send) {
       uiState: (signal?: AbortSignal) => send<UiState>("GET", `/api/settings/ui-state`, undefined, signal),
       validateDataDir: (input: DataDirReq, signal?: AbortSignal) => send<DataDirValidation>("POST", `/api/settings/data-dir/validate`, input, signal),
     },
+    sharing: {
+      get: (slug: string, signal?: AbortSignal) => send<SharedProjectReply>("GET", `/api/shared-projects/${encodeURIComponent(slug)}`, undefined, signal),
+      link: (id: string, signal?: AbortSignal) => send<ProjectLink>("GET", `/api/projects/${encodeURIComponent(id)}/publish`, undefined, signal),
+    },
+    starterPrompts: {
+      get: (id: string, input: StarterPromptsQuery = {}, signal?: AbortSignal) => send<ProjectStarterPrompts>("GET", `/api/projects/${encodeURIComponent(id)}/starter-prompts${query(input)}`, undefined, signal),
+      prewarm: (input: PrewarmRequest, signal?: AbortSignal) => send<Prewarmed>("POST", `/api/projects/starter-prompts/prewarm`, input, signal),
+    },
+    terminals: {
+      close: (id: string, terminalId: string, signal?: AbortSignal) => send<Done>("DELETE", `/api/projects/${encodeURIComponent(id)}/terminals/${encodeURIComponent(terminalId)}`, undefined, signal),
+    },
     trackio: {
       metrics: (input: TrackioMetricsRequest, signal?: AbortSignal) => send<TrackioAnswer>("POST", `/api/trackio/metrics`, input, signal),
       preflight: (signal?: AbortSignal) => send<TrackioPreflight>("POST", `/api/settings/trackio/preflight`, undefined, signal),
       projectRuns: (id: string, signal?: AbortSignal) => send<TrackioRuns>("GET", `/api/trackio/projects/${encodeURIComponent(id)}/runs`, undefined, signal),
       runMetrics: (id: string, run: string, signal?: AbortSignal) => send<TrackioRunMetrics>("GET", `/api/trackio/projects/${encodeURIComponent(id)}/runs/${encodeURIComponent(run)}/metrics`, undefined, signal),
+    },
+    workspace: {
+      get: (id: string, signal?: AbortSignal) => send<WorkspaceState | null>("GET", `/api/projects/${encodeURIComponent(id)}/ui-state`, undefined, signal),
+      save: (id: string, input: WorkspaceStateInput, signal?: AbortSignal) => send<WorkspaceState>("POST", `/api/projects/${encodeURIComponent(id)}/ui-state`, input, signal),
     },
   };
 }

@@ -33,7 +33,6 @@ use crate::store::{
 };
 use crate::ui_event::UiEvent;
 use crate::updates;
-use crate::workspace_state::WorkspaceState;
 use crate::{browser, UpArgs};
 
 pub(crate) mod agent_tools;
@@ -1048,118 +1047,21 @@ fn router(
 ) -> Router {
     let app = Router::new()
         .route(cmd::frozen::HEALTH, get(health))
-        .route("/api/project-path/status", get(project_path_status))
-        .route("/api/project-path/pick", post(pick_project_folder))
-        .route("/api/git/install", post(install_git))
-        .route(
-            "/api/projects/starter-prompts/prewarm",
-            post(prewarm_starter_prompts),
-        )
-        .route(
-            "/api/projects/{id}/settings",
-            get(project_settings::project_settings)
-                .patch(project_settings::update_project_settings),
-        )
-        .route("/api/projects/{id}/git", get(project_git_status))
-        .route(
-            "/api/projects/{id}/starter-prompts",
-            get(project_starter_prompts),
-        )
-        .route("/api/projects/{id}/git/init", post(initialize_project_git))
-        .route("/api/projects/{id}/github", post(enable_project_github))
-        .route(
-            "/api/projects/{id}/github/disable",
-            post(disable_project_github),
-        )
-        .route("/api/projects/{id}/github/push", post(push_project_github))
         .route("/api/projects/{id}/share", post(share_project))
-        .route(
-            "/api/projects/{id}/publish",
-            get(get_project_link).post(publish_project_link),
-        )
-        .route("/api/shared-projects/{slug}", get(get_published_project))
+        .route("/api/projects/{id}/publish", post(publish_project_link))
         .route("/api/projects/import", post(import_shared_project))
-        .route("/api/operations/{id}", get(get_operation))
-        .route("/api/github/account", get(github_account))
-        .route("/api/github/organizations", get(github_organizations))
-        .route(
-            "/api/github/project-repo-preview",
-            get(github_project_repo_preview),
-        )
-        .route("/api/github/repo-access", get(github_repo_access))
         .route("/api/projects/{id}/experiments", post(create_experiment))
-        .route("/api/papers/search", get(search_papers_api))
-        .route("/api/papers/resolve", get(resolve_paper_api))
         .route("/api/runs/{id}/cancel", post(cancel_run))
-        .route("/api/projects/{id}/working-tree", get(project_working_tree))
-        .route("/api/projects/{id}/code-tree", get(project_code_tree))
-        .route(
-            "/api/projects/{id}/file",
-            get(project_file)
-                .put(write_project_file)
-                .patch(manage_project_file),
-        )
         .route("/api/projects/{id}/file/raw", get(project_raw_file))
-        .route("/api/projects/{id}/file/open", post(open_project_file))
-        .route("/api/projects/{id}/file/reveal", post(reveal_project_file))
-        .route("/api/projects/{id}/file/latex", post(compile_project_latex))
-        .route("/api/latex/engine", get(latex_engine))
-        .route(
-            "/api/projects/{id}/file/overleaf",
-            get(overleaf_link)
-                .post(link_overleaf)
-                .delete(unlink_overleaf),
-        )
-        .route("/api/projects/{id}/file/overleaf/sync", post(sync_overleaf))
-        .route(
-            "/api/projects/{id}/file/overleaf/status",
-            get(overleaf_status),
-        )
         .route(
             "/api/projects/{id}/file/overleaf/upload",
             get(overleaf_upload),
         )
-        .route("/api/overleaf/settings", get(overleaf_settings))
-        .route(
-            "/api/overleaf/token",
-            post(set_overleaf_token).delete(delete_overleaf_token),
-        )
-        .route(
-            "/api/overleaf/session",
-            post(set_overleaf_session).delete(delete_overleaf_session),
-        )
-        .route(
-            "/api/overleaf/session/import",
-            post(import_overleaf_session),
-        )
-        .route(
-            "/api/projects/{id}/file/overleaf/live",
-            post(start_overleaf_live).delete(stop_overleaf_live),
-        )
-        .route("/api/files/abs", get(absolute_file))
         .route("/api/files/abs/raw", get(absolute_raw_file))
-        .route(
-            "/api/projects/{id}/files",
-            get(list_artifacts)
-                .patch(manage_artifact_file)
-                .delete(delete_artifact),
-        )
         .route("/api/projects/{id}/files/file", get(serve_artifact))
-        .route(
-            "/api/projects/{id}/files/reveal",
-            post(reveal_artifact_file),
-        )
         .route("/api/projects/{id}/terminal", get(project_terminal))
-        .route(
-            "/api/projects/{id}/terminals/{terminal_id}",
-            axum::routing::delete(close_project_terminal),
-        )
         .route("/api/events", get(events))
         .route("/api/update/restart", post(restart_after_update))
-        .route(
-            "/api/projects/{id}/ui-state",
-            get(project_ui_state).post(set_project_ui_state),
-        )
         .route("/api/settings/ssh/connect", get(ssh_connect))
         .route("/api/remote/sessions", post(create_remote_session))
         .route(cmd::frozen::RUNTIME, get(local_runtime))
@@ -2040,110 +1942,6 @@ fn project_json(p: &local::model::LocalProject) -> Value {
 }
 
 #[derive(Deserialize)]
-struct ProjectPathStatusQ {
-    path: Option<String>,
-}
-
-async fn install_git() -> ApiResult {
-    tokio::spawn(local::portable_git::install())
-        .await
-        .map_err(|error| ApiError::from(anyhow!("Git install task failed: {error}")))?
-        .map_err(|error| {
-            eprintln!("orx up: Git install failed: {error:#}");
-            ApiError(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}"))
-        })?;
-    Ok(Json(json!({})))
-}
-
-async fn project_path_status(Query(q): Query<ProjectPathStatusQ>) -> ApiResult {
-    tokio::task::spawn_blocking(move || -> Result<Json<Value>> {
-        let git_version = local::git::version();
-        let Some(path) = q.path.filter(|path| !path.trim().is_empty()) else {
-            return Ok(Json(json!({
-                "gitVersion": git_version,
-                "gitInstallable": cfg!(windows) && git_version.is_none(),
-                "resolvedPath": null,
-                "exists": null,
-                "directory": null,
-                "empty": null,
-                "initialized": null,
-                "gitState": null,
-            })));
-        };
-        let resolved = local::projects::expand_path(&path)?;
-        let exists = resolved.exists();
-        let directory = resolved.is_dir();
-        let empty = if directory {
-            Some(std::fs::read_dir(&resolved)?.next().is_none())
-        } else {
-            None
-        };
-        let git_state =
-            (git_version.is_some() && directory).then(|| local::git::repository_state(&resolved));
-        let initialized = git_state.is_some_and(local::git::RepositoryState::is_initialized);
-        let github_publication = initialized
-            .then(|| local::git::github_publication(&resolved))
-            .flatten();
-        Ok(Json(json!({
-            "gitVersion": git_version,
-            "resolvedPath": resolved.to_string_lossy(),
-            "exists": exists,
-            "directory": directory,
-            "empty": empty,
-            "initialized": initialized,
-            "gitState": git_state.map(local::git::RepositoryState::as_str),
-            "githubOwner": github_publication.as_ref().map(|(owner, _)| owner),
-            "githubRepo": github_publication.as_ref().map(|(_, repo)| repo),
-        })))
-    })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("project path task failed: {error}")))?
-    .map_err(bad_request)
-}
-
-async fn pick_project_folder() -> ApiResult {
-    let path = tokio::task::spawn_blocking(crate::folder_picker::pick_folder)
-        .await
-        .map_err(|error| ApiError::from(anyhow!("folder picker task failed: {error}")))?
-        .map_err(bad_request)?;
-    Ok(Json(json!({
-        "path": path.map(|path| path.to_string_lossy().into_owned()),
-    })))
-}
-
-#[derive(Deserialize)]
-struct PaperSearchQ {
-    q: String,
-}
-
-async fn search_papers_api(Query(q): Query<PaperSearchQ>) -> ApiResult {
-    let query = q.q.trim();
-    if query.is_empty() {
-        return Ok(Json(json!({ "papers": [] })));
-    }
-    let papers = crate::client::search_papers_fast(query)
-        .await
-        .map_err(bad_request)?;
-    Ok(Json(json!({ "papers": papers })))
-}
-
-#[derive(Deserialize)]
-struct PaperResolveQ {
-    id: String,
-}
-
-async fn resolve_paper_api(Query(q): Query<PaperResolveQ>) -> ApiResult {
-    let id = super::paper::parse_paper_id(&q.id);
-    if id.is_empty() {
-        return Err(bad_request("paper id is required"));
-    }
-    let paper = crate::client::resolve_paper(&id)
-        .await
-        .map_err(bad_request)?;
-    Ok(Json(json!({ "paper": paper })))
-}
-
-#[derive(Deserialize)]
 struct ChatProjectReq {
     name: String,
     path: String,
@@ -2192,98 +1990,6 @@ async fn cancel_chat_project_move(
         ));
     }
     Ok(Json(json!({ "ok": true })))
-}
-
-fn project_git_json(
-    project: &local::model::LocalProject,
-    github_status: local::github::Status,
-) -> Value {
-    let path = std::path::Path::new(&project.repo_path);
-    let initialized = local::git::is_repository(path);
-    let branch = initialized
-        .then(|| local::git::require_current_branch(path).ok())
-        .flatten();
-    let clean = initialized
-        .then(|| local::git::is_clean(path).ok())
-        .flatten();
-    let remotes = if initialized {
-        local::git::remotes(path)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(name, url)| json!({ "name": name, "url": url }))
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-    let (name, email, name_source, email_source) = if initialized {
-        local::git::identity(path)
-    } else {
-        (None, None, None, None)
-    };
-    let sync_status = project.github_enabled().then(|| {
-        local::git::publication_sync_status(
-            path,
-            &project.baseline_branch,
-            &project.github_owner,
-            &project.github_repo,
-        )
-    });
-    json!({
-        "path": project.repo_path,
-        "gitVersion": local::git::version(),
-        "initialized": initialized,
-        "baselineBranch": project.baseline_branch,
-        "currentBranch": branch,
-        "clean": clean,
-        "remotes": remotes,
-        "identity": {
-            "name": name,
-            "email": email,
-            "nameSource": name_source,
-            "emailSource": email_source,
-        },
-        "github": {
-            "ghInstalled": github_status.installed,
-            "authenticated": github_status.authenticated,
-            "enabled": project.github_enabled(),
-            "owner": project.github_owner,
-            "repo": project.github_repo,
-            "url": project.github_url(),
-            "syncStatus": sync_status,
-        },
-    })
-}
-
-async fn project_git_status(Path(id): Path<String>) -> ApiResult {
-    let github_status = local::github::status().await;
-    tokio::task::spawn_blocking(move || {
-        let project = local::resolve::resolve_project(&Store::open()?, &id)?;
-        Ok(Json(project_git_json(&project, github_status)))
-    })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("git task failed: {error}")))?
-}
-
-async fn initialize_project_git(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult {
-    let _admission = state.admit_project(&id)?;
-    let _lock = project_publication_lock(&state, &id).await;
-    let _creation_guard = state.project_creation_lock.lock().await;
-    let github_status = local::github::status().await;
-    tokio::task::spawn_blocking(move || {
-        let store = Store::open()?;
-        let mut project = local::resolve::resolve_project(&store, &id)?;
-        let path = std::path::Path::new(&project.repo_path);
-        local::git::initialize_repository(path)?;
-        local::git::validate_project_repository(path)?;
-        project.baseline_branch = local::git::require_current_branch(path)?;
-        store.set_project_baseline_branch(&project.id, &project.baseline_branch)?;
-        Ok(Json(project_git_json(&project, github_status)))
-    })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("git task failed: {error}")))?
 }
 
 fn push_project(project: &local::model::LocalProject) -> Result<()> {
@@ -2403,70 +2109,6 @@ async fn push_project_for_sync(
     Store::open()?.set_project_github_sync(&project.id, true)?;
     project.github_sync_enabled = true;
     Ok((project, github_status))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EnableProjectGithubReq {
-    organization: Option<String>,
-}
-
-async fn enable_project_github(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<EnableProjectGithubReq>,
-) -> ApiResult {
-    let _admission = state.admit_project(&id)?;
-    let _lock = project_publication_lock(&state, &id).await;
-    let store = Store::open()?;
-    let project = local::resolve::resolve_project(&store, &id)?;
-    let organization = req
-        .organization
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    let (project, github_status) = push_project_for_sync(project, &state.chat, organization)
-        .await
-        .map_err(bad_request)?;
-    let git_status = project_git_json(&project, github_status);
-    Ok(Json(
-        json!({ "project": project_json(&project), "git": git_status }),
-    ))
-}
-
-async fn disable_project_github(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult {
-    let _admission = state.admit_project(&id)?;
-    let _lock = project_publication_lock(&state, &id).await;
-    let store = Store::open()?;
-    let mut project = local::resolve::resolve_project(&store, &id)?;
-    store.set_project_github_sync(&project.id, false)?;
-    project.github_sync_enabled = false;
-    let github_status = local::github::status().await;
-    Ok(Json(json!({
-        "project": project_json(&project),
-        "git": project_git_json(&project, github_status),
-    })))
-}
-
-async fn push_project_github(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let _admission = state.admit_project(&id)?;
-    let _lock = project_publication_lock(&state, &id).await;
-    let project = local::resolve::resolve_project(&Store::open()?, &id)?;
-    let project_for_push = project.clone();
-    let github_status = local::github::status().await;
-    let git_status = tokio::task::spawn_blocking(move || -> Result<Value> {
-        push_project(&project_for_push)?;
-        Ok(project_git_json(&project_for_push, github_status))
-    })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("git task failed: {error}")))?
-    .map_err(bad_request)?;
-    Ok(Json(
-        json!({ "project": project_json(&project), "git": git_status }),
-    ))
 }
 
 #[derive(Deserialize)]
@@ -2628,34 +2270,6 @@ async fn publish_project_link(
     .await
 }
 
-async fn get_project_link(Path(id): Path<String>) -> ApiResult {
-    let Some(creds) = crate::config::load_credentials().await? else {
-        return Ok(Json(json!({ "signedIn": false, "sharedProject": null })));
-    };
-    match crate::client::find_published_project(&creds, &id).await {
-        Err(error)
-            if error
-                .downcast_ref::<crate::client::Unauthorized>()
-                .is_some() =>
-        {
-            Ok(Json(json!({ "signedIn": false, "sharedProject": null })))
-        }
-        link => Ok(Json(
-            json!({ "signedIn": true, "sharedProject": link.unwrap_or(None) }),
-        )),
-    }
-}
-
-async fn get_published_project(Path(slug): Path<String>) -> ApiResult {
-    let slug =
-        crate::client::published_project_slug(&slug).ok_or_else(|| not_found("project link"))?;
-    let project =
-        crate::client::get_public_project(&crate::config::openresearch_api_url().await, slug)
-            .await
-            .map_err(bad_request)?;
-    Ok(Json(json!({ "sharedProject": project })))
-}
-
 const SHARED_PROJECT_UPLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -2671,9 +2285,9 @@ struct BackgroundQuery {
     background: bool,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct Operation {
+pub(crate) struct Operation {
     phase: &'static str,
     bytes: u64,
     total_bytes: Option<u64>,
@@ -2768,17 +2382,6 @@ where
         .map_err(|error| ApiError::from(anyhow!("The work stopped unexpectedly: {error}")))?
         .map_err(bad_request)?;
     Ok(Json(result).into_response())
-}
-
-async fn get_operation(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let operation = state.operations.lock().unwrap().get(&id).cloned();
-    let operation = operation.ok_or_else(|| {
-        ApiError(
-            StatusCode::NOT_FOUND,
-            "This is no longer running; OpenResearch may have restarted. Try again.".into(),
-        )
-    })?;
-    Ok(Json(json!(operation)))
 }
 
 async fn import_shared_project(
@@ -2880,52 +2483,6 @@ async fn import_shared_project(
         },
     )
     .await
-}
-
-async fn github_account() -> ApiResult {
-    Ok(Json(
-        json!({ "login": local::github::viewer_login().await.ok() }),
-    ))
-}
-
-async fn github_organizations() -> ApiResult {
-    let organizations = local::github::viewer_organizations()
-        .await
-        .map_err(bad_request)?;
-    Ok(Json(json!({ "organizations": organizations })))
-}
-
-#[derive(Deserialize)]
-struct ProjectRepoPreviewQuery {
-    name: String,
-}
-
-async fn github_project_repo_preview(Query(q): Query<ProjectRepoPreviewQuery>) -> ApiResult {
-    let candidate = local::projects::project_slug_preview(&Store::open()?, q.name.trim())?;
-    let repo = local::github::available_project_repo_name(&candidate)
-        .await
-        .map_err(bad_request)?;
-    Ok(Json(json!({ "repo": repo })))
-}
-
-#[derive(Deserialize)]
-struct RepoAccessQuery {
-    owner: String,
-    repo: String,
-}
-
-async fn github_repo_access(Query(q): Query<RepoAccessQuery>) -> ApiResult {
-    let owner = q.owner.trim();
-    let repo = q.repo.trim();
-    if owner.is_empty() || repo.is_empty() {
-        return Err(bad_request("owner and repo are required"));
-    }
-    let meta = local::github::repo_meta(owner, repo)
-        .await
-        .map_err(bad_request)?;
-    Ok(Json(json!({
-        "canPush": meta.is_some_and(|meta| meta.can_push && !meta.archived),
-    })))
 }
 
 fn double_option<'de, T, D>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
@@ -3338,109 +2895,6 @@ async fn blocking_api<T: Send + 'static>(
         .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PrewarmStarterPromptsReq {
-    name: String,
-    paper_id: Option<String>,
-    path: Option<String>,
-    locale: Option<String>,
-    starter_agent: Option<local::starter::Agent>,
-}
-
-async fn prewarm_starter_prompts(Json(req): Json<PrewarmStarterPromptsReq>) -> ApiResult {
-    let name = req.name.trim().to_string();
-    if name.is_empty() {
-        return Err(bad_request("name is required"));
-    }
-    let paper_id = req
-        .paper_id
-        .as_deref()
-        .map(super::paper::parse_paper_id)
-        .filter(|id| !id.is_empty());
-    let path = req
-        .path
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty());
-    local::starter::prewarm(
-        name,
-        paper_id,
-        path,
-        req.locale.unwrap_or_else(|| "en".to_string()),
-        req.starter_agent,
-    );
-    Ok(Json(json!({ "ok": true })))
-}
-
-#[derive(Deserialize)]
-struct StarterPromptsQuery {
-    profile: Option<String>,
-    harness: Option<String>,
-    model: Option<String>,
-    locale: Option<String>,
-}
-
-async fn project_starter_prompts(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Query(q): Query<StarterPromptsQuery>,
-) -> ApiResult {
-    let (project, experiment_count) = tokio::task::spawn_blocking(move || {
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let experiment_count = store.list_experiments_by_project(&project.id)?.len();
-        Ok::<_, ApiError>((project, experiment_count))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("starter task failed: {e}")))??;
-    let harness = q
-        .harness
-        .as_deref()
-        .map(str::trim)
-        .filter(|h| local::harness::is_chat_harness(h));
-    let Some(harness) = harness.filter(|_| experiment_count == 0) else {
-        return Ok(Json(json!({ "prompts": [], "blank": false })));
-    };
-    let locale = q.locale.as_deref().unwrap_or("en");
-    let model = selected_chat_model(&state, harness, q.profile.as_deref(), q.model.as_deref())
-        .await
-        .map_err(bad_request)?;
-    let agent = local::starter::Agent {
-        profile: q.profile,
-        harness: harness.to_string(),
-        model,
-    };
-    let (prompts, blank) = match local::starter::prompts(&project, &agent, locale).await {
-        local::starter::Starter::Blank => (Some(Vec::new()), true),
-        local::starter::Starter::Generated(prompts) => (prompts, false),
-    };
-    Ok(Json(json!({ "prompts": prompts, "blank": blank })))
-}
-
-async fn project_working_tree(Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let repo = std::path::Path::new(&project.repo_path);
-        let (branch, payload) = local::git::working_tree_diff(repo)?;
-        let experiment_id = match &branch {
-            Some(b) => store
-                .list_experiments_by_project(&project.id)?
-                .into_iter()
-                .find(|e| &e.branch_name == b)
-                .map(|e| e.id),
-            None => None,
-        };
-        Ok(Json(json!({
-            "branch": branch,
-            "experimentId": experiment_id,
-            "diff": payload.diff,
-            "truncated": payload.truncated,
-        })))
-    })
-    .await
-}
-
 async fn session_worktree(Path(id): Path<String>) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
@@ -3503,73 +2957,18 @@ fn resolve_checkout_root(
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct CodeTreeQuery {
-    r#ref: Option<String>,
-    session_id: Option<String>,
-}
-
-const CODE_TREE_LIMIT: usize = 20_000;
-
-async fn project_code_tree(Path(id): Path<String>, Query(q): Query<CodeTreeQuery>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        let session_id = q
-            .session_id
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        if ref_name.is_some() && session_id.is_some() {
-            return Err(bad_request("ref and sessionId are mutually exclusive"));
-        }
-        let (root, root_kind) = resolve_checkout_root(&store, &project, session_id)?;
-        let path = ref_name
-            .is_none()
-            .then(|| root.to_string_lossy().into_owned());
-        let (root_kind, branch, mut entries) = match ref_name {
-            Some(name) => {
-                let sha = local::git::resolve_branch_commit(&root, name)?
-                    .ok_or_else(|| not_found("branch"))?;
-                let entries = local::git::list_tree_files(&root, &sha)?;
-                ("branch", Some(name.to_string()), entries)
-            }
-            None => {
-                let branch = local::git::current_branch(&root);
-                let entries = local::git::list_worktree_files(&root)?;
-                (root_kind, branch, entries)
-            }
-        };
-        entries.sort();
-        // During a merge conflict `ls-files --cached` emits an unmerged path
-        // once per stage — collapse to one entry (they'd be duplicate keys).
-        entries.dedup();
-        let truncated = entries.len() > CODE_TREE_LIMIT;
-        entries.truncate(CODE_TREE_LIMIT);
-        Ok(Json(json!({
-            "root": root_kind,
-            "path": path,
-            "branch": branch,
-            "entries": entries,
-            "truncated": truncated,
-        })))
-    })
-    .await
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ProjectFileQuery {
+pub(crate) struct ProjectFileQuery {
     path: String,
     session_id: Option<String>,
     r#ref: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct ProjectFileResponse {
+#[schemars(rename = "ProjectFile")]
+pub(crate) struct ProjectFileResponse {
     path: String,
     content: String,
     truncated: bool,
@@ -3684,131 +3083,6 @@ fn decode_project_file_text(bytes: Vec<u8>, truncated: bool) -> (String, bool) {
     }
 }
 
-async fn project_file(
-    Path(id): Path<String>,
-    Query(q): Query<ProjectFileQuery>,
-) -> std::result::Result<Json<ProjectFileResponse>, ApiError> {
-    tokio::task::spawn_blocking(move || {
-        use std::io::Read as _;
-        let (rel, rel_path) = validated_project_file_path(&q.path)?;
-
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let presentation = local::files::presentation_for_path(&rel);
-        let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
-        if let Some(name) = ref_name {
-            let (root, _) = resolve_checkout_root(&store, &project, None)?;
-            let sha = local::git::resolve_branch_commit(&root, name)?
-                .ok_or_else(|| not_found("branch"))?;
-            if !matches!(
-                presentation,
-                local::files::FilePresentation::Text | local::files::FilePresentation::Unknown
-            ) {
-                return if local::git::file_size_at(&root, &sha, &rel)?.is_some() {
-                    Ok(Json(ProjectFileResponse::non_text(
-                        rel,
-                        "branch",
-                        presentation,
-                    )))
-                } else {
-                    Ok(Json(ProjectFileResponse::missing(
-                        rel,
-                        "branch",
-                        presentation,
-                    )))
-                };
-            }
-            return match local::git::file_bytes_at_capped(&root, &sha, &rel, FILE_READ_LIMIT)? {
-                Some((bytes, truncated)) => {
-                    let (content, binary) = decode_project_file_text(bytes, truncated);
-                    let presentation = if binary {
-                        local::files::FilePresentation::Download
-                    } else {
-                        local::files::FilePresentation::Text
-                    };
-                    Ok(Json(ProjectFileResponse::text(
-                        rel,
-                        "branch",
-                        content,
-                        truncated,
-                        binary,
-                        presentation,
-                        None,
-                    )))
-                }
-                None => Ok(Json(ProjectFileResponse::missing(
-                    rel,
-                    "branch",
-                    presentation,
-                ))),
-            };
-        }
-        let (root, root_kind) = resolve_checkout_root(&store, &project, q.session_id.as_deref())?;
-        let full = match crate::paths::canonicalize(root.join(&rel_path)) {
-            Ok(p) => p,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Json(ProjectFileResponse::missing(
-                    rel,
-                    root_kind,
-                    presentation,
-                )))
-            }
-            Err(e) => return Err(ApiError::from(anyhow!("read failed: {e}"))),
-        };
-        if !full.starts_with(&root) {
-            return Err(bad_request("path escapes repository"));
-        }
-        if full.is_dir() {
-            return Err(bad_request("path is a directory"));
-        }
-        if !matches!(
-            presentation,
-            local::files::FilePresentation::Text | local::files::FilePresentation::Unknown
-        ) {
-            return Ok(Json(ProjectFileResponse::non_text(
-                rel,
-                root_kind,
-                presentation,
-            )));
-        }
-        let file = match std::fs::File::open(&full) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Json(ProjectFileResponse::missing(
-                    rel,
-                    root_kind,
-                    presentation,
-                )))
-            }
-            Err(e) => return Err(ApiError::from(anyhow!("read failed: {e}"))),
-        };
-        let mut buf = Vec::new();
-        std::io::Read::take(file, FILE_READ_LIMIT + 1)
-            .read_to_end(&mut buf)
-            .map_err(|e| ApiError::from(anyhow!("read failed: {e}")))?;
-        let truncated = buf.len() as u64 > FILE_READ_LIMIT;
-        buf.truncate(FILE_READ_LIMIT as usize);
-        let (content, binary) = decode_project_file_text(buf, truncated);
-        let version = (!truncated && !binary).then(|| file_version(content.as_bytes()));
-        let presentation = if binary {
-            local::files::FilePresentation::Download
-        } else {
-            local::files::FilePresentation::Text
-        };
-        Ok(Json(ProjectFileResponse::text(
-            rel,
-            root_kind,
-            content,
-            truncated,
-            binary,
-            presentation,
-            version,
-        )))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))?
-}
-
 const FILE_WRITE_LIMIT: u64 = 8 * 1024 * 1024;
 
 /// True when a repo-relative path steps into the `.git` metadata dir — writing
@@ -3820,34 +3094,19 @@ fn touches_git_dir(rel_path: &std::path::Path) -> bool {
     )
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct WriteProjectFileReq {
-    path: String,
-    content: String,
-    session_id: Option<String>,
-    expected_version: Option<String>,
-}
-
-enum WriteProjectFileOutcome {
-    Saved(Value),
-    Conflict {
-        current_version: Option<String>,
-        exists: bool,
-    },
-}
-
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
-enum FileAction {
+#[schemars(rename = "FileActionKind")]
+pub(crate) enum FileAction {
     Rename,
     Duplicate,
     Delete,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct ManageFileReq {
+#[schemars(rename = "FileActionRequest")]
+pub(crate) struct ManageFileReq {
     path: String,
     action: FileAction,
     new_name: Option<String>,
@@ -3989,116 +3248,10 @@ fn manage_local_file(
     Ok(api_rel_path(&destination_rel))
 }
 
-async fn manage_project_file(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<ManageFileReq>,
-) -> ApiResult {
-    reject_if_moving(&state)?;
-    blocking_api(move || {
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let (root, root_kind) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
-        if req.session_id.is_some() && root_kind == "clone" {
-            return Err(bad_request(
-                "this session's worktree is no longer available — reload the files",
-            ));
-        }
-        let path = manage_local_file(&root, &req.path, req.action, req.new_name.as_deref(), true)?;
-        Ok(Json(json!({ "ok": true, "path": path })))
-    })
-    .await
-}
-
-async fn write_project_file(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<WriteProjectFileReq>,
-) -> std::result::Result<Response, ApiError> {
-    reject_if_moving(&state)?;
-    let outcome = tokio::task::spawn_blocking(move || {
-        let (rel, rel_path) = validated_project_file_path(&req.path)?;
-        if touches_git_dir(&rel_path) {
-            return Err(bad_request("cannot edit files under .git"));
-        }
-        if req.content.len() as u64 > FILE_WRITE_LIMIT {
-            return Err(bad_request("file too large to save"));
-        }
-        if !matches!(
-            local::files::presentation_for_path(&rel),
-            local::files::FilePresentation::Text | local::files::FilePresentation::Unknown
-        ) {
-            return Err(bad_request("not an editable text file"));
-        }
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let (root, root_kind) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
-        if req.session_id.is_some() && root_kind == "clone" {
-            return Err(bad_request(
-                "this session's worktree is no longer available — reload the file",
-            ));
-        }
-        let full = match crate::paths::canonicalize(root.join(&rel_path)) {
-            Ok(p) => p,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                if req.expected_version.is_some() {
-                    return Ok(WriteProjectFileOutcome::Conflict {
-                        current_version: None,
-                        exists: false,
-                    });
-                }
-                return Err(not_found("file"));
-            }
-            Err(e) => return Err(ApiError::from(anyhow!("save failed: {e}"))),
-        };
-        if !full.starts_with(&root) {
-            return Err(bad_request("path escapes repository"));
-        }
-        if full.is_dir() {
-            return Err(bad_request("path is a directory"));
-        }
-        if let Some(expected) = req.expected_version.as_deref() {
-            let current = file_version_on_disk(&full)?;
-            if current != expected {
-                return Ok(WriteProjectFileOutcome::Conflict {
-                    current_version: Some(current),
-                    exists: true,
-                });
-            }
-        }
-        std::fs::write(&full, req.content.as_bytes())
-            .map_err(|e| ApiError::from(anyhow!("save failed: {e}")))?;
-        local::overleaf_live::nudge(&full);
-        Ok(WriteProjectFileOutcome::Saved(json!({
-            "ok": true,
-            "root": root_kind,
-            "bytesWritten": req.content.len(),
-            "version": file_version(req.content.as_bytes()),
-        })))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))??;
-
-    Ok(match outcome {
-        WriteProjectFileOutcome::Saved(value) => Json(value).into_response(),
-        WriteProjectFileOutcome::Conflict {
-            current_version,
-            exists,
-        } => cmd::respond((
-            StatusCode::CONFLICT,
-            cmd::ErrorBody::FileChanged(cmd::FileChanged {
-                error: "file changed on disk".into(),
-                code: "fileChanged",
-                current_version,
-                exists,
-            }),
-        )),
-    })
-}
-
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct OpenProjectFileReq {
+#[schemars(rename = "CheckoutFile")]
+pub(crate) struct OpenProjectFileReq {
     path: String,
     session_id: Option<String>,
 }
@@ -4126,63 +3279,18 @@ fn confined_checkout_file(
     Ok(full)
 }
 
-async fn open_project_file(
-    Path(id): Path<String>,
-    Json(req): Json<OpenProjectFileReq>,
-) -> ApiResult {
-    blocking_api(move || {
-        let full = confined_checkout_file(&id, &req, "open")?;
-        if full.is_dir() {
-            return Err(bad_request("path is a directory"));
-        }
-        crate::editors::open_in_default_app(&full)
-            .map_err(|e| ApiError::from(anyhow!("could not open file: {e}")))?;
-        Ok(Json(json!({ "ok": true })))
-    })
-    .await
-}
-
-async fn reveal_project_file(
-    Path(id): Path<String>,
-    Json(req): Json<OpenProjectFileReq>,
-) -> ApiResult {
-    blocking_api(move || {
-        let full = if req.path == "." {
-            let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
-            resolve_checkout_root(&store, &project, req.session_id.as_deref())?.0
-        } else {
-            confined_checkout_file(&id, &req, "reveal")?
-        };
-        crate::editors::reveal_in_file_manager(&full)
-            .map_err(|e| ApiError::from(anyhow!("could not reveal file: {e}")))?;
-        Ok(Json(json!({ "ok": true })))
-    })
-    .await
-}
-
-async fn latex_engine() -> ApiResult {
-    blocking_api(move || {
-        let engine = local::latex::find_engine();
-        Ok(Json(json!({
-            "engine": engine,
-            "hint": engine.is_none().then(local::latex::install_hint),
-            "installCommand": engine.is_none().then(local::latex::install_command).flatten(),
-        })))
-    })
-    .await
-}
-
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct OverleafFileQ {
+#[schemars(rename = "OverleafFileQuery")]
+pub(crate) struct OverleafFileQ {
     path: String,
     session_id: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct OverleafFileReq {
+#[schemars(rename = "OverleafFileRequest")]
+pub(crate) struct OverleafFileReq {
     path: String,
     session_id: Option<String>,
     #[serde(default)]
@@ -4191,133 +3299,6 @@ struct OverleafFileReq {
     resolve: std::collections::BTreeMap<String, String>,
     #[serde(default)]
     retry: bool,
-}
-
-fn overleaf_link_json(link: Option<&crate::store::OverleafLink>) -> Value {
-    let Some(link) = link else {
-        return Value::Null;
-    };
-    let project = link.project();
-    json!({
-        "projectId": project.id,
-        "host": project.live_host(),
-        "url": project.web_url(),
-    })
-}
-
-fn overleaf_state_json(link: Option<&crate::store::OverleafLink>) -> Value {
-    json!({
-        "hasToken": local::overleaf::token().is_some(),
-        "hasSession": local::overleaf_live::session().is_some(),
-        "link": overleaf_link_json(link),
-    })
-}
-
-async fn overleaf_settings() -> ApiResult {
-    blocking_api(move || {
-        Ok(Json(json!({
-            "hasToken": local::overleaf::token().is_some(),
-            "hasSession": local::overleaf_live::session().is_some(),
-        })))
-    })
-    .await
-}
-
-#[derive(Deserialize)]
-struct SetOverleafTokenReq {
-    token: String,
-}
-
-async fn set_overleaf_token(Json(req): Json<SetOverleafTokenReq>) -> ApiResult {
-    blocking_api(move || {
-        let token = req.token.trim().to_string();
-        if token.is_empty() {
-            return Err(bad_request("token is required"));
-        }
-        // A newline would add a second field to the credential line the helper
-        // feeds git.
-        if token
-            .chars()
-            .any(|c| c.is_whitespace() || c.is_control() || !c.is_ascii())
-        {
-            return Err(bad_request(
-                "That does not look like an Overleaf token — it has spaces, line breaks, or characters a token does not contain. Copy it again from Overleaf's Account Settings.",
-            ));
-        }
-        local::overleaf::set_token(&token)?;
-        Ok(Json(json!({ "hasToken": true })))
-    })
-    .await
-}
-
-async fn delete_overleaf_token() -> ApiResult {
-    blocking_api(move || {
-        local::overleaf::clear_token()?;
-        Ok(Json(json!({ "hasToken": false })))
-    })
-    .await
-}
-
-#[derive(Deserialize)]
-struct SetOverleafSessionReq {
-    session: String,
-    #[serde(default)]
-    host: Option<String>,
-}
-
-async fn set_overleaf_session(Json(req): Json<SetOverleafSessionReq>) -> ApiResult {
-    blocking_api(move || {
-        let host = req.host.as_deref().unwrap_or(local::overleaf::CLOUD_HOST);
-        local::overleaf_live::set_session(host, &req.session).map_err(bad_request)?;
-        Ok(Json(json!({ "hasSession": true })))
-    })
-    .await
-}
-
-async fn delete_overleaf_session() -> ApiResult {
-    blocking_api(move || {
-        local::overleaf_live::clear_session()?;
-        Ok(Json(json!({ "hasSession": false })))
-    })
-    .await
-}
-
-#[derive(Deserialize)]
-struct ImportOverleafSessionReq {
-    #[serde(default)]
-    host: Option<String>,
-}
-
-async fn import_overleaf_session(Json(req): Json<ImportOverleafSessionReq>) -> ApiResult {
-    blocking_api(move || {
-        let host = req
-            .host
-            .as_deref()
-            .unwrap_or(local::overleaf::CLOUD_HOST)
-            .to_string();
-        if !local::browser_cookies::SUPPORTED {
-            return Err(bad_request(
-                "Importing from a browser works on macOS only. Paste the cookie instead.",
-            ));
-        }
-        let imported = local::browser_cookies::import_session(&host)
-            .map_err(bad_request)?
-            .ok_or_else(|| {
-                bad_request(
-                    "No Overleaf session was found in a browser on this machine. Sign in to Overleaf in your browser, or paste the cookie.",
-                )
-            })?;
-        local::overleaf_live::set_session(&host, &imported.cookie).map_err(bad_request)?;
-        Ok(Json(json!({ "hasSession": true, "source": imported.source })))
-    })
-    .await
-}
-
-fn overleaf_live_json(key: &str, status: Option<local::overleaf_live::Status>) -> Value {
-    json!({
-        "key": key,
-        "status": status.map(|status| status.json()),
-    })
 }
 
 struct LiveTarget {
@@ -4356,152 +3337,6 @@ fn overleaf_live_target(
             folder: local::overleaf::folder_of(&rel),
         },
     })
-}
-
-async fn start_overleaf_live(
-    Path(id): Path<String>,
-    Json(req): Json<OverleafFileReq>,
-) -> ApiResult {
-    blocking_api(move || {
-        let target = overleaf_live_target(&id, &req.path, req.session_id.as_deref())?;
-        let (host, cookie) = local::overleaf_live::session()
-            .ok_or_else(|| bad_request("Add an Overleaf session cookie in Settings first."))?;
-        if host != target.project.live_host() {
-            return Err(bad_request(format!(
-                "The saved session cookie is for {host}, but this paper is linked to a project on {}. Add one for that site.",
-                target.project.live_host()
-            )));
-        }
-        let config = local::overleaf_live::Config {
-            project: target.project,
-            dir: target.dir,
-            cookie,
-            scope: target.scope,
-        };
-        let (key, status) = local::overleaf_live::start(config, req.retry);
-        Ok(Json(overleaf_live_json(&key, Some(status))))
-    })
-    .await
-}
-
-async fn stop_overleaf_live(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> ApiResult {
-    blocking_api(move || {
-        let key = overleaf_live_target(&id, &q.path, q.session_id.as_deref())?.key();
-        local::overleaf_live::stop(&key);
-        Ok(Json(overleaf_live_json(&key, None)))
-    })
-    .await
-}
-
-async fn overleaf_link(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> ApiResult {
-    blocking_api(move || {
-        let (rel, ..) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())?;
-        let store = Store::open()?;
-        let link = store.overleaf_link(&id, &rel)?;
-        Ok(Json(overleaf_state_json(link.as_ref())))
-    })
-    .await
-}
-
-async fn link_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>) -> ApiResult {
-    blocking_api(move || {
-        let (rel, _, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
-        let token = local::overleaf::token()
-            .ok_or_else(|| bad_request("Add an Overleaf Git authentication token first."))?;
-        let raw = req.project.unwrap_or_default();
-        let project = local::overleaf::parse_project(&raw).map_err(bad_request)?;
-        local::overleaf::probe(&project, &token).map_err(|e| bad_request(e.to_string()))?;
-        let store = Store::open()?;
-        let link = crate::store::OverleafLink {
-            overleaf_project_id: project.id,
-            host: project.host,
-            head: String::new(),
-            baseline: Default::default(),
-            root: String::new(),
-        };
-        store.set_overleaf_link(&id, &rel, &link)?;
-        local::overleaf_live::stop_dir(paper_dir(&full)?);
-        Ok(Json(overleaf_state_json(Some(&link))))
-    })
-    .await
-}
-
-async fn unlink_overleaf(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> ApiResult {
-    blocking_api(move || {
-        let (rel, _) = validated_project_file_path(&q.path)?;
-        if let Ok(target) = overleaf_live_target(&id, &rel, q.session_id.as_deref()) {
-            local::overleaf_live::stop_dir(&target.dir);
-        }
-        let store = Store::open()?;
-        store.clear_overleaf_link(&id, &rel)?;
-        Ok(Json(overleaf_state_json(None)))
-    })
-    .await
-}
-
-async fn sync_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>) -> ApiResult {
-    blocking_api(move || {
-        let (rel, root, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
-        let (token, link) = linked(&id, &rel)?;
-        let root = root.to_string_lossy().to_string();
-        let baseline = if link.root == root {
-            link.baseline.clone()
-        } else {
-            Default::default()
-        };
-        let project = link.project();
-        let folder = local::overleaf::folder_of(&rel);
-        let mut resolutions = std::collections::BTreeMap::new();
-        for (path, how) in &req.resolve {
-            let how = match how.as_str() {
-                "take-overleaf" => local::overleaf::Resolution::TakeOverleaf,
-                "keep-local" => local::overleaf::Resolution::KeepLocal,
-                other => return Err(bad_request(format!("unknown resolution {other:?}"))),
-            };
-            if let Some(path) = local::overleaf::from_checkout(folder.as_deref(), path) {
-                resolutions.insert(path, how);
-            }
-        }
-        let paused = local::overleaf_live::pause(paper_dir(&full)?);
-        let outcome = local::overleaf::collect(&full).and_then(|payload| {
-            local::overleaf::sync(&payload, &project, &token, &baseline, &resolutions)
-        });
-        if let Ok(outcome) = &outcome {
-            paused.synced(&outcome.baseline);
-        }
-        drop(paused);
-        let outcome = outcome.map_err(|e| bad_request(e.to_string()))?;
-        let store = Store::open()?;
-        store.set_overleaf_link(
-            &id,
-            &rel,
-            &crate::store::OverleafLink {
-                head: outcome.head.clone(),
-                baseline: outcome.baseline.clone(),
-                root,
-                ..link
-            },
-        )?;
-        Ok(Json(json!({
-            "ok": true,
-            "pulled": local::overleaf::to_checkout(folder.as_deref(), &outcome.pulled),
-            "pushed": local::overleaf::to_checkout(folder.as_deref(), &outcome.pushed),
-            "conflicts": local::overleaf::to_checkout(folder.as_deref(), &outcome.conflicts),
-            "note": outcome.note,
-        })))
-    })
-    .await
-}
-
-async fn overleaf_status(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> ApiResult {
-    blocking_api(move || {
-        let (rel, ..) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())?;
-        let (token, link) = linked(&id, &rel)?;
-        let head = local::overleaf::remote_head(&link.project(), &token)
-            .map_err(|e| bad_request(e.to_string()))?;
-        Ok(Json(json!({ "remoteChanged": head != link.head })))
-    })
-    .await
 }
 
 fn linked(
@@ -4574,43 +3409,6 @@ fn resolve_project_tex(
         return Err(bad_request("path is a directory"));
     }
     Ok((rel, root, full))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CompileLatexReq {
-    path: String,
-    session_id: Option<String>,
-}
-
-async fn compile_project_latex(
-    Path(id): Path<String>,
-    Json(req): Json<CompileLatexReq>,
-) -> ApiResult {
-    blocking_api(move || {
-        let (_, root, full) = resolve_project_tex(&id, &req.path, req.session_id.as_deref())?;
-        if let Some(hint) = local::latex::missing_toolchain(&full) {
-            return Err(bad_request(hint));
-        }
-        let result = local::latex::compile(&full)?;
-        let pdf_path = match result.pdf.as_deref() {
-            Some(pdf) => {
-                Some(api_rel_path(pdf.strip_prefix(&root).map_err(|_| {
-                    anyhow!("compiled PDF landed outside the checkout")
-                })?))
-            }
-            None => None,
-        };
-        Ok(Json(json!({
-            "ok": pdf_path.is_some(),
-            "pdfPath": pdf_path,
-            "engine": result.engine,
-            "note": result.note,
-            "hadErrors": result.had_errors,
-            "log": result.log,
-        })))
-    })
-    .await
 }
 
 enum RawProjectFileSource {
@@ -4704,8 +3502,8 @@ async fn project_raw_file(
     }
 }
 
-#[derive(Deserialize)]
-struct AbsoluteFileQuery {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct AbsoluteFileQuery {
     path: String,
 }
 
@@ -4726,74 +3524,6 @@ fn validated_absolute_file_path(
         return Err(bad_request("path must be absolute"));
     }
     Ok((trimmed.to_string(), resolved))
-}
-
-async fn absolute_file(
-    Query(q): Query<AbsoluteFileQuery>,
-) -> std::result::Result<Json<ProjectFileResponse>, ApiError> {
-    tokio::task::spawn_blocking(move || {
-        use std::io::Read as _;
-        let (display, abs) = validated_absolute_file_path(&q.path)?;
-        let presentation = local::files::presentation_for_path(&display);
-        let full = match crate::paths::canonicalize(&abs) {
-            Ok(p) => p,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Json(ProjectFileResponse::missing(
-                    display,
-                    "abs",
-                    presentation,
-                )))
-            }
-            Err(e) => return Err(ApiError::from(anyhow!("read failed: {e}"))),
-        };
-        if full.is_dir() {
-            return Err(bad_request("path is a directory"));
-        }
-        if !matches!(
-            presentation,
-            local::files::FilePresentation::Text | local::files::FilePresentation::Unknown
-        ) {
-            return Ok(Json(ProjectFileResponse::non_text(
-                display,
-                "abs",
-                presentation,
-            )));
-        }
-        let file = match std::fs::File::open(&full) {
-            Ok(f) => f,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Json(ProjectFileResponse::missing(
-                    display,
-                    "abs",
-                    presentation,
-                )))
-            }
-            Err(e) => return Err(ApiError::from(anyhow!("read failed: {e}"))),
-        };
-        let mut buf = Vec::new();
-        std::io::Read::take(file, FILE_READ_LIMIT + 1)
-            .read_to_end(&mut buf)
-            .map_err(|e| ApiError::from(anyhow!("read failed: {e}")))?;
-        let truncated = buf.len() as u64 > FILE_READ_LIMIT;
-        buf.truncate(FILE_READ_LIMIT as usize);
-        let (content, binary) = decode_project_file_text(buf, truncated);
-        let presentation = if binary {
-            local::files::FilePresentation::Download
-        } else {
-            local::files::FilePresentation::Text
-        };
-        Ok(Json(ProjectFileResponse::text(
-            display,
-            "abs",
-            content,
-            truncated,
-            binary,
-            presentation,
-            None,
-        )))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))?
 }
 
 async fn absolute_raw_file(
@@ -4834,74 +3564,9 @@ async fn absolute_raw_file(
     .map_err(ApiError::from)
 }
 
-async fn list_artifacts(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let _admission = state.admit_project(&id)?;
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let listing = local::files::list(&project)?;
-        Ok(Json(json!(listing)))
-    })
-    .await
-}
-
-async fn manage_artifact_file(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<ManageFileReq>,
-) -> ApiResult {
-    blocking_api(move || {
-        let _admission = state.admit_project(&id)?;
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let root = local::files::ensure_dir(&project)?;
-        let path = manage_local_file(&root, &req.path, req.action, req.new_name.as_deref(), false)?;
-        Ok(Json(json!({ "ok": true, "path": path })))
-    })
-    .await
-}
-
-#[derive(Deserialize)]
-struct ArtifactPathQuery {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct ArtifactPathQuery {
     path: String,
-}
-
-#[derive(Deserialize)]
-struct ArtifactRevealReq {
-    path: String,
-}
-
-async fn reveal_artifact_file(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<ArtifactRevealReq>,
-) -> ApiResult {
-    blocking_api(move || {
-        let _admission = state.admit_project(&id)?;
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let full = local::files::file_path(&project, &req.path)
-            .map_err(|e| ApiError::from(anyhow!("could not resolve artifact: {e}")))?;
-        crate::editors::reveal_in_file_manager(&full)
-            .map_err(|e| ApiError::from(anyhow!("could not reveal file: {e}")))?;
-        Ok(Json(json!({ "ok": true })))
-    })
-    .await
-}
-
-async fn delete_artifact(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Query(q): Query<ArtifactPathQuery>,
-) -> ApiResult {
-    blocking_api(move || {
-        let _admission = state.admit_project(&id)?;
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        local::files::delete_entry(&project, &q.path)?;
-        Ok(Json(json!({ "ok": true })))
-    })
-    .await
 }
 
 async fn serve_artifact(
@@ -5566,36 +4231,9 @@ async fn restart_after_update(
     Ok(Json(json!({ "restarting": true, "version": version })))
 }
 
-async fn project_ui_state(Path(id): Path<String>) -> ApiResult {
-    tokio::task::spawn_blocking(move || -> ApiResult {
-        let store = Store::open()?;
-        local::resolve::resolve_project(&store, &id)?;
-        Ok(Json(json!(store.project_workspace_state(&id)?)))
-    })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("workspace task failed: {error}")))?
-}
-
-async fn set_project_ui_state(
-    Path(id): Path<String>,
-    Json(workspace): Json<WorkspaceState>,
-) -> ApiResult {
-    workspace.validate().map_err(bad_request)?;
-    tokio::task::spawn_blocking(move || -> ApiResult {
-        let store = Store::open()?;
-        if !store.set_project_workspace_state(&id, &workspace)? {
-            local::resolve::resolve_project(&store, &id)?;
-            return Err(not_found("project"));
-        }
-        Ok(Json(json!(workspace)))
-    })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("workspace task failed: {error}")))?
-}
-
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct StoredAgentSelectionReq {
+pub(crate) struct StoredAgentSelectionReq {
     profile: Option<String>,
     harness: String,
     model: Option<String>,
@@ -6289,16 +4927,6 @@ async fn project_terminal(
             Err(error) => send_terminal_error(&mut socket, anyhow!(error)).await,
         }
     })
-}
-
-async fn close_project_terminal(
-    State(state): State<AppState>,
-    Path((project_id, terminal_id)): Path<(String, String)>,
-) -> ApiResult {
-    if !state.terminals.close(&project_id, &terminal_id).await {
-        return Err(not_found("terminal"));
-    }
-    Ok(Json(json!({ "ok": true })))
 }
 
 fn project_terminal_root(project_id: &str, session_id: Option<&str>) -> Result<std::path::PathBuf> {

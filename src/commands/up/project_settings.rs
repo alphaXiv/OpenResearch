@@ -1,97 +1,5 @@
 use super::*;
-use crate::local::agent_profiles::present;
 use crate::store::{ComputeDefault, SlurmDefaults};
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ProjectSettingsEdit {
-    #[serde(default, deserialize_with = "present")]
-    compute: Option<Option<ComputeDefault>>,
-    #[serde(default, deserialize_with = "present")]
-    agent: Option<Option<StoredAgentSelectionReq>>,
-    #[serde(default, deserialize_with = "present")]
-    disabled_lit_sources: Option<Option<Vec<String>>>,
-    #[serde(default)]
-    slurm: Option<SlurmDefaults>,
-    #[serde(default, deserialize_with = "present")]
-    k8s_namespace: Option<Option<String>>,
-}
-
-pub(super) async fn project_settings(Path(id): Path<String>) -> ApiResult {
-    let store = Store::open()?;
-    store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
-    Ok(Json(json!(store.project_settings(&id)?)))
-}
-
-pub(super) async fn update_project_settings(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(edit): Json<ProjectSettingsEdit>,
-) -> ApiResult {
-    let agent = match edit.agent {
-        Some(Some(mut selection)) => {
-            selection.model = selected_chat_model(
-                &state,
-                &selection.harness,
-                selection.profile.as_deref(),
-                selection.model.as_deref(),
-            )
-            .await
-            .map_err(bad_request)?;
-            Some(Some(
-                stored_agent_selection(selection).map_err(bad_request)?,
-            ))
-        }
-        Some(None) => Some(None),
-        None => None,
-    };
-    let compute = edit
-        .compute
-        .map(|compute| compute.map(compute_default).transpose())
-        .transpose()
-        .map_err(bad_request)?;
-    let disabled_lit_sources = edit
-        .disabled_lit_sources
-        .map(|sources| sources.map(lit_sources).transpose())
-        .transpose()
-        .map_err(bad_request)?;
-
-    let slurm = edit
-        .slurm
-        .map(slurm_defaults)
-        .transpose()
-        .map_err(bad_request)?;
-    let k8s_namespace = edit
-        .k8s_namespace
-        .map(|namespace| namespace.and_then(nonempty).map(k8s_namespace).transpose())
-        .transpose()
-        .map_err(bad_request)?;
-
-    let store = Store::open()?;
-    store
-        .get_local_project(&id)?
-        .ok_or_else(|| not_found("project"))?;
-    let saved = store.update_project_settings(&id, |settings| {
-        if let Some(slurm) = slurm {
-            settings.slurm = slurm;
-        }
-        if let Some(namespace) = k8s_namespace {
-            settings.k8s_namespace = namespace;
-        }
-        if let Some(compute) = compute {
-            settings.compute = compute;
-        }
-        if let Some(agent) = agent {
-            settings.agent = agent;
-        }
-        if let Some(disabled) = disabled_lit_sources {
-            settings.disabled_lit_sources = disabled;
-        }
-    })?;
-    Ok(Json(json!(saved)))
-}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -134,11 +42,11 @@ pub(super) fn compute_default(target: ComputeDefault) -> Result<ComputeDefault> 
     Ok(ComputeDefault { backend, flavor })
 }
 
-fn nonempty(value: String) -> Option<String> {
+pub(super) fn nonempty(value: String) -> Option<String> {
     Some(value.trim().to_string()).filter(|value| !value.is_empty())
 }
 
-fn slurm_defaults(defaults: SlurmDefaults) -> Result<SlurmDefaults> {
+pub(super) fn slurm_defaults(defaults: SlurmDefaults) -> Result<SlurmDefaults> {
     let checked = |flag: &str, value: Option<String>| -> Result<Option<String>> {
         let Some(value) = value.and_then(nonempty) else {
             return Ok(None);
@@ -153,7 +61,7 @@ fn slurm_defaults(defaults: SlurmDefaults) -> Result<SlurmDefaults> {
     })
 }
 
-fn k8s_namespace(namespace: String) -> Result<String> {
+pub(super) fn k8s_namespace(namespace: String) -> Result<String> {
     let label = namespace.len() <= 63
         && namespace
             .bytes()

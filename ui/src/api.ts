@@ -9,7 +9,7 @@ import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
 import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
-import { commands, type AgentIcon, type ReleaseChannel, type ComputeGpus, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
+import { commands, type AgentIcon, type ReleaseChannel, type ComputeGpus, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
 export type { LitSource };
 export type { AgentIcon, AgentIconColor, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
 export type {
@@ -56,6 +56,7 @@ export type {
   VercelSettings,
 } from "./api.gen";
 export type { DiffPayload, LocalExperiment as Experiment, TrackioMetric, TrackioPoint, TrackioPreflight, TrackioRunMetrics, TrackioRuns } from "./api.gen";
+export type { ArtifactEntry, FileActionResult, FilePresentation, LatexCompileResult, LatexEngine, OverleafLink, OverleafSettings, OverleafState, OverleafSyncResult, PaperHit, ProjectArtifacts, ProjectStarterPrompts, PublicProject, PublishedProject, ResolvedPaper, StarterPrompt } from "./api.gen";
 
 export { fmtNumber } from "./i18n";
 
@@ -226,30 +227,9 @@ export interface ProjectPathStatus {
   githubRepo?: string | null;
 }
 
-export interface PaperHit {
-  paperId: string;
-  title: string;
-  snippet?: string | null;
-}
 
-export interface ResolvedPaper {
-  paperId: string;
-  title?: string | null;
-  authors?: string[];
-  publishedAt?: number;
-  repoUrl?: string | null;
-  repoStars?: number | null;
-}
 
-export interface StarterPrompt {
-  title: string;
-  prompt: string;
-}
 
-export interface ProjectStarterPrompts {
-  prompts: StarterPrompt[] | null;
-  blank: boolean;
-}
 
 export interface Instance extends Run {
   projectName?: string;
@@ -310,42 +290,11 @@ export type AbsoluteFile = Omit<ProjectFile, "root">;
 export type FileAction =
   { action: "rename"; newName: string } | { action: "duplicate" | "delete" };
 
-export interface FileActionResult {
-  ok: boolean;
-  path: string;
-}
 
-export interface LatexEngine {
-  engine: string | null;
-  hint: string | null;
-  installCommand: string | null;
-}
 
-export interface LatexCompileResult {
-  ok: boolean;
-  pdfPath: string | null;
-  engine: string;
-  note: string | null;
-  hadErrors: boolean;
-  log: string;
-}
 
-export interface OverleafLink {
-  projectId: string;
-  host: string;
-  url: string;
-}
 
-export interface OverleafState {
-  hasToken: boolean;
-  hasSession: boolean;
-  link: OverleafLink | null;
-}
 
-export interface OverleafSettings {
-  hasToken: boolean;
-  hasSession: boolean;
-}
 
 export interface OverleafLiveStatus {
   state: "connecting" | "live" | "stopped";
@@ -361,13 +310,6 @@ export interface OverleafLive {
 
 export type OverleafResolution = "keep-local" | "take-overleaf";
 
-export interface OverleafSyncResult {
-  ok: boolean;
-  pulled: string[];
-  pushed: string[];
-  conflicts: string[];
-  note: string | null;
-}
 
 export interface CodeTree {
   root: CheckoutRoot;
@@ -606,23 +548,8 @@ export interface OpenResearchSettings {
   error: string | null;
 }
 
-export interface ArtifactEntry {
-  name: string;
-  path: string;
-  isDir: boolean;
-  size: number;
-  modifiedAt: number;
-  presentation?: FilePresentation;
-  children?: ArtifactEntry[];
-}
 
-export type FilePresentation = "image" | "audio" | "video" | "pdf" | "text" | "unknown" | "download";
 
-export interface ProjectArtifacts {
-  dir: string;
-  entries: ArtifactEntry[];
-  truncated: boolean;
-}
 
 export interface FileTextBody {
   content: string;
@@ -1633,22 +1560,7 @@ export interface OpenedSharedProject {
   missingBranches: string[];
 }
 
-export interface PublishedProject {
-  id: string;
-  slug: string;
-  url: string;
-  name: string;
-  byteSize: number;
-  publishedAt: string;
-}
 
-export interface PublicProject {
-  slug: string;
-  url: string;
-  name: string;
-  byteSize: number;
-  publisher: string | null;
-}
 
 export type SharedSource = File | string | { link: string };
 
@@ -1815,7 +1727,7 @@ export function createApi(
   const dismissAnnouncement = (id: string) => cmd.app.dismissAnnouncement({ id });
 
   const getProjectUiState = (projectId: string, signal?: AbortSignal) =>
-    get<ProjectWorkspace | null>(`/api/projects/${encodeURIComponent(projectId)}/ui-state`, signal);
+    cmd.workspace.get(projectId, signal).then((state) => state as ProjectWorkspace | null);
 
   const saveProjectUiState = (projectId: string, state: ProjectWorkspace, keepalive = false) =>
     post<ProjectWorkspace>(`/api/projects/${encodeURIComponent(projectId)}/ui-state`, state, keepalive);
@@ -1846,38 +1758,30 @@ export function createApi(
     cmd.app.completeOnboarding(selection) as Promise<{ project: Project; selection: OnboardingSelection }>;
 
   const getProjectPathStatus = (path = "", signal?: AbortSignal) => {
-    const query = path ? `?path=${encodeURIComponent(path)}` : "";
-    return get<ProjectPathStatus>(`/api/project-path/status${query}`, signal);
+    return cmd.projectPath.status({ path: path || undefined }, signal).then((status) => status as ProjectPathStatus);
   };
 
-  const installGit = () => post<Record<string, never>>("/api/git/install");
+  const installGit = () => cmd.git.install();
 
   const pickProjectFolder = () =>
-    post<{ path: string | null }>("/api/project-path/pick").then((result) => result.path);
+    cmd.projectPath.pick().then((result) => result.path);
 
   const createProject = (body: NewProject): Promise<CreatedProject> => cmd.projects.create(body);
 
   const searchPapers = (q: string, signal?: AbortSignal) =>
-    get<{ papers: PaperHit[] }>(`/api/papers/search?q=${encodeURIComponent(q)}`, signal).then(
-      (r) => r.papers,
-    );
+    cmd.papers.search({ q }, signal).then((r) => r.papers);
 
-  const githubAccount = (signal?: AbortSignal) => get<{ login: string | null }>("/api/github/account", signal);
-  const githubOrganizations = (signal?: AbortSignal) => get<{ organizations: string[] }>("/api/github/organizations", signal);
+  const githubAccount = (signal?: AbortSignal) => cmd.github.account(signal);
+  const githubOrganizations = (signal?: AbortSignal) => cmd.github.organizations(signal);
 
   const githubProjectRepoPreview = (name: string, signal?: AbortSignal) =>
-    get<{ repo: string }>(`/api/github/project-repo-preview?name=${encodeURIComponent(name)}`, signal);
+    cmd.github.repoPreview({ name }, signal);
 
   const repoAccess = (owner: string, repo: string, signal?: AbortSignal) =>
-    get<{ canPush: boolean }>(
-      `/api/github/repo-access?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}`,
-      signal,
-    );
+    cmd.github.repoAccess({ owner, repo }, signal);
 
   const resolvePaper = (id: string, signal?: AbortSignal) =>
-    get<{ paper: ResolvedPaper }>(`/api/papers/resolve?id=${encodeURIComponent(id)}`, signal).then(
-      (r) => r.paper,
-    );
+    cmd.papers.resolve({ id }, signal).then((r) => r.paper);
 
   const createScratchProject = () => cmd.projects.scratch().then((r) => r.project);
 
@@ -1901,7 +1805,7 @@ export function createApi(
     path?: string;
     locale: string;
     starterAgent?: Pick<AgentSelection, "harness" | "model" | "profile">;
-  }) => post<{ ok: boolean }>("/api/projects/starter-prompts/prewarm", body);
+  }) => cmd.starterPrompts.prewarm(body);
 
   const getProjectStarterPrompts = (
     projectId: string,
@@ -1911,10 +1815,7 @@ export function createApi(
     profile: string | null,
     signal?: AbortSignal,
   ) =>
-    get<ProjectStarterPrompts>(
-      `/api/projects/${projectId}/starter-prompts?${new URLSearchParams({ harness, ...(model ? { model } : {}), ...(profile ? { profile } : {}), locale })}`,
-      signal,
-    );
+    cmd.starterPrompts.get(projectId, { harness, model: model || undefined, profile: profile || undefined, locale }, signal);
 
   const deleteProject = (projectId: string, deleteArtifacts = false) =>
     cmd.projects.delete(projectId, { deleteArtifacts }).then((r) => {
@@ -1968,13 +1869,10 @@ export function createApi(
   const getExperimentDiff = (experimentId: string, signal?: AbortSignal) => cmd.experiments.diff(experimentId, signal);
 
   const getProjectFile = (projectId: string, path: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
-    get<ProjectFile>(
-      `/api/projects/${projectId}/file?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
-      signal,
-    );
+    cmd.files.get(projectId, { path, sessionId: opts.sessionId || undefined, ref: opts.ref || undefined }, signal).then((file) => file as ProjectFile);
 
   const getAbsoluteFile = (path: string, signal?: AbortSignal) =>
-    get<AbsoluteFile>(`/api/files/abs?path=${encodeURIComponent(path)}`, signal);
+    cmd.files.absolute({ path }, signal).then((file): AbsoluteFile => file);
 
   const saveProjectFile = (
     projectId: string,
@@ -1982,10 +1880,8 @@ export function createApi(
     content: string,
     opts: { sessionId?: string; expectedVersion: string },
   ) =>
-    put<{ ok: boolean; root: CheckoutRoot; bytesWritten: number; version: string }>(
-      `/api/projects/${projectId}/file`,
-      { path, content, sessionId: opts.sessionId, expectedVersion: opts.expectedVersion },
-    );
+    cmd.files.write(projectId, { path, content, sessionId: opts.sessionId, expectedVersion: opts.expectedVersion })
+      .then((saved) => saved as { ok: boolean; root: CheckoutRoot; bytesWritten: number; version: string });
 
   const manageProjectFile = (
     projectId: string,
@@ -1993,7 +1889,7 @@ export function createApi(
     action: FileAction,
     opts: { sessionId?: string } = {},
   ) =>
-    patch<FileActionResult>(`/api/projects/${projectId}/file`, {
+    cmd.files.manage(projectId, {
       path,
       ...action,
       sessionId: opts.sessionId,
@@ -2004,7 +1900,7 @@ export function createApi(
     path: string,
     opts: { sessionId?: string } = {},
   ) =>
-    post<{ ok: boolean }>(`/api/projects/${projectId}/file/open`, {
+    cmd.files.open(projectId, {
       path,
       sessionId: opts.sessionId,
     });
@@ -2017,95 +1913,86 @@ export function createApi(
     path: string,
     opts: { sessionId?: string } = {},
   ) =>
-    post<{ ok: boolean }>(`/api/projects/${projectId}/file/reveal`, {
+    cmd.files.reveal(projectId, {
       path,
       sessionId: opts.sessionId,
     });
 
-  const getLatexEngine = (signal?: AbortSignal) => get<LatexEngine>("/api/latex/engine", signal);
+  const getLatexEngine = (signal?: AbortSignal) => cmd.latex.engine(signal);
 
   const compileLatex = (
     projectId: string,
     path: string,
     opts: { sessionId?: string } = {},
   ) =>
-    post<LatexCompileResult>(`/api/projects/${projectId}/file/latex`, {
+    cmd.files.compileLatex(projectId, {
       path,
       sessionId: opts.sessionId,
     });
 
   const getOverleafSettings = (signal?: AbortSignal) =>
-    get<OverleafSettings>("/api/overleaf/settings", signal);
+    cmd.overleaf.settings(signal);
 
   const saveOverleafToken = (token: string) =>
-    post<{ hasToken: boolean }>("/api/overleaf/token", { token });
+    cmd.overleaf.setToken({ token });
 
   const deleteOverleafToken = () =>
-    writeResponse("/api/overleaf/token", { method: "DELETE" }).then((r) => json<{ hasToken: boolean }>(r));
+    cmd.overleaf.deleteToken();
 
   const saveOverleafSession = (session: string, opts: { host?: string } = {}) =>
-    post<{ hasSession: boolean }>("/api/overleaf/session", { session, host: opts.host });
+    cmd.overleaf.setSession({ session, host: opts.host });
 
   const deleteOverleafSession = () =>
-    writeResponse("/api/overleaf/session", { method: "DELETE" }).then((r) =>
-      json<{ hasSession: boolean }>(r),
-    );
+    cmd.overleaf.deleteSession();
 
   const importOverleafSession = (opts: { host?: string } = {}) =>
-    post<{ hasSession: boolean; source: string }>("/api/overleaf/session/import", { host: opts.host });
+    cmd.overleaf.importSession({ host: opts.host }).then((r) => r as { hasSession: boolean; source: string });
 
   const startOverleafLive = (
     projectId: string,
     path: string,
     opts: { sessionId?: string; retry?: boolean } = {},
   ) =>
-    post<OverleafLive>(`/api/projects/${projectId}/file/overleaf/live`, {
+    cmd.overleaf.startLive(projectId, {
       path,
       sessionId: opts.sessionId,
       retry: opts.retry,
-    });
+    }).then((live) => live as OverleafLive);
 
   const stopOverleafLive = (
     projectId: string,
     path: string,
     opts: { sessionId?: string } = {},
   ) =>
-    writeResponse(
-      `/api/projects/${projectId}/file/overleaf/live?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
-      {
-        method: "DELETE",
-      },
-    ).then((r) => json<OverleafLive>(r));
+    cmd.overleaf.stopLive(projectId, { path, sessionId: opts.sessionId || undefined }).then((live) => live as OverleafLive);
 
   const getOverleafState = (
     projectId: string,
     path: string,
     opts: { sessionId?: string } = {},
     signal?: AbortSignal,
-  ) => get<OverleafState>(`/api/projects/${projectId}/file/overleaf?${checkoutQuery(opts, new URLSearchParams({ path }))}`, signal);
+  ) => cmd.overleaf.link(projectId, { path, sessionId: opts.sessionId || undefined }, signal);
 
   const linkOverleaf = (
     projectId: string,
     path: string,
     opts: { project: string; sessionId?: string },
   ) =>
-    post<OverleafState>(`/api/projects/${projectId}/file/overleaf`, {
+    cmd.overleaf.connect(projectId, {
       path,
       project: opts.project,
       sessionId: opts.sessionId,
     });
 
   const unlinkOverleaf = (projectId: string, path: string, opts: { sessionId?: string } = {}) =>
-    writeResponse(`/api/projects/${projectId}/file/overleaf?${checkoutQuery(opts, new URLSearchParams({ path }))}`, {
-      method: "DELETE",
-    }).then((r) => json<OverleafState>(r));
+    cmd.overleaf.unlink(projectId, { path, sessionId: opts.sessionId || undefined });
 
   const syncOverleaf = (
     projectId: string,
     path: string,
     opts: { sessionId?: string; resolve?: Record<string, OverleafResolution> } = {},
   ) =>
-    post<OverleafSyncResult>(`/api/projects/${projectId}/file/overleaf/sync`, {
+    cmd.overleaf.sync(projectId, {
       path,
       sessionId: opts.sessionId,
       resolve: opts.resolve,
@@ -2117,15 +2004,10 @@ export function createApi(
     opts: { sessionId?: string } = {},
     signal?: AbortSignal,
   ) =>
-    get<{ remoteChanged: boolean }>(
-      `/api/projects/${projectId}/file/overleaf/status?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
-      signal,
-    );
+    cmd.overleaf.status(projectId, { path, sessionId: opts.sessionId || undefined }, signal);
 
-  const getCodeTree = (projectId: string, opts: CheckoutRef = {}, signal?: AbortSignal) => {
-    const qs = checkoutQuery(opts).toString();
-    return get<CodeTree>(`/api/projects/${projectId}/code-tree${qs ? `?${qs}` : ""}`, signal);
-  };
+  const getCodeTree = (projectId: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
+    cmd.files.codeTree(projectId, { sessionId: opts.sessionId || undefined, ref: opts.ref || undefined }, signal).then((tree) => tree as CodeTree);
 
   const getSessionWorktree = (sessionId: string, signal?: AbortSignal) =>
     get<SessionWorktree>(`/api/chat/sessions/${sessionId}/worktree`, signal);
@@ -2306,10 +2188,10 @@ export function createApi(
   }) => post<ComputeSettings>("/api/settings/compute/default", body);
 
   const getProjectSettings = (projectId: string, signal?: AbortSignal) =>
-    get<ProjectSettings>(`/api/projects/${encodeURIComponent(projectId)}/settings`, signal);
+    cmd.projectSettings.get(projectId, signal).then((settings) => settings as ProjectSettings);
 
   const updateProjectSettings = (projectId: string, edit: ProjectSettingsEdit) =>
-    patch<ProjectSettings>(`/api/projects/${encodeURIComponent(projectId)}/settings`, edit);
+    cmd.projectSettings.update(projectId, edit).then((settings) => settings as ProjectSettings);
 
   const getPublicNetwork = (signal?: AbortSignal) => cmd.settings.network(signal);
 
@@ -2343,18 +2225,16 @@ export function createApi(
     cmd.account.settings(signal) as Promise<OpenResearchSettings>;
 
   const getArtifacts = (projectId: string, signal?: AbortSignal) =>
-    get<ProjectArtifacts>(`/api/projects/${projectId}/files`, signal);
+    cmd.artifacts.list(projectId, signal);
 
   const deleteArtifact = (projectId: string, path: string) =>
-    writeResponse(`/api/projects/${projectId}/files?path=${encodeURIComponent(path)}`, {
-      method: "DELETE",
-    }).then((r) => json<{ ok: boolean }>(r));
+    cmd.artifacts.delete(projectId, { path });
 
   const manageArtifactFile = (projectId: string, path: string, action: FileAction) =>
-    patch<FileActionResult>(`/api/projects/${projectId}/files`, { path, ...action });
+    cmd.artifacts.manage(projectId, { path, ...action });
 
   const revealArtifactInManager = (projectId: string, path: string) =>
-    post<{ ok: boolean }>(`/api/projects/${projectId}/files/reveal`, { path });
+    cmd.artifacts.reveal(projectId, { path });
 
   const getArtifactFileText = (
     projectId: string,
@@ -2418,21 +2298,21 @@ export function createApi(
     post<Record<string, never>>("/api/harnesses/claude-code/root-full-access");
 
   const getProjectGitStatus = (projectId: string, signal?: AbortSignal) =>
-    get<ProjectGitStatus>(`/api/projects/${projectId}/git`, signal);
+    cmd.git.status(projectId, signal).then((status) => status as ProjectGitStatus);
 
   const initializeProjectGit = (projectId: string) =>
-    post<ProjectGitStatus>(`/api/projects/${projectId}/git/init`);
+    cmd.git.init(projectId).then((status) => status as ProjectGitStatus);
 
   const enableProjectGithub = (projectId: string, organization?: string) =>
-    post<{ project: Project; git: ProjectGitStatus }>(`/api/projects/${projectId}/github`, {
+    cmd.github.enable(projectId, {
       ...(organization ? { organization } : {}),
-    });
+    }).then((r) => r as { project: Project; git: ProjectGitStatus });
 
   const disableProjectGithub = (projectId: string) =>
-    post<{ project: Project; git: ProjectGitStatus }>(`/api/projects/${projectId}/github/disable`);
+    cmd.github.disable(projectId).then((r) => r as { project: Project; git: ProjectGitStatus });
 
   const pushProjectGithub = (projectId: string) =>
-    post<{ project: Project; git: ProjectGitStatus }>(`/api/projects/${projectId}/github/push`);
+    cmd.github.push(projectId).then((r) => r as { project: Project; git: ProjectGitStatus });
 
   async function shareProject(projectId: string, options: ShareChoice) {
     const res = await writeResponse(`/api/projects/${projectId}/share`, {
@@ -2451,17 +2331,16 @@ export function createApi(
   }
 
   const getProjectLink = (projectId: string, signal?: AbortSignal) =>
-    get<{ signedIn: boolean; sharedProject: PublishedProject | null }>(`/api/projects/${projectId}/publish`, signal);
+    cmd.sharing.link(projectId, signal);
 
   async function followOperation<T extends object>(started: T | { operationId: string }, invalidates: string, onProgress?: (progress: OperationProgress) => void): Promise<T> {
     if (!("operationId" in started)) return started;
     const scope = workspaceScope();
-    const path = `/api/operations/${encodeURIComponent(started.operationId)}`;
     let missed = 0;
     for (;;) {
       let status: OperationStatus<T>;
       try {
-        status = await get<OperationStatus<T>>(path);
+        status = (await cmd.operations.get(started.operationId)) as OperationStatus<T>;
         missed = 0;
       } catch (error) {
         if (!(error instanceof ConnectionLostError || error instanceof TypeError)) throw error;
@@ -2486,7 +2365,7 @@ export function createApi(
   };
 
   const getPublicProject = (slug: string, signal?: AbortSignal) =>
-    get<{ sharedProject: PublicProject }>(`/api/shared-projects/${encodeURIComponent(slug)}`, signal);
+    cmd.sharing.get(slug, signal);
 
   const importSharedProject = async (path: string, source: SharedSource, onProgress?: (progress: OperationProgress) => void) => {
     const url = `/api/projects/import?path=${encodeURIComponent(path)}&background=true`;
@@ -2642,8 +2521,7 @@ export function createApi(
     get<{ session: ChatSession }>(`/api/chat/sessions/${sessionId}`).then((r) => r.session);
 
   const closeProjectTerminal = (projectId: string, terminalId: string) =>
-    writeResponse(`/api/projects/${encodeURIComponent(projectId)}/terminals/${encodeURIComponent(terminalId)}`, { method: "DELETE" })
-      .then((r) => json<{ ok: boolean }>(r));
+    cmd.terminals.close(projectId, terminalId);
   const deleteChatSession = (sessionId: string) =>
     writeResponse(`/api/chat/sessions/${sessionId}`, { method: "DELETE" }).then((r) =>
       json<{ ok: boolean }>(r).then((result) => { removeSession(sessionId); return result; }),

@@ -36,15 +36,25 @@ macro_rules! commands {
     };
 }
 
-areas!(projects, settings, compute, app, remote, experiments, runs);
+areas!(
+    projects,
+    settings,
+    compute,
+    app,
+    remote,
+    experiments,
+    runs,
+    files,
+    git
+);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Method {
     Get,
     Post,
     Patch,
-    Delete,
     Put,
+    Delete,
 }
 
 impl Method {
@@ -53,8 +63,8 @@ impl Method {
             Self::Get => "GET",
             Self::Post => "POST",
             Self::Patch => "PATCH",
-            Self::Delete => "DELETE",
             Self::Put => "PUT",
+            Self::Delete => "DELETE",
         }
     }
 
@@ -63,8 +73,8 @@ impl Method {
             Self::Get => MethodFilter::GET,
             Self::Post => MethodFilter::POST,
             Self::Patch => MethodFilter::PATCH,
-            Self::Delete => MethodFilter::DELETE,
             Self::Put => MethodFilter::PUT,
+            Self::Delete => MethodFilter::DELETE,
         }
     }
 
@@ -73,8 +83,8 @@ impl Method {
             Self::Get => reqwest::Method::GET,
             Self::Post => reqwest::Method::POST,
             Self::Patch => reqwest::Method::PATCH,
-            Self::Delete => reqwest::Method::DELETE,
             Self::Put => reqwest::Method::PUT,
+            Self::Delete => reqwest::Method::DELETE,
         }
     }
 }

@@ -500,7 +500,7 @@ pub async fn create_ssh_key(
 
 const MAX_PUBLISHED_PROJECT_BYTES: u64 = 1024 * 1024 * 1024;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishedProject {
     pub id: String,
@@ -512,7 +512,7 @@ pub struct PublishedProject {
     pub published_at: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicProject {
     pub slug: String,
@@ -971,8 +971,9 @@ pub(crate) fn versionless_id(paper_id: &str) -> &str {
         .map_or(paper_id, |i| &paper_id[..i])
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "PaperHit")]
 pub struct FastPaperHit {
     pub paper_id: String,
     pub title: String,
@@ -1005,7 +1006,7 @@ pub async fn search_papers_fast(query: &str) -> Result<Vec<FastPaperHit>> {
     Ok(res.json::<Vec<FastPaperHit>>().await?)
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedPaper {
     pub paper_id: String,
