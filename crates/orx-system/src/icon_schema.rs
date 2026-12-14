@@ -72,3 +72,50 @@ pub fn nullable_project_icon_schema(generator: &mut schemars::SchemaGenerator) -
     let icon = project_icon_schema(generator);
     schemars::json_schema!({ "anyOf": [icon, { "type": "null" }] })
 }
+
+pub fn validate_icon(icon: &Value) -> crate::error::Result<()> {
+    let object = icon
+        .as_object()
+        .ok_or_else(|| anyhow::anyhow!("Choose an icon"))?;
+    let color = object.get("color");
+    let known = color.is_none_or(|color| {
+        color.as_str().is_some_and(|color| {
+            [
+                "gray", "red", "orange", "amber", "green", "teal", "blue", "indigo", "purple",
+                "pink",
+            ]
+            .contains(&color)
+        })
+    });
+    if !known || object.len() != 1 + usize::from(color.is_some()) {
+        anyhow::bail!("Choose an icon and color");
+    }
+    let valid = if let Some(brand) = object.get("brand") {
+        brand == true
+    } else if let Some(glyph) = object.get("glyph") {
+        glyph.as_str().is_some_and(|s| {
+            !s.is_empty()
+                && s.len() <= 40
+                && s.bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        })
+    } else if let Some(emoji) = object.get("emoji") {
+        emoji
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty() && s.chars().count() <= 16)
+    } else if let Some(image) = object.get("image") {
+        image.as_object().is_some_and(|o| o.len() == 2)
+            && matches!(image["type"].as_str(), Some("image/webp" | "image/png"))
+            && image["data"].as_str().is_some_and(|data| {
+                data.len() <= 4 * (65536_usize.div_ceil(3))
+                    && base64::Engine::decode(&base64::engine::general_purpose::STANDARD, data)
+                        .is_ok_and(|bytes| !bytes.is_empty() && bytes.len() <= 65536)
+            })
+    } else {
+        false
+    };
+    if !valid {
+        anyhow::bail!("Choose an icon, emoji, or PNG or WebP image up to 64 KiB");
+    }
+    Ok(())
+}

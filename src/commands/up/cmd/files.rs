@@ -1,7 +1,7 @@
 use super::{Command, Cx, Method};
 use crate::commands::up::{not_found, ApiError};
 use crate::error::Result;
-use orx_projects::commands::files::*;
+pub(crate) use orx_projects::commands::files::*;
 
 commands!(
     WorkingTree,

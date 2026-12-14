@@ -1822,30 +1822,6 @@ async fn import_shared_project(
     .await?)
 }
 
-fn validate_project_icon(icon: &Value) -> std::result::Result<(), ApiError> {
-    let Some(file) = icon.get("file") else {
-        return local::agent_profiles::validate_icon(icon).map_err(bad_request);
-    };
-    let path = file
-        .as_str()
-        .ok_or_else(|| bad_request("Choose an image in the project"))?;
-    let (_, rel_path) = validated_project_file_path(path)?;
-    let image = rel_path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            ["png", "jpg", "jpeg", "gif", "webp", "svg", "ico"]
-                .contains(&ext.to_ascii_lowercase().as_str())
-        });
-    let fields = icon.as_object().map_or(0, serde_json::Map::len);
-    if !image || fields != 1 + usize::from(icon.get("color").is_some()) {
-        return Err(bad_request(
-            "Choose a PNG, JPEG, GIF, WebP, SVG or ICO image in the project",
-        ));
-    }
-    Ok(())
-}
-
 #[derive(Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DeleteProjectQuery {

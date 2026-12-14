@@ -1,6 +1,6 @@
 pub use orx_agents::{alphaxiv_tools, codex, model_routes, native_chats, native_store};
 pub use orx_projects::{
-    agent_skills, files, github, latex_templates, overleaf, overleaf_live, portable_git, skills,
+    agent_skills, files, github, latex_templates, overleaf, overleaf_live, skills,
 };
 pub use orx_turns::acp;
 pub use orx_turns::agent_profiles;

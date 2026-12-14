@@ -3,87 +3,17 @@ use std::collections::{HashMap, HashSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::{Command, Cx, Method};
 use crate::commands::up::{
-    bad_request, delete_project_inner, double_option, push_project_for_sync, validate_project_icon,
-    ApiError, DeleteProjectQuery,
+    bad_request, delete_project_inner, push_project_for_sync, ApiError, DeleteProjectQuery,
 };
 use crate::error::{anyhow, Result};
 use crate::local;
-use crate::local::model::LocalProject;
 use crate::store::Store;
+pub(crate) use orx_projects::commands::projects::*;
 
 commands!(List, Activity, Create, Scratch, Get, Update, Delete, Open);
-
-#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Project {
-    #[serde(flatten)]
-    pub(crate) project: LocalProject,
-    pub(crate) artifacts_dir: String,
-    pub(crate) files_dir: String,
-    pub(crate) path: String,
-    pub(crate) github_enabled: bool,
-    pub(crate) scratch: bool,
-    pub(crate) unnamed: bool,
-    pub(crate) github_url: Option<String>,
-}
-
-impl Project {
-    pub(crate) fn of(project: &LocalProject) -> Self {
-        let dir = local::files::files_dir_display(project);
-        Self {
-            artifacts_dir: dir.clone(),
-            files_dir: dir,
-            path: project.repo_path.clone(),
-            github_enabled: project.github_enabled(),
-            scratch: project.is_scratch(),
-            unnamed: project.is_unnamed_scratch(),
-            github_url: project.github_url(),
-            project: project.clone(),
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-pub(crate) struct ProjectReply {
-    pub(crate) project: Project,
-}
-
-impl ProjectReply {
-    fn of(project: &LocalProject) -> Self {
-        Self {
-            project: Project::of(project),
-        }
-    }
-}
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-pub(crate) struct ProjectList {
-    pub(crate) projects: Vec<Project>,
-}
-
-pub(crate) struct List;
-
-impl Command for List {
-    const NAME: &'static str = "projects.list";
-    const METHOD: Method = Method::Get;
-    const PATH: &'static str = "/api/projects";
-    type Cx = Cx;
-    type Path = ();
-    type Input = ();
-    type Output = ProjectList;
-    type Error = ApiError;
-
-    async fn handle(_: Cx, (): (), (): ()) -> Result<ProjectList, ApiError> {
-        let projects = Store::open()?.list_local_projects()?;
-        Ok(ProjectList {
-            projects: projects.iter().map(Project::of).collect(),
-        })
-    }
-}
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -297,87 +227,6 @@ impl Command for Scratch {
     }
 }
 
-pub(crate) struct Get;
-
-impl Command for Get {
-    const NAME: &'static str = "projects.get";
-    const METHOD: Method = Method::Get;
-    const PATH: &'static str = "/api/projects/{id}";
-    type Cx = Cx;
-    type Path = String;
-    type Input = ();
-    type Output = ProjectReply;
-    type Error = ApiError;
-
-    async fn handle(_: Cx, id: String, (): ()) -> Result<ProjectReply, ApiError> {
-        let project = local::resolve::resolve_project(&Store::open()?, &id)?;
-        Ok(ProjectReply::of(&project))
-    }
-}
-
-#[derive(Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ProjectEdit {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) name: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub(crate) run_command: Option<Option<String>>,
-    #[serde(
-        default,
-        deserialize_with = "double_option",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[schemars(schema_with = "local::agent_profiles::nullable_project_icon_schema")]
-    pub(crate) icon: Option<Option<Value>>,
-}
-
-pub(crate) struct Update;
-
-impl Command for Update {
-    const NAME: &'static str = "projects.update";
-    const METHOD: Method = Method::Patch;
-    const PATH: &'static str = "/api/projects/{id}";
-    type Cx = Cx;
-    type Path = String;
-    type Input = ProjectEdit;
-    type Output = ProjectReply;
-    type Error = ApiError;
-
-    async fn handle(cx: Cx, id: String, req: ProjectEdit) -> Result<ProjectReply, ApiError> {
-        let store = Store::open()?;
-        let id = local::resolve::resolve_project(&store, &id)?.id;
-        let _admission = cx.app().admit_project(&id)?;
-        if req.name.is_none() && req.run_command.is_none() && req.icon.is_none() {
-            return Err(bad_request(
-                "nothing to update: pass name, runCommand or icon",
-            ));
-        }
-        if let Some(Some(icon)) = &req.icon {
-            validate_project_icon(icon)?;
-        }
-        let name = req.name.as_deref().map(str::trim);
-        if name.is_some_and(str::is_empty) {
-            return Err(bad_request("name cannot be empty"));
-        }
-        let run_command = req
-            .run_command
-            .as_ref()
-            .map(|cmd| cmd.as_deref().filter(|c| !c.trim().is_empty()));
-        store.edit_local_project(
-            &id,
-            name,
-            run_command,
-            req.icon.as_ref().map(Option::as_ref),
-        )?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        Ok(ProjectReply::of(&project))
-    }
-}
-
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct DeletedProject {
@@ -407,25 +256,5 @@ impl Command for Delete {
         tokio::spawn(delete_project_inner(cx.app().clone(), id, query))
             .await
             .map_err(|error| ApiError::from(anyhow!("project deletion task failed: {error}")))?
-    }
-}
-
-pub(crate) struct Open;
-
-impl Command for Open {
-    const NAME: &'static str = "projects.open";
-    const METHOD: Method = Method::Post;
-    const PATH: &'static str = "/api/projects/{id}/open";
-    type Cx = Cx;
-    type Path = String;
-    type Input = ();
-    type Output = ProjectReply;
-    type Error = ApiError;
-
-    async fn handle(_: Cx, id: String, (): ()) -> Result<ProjectReply, ApiError> {
-        let store = Store::open()?;
-        store.touch_local_project(&id)?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        Ok(ProjectReply::of(&project))
     }
 }

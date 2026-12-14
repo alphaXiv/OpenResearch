@@ -3110,6 +3110,7 @@ dependencies = [
  "cbc",
  "futures",
  "libc",
+ "orx-account",
  "orx-store",
  "orx-system",
  "pbkdf2",

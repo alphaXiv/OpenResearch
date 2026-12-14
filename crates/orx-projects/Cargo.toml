@@ -11,6 +11,7 @@ dist = false
 anyhow = "1"
 base64 = "0.22"
 futures = "0.3"
+orx-account = { path = "../orx-account" }
 orx-store = { path = "../orx-store" }
 orx-system = { path = "../orx-system" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "http2", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "stream"] }
