@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use crate::local::chat::ChatEvent;
 use crate::local::chat::ChatHost;
-use crate::ui_event::UiEvent;
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
 use runs::watch::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use store::LocalExperiment;
@@ -182,7 +182,7 @@ pub(crate) fn picked_model(
 
 fn emit(host: &ChatHost, chat: &str) {
     match Store::open().and_then(|store| report_json(&store, chat)) {
-        Ok(report) => host.emit(UiEvent::ChatReport {
+        Ok(report) => host.emit(ChatEvent::ChatReport {
             session_id: chat.to_string(),
             report,
         }),

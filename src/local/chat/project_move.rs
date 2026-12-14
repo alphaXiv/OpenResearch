@@ -2,8 +2,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use super::ORX_MESSAGE_PREFIX;
+use crate::local::chat::ChatEvent;
 use crate::local::chat::{session_json, ChatHost};
-use crate::ui_event::UiEvent;
 use agents::api::{OrxDisplay, OrxKind, OrxSource};
 use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
@@ -298,7 +298,9 @@ impl ChatHost {
         for id in sessions {
             if let Ok(Some(session)) = store.get_chat_session(id) {
                 let session = session_json(&session, busy.contains(id));
-                self.emit(UiEvent::ChatSession { session });
+                self.emit(ChatEvent::ChatSession {
+                    session: Box::new(session),
+                });
             }
         }
     }

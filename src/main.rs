@@ -1,5 +1,6 @@
 mod agent_hooks;
 mod browser;
+mod chat_hooks;
 mod commands;
 mod compute_hooks;
 mod config;
@@ -1210,6 +1211,7 @@ fn main() {
     compute::install_hooks(&compute_hooks::Orx);
     runs::install_hooks(&run_hooks::Orx);
     turns::hooks::install_hooks(&turn_hooks::Orx);
+    local::chat::hooks::install_hooks(&chat_hooks::Orx);
     run_cli();
     commands::up::flush_stderr();
 }

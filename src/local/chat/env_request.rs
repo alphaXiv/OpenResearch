@@ -123,7 +123,7 @@ fn save(session: &StoredChatSession, prompt: &WirePrompt, req: &PromptAnswer) ->
         let project = (answer.scope == EnvScope::Project).then_some(session.project_id.as_str());
         match project {
             Some(project) => store.set_project_env(project, &var.name, value)?,
-            None => crate::config::write_synced_env_var(&var.name, value)?,
+            None => system::synced_env::write_synced_env_var(&var.name, value)?,
         }
         if let Some(description) = &var.description {
             store.describe_env(project, &var.name, description, true)?;

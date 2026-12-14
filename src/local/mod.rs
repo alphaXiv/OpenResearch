@@ -30,30 +30,11 @@ pub fn apply_compute_default(
     let (b, f) = resolve_compute_default(
         backend.take(),
         flavor.take(),
-        compute_default(store, project_id)?.map(|target| target.value),
+        projects::compute_default(store, project_id)?.map(|target| target.value),
     );
     *backend = b;
     *flavor = f;
     Ok(())
-}
-
-#[derive(Debug, Clone)]
-pub struct ComputeTarget {
-    pub value: (String, Option<String>),
-    pub project: bool,
-}
-
-pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<ComputeTarget>> {
-    Ok(match store.project_settings(project_id)?.compute {
-        Some(own) => Some(ComputeTarget {
-            value: (own.backend, own.flavor),
-            project: true,
-        }),
-        None => crate::config::compute_default().map(|value| ComputeTarget {
-            value,
-            project: false,
-        }),
-    })
 }
 
 pub fn disabled_lit_sources(

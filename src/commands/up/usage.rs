@@ -97,11 +97,11 @@ async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
         )
         .await;
     drop(sweep);
-    state.chat.emit(UiEvent::UsageChanged {});
+    state.events.emit(UiEvent::UsageChanged {});
 }
 
 async fn readers(state: &AppState) -> Vec<Reader> {
-    let mut events = state.chat.subscribe();
+    let mut events = state.events.subscribe();
     let deadline = tokio::time::Instant::now() + SIGN_IN_CHECK;
     let query = HarnessQuery::default();
     let mut payload = harnesses_payload(state, &query).await;
@@ -231,7 +231,7 @@ impl command::Command for ResetUsage {
 
         let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
         PLANS.read(claimed, agents::codex::host::host()).await;
-        state.chat.emit(UiEvent::UsageChanged {});
+        state.events.emit(UiEvent::UsageChanged {});
 
         let outcome = consumed.map_err(|error| match error {
             AccountError::Unsupported => ApiError(

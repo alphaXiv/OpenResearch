@@ -1,7 +1,7 @@
 use crate::LitSource;
 use account::papers::{
-    fetch_biorxiv, fetch_openalex_work, fetch_paper_github, fetch_paper_markdown, fetch_pubmed,
-    versionless_id, BiorxivDetail, OpenAlexWork, PubmedArticle,
+    alphaxiv_paper_url, fetch_biorxiv, fetch_openalex_work, fetch_paper_github,
+    fetch_paper_markdown, fetch_pubmed, versionless_id, BiorxivDetail, OpenAlexWork, PubmedArticle,
 };
 use system::error::{anyhow, Result};
 
@@ -345,8 +345,4 @@ fn is_archive(s: &str) -> bool {
     s.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
         && s.bytes()
             .all(|b| b.is_ascii_alphabetic() || b == b'-' || b == b'.')
-}
-
-pub(crate) fn alphaxiv_paper_url(id: &str) -> String {
-    format!("https://www.alphaxiv.org/abs/{}", versionless_id(id))
 }

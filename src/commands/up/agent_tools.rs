@@ -1673,7 +1673,7 @@ async fn propose_swarm(
         prev.compute_backend.clone()
     } else {
         let store = Store::open()?;
-        crate::local::compute_default(&store, &caller.project_id)?
+        projects::compute_default(&store, &caller.project_id)?
             .and_then(|target| normalize_swarm_compute_backend(&target.value.0).ok())
     };
 

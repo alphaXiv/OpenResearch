@@ -16,7 +16,7 @@ pub(super) struct ProjectState {
     experiments: usize,
     runs: usize,
     active_runs: usize,
-    compute: Option<super::ComputeTarget>,
+    compute: Option<projects::ComputeTarget>,
     pub(super) instructions: String,
 }
 
@@ -33,7 +33,7 @@ impl ProjectState {
             experiments,
             runs: runs.len(),
             active_runs,
-            compute: super::compute_default(&store, project_id)?,
+            compute: projects::compute_default(&store, project_id)?,
             instructions: super::chat::instructions::read(&super::chat::instructions::path())?
                 .content,
         })
@@ -103,7 +103,7 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
         let source = if account::papers::is_arxiv_id(account::papers::versionless_id(p)) {
             format!("arXiv {p} (https://arxiv.org/abs/{p})")
         } else {
-            format!("{p} ({})", crate::commands::paper::alphaxiv_paper_url(p))
+            format!("{p} ({})", account::papers::alphaxiv_paper_url(p))
         };
         format!(
             "- Paper: {source} — the paper this project starts from; `orx paper {p}` fetches \

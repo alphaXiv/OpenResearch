@@ -7,8 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{broadcast, Mutex, Notify};
 
-use crate::local::chat::ChatHost;
-use crate::ui_event::UiEvent;
+use crate::local::chat::{ChatEvent, ChatHost};
 use agents::api::ORX_MESSAGE_PREFIX;
 use agents::api::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
 use agents::{FailureCause, PermissionMode};
@@ -377,7 +376,7 @@ fn derive_title(explicit: Option<&str>, goal: &str) -> String {
 }
 
 pub fn emit_swarm_updated(chat: &ChatHost, swarm: &StoredSwarm) {
-    chat.emit(UiEvent::SwarmUpdated {
+    chat.emit(ChatEvent::SwarmUpdated {
         swarm_id: swarm.id.to_string(),
         session_id: swarm.session_id.to_string(),
         project_id: swarm.project_id.to_string(),
@@ -1879,7 +1878,10 @@ async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
     let mut cancelled = Vec::new();
     let mut failures = Vec::new();
     for (session, run) in active {
-        match crate::commands::up::api_v2::cancel_run(&run, &cancel_reason, Some(&stop)).await {
+        match crate::local::chat::hooks::hooks()
+            .cancel_run(&run, &cancel_reason, Some(&stop))
+            .await
+        {
             Ok(()) => cancelled.push((session, run.id)),
             Err(error) => failures.push(format!("{}: {error:#}", run.id)),
         }
@@ -2982,7 +2984,7 @@ pub async fn run_coordinator(
     data_dir_move_in_progress: Arc<AtomicBool>,
     data_dir_gate: Arc<Mutex<()>>,
 ) {
-    let mut chats = chat.subscribe();
+    let mut chats = chat.turns.subscribe();
     let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -2993,7 +2995,7 @@ pub async fn run_coordinator(
                 Err(broadcast::error::RecvError::Closed) => return,
             },
             event = chats.recv() => match event {
-                Ok(UiEvent::ChatBusy { busy: false, .. }) => {},
+                Ok(turns::TurnEvent::ChatBusy { busy: false, .. }) => {},
                 Err(broadcast::error::RecvError::Lagged(_)) => {},
                 Err(broadcast::error::RecvError::Closed) => return,
                 _ => continue,

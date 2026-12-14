@@ -4,6 +4,7 @@ pub mod env_request;
 pub(crate) mod events;
 pub(crate) mod forks;
 pub(crate) mod handoff;
+pub mod hooks;
 pub mod instructions;
 pub mod news;
 pub(crate) mod observer;
@@ -26,7 +27,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
-use tokio::sync::{broadcast, watch, Mutex};
+use tokio::sync::{watch, Mutex};
 
 use crate::local::chat::attachments::{
     is_picture_ext, save_images, without_attachment_tokens, ImageAttachment, SavedAttachment,
@@ -39,7 +40,6 @@ use crate::local::chat::settings::{
     resolve_permission_change, resolve_plan_change, stamp_turn_revisions,
 };
 use crate::local::chat::shell::{pending_shell_exchanges, shell_context};
-use crate::ui_event::UiEvent;
 use agents::api::with_selected_chat_context;
 use agents::api::{
     DeliveryState, EndReason, OrxDisplay, OrxKind, OrxSource, PromptAnswer, SteerMessage,
@@ -60,7 +60,7 @@ use turns::interrupt::StopMode;
 use turns::launch::interrupt_background;
 use turns::slot::{TurnGuard, TurnState};
 use turns::targets::cleanup_session_transcript_artifacts;
-use turns::{adoption, Turns};
+use turns::{adoption, TurnEvent, Turns};
 use turns::{message_event, sink, stored_to_wire};
 
 const IMPORTED_TOOL: &str = "imported";
@@ -334,9 +334,48 @@ fn with_turn_context(
 pub type SessionTeardown =
     Box<dyn Fn(&str) -> futures::future::BoxFuture<'static, ()> + Send + Sync>;
 
+#[derive(Clone, Debug)]
+pub enum ChatEvent {
+    Turn(TurnEvent),
+    ChatSession {
+        session: Box<ChatSessionView>,
+    },
+    ChatSessionDeleted {
+        session_id: String,
+    },
+    ChatQueued {
+        session_id: String,
+        items: Vec<Value>,
+    },
+    ChatBranch {
+        session_id: String,
+        active_leaf_id: Option<String>,
+    },
+    ChatReport {
+        session_id: String,
+        report: Option<report::ReportView>,
+    },
+    SwarmUpdated {
+        swarm_id: String,
+        session_id: String,
+        project_id: String,
+        status: String,
+    },
+    HarnessAuth {
+        harness: String,
+        auth_state: agents::HarnessAuthState,
+    },
+}
+
+impl From<TurnEvent> for ChatEvent {
+    fn from(event: TurnEvent) -> Self {
+        ChatEvent::Turn(event)
+    }
+}
+
 pub struct ChatHost {
     pub(crate) turns: Arc<Turns>,
-    events: broadcast::Sender<UiEvent>,
+    forward: Arc<dyn Fn(ChatEvent) + Send + Sync>,
     pub(crate) harnesses: Arc<Mutex<Option<(std::time::Instant, Value)>>>,
     pub(crate) recovery_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     pub(crate) submission_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -656,7 +695,7 @@ impl Drop for SessionDeletionLease {
 }
 
 impl ChatHost {
-    pub fn new() -> Arc<Self> {
+    pub fn new(forward: impl Fn(ChatEvent) + Send + Sync + 'static) -> Arc<Self> {
         agents::native_store::opencode_database::provide_chat_sessions(|| {
             sink::native_sessions("opencode")
         });
@@ -671,16 +710,14 @@ impl ChatHost {
                 }
             }
         }
-        let (events, _) = broadcast::channel(256);
-        let forward = events.clone();
+        let forward: Arc<dyn Fn(ChatEvent) + Send + Sync> = Arc::new(forward);
+        let turn_events = forward.clone();
         Arc::new_cyclic(|chat: &std::sync::Weak<ChatHost>| Self {
             turns: Arc::new(Turns::new(
                 chat.clone(),
-                Box::new(move |event| {
-                    let _ = forward.send(event.into());
-                }),
+                Box::new(move |event| turn_events(ChatEvent::Turn(event))),
             )),
-            events,
+            forward,
             harnesses: Arc::new(Mutex::new(None)),
             recovery_locks: Mutex::new(HashMap::new()),
             submission_locks: Mutex::new(HashMap::new()),
@@ -724,12 +761,8 @@ impl ChatHost {
         self.turns.up_port.get().copied()
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<UiEvent> {
-        self.events.subscribe()
-    }
-
-    pub fn emit(&self, event: impl Into<UiEvent>) {
-        let _ = self.events.send(event.into());
+    pub fn emit(&self, event: impl Into<ChatEvent>) {
+        (self.forward)(event.into());
     }
 
     pub async fn shutdown_harnesses(&self) {
@@ -1762,8 +1795,8 @@ impl ChatHost {
                     drop(turns);
                     self.emit_queued(session_id);
                     if let Some(session) = store.get_chat_session(session_id)? {
-                        self.emit(UiEvent::ChatSession {
-                            session: session_json(&session, busy),
+                        self.emit(ChatEvent::ChatSession {
+                            session: Box::new(session_json(&session, busy)),
                         });
                     }
                     return Ok(TurnSubmission::Queued(client_turn_id));
@@ -2048,7 +2081,7 @@ impl ChatHost {
             }
             with_turn_context(
                 session.goal.as_deref(),
-                super::demo::turn_context(&project.id),
+                hooks::hooks().demo_turn_context(&project.id),
                 shell_context.as_deref(),
                 expanded,
             )
@@ -2219,8 +2252,8 @@ impl ChatHost {
             .ok()
             .flatten()
             .unwrap_or(session);
-        self.emit(UiEvent::ChatSession {
-            session: session_json(&session, true),
+        self.emit(ChatEvent::ChatSession {
+            session: Box::new(session_json(&session, true)),
         });
         self.turns.emit_busy(session_id, true, delegator);
         let title = title_seed.map(|seed| {
@@ -2447,8 +2480,8 @@ impl ChatHost {
             ResumeAction::Nothing => {
                 self.turns.resolve_prompt_card(&req);
                 if let Ok(Some(session)) = Store::open()?.get_chat_session(&req.session_id) {
-                    self.emit(UiEvent::ChatSession {
-                        session: session_json(&session, false),
+                    self.emit(ChatEvent::ChatSession {
+                        session: Box::new(session_json(&session, false)),
                     });
                 }
                 Ok(())
@@ -2474,8 +2507,8 @@ impl ChatHost {
     ) -> Option<StoredChatSession> {
         let session = session?;
         let busy = self.turns.is_busy(&session.id).await;
-        self.emit(UiEvent::ChatSession {
-            session: self.session_json(&session, busy).await,
+        self.emit(ChatEvent::ChatSession {
+            session: Box::new(self.session_json(&session, busy).await),
         });
         if self
             .turns
@@ -2559,7 +2592,7 @@ impl ChatHost {
         store.delete_chat_session(session_id)?;
         drop(native_deletion);
         agents::end_session(session_id, EndReason::Deleted).await;
-        self.emit(UiEvent::ChatSessionDeleted {
+        self.emit(ChatEvent::ChatSessionDeleted {
             session_id: session_id.to_string(),
         });
         if let Some(companion_id) = preserved_companion_id {

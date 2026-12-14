@@ -203,6 +203,10 @@ pub fn versionless_id(paper_id: &str) -> &str {
         .map_or(paper_id, |i| &paper_id[..i])
 }
 
+pub fn alphaxiv_paper_url(id: &str) -> String {
+    format!("https://www.alphaxiv.org/abs/{}", versionless_id(id))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FastPaperHit {

@@ -2,6 +2,9 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
 
+use tokio::sync::broadcast;
+
+use crate::local::chat::ChatEvent;
 use crate::local::datadir::{MoveOutcome, MoveProgress};
 use agents::api::{ContextUsage, WireMessage};
 use agents::HarnessAuthState;
@@ -131,6 +134,68 @@ impl From<TurnEvent> for UiEvent {
             TurnEvent::ChatUsage { session_id, usage } => UiEvent::ChatUsage { session_id, usage },
             TurnEvent::UsageChanged {} => UiEvent::UsageChanged {},
         }
+    }
+}
+
+impl From<ChatEvent> for UiEvent {
+    fn from(event: ChatEvent) -> Self {
+        match event {
+            ChatEvent::Turn(event) => event.into(),
+            ChatEvent::ChatSession { session } => UiEvent::ChatSession { session: *session },
+            ChatEvent::ChatSessionDeleted { session_id } => {
+                UiEvent::ChatSessionDeleted { session_id }
+            }
+            ChatEvent::ChatQueued { session_id, items } => {
+                UiEvent::ChatQueued { session_id, items }
+            }
+            ChatEvent::ChatBranch {
+                session_id,
+                active_leaf_id,
+            } => UiEvent::ChatBranch {
+                session_id,
+                active_leaf_id,
+            },
+            ChatEvent::ChatReport { session_id, report } => {
+                UiEvent::ChatReport { session_id, report }
+            }
+            ChatEvent::SwarmUpdated {
+                swarm_id,
+                session_id,
+                project_id,
+                status,
+            } => UiEvent::SwarmUpdated {
+                swarm_id,
+                session_id,
+                project_id,
+                status,
+            },
+            ChatEvent::HarnessAuth {
+                harness,
+                auth_state,
+            } => UiEvent::HarnessAuth {
+                harness,
+                auth_state,
+            },
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct UiEvents(broadcast::Sender<UiEvent>);
+
+impl Default for UiEvents {
+    fn default() -> Self {
+        Self(broadcast::channel(256).0)
+    }
+}
+
+impl UiEvents {
+    pub fn subscribe(&self) -> broadcast::Receiver<UiEvent> {
+        self.0.subscribe()
+    }
+
+    pub fn emit(&self, event: impl Into<UiEvent>) {
+        let _ = self.0.send(event.into());
     }
 }
 

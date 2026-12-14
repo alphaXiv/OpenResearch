@@ -9,12 +9,12 @@ use tokio::sync::watch;
 
 use crate::local::chat::attachments::ImageAttachment;
 use crate::local::chat::client_turn_conflict;
+use crate::local::chat::ChatEvent;
 use crate::local::chat::{
     delegation, expand_slash_skills, prepare_project_slash_worktree, turn_request_hash,
     AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments,
     TurnSubmission,
 };
-use crate::ui_event::UiEvent;
 use agents::api::{OrxDisplay, SteerMessage, TextAnnotation};
 use store::StoredQueuedChatMessage;
 use store::{Store, StoredChatSession};
@@ -378,7 +378,7 @@ impl ChatHost {
     }
 
     pub(crate) fn emit_queued(&self, session_id: &str) {
-        self.emit(UiEvent::ChatQueued {
+        self.emit(ChatEvent::ChatQueued {
             session_id: session_id.to_string(),
             items: self.queued_items(session_id),
         });

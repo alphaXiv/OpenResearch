@@ -25,7 +25,7 @@ use crate::commands::remote_host::{DashboardLock, RemoteAuth};
 use crate::commands::up_remote;
 use crate::local;
 use crate::local::chat::ChatHost;
-use crate::ui_event::UiEvent;
+use crate::ui_event::{UiEvent, UiEvents};
 use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, ProjectWorkspace, WorkspaceState};
 use crate::{browser, UpArgs};
@@ -180,10 +180,14 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let agent = agents::opencode::host::host().clone();
     agent.set_model_override(args.model.clone());
     agent.start_reaper();
-    let chat = ChatHost::new();
+    let events = UiEvents::default();
+    let chat = {
+        let events = events.clone();
+        ChatHost::new(move |event| events.emit(event))
+    };
     let harness_fill_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let host_events: Arc<dyn agents::api::HostEvents> = Arc::new(AgentHostEvents {
-        chat: chat.clone(),
+        events: events.clone(),
         fill_in_flight: harness_fill_in_flight.clone(),
     });
     for harness in agents::builtin_agents() {
@@ -209,6 +213,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let state = AppState {
         agent: agent.clone(),
         chat: chat.clone(),
+        events,
         harnesses: chat.harnesses.clone(),
         project_lifecycle,
         project_creation_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -301,7 +306,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     tokio::spawn(publish_sidebar_rows(
         state.clone(),
-        state.chat.subscribe(),
+        state.events.subscribe(),
         engine.bus.subscribe(),
     ));
     tokio::spawn(local::chat::keep_turn_leases(
@@ -335,7 +340,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if !persistent_host && !args.app_window {
         spawn_restart_when_idle(state.clone());
     }
-    let live_events = state.chat.clone();
+    let live_events = state.events.clone();
     projects::overleaf_live::set_event_sink(Box::new(move |event| {
         live_events.emit(match event {
             projects::overleaf_live::LiveEvent::Status { key, status } => {
@@ -910,6 +915,7 @@ async fn persistent_shutdown_signal() {
 struct AppState {
     agent: Arc<AgentHost>,
     chat: Arc<ChatHost>,
+    events: UiEvents,
     harnesses: Arc<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>>,
     project_lifecycle: Arc<ProjectLifecycle>,
     project_creation_lock: Arc<tokio::sync::Mutex<()>>,
@@ -6852,20 +6858,20 @@ fn spawn_agent_preflight(state: AppState) {
 }
 
 struct AgentHostEvents {
-    chat: Arc<ChatHost>,
+    events: UiEvents,
     fill_in_flight: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl agents::api::HostEvents for AgentHostEvents {
     fn auth_changed(&self, harness: &str, auth_state: agents::HarnessAuthState) {
-        self.chat.emit(UiEvent::HarnessAuth {
+        self.events.emit(UiEvent::HarnessAuth {
             harness: harness.to_string(),
             auth_state,
         });
     }
 
     fn catalog_changed(&self) {
-        self.chat.emit(UiEvent::HarnessCatalog {});
+        self.events.emit(UiEvent::HarnessCatalog {});
     }
 
     fn catalog_filling(&self) -> bool {
@@ -7446,6 +7452,7 @@ async fn move_data_dir(
         };
 
     let chat = state.chat.clone();
+    let events = state.events.clone();
     chat.shutdown_harnesses().await;
     turns::adoption::stop_kept(
         |owner| !matches!(owner, Some(remote::keep::Owner::Terminal { .. })),
@@ -7461,7 +7468,7 @@ async fn move_data_dir(
         let _data_dir_guard = data_dir_guard;
         let _move_lock = move_lock;
         use crate::local::datadir::MoveProgress;
-        let chat_for_progress = chat.clone();
+        let events_for_progress = events.clone();
         let last = std::sync::Mutex::new(0i64);
         let on_progress = move |p: MoveProgress| {
             let now = system::now_ms();
@@ -7469,7 +7476,7 @@ async fn move_data_dir(
             let is_edge = p.copied_bytes == 0 || p.copied_bytes >= p.total_bytes;
             if is_edge || now - *guard >= 120 {
                 *guard = now;
-                chat_for_progress.emit(UiEvent::DataDirMoveProgress(p));
+                events_for_progress.emit(UiEvent::DataDirMoveProgress(p));
             }
         };
         let target_for_move = target.clone();
@@ -7482,13 +7489,13 @@ async fn move_data_dir(
             Ok(Ok(outcome)) => {
                 dashboard_locks.lock().unwrap().push(next_lock);
                 chat.shutdown_harnesses().await;
-                chat.emit(UiEvent::DataDirMoveDone(outcome));
+                events.emit(UiEvent::DataDirMoveDone(outcome));
                 reopen.store(true, Ordering::SeqCst);
             }
-            Ok(Err(e)) => chat.emit(UiEvent::DataDirMoveError {
+            Ok(Err(e)) => events.emit(UiEvent::DataDirMoveError {
                 error: e.to_string(),
             }),
-            Err(e) => chat.emit(UiEvent::DataDirMoveError {
+            Err(e) => events.emit(UiEvent::DataDirMoveError {
                 error: format!("move task panicked: {e}"),
             }),
         }
@@ -8767,7 +8774,7 @@ impl command::Command for SetUiState {
         .map_err(|error| ApiError::from(anyhow!("UI state task failed: {error}")))?
         .map_err(bad_request)?;
         if switched {
-            state.chat.emit(UiEvent::HarnessCatalog {});
+            state.events.emit(UiEvent::HarnessCatalog {});
         }
         Ok(crate::workspace_state::UiState(saved))
     }
@@ -10330,7 +10337,7 @@ async fn recheck_opencode(state: &AppState) {
         if let Some(info) = agents::detect_harness("opencode").await {
             publish_harness(&state, &info).await;
         }
-        state.chat.emit(UiEvent::HarnessCatalog {});
+        state.events.emit(UiEvent::HarnessCatalog {});
     });
 }
 
@@ -10865,7 +10872,7 @@ fn enqueue_claude_catalog(
                 object.remove("agentNote");
             }
             drop(cache);
-            state.chat.emit(UiEvent::HarnessCatalog {});
+            state.events.emit(UiEvent::HarnessCatalog {});
         }
     });
 }
@@ -11082,7 +11089,7 @@ impl command::Command for AllowClaudeRootFullAccess {
     async fn handle(cx: command::Cx, (): (), (): ()) -> std::result::Result<Empty, ApiError> {
         system::settings::set_claude_root_full_access(true)
             .map_err(|e| anyhow!("could not save the full access confirmation: {e}"))?;
-        cx.state.chat.emit(UiEvent::HarnessCatalog {});
+        cx.state.events.emit(UiEvent::HarnessCatalog {});
         Ok(Empty {})
     }
 }
@@ -11117,7 +11124,7 @@ impl command::Command for CreateAgentProfile {
         .await
         .map_err(|e| anyhow!("Agent account creation failed: {e}"))?
         .map_err(bad_request)?;
-        cx.state.chat.emit(UiEvent::HarnessCatalog {});
+        cx.state.events.emit(UiEvent::HarnessCatalog {});
         Ok(CreatedId { id })
     }
 }
@@ -11158,7 +11165,7 @@ async fn remove_harness_install(state: AppState, id: String) -> std::result::Res
             let result = agents::managed::uninstall(&id).await;
 
             *state.harnesses.lock().await = None;
-            state.chat.emit(UiEvent::HarnessCatalog {});
+            state.events.emit(UiEvent::HarnessCatalog {});
 
             result
         })
@@ -11204,7 +11211,7 @@ impl command::Command for EditAgent {
         if relabels {
             recheck_opencode(&state).await;
         } else {
-            state.chat.emit(UiEvent::HarnessCatalog {});
+            state.events.emit(UiEvent::HarnessCatalog {});
         }
         Ok(Empty {})
     }
@@ -11257,7 +11264,7 @@ impl command::Command for DeleteAgentProfile {
             .await
             .map_err(|e| anyhow!("Agent account removal failed: {e}"))?
             .map_err(bad_request)?;
-        cx.state.chat.emit(UiEvent::HarnessCatalog {});
+        cx.state.events.emit(UiEvent::HarnessCatalog {});
         Ok(OK)
     }
 }
@@ -11531,7 +11538,7 @@ async fn publish_harness(state: &AppState, info: &agents::HarnessInfo) {
     if let Some(catalog) = catalog {
         enqueue_claude_catalog(state.clone(), cached_at, catalog);
     }
-    state.chat.emit(UiEvent::HarnessCatalog {});
+    state.events.emit(UiEvent::HarnessCatalog {});
 }
 
 async fn seed_harnesses_locked(
@@ -11618,7 +11625,7 @@ async fn finish_harnesses_payload(
 fn emit_auth_announcement(state: &AppState, announce: Option<agents::claude::AuthSnapshot>) {
     if let Some(snap) = announce {
         if agents::claude::host().claim_auth_announcement(snap.generation) {
-            state.chat.emit(UiEvent::HarnessAuth {
+            state.events.emit(UiEvent::HarnessAuth {
                 harness: "claude-code".to_string(),
                 auth_state: snap.state,
             });
@@ -11722,7 +11729,7 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
                 ordered.push((index, info));
                 continue;
             }
-            state.chat.emit(UiEvent::HarnessCatalog {});
+            state.events.emit(UiEvent::HarnessCatalog {});
             if first_ready_ms.is_none()
                 && info.agent_ready
                 && (info.id != "claude-code"
@@ -11783,7 +11790,7 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
         if let (Some(catalog), Some(at)) = (catalog, catalog_at) {
             enqueue_claude_catalog(state.clone(), at, catalog);
         }
-        state.chat.emit(UiEvent::HarnessCatalog {});
+        state.events.emit(UiEvent::HarnessCatalog {});
         emit_auth_announcement(&state, announce);
     });
 }
@@ -11951,7 +11958,7 @@ async fn publish_sidebar_rows(
         }
         let _data_dir_guard = state.data_dir_gate.lock().await;
         if changes.lagged {
-            state.chat.emit(UiEvent::ResyncRequired {});
+            state.events.emit(UiEvent::ResyncRequired {});
             continue;
         }
         let busy = state.chat.turns.busy_sessions().await;
@@ -11961,7 +11968,7 @@ async fn publish_sidebar_rows(
                 eprintln!(
                     "orx up: could not read chats' background work for the sidebar: {error:#}"
                 );
-                state.chat.emit(UiEvent::ResyncRequired {});
+                state.events.emit(UiEvent::ResyncRequired {});
                 continue;
             }
         };
@@ -12025,10 +12032,10 @@ async fn publish_sidebar_rows(
         .map_err(anyhow::Error::from)
         .and_then(|batch| batch);
         match batch {
-            Ok(batch) => state.chat.emit(batch),
+            Ok(batch) => state.events.emit(batch),
             Err(error) => {
                 eprintln!("orx up: could not read changed sidebar rows: {error:#}");
-                state.chat.emit(UiEvent::ResyncRequired {});
+                state.events.emit(UiEvent::ResyncRequired {});
             }
         }
     }
@@ -13472,7 +13479,7 @@ impl command::Command for UpdateChatSession {
             state.chat.emit_session(Some(session.clone())).await;
             if let Some(parent) = parent {
                 state
-                    .chat
+                    .events
                     .emit(UiEvent::ChatBackground { session_id: parent });
             }
             session
@@ -14633,7 +14640,7 @@ async fn events(State(state): State<AppState>) -> Response {
         event_loop(tx, runs).await;
         drop(client);
     });
-    tokio::spawn(forward_chat_events(state.chat.subscribe(), chat));
+    tokio::spawn(forward_chat_events(state.events.subscribe(), chat));
     let stream = futures::stream::unfold(rx, |mut rx| async move {
         loop {
             let event = rx.recv().await?;

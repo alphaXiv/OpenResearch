@@ -4,8 +4,8 @@ use std::sync::{Arc, Weak};
 use async_trait::async_trait;
 use serde_json::Value;
 
+use crate::local::chat::ChatEvent;
 use crate::local::chat::ChatHost;
-use crate::ui_event::UiEvent;
 use agents::api::{
     NativeConfiguration, OrxDisplay, PermissionDecision, SessionEvents, UsageEvent, WirePart,
 };
@@ -260,7 +260,7 @@ impl SessionEvents for ChatEvents {
 
     fn background_changed(&self) {
         if let Some(host) = self.host.upgrade() {
-            host.emit(UiEvent::ChatBackground {
+            host.emit(turns::TurnEvent::ChatBackground {
                 session_id: self.session_id.clone(),
             });
         }
@@ -275,7 +275,7 @@ impl SessionEvents for ChatEvents {
 
     fn auth_changed(&self, state: HarnessAuthState) {
         if let Some(host) = self.host.upgrade() {
-            host.emit(UiEvent::HarnessAuth {
+            host.emit(ChatEvent::HarnessAuth {
                 harness: self.harness.clone(),
                 auth_state: state,
             });
@@ -393,8 +393,8 @@ impl ChatEvents {
             self.host.upgrade(),
             store.get_chat_session(&self.session_id),
         ) {
-            host.emit(crate::ui_event::UiEvent::ChatSession {
-                session: crate::local::chat::session_json(&session, busy),
+            host.emit(ChatEvent::ChatSession {
+                session: Box::new(crate::local::chat::session_json(&session, busy)),
             });
         }
     }

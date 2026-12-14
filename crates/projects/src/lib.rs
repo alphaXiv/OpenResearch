@@ -22,6 +22,25 @@ use system::now_ms;
 
 pub use hooks::{install_hooks, Hooks, SkillAgent};
 
+#[derive(Debug, Clone)]
+pub struct ComputeTarget {
+    pub value: (String, Option<String>),
+    pub project: bool,
+}
+
+pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<ComputeTarget>> {
+    Ok(match store.project_settings(project_id)?.compute {
+        Some(own) => Some(ComputeTarget {
+            value: (own.backend, own.flavor),
+            project: true,
+        }),
+        None => system::settings::compute_default().map(|value| ComputeTarget {
+            value,
+            project: false,
+        }),
+    })
+}
+
 pub fn slugify(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars().flat_map(char::to_lowercase) {

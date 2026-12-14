@@ -6,11 +6,11 @@ use crate::local::chat::attachments::{
     attachment_path, attachments_dir, stays_in_attachments_dir, SavedAttachment,
 };
 use crate::local::chat::switch::fresh_branches;
+use crate::local::chat::ChatEvent;
 use crate::local::chat::{
     handoff, AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission,
     TurnAttachments, TurnSubmission,
 };
-use crate::ui_event::UiEvent;
 use agents::api::{TextAnnotation, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
@@ -121,7 +121,7 @@ impl ChatHost {
         } else if let Some(native) = &rewind {
             store.set_chat_session_native_id(session_id, native.as_deref())?;
         }
-        self.emit(UiEvent::ChatBranch {
+        self.emit(ChatEvent::ChatBranch {
             session_id: session_id.to_string(),
             active_leaf_id: leaf,
         });
@@ -153,7 +153,7 @@ impl ChatHost {
             }
             let _ =
                 store.set_chat_session_active_leaf(session_id, session.active_leaf_id.as_deref());
-            self.emit(UiEvent::ChatBranch {
+            self.emit(ChatEvent::ChatBranch {
                 session_id: session_id.to_string(),
                 active_leaf_id: session.active_leaf_id,
             });
@@ -205,7 +205,7 @@ impl ChatHost {
                 });
             store.set_chat_session_native_id(session_id, resume.as_deref())?;
         }
-        self.emit(UiEvent::ChatBranch {
+        self.emit(ChatEvent::ChatBranch {
             session_id: session_id.to_string(),
             active_leaf_id: Some(tip.id.clone()),
         });

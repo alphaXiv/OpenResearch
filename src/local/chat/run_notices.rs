@@ -8,12 +8,12 @@ use crate::local::chat::{
     is_client_turn_conflict, turn_request_hash, AnnotatedText, ChatHost, RecoveryOverrides,
     SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments, TurnSubmission,
 };
-use crate::ui_event::UiEvent;
 use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 use turns::ctx::TurnOverrides;
 use turns::slot::{TurnGuard, TurnState};
+use turns::TurnEvent;
 
 #[derive(Debug)]
 pub(crate) struct PermanentRunNoticeError(String);
@@ -273,7 +273,7 @@ pub(crate) async fn process_run_notices(
     store.expire_run_notice_batches(now_ms())?;
     store.retire_unadmitted_flag_wakes(now_ms())?;
     for run in store.retire_unconfirmed_flag_wakes(None, now_ms())? {
-        crate::commands::up::api_v2::flag_changed(run);
+        crate::local::chat::hooks::hooks().flag_changed(run);
     }
     if let Err(error) = runs::flags::follow_up_flags(&store, now_ms()) {
         eprintln!("orx up: run notices: following up flags: {error:#}");
@@ -365,7 +365,7 @@ pub async fn watch_run_notices(
     data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
 ) {
-    let mut chats = chat.subscribe();
+    let mut chats = chat.turns.subscribe();
     let mut busy: HashSet<String> = chat.turns.busy_sessions().await.into_iter().collect();
     let mut sweep = tokio::time::interval(Duration::from_secs(60));
     loop {
@@ -377,11 +377,11 @@ pub async fn watch_run_notices(
                 _ => continue,
             },
             event = chats.recv() => match event {
-                Ok(UiEvent::ChatBusy { session_id, busy: true }) => {
+                Ok(TurnEvent::ChatBusy { session_id, busy: true }) => {
                     busy.insert(session_id);
                     continue;
                 },
-                Ok(UiEvent::ChatBusy { session_id, busy: false }) => {
+                Ok(TurnEvent::ChatBusy { session_id, busy: false }) => {
                     if !busy.remove(&session_id) {
                         continue;
                     }
