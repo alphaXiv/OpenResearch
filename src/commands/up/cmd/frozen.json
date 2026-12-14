@@ -1,88 +1,425 @@
 {
   "routes": [
     {
+      "server": "dashboard",
       "method": "GET",
-      "path": "/api/health"
+      "path": "/api/health",
+      "input": [],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/Health"
+        }
+      }
     },
     {
+      "server": "dashboard",
       "method": "GET",
-      "path": "/api/v2/hello"
+      "path": "/api/v2/hello",
+      "input": [
+        {
+          "in": "query",
+          "schema": {
+            "$ref": "#/inputs/HelloQuery"
+          }
+        }
+      ],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/Hello"
+        }
+      }
     },
     {
+      "server": "dashboard",
       "method": "ANY",
-      "path": "/api/v2/{*rest}"
+      "path": "/api/v2/{*rest}",
+      "input": [],
+      "output": {
+        "status": 409,
+        "body": {
+          "$ref": "#/outputs/Message"
+        }
+      }
     },
     {
+      "server": "dashboard",
       "method": "GET",
-      "path": "/api/pending-work"
+      "path": "/api/pending-work",
+      "input": [],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/PendingWork"
+        }
+      }
     },
     {
+      "server": "dashboard",
       "method": "POST",
-      "path": "/api/internal/permissions"
+      "path": "/api/internal/permissions",
+      "input": [
+        {
+          "in": "body",
+          "schema": {
+            "$ref": "#/inputs/BridgePermissionReq"
+          }
+        }
+      ],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/PermissionDecision"
+        }
+      }
     },
     {
+      "server": "dashboard",
       "method": "POST",
-      "path": "/api/internal/mcp"
+      "path": "/api/internal/mcp",
+      "input": [
+        {
+          "in": "body",
+          "schema": {
+            "$ref": "#/inputs/AgentToolRequest"
+          }
+        }
+      ],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/AgentToolReply"
+        }
+      }
     },
     {
+      "server": "dashboard",
       "method": "GET",
-      "path": "/api/app-window"
+      "path": "/api/app-window",
+      "input": [],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/AppWindowState"
+        }
+      }
     },
     {
+      "server": "dashboard",
       "method": "POST",
-      "path": "/api/app-window/quit"
+      "path": "/api/app-window/quit",
+      "input": [],
+      "output": {
+        "status": 204
+      }
     },
     {
+      "server": "dashboard",
       "method": "GET",
-      "path": "/_orx/runtime"
+      "path": "/_orx/runtime",
+      "input": [],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/Runtime"
+        }
+      }
     },
     {
+      "server": "dashboard",
       "method": "ANY",
-      "path": "/_orx/workspaces/{id}/{*path}"
+      "path": "/_orx/workspaces/{id}/{*path}",
+      "input": [
+        {
+          "in": "proxy"
+        }
+      ],
+      "output": {
+        "kind": "raw"
+      }
     },
     {
+      "server": "dashboard",
       "method": "PUT",
-      "path": "/_orx/alphaxiv"
+      "path": "/_orx/alphaxiv",
+      "input": [
+        {
+          "in": "body",
+          "kind": "bytes"
+        }
+      ],
+      "output": {
+        "status": 204
+      }
     },
     {
+      "server": "dashboard",
       "method": "DELETE",
-      "path": "/_orx/alphaxiv"
+      "path": "/_orx/alphaxiv",
+      "input": [],
+      "output": {
+        "status": 204
+      }
     },
     {
+      "server": "gateway",
       "method": "GET",
-      "path": "/_orx/ssh/connect"
+      "path": "/_orx/runtime",
+      "input": [],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/Runtime"
+        }
+      }
     },
     {
+      "server": "gateway",
       "method": "GET",
-      "path": "/_orx/ssh/repair"
+      "path": "/_orx/ssh/connect",
+      "input": [
+        {
+          "in": "websocket"
+        },
+        {
+          "in": "query",
+          "schema": {
+            "$ref": "#/inputs/SshConnectReq"
+          }
+        }
+      ],
+      "output": {
+        "kind": "raw"
+      }
     },
     {
-      "method": "POST",
-      "path": "/_orx/install"
+      "server": "gateway",
+      "method": "GET",
+      "path": "/_orx/ssh/repair",
+      "input": [
+        {
+          "in": "websocket"
+        }
+      ],
+      "output": {
+        "kind": "raw"
+      }
     },
     {
+      "server": "gateway",
       "method": "POST",
-      "path": "/_orx/update"
+      "path": "/_orx/install",
+      "input": [
+        {
+          "in": "body",
+          "schema": {
+            "$ref": "#/inputs/RemoteInstallPaths"
+          }
+        }
+      ],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/RemoteSessionInfo"
+        }
+      }
     },
     {
+      "server": "gateway",
       "method": "POST",
-      "path": "/_orx/reconnect"
+      "path": "/_orx/update",
+      "input": [],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/RemoteSessionInfo"
+        }
+      }
     },
     {
+      "server": "gateway",
       "method": "POST",
-      "path": "/_orx/start-host"
+      "path": "/_orx/reconnect",
+      "input": [],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/RemoteSessionInfo"
+        }
+      }
     },
     {
+      "server": "gateway",
       "method": "POST",
-      "path": "/_orx/disconnect"
+      "path": "/_orx/start-host",
+      "input": [],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/RemoteSessionInfo"
+        }
+      }
+    },
+    {
+      "server": "gateway",
+      "method": "POST",
+      "path": "/_orx/disconnect",
+      "input": [],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/RemoteSessionInfo"
+        }
+      }
+    },
+    {
+      "server": "gateway",
+      "method": "GET",
+      "path": "/_orx/stop-host",
+      "input": [],
+      "output": {
+        "status": 200,
+        "body": {
+          "$ref": "#/outputs/StopHostPreview"
+        }
+      }
+    },
+    {
+      "server": "gateway",
+      "method": "POST",
+      "path": "/_orx/stop-host",
+      "input": [
+        {
+          "in": "body",
+          "schema": {
+            "$ref": "#/inputs/StopRequest"
+          }
+        }
+      ],
+      "output": {
+        "status": 202,
+        "body": {
+          "$ref": "#/outputs/StopHostAccepted"
+        }
+      }
     }
   ],
   "commands": [],
   "refusal": {
     "status": 409,
     "body": {
-      "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "title": "Message",
+      "$ref": "#/outputs/Message"
+    }
+  },
+  "outputs": {
+    "AfterQuit": {
+      "type": "string",
+      "enum": [
+        "reports",
+        "continues",
+        "needsApp"
+      ]
+    },
+    "AgentToolReply": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "tools": {
+              "type": "array",
+              "items": true
+            }
+          },
+          "required": [
+            "tools"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "content": {
+              "type": "array",
+              "items": {
+                "$ref": "#/outputs/ToolText"
+              }
+            },
+            "isError": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "content",
+            "isError"
+          ]
+        }
+      ]
+    },
+    "AppWindowState": {
+      "type": "object",
+      "properties": {
+        "busy": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "busy"
+      ]
+    },
+    "Health": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        },
+        "dashboardProtocol": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "instanceId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "version",
+        "dashboardProtocol",
+        "instanceId"
+      ]
+    },
+    "Hello": {
+      "type": "object",
+      "properties": {
+        "instance": {
+          "type": "string"
+        },
+        "proto": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "version": {
+          "type": "string"
+        },
+        "proof": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "instance",
+        "proto",
+        "version",
+        "proof"
+      ]
+    },
+    "Message": {
       "type": "object",
       "properties": {
         "error": {
@@ -91,6 +428,543 @@
       },
       "required": [
         "error"
+      ]
+    },
+    "PendingAgent": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sideParentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resumesAfterRestart": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "projectId",
+        "project",
+        "sessionId",
+        "sideParentId",
+        "harness",
+        "title",
+        "resumesAfterRestart"
+      ]
+    },
+    "PendingRun": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "experimentId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "afterQuit": {
+          "$ref": "#/outputs/AfterQuit"
+        }
+      },
+      "required": [
+        "projectId",
+        "project",
+        "experimentId",
+        "runId",
+        "sessionId",
+        "name",
+        "backend",
+        "afterQuit"
+      ]
+    },
+    "PendingWork": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/PendingAgent"
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/PendingRun"
+          }
+        }
+      },
+      "required": [
+        "agents",
+        "runs"
+      ]
+    },
+    "PermissionDecision": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "updatedInput": true,
+            "behavior": {
+              "type": "string",
+              "const": "allow"
+            }
+          },
+          "required": [
+            "behavior"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "behavior": {
+              "type": "string",
+              "const": "deny"
+            }
+          },
+          "required": [
+            "behavior",
+            "message"
+          ]
+        }
+      ]
+    },
+    "RemoteInstallPaths": {
+      "type": "object",
+      "properties": {
+        "binary": {
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "cache": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "binary",
+        "database",
+        "cache"
+      ]
+    },
+    "RemoteSessionInfo": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "user": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/outputs/RemoteSessionStatus"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "buildId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gatewayUrl": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repairCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installPaths": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RemoteInstallPaths"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uiPreferences": {
+          "$ref": "#/outputs/RemoteUiPreferences"
+        },
+        "canStartNewHost": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "host",
+        "user",
+        "status",
+        "version",
+        "buildId",
+        "gatewayUrl",
+        "error",
+        "repairCommand",
+        "installPaths",
+        "uiPreferences",
+        "canStartNewHost"
+      ]
+    },
+    "RemoteSessionStatus": {
+      "type": "string",
+      "enum": [
+        "connecting",
+        "needsInstall",
+        "needsUpdate",
+        "needsLocalUpdate",
+        "applying",
+        "connected",
+        "reconnecting",
+        "restarting",
+        "disconnected"
+      ]
+    },
+    "RemoteUiPreferences": {
+      "type": "object",
+      "properties": {
+        "theme": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "theme",
+        "locale"
+      ]
+    },
+    "Runtime": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/outputs/RuntimeKind"
+        },
+        "version": {
+          "type": "string"
+        },
+        "buildChannel": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RemoteSessionInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "version",
+        "buildChannel"
+      ]
+    },
+    "RuntimeKind": {
+      "type": "string",
+      "enum": [
+        "local",
+        "ssh"
+      ]
+    },
+    "StopHostAccepted": {
+      "type": "object",
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accepted"
+      ]
+    },
+    "StopHostPreview": {
+      "type": "object",
+      "properties": {
+        "instanceId": {
+          "type": "string"
+        },
+        "activeTurnCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "queuedMessageCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "pendingPermissionCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "activeRunCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "attachmentCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "instanceId",
+        "activeTurnCount",
+        "queuedMessageCount",
+        "pendingPermissionCount",
+        "activeRunCount",
+        "attachmentCount"
+      ]
+    },
+    "ToolText": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "text"
+      ]
+    }
+  },
+  "inputs": {
+    "AgentToolRequest": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "method": {
+          "type": "string"
+        },
+        "params": {
+          "default": null
+        }
+      },
+      "required": [
+        "sessionId",
+        "token",
+        "method"
+      ]
+    },
+    "BridgePermissionReq": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "token": {
+          "type": "string"
+        },
+        "toolName": {
+          "type": "string"
+        },
+        "toolInput": {
+          "default": null
+        },
+        "toolUseId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "sessionId",
+        "token",
+        "toolName"
+      ]
+    },
+    "HelloQuery": {
+      "type": "object",
+      "properties": {
+        "nonce": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "nonce"
+      ]
+    },
+    "RemoteInstallPaths": {
+      "type": "object",
+      "properties": {
+        "binary": {
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "cache": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "binary",
+        "database",
+        "cache"
+      ]
+    },
+    "SshConnectBackend": {
+      "type": "string",
+      "enum": [
+        "ssh",
+        "slurm"
+      ]
+    },
+    "SshConnectReq": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "backend": {
+          "$ref": "#/inputs/SshConnectBackend"
+        }
+      },
+      "required": [
+        "host",
+        "backend"
+      ]
+    },
+    "StopPreview": {
+      "type": "object",
+      "properties": {
+        "activeTurnCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "queuedMessageCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "pendingPermissionCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "activeRunCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "attachmentCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "activeTurnCount",
+        "queuedMessageCount",
+        "pendingPermissionCount",
+        "activeRunCount",
+        "attachmentCount"
+      ]
+    },
+    "StopRequest": {
+      "type": "object",
+      "properties": {
+        "expectedInstanceId": {
+          "type": "string"
+        },
+        "expectedPreview": {
+          "$ref": "#/inputs/StopPreview"
+        }
+      },
+      "required": [
+        "expectedInstanceId",
+        "expectedPreview"
       ]
     }
   }

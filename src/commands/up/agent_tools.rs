@@ -4,18 +4,18 @@ use std::collections::{HashMap, HashSet};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::cmd::{self, Role};
-use super::{harnesses_payload, reject_if_moving, ApiError, ApiResult, AppState, HarnessQuery};
+use super::{harnesses_payload, reject_if_moving, ApiError, AppState, HarnessQuery};
 use crate::error::{anyhow, bail, Result};
 use crate::local::chat::{delegation, news, OrxDisplay, OrxKind, OrxSource, TurnOverrides};
 use crate::local::model_routes;
 use crate::store::search::SearchRequest;
 use crate::store::{Store, StoredChatSession};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AgentToolRequest {
     session_id: String,
@@ -25,10 +25,30 @@ pub(super) struct AgentToolRequest {
     params: Value,
 }
 
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub(super) enum AgentToolReply {
+    Tools {
+        tools: Vec<Value>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Called {
+        content: Vec<ToolText>,
+        is_error: bool,
+    },
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(super) struct ToolText {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    text: String,
+}
+
 pub(super) async fn agent_tools(
     State(state): State<AppState>,
     Json(request): Json<AgentToolRequest>,
-) -> ApiResult {
+) -> std::result::Result<Json<AgentToolReply>, super::RawError> {
     if delegation::agent_token(&request.session_id) != request.token {
         return Err(ApiError(StatusCode::UNAUTHORIZED, "unknown agent token".into()).into());
     }
@@ -53,7 +73,9 @@ pub(super) async fn agent_tools(
             } else {
                 Role::Chat
             };
-            Ok(Json(json!({ "tools": cmd::tools(&caller.harness, role) })))
+            Ok(Json(AgentToolReply::Tools {
+                tools: cmd::tools(&caller.harness, role),
+            }))
         }
         "tools/call" => {
             let name = request
@@ -72,10 +94,10 @@ pub(super) async fn agent_tools(
                 Some(Err(error)) => (error, true),
                 None => (format!("Unknown tool `{name}`."), true),
             };
-            Ok(Json(json!({
-                "content": [{ "type": "text", "text": text }],
-                "isError": is_error,
-            })))
+            Ok(Json(AgentToolReply::Called {
+                content: vec![ToolText { kind: "text", text }],
+                is_error,
+            }))
         }
         other => Err(ApiError(StatusCode::BAD_REQUEST, format!("unknown method {other}")).into()),
     }

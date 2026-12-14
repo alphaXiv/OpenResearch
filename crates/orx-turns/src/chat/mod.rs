@@ -1365,7 +1365,7 @@ impl TurnHost {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(tag = "behavior", rename_all = "lowercase")]
 pub enum PermissionDecision {
     Allow {

@@ -33,6 +33,8 @@ macro_rules! commands {
     };
 }
 
+pub(crate) mod frozen;
+
 areas!(
     projects,
     settings,
@@ -309,6 +311,7 @@ struct Describe {
     inputs: SchemaGenerator,
     commands: BTreeMap<&'static str, Value>,
     problems: Vec<String>,
+    keep: fn(&str) -> bool,
 }
 
 impl Visit for Describe {
@@ -316,6 +319,9 @@ impl Visit for Describe {
     where
         AppState: Provide<C::Cx>,
     {
+        if !(self.keep)(C::PATH) {
+            return;
+        }
         let params = params(C::PATH);
         if params.is_empty() && serde_json::from_value::<C::Path>(Value::Null).is_err() {
             self.problems.push(format!(
@@ -353,19 +359,26 @@ fn sorted(definitions: serde_json::Map<String, Value>) -> BTreeMap<String, Value
     definitions.into_iter().collect()
 }
 
+impl Describe {
+    fn new(keep: fn(&str) -> bool) -> Self {
+        Self {
+            outputs: SchemaSettings::draft2020_12()
+                .for_serialize()
+                .with(|settings| settings.definitions_path = "/outputs".into())
+                .into_generator(),
+            inputs: SchemaSettings::draft2020_12()
+                .for_deserialize()
+                .with(|settings| settings.definitions_path = "/inputs".into())
+                .into_generator(),
+            commands: BTreeMap::new(),
+            problems: Vec::new(),
+            keep,
+        }
+    }
+}
+
 pub(crate) fn schema() -> Result<Value> {
-    let mut describe = Describe {
-        outputs: SchemaSettings::draft2020_12()
-            .for_serialize()
-            .with(|settings| settings.definitions_path = "/outputs".into())
-            .into_generator(),
-        inputs: SchemaSettings::draft2020_12()
-            .for_deserialize()
-            .with(|settings| settings.definitions_path = "/inputs".into())
-            .into_generator(),
-        commands: BTreeMap::new(),
-        problems: Vec::new(),
-    };
+    let mut describe = Describe::new(|_| true);
     visit_all(&mut describe);
     if !describe.problems.is_empty() {
         return Err(anyhow!(
@@ -384,80 +397,30 @@ pub(crate) fn schema() -> Result<Value> {
     }))
 }
 
-pub(crate) mod frozen {
-    pub(crate) const HEALTH: &str = "/api/health";
-    pub(crate) const V2_HELLO: &str = "/api/v2/hello";
-    pub(crate) const V2_OLDER: &str = "/api/v2/{*rest}";
-    pub(crate) const PENDING_WORK: &str = "/api/pending-work";
-    pub(crate) const INTERNAL_PERMISSIONS: &str = "/api/internal/permissions";
-    pub(crate) const INTERNAL_MCP: &str = "/api/internal/mcp";
-    pub(crate) const APP_WINDOW: &str = "/api/app-window";
-    pub(crate) const APP_WINDOW_QUIT: &str = "/api/app-window/quit";
-    pub(crate) const RUNTIME: &str = "/_orx/runtime";
-    pub(crate) const WORKSPACES: &str = "/_orx/workspaces/{id}/{*path}";
-    pub(crate) const ALPHAXIV: &str = "/_orx/alphaxiv";
-    pub(crate) const SSH_CONNECT: &str = "/_orx/ssh/connect";
-    pub(crate) const SSH_REPAIR: &str = "/_orx/ssh/repair";
-    pub(crate) const INSTALL: &str = "/_orx/install";
-    pub(crate) const UPDATE: &str = "/_orx/update";
-    pub(crate) const RECONNECT: &str = "/_orx/reconnect";
-    pub(crate) const START_HOST: &str = "/_orx/start-host";
-    pub(crate) const DISCONNECT: &str = "/_orx/disconnect";
-
-    pub(super) const ROUTES: &[(&str, &str)] = &[
-        ("GET", HEALTH),
-        ("GET", V2_HELLO),
-        ("ANY", V2_OLDER),
-        ("GET", PENDING_WORK),
-        ("POST", INTERNAL_PERMISSIONS),
-        ("POST", INTERNAL_MCP),
-        ("GET", APP_WINDOW),
-        ("POST", APP_WINDOW_QUIT),
-        ("GET", RUNTIME),
-        ("ANY", WORKSPACES),
-        ("PUT", ALPHAXIV),
-        ("DELETE", ALPHAXIV),
-        ("GET", SSH_CONNECT),
-        ("GET", SSH_REPAIR),
-        ("POST", INSTALL),
-        ("POST", UPDATE),
-        ("POST", RECONNECT),
-        ("POST", START_HOST),
-        ("POST", DISCONNECT),
-    ];
-
-    pub(super) fn covers(path: &str) -> bool {
-        path == HEALTH
-            || path == PENDING_WORK
-            || path.starts_with("/api/v2/")
-            || path.starts_with("/api/internal/")
-            || path.starts_with(APP_WINDOW)
-            || path.starts_with("/_orx/")
-    }
-
-    pub(super) const SNAPSHOT: &str = include_str!("cmd/frozen.json");
-}
-
 pub(crate) fn frozen_schema() -> Result<Value> {
-    let schema = schema()?;
-    let commands = schema["commands"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|command| command["path"].as_str().is_some_and(frozen::covers))
-        .cloned()
-        .collect::<Vec<_>>();
-    let refusal = SchemaSettings::draft2020_12()
-        .for_serialize()
-        .into_generator()
-        .into_root_schema_for::<Message>();
+    let mut describe = Describe::new(frozen::covers);
+    visit_all(&mut describe);
+    let routes = frozen::describe(&mut describe.inputs, &mut describe.outputs);
+    for route in &routes {
+        if !route["path"].as_str().is_some_and(frozen::covers) {
+            describe
+                .problems
+                .push(format!("{} is not under a frozen prefix", route["path"]));
+        }
+    }
+    if !describe.problems.is_empty() {
+        return Err(anyhow!(
+            "The frozen routes are inconsistent:\n{}",
+            describe.problems.join("\n")
+        ));
+    }
+    let refusal = describe.outputs.subschema_for::<Message>();
     Ok(json!({
-        "routes": frozen::ROUTES
-            .iter()
-            .map(|(method, path)| json!({ "method": method, "path": path }))
-            .collect::<Vec<_>>(),
-        "commands": commands,
+        "routes": routes,
+        "commands": describe.commands.into_values().collect::<Vec<_>>(),
         "refusal": { "status": StatusCode::CONFLICT.as_u16(), "body": refusal },
+        "outputs": sorted(describe.outputs.take_definitions(true)),
+        "inputs": sorted(describe.inputs.take_definitions(true)),
     }))
 }
 

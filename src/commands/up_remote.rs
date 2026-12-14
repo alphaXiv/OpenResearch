@@ -137,7 +137,7 @@ struct ConnectionControl {
     task: tokio::task::JoinHandle<()>,
 }
 
-struct RemoteSession {
+pub(super) struct RemoteSession {
     target: SshTarget,
     client: reqwest::Client,
     info: RwLock<RemoteSessionInfo>,
@@ -1577,8 +1577,7 @@ fn gateway_router(session: Arc<RemoteSession>) -> Router {
 }
 
 fn workspace_router(session: Arc<RemoteSession>) -> Router {
-    Router::new()
-        .route(frozen::RUNTIME, get(gateway_runtime))
+    let router = Router::new()
         .route(
             "/api/account/openresearch",
             get(|| async {
@@ -1606,24 +1605,23 @@ fn workspace_router(session: Arc<RemoteSession>) -> Router {
             get(super::up::alphaxiv_login),
         )
         .route("/api/alphaxiv/folders", get(super::up::alphaxiv_folders))
-        .route("/api/alphaxiv/papers", get(super::up::alphaxiv_papers))
-        .route(frozen::SSH_CONNECT, get(gateway_ssh_connect))
-        .route(frozen::SSH_REPAIR, get(gateway_ssh_repair))
-        .route(frozen::INSTALL, post(gateway_install))
-        .route(frozen::UPDATE, post(gateway_update))
-        .route(frozen::RECONNECT, post(gateway_reconnect))
-        .route(frozen::START_HOST, post(gateway_start_new_host))
-        .route(frozen::DISCONNECT, post(gateway_disconnect))
-        .route(
-            "/_orx/stop-host",
-            get(gateway_stop_host_preview).post(gateway_stop_host),
-        )
+        .route("/api/alphaxiv/papers", get(super::up::alphaxiv_papers));
+    let router = frozen::gateway_runtime(router);
+    let router = frozen::ssh_connect(router);
+    let router = frozen::ssh_repair(router);
+    let router = frozen::install(router);
+    let router = frozen::update(router);
+    let router = frozen::reconnect(router);
+    let router = frozen::start_host(router);
+    let router = frozen::disconnect(router);
+    let router = frozen::stop_host_preview(router);
+    frozen::stop_host(router)
         .fallback(gateway_fallback)
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(session)
 }
 
-async fn gateway_ssh_connect(
+pub(super) async fn gateway_ssh_connect(
     State(session): State<Arc<RemoteSession>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
@@ -1639,7 +1637,7 @@ async fn gateway_ssh_connect(
     super::up::ssh_connect_to_target(headers, ws, req, session.target.clone()).await
 }
 
-async fn gateway_ssh_repair(
+pub(super) async fn gateway_ssh_repair(
     State(session): State<Arc<RemoteSession>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
@@ -1799,77 +1797,148 @@ fn private_address(address: std::net::IpAddr) -> bool {
         || (first == 100 && second & 0xc0 == 64)
 }
 
-async fn gateway_runtime(State(session): State<Arc<RemoteSession>>) -> Json<serde_json::Value> {
-    Json(serde_json::json!({
-        "kind": "ssh",
-        "version": env!("CARGO_PKG_VERSION"),
-        "buildChannel": crate::telemetry::build_channel(),
-        "session": session.info.read().await.clone(),
-    }))
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum RuntimeKind {
+    Local,
+    Ssh,
 }
 
-async fn gateway_install(
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Runtime {
+    pub kind: RuntimeKind,
+    pub version: &'static str,
+    pub build_channel: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session: Option<RemoteSessionInfo>,
+}
+
+pub(super) async fn gateway_runtime(State(session): State<Arc<RemoteSession>>) -> Json<Runtime> {
+    Json(Runtime {
+        kind: RuntimeKind::Ssh,
+        version: env!("CARGO_PKG_VERSION"),
+        build_channel: crate::telemetry::build_channel(),
+        session: Some(session.info.read().await.clone()),
+    })
+}
+
+type GatewayResult<T> = std::result::Result<T, super::up::RawError>;
+
+fn gateway_refusal(status: StatusCode, error: String) -> super::up::RawError {
+    super::up::ApiError(status, error).into()
+}
+
+pub(super) async fn gateway_install(
     State(session): State<Arc<RemoteSession>>,
     Json(paths): Json<RemoteInstallPathsInfo>,
-) -> Response {
-    match install_and_connect(session, Some(paths)).await {
-        Ok(info) => Json(serde_json::json!(info)).into_response(),
-        Err(error) => gateway_error(StatusCode::BAD_REQUEST, error.to_string()),
-    }
+) -> GatewayResult<Json<RemoteSessionInfo>> {
+    install_and_connect(session, Some(paths))
+        .await
+        .map(Json)
+        .map_err(|error| gateway_refusal(StatusCode::BAD_REQUEST, error.to_string()))
 }
 
-async fn gateway_update(State(session): State<Arc<RemoteSession>>) -> Response {
+pub(super) async fn gateway_update(
+    State(session): State<Arc<RemoteSession>>,
+) -> GatewayResult<Json<RemoteSessionInfo>> {
     let host = session.info.read().await.host.clone();
     if let Err(error) = set_keeps_matched(&host, true) {
-        return gateway_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+        return Err(gateway_refusal(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            error.to_string(),
+        ));
     }
-    match install_and_connect(session, None).await {
-        Ok(info) => Json(serde_json::json!(info)).into_response(),
-        Err(error) => gateway_error(StatusCode::BAD_REQUEST, error.to_string()),
-    }
+    install_and_connect(session, None)
+        .await
+        .map(Json)
+        .map_err(|error| gateway_refusal(StatusCode::BAD_REQUEST, error.to_string()))
 }
 
-async fn gateway_reconnect(State(session): State<Arc<RemoteSession>>) -> Response {
-    Json(serde_json::json!(reconnect_session(session).await)).into_response()
+pub(super) async fn gateway_reconnect(
+    State(session): State<Arc<RemoteSession>>,
+) -> Json<RemoteSessionInfo> {
+    Json(reconnect_session(session).await)
 }
 
-async fn gateway_start_new_host(State(session): State<Arc<RemoteSession>>) -> Response {
+pub(super) async fn gateway_start_new_host(
+    State(session): State<Arc<RemoteSession>>,
+) -> Json<RemoteSessionInfo> {
     {
         let mut info = session.info.write().await;
         info.can_start_new_host = false;
     }
-    Json(serde_json::json!(
-        reconnect_session_inner(session, true).await
-    ))
-    .into_response()
+    Json(reconnect_session_inner(session, true).await)
 }
 
-async fn gateway_disconnect(State(session): State<Arc<RemoteSession>>) -> Response {
+pub(super) async fn gateway_disconnect(
+    State(session): State<Arc<RemoteSession>>,
+) -> GatewayResult<Json<RemoteSessionInfo>> {
     match disconnect_session(&session).await {
-        Ok(_) => Json(serde_json::json!(session.info.read().await.clone())).into_response(),
-        Err(error) => gateway_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()),
+        Ok(_) => Ok(Json(session.info.read().await.clone())),
+        Err(error) => Err(gateway_refusal(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            error.to_string(),
+        )),
     }
 }
 
-async fn gateway_stop_host_preview(State(session): State<Arc<RemoteSession>>) -> Response {
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct StopHostPreview {
+    instance_id: String,
+    #[serde(flatten)]
+    preview: crate::commands::remote_host::StopPreview,
+}
+
+#[derive(Serialize)]
+pub(super) struct StopHostConflict {
+    error: String,
+    #[serde(flatten)]
+    preview: StopHostPreview,
+}
+
+pub(super) enum StopHostRefusal {
+    Busy(StopHostConflict),
+    Failed(super::up::RawError),
+}
+
+impl IntoResponse for StopHostRefusal {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Busy(conflict) => (StatusCode::CONFLICT, Json(conflict)).into_response(),
+            Self::Failed(error) => error.into_response(),
+        }
+    }
+}
+
+impl From<super::up::RawError> for StopHostRefusal {
+    fn from(error: super::up::RawError) -> Self {
+        Self::Failed(error)
+    }
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct StopHostAccepted {
+    accepted: bool,
+}
+
+pub(super) async fn gateway_stop_host_preview(
+    State(session): State<Arc<RemoteSession>>,
+) -> GatewayResult<Json<StopHostPreview>> {
     match remote_stop_context(&session).await {
-        Ok((descriptor, preview, _, _)) => Json(serde_json::json!({
-            "instanceId": descriptor.instance_id,
-            "activeTurnCount": preview.active_turn_count,
-            "queuedMessageCount": preview.queued_message_count,
-            "pendingPermissionCount": preview.pending_permission_count,
-            "activeRunCount": preview.active_run_count,
-            "attachmentCount": preview.attachment_count,
-        }))
-        .into_response(),
-        Err(error) => gateway_error(StatusCode::CONFLICT, error.to_string()),
+        Ok((descriptor, preview, _, _)) => Ok(Json(StopHostPreview {
+            instance_id: descriptor.instance_id,
+            preview,
+        })),
+        Err(error) => Err(gateway_refusal(StatusCode::CONFLICT, error.to_string())),
     }
 }
 
-async fn gateway_stop_host(
+pub(super) async fn gateway_stop_host(
     State(session): State<Arc<RemoteSession>>,
     Json(request): Json<crate::commands::remote_host::StopRequest>,
-) -> Response {
+) -> std::result::Result<frozen::Accepted<Json<StopHostAccepted>>, StopHostRefusal> {
     let result = async {
         let (_, _, remote_orx, paths) = remote_stop_context(&session).await?;
         let body = format!("{}\n", serde_json::to_string(&request)?);
@@ -1888,42 +1957,39 @@ async fn gateway_stop_host(
             let generation = match disconnect_session(&session).await {
                 Ok(generation) => generation,
                 Err(error) => {
-                    return gateway_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+                    return Err(gateway_refusal(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        error.to_string(),
+                    )
+                    .into())
                 }
             };
             update_session_if_current(&session, generation, |info| {
                 info.can_start_new_host = true;
             })
             .await;
-            (
-                StatusCode::ACCEPTED,
-                Json(serde_json::json!({ "accepted": true })),
-            )
-                .into_response()
+            Ok(frozen::Accepted(Json(StopHostAccepted { accepted: true })))
         }
         Ok(ControlResponse::Conflict {
             error,
             descriptor,
             preview,
-        }) => (
-            StatusCode::CONFLICT,
-            Json(serde_json::json!({
-                "error": error,
-                "instanceId": descriptor.instance_id,
-                "activeTurnCount": preview.active_turn_count,
-                "queuedMessageCount": preview.queued_message_count,
-                "pendingPermissionCount": preview.pending_permission_count,
-                "activeRunCount": preview.active_run_count,
-                "attachmentCount": preview.attachment_count,
-            })),
-        )
-            .into_response(),
-        Ok(ControlResponse::Error { error }) => gateway_error(StatusCode::CONFLICT, error),
-        Ok(_) => gateway_error(
+        }) => Err(StopHostRefusal::Busy(StopHostConflict {
+            error,
+            preview: StopHostPreview {
+                instance_id: descriptor.instance_id,
+                preview,
+            },
+        })),
+        Ok(ControlResponse::Error { error }) => {
+            Err(gateway_refusal(StatusCode::CONFLICT, error).into())
+        }
+        Ok(_) => Err(gateway_refusal(
             StatusCode::BAD_GATEWAY,
             "Unexpected remote OpenResearch stop response.".into(),
-        ),
-        Err(error) => gateway_error(StatusCode::BAD_GATEWAY, error.to_string()),
+        )
+        .into()),
+        Err(error) => Err(gateway_refusal(StatusCode::BAD_GATEWAY, error.to_string()).into()),
     }
 }
 

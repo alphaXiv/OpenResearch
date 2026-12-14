@@ -6,7 +6,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{ApiError, RawError};
@@ -17,11 +17,11 @@ pub(crate) use orx_runs::server::*;
 type RawResult<T> = std::result::Result<T, RawError>;
 
 pub(crate) fn routes(api: Arc<Api>) -> Router {
-    Router::new()
+    let router = super::cmd::frozen::hello(Router::new());
+    let router = super::cmd::frozen::older_cli(router);
+    super::cmd::frozen::pending_work(router)
         .route("/api/runs", post(create_run))
         .route("/api/run-events", get(server::events))
-        .route(super::cmd::frozen::V2_HELLO, get(hello))
-        .route(super::cmd::frozen::V2_OLDER, axum::routing::any(older_cli))
         .route("/api/runs/{id}/log/read", post(server::read_log_summary))
         .route("/api/runs/{id}/monitor", get(server::monitor))
         .route("/api/runs/{id}/view/chart", patch(server::edit_chart))
@@ -35,10 +35,6 @@ pub(crate) fn routes(api: Arc<Api>) -> Router {
             get(server::view).put(server::set_view),
         )
         .route("/api/experiments/{id}/wake", post(server::wake))
-        .route(
-            super::cmd::frozen::PENDING_WORK,
-            get(server::dashboard_pending_work),
-        )
         .with_state(api)
 }
 
@@ -70,31 +66,42 @@ async fn create_run(
     })))
 }
 
-#[derive(Deserialize)]
-struct HelloQuery {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(super) struct HelloQuery {
     nonce: String,
 }
-async fn hello(
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(super) struct Hello {
+    instance: String,
+    proto: u32,
+    version: &'static str,
+    proof: String,
+}
+
+pub(super) async fn hello(
     State(api): State<Arc<Api>>,
     Query(query): Query<HelloQuery>,
-) -> RawResult<Json<Value>> {
+) -> RawResult<Json<Hello>> {
     if query.nonce.len() > 256 || query.nonce.is_empty() {
         return Err(super::bad_request("Supply a discovery nonce").into());
     }
     let proof = crate::commands::remote_host::hello_proof(&api.token, &api.instance, &query.nonce);
-    Ok(Json(
-        json!({"instance":api.instance, "proto":2, "version":env!("CARGO_PKG_VERSION"), "proof":proof}),
-    ))
+    Ok(Json(Hello {
+        instance: api.instance.clone(),
+        proto: 2,
+        version: env!("CARGO_PKG_VERSION"),
+        proof,
+    }))
 }
 
-async fn older_cli() -> RawError {
-    ApiError(
-        StatusCode::CONFLICT,
-        format!(
+pub(super) async fn older_cli() -> super::cmd::frozen::Conflict<Json<super::cmd::Message>> {
+    super::cmd::frozen::Conflict(Json(super::cmd::Message {
+        error: format!(
             "This orx is older than OpenResearch {}, and they must match. Update this orx: run `orx update`, then try again.",
             env!("CARGO_PKG_VERSION")
         ),
-    ).into()
+    }))
 }
 
 #[derive(Default)]

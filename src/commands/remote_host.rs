@@ -56,7 +56,7 @@ pub(crate) struct HostDescriptor {
     pub control_protocol: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StopPreview {
     pub active_turn_count: usize,
@@ -66,7 +66,7 @@ pub(crate) struct StopPreview {
     pub attachment_count: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StopRequest {
     pub expected_instance_id: String,

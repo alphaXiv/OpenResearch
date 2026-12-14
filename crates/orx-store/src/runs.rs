@@ -144,7 +144,7 @@ pub struct EngineRunState {
     pub notify_cursor: Option<NotifyCursor>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum AfterQuit {
     Reports,
@@ -152,7 +152,7 @@ pub enum AfterQuit {
     NeedsApp,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize, QueryableByName)]
+#[derive(Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema, QueryableByName)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingAgent {
     #[diesel(sql_type = Text)]
@@ -171,7 +171,7 @@ pub struct PendingAgent {
     pub resumes_after_restart: bool,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingRun {
     pub project_id: String,
@@ -184,7 +184,7 @@ pub struct PendingRun {
     pub after_quit: AfterQuit,
 }
 
-#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct PendingWork {
     pub agents: Vec<PendingAgent>,
     pub runs: Vec<PendingRun>,

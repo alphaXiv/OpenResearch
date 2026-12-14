@@ -931,8 +931,10 @@ pub fn host_view(
     })
 }
 
-pub async fn dashboard_pending_work(State(api): State<Arc<Api>>) -> RawResult<Json<Value>> {
-    Ok(Json(json!(api.pending_work().await?)))
+pub async fn dashboard_pending_work(
+    State(api): State<Arc<Api>>,
+) -> RawResult<Json<crate::store::PendingWork>> {
+    Ok(Json(api.pending_work().await?))
 }
 
 fn view_answer(answer: std::result::Result<Value, crate::engine::view::Refusal>) -> Response {

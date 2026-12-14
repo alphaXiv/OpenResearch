@@ -920,7 +920,7 @@ async fn persistent_shutdown_signal() {
 }
 
 #[derive(Clone)]
-struct AppState {
+pub(super) struct AppState {
     agent: Arc<AgentHost>,
     chat: Arc<ChatHost>,
     claude: Arc<local::claude::ClaudeHost>,
@@ -968,7 +968,6 @@ fn router(
     reach: up_remote::Reach,
 ) -> Router {
     let app = Router::new()
-        .route(cmd::frozen::HEALTH, get(health))
         .route("/api/projects/{id}/share", post(share_project))
         .route("/api/projects/{id}/publish", post(publish_project_link))
         .route("/api/projects/import", post(import_shared_project))
@@ -989,11 +988,6 @@ fn router(
         .route("/api/update/restart", post(restart_after_update))
         .route("/api/settings/ssh/connect", get(ssh_connect))
         .route("/api/remote/sessions", post(create_remote_session))
-        .route(cmd::frozen::RUNTIME, get(local_runtime))
-        .route(
-            cmd::frozen::WORKSPACES,
-            axum::routing::any(remote_workspace),
-        )
         .route("/api/settings/compute", get(compute_settings))
         .route("/api/settings/compute/default", post(set_compute_default))
         .route("/api/settings/openresearch/login", get(openresearch_login))
@@ -1004,12 +998,14 @@ fn router(
             get(effective_lit_sources),
         )
         .route("/api/harnesses/setup", get(harness_setup::connect))
-        .route(cmd::frozen::INTERNAL_PERMISSIONS, post(bridge_permission))
-        .route(cmd::frozen::INTERNAL_MCP, post(agent_tools::agent_tools))
         .route("/api/chat/attachments/{*name}", get(chat_attachment));
+    let app = cmd::frozen::health(app);
+    let app = cmd::frozen::local_runtime(app);
+    let app = cmd::frozen::workspaces(app);
+    let app = cmd::frozen::internal_permissions(app);
+    let app = cmd::frozen::internal_mcp(app);
     let app = if state.app_window {
-        app.route(cmd::frozen::APP_WINDOW, get(app_window_state))
-            .route(cmd::frozen::APP_WINDOW_QUIT, post(quit_app_window))
+        cmd::frozen::app_window_quit(cmd::frozen::app_window(app))
     } else {
         app
     };
@@ -1030,11 +1026,8 @@ fn router(
 }
 
 fn server_router(app: Router, remote_auth: Option<RemoteAuth>, reach: up_remote::Reach) -> Router {
-    let forwarded_alphaxiv = axum::routing::put(keep_forwarded_alphaxiv)
-        .delete(forget_forwarded_alphaxiv)
-        .layer(DefaultBodyLimit::max(16 * 1024));
     let app = match remote_auth {
-        Some(_) => app.route(cmd::frozen::ALPHAXIV, forwarded_alphaxiv),
+        Some(_) => cmd::frozen::forget_alphaxiv(cmd::frozen::keep_alphaxiv(app)),
         None => app,
     };
     let app = Router::new().fallback_service(tower::Layer::layer(
@@ -1119,19 +1112,21 @@ fn laptop_build_mismatch(laptop: Option<&str>) -> Option<String> {
     }
 }
 
-async fn keep_forwarded_alphaxiv(body: axum::body::Bytes) -> Result<StatusCode, RawError> {
+async fn keep_forwarded_alphaxiv(
+    body: axum::body::Bytes,
+) -> Result<cmd::frozen::NoContent, RawError> {
     crate::alphaxiv::keep_forwarded(&body).map_err(|error| {
         match error.downcast_ref::<crate::alphaxiv::HttpFailure>() {
             Some(failure) => ApiError(failure.status, failure.message.clone()),
             None => error.into(),
         }
     })?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(cmd::frozen::NoContent)
 }
 
-async fn forget_forwarded_alphaxiv() -> Result<StatusCode, RawError> {
+async fn forget_forwarded_alphaxiv() -> Result<cmd::frozen::NoContent, RawError> {
     crate::alphaxiv::forget_forwarded()?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(cmd::frozen::NoContent)
 }
 
 fn remote_route_forbidden(path: &str) -> bool {
@@ -1171,13 +1166,22 @@ pub(crate) use orx_runs::http::RawError;
 
 type ApiResult = std::result::Result<Json<Value>, RawError>;
 
-async fn health(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({
-        "ok": true,
-        "version": env!("CARGO_PKG_VERSION"),
-        "dashboardProtocol": crate::commands::up_remote::DASHBOARD_PROTOCOL,
-        "instanceId": state.remote_instance_id,
-    }))
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct Health {
+    ok: bool,
+    version: &'static str,
+    dashboard_protocol: u32,
+    instance_id: Option<String>,
+}
+
+async fn health(State(state): State<AppState>) -> Json<Health> {
+    Json(Health {
+        ok: true,
+        version: env!("CARGO_PKG_VERSION"),
+        dashboard_protocol: crate::commands::up_remote::DASHBOARD_PROTOCOL,
+        instance_id: state.remote_instance_id,
+    })
 }
 
 const RESEARCH_AREAS: [&str; 4] = ["AI/ML", "Biology", "Physics", "Other"];
@@ -2473,8 +2477,15 @@ fn git_out(args: &[&str]) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-async fn app_window_state() -> ApiResult {
-    Ok(Json(json!({ "busy": api_v2::busy().await? })))
+#[derive(Serialize, schemars::JsonSchema)]
+struct AppWindowState {
+    busy: bool,
+}
+
+async fn app_window_state() -> std::result::Result<Json<AppWindowState>, RawError> {
+    Ok(Json(AppWindowState {
+        busy: api_v2::busy().await?,
+    }))
 }
 
 async fn stop_headless_if_idle(api: Arc<api_v2::Api>) -> ApiResult {
@@ -2486,12 +2497,12 @@ async fn stop_headless_if_idle(api: Arc<api_v2::Api>) -> ApiResult {
     Ok(Json(json!({ "stopping": stopping })))
 }
 
-async fn quit_app_window() -> StatusCode {
+async fn quit_app_window() -> cmd::frozen::NoContent {
     tokio::spawn(async {
         api_v2::force_stop_runs().await;
         SHUTDOWN_REQUESTED.notify_one();
     });
-    StatusCode::NO_CONTENT
+    cmd::frozen::NoContent
 }
 
 #[derive(Deserialize)]
@@ -2592,12 +2603,13 @@ async fn create_remote_session(
         .into_response())
 }
 
-async fn local_runtime() -> Json<Value> {
-    Json(json!({
-        "kind": "local",
-        "version": env!("CARGO_PKG_VERSION"),
-        "buildChannel": crate::telemetry::build_channel(),
-    }))
+async fn local_runtime() -> Json<up_remote::Runtime> {
+    Json(up_remote::Runtime {
+        kind: up_remote::RuntimeKind::Local,
+        version: env!("CARGO_PKG_VERSION"),
+        build_channel: crate::telemetry::build_channel(),
+        session: None,
+    })
 }
 
 async fn chat_attachment(
@@ -2635,7 +2647,7 @@ async fn chat_attachment(
 async fn bridge_permission(
     State(state): State<AppState>,
     Json(req): Json<BridgePermissionReq>,
-) -> ApiResult {
+) -> std::result::Result<Json<orx_turns::chat::PermissionDecision>, RawError> {
     let decision = state
         .chat
         .request_permission(
@@ -2647,10 +2659,10 @@ async fn bridge_permission(
         )
         .await
         .map_err(bad_request)?;
-    Ok(Json(serde_json::to_value(decision).map_err(bad_request)?))
+    Ok(Json(decision))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct BridgePermissionReq {
     session_id: String,
