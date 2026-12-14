@@ -37,14 +37,12 @@ pub fn write(
         return Ok(Err(current));
     }
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    crate::local::git::atomic_write_with_mode(&target, content.as_bytes(), None).with_context(
-        || {
-            format!(
-                "Couldn't save your OpenResearch instructions to {}",
-                target.display()
-            )
-        },
-    )?;
+    crate::git::atomic_write_with_mode(&target, content.as_bytes(), None).with_context(|| {
+        format!(
+            "Couldn't save your OpenResearch instructions to {}",
+            target.display()
+        )
+    })?;
     Ok(Ok(Snapshot {
         version: version(content),
         content: content.to_string(),
@@ -52,13 +50,13 @@ pub fn write(
     }))
 }
 
-fn diff(old: &str, new: &str) -> Result<String> {
-    let dir = crate::local::git::TemporaryDirectory::new("orx-instructions-diff")?;
+pub fn diff(old: &str, new: &str) -> Result<String> {
+    let dir = crate::git::TemporaryDirectory::new("orx-instructions-diff")?;
     for (side, content) in [("a", old), ("b", new)] {
         std::fs::create_dir(dir.path().join(side))?;
         std::fs::write(dir.path().join(side).join("AGENTS.md"), content)?;
     }
-    let out = crate::local::git::git_command()
+    let out = crate::git::git_command()
         .current_dir(dir.path())
         .args([
             "diff",

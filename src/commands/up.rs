@@ -28,6 +28,7 @@ use crate::commands::up_remote::{self, RemoteSessionStatus};
 use crate::error::{anyhow, Context as _, Result};
 use crate::local;
 use crate::local::chat::ChatHost;
+use crate::local::harness::NewChatHost as _;
 use crate::local::opencode::AgentHost;
 use crate::store::{
     is_terminal_status, now_ms, SshHostTest, Store, StoredAgentSelection, StoredChatSession,

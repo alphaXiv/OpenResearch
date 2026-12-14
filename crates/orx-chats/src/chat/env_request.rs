@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use super::{
     mark_prompt_resolved, message_json, ChatHost, PermissionDecision, PromptAnswer, WirePrompt,
 };
 use crate::error::{anyhow, bail, Context, Result};
-pub use crate::local::harness::api::{EnvAnswer, EnvRequestVar, EnvScope};
+pub use crate::harness::api::{EnvAnswer, EnvRequestVar, EnvScope};
 use crate::store::{Store, StoredChatSession};
 use crate::ui_event::UiEvent;
 
@@ -102,7 +102,11 @@ impl ChatHost {
     }
 }
 
-fn save(session: &StoredChatSession, prompt: &WirePrompt, req: &PromptAnswer) -> Result<String> {
+pub fn save(
+    session: &StoredChatSession,
+    prompt: &WirePrompt,
+    req: &PromptAnswer,
+) -> Result<String> {
     if !req.approve {
         return Ok(format!(
             "The user declined to set {}.",
@@ -142,7 +146,7 @@ fn save(session: &StoredChatSession, prompt: &WirePrompt, req: &PromptAnswer) ->
         }
         let shadowed_by_project = answer.scope == EnvScope::Global
             && project_vars.iter().any(|saved| saved.key == var.name);
-        if crate::local::shell_env::var(&var.name).is_some() {
+        if crate::shell_env::var(&var.name).is_some() {
             line.push_str(&format!(
                 " The shell that started OpenResearch also sets `{}`, and agents get that value.",
                 var.name
@@ -172,7 +176,7 @@ fn save(session: &StoredChatSession, prompt: &WirePrompt, req: &PromptAnswer) ->
     Ok(lines.join("\n"))
 }
 
-fn names(variables: &[EnvRequestVar]) -> String {
+pub fn names(variables: &[EnvRequestVar]) -> String {
     variables
         .iter()
         .map(|var| format!("`{}`", var.name))

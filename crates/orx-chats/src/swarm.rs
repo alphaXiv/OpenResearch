@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -8,11 +8,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{broadcast, Mutex, Notify};
 
-use crate::error::{anyhow, bail, Result};
-use crate::local::chat::{
+use crate::chat::{
     ChatHost, OrxDisplay, OrxKind, OrxSource, TurnOverrides, WirePrompt, ORX_MESSAGE_PREFIX,
 };
-use crate::local::harness::{self, FailureCause, PermissionMode};
+use crate::error::{anyhow, bail, Result};
+use crate::harness::{self, FailureCause, PermissionMode};
 use crate::store::{
     is_terminal_status, now_ms, Store, StoredAgentSelection, StoredChatSession, StoredRun,
     StoredSwarm, StoredSwarmMember, StoredSwarmPost, StoredSwarmQuestion, SwarmAgentConfig,
@@ -74,7 +74,7 @@ fn swarm_dispatch_lock() -> &'static Mutex<()> {
     LOCK.get_or_init(|| Mutex::new(()))
 }
 
-pub(crate) async fn lock_swarm_dispatch() -> tokio::sync::MutexGuard<'static, ()> {
+pub async fn lock_swarm_dispatch() -> tokio::sync::MutexGuard<'static, ()> {
     swarm_dispatch_lock().lock().await
 }
 
@@ -279,13 +279,13 @@ pub struct SwarmSetupProposal {
     pub revision: u32,
 }
 
-fn default_true() -> bool {
+pub fn default_true() -> bool {
     true
 }
 
 #[derive(Clone, Default)]
 pub struct SwarmCoordinatorHandle {
-    wake: Arc<Notify>,
+    pub wake: Arc<Notify>,
 }
 
 impl SwarmCoordinatorHandle {
@@ -420,7 +420,7 @@ pub async fn start_swarm(
     let project = store
         .get_local_project(&req.project_id)?
         .ok_or_else(|| anyhow!("Project `{}` was not found.", req.project_id))?;
-    if !crate::local::git::is_repository(std::path::Path::new(&project.repo_path)) {
+    if !crate::git::is_repository(std::path::Path::new(&project.repo_path)) {
         bail!("Initialize Git in this project before starting a swarm so each agent gets an isolated worktree.");
     }
 
@@ -632,7 +632,7 @@ pub async fn start_swarm(
                 let sid_for_wt = member.session_id.clone();
                 if let Err(err) = tokio::task::spawn_blocking(move || match Store::open() {
                     Ok(wt_store) => {
-                        if let Err(err) = crate::local::git::ensure_session_worktree(
+                        if let Err(err) = crate::git::ensure_session_worktree(
                             &wt_store,
                             &project_for_wt,
                             &sid_for_wt,
@@ -737,7 +737,7 @@ fn resolve_companion_session(
                         return Ok(updated);
                     }
                 } else {
-                    let source_snapshot = crate::local::harness::compaction_snapshot(&source.id)?;
+                    let source_snapshot = crate::harness::compaction_snapshot(&source.id)?;
                     let trimmed_snapshot = source_snapshot.trim();
                     let bootstrap_context = (!trimmed_snapshot.is_empty()).then(|| {
                         format!(
@@ -814,10 +814,10 @@ fn resolve_companion_session(
 }
 
 struct ExpandedAgent {
-    harness: String,
-    profile_id: Option<String>,
-    model: String,
-    reasoning_level: Option<String>,
+    pub harness: String,
+    pub profile_id: Option<String>,
+    pub model: String,
+    pub reasoning_level: Option<String>,
 }
 
 fn expand_agents(agents: &[SwarmAgentConfig]) -> Result<Vec<ExpandedAgent>> {
@@ -1571,14 +1571,14 @@ fn pull_checkin_earlier(
     swarm
 }
 
-pub(crate) fn provider_of(member: &StoredSwarmMember) -> SwarmProvider {
+pub fn provider_of(member: &StoredSwarmMember) -> SwarmProvider {
     SwarmProvider {
         harness: member.harness.clone(),
         profile: member.profile_id.clone(),
     }
 }
 
-fn provider_name(harness_id: &str) -> String {
+pub fn provider_name(harness_id: &str) -> String {
     harness::chat_harness(harness_id)
         .map(|harness| harness.name().to_string())
         .unwrap_or_else(|| harness_id.to_string())
@@ -1591,7 +1591,7 @@ fn usage_reset(store: &Store, provider: &SwarmProvider, now: i64) -> Result<Opti
         .filter(|&reset_at| reset_at > now))
 }
 
-pub(crate) struct MemberFailure {
+pub struct MemberFailure {
     pub cause: Option<FailureCause>,
     pub message: String,
     pub failed_at: i64,
@@ -1600,12 +1600,12 @@ pub(crate) struct MemberFailure {
 }
 
 impl MemberFailure {
-    fn holds(&self, now: i64) -> bool {
+    pub fn holds(&self, now: i64) -> bool {
         self.resets_at.is_some() || now.saturating_sub(self.failed_at) < FAILING_RETRY_MS
     }
 }
 
-pub(crate) fn member_failure(
+pub fn member_failure(
     store: &Store,
     member: &StoredSwarmMember,
     now: i64,
@@ -1765,12 +1765,12 @@ fn post_provider_back_notices(store: &Store, swarm: &StoredSwarm, now: i64) -> R
     Ok(posted)
 }
 
-pub(crate) struct SwarmSpend {
+pub struct SwarmSpend {
     pub agents_usd: Option<f64>,
     pub compute_usd: f64,
 }
 
-pub(crate) async fn subscription_accounts(chat: &ChatHost) -> Option<HashSet<SwarmProvider>> {
+pub async fn subscription_accounts(chat: &ChatHost) -> Option<HashSet<SwarmProvider>> {
     let cache = chat.harnesses.lock().await;
     let (_, payload) = cache.as_ref()?;
     let entries = payload["harnesses"].as_array()?;
@@ -1817,7 +1817,7 @@ fn swarm_sessions(store: &Store, swarm: &StoredSwarm) -> Result<Vec<String>> {
     Ok(sessions)
 }
 
-pub(crate) fn swarm_spend(
+pub fn swarm_spend(
     store: &Store,
     swarm: &StoredSwarm,
     subscriptions: Option<&HashSet<SwarmProvider>>,
@@ -1832,7 +1832,7 @@ pub(crate) fn swarm_spend(
                 }
             }
         }
-        compute += crate::local::spend::compute_cost_usd(store, session, swarm.started_at, now)?;
+        compute += crate::spend::compute_cost_usd(store, session, swarm.started_at, now)?;
     }
     Ok(SwarmSpend {
         agents_usd: subscriptions.map(|_| agents as f64 / 1e6),
@@ -1845,11 +1845,8 @@ async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
     {
         let store = Store::open()?;
         for session in swarm_sessions(&store, swarm)? {
-            let billed = store.billed_runs(
-                &crate::local::spend::BILLED,
-                swarm.started_at,
-                Some(&session),
-            )?;
+            let billed =
+                store.billed_runs(&crate::spend::BILLED, swarm.started_at, Some(&session))?;
             let ours = billed
                 .into_iter()
                 .filter(|run| !run.finished && run.created_at >= swarm.started_at);
@@ -1869,7 +1866,7 @@ async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
     let mut cancelled = Vec::new();
     let mut failures = Vec::new();
     for (session, run) in active {
-        match crate::commands::up::api_v2::cancel_run(&run, &cancel_reason, Some(&stop)).await {
+        match crate::engine::serve::cancel_run(&run, &cancel_reason, Some(&stop)).await {
             Ok(()) => cancelled.push((session, run.id)),
             Err(error) => failures.push(format!("{}: {error:#}", run.id)),
         }
@@ -2038,7 +2035,7 @@ pub(crate) fn swarm_providers(
         .collect()
 }
 
-pub(crate) fn check_director_swap(
+pub fn check_director_swap(
     caller_session_id: &str,
     member_name: &str,
     target: &SwarmProvider,
@@ -2156,7 +2153,7 @@ pub struct SwarmLimitChange {
     pub clear_compute_spend_limit: bool,
 }
 
-pub(crate) const ARCHIVED_REASON: &str = "Swarm archived.";
+pub const ARCHIVED_REASON: &str = "Swarm archived.";
 
 pub async fn control_swarm(
     chat: &Arc<ChatHost>,
@@ -2586,9 +2583,9 @@ pub async fn ensure_companion_session(
 }
 
 struct CheckinStats {
-    running: usize,
-    queued: usize,
-    done: usize,
+    pub running: usize,
+    pub queued: usize,
+    pub done: usize,
     total_posts: usize,
     director_questions: Vec<String>,
     operator_questions: Vec<String>,
@@ -2709,7 +2706,7 @@ fn build_checkin_prompt(
     )
 }
 
-pub(crate) const SWAP_RULES: &str = "**Swap a failing agent (`swarm_swap_model`):** when orx posts that an agent stopped working, move it to a model on another of this swarm's providers. Prefer models already on the roster. Move to the same tier or lower, never up: Opus may go to Sol or Luna, never to Astra. Spread failures downward, mostly onto the cheapest models: if 8 Claude agents fail, put 2 on Sol and 6 on Luna. When orx posts that a provider works again, decide whether to move its agents back.";
+pub const SWAP_RULES: &str = "**Swap a failing agent (`swarm_swap_model`):** when orx posts that an agent stopped working, move it to a model on another of this swarm's providers. Prefer models already on the roster. Move to the same tier or lower, never up: Opus may go to Sol or Luna, never to Astra. Spread failures downward, mostly onto the cheapest models: if 8 Claude agents fail, put 2 on Sol and 6 on Luna. When orx posts that a provider works again, decide whether to move its agents back.";
 
 async fn trigger_companion_checkin(
     chat: &Arc<ChatHost>,
@@ -3611,7 +3608,7 @@ fn sync_swarm_run_cards(
         emit_swarm_updated(chat, swarm);
     }
     if posted_terminal {
-        let _ = crate::engine::watch::report::on_swarm_activity(chat, store, &swarm.session_id);
+        let _ = crate::report::on_swarm_activity(chat, store, &swarm.session_id);
     }
     Ok(())
 }

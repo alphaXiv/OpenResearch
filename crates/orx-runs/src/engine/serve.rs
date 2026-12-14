@@ -79,6 +79,21 @@ pub fn flag_changed(run_id: String) {
     }
 }
 
+pub fn flag_turn_changed(store: &Store, turn_id: &str) {
+    match store.flag_wake_runs_for_turn(turn_id) {
+        Ok(runs) => runs.into_iter().for_each(flag_changed),
+        Err(error) => eprintln!("orx up: could not refresh flags for turn {turn_id}: {error:#}"),
+    }
+}
+
+pub async fn cancel_run(
+    run: &StoredRun,
+    reason: &str,
+    stop: Option<&crate::store::StopContext>,
+) -> Result<()> {
+    installed()?.commands.cancel(run, reason, stop).await
+}
+
 pub fn cancel_error(run_id: &str) -> Option<String> {
     installed().ok()?.engine.cancel_error(run_id)
 }

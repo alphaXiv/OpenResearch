@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{WirePart, WireToolState};
 use crate::error::Result;
-use crate::local::native_store;
+use crate::native_store;
 use crate::store::StoredChatSession;
 
 pub fn snapshot(session: &StoredChatSession, spawn: &WirePart) -> Result<Option<WirePart>> {
@@ -110,7 +110,7 @@ pub fn snapshot(session: &StoredChatSession, spawn: &WirePart) -> Result<Option<
             let (id, data) = row?;
             let mut value: Value = serde_json::from_str(&data)?;
             value["id"] = Value::String(format!("{}:{id}", spawn.id));
-            if let Some(part) = crate::local::harness::opencode::to_wire_part(&value) {
+            if let Some(part) = crate::harness::opencode::to_wire_part(&value) {
                 children.push(part);
             }
         }
@@ -149,7 +149,7 @@ fn opencode_child(spawn: &WirePart) -> Option<String> {
     .then(|| id.to_owned())
 }
 
-fn antigravity(spawn: &WirePart, id: &str, parent: Option<&str>) -> Result<WirePart> {
+pub fn antigravity(spawn: &WirePart, id: &str, parent: Option<&str>) -> Result<WirePart> {
     let id = uuid::Uuid::parse_str(id)?;
     let path = crate::config::home_dir()
         .unwrap_or_default()
@@ -212,7 +212,7 @@ fn apply_antigravity_record(
                     Some(serde_json::json!({"message": args["Message"]})),
                 )
             } else {
-                crate::local::harness::antigravity::normalize_tool(name, Some(&args))
+                crate::harness::antigravity::normalize_tool(name, Some(&args))
             };
             let mut part = WirePart::tool(
                 format!("{}:{index}:{offset}", spawn.id),
@@ -237,7 +237,7 @@ fn apply_antigravity_record(
             .into();
             state.output = record["content"]
                 .as_str()
-                .map(crate::local::harness::antigravity::without_hook_notice);
+                .map(crate::harness::antigravity::without_hook_notice);
         }
     }
 }

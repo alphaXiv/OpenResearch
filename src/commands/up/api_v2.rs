@@ -26,7 +26,7 @@ use crate::store::{Store, StoredRun};
 
 static SERVER: OnceLock<Arc<Api>> = OnceLock::new();
 
-pub(crate) use crate::engine::serve::Commands;
+pub(crate) use crate::engine::serve::{cancel_run, Commands};
 
 pub(crate) type Admit = Box<dyn Fn(&str) -> Result<Box<dyn Send>> + Send + Sync>;
 
@@ -294,14 +294,7 @@ async fn run_image(
         .into_response())
 }
 
-pub(crate) use crate::engine::serve::{flag_changed, notices_queued};
-
-pub(crate) fn flag_turn_changed(store: &Store, turn_id: &str) {
-    match store.flag_wake_runs_for_turn(turn_id) {
-        Ok(runs) => runs.into_iter().for_each(flag_changed),
-        Err(error) => eprintln!("orx up: could not refresh flags for turn {turn_id}: {error:#}"),
-    }
-}
+pub(crate) use crate::engine::serve::notices_queued;
 
 pub(crate) fn installed() -> Result<&'static Arc<Api>> {
     SERVER
@@ -318,14 +311,6 @@ pub(crate) async fn force_stop_runs() {
         Ok(api) => api.force_stop_runs(Duration::from_secs(10)).await,
         Err(error) => eprintln!("orx up: could not stop runs before quitting: {error:#}"),
     }
-}
-
-pub(crate) async fn cancel_run(
-    run: &StoredRun,
-    reason: &str,
-    stop: Option<&crate::store::StopContext>,
-) -> Result<()> {
-    installed()?.commands.cancel(run, reason, stop).await
 }
 
 pub(crate) fn host_target(host: &str, slurm: bool) -> Result<crate::jobs::ssh::SshTarget> {

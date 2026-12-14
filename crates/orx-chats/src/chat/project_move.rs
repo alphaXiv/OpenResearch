@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -9,19 +9,19 @@ use super::{
     ORX_MESSAGE_PREFIX,
 };
 use crate::error::{anyhow, Result};
-use crate::local::model::LocalProject;
-use crate::local::projects;
+use crate::model::LocalProject;
+use crate::projects;
 use crate::store::Store;
 use crate::ui_event::UiEvent;
 
 pub type ProjectChangeGuard = Box<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;
 
 use projects::MOVE_CANCELLED as CANCELLED;
-const CHANGED: &str =
+pub const CHANGED: &str =
     "This chat's project changed in another window; open the chat again to try again.";
-const BUSY: &str = "A chat is busy.";
+pub const BUSY: &str = "A chat is busy.";
 
-fn scope(store: &Store, session_id: &str) -> Result<(LocalProject, String, Vec<String>)> {
+pub fn scope(store: &Store, session_id: &str) -> Result<(LocalProject, String, Vec<String>)> {
     let session = store
         .get_chat_session(session_id)?
         .ok_or_else(|| anyhow!("Chat {session_id} was not found."))?;
@@ -198,7 +198,7 @@ impl ChatHost {
         }
     }
 
-    async fn idle(&self, sessions: &[String]) -> Result<bool> {
+    pub async fn idle(&self, sessions: &[String]) -> Result<bool> {
         let busy = self.busy_sessions().await;
         let store = Store::open()?;
         for id in sessions {
@@ -256,9 +256,8 @@ impl ChatHost {
                         return Err(anyhow!(CHANGED));
                     }
                     let created = if project.is_scratch() {
-                        let worktree = crate::local::git::existing_session_worktree_path(
-                            &store, &project, &owner,
-                        )?;
+                        let worktree =
+                            crate::git::existing_session_worktree_path(&store, &project, &owner)?;
                         projects::promote_scratch_project(
                             &store,
                             &project,
@@ -274,7 +273,7 @@ impl ChatHost {
                             &owner,
                             &sessions,
                             &request,
-                            &projects::relocate_opencode_sessions,
+                            &crate::native_store::relocate_opencode_sessions,
                         )
                     }?;
                     Ok((created, sessions))

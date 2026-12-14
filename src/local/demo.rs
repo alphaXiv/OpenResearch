@@ -1,4 +1,5 @@
 use crate::store::StoreExt;
+pub use orx_projects::demo::PROJECT_ID;
 use orx_projects::demo::{
     BRANCH, FIGURE_SESSION_ID, LITERATURE_SESSION_ID, OWNER, REPO, SESSION_ID,
 };
@@ -15,7 +16,6 @@ use super::chat::{WirePart, WireToolState};
 use super::model::{LocalExperiment, LocalProject};
 use super::projects::DEMO_PROJECT_SLUG as PROJECT_SLUG;
 
-pub const PROJECT_ID: &str = "demo_nanochat_v1";
 const FALLBACK_PROJECT_SLUG: &str = "demo_nanochat_v1";
 const EXPERIMENT_ID: &str = "demo_nanochat_cpu_v1";
 const RUN_ID: &str = "demo_nanochat_run_v1";
@@ -57,10 +57,6 @@ fn probe_setup(config: &Value) -> String {
 const PROBE_TRAIN: &str = "printf '::orx:: %s\\n' '{\"phase\":\"train\"}' && python -m scripts.base_train --depth=6 --head-dim=64 --window-pattern=L --max-seq-len=512 --device-batch-size=32 --total-batch-size=16384 --eval-every=50 --eval-tokens=524288 --core-metric-every=-1 --sample-every=-1 --num-iterations=200 --warmdown-ratio=0";
 const PROBE_TOK_TRAIN: &str = "printf '::orx:: %s\\n' '{\"phase\":\"tokenizer\",\"step\":0,\"of\":1,\"unit\":\"commands\"}' && python -m scripts.tok_train --max-chars=2000000000";
 const BASELINE_SHA: &str = "96098ad3f3708748f693c28194520ae13afb9c69";
-
-const TURN_CONTEXT: &str = r#"<openresearch-demo-evidence>
-This is a recorded OpenResearch demo run. The project's Artifacts/evidence directory contains real checkpoint metadata, the trained tokenizer, structured training and evaluation metrics, the final inference transcript, and run-manifest.json. To reduce the bundled demo project's download size, the multi-gigabyte model checkpoints, optimizer states, datasets, and environment are intentionally not included; the manifest records their original paths, sizes, hashes, and omission status. Do not search for or claim access to omitted files. Before proposing work that requires model weights, explain that the weights must be regenerated or downloaded. When the user asks you to choose an autonomous follow-up, prefer an analysis supported by the bundled evidence unless they explicitly ask to regenerate or download the weights.
-</openresearch-demo-evidence>"#;
 
 const USER_PROMPT: &str = "Run nanochat's local pipeline end-to-end with bash runs/runcpu.sh (the shrunk-down version for laptops, not speedrun.sh), streaming output and surfacing val_bpb/eval numbers as they appear, fixing any setup errors in place, and when it finishes chat with the model via python -m scripts.chat_cli -p \"What is the capital of France?\" to confirm it works.";
 
@@ -261,10 +257,6 @@ pub(crate) fn run_label(experiment: &LocalExperiment) -> Option<&'static str> {
         VOCAB_PROBE_EXPERIMENT_ID => "vocab_probe",
         _ => "other",
     })
-}
-
-pub(crate) fn turn_context(project_id: &str) -> Option<&'static str> {
-    (project_id == PROJECT_ID).then_some(TURN_CONTEXT)
 }
 
 pub fn repair_installed_origin(data_root: &Path) -> Result<()> {

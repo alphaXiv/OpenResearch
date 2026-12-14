@@ -7,9 +7,9 @@ repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute", "crates/orx-agents", "crates/orx-projects", "crates/orx-runs", "crates/orx-turns"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute", "crates/orx-agents", "crates/orx-projects", "crates/orx-runs", "crates/orx-turns", "crates/orx-chats"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute", "crates/orx-agents", "crates/orx-projects", "crates/orx-runs", "crates/orx-turns"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute", "crates/orx-agents", "crates/orx-projects", "crates/orx-runs", "crates/orx-turns", "crates/orx-chats"]
 
 [workspace.package]
 version = "0.2.32"
@@ -148,6 +148,7 @@ orx-compute = { path = "crates/orx-compute" }
 orx-agents = { path = "crates/orx-agents" }
 orx-projects = { path = "crates/orx-projects" }
 orx-runs = { path = "crates/orx-runs" }
+orx-chats = { path = "crates/orx-chats" }
 orx-turns = { path = "crates/orx-turns" }
 sha2 = "0.10"
 hmac = "0.12"

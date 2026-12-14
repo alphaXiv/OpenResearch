@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -171,7 +171,7 @@ pub fn messages<'a>(
     Ok(messages)
 }
 
-fn source(kind: OrxKind, from: Option<&str>, status: Option<&str>) -> OrxSource {
+pub fn source(kind: OrxKind, from: Option<&str>, status: Option<&str>) -> OrxSource {
     OrxSource {
         kind,
         from: from.map(str::to_string),
@@ -180,7 +180,7 @@ fn source(kind: OrxKind, from: Option<&str>, status: Option<&str>) -> OrxSource 
     }
 }
 
-fn answer_text(
+pub fn answer_text(
     store: &Store,
     ready: &ReadyChatSubscription,
     model: &str,

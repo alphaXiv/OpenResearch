@@ -4,8 +4,8 @@ use super::{
     attachment_path, attachments_dir, stored_to_wire, WirePart, WirePrompt, ORX_MESSAGE_PREFIX,
 };
 use crate::error::{anyhow, Result};
-use crate::local::harness::{self, PermissionMode};
-use crate::local::model_routes::Route;
+use crate::harness::{self, PermissionMode};
+use crate::model_routes::Route;
 use crate::store::{now_ms, Store, StoredChatMessage, StoredChatSession};
 pub use orx_turns::chat::delegation::*;
 
@@ -176,7 +176,7 @@ pub fn cited_message(store: &Store, cited: &str) -> Result<Option<StoredChatMess
     store.get_chat_message(id)
 }
 
-fn quote(message: &StoredChatMessage) -> Result<String> {
+pub fn quote(message: &StoredChatMessage) -> Result<String> {
     let mut body = message_text(message);
     let images: Vec<String> = stored_to_wire(message)
         .parts
@@ -409,7 +409,7 @@ pub fn delegate_task(task: &str, parent: &str, delegate: Option<(u32, bool)>) ->
     )
 }
 
-pub(super) fn inline(answer: &str) -> String {
+pub fn inline(answer: &str) -> String {
     if answer.len() <= ANSWER_INLINE_BYTES {
         return answer.to_string();
     }

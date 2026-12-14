@@ -8,8 +8,8 @@ pub use orx_projects::{
 pub use orx_turns::acp;
 pub use orx_turns::agent_profiles;
 pub(crate) mod agent_surface;
+pub use orx_chats::chat;
 pub use orx_system::bash;
-pub mod chat;
 pub use orx_turns::claude;
 pub mod datadir;
 pub mod demo;
@@ -31,7 +31,7 @@ pub use orx_runs::spend;
 pub use orx_system::shell_env;
 pub mod starter;
 pub mod storage;
-pub mod swarm;
+pub use orx_chats::swarm;
 pub use orx_compute::trackio;
 pub use orx_turns::usage;
 pub use orx_turns::user_skills;

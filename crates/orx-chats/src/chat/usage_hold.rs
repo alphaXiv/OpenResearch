@@ -1,23 +1,18 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::{session_json, ChatHost, RecoveryOverrides};
 use crate::error::{anyhow, Result};
-use crate::local::harness::{failure_cause, FailureCause};
+use crate::harness::{failure_cause, FailureCause};
 use crate::store::{now_ms, Store, UsageLimit};
 use crate::ui_event::UiEvent;
 
-pub(crate) type Account<'a> = (&'a str, Option<&'a str>);
+pub type Account<'a> = (&'a str, Option<&'a str>);
 
 impl ChatHost {
-    pub(crate) fn hold_for_usage_limit(
-        self: &Arc<Self>,
-        account: Account<'_>,
-        reset_at: i64,
-        since: i64,
-    ) {
+    pub fn hold_for_usage_limit(self: &Arc<Self>, account: Account<'_>, reset_at: i64, since: i64) {
         let (harness, profile) = account;
         let recorded = Store::open().and_then(|store| {
             store.record_usage_limit(harness, profile, reset_at, since)?;
@@ -35,14 +30,14 @@ impl ChatHost {
         }
     }
 
-    pub(crate) fn lift_usage_limit(self: &Arc<Self>, account: Account<'_>) {
+    pub fn lift_usage_limit(self: &Arc<Self>, account: Account<'_>) {
         let (harness, _) = account;
         if let Err(error) = self.clear_usage_limit(account) {
             eprintln!("orx up: could not clear {harness}'s usage limit: {error:#}");
         }
     }
 
-    pub(crate) fn clear_usage_limit(self: &Arc<Self>, account: Account<'_>) -> Result<()> {
+    pub fn clear_usage_limit(self: &Arc<Self>, account: Account<'_>) -> Result<()> {
         self.lift(account, None)
     }
 

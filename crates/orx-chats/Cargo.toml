@@ -1,0 +1,30 @@
+[package]
+name = "orx-chats"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[dependencies]
+anyhow = "1"
+base64 = "0.22"
+futures = "0.3"
+orx-account = { path = "../orx-account" }
+orx-agents = { path = "../orx-agents" }
+orx-projects = { path = "../orx-projects" }
+orx-runs = { path = "../orx-runs" }
+orx-store = { path = "../orx-store" }
+orx-system = { path = "../orx-system" }
+orx-turns = { path = "../orx-turns" }
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
+uuid = { version = "1", features = ["v4", "v5"] }
+
+[lints]
+workspace = true

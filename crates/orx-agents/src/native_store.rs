@@ -1175,6 +1175,28 @@ fn create_junction(source: &Path, destination: &Path) -> std::io::Result<()> {
     )))
 }
 
+pub fn relocate_opencode_sessions(from: &Path, to: &Path) {
+    use self::{opencode_db, opencode_relocation, NativeStore};
+    for database in [
+        opencode_db(NativeStore::Isolated),
+        opencode_db(NativeStore::Legacy),
+    ] {
+        let relocated = opencode_relocation(&database, |path| {
+            path.strip_prefix(from)
+                .map(|rest| to.join(rest))
+                .unwrap_or_else(|_| path.to_path_buf())
+        })
+        .and_then(|changes| changes.map_or(Ok(()), OpenCodeRelocation::apply));
+        if let Err(error) = relocated {
+            eprintln!(
+                "orx: {} still names {} for this chat: {error}",
+                database.display(),
+                from.display()
+            );
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,22 +10,22 @@ pub mod news;
 
 pub mod project_move;
 
-pub(crate) mod subagent;
+pub mod subagent;
 
 mod usage_hold;
 
-pub use crate::local::harness::api::{
+pub use crate::harness::api::{
     find_part_mut, PromptAnswer, SteerMessage, TextAnnotation, WireMessage, WirePart, WirePrompt,
     WireToolState, ORX_MESSAGE_PREFIX,
 };
 
-pub(crate) use crate::local::harness::api::{
+pub use crate::harness::api::{
     with_selected_chat_context, DeliveryState, OrxDisplay, OrxKind, OrxSource,
 };
 
-pub use crate::local::shell_env::prepare_env;
+pub use crate::shell_env::prepare_env;
 
-use crate::store::StoreExt;
+use crate::store::{ChatStoreExt, TurnStoreExt};
 
 pub use orx_system::invocation::{in_local_session, LOCAL_SESSION_ENV};
 
@@ -49,13 +49,13 @@ use tokio::sync::{broadcast, mpsc, watch, Mutex};
 
 use crate::error::{anyhow, Result};
 
-use crate::local::harness::ResumeAction;
+use crate::harness::ResumeAction;
 
-use crate::local::model::LocalProject;
+use crate::model::LocalProject;
 
-use crate::local::opencode::AgentHost;
+use crate::opencode::AgentHost;
 
-use crate::local::shell_env::child_path;
+use crate::shell_env::child_path;
 
 use crate::store::{
     now_ms, ChatTurnAdmission, Store, StoredChatMessage, StoredChatSession, StoredChatTurn,
@@ -114,7 +114,7 @@ fn without_attachment_tokens(text: &str) -> std::borrow::Cow<'_, str> {
     TOKEN.replace_all(text, "")
 }
 
-fn basename(name: &str) -> &str {
+pub fn basename(name: &str) -> &str {
     name.rsplit(['/', '\\']).next().unwrap_or(name)
 }
 
@@ -203,7 +203,7 @@ const IMPORTED_TOOL: &str = "imported";
 fn imported_rows(
     session_id: &str,
     native_id: &str,
-    messages: Vec<crate::local::native_chats::NativeMessage>,
+    messages: Vec<crate::native_chats::NativeMessage>,
 ) -> Result<Vec<StoredChatMessage>> {
     let mut rows: Vec<StoredChatMessage> = Vec::with_capacity(messages.len() + 1);
     let mut parent_id = None;
@@ -261,7 +261,7 @@ pub fn import_native_chat(
     let project = store
         .get_local_project(project_id)?
         .ok_or_else(|| anyhow!("project is gone"))?;
-    let messages = crate::local::native_chats::transcript(harness, native_id)?;
+    let messages = crate::native_chats::transcript(harness, native_id)?;
     let title = title
         .map(|title| title.trim().to_string())
         .filter(|title| !title.is_empty());
@@ -347,7 +347,7 @@ fn with_turn_context(
     }
 }
 
-pub(super) const DIRECTOR_COMPACT_SYSTEM_PROMPT: &str = "You are compacting a research planning chat because a multi-agent Research Swarm just launched and this chat is restarting as the swarm's autonomous Director in a fresh session. \
+pub const DIRECTOR_COMPACT_SYSTEM_PROMPT: &str = "You are compacting a research planning chat because a multi-agent Research Swarm just launched and this chat is restarting as the swarm's autonomous Director in a fresh session. \
 Summarize the planning conversation for the incoming Director: the research goal, primary metric, baseline commit and measured numbers, evaluation/guardrail commands, ruled-out dead ends, compute and roster constraints, and any user preferences or hard constraints. \
 Keep exact commit SHAs, run IDs, file paths, thresholds, and numbers. Write the handoff summary only.";
 
@@ -358,17 +358,17 @@ const SHELL_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 const SHELL_STREAM_BYTES: usize = 64 * 1024;
 
 struct ShellExchange {
-    command: String,
-    cwd: String,
-    exit_code: Option<i64>,
-    signal: Option<i64>,
-    timed_out: bool,
-    output: String,
-    error: String,
+    pub command: String,
+    pub cwd: String,
+    pub exit_code: Option<i64>,
+    pub signal: Option<i64>,
+    pub timed_out: bool,
+    pub output: String,
+    pub error: String,
 }
 
 impl ShellExchange {
-    fn status(&self) -> String {
+    pub fn status(&self) -> String {
         if self.timed_out {
             "timed out".to_string()
         } else if let Some(code) = self.exit_code {
@@ -461,7 +461,10 @@ fn shell_context(exchanges: &[ShellExchange]) -> Option<String> {
 
 type ShellStream = Arc<std::sync::Mutex<Vec<u8>>>;
 
-async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>, kept: ShellStream) {
+pub async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(
+    pipe: Option<R>,
+    kept: ShellStream,
+) {
     use tokio::io::AsyncReadExt as _;
     let Some(mut pipe) = pipe else {
         return;
@@ -484,7 +487,7 @@ fn drain_shell_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     (tokio::spawn(read_shell_stream(pipe, kept.clone())), kept)
 }
 
-async fn drained((mut handle, kept): (tokio::task::JoinHandle<()>, ShellStream)) -> String {
+pub async fn drained((mut handle, kept): (tokio::task::JoinHandle<()>, ShellStream)) -> String {
     if tokio::time::timeout(SHELL_DRAIN_TIMEOUT, &mut handle)
         .await
         .is_err()
@@ -501,8 +504,8 @@ const BASH_HINT: &str = " — install Git for Windows to run shell commands.";
 #[cfg(not(windows))]
 const BASH_HINT: &str = "";
 
-pub(crate) fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
-    if crate::local::harness::caps(harness).acp
+pub fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
+    if crate::harness::caps(harness).acp
         && store
             .acp_session_state(session_id)?
             .is_some_and(|state| state.launch.id != harness)
@@ -565,11 +568,8 @@ impl ChatHost {
             .await
             .as_ref()
             .and_then(|(_, catalog)| {
-                crate::local::harness::catalog_entry(
-                    catalog,
-                    &agent.harness,
-                    agent.profile.as_deref(),
-                )?["models"]
+                crate::harness::catalog_entry(catalog, &agent.harness, agent.profile.as_deref())?
+                    ["models"]
                     .as_array()?
                     .iter()
                     .find(|model| model["id"].as_str() == agent.model.as_deref())?["contextWindow"]
@@ -577,22 +577,22 @@ impl ChatHost {
             });
         let store = Store::open()?;
         refuse_acp_switch(&store, session_id, &agent.harness)?;
-        let target = crate::local::harness::chat_harness(&agent.harness)
+        let target = crate::harness::chat_harness(&agent.harness)
             .ok_or_else(|| anyhow!("unknown harness `{}`", agent.harness))?;
-        let plan_mode =
-            if crate::local::harness::supports_command_plan(&session.harness) {
-                session.plan_mode
-            } else {
-                session.permission_mode.as_deref().and_then(|mode| {
-                    crate::local::harness::permission_mode_for(&session.harness, mode)
-                }) == Some(crate::local::harness::PermissionMode::Plan)
-            };
-        if plan_mode && crate::local::harness::caps(&agent.harness).plan_by_permission {
+        let plan_mode = if crate::harness::supports_command_plan(&session.harness) {
+            session.plan_mode
+        } else {
+            session
+                .permission_mode
+                .as_deref()
+                .and_then(|mode| crate::harness::permission_mode_for(&session.harness, mode))
+                == Some(crate::harness::PermissionMode::Plan)
+        };
+        if plan_mode && crate::harness::caps(&agent.harness).plan_by_permission {
             agent.permission_mode = Some("plan".into());
         }
         let messages = store.list_chat_messages(session_id)?;
-        let (resume, fork_at) = if crate::local::harness::caps(&agent.harness).forks_native_session
-        {
+        let (resume, fork_at) = if crate::harness::caps(&agent.harness).forks_native_session {
             claude_resume_point(&messages, session.active_leaf_id.as_deref()).unzip()
         } else {
             let path = session
@@ -639,8 +639,7 @@ impl ChatHost {
             result_native_message_id: None,
             native_harness: Some(session.harness.clone()),
         };
-        let command_plan =
-            plan_mode && crate::local::harness::supports_command_plan(&agent.harness);
+        let command_plan = plan_mode && crate::harness::supports_command_plan(&agent.harness);
         store.switch_chat_agent(
             session_id,
             &agent,
@@ -783,7 +782,7 @@ impl ChatHost {
                 None => return Ok(false),
             }
         };
-        let snapshot = crate::local::harness::compaction_snapshot(session_id)?;
+        let snapshot = crate::harness::compaction_snapshot(session_id)?;
         let has_history = !snapshot.trim().is_empty();
         if !has_history && session.native_session_id.is_none() {
             return Ok(false);
@@ -904,10 +903,9 @@ impl ChatHost {
         swarm_title: &str,
         swarm_goal: &str,
     ) -> String {
-        let summarized = match crate::local::harness::session_harness(&session.harness, &session.id)
-        {
+        let summarized = match crate::harness::session_harness(&session.harness, &session.id) {
             Some(harness)
-                if !(crate::local::harness::caps(harness.id()).compaction_needs_model
+                if !(crate::harness::caps(harness.id()).compaction_needs_model
                     && session
                         .model
                         .as_deref()
@@ -917,11 +915,11 @@ impl ChatHost {
                     "Swarm title: {swarm_title}\nSwarm goal: {swarm_goal}\n\n<orx-transcript>\n{snapshot}\n</orx-transcript>"
                 );
                 harness
-                    .one_shot(crate::local::harness::OneShot {
+                    .one_shot(crate::harness::OneShot {
                         profile: session.profile_id.as_deref(),
                         system: DIRECTOR_COMPACT_SYSTEM_PROMPT,
                         prompt: &prompt,
-                        quality: crate::local::harness::OneShotQuality::Standard,
+                        quality: crate::harness::OneShotQuality::Standard,
                         model: session.model.as_deref(),
                         timeout: COMPACT_SUMMARY_TIMEOUT,
                     })
@@ -944,7 +942,7 @@ impl ChatHost {
         command: String,
         cwd: PathBuf,
     ) -> Result<WireMessage> {
-        let mut spawn = crate::process::tokio_command(crate::local::bash::program());
+        let mut spawn = crate::process::tokio_command(crate::bash::program());
         spawn
             .arg("-c")
             .arg(&command)
@@ -956,9 +954,9 @@ impl ChatHost {
         #[cfg(unix)]
         spawn.process_group(0);
         prepare_env(&mut spawn);
-        if let Some(path) = crate::local::bash::path_with_toolchain(
-            child_path().or_else(crate::local::shell_env::search_path),
-        ) {
+        if let Some(path) =
+            crate::bash::path_with_toolchain(child_path().or_else(crate::shell_env::search_path))
+        {
             spawn.env("PATH", path);
         }
         let mut exit_code = None;
@@ -1075,7 +1073,7 @@ pub struct Chats {
     resuming_quit_turns: std::sync::atomic::AtomicBool,
     recovery_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     submission_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    queued: std::sync::Mutex<HashMap<String, VecDeque<QueuedMessage>>>,
+    pub queued: std::sync::Mutex<HashMap<String, VecDeque<QueuedMessage>>>,
     pending_client_turns: std::sync::Mutex<HashMap<(String, String), PendingClientTurn>>,
     queue_dispatch_suppressed: std::sync::Mutex<HashSet<String>>,
     project_moves_waiting: std::sync::atomic::AtomicBool,
@@ -1094,10 +1092,11 @@ impl std::ops::Deref for ChatHost {
 }
 
 impl ChatHost {
-    pub fn new(
+    pub fn with_plan_gate(
         opencode: Arc<AgentHost>,
-        codex: Arc<crate::local::codex::CodexHost>,
-        claude: Arc<crate::local::claude::ClaudeHost>,
+        codex: Arc<crate::codex::CodexHost>,
+        claude: Arc<crate::claude::ClaudeHost>,
+        plan_gate: Arc<dyn PlanGate>,
     ) -> Self {
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
@@ -1128,16 +1127,16 @@ impl ChatHost {
             codex,
             claude,
             chats.clone(),
-            Arc::new(crate::local::harness::OrxPlanGate),
+            plan_gate,
         ));
         Self { host, chats }
     }
 
-    fn with(host: Arc<TurnHost>, chats: Arc<Chats>) -> Arc<Self> {
+    pub fn with(host: Arc<TurnHost>, chats: Arc<Chats>) -> Arc<Self> {
         Arc::new(Self { host, chats })
     }
 
-    fn drains_queue(&self, session_id: &str) -> bool {
+    pub fn drains_queue(&self, session_id: &str) -> bool {
         self.chats.drains_queue(&self.host, session_id)
     }
 
@@ -1145,22 +1144,22 @@ impl ChatHost {
         self.chats.queued_items(&self.host, session_id)
     }
 
-    fn emit_queued(&self, session_id: &str) {
+    pub fn emit_queued(&self, session_id: &str) {
         self.chats.emit_queued(&self.host, session_id)
     }
 
-    fn refresh_persisted_queue(&self, session_id: &str) -> Result<()> {
+    pub fn refresh_persisted_queue(&self, session_id: &str) -> Result<()> {
         self.chats.refresh_persisted_queue(&self.host, session_id)
     }
 
-    fn refresh_persisted_queue_locked(&self, session_id: &str, store: &Store) -> Result<()> {
+    pub fn refresh_persisted_queue_locked(&self, session_id: &str, store: &Store) -> Result<()> {
         self.chats
             .refresh_persisted_queue_locked(&self.host, session_id, store)
     }
 }
 
 impl Chats {
-    pub(crate) fn drains_queue(&self, host: &TurnHost, session_id: &str) -> bool {
+    pub fn drains_queue(&self, host: &TurnHost, session_id: &str) -> bool {
         if host.exiting.load(std::sync::atomic::Ordering::SeqCst) {
             return false;
         }
@@ -1183,7 +1182,7 @@ impl Chats {
         !cancelled && !suppressed && queued && !self.holds_queue(session_id)
     }
 
-    pub(crate) fn queued_items(&self, host: &TurnHost, session_id: &str) -> Vec<Value> {
+    pub fn queued_items(&self, host: &TurnHost, session_id: &str) -> Vec<Value> {
         let settings = host
             .steering
             .lock()
@@ -1247,16 +1246,16 @@ impl Chats {
         json!({ "sessionId": session_id, "items": self.queued_items(host, session_id) })
     }
 
-    pub(crate) fn emit_queued(&self, host: &TurnHost, session_id: &str) {
+    pub fn emit_queued(&self, host: &TurnHost, session_id: &str) {
         host.emit(UiEvent::ChatQueued(self.queued_json(host, session_id)));
     }
 
-    pub(crate) fn refresh_persisted_queue(&self, host: &TurnHost, session_id: &str) -> Result<()> {
+    pub fn refresh_persisted_queue(&self, host: &TurnHost, session_id: &str) -> Result<()> {
         let _mutation = host.queue_persistence.lock().unwrap();
         self.refresh_persisted_queue_locked(host, session_id, &Store::open()?)
     }
 
-    pub(crate) fn refresh_persisted_queue_locked(
+    pub fn refresh_persisted_queue_locked(
         &self,
         host: &TurnHost,
         session_id: &str,
@@ -1455,11 +1454,11 @@ impl TurnObserver for Chats {
     }
 
     fn reports(&self) -> &dyn UsageReports {
-        &crate::store::Reports
+        &orx_account::reports::Reports
     }
 
     fn turn_progressed(&self, store: &Store, turn_id: &str) {
-        crate::commands::up::api_v2::flag_turn_changed(store, turn_id)
+        crate::engine::serve::flag_turn_changed(store, turn_id)
     }
 
     fn capture(&self, event: &str, properties: Value) {
@@ -1467,26 +1466,26 @@ impl TurnObserver for Chats {
     }
 
     fn retry_outbox(&self) {
-        crate::telemetry::retry_outbox()
+        crate::telemetry::retry_outbox(<Store as TurnStoreExt>::open)
     }
 }
 
 struct PendingClientTurnGuard {
-    host: Arc<ChatHost>,
-    key: (String, String),
-    outcome: watch::Sender<Option<bool>>,
-    finished: bool,
+    pub host: Arc<ChatHost>,
+    pub key: (String, String),
+    pub outcome: watch::Sender<Option<bool>>,
+    pub finished: bool,
 }
 
 #[derive(Clone)]
 struct PendingClientTurn {
-    request_hash: String,
-    turn_id: String,
-    outcome: watch::Receiver<Option<bool>>,
+    pub request_hash: String,
+    pub turn_id: String,
+    pub outcome: watch::Receiver<Option<bool>>,
 }
 
 impl PendingClientTurnGuard {
-    fn finish(mut self) {
+    pub fn finish(mut self) {
         self.finished = true;
         let _ = self.outcome.send(Some(true));
         self.host
@@ -1513,10 +1512,10 @@ impl Drop for PendingClientTurnGuard {
 }
 
 struct QueueDispatchGuard {
-    host: Arc<ChatHost>,
-    session_id: String,
-    item_id: String,
-    armed: bool,
+    pub host: Arc<ChatHost>,
+    pub session_id: String,
+    pub item_id: String,
+    pub armed: bool,
 }
 
 impl QueueDispatchGuard {
@@ -1577,28 +1576,28 @@ impl Drop for QueueDispatchGuard {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct QueuedMessage {
-    id: String,
-    client_turn_id: String,
-    request_hash: String,
-    text: String,
+pub struct QueuedMessage {
+    pub id: String,
+    pub client_turn_id: String,
+    pub request_hash: String,
+    pub text: String,
     transcript_text: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    orx: Vec<OrxDisplay>,
-    overrides: TurnOverrides,
-    images: Vec<ImageAttachment>,
-    annotations: Vec<TextAnnotation>,
+    pub orx: Vec<OrxDisplay>,
+    pub overrides: TurnOverrides,
+    pub images: Vec<ImageAttachment>,
+    pub annotations: Vec<TextAnnotation>,
     #[serde(default)]
     dispatch_attempts: u32,
     #[serde(default)]
     dispatch_error: Option<String>,
     #[serde(default)]
-    next_retry_at: Option<i64>,
+    pub next_retry_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    agent: Option<crate::store::StoredAgentSelection>,
+    pub agent: Option<crate::store::StoredAgentSelection>,
 }
 
-pub(crate) fn legacy_opening_message(
+pub fn legacy_opening_message(
     session_id: &str,
     text: String,
     created_at: i64,
@@ -1649,28 +1648,28 @@ pub(crate) fn legacy_opening_message(
 
 #[derive(Clone)]
 struct AnnotatedText {
-    text: String,
-    annotations: Vec<TextAnnotation>,
+    pub text: String,
+    pub annotations: Vec<TextAnnotation>,
 }
 
 struct TranscriptDisplay {
-    text: Option<String>,
-    annotations: Option<Vec<TextAnnotation>>,
-    orx: Vec<OrxDisplay>,
+    pub text: Option<String>,
+    pub annotations: Option<Vec<TextAnnotation>>,
+    pub orx: Vec<OrxDisplay>,
     record_user_message: bool,
 }
 
 struct SendTurnRequest {
-    messages: Vec<AnnotatedText>,
-    prepared_input: Option<String>,
+    pub messages: Vec<AnnotatedText>,
+    pub prepared_input: Option<String>,
     replace_settings: bool,
-    transcript: TranscriptDisplay,
-    overrides: TurnOverrides,
-    images: TurnAttachments,
-    admission: TurnAdmission,
-    client_turn_id: Option<String>,
-    request_hash: Option<String>,
-    continuation: bool,
+    pub transcript: TranscriptDisplay,
+    pub overrides: TurnOverrides,
+    pub images: TurnAttachments,
+    pub admission: TurnAdmission,
+    pub client_turn_id: Option<String>,
+    pub request_hash: Option<String>,
+    pub continuation: bool,
 }
 
 enum TurnAdmission {
@@ -1703,7 +1702,7 @@ impl TurnAttachments {
         }
     }
 
-    fn save(self) -> Result<Vec<SavedAttachment>> {
+    pub fn save(self) -> Result<Vec<SavedAttachment>> {
         match self {
             Self::Uploaded(images) => save_images(&images),
             Self::Replayed(saved) => Ok(saved),
@@ -1813,8 +1812,8 @@ async fn prepare_project_slash_worktree(
         .filter_map(slash_skill_name)
         .any(|name| {
             matches!(
-                crate::local::user_skills::parse_selection(&name),
-                Some((_, crate::local::user_skills::SkillSelection::Project))
+                crate::user_skills::parse_selection(&name),
+                Some((_, crate::user_skills::SkillSelection::Project))
             )
         });
     if !has_project_skill || worktree.exists() {
@@ -1823,7 +1822,7 @@ async fn prepare_project_slash_worktree(
     let project = project.clone();
     let session_id = session_id.to_string();
     let _ = tokio::task::spawn_blocking(move || {
-        crate::local::git::ensure_session_worktree(&Store::open()?, &project, &session_id)
+        crate::git::ensure_session_worktree(&Store::open()?, &project, &session_id)
     })
     .await;
 }
@@ -1847,15 +1846,13 @@ fn selected_slash_skills(
         if seen.contains(&name) {
             continue;
         }
-        if let Some(skill) = crate::local::skills::CATALOG
+        if let Some(skill) = crate::skills::CATALOG
             .iter()
             .find(|skill| skill.name.eq_ignore_ascii_case(&name))
         {
-            if let Some(instructions) = crate::local::skills::instructions(
-                skill.name,
-                has_request,
-                project.github_enabled(),
-            ) {
+            if let Some(instructions) =
+                crate::skills::instructions(skill.name, has_request, project.github_enabled())
+            {
                 seen.insert(name);
                 selected.push(SelectedSlashSkill::Builtin {
                     name: skill.name,
@@ -1863,7 +1860,7 @@ fn selected_slash_skills(
                 });
             }
         } else if let Some(skill) =
-            crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Local)
+            crate::agent_skills::skills(crate::agent_skills::SkillSet::Local)
                 .into_iter()
                 .find(|skill| skill.name == name)
         {
@@ -1875,7 +1872,7 @@ fn selected_slash_skills(
                     skill.name
                 ),
             });
-        } else if let Some(instructions) = crate::local::user_skills::instructions(
+        } else if let Some(instructions) = crate::user_skills::instructions(
             &name,
             harness,
             worktree,
@@ -1888,7 +1885,7 @@ fn selected_slash_skills(
     (selected, has_request)
 }
 
-pub(crate) fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> Vec<&'static str> {
+pub fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> Vec<&'static str> {
     selected_slash_skills(project, text, None, None)
         .0
         .into_iter()
@@ -2482,9 +2479,7 @@ impl ChatHost {
         let project = store.get_local_project(&session.project_id)?;
         let worktree = project
             .as_ref()
-            .map(|project| {
-                crate::local::git::existing_session_worktree_path(&store, project, session_id)
-            })
+            .map(|project| crate::git::existing_session_worktree_path(&store, project, session_id))
             .transpose()?;
         let orx = item.orx.first().cloned();
         if orx.is_none() {
@@ -2742,7 +2737,7 @@ impl ChatHost {
         Ok(())
     }
 
-    fn drain_queue<'a>(
+    pub fn drain_queue<'a>(
         self: &'a Arc<Self>,
         session_id: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
@@ -2813,7 +2808,7 @@ impl ChatHost {
                 if let Ok(store) = Store::open() {
                     if let Ok(Some(current)) = store.get_chat_session(session_id) {
                         let reset_pending = !plan_mode
-                            && crate::local::harness::caps(&current.harness).plan_exit_resets
+                            && crate::harness::caps(&current.harness).plan_exit_resets
                             && (current.plan_mode || current.plan_reset_pending);
                         if store
                             .set_chat_session_plan_state(session_id, plan_mode, reset_pending)
@@ -2935,7 +2930,7 @@ impl ChatHost {
                             }),
                         );
                     }
-                    let retry_delay = crate::local::harness::orx_retry_delay(
+                    let retry_delay = crate::harness::orx_retry_delay(
                         &item.client_turn_id,
                         item.dispatch_attempts,
                         None,
@@ -3082,9 +3077,7 @@ impl ChatHost {
                 let worktree = project
                     .as_ref()
                     .map(|project| {
-                        crate::local::git::existing_session_worktree_path(
-                            &store, project, session_id,
-                        )
+                        crate::git::existing_session_worktree_path(&store, project, session_id)
                     })
                     .transpose()?;
                 if let (Some(project), Some(worktree)) = (&project, &worktree) {
@@ -3310,7 +3303,7 @@ impl ChatHost {
             ));
         }
 
-        let supports_command_plan = crate::local::harness::supports_command_plan(&session.harness);
+        let supports_command_plan = crate::harness::supports_command_plan(&session.harness);
         let anchor = turn
             .user_message_id
             .as_deref()
@@ -3352,12 +3345,12 @@ impl ChatHost {
         }
         explicit_overrides.apply_to(&mut settings);
         if let Some(mode) = settings.permission_mode.as_deref() {
-            if crate::local::harness::permission_mode_for(&session.harness, mode).is_none() {
+            if crate::harness::permission_mode_for(&session.harness, mode).is_none() {
                 return Err(anyhow!("invalid permission mode for the selected agent"));
             }
         }
         if let Some(tier) = settings.service_tier.as_deref() {
-            if crate::local::harness::service_tier_for(&session.harness, tier).is_none() {
+            if crate::harness::service_tier_for(&session.harness, tier).is_none() {
                 return Err(anyhow!("invalid speed for the selected agent"));
             }
         }
@@ -3403,7 +3396,7 @@ impl ChatHost {
                 }
                 let plan_state = settings.plan_mode.map(|plan_mode| {
                     let reset_pending = !plan_mode
-                        && crate::local::harness::caps(&session.harness).plan_exit_resets
+                        && crate::harness::caps(&session.harness).plan_exit_resets
                         && (session.plan_mode || session.plan_reset_pending);
                     (plan_mode, reset_pending)
                 });
@@ -3671,7 +3664,7 @@ impl ChatHost {
         let session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let caps = crate::local::harness::caps(&session.harness);
+        let caps = crate::harness::caps(&session.harness);
         let claude = caps.forks_native_session;
         let acp = caps.acp;
         let foreign = anchor
@@ -3748,7 +3741,7 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("chat session not found"))?;
         self.leave_branch(&session).await?;
         store.set_chat_session_active_leaf(session_id, Some(&tip.id))?;
-        let caps = crate::local::harness::caps(&session.harness);
+        let caps = crate::harness::caps(&session.harness);
         if caps.forks_native_session {
             fork_claude_branch(&store, session_id, &messages, Some(&tip.id))?;
         } else if caps.acp {
@@ -3779,7 +3772,7 @@ impl ChatHost {
     }
 
     async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
-        let caps = crate::local::harness::caps(&session.harness);
+        let caps = crate::harness::caps(&session.harness);
         if caps.forks_native_session {
             self.claude.stop_idle(&session.id).await?;
         } else if caps.acp {
@@ -3896,7 +3889,7 @@ impl ChatHost {
             .as_deref()
             .filter(|m| !m.is_empty())
         {
-            if crate::local::harness::permission_mode_for(&session.harness, mode).is_none() {
+            if crate::harness::permission_mode_for(&session.harness, mode).is_none() {
                 return Err(anyhow!("invalid permission mode for the selected agent"));
             }
         }
@@ -3905,12 +3898,11 @@ impl ChatHost {
             .as_deref()
             .filter(|tier| !tier.is_empty())
         {
-            if crate::local::harness::service_tier_for(&session.harness, tier).is_none() {
+            if crate::harness::service_tier_for(&session.harness, tier).is_none() {
                 return Err(anyhow!("invalid speed for the selected agent"));
             }
         }
-        if overrides.plan_mode.is_some()
-            && !crate::local::harness::supports_command_plan(&session.harness)
+        if overrides.plan_mode.is_some() && !crate::harness::supports_command_plan(&session.harness)
         {
             return Err(anyhow!("this agent activates Plan through permissions"));
         }
@@ -4013,7 +4005,7 @@ impl ChatHost {
                             .get_chat_session(session_id)?
                             .ok_or_else(|| anyhow!("chat session not found"))?;
                         let reset_pending = !plan_mode
-                            && crate::local::harness::caps(&current.harness).plan_exit_resets
+                            && crate::harness::caps(&current.harness).plan_exit_resets
                             && (current.plan_mode || current.plan_reset_pending);
                         if current.plan_mode != plan_mode
                             || current.plan_reset_pending != reset_pending
@@ -4110,7 +4102,7 @@ impl ChatHost {
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let reset_codex_model = if overrides.clear_model
-            && crate::local::harness::caps(&session.harness).clear_model_resets_thread
+            && crate::harness::caps(&session.harness).clear_model_resets_thread
         {
             match session.native_session_id.as_deref() {
                 Some(native_id) => {
@@ -4125,7 +4117,7 @@ impl ChatHost {
         if replace_settings {
             let plan_state = overrides.plan_mode.map(|plan_mode| {
                 let reset_pending = !plan_mode
-                    && crate::local::harness::caps(&session.harness).plan_exit_resets
+                    && crate::harness::caps(&session.harness).plan_exit_resets
                     && (session.plan_mode || session.plan_reset_pending);
                 (plan_mode, reset_pending)
             });
@@ -4159,7 +4151,7 @@ impl ChatHost {
         if session
             .model
             .as_deref()
-            .is_none_or(|model| !crate::local::harness::concrete_model(model))
+            .is_none_or(|model| !crate::harness::concrete_model(model))
             && !overrides.clear_model
         {
             let catalog = self.harnesses.lock().await.clone();
@@ -4169,13 +4161,13 @@ impl ChatHost {
                 .as_ref()
                 .filter(|state| state.launch.id == session.harness)
                 .and_then(|state| {
-                    crate::local::harness::acp::current_model(&state.configuration)
-                        .filter(|model| crate::local::harness::concrete_model(model))
+                    crate::harness::acp::current_model(&state.configuration)
+                        .filter(|model| crate::harness::concrete_model(model))
                         .map(str::to_owned)
                 });
             let recovered = match (payload, session.native_session_id.as_deref()) {
                 (Some(payload), Some(id)) if native.is_none() => {
-                    crate::local::native_chats::selection_model(
+                    crate::native_chats::selection_model(
                         payload,
                         &session.harness,
                         session.profile_id.as_deref(),
@@ -4186,7 +4178,7 @@ impl ChatHost {
             };
             let model = native.or(recovered).or_else(|| {
                 payload.and_then(|payload| {
-                    crate::local::harness::catalog_default(
+                    crate::harness::catalog_default(
                         payload,
                         &session.harness,
                         session.profile_id.as_deref(),
@@ -4219,7 +4211,7 @@ impl ChatHost {
             session.permission_mode = Some(mode.clone());
             changes.insert(session_id.to_string(), (revision, mode));
         }
-        let effective_permission = crate::local::harness::effective_permission_id(
+        let effective_permission = crate::harness::effective_permission_id(
             &session.harness,
             session.permission_mode.as_deref(),
         );
@@ -4241,7 +4233,7 @@ impl ChatHost {
                 overrides.plan_revision,
             );
             let reset_pending = !plan_mode
-                && crate::local::harness::caps(&current.harness).plan_exit_resets
+                && crate::harness::caps(&current.harness).plan_exit_resets
                 && (current.plan_mode || current.plan_reset_pending);
             if current.plan_mode != plan_mode || current.plan_reset_pending != reset_pending {
                 store.set_chat_session_plan_state(&session.id, plan_mode, reset_pending)?;
@@ -4323,8 +4315,7 @@ impl ChatHost {
             &store,
             session.active_leaf_id.as_deref(),
         )?);
-        let worktree =
-            crate::local::git::existing_session_worktree_path(&store, &project, &session.id)?;
+        let worktree = crate::git::existing_session_worktree_path(&store, &project, &session.id)?;
         if prepared_input.is_none() && orx.is_empty() {
             for message in &messages {
                 prepare_project_slash_worktree(&project, &message.text, &session.id, &worktree)
@@ -4359,7 +4350,7 @@ impl ChatHost {
             }
             with_turn_context(
                 session.goal.as_deref(),
-                super::demo::turn_context(&project.id),
+                orx_projects::demo::turn_context(&project.id),
                 shell_context.as_deref(),
                 expanded,
             )
@@ -4417,7 +4408,7 @@ impl ChatHost {
                 service_tier: session.service_tier.clone(),
                 permission_mode: session.permission_mode.clone(),
                 permission_revision: None,
-                plan_mode: crate::local::harness::supports_command_plan(&session.harness)
+                plan_mode: crate::harness::supports_command_plan(&session.harness)
                     .then_some(session.plan_mode),
                 plan_revision: None,
                 reasoning_level: session.reasoning_level.clone(),
@@ -4538,7 +4529,7 @@ impl ChatHost {
         self.launch_turn_ctx_locked(ctx, guard, title_seed, turns)
     }
 
-    pub(crate) async fn record_continuation(self: &Arc<Self>, session_id: &str) {
+    pub async fn record_continuation(self: &Arc<Self>, session_id: &str) {
         let Some(mut guard) = TurnGuard::claim(self, session_id, None).await else {
             return;
         };
@@ -4572,7 +4563,7 @@ impl ChatHost {
         }
     }
 
-    async fn start_slot_holder(self: &Arc<Self>, session_id: &str, next: SlotHolder) {
+    pub async fn start_slot_holder(self: &Arc<Self>, session_id: &str, next: SlotHolder) {
         match next {
             SlotHolder::Queue => self.drain_queue(session_id).await,
             SlotHolder::HeldReply => self.record_held_continuation(session_id),
@@ -4597,7 +4588,7 @@ impl ChatHost {
             .get_chat_session(&req.session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let Some(prompt) = unresolved_prompt(&req.session_id, &req.prompt_id)? else {
-            if crate::local::harness::caps(&session.harness).acp {
+            if crate::harness::caps(&session.harness).acp {
                 return Err(anyhow!(
                     "This agent permission request is no longer pending"
                 ));
@@ -4648,11 +4639,11 @@ impl ChatHost {
             return Err(anyhow!("another approval must be answered before this one"));
         }
         if let Some(mode) = req.resume_mode.as_deref() {
-            if crate::local::harness::permission_mode_for(&session.harness, mode).is_none() {
+            if crate::harness::permission_mode_for(&session.harness, mode).is_none() {
                 return Err(anyhow!("invalid resume mode for the selected agent"));
             }
         }
-        let harness = crate::local::harness::session_harness(&session.harness, &session.id)
+        let harness = crate::harness::session_harness(&session.harness, &session.id)
             .ok_or_else(|| anyhow!("unknown agent: {}", session.harness))?;
 
         let resume_ctx = ResumeCtx {
@@ -4688,7 +4679,7 @@ impl ChatHost {
                     clear_model: false,
                     service_tier: None,
                     permission_mode: mode.and_then(|mode| {
-                        crate::local::harness::permission_id_for_mode(&session.harness, mode)
+                        crate::harness::permission_id_for_mode(&session.harness, mode)
                     }),
                     permission_revision: None,
                     plan_mode,
@@ -4744,7 +4735,7 @@ impl ChatHost {
                 self.resolve_prompt_card(&req);
                 if prompt.native_id.is_some()
                     && req.from.is_some()
-                    && crate::local::harness::supports_steering(&session.harness)
+                    && crate::harness::supports_steering(&session.harness)
                 {
                     let (text, shown) = req.as_written(req.plain_answer_text());
                     self.steer_message(
@@ -4794,7 +4785,7 @@ impl ChatHost {
             session.reasoning_level = agent.reasoning_level;
         }
         if let Some((_, payload)) = catalog.as_ref() {
-            session.model = crate::local::harness::selected_model(
+            session.model = crate::harness::selected_model(
                 payload,
                 &session.harness,
                 session.profile_id.as_deref(),
@@ -4833,7 +4824,7 @@ impl ChatHost {
         let Some(session) = store.get_chat_session(session_id)? else {
             return Ok(None);
         };
-        if !crate::local::harness::supports_command_plan(&session.harness) {
+        if !crate::harness::supports_command_plan(&session.harness) {
             return Err(anyhow!("this agent activates Plan through permissions"));
         }
         {
@@ -4845,7 +4836,7 @@ impl ChatHost {
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             let reset_pending = !plan_mode
-                && crate::local::harness::caps(&session.harness).plan_exit_resets
+                && crate::harness::caps(&session.harness).plan_exit_resets
                 && (session.plan_mode || session.plan_reset_pending);
             store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
             changes.insert(session_id.to_string(), (revision, plan_mode));
@@ -4875,7 +4866,7 @@ impl ChatHost {
         let Some(session) = store.get_chat_session(session_id)? else {
             return Ok(None);
         };
-        if crate::local::harness::permission_mode_for(&session.harness, permission_mode).is_none() {
+        if crate::harness::permission_mode_for(&session.harness, permission_mode).is_none() {
             return Err(anyhow!("invalid permission mode for the selected agent"));
         }
         {
@@ -4902,7 +4893,7 @@ impl ChatHost {
         let mut preserved_companion_id: Option<String> = None;
         if let Some(swarm) = Store::open()?.get_swarm_by_session(session_id)? {
             let (members, companion_id) = {
-                let _dispatch_guard = crate::local::swarm::lock_swarm_dispatch().await;
+                let _dispatch_guard = crate::swarm::lock_swarm_dispatch().await;
                 let store = Store::open()?;
                 let fresh_swarm = store.get_swarm(&swarm.id)?.unwrap_or(swarm);
                 let members = store.list_swarm_members(&fresh_swarm.id)?;
@@ -4915,7 +4906,7 @@ impl ChatHost {
                         members.len(),
                     );
                 }
-                crate::local::swarm::forget_swarm_runtime(&fresh_swarm.id, &member_ids);
+                crate::swarm::forget_swarm_runtime(&fresh_swarm.id, &member_ids);
                 (members, fresh_swarm.companion_session_id)
             };
             preserved_companion_id = companion_id;
@@ -4992,13 +4983,10 @@ impl ChatHost {
 
     pub fn purge_native_history_blocking(store: &Store, session_ids: &[String]) -> Result<()> {
         let (ids, retained) = store.native_sessions_for_deletion(session_ids, &["opencode"])?;
-        crate::local::native_store::delete_opencode_sessions(&ids, &retained)?;
+        crate::native_store::delete_opencode_sessions(&ids, &retained)?;
         let (ids, _) =
             store.native_sessions_for_deletion(session_ids, &["claude-code", "codex", "cursor"])?;
-        crate::local::native_store::delete_isolated_sessions(
-            &ids,
-            &store.native_ids_outside(session_ids)?,
-        )
+        crate::native_store::delete_isolated_sessions(&ids, &store.native_ids_outside(session_ids)?)
     }
 }
 
@@ -5006,7 +4994,7 @@ pub fn cleanup_session_worktree(project: &LocalProject, session_id: &str) {
     let project = project.clone();
     let session_id = session_id.to_string();
     tokio::task::spawn_blocking(move || {
-        crate::local::git::remove_session_worktree(&project, &session_id);
+        crate::git::remove_session_worktree(&project, &session_id);
     });
 }
 
@@ -5278,8 +5266,8 @@ fn side_chat_session(
         model: parent.model.clone(),
         service_tier: parent.service_tier.clone(),
         permission_mode: parent.permission_mode.clone().filter(|mode| {
-            crate::local::harness::permission_mode_for(&parent.harness, mode)
-                != Some(crate::local::harness::PermissionMode::Plan)
+            crate::harness::permission_mode_for(&parent.harness, mode)
+                != Some(crate::harness::PermissionMode::Plan)
         }),
         plan_mode: false,
         plan_reset_pending: false,
@@ -5372,12 +5360,12 @@ async fn send_run_notice_batch(
         let session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| PermanentRunNoticeError("Chat was deleted".into()))?;
-        let harness: Box<dyn crate::local::harness::Harness> =
-            if crate::local::harness::caps(&session.harness).acp {
+        let harness: Box<dyn crate::harness::Harness> =
+            if crate::harness::caps(&session.harness).acp {
                 let state = match store.acp_session_state(session_id)? {
                     Some(state) => Some(state),
                     None if session.native_session_id.is_some()
-                        || !crate::local::acp::registered_definitions()
+                        || !crate::acp::registered_definitions()
                             .iter()
                             .any(|definition| definition.id == session.harness) =>
                     {
@@ -5389,9 +5377,9 @@ async fn send_run_notice_batch(
                 .ok_or_else(|| {
                     PermanentRunNoticeError("Chat harness is no longer configured".into())
                 })?;
-                Box::new(crate::local::harness::acp::Acp(state.launch))
+                Box::new(crate::harness::acp::Acp(state.launch))
             } else {
-                crate::local::harness::chat_harness(&session.harness).ok_or_else(|| {
+                crate::harness::chat_harness(&session.harness).ok_or_else(|| {
                     PermanentRunNoticeError("Chat harness is no longer configured".into())
                 })?
             };
@@ -5512,7 +5500,7 @@ async fn deliver_run_notice_batch(
     let store = Store::open()?;
     match result {
         Ok(submission @ (TurnSubmission::Started(_) | TurnSubmission::Existing(_))) => {
-            if let Err(error) = crate::engine::watch::report::after_turn(&store, session_id) {
+            if let Err(error) = crate::report::after_turn(&store, session_id) {
                 eprintln!("orx up: report: marking chat {session_id}'s results: {error:#}");
             }
             if let Some(turn) =
@@ -5590,7 +5578,7 @@ async fn process_run_notices(
     store.expire_run_notice_batches(now_ms())?;
     store.retire_unadmitted_flag_wakes(now_ms())?;
     for run in store.retire_unconfirmed_flag_wakes(None, now_ms())? {
-        crate::commands::up::api_v2::flag_changed(run);
+        crate::engine::serve::flag_changed(run);
     }
     if let Err(error) = crate::engine::flags::follow_up_flags(&store, now_ms()) {
         eprintln!("orx up: run notices: following up flags: {error:#}");

@@ -2884,6 +2884,7 @@ dependencies = [
  "once_cell",
  "orx-account",
  "orx-agents",
+ "orx-chats",
  "orx-compute",
  "orx-host",
  "orx-host-proto",
@@ -3011,6 +3012,29 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "orx-chats"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "futures",
+ "orx-account",
+ "orx-agents",
+ "orx-projects",
+ "orx-runs",
+ "orx-store",
+ "orx-system",
+ "orx-turns",
+ "regex",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]
