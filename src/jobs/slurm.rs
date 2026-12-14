@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use super::ssh::{sh_quote, ssh_run, SshTarget};
+use remote::ssh::{sh_quote, ssh_run, SshTarget};
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

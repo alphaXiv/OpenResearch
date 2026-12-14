@@ -380,7 +380,7 @@ pub(crate) fn recent_log(data_dir: &std::path::Path, run_id: &str, bytes: u64) -
         let size = file.metadata()?.len();
         Ok((file, tail, size))
     } else {
-        crate::jobs::ssh::service::logs::open_current(logs.join(format!("{run_id}.log")))
+        remote::ssh::service::logs::open_current(logs.join(format!("{run_id}.log")))
     };
     match current {
         Ok((mut file, _, size)) => {

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use system::config::{config_dir, env_path, home_dir};
+use system::config::{config_dir, home_dir};
 use system::error::{Context, Result};
 use system::settings::{SshHostSettings, SshSettings};
 
@@ -37,21 +37,6 @@ pub(crate) fn set_linear_bug_reports(enabled: bool) -> Result<()> {
         }
     };
     written.with_context(|| format!("could not update {}", marker.display()))
-}
-
-pub(crate) fn ssh_config() -> PathBuf {
-    if let Some(config) = env_path("ORX_SSH_CONFIG") {
-        return config;
-    }
-    static GENERATED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    GENERATED
-        .get_or_init(|| {
-            crate::jobs::ssh::hosts::config_file(!cfg!(test)).unwrap_or_else(|error| {
-                eprintln!("orx: {error:#}");
-                config_dir().join("ssh").join("config")
-            })
-        })
-        .clone()
 }
 
 /// Where the Overleaf Git authentication token and session cookie live. Deliberately *not*

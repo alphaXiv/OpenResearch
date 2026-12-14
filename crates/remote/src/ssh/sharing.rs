@@ -190,7 +190,7 @@ async fn require_sharing() -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn retire_legacy(home: &Path) -> Result<()> {
+pub fn retire_legacy(home: &Path) -> Result<()> {
     let ssh_dir = home.join(".ssh");
     if !ssh_dir.join("openresearch_connections.json").exists() {
         return Ok(());
@@ -207,7 +207,7 @@ pub(crate) fn retire_legacy(home: &Path) -> Result<()> {
     })
 }
 
-pub(crate) async fn publish_engine(
+pub async fn publish_engine(
     home: &Path,
     alias: &str,
     config: Option<&Path>,
@@ -269,7 +269,7 @@ pub(crate) async fn publish_engine(
     Ok(())
 }
 
-pub(crate) async fn withdraw_engine(home: &Path, path: &Path) -> Result<()> {
+pub async fn withdraw_engine(home: &Path, path: &Path) -> Result<()> {
     let key = format!("engine:{}", path.display());
     let path = path.to_path_buf();
     let home = home.to_path_buf();
@@ -302,7 +302,7 @@ pub(crate) async fn withdraw_engine(home: &Path, path: &Path) -> Result<()> {
     .await?
 }
 
-pub(super) async fn setup(target: &SshTarget) -> Result<()> {
+pub async fn setup(target: &SshTarget) -> Result<()> {
     let home = system::config::home_dir()
         .ok_or_else(|| anyhow!("could not locate your home directory"))?;
     let ssh_dir = home.join(".ssh");

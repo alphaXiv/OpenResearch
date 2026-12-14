@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::compute::SourceSnapshot;
 use crate::jobs::ray;
-use crate::jobs::ssh::sh_quote;
+use remote::ssh::sh_quote;
 use store::LaunchSpec;
 use system::error::{anyhow, Result};
 

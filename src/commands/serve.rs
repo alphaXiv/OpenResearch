@@ -114,7 +114,7 @@ async fn handle(mut stream: TcpStream) -> Result<()> {
                             .get("offset")
                             .and_then(|v| v.parse().ok())
                             .unwrap_or(0);
-                        let snapshot = crate::jobs::ssh::service::logs::read(
+                        let snapshot = remote::ssh::service::logs::read(
                             id,
                             offset,
                             4_000_000,
@@ -208,7 +208,7 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
                 updated_at,
             } = Listed::deserialize(run)?;
             known.insert(id.clone(), (status.clone(), updated_at));
-            let snapshot = crate::jobs::ssh::service::logs::read(&id, 0, 0, None)?;
+            let snapshot = remote::ssh::service::logs::read(&id, 0, 0, None)?;
             let start = if is_terminal_status(&status) {
                 snapshot.size
             } else {
@@ -299,7 +299,7 @@ async fn emit_log_delta(
     offsets: &mut HashMap<String, (u64, String)>,
 ) -> Result<()> {
     let (offset, generation) = offsets.get(id).cloned().unwrap_or_default();
-    let snapshot = crate::jobs::ssh::service::logs::read(id, offset, 4_000_000, Some(&generation))?;
+    let snapshot = remote::ssh::service::logs::read(id, offset, 4_000_000, Some(&generation))?;
     if snapshot.bytes.is_empty() && snapshot.generation == generation && snapshot.offset == offset {
         return Ok(());
     }

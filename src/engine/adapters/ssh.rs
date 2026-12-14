@@ -9,14 +9,14 @@ use orx_host_proto::{self as proto, *};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-use super::super::transport::{HostConn, Status, Unavailable, Unsupported};
 use super::super::{
     Backend, CancelOutcome, Fence, Handle, LaunchError, Observation, Recovery, RunIntent,
     WatchedRun,
 };
 use super::api::interrupted;
-use crate::jobs::ssh::sh_quote;
 use crate::jobs::BackendDescriptor;
+use remote::ssh::sh_quote;
+use remote::transport::{HostConn, Status, Unavailable, Unsupported};
 use store::Contact;
 use system::error::{anyhow, bail, Result};
 
@@ -26,7 +26,7 @@ pub struct LaunchOptions {
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     pub cancel_sh: Option<String>,
-    pub container: Option<crate::jobs::ssh::ContainerRun>,
+    pub container: Option<remote::ssh::ContainerRun>,
     pub container_reference: Option<String>,
     pub root: Option<String>,
 }

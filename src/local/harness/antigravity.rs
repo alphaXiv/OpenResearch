@@ -744,7 +744,7 @@ fn write_hooks(repo: &Path) -> Result<()> {
     #[cfg(not(windows))]
     let command = format!(
         "{} antigravity-gate",
-        crate::jobs::ssh::sh_quote(&exe.to_string_lossy())
+        remote::ssh::sh_quote(&exe.to_string_lossy())
     );
     #[cfg(windows)]
     let command = {

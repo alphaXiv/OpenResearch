@@ -43,7 +43,7 @@ pub(crate) async fn api<T: serde::de::DeserializeOwned>(
 
 pub(crate) async fn connect(
     mut body: serde_json::Value,
-    prompt: crate::engine::transport::Prompt,
+    prompt: remote::transport::Prompt,
 ) -> Result<serde_json::Value> {
     use axum::response::IntoResponse as _;
     use sha2::{Digest as _, Sha256};

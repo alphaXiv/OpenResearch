@@ -27,8 +27,8 @@ impl ShellKind {
         match self {
             Self::Posix => format!(
                 "cd {} && git checkout {}",
-                crate::jobs::ssh::sh_quote(path),
-                crate::jobs::ssh::sh_quote(branch)
+                remote::ssh::sh_quote(path),
+                remote::ssh::sh_quote(branch)
             ),
             Self::PowerShell => format!(
                 "Set-Location -LiteralPath '{}' -ErrorAction Stop; if ($?) {{ git checkout '{}' }}",

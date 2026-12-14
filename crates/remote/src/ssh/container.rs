@@ -113,12 +113,7 @@ impl ContainerRun {
         )
     }
 
-    pub(crate) fn engine_run_sh(
-        &self,
-        exports: &str,
-        script: &str,
-        source: Option<&str>,
-    ) -> String {
+    pub fn engine_run_sh(&self, exports: &str, script: &str, source: Option<&str>) -> String {
         let dir = sh_quote(&self.run_dir);
         let id = sh_quote(&self.id);
         let check = sh_quote("{{.State.StartedAt}} {{.State.Status}}");
@@ -143,7 +138,7 @@ impl ContainerRun {
         run_sh
     }
 
-    pub(crate) fn engine_cancel_sh(&self) -> String {
+    pub fn engine_cancel_sh(&self) -> String {
         let id = sh_quote(&self.id);
         let check = sh_quote("{{.State.StartedAt}} {{.State.Status}}");
         let running = sh_quote(&format!("{} running", self.started_at));
@@ -155,7 +150,7 @@ impl ContainerRun {
     }
 }
 
-pub(super) const PROCESS_HELPERS: &str = r#"
+pub const PROCESS_HELPERS: &str = r#"
 start_time() {
     local stat
     IFS= read -r stat < "/proc/$1/stat" 2>/dev/null || return 1
@@ -176,7 +171,7 @@ group_alive() {
 }
 "#;
 
-pub(super) fn inner_script(container: &ContainerRun, exports: &str, script: &str) -> String {
+pub fn inner_script(container: &ContainerRun, exports: &str, script: &str) -> String {
     let dir = sh_quote(&container.run_dir);
     format!(
         r#"#!/usr/bin/env bash

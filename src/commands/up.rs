@@ -21,8 +21,8 @@ use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{broadcast, mpsc};
 
-use crate::commands::remote_host::{DashboardLock, HostDescriptor, RemoteAuth};
-use crate::commands::up_remote::{self, RemoteSessionStatus};
+use crate::commands::remote_host::{DashboardLock, RemoteAuth};
+use crate::commands::up_remote;
 use crate::local;
 use crate::local::chat::ChatHost;
 use crate::local::opencode::AgentHost;
@@ -31,6 +31,8 @@ use crate::ui_event::UiEvent;
 use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, ProjectWorkspace, WorkspaceState};
 use crate::{browser, UpArgs};
+use remote::gateway::RemoteSessionStatus;
+use remote::host::HostDescriptor;
 use store::{
     is_terminal_status, SshHostTest, Store, StoredAgentSelection, StoredChatSession, StoredRun,
     UiStateChanges,
@@ -160,14 +162,13 @@ pub async fn run(args: UpArgs) -> Result<()> {
     local::chat::set_up_auth_token(token.clone());
     local::chat::delegation::set_agent_key(lineage.agent_key);
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
-    let clock: Arc<dyn crate::engine::clock::Clock> =
-        Arc::new(crate::engine::clock::SystemClock::new());
+    let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
     let engine = Arc::new(crate::engine::Engine::new(Store::open()?, clock.clone()));
     let runtime = crate::engine::runtime::Runtime::new(
         engine.clone(),
         clock.clone(),
         system::data_dir::data_dir(),
-        Some(crate::config::ssh_config()),
+        Some(remote::ssh::hosts::ssh_config()),
     );
     let instance = uuid::Uuid::new_v4().to_string();
     let project_lifecycle = Arc::new(ProjectLifecycle::default());
@@ -210,7 +211,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         claude_catalog_queue: Arc::new(std::sync::Mutex::new(ClaudeCatalogQueue::default())),
         data_dir_move_in_progress,
         data_dir_gate: Arc::new(tokio::sync::Mutex::new(())),
-        remote_sessions: crate::commands::up_remote::RemoteSessionManager::new(),
+        remote_sessions: remote::gateway::RemoteSessionManager::new(),
         remote_instance_id: remote_instance_id.clone(),
         stopping: stopping.clone(),
         dashboard_locks: Arc::new(std::sync::Mutex::new(vec![dashboard_lock])),
@@ -376,8 +377,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
                     port: actual_port,
                     version: env!("CARGO_PKG_VERSION").into(),
                     build_id: Some(account::updates::current_build_id().into()),
-                    dashboard_protocol: crate::commands::up_remote::DASHBOARD_PROTOCOL,
-                    control_protocol: crate::commands::remote_host::CONTROL_PROTOCOL,
+                    dashboard_protocol: remote::gateway::DASHBOARD_PROTOCOL,
+                    control_protocol: remote::host::CONTROL_PROTOCOL,
                 },
                 remote_auth.clone().expect("persistent remote auth"),
                 state.chat.clone(),
@@ -905,7 +906,7 @@ struct AppState {
     claude_catalog_queue: Arc<std::sync::Mutex<ClaudeCatalogQueue>>,
     data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
-    remote_sessions: crate::commands::up_remote::RemoteSessionManager,
+    remote_sessions: remote::gateway::RemoteSessionManager,
     remote_instance_id: Option<String>,
     stopping: Arc<AtomicBool>,
     dashboard_locks: Arc<std::sync::Mutex<Vec<DashboardLock>>>,
@@ -1677,7 +1678,7 @@ async fn require_remote_auth(
     if attachment && path.starts_with("/api/") && path != "/api/health" {
         let laptop = request
             .headers()
-            .get(up_remote::BUILD_HEADER)
+            .get(remote::gateway::BUILD_HEADER)
             .map(|value| value.to_str().unwrap_or_default());
         if let Some(refusal) = laptop_build_mismatch(laptop) {
             return ApiError(StatusCode::CONFLICT, refusal).into_response();
@@ -1964,7 +1965,7 @@ impl command::Command for Health {
         Ok(HealthOutput {
             ok: true,
             version: env!("CARGO_PKG_VERSION"),
-            dashboard_protocol: crate::commands::up_remote::DASHBOARD_PROTOCOL,
+            dashboard_protocol: remote::gateway::DASHBOARD_PROTOCOL,
             instance_id: cx.state.remote_instance_id,
         })
     }
@@ -4167,7 +4168,7 @@ async fn list_instances() -> ApiResult {
 
 async fn ssh_service_active_runs() -> ApiResult {
     blocking_api(|| {
-        let active = crate::jobs::ssh::service::active_runs(&Store::open()?)?;
+        let active = remote::ssh::service::active_runs(&Store::open()?)?;
         Ok(Json(
             serde_json::to_value(active).map_err(system::error::Error::from)?,
         ))
@@ -4222,7 +4223,7 @@ async fn run_logs(Path(id): Path<String>, Query(q): Query<LogsQuery>) -> ApiResu
     let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
     let complete = is_terminal_status(&run.status)
         && !store.collection_pending(&id, store::CollectionKind::Log)?;
-    let snapshot = crate::jobs::ssh::service::logs::read(
+    let snapshot = remote::ssh::service::logs::read(
         &run.id,
         q.cursor.unwrap_or(0),
         256 * 1024,
@@ -6693,7 +6694,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     let data_dir_guard = state.data_dir_gate.clone().lock_owned().await;
     let source_data_dir = system::data_dir::data_dir();
     let move_token = uuid::Uuid::new_v4().to_string();
-    if let Err(error) = crate::jobs::ssh::service::shutdown_idle().await {
+    if let Err(error) = remote::ssh::service::shutdown_idle().await {
         release(&state);
         return ApiError(StatusCode::CONFLICT, error.to_string()).into_response();
     }
@@ -7820,7 +7821,7 @@ pub(crate) async fn ssh_connect(
     ws: WebSocketUpgrade,
     Query(req): Query<SshConnectReq>,
 ) -> Response {
-    let target = crate::jobs::ssh::SshTarget::alias(req.host.trim());
+    let target = remote::ssh::SshTarget::alias(req.host.trim());
     ssh_connect_to_target(headers, ws, req, target).await
 }
 
@@ -7828,7 +7829,7 @@ pub(crate) async fn ssh_connect_to_target(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
     req: SshConnectReq,
-    target: crate::jobs::ssh::SshTarget,
+    target: remote::ssh::SshTarget,
 ) -> Response {
     if !same_origin(&headers) {
         return ApiError(StatusCode::FORBIDDEN, "SSH terminal origin rejected".into())
@@ -7849,7 +7850,7 @@ pub(crate) async fn ssh_run_to_target(
     headers: HeaderMap,
     ws: WebSocketUpgrade,
     host: String,
-    target: crate::jobs::ssh::SshTarget,
+    target: remote::ssh::SshTarget,
     command: String,
 ) -> Response {
     if !same_origin(&headers) {
@@ -8000,11 +8001,11 @@ async fn ssh_connect_socket(
     mut socket: WebSocket,
     host: String,
     backend: SshConnectBackend,
-    _target: crate::jobs::ssh::SshTarget,
+    _target: remote::ssh::SshTarget,
 ) {
     type Question = (String, tokio::sync::oneshot::Sender<String>);
     let (questions_tx, mut questions) = mpsc::channel::<Question>(1);
-    let prompt: crate::engine::transport::Prompt = Arc::new(move |question| {
+    let prompt: remote::transport::Prompt = Arc::new(move |question| {
         let questions = questions_tx.clone();
         Box::pin(async move {
             let (reply, answer) = tokio::sync::oneshot::channel();
@@ -8102,22 +8103,17 @@ async fn send_ws_error(socket: &mut WebSocket, error: String) {
 async fn ssh_run_socket(
     mut socket: WebSocket,
     host: String,
-    target: crate::jobs::ssh::SshTarget,
+    target: remote::ssh::SshTarget,
     command: String,
 ) {
-    let connection = match crate::jobs::ssh::prepare_interactive_connection(
-        &target,
-        None,
-        Some(command),
-    )
-    .await
-    {
-        Ok(connection) => connection,
-        Err(error) => {
-            send_ws_error(&mut socket, error.to_string()).await;
-            return;
-        }
-    };
+    let connection =
+        match remote::ssh::prepare_interactive_connection(&target, None, Some(command)).await {
+            Ok(connection) => connection,
+            Err(error) => {
+                send_ws_error(&mut socket, error.to_string()).await;
+                return;
+            }
+        };
     let args = connection.args.clone();
     let session = match tokio::task::spawn_blocking(move || start_pty("ssh", args)).await {
         Ok(Ok(session)) => session,
@@ -8137,7 +8133,7 @@ async fn ssh_run_socket(
 
     match status {
         Ok(status) if status.success() => {
-            if let Some(warning) = crate::jobs::ssh::setup_connection_sharing(&target).await {
+            if let Some(warning) = remote::ssh::setup_connection_sharing(&target).await {
                 let _ = socket
                     .send(Message::Binary(
                         format!("\r\norx: warning: {warning}\r\n")
@@ -8773,7 +8769,7 @@ async fn remote_workspace(
 struct CreateRemoteSessionReq {
     host: String,
     #[serde(default)]
-    ui_preferences: crate::commands::up_remote::RemoteUiPreferences,
+    ui_preferences: remote::gateway::RemoteUiPreferences,
 }
 
 async fn create_remote_session(
@@ -12341,8 +12337,7 @@ fn push_log_delta(
 ) -> bool {
     let offset = *cursor.log_offsets.entry(run_id.to_owned()).or_insert(0);
     let expected = cursor.log_generations.get(run_id).map(String::as_str);
-    let Ok(snapshot) = crate::jobs::ssh::service::logs::read(run_id, offset, *budget, expected)
-    else {
+    let Ok(snapshot) = remote::ssh::service::logs::read(run_id, offset, *budget, expected) else {
         return false;
     };
     let reset = expected.is_some_and(|generation| generation != snapshot.generation)
@@ -12368,7 +12363,7 @@ fn push_log_delta(
 }
 
 fn log_size(run_id: &str) -> u64 {
-    crate::jobs::ssh::service::logs::read(run_id, 0, 0, None).map_or(0, |snapshot| snapshot.size)
+    remote::ssh::service::logs::read(run_id, 0, 0, None).map_or(0, |snapshot| snapshot.size)
 }
 
 #[derive(rust_embed::RustEmbed)]

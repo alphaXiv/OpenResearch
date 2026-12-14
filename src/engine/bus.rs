@@ -11,7 +11,7 @@ pub enum RunEvent {
     Host {
         alias: String,
         root: String,
-        state: super::transport::HostState,
+        state: remote::transport::HostState,
     },
     Changed {
         run_id: String,

@@ -3,13 +3,13 @@ use std::path::{Path, PathBuf};
 use system::error::{anyhow, Result};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum List {
+pub enum List {
     Remotes,
     Compute,
 }
 
 impl List {
-    pub(crate) fn path(self) -> PathBuf {
+    pub fn path(self) -> PathBuf {
         directory().join(match self {
             Self::Remotes => "remotes",
             Self::Compute => "compute",
@@ -35,7 +35,22 @@ fn directory() -> PathBuf {
     system::config::config_dir().join("ssh")
 }
 
-pub(crate) fn config_file(system: bool) -> Result<PathBuf> {
+pub fn ssh_config() -> PathBuf {
+    if let Some(config) = system::config::env_path("ORX_SSH_CONFIG") {
+        return config;
+    }
+    static GENERATED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    GENERATED
+        .get_or_init(|| {
+            config_file(!cfg!(feature = "test-hooks")).unwrap_or_else(|error| {
+                eprintln!("orx: {error:#}");
+                directory().join("config")
+            })
+        })
+        .clone()
+}
+
+pub fn config_file(system: bool) -> Result<PathBuf> {
     let path = directory().join(if system {
         "config"
     } else {
@@ -51,7 +66,7 @@ pub(crate) fn config_file(system: bool) -> Result<PathBuf> {
 }
 
 #[cfg_attr(windows, allow(dead_code))]
-pub(crate) fn without_system(config: &Path) -> Option<Result<PathBuf>> {
+pub fn without_system(config: &Path) -> Option<Result<PathBuf>> {
     (config == directory().join("config")).then(|| config_file(false))
 }
 
@@ -97,11 +112,11 @@ fn quote_path(path: &Path) -> String {
     config_quote(&path)
 }
 
-pub(crate) fn config_quote(value: &str) -> String {
+pub fn config_quote(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-pub(crate) fn config_args(value: &str) -> Vec<String> {
+pub fn config_args(value: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut arg = String::new();
     let mut quote = None;
@@ -144,7 +159,7 @@ pub(crate) fn config_args(value: &str) -> Vec<String> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Block {
+pub struct Block {
     pub host: String,
     pub options: Vec<(String, String)>,
 }
@@ -168,7 +183,7 @@ impl Block {
         normalize(&self.options) == normalize(&other.options)
     }
 
-    pub(crate) fn to_command(&self) -> String {
+    pub fn to_command(&self) -> String {
         let mut user: Option<String> = None;
         let mut port: Option<String> = None;
         let mut flags: Vec<String> = Vec::new();
@@ -217,7 +232,7 @@ impl Block {
     }
 }
 
-pub(crate) fn parse(input: &str) -> Result<Block> {
+pub fn parse(input: &str) -> Result<Block> {
     let input = input.trim();
     if input.is_empty() {
         return Err(anyhow!("Enter a hostname or an ssh command."));
@@ -474,7 +489,7 @@ fn split_destination(
     Ok((user, host.to_owned(), port))
 }
 
-pub(crate) fn read(list: List) -> Result<Vec<Block>> {
+pub fn read(list: List) -> Result<Vec<Block>> {
     let path = list.path();
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -541,7 +556,7 @@ fn validate_block(block: &Block) -> Result<std::result::Result<(), String>> {
     Ok(Ok(()))
 }
 
-pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), String>> {
+pub fn add(list: List, block: &Block) -> Result<std::result::Result<(), String>> {
     let _lock = lock()?;
     let mut block = block.clone();
     for (saved_in, existing) in [(list, read(list)?), (list.other(), read(list.other())?)] {
@@ -582,13 +597,13 @@ pub(crate) fn add(list: List, block: &Block) -> Result<std::result::Result<(), S
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum UpdateOutcome {
+pub enum UpdateOutcome {
     Updated { changed: bool },
     NotFound,
     Conflict(String),
 }
 
-pub(crate) fn update(list: List, existing_host: &str, block: &Block) -> Result<UpdateOutcome> {
+pub fn update(list: List, existing_host: &str, block: &Block) -> Result<UpdateOutcome> {
     let _lock = lock()?;
     let current = read(list)?;
     let Some(previous) = current.iter().find(|saved| saved.host == existing_host) else {
@@ -660,7 +675,7 @@ pub(crate) fn update(list: List, existing_host: &str, block: &Block) -> Result<U
     Ok(UpdateOutcome::Updated { changed: true })
 }
 
-pub(crate) fn remove(list: List, host: &str) -> Result<bool> {
+pub fn remove(list: List, host: &str) -> Result<bool> {
     let _lock = lock()?;
     let path = list.path();
     let text = match std::fs::read_to_string(&path) {

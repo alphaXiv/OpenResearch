@@ -50,18 +50,18 @@ fn load(path: &Path) -> Result<Option<Cursor>> {
         Err(error) => Err(error.into()),
     }
 }
-pub(crate) struct Snapshot {
+pub struct Snapshot {
     pub generation: String,
     pub offset: u64,
     pub bytes: Vec<u8>,
     pub size: u64,
 }
 
-pub(crate) fn read(run: &str, offset: u64, limit: u64, expected: Option<&str>) -> Result<Snapshot> {
+pub fn read(run: &str, offset: u64, limit: u64, expected: Option<&str>) -> Result<Snapshot> {
     read_at(&Paths::new(run), offset, limit, expected)
 }
 
-pub(crate) fn read_from(
+pub fn read_from(
     data_dir: &Path,
     run: &str,
     offset: u64,
@@ -117,7 +117,7 @@ fn read_at(paths: &Paths, offset: u64, limit: u64, expected: Option<&str>) -> Re
     })
 }
 
-pub(crate) fn open_current(base: PathBuf) -> Result<(std::fs::File, PathBuf, u64)> {
+pub fn open_current(base: PathBuf) -> Result<(std::fs::File, PathBuf, u64)> {
     let paths = Paths { base };
     let lock = paths.lock()?;
     let _guard = lock.read()?;

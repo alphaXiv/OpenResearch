@@ -540,9 +540,9 @@ pub(super) fn list_ssh_hosts() -> Vec<Value> {
 pub(super) fn list_remote_hosts() -> Vec<Value> {
     let home = system::config::home_dir().unwrap_or_default();
     let mut reader = SshHostReader::new(&home);
-    reader.read_file(&crate::jobs::ssh::hosts::List::Remotes.path());
+    reader.read_file(&remote::ssh::hosts::List::Remotes.path());
     let commands: std::collections::HashMap<String, String> =
-        crate::jobs::ssh::hosts::read(crate::jobs::ssh::hosts::List::Remotes)
+        remote::ssh::hosts::read(remote::ssh::hosts::List::Remotes)
             .unwrap_or_else(|error| {
                 eprintln!("orx up: {error:#}");
                 Vec::new()
@@ -567,7 +567,7 @@ const SSH_INCLUDE_MAX_DEPTH: usize = 16;
 
 fn ssh_hosts_in(home: &std::path::Path) -> Vec<Value> {
     let mut reader = SshHostReader::new(home);
-    reader.read_file(&crate::jobs::ssh::hosts::List::Compute.path());
+    reader.read_file(&remote::ssh::hosts::List::Compute.path());
     for host in &mut reader.hosts {
         host["saved"] = json!(true);
     }
@@ -614,7 +614,7 @@ impl<'a> SshHostReader<'a> {
                 ),
                 None => continue,
             };
-            let args = crate::jobs::ssh::hosts::config_args(value);
+            let args = remote::ssh::hosts::config_args(value);
             if args.is_empty() {
                 continue;
             }
@@ -1031,7 +1031,7 @@ fn master_running(host: &str) -> bool {
     super::api_v2::host_states(host).is_ok_and(|states| {
         states
             .iter()
-            .any(|(_, state)| state.status == crate::engine::transport::Status::Live)
+            .any(|(_, state)| state.status == remote::transport::Status::Live)
     })
 }
 
@@ -1049,7 +1049,7 @@ pub(super) async fn ssh_preflight(Json(req): Json<SshPreflightReq>) -> ApiResult
     let test = run_ssh_host_preflight(host.clone()).await;
     let container = if let Some(reference) = req.container {
         let result = match super::api_v2::host_target(&host, false) {
-            Ok(target) => crate::jobs::ssh::resolve_container(&target, &reference).await,
+            Ok(target) => remote::ssh::resolve_container(&target, &reference).await,
             Err(error) => Err(error),
         };
         Some(
@@ -1069,15 +1069,15 @@ pub(super) struct AddSshHostReq {
     command: String,
 }
 
-fn add_saved_host(list: crate::jobs::ssh::hosts::List, command: &str) -> ApiResult {
-    let block = crate::jobs::ssh::hosts::parse(command).map_err(bad_request)?;
-    crate::jobs::ssh::hosts::add(list, &block)?
+fn add_saved_host(list: remote::ssh::hosts::List, command: &str) -> ApiResult {
+    let block = remote::ssh::hosts::parse(command).map_err(bad_request)?;
+    remote::ssh::hosts::add(list, &block)?
         .map_err(|message| ApiError(StatusCode::CONFLICT, message))?;
     Ok(Json(json!({ "host": block.host })))
 }
 
-fn remove_saved_host(list: crate::jobs::ssh::hosts::List, host: &str) -> ApiResult {
-    if !crate::jobs::ssh::hosts::remove(list, host)? {
+fn remove_saved_host(list: remote::ssh::hosts::List, host: &str) -> ApiResult {
+    if !remote::ssh::hosts::remove(list, host)? {
         return Err(not_found(host));
     }
     let known = list_ssh_hosts()
@@ -1093,11 +1093,11 @@ fn remove_saved_host(list: crate::jobs::ssh::hosts::List, host: &str) -> ApiResu
 }
 
 pub(super) async fn add_compute_host(Json(req): Json<AddSshHostReq>) -> ApiResult {
-    blocking_api(move || add_saved_host(crate::jobs::ssh::hosts::List::Compute, &req.command)).await
+    blocking_api(move || add_saved_host(remote::ssh::hosts::List::Compute, &req.command)).await
 }
 
 pub(super) async fn remove_compute_host(Path(host): Path<String>) -> ApiResult {
-    blocking_api(move || remove_saved_host(crate::jobs::ssh::hosts::List::Compute, &host)).await
+    blocking_api(move || remove_saved_host(remote::ssh::hosts::List::Compute, &host)).await
 }
 
 pub(super) async fn remote_hosts() -> ApiResult {
@@ -1113,9 +1113,9 @@ pub(super) struct AddRemoteHostReq {
 
 pub(super) async fn add_remote_host(Json(req): Json<AddRemoteHostReq>) -> ApiResult {
     blocking_api(move || {
-        let added = add_saved_host(crate::jobs::ssh::hosts::List::Remotes, &req.command)?;
+        let added = add_saved_host(remote::ssh::hosts::List::Remotes, &req.command)?;
         if let Some(host) = added.get("host").and_then(Value::as_str) {
-            crate::commands::up_remote::set_keeps_matched(host, req.keep_matched)?;
+            remote::gateway::set_keeps_matched(host, req.keep_matched)?;
         }
         Ok(added)
     })
@@ -1131,18 +1131,15 @@ pub(super) async fn update_remote_host(
     let command = req.command;
     let (next_host, changed) =
         tokio::task::spawn_blocking(move || -> Result<(String, bool), ApiError> {
-            let block = crate::jobs::ssh::hosts::parse(&command).map_err(bad_request)?;
-            match crate::jobs::ssh::hosts::update(
-                crate::jobs::ssh::hosts::List::Remotes,
-                &existing,
-                &block,
-            )? {
-                crate::jobs::ssh::hosts::UpdateOutcome::Updated { changed } => {
+            let block = remote::ssh::hosts::parse(&command).map_err(bad_request)?;
+            match remote::ssh::hosts::update(remote::ssh::hosts::List::Remotes, &existing, &block)?
+            {
+                remote::ssh::hosts::UpdateOutcome::Updated { changed } => {
                     if changed && block.host != existing {
                         let keep = system::settings::load_settings()
                             .is_some_and(|settings| settings.matched_remotes.contains(&existing));
-                        crate::commands::up_remote::set_keeps_matched(&existing, false)?;
-                        crate::commands::up_remote::set_keeps_matched(&block.host, keep)?;
+                        remote::gateway::set_keeps_matched(&existing, false)?;
+                        remote::gateway::set_keeps_matched(&block.host, keep)?;
                         let known =
                             list_ssh_hosts()
                                 .into_iter()
@@ -1160,8 +1157,8 @@ pub(super) async fn update_remote_host(
                     }
                     Ok((block.host, changed))
                 }
-                crate::jobs::ssh::hosts::UpdateOutcome::NotFound => Err(not_found(&existing)),
-                crate::jobs::ssh::hosts::UpdateOutcome::Conflict(message) => {
+                remote::ssh::hosts::UpdateOutcome::NotFound => Err(not_found(&existing)),
+                remote::ssh::hosts::UpdateOutcome::Conflict(message) => {
                     Err(ApiError(StatusCode::CONFLICT, message))
                 }
             }
@@ -1180,8 +1177,8 @@ pub(super) async fn remove_remote_host(
 ) -> ApiResult {
     let saved = host.clone();
     let removed = blocking_api(move || {
-        let removed = remove_saved_host(crate::jobs::ssh::hosts::List::Remotes, &saved)?;
-        crate::commands::up_remote::set_keeps_matched(&saved, false)?;
+        let removed = remove_saved_host(remote::ssh::hosts::List::Remotes, &saved)?;
+        remote::gateway::set_keeps_matched(&saved, false)?;
         Ok(removed)
     })
     .await?;
@@ -1229,8 +1226,8 @@ pub(super) async fn run_ssh_host_preflight(host: String) -> SshHostTest {
 
 pub(super) async fn probe_ssh_host_preflight(host: String) -> SshHostTest {
     let p = match super::api_v2::host_target(&host, false) {
-        Ok(target) => crate::jobs::ssh::preflight(&target).await,
-        Err(error) => crate::jobs::ssh::SshPreflight {
+        Ok(target) => remote::ssh::preflight(&target).await,
+        Err(error) => remote::ssh::SshPreflight {
             reachable: false,
             tools_found: false,
             missing_tools: Vec::new(),

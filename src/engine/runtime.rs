@@ -13,20 +13,20 @@ use tokio::sync::{watch, Notify};
 use super::adapters::openresearch::LegacyTransport;
 use super::adapters::signals::{Host as SignalHost, Next as SignalNext};
 use super::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
-use super::clock::Clock;
 use super::handle::ApiAccount;
-use super::transport::{Auth, Config, HostConn, Prompt, Status};
 use super::{
     handle_of, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage, Observation, Phase,
     WatchedRun,
 };
 use crate::commands::up::api_v2::{Commands, KeptRange};
-use crate::jobs::ssh::SshTarget;
 use orx_host_proto::LogInfo;
+use remote::ssh::SshTarget;
+use remote::transport::{Auth, Config, HostConn, Prompt, Status};
 use store::{
     CollectionKind, LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun,
     INCOMPLETE_SIGNAL_NOTICE,
 };
+use system::clock::Clock;
 use system::error::{anyhow, bail, Result};
 
 const DEFAULT_ROOT: &str = "~/.orx/engine";
@@ -401,7 +401,7 @@ impl Runtime {
     async fn supervise(self: Arc<Self>) {
         #[cfg(unix)]
         if let Some(home) = system::config::home_dir() {
-            if let Err(error) = crate::jobs::ssh::sharing::retire_legacy(&home) {
+            if let Err(error) = remote::ssh::sharing::retire_legacy(&home) {
                 eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }
         }
@@ -549,7 +549,7 @@ impl Runtime {
             needed.extend(store.get_run(&run_id)?.as_ref().and_then(box_of));
         }
         retired.extend(store.host_roots()?.into_iter().map(|(alias, ..)| alias));
-        retired.retain(|alias| super::transport::managed(alias) && !needed.contains(alias));
+        retired.retain(|alias| remote::transport::managed(alias) && !needed.contains(alias));
         drop(store);
         if retired.is_empty() {
             return Ok(());
@@ -1524,8 +1524,7 @@ impl Commands for Runtime {
                     serde_json::from_value(submission.launch.options.clone())?;
                 if let Some(reference) = options.container_reference.take() {
                     let target = self.target(&Key::of_launch(&submission.launch)?)?;
-                    let container =
-                        crate::jobs::ssh::resolve_container(&target, &reference).await?;
+                    let container = remote::ssh::resolve_container(&target, &reference).await?;
                     options.container = Some(container.for_run(&submission.run_id));
                     submission.launch.options = serde_json::to_value(options)?;
                 }
@@ -1663,7 +1662,7 @@ impl Commands for Runtime {
                     }
                 }
             }
-            if let Err(error) = crate::jobs::ssh::service::reset_existing_backoff(&target).await {
+            if let Err(error) = remote::ssh::service::reset_existing_backoff(&target).await {
                 eprintln!("Host {host}: could not reset SSH service backoff: {error:#}");
             }
             if let Some((_, error)) = worst {
@@ -1682,7 +1681,7 @@ impl Commands for Runtime {
         .await
     }
 
-    fn host_states(&self, alias: &str) -> Vec<(String, super::transport::HostState)> {
+    fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)> {
         let mut states: Vec<_> = lock(&self.conns)
             .iter()
             .filter(|((host, _), _)| host == alias)
@@ -1704,7 +1703,7 @@ impl Commands for Runtime {
         futures::future::join_all(
             connections
                 .iter()
-                .map(super::transport::HostConn::retry_key),
+                .map(remote::transport::HostConn::retry_key),
         )
         .await;
     }

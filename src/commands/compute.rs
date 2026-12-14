@@ -623,7 +623,7 @@ async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
         if !std::io::stdin().is_terminal() {
             return Err(anyhow!("connect requires a terminal for login/MFA. Use configure with --credentials-file - for unattended credential setup."));
         }
-        let prompt: crate::engine::transport::Prompt = std::sync::Arc::new(|question| {
+        let prompt: remote::transport::Prompt = std::sync::Arc::new(|question| {
             Box::pin(async move { Ok(Some(secret_prompt(&question).await?)) })
         });
         return crate::plane::local_plane::connect(body, prompt).await;

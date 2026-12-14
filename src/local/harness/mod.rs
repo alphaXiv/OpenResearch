@@ -708,7 +708,7 @@ pub(crate) fn prepare_env(cmd: &mut tokio::process::Command) {
             cmd.env(key, value);
         }
     }
-    crate::jobs::ssh::prepare_sharing_env(cmd);
+    remote::ssh::prepare_sharing_env(cmd);
     cmd.env("DISABLE_AUTOUPDATER", "1");
     cmd.env_remove("ORX_INVOCATION_CONTEXT");
 }

@@ -255,7 +255,7 @@ pub(super) async fn prepare(target: &SshTarget, refresh: bool) -> Result<Prepare
             return Ok(connection);
         }
     }
-    let config = crate::config::ssh_config();
+    let config = super::hosts::ssh_config();
     let connection = resolve_with_agent(
         &target.dest,
         Some(&config),
@@ -306,7 +306,7 @@ where
     Fut: std::future::Future<Output = Result<Query>>,
 {
     super::prepare_control_dir()?;
-    let config = config.map_or_else(crate::config::ssh_config, Path::to_path_buf);
+    let config = config.map_or_else(super::hosts::ssh_config, Path::to_path_buf);
     let prefix_for = |config: &Path| vec!["-F".to_owned(), config.to_string_lossy().into_owned()];
     let mut prefix = prefix_for(&config);
     let mut args = prefix.clone();

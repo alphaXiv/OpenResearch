@@ -48,7 +48,7 @@ A default flavor applies only to its own backend and never leaks onto an explici
 | Reconciler | Sole writer of run state; a fact and its notices commit in one transaction | `src/engine/reconcile.rs`, `src/engine/submit.rs` |
 | Observers | One loop per host root, API account and rental, and one for this machine | `src/engine/runtime.rs` |
 | Outbox | Delivers run notices and flag wakes as hidden chat turns | `src/local/chat/` |
-| Host link | One `ssh` per (host, root) to `orx-host serve` ([remote](remote.md)) | `src/engine/transport/` |
+| Host link | One `ssh` per (host, root) to `orx-host serve` ([remote](remote.md)) | `crates/remote/src/transport/` |
 
 **The process that runs a job is never the engine.** A wrapper owns its payload and records the outcome in receipts on its machine; hosted services and rentals hold that state themselves. `orx up` may restart, sleep or update; it reconnects, reads what the job left and catches up. A headless `orx up` exits after a sustained idle period: no unfinished run, undelivered notice, active chat turn or client ([desktop](desktop.md) for the window).
 

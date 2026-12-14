@@ -49,7 +49,7 @@ pub fn wrap_with_timeout(script: &str, timeout_secs: u64) -> String {
          rc=$?\n\
          if [ \"$rc\" = 124 ]; then echo \"orx: run timed out after {timeout_secs}s\" >&2; fi\n\
          exit $rc",
-        q = super::ssh::sh_quote(script),
+        q = remote::ssh::sh_quote(script),
     )
 }
 

@@ -8,11 +8,12 @@ use orx_host_proto::{LogTarget, Request, Response};
 use super::ssh::Ssh;
 use crate::engine::*;
 use crate::jobs::{ssh, BackendDescriptor};
+use remote::ssh::Exec as _;
 use store::StoredRun;
 use system::error::{anyhow, Result};
 
 pub type TransportFactory =
-    Arc<dyn Fn(&ssh::SshTarget) -> Result<Arc<LegacyTransport>> + Send + Sync>;
+    Arc<dyn Fn(&remote::ssh::SshTarget) -> Result<Arc<LegacyTransport>> + Send + Sync>;
 
 pub struct LegacyTransport {
     pub ssh: Arc<Ssh>,
@@ -31,28 +32,36 @@ impl LegacyTransport {
     pub fn new(ssh: Arc<Ssh>, log_dir: PathBuf) -> Self {
         Self { ssh, log_dir }
     }
+}
 
-    pub async fn execute(&self, command: &str, stdin: &[u8]) -> Result<String> {
-        match self
-            .ssh
-            .request(Request::Exec {
-                command: command.into(),
-                stdin: stdin.into(),
-                timeout_ms: 120_000,
-            })
-            .await?
-        {
-            Response::Exec { result }
-                if result.code == Some(0) && !result.timed_out && !result.stdout_truncated =>
+impl remote::ssh::Exec for LegacyTransport {
+    fn execute<'a>(
+        &'a self,
+        command: &'a str,
+        stdin: &'a [u8],
+    ) -> remote::BoxFuture<'a, Result<String>> {
+        Box::pin(async move {
+            match self
+                .ssh
+                .request(Request::Exec {
+                    command: command.into(),
+                    stdin: stdin.into(),
+                    timeout_ms: 120_000,
+                })
+                .await?
             {
-                Ok(String::from_utf8(result.stdout)?)
+                Response::Exec { result }
+                    if result.code == Some(0) && !result.timed_out && !result.stdout_truncated =>
+                {
+                    Ok(String::from_utf8(result.stdout)?)
+                }
+                Response::Exec { result } => Err(anyhow!(
+                    "Legacy command failed: {}",
+                    String::from_utf8_lossy(&result.stderr)
+                )),
+                _ => Err(anyhow!("Unexpected Exec response")),
             }
-            Response::Exec { result } => Err(anyhow!(
-                "Legacy command failed: {}",
-                String::from_utf8_lossy(&result.stderr)
-            )),
-            _ => Err(anyhow!("Unexpected Exec response")),
-        }
+        })
     }
 }
 
@@ -200,17 +209,17 @@ enum Refusal {
 fn refusal(
     run: &StoredRun,
     contact: &store::Contact,
-    host: &crate::engine::transport::HostState,
+    host: &remote::transport::HostState,
     now: i64,
 ) -> Option<Refusal> {
     let store::Contact::NeedsAuth { since, .. } = contact else {
         return None;
     };
-    if host.status != crate::engine::transport::Status::NeedsAuth
+    if host.status != remote::transport::Status::NeedsAuth
         || !host
             .cause
             .as_deref()
-            .is_some_and(crate::engine::transport::key_refused)
+            .is_some_and(remote::transport::key_refused)
     {
         return None;
     }
@@ -224,7 +233,7 @@ fn refusal(
         .then_some(Refusal::Expired)
 }
 
-fn unreached(run: &StoredRun, host: &crate::engine::transport::HostState) -> bool {
+fn unreached(run: &StoredRun, host: &remote::transport::HostState) -> bool {
     matches!(handle_of(run), Some(Handle::OpenResearch { .. }))
         && host.last_live_ms.is_none_or(|live| live < run.created_at)
 }
@@ -419,7 +428,7 @@ impl OpenResearch {
             } else {
                 directory
             };
-            let path = ssh::sh_quote(&directory);
+            let path = remote::ssh::sh_quote(&directory);
             let setup = format!("umask 077; mkdir -p {path}; cat > {path}/rental.json.tmp && mv {path}/rental.json.tmp {path}/rental.json");
             let config = account::rental::RemoteConfig {
                 rental: rental.clone(),
@@ -528,7 +537,7 @@ impl OpenResearch {
     async fn unreached_reason(
         &self,
         descriptor: &BackendDescriptor,
-        host: &crate::engine::transport::HostState,
+        host: &remote::transport::HostState,
         failure: Option<String>,
     ) -> Result<String> {
         let id = descriptor.openresearch_ref()?.1;
@@ -536,7 +545,7 @@ impl OpenResearch {
             .cause
             .as_deref()
             .unwrap_or("no connection was attempted");
-        let reason = if crate::engine::transport::key_refused(cause) {
+        let reason = if remote::transport::key_refused(cause) {
             let creds = account::credentials::load_credentials()
                 .await?
                 .ok_or_else(|| anyhow!("Missing OpenResearch credentials"))?;

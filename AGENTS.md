@@ -7,7 +7,8 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 | `src/commands/` | One module per `orx` command; `up` is the server and its API, `app` the window. |
 | `src/local/` | Projects and Git, chats (`chat/`), agent harnesses (`harness/`), skills, papers. |
 | `src/engine/`, `crates/orx-host*` | The run engine in `orx up` and the `orx-host` binary that runs jobs on hosts. |
-| `src/jobs/`, `src/compute.rs` | Backend clients, SSH config sharing, and the SSH service. |
+| `src/jobs/`, `src/compute.rs` | Backend clients. |
+| `crates/remote/` | SSH transport and the auth breaker, saved hosts, connection sharing, the SSH service, the remote workspace gateway. |
 | `crates/store/` | The SQLite store, its migrations and the Diesel schema generated from them. |
 | `crates/account/` | Everything sent to openresearch.sh, alphaXiv and paper APIs: credentials, the clients, telemetry, update checks and downloads. |
 | `src/config.rs` | Settings, the synced environment and Overleaf credentials. |
@@ -89,7 +90,7 @@ Lint rules have no exceptions. Never add a comment or attribute that silences on
 - The only test suite is `e2e/`: Playwright journeys against the real `orx up` and dashboard. It runs in the merge queue, not on pull requests; run it locally with `node e2e/run.ts` when a change touches what a journey covers. Don't add unit tests; extend a spec in `e2e/tests/` or add one for a distinct journey.
 - Fake only what orx doesn't own: agent CLIs, ssh, cloud APIs, openresearch.sh, the network. Never replace an orx function with a reimplementation.
 - `e2e/` coordinates turns and local runs through `agent.script` and `runs.script` holds (`reached`/`release`), fails passing tests on uncaught `pageerror`s in pages watched by the shared `page` fixture, and rejects `mkfifo`, fixed sleeps (`waitForTimeout`, `timers/promises`, `new Promise` + `setTimeout`, and `setTimeout(` in source strings), `route.fulfill` and `.shots`/`ORX_E2E_SHOTS` captures in `e2e/lint.ts`. Background poll, retry and lease timers go through `config::paced` so e2e can speed them up.
-- A few release-only checks stay in Rust and run from the release workflows: `tests/packaged_host.rs`, the embedded host digest test in `src/engine/transport/ssh.rs` and the production telemetry contract in `src/telemetry.rs`.
+- A few release-only checks stay in Rust and run from the release workflows: `tests/packaged_host.rs`, the embedded host digest test in `crates/remote/src/transport/ssh.rs` and the production telemetry contract in `src/telemetry.rs`.
 
 ## Code
 

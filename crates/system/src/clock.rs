@@ -27,13 +27,19 @@ impl SystemClock {
     }
 }
 
+impl Default for SystemClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Clock for SystemClock {
     fn monotonic(&self) -> Duration {
         self.origin.elapsed()
     }
 
     fn wall_ms(&self) -> i64 {
-        system::now_ms()
+        crate::now_ms()
     }
 }
 

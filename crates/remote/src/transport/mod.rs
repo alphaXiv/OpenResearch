@@ -2,8 +2,8 @@ pub mod askpass;
 mod ssh;
 
 #[cfg(unix)]
-pub(crate) use ssh::local_binary;
-pub(crate) use ssh::read_stderr;
+pub use ssh::local_binary;
+pub use ssh::read_stderr;
 
 use anyhow::{anyhow, bail, Result};
 use orx_host_proto::{Message, Request, Response};
@@ -13,11 +13,11 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::engine::clock::{Clock, JumpDetector};
+use system::clock::{Clock, JumpDetector};
 use tokio::sync::{mpsc, oneshot, watch};
 
 pub use askpass::Prompt;
-pub(crate) use store::AuthState;
+pub use store::AuthState;
 use store::Store;
 pub use store::{HostClass, HostState, Status};
 
@@ -59,11 +59,11 @@ const CHUNK: usize = 256 * 1024;
 
 const KEY_SYNC_GRACE_MS: i64 = 2 * 60 * 1000;
 
-pub(crate) fn managed(alias: &str) -> bool {
+pub fn managed(alias: &str) -> bool {
     alias.starts_with("orx-box-")
 }
 
-pub(crate) fn key_refused(cause: &str) -> bool {
+pub fn key_refused(cause: &str) -> bool {
     cause
         .to_ascii_lowercase()
         .starts_with("permission denied (publickey")
@@ -105,13 +105,13 @@ pub struct Config {
     pub askpass_executable: PathBuf,
 }
 
-pub(crate) struct Auth {
+pub struct Auth {
     gate: tokio::sync::Mutex<()>,
     state: watch::Sender<AuthState>,
 }
 
 impl Auth {
-    pub(crate) fn new(store: &Store, alias: &str) -> Result<Arc<Self>> {
+    pub fn new(store: &Store, alias: &str) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             gate: tokio::sync::Mutex::new(()),
             state: watch::channel(store.host_auth(alias)?).0,
@@ -175,7 +175,7 @@ enum Reply {
 }
 
 impl HostConn {
-    pub(crate) fn start_shared(
+    pub fn start_shared(
         config: Config,
         store: Store,
         clock: Arc<dyn Clock>,
@@ -244,7 +244,7 @@ impl HostConn {
         self.state.clone()
     }
 
-    pub(super) fn advertises_signals(&self) -> bool {
+    pub fn advertises_signals(&self) -> bool {
         self.signals_advertised.load(Ordering::Relaxed)
     }
 
@@ -327,7 +327,7 @@ async fn publish_master(config: &Config, route: &str) {
     let result = async {
         if let Some(home) = &config.sharing_home {
             let path = ssh::socket(config, route)?;
-            crate::jobs::ssh::sharing::publish_engine(
+            crate::ssh::sharing::publish_engine(
                 home,
                 &config.alias,
                 config.ssh_config.as_deref(),

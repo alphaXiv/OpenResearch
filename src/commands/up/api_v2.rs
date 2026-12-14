@@ -41,13 +41,13 @@ pub(crate) trait Commands: Send + Sync {
         &self,
         action: &str,
         args: Value,
-        prompt: Option<crate::engine::transport::Prompt>,
+        prompt: Option<remote::transport::Prompt>,
     ) -> Result<Value>;
     fn follow_log(&self, run: &str) -> Result<Box<dyn Send>>;
     fn collect_signals_now(&self);
-    fn host_states(&self, alias: &str) -> Vec<(String, crate::engine::transport::HostState)>;
+    fn host_states(&self, alias: &str) -> Vec<(String, remote::transport::HostState)>;
     async fn retry_host(&self, alias: &str);
-    fn host_target(&self, host: &str, slurm: bool) -> Result<crate::jobs::ssh::SshTarget>;
+    fn host_target(&self, host: &str, slurm: bool) -> Result<remote::ssh::SshTarget>;
 }
 
 pub(crate) type Admit = Box<dyn Fn(&str) -> Result<Box<dyn Send>> + Send + Sync>;
@@ -408,20 +408,18 @@ pub(crate) async fn cancel_run(
     installed()?.commands.cancel(run, reason, stop).await
 }
 
-pub(crate) fn host_target(host: &str, slurm: bool) -> Result<crate::jobs::ssh::SshTarget> {
+pub(crate) fn host_target(host: &str, slurm: bool) -> Result<remote::ssh::SshTarget> {
     installed()?.commands.host_target(host, slurm)
 }
 
-pub(crate) fn host_states(
-    host: &str,
-) -> Result<Vec<(String, crate::engine::transport::HostState)>> {
+pub(crate) fn host_states(host: &str) -> Result<Vec<(String, remote::transport::HostState)>> {
     Ok(installed()?.commands.host_states(host))
 }
 
 pub(crate) async fn check_compute(
     action: &str,
     args: Value,
-    prompt: Option<crate::engine::transport::Prompt>,
+    prompt: Option<remote::transport::Prompt>,
 ) -> Result<Value> {
     installed()?.commands.compute(action, args, prompt).await
 }
@@ -1106,9 +1104,9 @@ pub(crate) fn host_view(
     store: &Store,
     alias: &str,
     root: &str,
-    state: &crate::engine::transport::HostState,
+    state: &remote::transport::HostState,
 ) -> Result<Value> {
-    use crate::engine::transport::{HostClass, Status};
+    use remote::transport::{HostClass, Status};
     let class = store.host_auth(alias)?.class;
     Ok(json!({
         "alias": alias, "root": root,
@@ -1136,7 +1134,7 @@ async fn retry_host(
     State(api): State<Arc<Api>>,
     Path(alias): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    use crate::engine::transport::{HostClass, Status};
+    use remote::transport::{HostClass, Status};
     let states = api.commands.host_states(&alias);
     if states.is_empty() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
@@ -1211,7 +1209,7 @@ async fn compute(
         .map(serde_json::from_value)
         .transpose()
         .map_err(system::error::Error::from)?;
-    let prompt: Option<crate::engine::transport::Prompt> = if let Some(endpoint) = endpoint {
+    let prompt: Option<remote::transport::Prompt> = if let Some(endpoint) = endpoint {
         if action != "connect"
             || endpoint.port == 0
             || endpoint.token.len() < 32
@@ -1922,7 +1920,7 @@ async fn read_log(
     if !crate::engine::is_engine_row(&run)
         && (legacy_log.is_file() || legacy_log.with_extension("cursor.json").is_file())
     {
-        let snapshot = crate::jobs::ssh::service::logs::read_from(
+        let snapshot = remote::ssh::service::logs::read_from(
             &api.data_dir,
             id,
             range.start,
@@ -1996,17 +1994,17 @@ async fn read_log(
             .is_some_and(|error| error.is_connect() || error.is_timeout())
     });
     let state = error
-        .downcast_ref::<crate::engine::transport::Unavailable>()
+        .downcast_ref::<remote::transport::Unavailable>()
         .map(|error| &error.state);
     if state.is_none() && !transport {
         return Err(super::bad_request(error));
     }
-    let contact =
-        if state.is_some_and(|state| state.status == crate::engine::transport::Status::NeedsAuth) {
-            "needs_auth"
-        } else {
-            "unreachable"
-        };
+    let contact = if state.is_some_and(|state| state.status == remote::transport::Status::NeedsAuth)
+    {
+        "needs_auth"
+    } else {
+        "unreachable"
+    };
     let since = state
         .map(|state| state.since_ms)
         .filter(|since| *since > 0)

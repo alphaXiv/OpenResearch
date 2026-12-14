@@ -2918,6 +2918,7 @@ dependencies = [
  "portable-pty",
  "raw-window-handle",
  "regex",
+ "remote",
  "reqwest",
  "rfd",
  "roxmltree",
@@ -2931,7 +2932,6 @@ dependencies = [
  "serde_json",
  "sha1",
  "sha2",
- "shell-words",
  "store",
  "system",
  "tao",
@@ -3578,6 +3578,34 @@ name = "regex-syntax"
 version = "0.8.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
+
+[[package]]
+name = "remote"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "fd-lock",
+ "futures",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "orx-host-proto",
+ "reqwest",
+ "rusqlite",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shell-words",
+ "store",
+ "system",
+ "tokio",
+ "tower",
+ "uuid",
+ "windows-sys 0.61.2",
+]
 
 [[package]]
 name = "reqwest"

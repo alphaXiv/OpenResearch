@@ -6,7 +6,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use crate::jobs::ssh::sh_quote;
+use remote::ssh::sh_quote;
 use system::bash::bash_path;
 
 const STUB_ERROR: &str =

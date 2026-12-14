@@ -1,5 +1,5 @@
 use super::{askpass::Askpass, deadline, Config, Unsupported};
-use crate::jobs::ssh::sh_quote;
+use crate::ssh::sh_quote;
 use anyhow::{anyhow, bail, Context, Result};
 use orx_host_proto::{ErrorCode, Message, Request, Response, MAX_FRAME_LEN, PROTOCOL_VERSION};
 use sha2::{Digest, Sha256};
@@ -12,12 +12,12 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 
-pub(super) struct Session {
+pub struct Session {
     child: Option<Child>,
     #[cfg(windows)]
     held: Option<String>,
-    pub(super) input: Box<dyn AsyncWrite + Send + Unpin>,
-    pub(super) output: Option<BufReader<Box<dyn AsyncRead + Send + Unpin>>>,
+    pub input: Box<dyn AsyncWrite + Send + Unpin>,
+    pub output: Option<BufReader<Box<dyn AsyncRead + Send + Unpin>>>,
     stderr: Option<JoinHandle<()>>,
     stderr_tail: Arc<Mutex<Vec<u8>>>,
     bootstrapped: bool,
@@ -35,7 +35,7 @@ impl Drop for Session {
     }
 }
 
-pub(super) fn command(config: &Config) -> Command {
+pub fn command(config: &Config) -> Command {
     let mut command = system::process::tokio_command("ssh");
     if let Some(path) = &config.ssh_config {
         command.arg("-F").arg(path);
@@ -61,7 +61,7 @@ pub(super) fn command(config: &Config) -> Command {
     command
 }
 
-pub(super) async fn route(config: &Config) -> Result<String> {
+pub async fn route(config: &Config) -> Result<String> {
     let output = tokio::time::timeout(
         deadline(),
         command(config).args(["-G", "--", &config.alias]).output(),
@@ -110,7 +110,7 @@ pub(super) async fn route(config: &Config) -> Result<String> {
 }
 
 #[cfg(unix)]
-pub(super) fn socket(config: &Config, route: &str) -> Result<PathBuf> {
+pub fn socket(config: &Config, route: &str) -> Result<PathBuf> {
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         std::fs::create_dir_all(&config.control_dir)?;
@@ -158,7 +158,7 @@ fn isolation(command: &mut Command) {
 }
 
 #[cfg(unix)]
-pub(super) async fn master_alive(config: &Config, path: &Path) -> Result<bool> {
+pub async fn master_alive(config: &Config, path: &Path) -> Result<bool> {
     let check = tokio::time::timeout(
         Duration::from_secs(5),
         command(config)
@@ -181,7 +181,7 @@ pub(super) async fn master_alive(config: &Config, path: &Path) -> Result<bool> {
 }
 
 #[cfg(unix)]
-pub(super) async fn master(config: &Config, path: &Path, askpass: &Askpass) -> Result<bool> {
+pub async fn master(config: &Config, path: &Path, askpass: &Askpass) -> Result<bool> {
     if master_alive(config, path).await? {
         return Ok(false);
     }
@@ -214,13 +214,12 @@ pub(super) async fn master(config: &Config, path: &Path, askpass: &Askpass) -> R
 }
 
 #[cfg(unix)]
-pub(super) async fn withdraw(config: &Config, route: &str) {
+pub async fn withdraw(config: &Config, route: &str) {
     let Some(home) = &config.sharing_home else {
         return;
     };
     let result =
-        async { crate::jobs::ssh::sharing::withdraw_engine(home, &socket(config, route)?).await }
-            .await;
+        async { crate::ssh::sharing::withdraw_engine(home, &socket(config, route)?).await }.await;
     if let Err(error) = result {
         eprintln!(
             "Host {}: could not withdraw SSH sharing: {error:#}",
@@ -230,7 +229,7 @@ pub(super) async fn withdraw(config: &Config, route: &str) {
 }
 
 #[cfg(unix)]
-pub(super) async fn stop_master(config: &Config, route: &str) -> Result<()> {
+pub async fn stop_master(config: &Config, route: &str) -> Result<()> {
     let path = socket(config, route)?;
     withdraw(config, route).await;
     if path.exists() {
@@ -258,7 +257,7 @@ fn prefix(route: &str) -> Result<String> {
     Ok(format!("Authenticated to {hostname} ("))
 }
 
-pub(crate) fn read_stderr(
+pub fn read_stderr(
     mut stderr: impl AsyncRead + Send + Unpin + 'static,
     prefix: String,
 ) -> (JoinHandle<()>, Arc<AtomicBool>, Arc<Mutex<Vec<u8>>>) {
@@ -335,7 +334,7 @@ fn session_command(
     Ok(command)
 }
 
-pub(super) fn spawn(
+pub fn spawn(
     config: &Config,
     attach: bool,
     route: &str,
@@ -370,7 +369,7 @@ fn held_key(config: &Config, route: &str) -> String {
 
 #[cfg(windows)]
 async fn held(operation: serde_json::Value, key: String) -> Result<Session> {
-    let (stream, _) = crate::jobs::ssh::service::hold(operation).await?;
+    let (stream, _) = crate::ssh::service::hold(operation).await?;
     let mut session = Session {
         child: None,
         held: Some(key),
@@ -386,7 +385,7 @@ async fn held(operation: serde_json::Value, key: String) -> Result<Session> {
 }
 
 #[cfg(windows)]
-pub(super) async fn hold(config: &Config, route: &str, askpass: &Askpass) -> Result<Session> {
+pub async fn hold(config: &Config, route: &str, askpass: &Askpass) -> Result<Session> {
     let command = session_command(config, false, route, Some(askpass))?;
     let command = command.as_std();
     let text = |value: &std::ffi::OsStr| {
@@ -417,7 +416,7 @@ pub(super) async fn hold(config: &Config, route: &str, askpass: &Askpass) -> Res
 }
 
 #[cfg(windows)]
-pub(super) async fn attach(config: &Config, route: &str) -> Result<Session> {
+pub async fn attach(config: &Config, route: &str) -> Result<Session> {
     let key = held_key(config, route);
     let operation = serde_json::json!({"op": "hold_attach", "key": key});
     let mut session = held(operation, key).await?;
@@ -426,9 +425,9 @@ pub(super) async fn attach(config: &Config, route: &str) -> Result<Session> {
 }
 
 #[cfg(windows)]
-pub(super) async fn release(config: &Config, route: &str) {
+pub async fn release(config: &Config, route: &str) {
     let operation = serde_json::json!({"op": "hold_stop", "key": held_key(config, route)});
-    if let Err(error) = crate::jobs::ssh::service::hold(operation).await {
+    if let Err(error) = crate::ssh::service::hold(operation).await {
         eprintln!(
             "Host {}: could not end the held SSH login: {error:#}",
             config.alias
@@ -441,13 +440,13 @@ const MAX_BOOTSTRAP_BINARY_LEN: u64 = 8 * 1024 * 1024;
 const EMBEDDED_HOSTS: &[(&str, &str, &str, &[u8])] =
     include!(concat!(env!("OUT_DIR"), "/host_binaries.rs"));
 
-pub(super) struct Binary {
+pub struct Binary {
     sha: String,
     bytes: Vec<u8>,
 }
 
 #[cfg(unix)]
-pub(crate) fn local_binary(root: &Path) -> Result<PathBuf> {
+pub fn local_binary(root: &Path) -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
 
     let os = if cfg!(target_os = "macos") {
@@ -503,7 +502,7 @@ pub(crate) fn local_binary(root: &Path) -> Result<PathBuf> {
     Ok(path)
 }
 
-pub(super) fn binary(directory: Option<&Path>, os: &str, arch: &str) -> Result<Binary> {
+pub fn binary(directory: Option<&Path>, os: &str, arch: &str) -> Result<Binary> {
     let os = match os {
         "Linux" => "linux",
         "Darwin" => "darwin",
@@ -641,7 +640,7 @@ impl Session {
         #[cfg(windows)]
         if let Some(key) = self.held.clone() {
             let operation = serde_json::json!({"op": "hold_attach", "key": key});
-            self.connect(crate::jobs::ssh::service::hold(operation).await?.0);
+            self.connect(crate::ssh::service::hold(operation).await?.0);
         }
         let (_, _, sha) = self.hello().await?;
         if sha != binary.sha {
@@ -712,7 +711,7 @@ impl Session {
         #[cfg(windows)]
         if let Some(key) = &self.held {
             let operation = serde_json::json!({"op": "hold_stop", "key": key});
-            if let Ok((_, ended)) = crate::jobs::ssh::service::hold(operation).await {
+            if let Ok((_, ended)) = crate::ssh::service::hold(operation).await {
                 code = ended["code"].as_i64().map(|code| code as i32);
                 self.authenticated
                     .store(ended["authenticated"] == true, Ordering::Relaxed);
@@ -733,7 +732,7 @@ impl Session {
     }
 }
 
-pub(super) async fn write(
+pub async fn write(
     writer: &mut (impl AsyncWrite + Unpin),
     message: &Message<Request>,
 ) -> Result<()> {
@@ -744,7 +743,7 @@ pub(super) async fn write(
     Ok(())
 }
 
-pub(super) async fn read(reader: &mut (impl AsyncRead + Unpin)) -> Result<Message<Response>> {
+pub async fn read(reader: &mut (impl AsyncRead + Unpin)) -> Result<Message<Response>> {
     let mut prefix = [0; 4];
     reader.read_exact(&mut prefix).await?;
     let len = u32::from_be_bytes(prefix) as usize;
@@ -774,18 +773,13 @@ fn diagnostics(stderr: &str) -> impl Iterator<Item = &str> {
     })
 }
 
-pub(super) struct Failure {
+pub struct Failure {
     pub cause: String,
     pub breaker: bool,
     pub unsupported: bool,
 }
 
-pub(super) fn failure(
-    error: &str,
-    stderr: &str,
-    code: Option<i32>,
-    retry_closure: bool,
-) -> Failure {
+pub fn failure(error: &str, stderr: &str, code: Option<i32>, retry_closure: bool) -> Failure {
     let lines: Vec<_> = diagnostics(stderr).collect();
     let clean = |mut line: &str| {
         while let Some((head, rest)) = line.split_once(": ") {
@@ -894,7 +888,7 @@ pub(super) fn failure(
     }
 }
 
-pub(super) fn stub(root: &str) -> String {
+pub fn stub(root: &str) -> String {
     let home_relative = root
         .strip_prefix("~/")
         .or_else(|| root.strip_prefix("$HOME/"));

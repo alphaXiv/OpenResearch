@@ -14,7 +14,7 @@ pub type Prompt = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send>> + Send + Sync,
 >;
 
-pub(super) struct Askpass {
+pub struct Askpass {
     endpoint: String,
     token: String,
     task: JoinHandle<()>,
@@ -110,7 +110,7 @@ pub async fn relay() -> Result<()> {
 /// A host's saved password and passphrase answers. A password answers its prompt
 /// once per login attempt and a passphrase twice, since a ProxyJump hop decrypts
 /// the same key again; asked once more, it was rejected and the user decides.
-pub(crate) struct Saved {
+pub struct Saved {
     alias: String,
     state: std::sync::Mutex<SavedState>,
 }
@@ -124,7 +124,7 @@ struct SavedState {
 }
 
 impl Saved {
-    pub(crate) fn new(alias: &str) -> Arc<Self> {
+    pub fn new(alias: &str) -> Arc<Self> {
         Arc::new(Self {
             alias: alias.to_owned(),
             state: Default::default(),
@@ -154,11 +154,11 @@ impl Saved {
     }
 
     #[cfg_attr(windows, allow(dead_code))]
-    pub(crate) async fn has_answers(&self) -> bool {
+    pub async fn has_answers(&self) -> bool {
         !self.loaded().await.is_empty()
     }
 
-    pub(crate) fn wrap(self: &Arc<Self>, user: Option<Prompt>) -> Prompt {
+    pub fn wrap(self: &Arc<Self>, user: Option<Prompt>) -> Prompt {
         let saved = self.clone();
         Arc::new(move |question| {
             let saved = saved.clone();
@@ -189,7 +189,7 @@ impl Saved {
         })
     }
 
-    pub(crate) async fn finish(&self, authenticated: bool) {
+    pub async fn finish(&self, authenticated: bool) {
         let (rejected, typed) = {
             let state = self.state();
             let mut rejected = state.rejected.clone();

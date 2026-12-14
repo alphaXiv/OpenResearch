@@ -65,7 +65,7 @@ impl std::error::Error for Refused {}
 #[serde(rename_all = "camelCase")]
 pub struct BackendDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ssh_container: Option<ssh::ContainerRun>,
+    pub ssh_container: Option<remote::ssh::ContainerRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rental_lease: Option<account::rental::Rental>,
     pub kind: String,
@@ -175,17 +175,17 @@ impl BackendDescriptor {
         }
     }
 
-    pub fn openresearch_ssh_target(&self) -> Option<ssh::SshTarget> {
+    pub fn openresearch_ssh_target(&self) -> Option<remote::ssh::SshTarget> {
         if self.kind != "openresearch_job" {
             return None;
         }
         let host = self.ssh_host.as_deref()?;
         let user = self.ssh_user.as_deref()?;
         let port = u16::try_from(self.ssh_port?).ok()?;
-        let mut target = ssh::SshTarget::host_port(
+        let mut target = remote::ssh::SshTarget::host_port(
             format!("{user}@{host}"),
             port,
-            ssh::HostKeyPolicy::Ephemeral,
+            remote::ssh::HostKeyPolicy::Ephemeral,
         );
         target.managed_generation = Some(self.job_id.clone()?);
         Some(target)

@@ -1,5 +1,5 @@
 mod hold;
-pub(crate) mod logs;
+pub mod logs;
 mod state;
 mod transport;
 mod wire;
@@ -17,7 +17,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Semaphore};
 
 use super::SshTarget;
-use system::error::{anyhow, Context, Result};
+use system::error::{anyhow, Result};
 
 const VERSION: u32 = 1;
 const UPLOAD_CHUNK: usize = 256 * 1024;
@@ -62,47 +62,17 @@ impl Host {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(crate) struct ActiveRuns {
+pub struct ActiveRuns {
     count: usize,
     #[serde(default)]
     runs: Vec<Value>,
 }
 
-pub(crate) fn active_runs(store: &store::Store) -> Result<ActiveRuns> {
+pub fn active_runs(store: &store::Store) -> Result<ActiveRuns> {
     Ok(ActiveRuns {
         count: store.count_active_runs()?,
         runs: Vec::new(),
     })
-}
-
-async fn ask_active_runs() -> Result<ActiveRuns> {
-    let data_dir = crate::commands::remote_host::canonical_data_dir()?;
-    let server = crate::commands::remote_host::ServerDescriptor::live(&data_dir)
-        .await?
-        .ok_or_else(|| {
-            anyhow!(
-                "OpenResearch is not running, so the SSH service can't tell which runs are active."
-            )
-        })?;
-    let url = format!(
-        "http://127.0.0.1:{}/api/ssh-service/active-runs",
-        server.port
-    );
-    let response = system::net::loopback_client()
-        .timeout(Duration::from_secs(30))
-        .build()?
-        .get(&url)
-        .bearer_auth(&server.token)
-        .send()
-        .await
-        .with_context(|| format!("Could not ask OpenResearch at {url} for active runs"))?;
-    if !response.status().is_success() {
-        return Err(crate::plane::local_plane::refused(response).await);
-    }
-    response
-        .json()
-        .await
-        .with_context(|| format!("OpenResearch at {url} answered active runs unreadably"))
 }
 
 struct Broker {
@@ -365,7 +335,7 @@ async fn ensure() -> Result<Endpoint> {
     ))
 }
 
-pub(crate) async fn reset_existing_backoff(target: &SshTarget) -> Result<()> {
+pub async fn reset_existing_backoff(target: &SshTarget) -> Result<()> {
     if !state::root().join("state.sqlite3").try_exists()? {
         return Ok(());
     }
@@ -373,15 +343,11 @@ pub(crate) async fn reset_existing_backoff(target: &SshTarget) -> Result<()> {
 }
 
 #[cfg(windows)]
-pub(crate) async fn hold(operation: Value) -> Result<(TcpStream, Value)> {
+pub async fn hold(operation: Value) -> Result<(TcpStream, Value)> {
     open(&ensure().await?, None, operation).await
 }
 
-pub(crate) async fn execute(
-    target: &SshTarget,
-    command: &str,
-    input: Option<&[u8]>,
-) -> Result<String> {
+pub async fn execute(target: &SshTarget, command: &str, input: Option<&[u8]>) -> Result<String> {
     let endpoint = &ensure().await?;
     if let Some(input) = input.filter(|input| input.len() > UPLOAD_CHUNK) {
         return upload(endpoint, target, command, input).await;
@@ -500,7 +466,10 @@ impl Broker {
     }
 }
 
-pub(crate) async fn run() -> Result<()> {
+pub async fn run<F>(ask_active_runs: fn() -> F) -> Result<()>
+where
+    F: std::future::Future<Output = Result<ActiveRuns>> + Send + 'static,
+{
     let _storage_guard = system::data_dir::acquire_data_dir_read_lock()?;
     private_directory(&state::root())?;
     let lock = std::fs::OpenOptions::new()
@@ -620,7 +589,7 @@ pub(crate) async fn run() -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn shutdown_idle() -> Result<()> {
+pub async fn shutdown_idle() -> Result<()> {
     if let Ok(endpoint) = endpoint() {
         if let Err(error) = exchange(&endpoint, None, json!({"op":"shutdown"})).await {
             if error

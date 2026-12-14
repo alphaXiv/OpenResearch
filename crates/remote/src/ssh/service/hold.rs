@@ -132,8 +132,7 @@ async fn start(registry: &Registry, key: &str, operation: &Value) -> Result<Arc<
             .take()
             .ok_or_else(|| anyhow!("Missing ssh stderr"))?;
         let prefix = operation["prefix"].as_str().unwrap_or_default().to_owned();
-        let (stderr_reader, authenticated, stderr) =
-            crate::engine::transport::read_stderr(stderr, prefix);
+        let (stderr_reader, authenticated, stderr) = crate::transport::read_stderr(stderr, prefix);
         Arc::new(Held {
             child: Mutex::new(child),
             stdin: Mutex::new(stdin),

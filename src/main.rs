@@ -1382,6 +1382,7 @@ fn main() {
     }
     store::install_hooks(&store_hooks::Orx);
     account::telemetry::install_hooks(&telemetry::Orx);
+    remote::gateway::install_hooks(&commands::up_remote::Orx);
     run_cli();
     commands::up::flush_stderr();
 }
@@ -1402,16 +1403,16 @@ async fn run_cli() {
         return;
     }
     if std::env::var_os("ORX_ENGINE_ASKPASS").is_some() {
-        if engine::transport::askpass::relay().await.is_err() {
+        if remote::transport::askpass::relay().await.is_err() {
             std::process::exit(1);
         }
         return;
     }
     if std::env::args().nth(1).as_deref() == Some("ssh-service") {
         let result = if std::env::args().nth(2).as_deref() == Some("stop") {
-            jobs::ssh::service::shutdown_idle().await
+            remote::ssh::service::shutdown_idle().await
         } else {
-            jobs::ssh::service::run().await
+            remote::ssh::service::run(jobs::ssh::ask_active_runs).await
         };
         if let Err(error) = result {
             eprintln!("{error}");

@@ -1,6 +1,6 @@
 use crate::engine::handle::Handle;
-use crate::jobs::ssh::sh_quote;
 use crate::jobs::BackendDescriptor;
+use remote::ssh::sh_quote;
 use store::{LaunchSpec, StoredRun};
 use system::error::Result;
 

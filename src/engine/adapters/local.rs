@@ -211,7 +211,7 @@ impl Local {
         let (payload, env) = prepare()?;
         #[cfg(unix)]
         {
-            let binary = crate::engine::transport::local_binary(&self.root)?;
+            let binary = remote::transport::local_binary(&self.root)?;
             if !launch.try_exists()? {
                 let sha = orx_host::sha(&fs::read(&binary)?);
                 let probe = system::process::command(system::bash::program())
