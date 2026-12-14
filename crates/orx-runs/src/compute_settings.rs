@@ -1,16 +1,29 @@
-use super::*;
-use crate::store::StoreExt;
+use std::collections::{BTreeMap, HashMap};
+
+use axum::extract::Query;
+use axum::response::{IntoResponse, Response};
+use axum::Json;
 use schemars::JsonSchema;
-use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use crate::error::{anyhow, Result};
+use crate::http::RawError;
+use crate::store::{now_ms, RunStoreExt as _, SshHostTest, Store};
+use orx_compute::ssh_identity;
+use orx_store::api_error::{bad_request, blocking_api, not_found, ApiError};
+use orx_system::command::StatusCode;
+
+type ApiResult = std::result::Result<Json<Value>, RawError>;
 
 #[derive(Serialize, Deserialize, JsonSchema)]
-pub(crate) struct OkReply {
-    pub(crate) ok: bool,
+pub struct OkReply {
+    pub ok: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct HfSettings {
+pub struct HfSettings {
     configured: bool,
     source: Option<&'static str>,
     masked_token: Option<String>,
@@ -26,7 +39,7 @@ pub(crate) struct HfSettings {
     orgs: Vec<crate::jobs::huggingface::OrgSummary>,
 }
 
-pub(super) fn mask_token(token: &str) -> String {
+pub fn mask_token(token: &str) -> String {
     let chars: Vec<char> = token.chars().collect();
     if chars.len() < 8 {
         return "…".to_string();
@@ -38,7 +51,7 @@ pub(super) fn mask_token(token: &str) -> String {
     )
 }
 
-pub(super) async fn hf_token_status() -> HfSettings {
+pub async fn hf_token_status() -> HfSettings {
     let Ok((token, source)) = crate::jobs::huggingface::resolve_token_with_source() else {
         return hf_missing();
     };
@@ -138,13 +151,13 @@ async fn hf_status(
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct TinkerSettings {
+pub struct TinkerSettings {
     validation_status: crate::jobs::tinker::KeyStatus,
     process_env: bool,
     masked_key: Option<String>,
 }
 
-pub(super) async fn tinker_settings() -> Result<TinkerSettings, ApiError> {
+pub async fn tinker_settings() -> Result<TinkerSettings, ApiError> {
     use crate::jobs::tinker;
     let Ok((key, source)) = tinker::resolve_api_key_with_source() else {
         return Ok(TinkerSettings {
@@ -162,11 +175,11 @@ pub(super) async fn tinker_settings() -> Result<TinkerSettings, ApiError> {
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct SetTinkerKeyReq {
-    pub(crate) key: String,
+pub struct SetTinkerKeyReq {
+    pub key: String,
 }
 
-pub(super) async fn set_tinker_key(req: SetTinkerKeyReq) -> Result<TinkerSettings, ApiError> {
+pub async fn set_tinker_key(req: SetTinkerKeyReq) -> Result<TinkerSettings, ApiError> {
     use crate::jobs::tinker;
     let key = req.key.trim().to_string();
     if key.is_empty() {
@@ -194,7 +207,7 @@ pub(super) async fn set_tinker_key(req: SetTinkerKeyReq) -> Result<TinkerSetting
     };
     let masked_key = mask_token(process_key.as_deref().map(str::trim).unwrap_or(&key));
     tokio::task::spawn_blocking(move || {
-        crate::config::write_synced_env_var(tinker::API_KEY_ENV, &key)
+        orx_account::config::write_synced_env_var(tinker::API_KEY_ENV, &key)
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
@@ -206,13 +219,13 @@ pub(super) async fn set_tinker_key(req: SetTinkerKeyReq) -> Result<TinkerSetting
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct SetHfTokenReq {
-    pub(crate) token: String,
+pub struct SetHfTokenReq {
+    pub token: String,
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct SetHfNamespaceReq {
-    pub(crate) namespace: Option<String>,
+pub struct SetHfNamespaceReq {
+    pub namespace: Option<String>,
 }
 
 #[derive(Default)]
@@ -229,7 +242,7 @@ impl HfIdentities {
     }
 }
 
-pub(super) async fn configure_hf(
+pub async fn configure_hf(
     token: Option<String>,
     namespace: Option<Option<String>>,
 ) -> Result<HfSettings, ApiError> {
@@ -265,10 +278,10 @@ pub(super) async fn configure_hf(
             writes.push((huggingface::NAMESPACE, namespace.as_str()));
         }
         if !writes.is_empty() {
-            crate::config::write_synced_env_vars(&writes)?;
+            orx_account::config::write_synced_env_vars(&writes)?;
         }
         if let Some(None) = namespace {
-            crate::config::remove_synced_env_var(huggingface::NAMESPACE)?;
+            orx_account::config::remove_synced_env_var(huggingface::NAMESPACE)?;
         }
         Ok(())
     })
@@ -321,7 +334,7 @@ fn vercel_process_env() -> bool {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct VercelScopes {
+pub struct VercelScopes {
     teams: Vec<vercel::Team>,
     team_id: String,
     projects: Vec<vercel::Project>,
@@ -357,7 +370,7 @@ async fn vercel_scopes(token: &str, team_id: Option<String>) -> crate::error::Re
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct VercelSettings {
+pub struct VercelSettings {
     configured: bool,
     process_env: bool,
     oidc: bool,
@@ -367,7 +380,7 @@ pub(crate) struct VercelSettings {
     error: Option<String>,
 }
 
-pub(super) async fn vercel_settings() -> VercelSettings {
+pub async fn vercel_settings() -> VercelSettings {
     let token = vercel::credential(vercel::TOKEN);
     let scopes = match &token {
         Some((token, _)) => Some(vercel_scopes(token, None).await),
@@ -391,7 +404,7 @@ pub(super) async fn vercel_settings() -> VercelSettings {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct VercelScopesReq {
+pub struct VercelScopesReq {
     token: Option<String>,
     team_id: Option<String>,
 }
@@ -404,7 +417,7 @@ fn vercel_request_token(token: Option<String>) -> Result<String, ApiError> {
         .ok_or_else(|| bad_request("Enter a Vercel access token."))
 }
 
-pub(super) async fn vercel_scopes_route(req: VercelScopesReq) -> Result<VercelScopes, ApiError> {
+pub async fn vercel_scopes_route(req: VercelScopesReq) -> Result<VercelScopes, ApiError> {
     let token = vercel_request_token(req.token)?;
     vercel_scopes(&token, req.team_id)
         .await
@@ -413,14 +426,14 @@ pub(super) async fn vercel_scopes_route(req: VercelScopesReq) -> Result<VercelSc
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SetVercelReq {
+pub struct SetVercelReq {
     token: Option<String>,
     team_id: String,
     project_id: Option<String>,
     new_project: Option<String>,
 }
 
-pub(super) async fn set_vercel(req: SetVercelReq) -> Result<VercelSettings, ApiError> {
+pub async fn set_vercel(req: SetVercelReq) -> Result<VercelSettings, ApiError> {
     if vercel_process_env() {
         return Err(bad_request(
             "Vercel credentials are set in the process environment. Remove them there to set up \
@@ -451,12 +464,12 @@ pub(super) async fn set_vercel(req: SetVercelReq) -> Result<VercelSettings, ApiE
     };
     let team_id = req.team_id;
     tokio::task::spawn_blocking(move || {
-        crate::config::write_synced_env_vars(&[
+        orx_account::config::write_synced_env_vars(&[
             (vercel::TOKEN, &token),
             (vercel::TEAM_ID, &team_id),
             (vercel::PROJECT_ID, &project_id),
         ])?;
-        crate::config::remove_synced_env_var(vercel::OIDC_TOKEN)
+        orx_account::config::remove_synced_env_var(vercel::OIDC_TOKEN)
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
@@ -467,7 +480,7 @@ use crate::jobs::modal;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ModalSettings {
+pub struct ModalSettings {
     token_configured: bool,
     token_source: Option<&'static str>,
     masked_token_id: Option<String>,
@@ -475,7 +488,7 @@ pub(crate) struct ModalSettings {
     process_env: bool,
 }
 
-pub(super) async fn modal_settings() -> Result<ModalSettings, ApiError> {
+pub async fn modal_settings() -> Result<ModalSettings, ApiError> {
     let token = modal::resolve_token().map_err(bad_request)?;
     Ok(ModalSettings {
         token_configured: token.is_some(),
@@ -489,14 +502,14 @@ pub(super) async fn modal_settings() -> Result<ModalSettings, ApiError> {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SetModalTokenReq {
+pub struct SetModalTokenReq {
     token_id: String,
     token_secret: String,
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SavedModalToken {
+pub struct SavedModalToken {
     token_configured: bool,
     token_source: &'static str,
     process_env: bool,
@@ -504,7 +517,7 @@ pub(crate) struct SavedModalToken {
     masked_token_secret: String,
 }
 
-pub(super) async fn set_modal_token(req: SetModalTokenReq) -> Result<SavedModalToken, ApiError> {
+pub async fn set_modal_token(req: SetModalTokenReq) -> Result<SavedModalToken, ApiError> {
     let id = req.token_id.trim().to_string();
     let secret = req.token_secret.trim().to_string();
     if id.is_empty() || secret.is_empty() {
@@ -521,7 +534,7 @@ pub(super) async fn set_modal_token(req: SetModalTokenReq) -> Result<SavedModalT
     let masked_id = mask_token(&id);
     let masked_secret = mask_token(&secret);
     tokio::task::spawn_blocking(move || {
-        crate::config::write_synced_env_vars(&[
+        orx_account::config::write_synced_env_vars(&[
             ("MODAL_TOKEN_ID", &id),
             ("MODAL_TOKEN_SECRET", &secret),
         ])
@@ -541,7 +554,7 @@ use crate::jobs::kubernetes as k8s;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct K8sSettings {
+pub struct K8sSettings {
     configured: bool,
     contexts: Vec<String>,
     current_context: Option<String>,
@@ -550,7 +563,7 @@ pub(crate) struct K8sSettings {
     preflight: k8s::Preflight,
 }
 
-pub(super) async fn k8s_settings() -> K8sSettings {
+pub async fn k8s_settings() -> K8sSettings {
     let settings = k8s::load_settings().ok().flatten();
     let configured = settings.is_some();
     let settings = settings.unwrap_or_default();
@@ -568,12 +581,12 @@ pub(super) async fn k8s_settings() -> K8sSettings {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SetK8sSettingsReq {
+pub struct SetK8sSettingsReq {
     context: Option<String>,
     namespace: Option<String>,
 }
 
-pub(super) async fn set_k8s_settings(req: SetK8sSettingsReq) -> Result<K8sSettings, ApiError> {
+pub async fn set_k8s_settings(req: SetK8sSettingsReq) -> Result<K8sSettings, ApiError> {
     let mut settings = k8s::load_settings()?.unwrap_or_default();
     if let Some(ctx) = req.context {
         settings.context = Some(ctx.trim().to_string()).filter(|c| !c.is_empty());
@@ -592,8 +605,8 @@ pub(super) async fn set_k8s_settings(req: SetK8sSettingsReq) -> Result<K8sSettin
 
 #[derive(Clone, Default, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SshHost {
-    pub(crate) host: String,
+pub struct SshHost {
+    pub host: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     hostname: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -620,15 +633,15 @@ pub(crate) struct SshHost {
     last_test: Option<SshHostTest>,
 }
 
-pub(super) fn list_ssh_hosts() -> Vec<SshHost> {
-    let Some(home) = crate::config::home_dir() else {
+pub fn list_ssh_hosts() -> Vec<SshHost> {
+    let Some(home) = orx_account::config::home_dir() else {
         return Vec::new();
     };
     ssh_hosts_in(&home)
 }
 
-pub(super) fn list_remote_hosts() -> Vec<SshHost> {
-    let home = crate::config::home_dir().unwrap_or_default();
+pub fn list_remote_hosts() -> Vec<SshHost> {
+    let home = orx_account::config::home_dir().unwrap_or_default();
     let mut reader = SshHostReader::new(&home);
     reader.read_file(&crate::jobs::ssh::hosts::List::Remotes.path());
     let commands: std::collections::HashMap<String, String> =
@@ -917,7 +930,7 @@ fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
         sid_text
     };
 
-    let path = crate::local::shell_env::registry_string(
+    let path = orx_system::shell_env::registry_string(
         HKEY_LOCAL_MACHINE,
         &format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid_text}"),
         "ProfileImagePath",
@@ -928,15 +941,15 @@ fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SshSettings {
+pub struct SshSettings {
     hosts: Vec<SshHost>,
     default_host: Option<String>,
 }
 
-pub(super) async fn ssh_settings() -> Result<SshSettings, ApiError> {
+pub async fn ssh_settings() -> Result<SshSettings, ApiError> {
     tokio::task::spawn_blocking(|| {
         let mut hosts = list_ssh_hosts();
-        let settings = crate::config::ssh_settings()?;
+        let settings = orx_compute::config::ssh_settings()?;
         for host in &mut hosts {
             let options = settings.hosts.get(&host.host).cloned().unwrap_or_default();
             host.container = Some(options.container);
@@ -967,23 +980,23 @@ pub(super) async fn ssh_settings() -> Result<SshSettings, ApiError> {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct SaveSshSettingsReq {
+pub struct SaveSshSettingsReq {
     host: String,
     container: Option<String>,
     remote_root: Option<String>,
     keep_remote_runs: Option<bool>,
 }
 
-pub(super) async fn save_ssh_settings(req: SaveSshSettingsReq) -> Result<OkReply, ApiError> {
+pub async fn save_ssh_settings(req: SaveSshSettingsReq) -> Result<OkReply, ApiError> {
     let host = req.host.trim().to_string();
     require_configured_ssh_host(&host).await?;
     blocking_api(move || {
-        let saved = crate::config::ssh_settings()?
+        let saved = orx_compute::config::ssh_settings()?
             .hosts
             .get(&host)
             .cloned()
             .unwrap_or_default();
-        let options = crate::config::SshHostSettings {
+        let options = orx_compute::config::SshHostSettings {
             container: req.container,
             remote_root: match req.remote_root {
                 Some(root) => Some(root.trim().to_string()).filter(|root| !root.is_empty()),
@@ -993,43 +1006,43 @@ pub(super) async fn save_ssh_settings(req: SaveSshSettingsReq) -> Result<OkReply
             ..Default::default()
         };
         crate::jobs::ssh::validate_host_options(&options).map_err(bad_request)?;
-        crate::config::set_ssh_host(host, options)?;
+        orx_compute::config::set_ssh_host(host, options)?;
         Ok(OkReply { ok: true })
     })
     .await
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct SaveSshDefaultReq {
+pub struct SaveSshDefaultReq {
     host: Option<String>,
 }
 
-pub(super) async fn save_ssh_default(req: SaveSshDefaultReq) -> Result<OkReply, ApiError> {
+pub async fn save_ssh_default(req: SaveSshDefaultReq) -> Result<OkReply, ApiError> {
     let host = req.host.map(|host| host.trim().to_string());
     if let Some(host) = &host {
         require_configured_ssh_host(host).await?;
     }
     blocking_api(move || {
-        crate::config::set_ssh_default(host)?;
+        orx_compute::config::set_ssh_default(host)?;
         Ok(OkReply { ok: true })
     })
     .await
 }
 
-pub(super) fn ssh_config_path() -> Result<std::path::PathBuf> {
-    Ok(crate::config::home_dir()
+pub fn ssh_config_path() -> Result<std::path::PathBuf> {
+    Ok(orx_account::config::home_dir()
         .ok_or_else(|| anyhow!("no home directory"))?
         .join(".ssh")
         .join("config"))
 }
 
 #[derive(Serialize, Deserialize, JsonSchema)]
-pub(crate) struct SshConfigFile {
+pub struct SshConfigFile {
     path: String,
     content: String,
 }
 
-pub(super) async fn ssh_config() -> Result<SshConfigFile, ApiError> {
+pub async fn ssh_config() -> Result<SshConfigFile, ApiError> {
     blocking_api(move || {
         let path = ssh_config_path()?;
         let content = match std::fs::read_to_string(&path) {
@@ -1051,12 +1064,12 @@ pub(super) async fn ssh_config() -> Result<SshConfigFile, ApiError> {
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SaveSshConfigReq {
-    pub(crate) content: String,
-    pub(crate) previous_content: String,
+pub struct SaveSshConfigReq {
+    pub content: String,
+    pub previous_content: String,
 }
 
-pub(super) async fn save_ssh_config(req: SaveSshConfigReq) -> Result<OkReply, ApiError> {
+pub async fn save_ssh_config(req: SaveSshConfigReq) -> Result<OkReply, ApiError> {
     blocking_api(move || {
         if req.content.len() as u64 > orx_projects::commands::files::FILE_WRITE_LIMIT {
             return Err(bad_request("SSH config is too large to save"));
@@ -1098,7 +1111,7 @@ pub(super) async fn save_ssh_config(req: SaveSshConfigReq) -> Result<OkReply, Ap
             ));
         }
 
-        crate::local::git::atomic_write_with_mode(&path, req.content.as_bytes(), Some(0o600))
+        orx_projects::git::atomic_write_with_mode(&path, req.content.as_bytes(), Some(0o600))
             .map_err(|error| ApiError::from(anyhow!("could not save SSH config: {error}")))?;
         Ok(OkReply { ok: true })
     })
@@ -1106,17 +1119,17 @@ pub(super) async fn save_ssh_config(req: SaveSshConfigReq) -> Result<OkReply, Ap
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct SshPreflightReq {
-    pub(super) host: String,
-    pub(super) container: Option<String>,
+pub struct SshPreflightReq {
+    pub host: String,
+    pub container: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(crate) struct SshMasterStatus {
+pub struct SshMasterStatus {
     running: bool,
 }
 
-pub(super) async fn ssh_master_status(req: SshPreflightReq) -> Result<SshMasterStatus, ApiError> {
+pub async fn ssh_master_status(req: SshPreflightReq) -> Result<SshMasterStatus, ApiError> {
     let host = req.host.trim();
     if host.is_empty() {
         return Err(bad_request("host is required"));
@@ -1127,7 +1140,7 @@ pub(super) async fn ssh_master_status(req: SshPreflightReq) -> Result<SshMasterS
 }
 
 fn master_running(host: &str) -> bool {
-    super::api_v2::host_states(host).is_ok_and(|states| {
+    crate::server::host_states(host).is_ok_and(|states| {
         states
             .iter()
             .any(|(_, state)| state.status == crate::engine::transport::Status::Live)
@@ -1135,20 +1148,20 @@ fn master_running(host: &str) -> bool {
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(crate) struct ContainerCheck {
+pub struct ContainerCheck {
     reference: String,
     ready: bool,
     error: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(crate) struct SshExecutionPreflight {
+pub struct SshExecutionPreflight {
     #[serde(flatten)]
     test: SshHostTest,
     container: Option<ContainerCheck>,
 }
 
-pub(super) async fn ssh_preflight(req: SshPreflightReq) -> Result<SshExecutionPreflight, ApiError> {
+pub async fn ssh_preflight(req: SshPreflightReq) -> Result<SshExecutionPreflight, ApiError> {
     let host = req.host.trim().to_string();
     if host.is_empty() {
         return Err(bad_request("host is required"));
@@ -1161,7 +1174,7 @@ pub(super) async fn ssh_preflight(req: SshPreflightReq) -> Result<SshExecutionPr
     }
     let test = run_ssh_host_preflight(host.clone()).await;
     let container = if let Some(reference) = req.container {
-        let result = match super::api_v2::host_target(&host, false) {
+        let result = match crate::server::host_target(&host, false) {
             Ok(target) => crate::jobs::ssh::resolve_container(&target, &reference).await,
             Err(error) => Err(error),
         };
@@ -1177,16 +1190,16 @@ pub(super) async fn ssh_preflight(req: SshPreflightReq) -> Result<SshExecutionPr
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct AddSshHostReq {
-    pub(super) command: String,
+pub struct AddSshHostReq {
+    pub command: String,
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(crate) struct AddedHost {
-    pub(super) host: String,
+pub struct AddedHost {
+    pub host: String,
 }
 
-fn add_saved_host(
+pub fn add_saved_host(
     list: crate::jobs::ssh::hosts::List,
     command: &str,
 ) -> Result<AddedHost, ApiError> {
@@ -1196,7 +1209,10 @@ fn add_saved_host(
     Ok(AddedHost { host: block.host })
 }
 
-fn remove_saved_host(list: crate::jobs::ssh::hosts::List, host: &str) -> Result<OkReply, ApiError> {
+pub fn remove_saved_host(
+    list: crate::jobs::ssh::hosts::List,
+    host: &str,
+) -> Result<OkReply, ApiError> {
     if !crate::jobs::ssh::hosts::remove(list, host)? {
         return Err(not_found(host));
     }
@@ -1205,125 +1221,22 @@ fn remove_saved_host(list: crate::jobs::ssh::hosts::List, host: &str) -> Result<
         .chain(list_remote_hosts())
         .any(|entry| entry.host == host);
     if !known {
-        if let Err(error) = crate::local::keychain::save(host, &Default::default()) {
+        if let Err(error) = orx_system::keychain::save(host, &Default::default()) {
             eprintln!("orx up: {error:#}");
         }
     }
     Ok(OkReply { ok: true })
 }
 
-pub(super) async fn add_compute_host(req: AddSshHostReq) -> Result<AddedHost, ApiError> {
+pub async fn add_compute_host(req: AddSshHostReq) -> Result<AddedHost, ApiError> {
     blocking_api(move || add_saved_host(crate::jobs::ssh::hosts::List::Compute, &req.command)).await
 }
 
-pub(super) async fn remove_compute_host(host: String) -> Result<OkReply, ApiError> {
+pub async fn remove_compute_host(host: String) -> Result<OkReply, ApiError> {
     blocking_api(move || remove_saved_host(crate::jobs::ssh::hosts::List::Compute, &host)).await
 }
 
-#[derive(Serialize, JsonSchema)]
-pub(crate) struct RemoteHosts {
-    hosts: Vec<SshHost>,
-}
-
-pub(super) async fn remote_hosts() -> Result<RemoteHosts, ApiError> {
-    blocking_api(|| {
-        Ok(RemoteHosts {
-            hosts: list_remote_hosts(),
-        })
-    })
-    .await
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct AddRemoteHostReq {
-    command: String,
-    keep_matched: bool,
-}
-
-pub(super) async fn add_remote_host(req: AddRemoteHostReq) -> Result<AddedHost, ApiError> {
-    blocking_api(move || {
-        let added = add_saved_host(crate::jobs::ssh::hosts::List::Remotes, &req.command)?;
-        crate::commands::up_remote::set_keeps_matched(&added.host, req.keep_matched)?;
-        Ok(added)
-    })
-    .await
-}
-
-#[derive(Serialize, JsonSchema)]
-pub(crate) struct UpdatedHost {
-    host: String,
-    changed: bool,
-}
-
-pub(super) async fn update_remote_host(
-    state: &AppState,
-    host: String,
-    req: AddSshHostReq,
-) -> Result<UpdatedHost, ApiError> {
-    let existing = host.clone();
-    let command = req.command;
-    let (next_host, changed) =
-        tokio::task::spawn_blocking(move || -> Result<(String, bool), ApiError> {
-            let block = crate::jobs::ssh::hosts::parse(&command).map_err(bad_request)?;
-            match crate::jobs::ssh::hosts::update(
-                crate::jobs::ssh::hosts::List::Remotes,
-                &existing,
-                &block,
-            )? {
-                crate::jobs::ssh::hosts::UpdateOutcome::Updated { changed } => {
-                    if changed && block.host != existing {
-                        let keep = crate::telemetry::load_settings()
-                            .is_some_and(|settings| settings.matched_remotes.contains(&existing));
-                        crate::commands::up_remote::set_keeps_matched(&existing, false)?;
-                        crate::commands::up_remote::set_keeps_matched(&block.host, keep)?;
-                        let known = list_ssh_hosts()
-                            .into_iter()
-                            .chain(list_remote_hosts())
-                            .any(|entry| entry.host == existing);
-                        if !known {
-                            if let Err(error) =
-                                crate::local::keychain::save(&existing, &Default::default())
-                            {
-                                eprintln!("orx up: {error:#}");
-                            }
-                        }
-                    }
-                    Ok((block.host, changed))
-                }
-                crate::jobs::ssh::hosts::UpdateOutcome::NotFound => Err(not_found(&existing)),
-                crate::jobs::ssh::hosts::UpdateOutcome::Conflict(message) => {
-                    Err(ApiError(StatusCode::CONFLICT, message))
-                }
-            }
-        })
-        .await
-        .map_err(|error| ApiError::from(anyhow!("ssh host update task failed: {error}")))??;
-    if changed {
-        state.remote_sessions.forget(&host).await?;
-    }
-    Ok(UpdatedHost {
-        host: next_host,
-        changed,
-    })
-}
-
-pub(super) async fn remove_remote_host(
-    state: &AppState,
-    host: String,
-) -> Result<OkReply, ApiError> {
-    let saved = host.clone();
-    let removed = blocking_api(move || {
-        let removed = remove_saved_host(crate::jobs::ssh::hosts::List::Remotes, &saved)?;
-        crate::commands::up_remote::set_keeps_matched(&saved, false)?;
-        Ok(removed)
-    })
-    .await?;
-    state.remote_sessions.forget(&host).await?;
-    Ok(removed)
-}
-
-pub(super) async fn require_saved_remote(host: &str) -> Result<(), ApiError> {
+pub async fn require_saved_remote(host: &str) -> Result<(), ApiError> {
     let host = host.to_owned();
     let saved = tokio::task::spawn_blocking(move || {
         list_remote_hosts()
@@ -1339,7 +1252,7 @@ pub(super) async fn require_saved_remote(host: &str) -> Result<(), ApiError> {
     }
 }
 
-pub(super) async fn require_configured_ssh_host(host: &str) -> Result<(), ApiError> {
+pub async fn require_configured_ssh_host(host: &str) -> Result<(), ApiError> {
     let hosts = tokio::task::spawn_blocking(list_ssh_hosts)
         .await
         .map_err(|e| ApiError::from(anyhow!("ssh task failed: {e}")))?;
@@ -1352,14 +1265,14 @@ pub(super) async fn require_configured_ssh_host(host: &str) -> Result<(), ApiErr
     }
 }
 
-pub(super) async fn run_ssh_host_preflight(host: String) -> SshHostTest {
+pub async fn run_ssh_host_preflight(host: String) -> SshHostTest {
     let test = probe_ssh_host_preflight(host).await;
     record_ssh_host_test(&test).await;
     test
 }
 
-pub(super) async fn probe_ssh_host_preflight(host: String) -> SshHostTest {
-    let p = match super::api_v2::host_target(&host, false) {
+pub async fn probe_ssh_host_preflight(host: String) -> SshHostTest {
+    let p = match crate::server::host_target(&host, false) {
         Ok(target) => crate::jobs::ssh::preflight(&target).await,
         Err(error) => crate::jobs::ssh::SshPreflight {
             reachable: false,
@@ -1378,7 +1291,7 @@ pub(super) async fn probe_ssh_host_preflight(host: String) -> SshHostTest {
     }
 }
 
-pub(super) async fn record_ssh_host_test(test: &SshHostTest) {
+pub async fn record_ssh_host_test(test: &SshHostTest) {
     let record = test.clone();
     if let Err(e) = tokio::task::spawn_blocking(move || Store::open()?.save_host_test(&record))
         .await
@@ -1393,7 +1306,7 @@ use crate::jobs::slurm;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SlurmSettings {
+pub struct SlurmSettings {
     host: Option<String>,
     partition: Option<String>,
     account: Option<String>,
@@ -1408,7 +1321,7 @@ pub(crate) struct SlurmSettings {
     hosts: Vec<SshHost>,
 }
 
-pub(super) fn slurm_settings_json() -> SlurmSettings {
+pub fn slurm_settings_json() -> SlurmSettings {
     let settings = slurm::load_settings().ok().flatten().unwrap_or_default();
     SlurmSettings {
         host: settings.host,
@@ -1426,7 +1339,7 @@ pub(super) fn slurm_settings_json() -> SlurmSettings {
     }
 }
 
-pub(super) async fn slurm_settings() -> Result<SlurmSettings, ApiError> {
+pub async fn slurm_settings() -> Result<SlurmSettings, ApiError> {
     tokio::task::spawn_blocking(|| Ok(slurm_settings_json()))
         .await
         .map_err(|e| ApiError::from(anyhow!("slurm task failed: {e}")))?
@@ -1434,7 +1347,7 @@ pub(super) async fn slurm_settings() -> Result<SlurmSettings, ApiError> {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SetSlurmSettingsReq {
+pub struct SetSlurmSettingsReq {
     host: Option<String>,
     partition: Option<String>,
     account: Option<String>,
@@ -1449,7 +1362,7 @@ pub(crate) struct SetSlurmSettingsReq {
 }
 
 #[derive(Debug)]
-pub(crate) enum SlurmSaveError {
+pub enum SlurmSaveError {
     Fields(BTreeMap<&'static str, Vec<String>>),
     Api(ApiError),
 }
@@ -1478,12 +1391,12 @@ impl From<crate::error::Error> for SlurmSaveError {
     }
 }
 
-impl super::cmd::IntoErrorBody for SlurmSaveError {
-    fn into_error_body(self) -> (StatusCode, super::cmd::ErrorBody) {
+impl orx_system::command::IntoErrorBody for SlurmSaveError {
+    fn into_error_body(self) -> (StatusCode, orx_system::command::ErrorBody) {
         match self {
             Self::Fields(fields) => (
                 StatusCode::BAD_REQUEST,
-                super::cmd::ErrorBody::Fields(super::cmd::FieldErrors {
+                orx_system::command::ErrorBody::Fields(orx_system::command::FieldErrors {
                     error: joined(&fields),
                     fields,
                 }),
@@ -1495,11 +1408,11 @@ impl super::cmd::IntoErrorBody for SlurmSaveError {
 
 impl IntoResponse for SlurmSaveError {
     fn into_response(self) -> Response {
-        super::cmd::respond(self)
+        crate::http::respond(self)
     }
 }
 
-pub(super) async fn set_slurm_settings(
+pub async fn set_slurm_settings(
     req: SetSlurmSettingsReq,
 ) -> std::result::Result<SlurmSettings, SlurmSaveError> {
     tokio::task::spawn_blocking(move || {
@@ -1625,18 +1538,16 @@ pub(super) async fn set_slurm_settings(
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct SlurmPreflightReq {
+pub struct SlurmPreflightReq {
     host: String,
 }
 
-pub(super) async fn slurm_preflight(
-    req: SlurmPreflightReq,
-) -> Result<slurm::SlurmPreflight, ApiError> {
+pub async fn slurm_preflight(req: SlurmPreflightReq) -> Result<slurm::SlurmPreflight, ApiError> {
     let host = req.host.trim().to_string();
     if host.is_empty() {
         return Err(bad_request("host is required"));
     }
-    let target = super::api_v2::host_target(&host, true).map_err(bad_request)?;
+    let target = crate::server::host_target(&host, true).map_err(bad_request)?;
     Ok(slurm::preflight(&target).await)
 }
 
@@ -1644,13 +1555,13 @@ use crate::jobs::ray;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct RaySettings {
+pub struct RaySettings {
     address: Option<String>,
     resolved_address: String,
     source: &'static str,
 }
 
-pub(super) fn ray_settings_json() -> RaySettings {
+pub fn ray_settings_json() -> RaySettings {
     let settings = ray::load_settings().ok().flatten().unwrap_or_default();
     let (resolved, source) = ray::resolve_address_with_source();
     let source_label = match source {
@@ -1666,7 +1577,7 @@ pub(super) fn ray_settings_json() -> RaySettings {
     }
 }
 
-pub(super) async fn ray_settings() -> Result<RaySettings, ApiError> {
+pub async fn ray_settings() -> Result<RaySettings, ApiError> {
     tokio::task::spawn_blocking(|| Ok(ray_settings_json()))
         .await
         .map_err(|e| ApiError::from(anyhow!("ray task failed: {e}")))?
@@ -1674,11 +1585,11 @@ pub(super) async fn ray_settings() -> Result<RaySettings, ApiError> {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SetRaySettingsReq {
+pub struct SetRaySettingsReq {
     address: Option<String>,
 }
 
-pub(super) async fn set_ray_settings(req: SetRaySettingsReq) -> Result<RaySettings, ApiError> {
+pub async fn set_ray_settings(req: SetRaySettingsReq) -> Result<RaySettings, ApiError> {
     tokio::task::spawn_blocking(move || {
         let mut settings = ray::load_settings()?.unwrap_or_default();
         if let Some(a) = req.address {
@@ -1702,20 +1613,20 @@ pub(super) async fn set_ray_settings(req: SetRaySettingsReq) -> Result<RaySettin
 }
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct RayPreflightReq {
+pub struct RayPreflightReq {
     address: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct RayPreflight {
+pub struct RayPreflight {
     reachable: bool,
     address: String,
     ray_version: Option<String>,
     error: Option<String>,
 }
 
-pub(super) async fn ray_preflight(req: RayPreflightReq) -> RayPreflight {
+pub async fn ray_preflight(req: RayPreflightReq) -> RayPreflight {
     let address = ray::resolve_address(req.address.as_deref());
     match ray::preflight(&address).await {
         Ok(ray_version) => RayPreflight {
@@ -1734,18 +1645,18 @@ pub(super) async fn ray_preflight(req: RayPreflightReq) -> RayPreflight {
 }
 
 #[derive(Clone, PartialEq)]
-pub(super) enum SshReadiness {
+pub enum SshReadiness {
     Ready,
     NoUsableKey,
     Unverified { reason: String },
 }
 
-pub(super) async fn openresearch_ssh_readiness() -> SshReadiness {
-    use crate::local::ssh_identity::KeyStatus;
-    let Ok(Some(creds)) = crate::config::load_credentials().await else {
+pub async fn openresearch_ssh_readiness() -> SshReadiness {
+    use ssh_identity::KeyStatus;
+    let Ok(Some(creds)) = orx_account::config::load_credentials().await else {
         return SshReadiness::NoUsableKey;
     };
-    match crate::local::ssh_identity::check(&creds).await {
+    match ssh_identity::check(&creds).await {
         KeyStatus::Matched { .. } => SshReadiness::Ready,
         KeyStatus::NoLocalMatch { .. } | KeyStatus::NoneRegistered { .. } => {
             SshReadiness::NoUsableKey
@@ -1754,7 +1665,7 @@ pub(super) async fn openresearch_ssh_readiness() -> SshReadiness {
     }
 }
 
-pub(super) fn openresearch_summary(logged_in: bool, ssh: &SshReadiness) -> String {
+pub fn openresearch_summary(logged_in: bool, ssh: &SshReadiness) -> String {
     if !logged_in {
         return "Not signed in — run orx login".to_string();
     }
@@ -1767,8 +1678,8 @@ pub(super) fn openresearch_summary(logged_in: bool, ssh: &SshReadiness) -> Strin
     }
 }
 
-pub(super) fn compute_settings_json(ssh: SshReadiness) -> Value {
-    let default = crate::config::compute_default();
+pub fn compute_settings_json(ssh: SshReadiness) -> Value {
+    let default = orx_system::settings::compute_default();
     let (default_backend, default_flavor) = match &default {
         Some((b, f)) => (Some(b.as_str()), f.as_deref()),
         None => (None, None),
@@ -1790,7 +1701,7 @@ pub(super) fn compute_settings_json(ssh: SshReadiness) -> Value {
         crate::jobs::ray::AddressSource::RayEnv => "RAY_DASHBOARD_URL",
         crate::jobs::ray::AddressSource::Default => "Default localhost:8265",
     };
-    let or_logged_in = crate::config::credentials_present().unwrap_or(false);
+    let or_logged_in = orx_account::config::credentials_present().unwrap_or(false);
 
     let source_label = |s: &crate::jobs::huggingface::TokenSource| match s {
         crate::jobs::huggingface::TokenSource::Env => "HF_TOKEN env var",
@@ -1911,22 +1822,26 @@ pub(super) fn compute_settings_json(ssh: SshReadiness) -> Value {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ComputeSettingsQuery {
+pub struct ComputeSettingsQuery {
     project_id: Option<String>,
 }
 
 fn requested_project(
-    caller: &caller::Caller,
+    caller: &crate::http::Caller,
     id: Option<&str>,
-) -> std::result::Result<Option<(Store, crate::local::model::LocalProject)>, ApiError> {
+) -> std::result::Result<Option<(Store, crate::store::model::LocalProject)>, ApiError> {
     let Some(id) = id else {
         return Ok(None);
     };
     let store = Store::open()?;
-    let project = if id == crate::local::resolve::CURRENT_PROJECT {
-        crate::local::resolve::current_project(&store, caller)?
+    let project = if id == orx_projects::resolve::CURRENT_PROJECT {
+        orx_projects::resolve::current_project(
+            &store,
+            caller.chat_session_id.as_deref(),
+            caller.cwd.as_deref(),
+        )?
     } else {
-        Some(crate::local::resolve::resolve_project(&store, id)?)
+        Some(orx_projects::resolve::resolve_project(&store, id)?)
     };
     Ok(project.map(|project| (store, project)))
 }
@@ -1934,7 +1849,7 @@ fn requested_project(
 fn with_project(
     payload: &mut Value,
     store: &Store,
-    project: &crate::local::model::LocalProject,
+    project: &crate::store::model::LocalProject,
 ) -> Result<()> {
     let own = store.project_settings(&project.id)?;
     payload["projectDefault"] = json!(own.compute);
@@ -1944,8 +1859,8 @@ fn with_project(
     Ok(())
 }
 
-pub(super) async fn compute_settings(
-    caller: caller::Caller,
+pub async fn compute_settings(
+    caller: crate::http::Caller,
     Query(query): Query<ComputeSettingsQuery>,
 ) -> ApiResult {
     let ssh = openresearch_ssh_readiness().await;
@@ -1961,14 +1876,14 @@ pub(super) async fn compute_settings(
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct SetComputeDefaultReq {
+pub struct SetComputeDefaultReq {
     backend: Option<String>,
     flavor: Option<String>,
     project_id: Option<String>,
 }
 
-pub(super) async fn set_compute_default(
-    caller: caller::Caller,
+pub async fn set_compute_default(
+    caller: crate::http::Caller,
     Json(req): Json<SetComputeDefaultReq>,
 ) -> ApiResult {
     let backend = req
@@ -1980,12 +1895,13 @@ pub(super) async fn set_compute_default(
         .map(|f| f.trim().to_string())
         .filter(|f| !f.is_empty());
     if let Some(b) = &backend {
-        local::validate_compute_default(b, flavor.as_deref()).map_err(bad_request)?;
+        crate::compute::validate_compute_default(b, flavor.as_deref()).map_err(bad_request)?;
     }
     let ssh = openresearch_ssh_readiness().await;
     Ok(blocking_api(move || {
         let Some((store, project)) = requested_project(&caller, req.project_id.as_deref())? else {
-            crate::config::set_compute_default(backend, flavor)?;
+            orx_system::settings::set_compute_default(backend, flavor)
+                .map_err(crate::error::Error::from)?;
             return Ok(Json(compute_settings_json(ssh)));
         };
         let target = backend.map(|backend| crate::store::ComputeDefault { backend, flavor });
@@ -1997,22 +1913,21 @@ pub(super) async fn set_compute_default(
     .await?)
 }
 
-pub(super) async fn local_machine_settings(
-) -> Result<crate::jobs::localbox::LocalHardware, ApiError> {
+pub async fn local_machine_settings() -> Result<crate::jobs::localbox::LocalHardware, ApiError> {
     tokio::task::spawn_blocking(crate::jobs::localbox::hardware_info)
         .await
         .map_err(|e| ApiError::from(anyhow!("hardware probe task failed: {e}")))
 }
 
 #[derive(Serialize, JsonSchema)]
-pub(crate) struct SshKeyToAdd {
+pub struct SshKeyToAdd {
     path: &'static str,
     fingerprint: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum SshKeyStatus {
+pub enum SshKeyStatus {
     Matched,
     NoLocalMatch,
     NoneRegistered,
@@ -2021,11 +1936,11 @@ pub(crate) enum SshKeyStatus {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct OpenResearchSettings {
+pub struct OpenResearchSettings {
     logged_in: bool,
     api_url: Option<String>,
     orgs: Vec<String>,
-    organizations: Option<Vec<crate::client::Org>>,
+    organizations: Option<Vec<orx_account::client::Org>>,
     ssh_key_status: SshKeyStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schemars(extend("x-nullable" = true))]
@@ -2036,8 +1951,8 @@ pub(crate) struct OpenResearchSettings {
     error: Option<String>,
 }
 
-pub(super) async fn openresearch_settings() -> Result<OpenResearchSettings, ApiError> {
-    let Some(creds) = crate::config::load_credentials().await? else {
+pub async fn openresearch_settings() -> Result<OpenResearchSettings, ApiError> {
+    let Some(creds) = orx_account::config::load_credentials().await? else {
         return Ok(OpenResearchSettings {
             logged_in: false,
             api_url: None,
@@ -2050,21 +1965,21 @@ pub(super) async fn openresearch_settings() -> Result<OpenResearchSettings, ApiE
         });
     };
     let mut error: Option<String> = None;
-    let orgs = match crate::client::list_orgs(&creds).await {
+    let orgs = match orx_account::client::list_orgs(&creds).await {
         Ok(o) => Some(o.orgs),
         Err(e) => {
             error = Some(e.to_string());
             None
         }
     };
-    use crate::local::ssh_identity::{preferred_local, tilde, KeyStatus};
+    use ssh_identity::{preferred_local, tilde, KeyStatus};
     let mut ssh_key_path: Option<String> = None;
-    let mut note_key = |local: &[crate::local::ssh_identity::LocalKey]| {
+    let mut note_key = |local: &[ssh_identity::LocalKey]| {
         ssh_key_path = preferred_local(local)
             .and_then(|k| k.path.as_deref())
             .map(tilde);
     };
-    let ssh_key_status = match crate::local::ssh_identity::check(&creds).await {
+    let ssh_key_status = match ssh_identity::check(&creds).await {
         KeyStatus::Matched { .. } => SshKeyStatus::Matched,
         KeyStatus::NoLocalMatch { local, .. } => {
             note_key(&local);
@@ -2081,8 +1996,8 @@ pub(super) async fn openresearch_settings() -> Result<OpenResearchSettings, ApiE
     };
     let ssh_key_to_add = match ssh_key_status {
         SshKeyStatus::NoLocalMatch | SshKeyStatus::NoneRegistered => Some(SshKeyToAdd {
-            path: crate::commands::ssh_key::DEFAULT_KEY,
-            fingerprint: crate::commands::ssh_key::default_key_fingerprint().await,
+            path: ssh_identity::DEFAULT_KEY,
+            fingerprint: ssh_identity::default_key_fingerprint().await,
         }),
         _ => None,
     };
@@ -2102,17 +2017,17 @@ pub(super) async fn openresearch_settings() -> Result<OpenResearchSettings, ApiE
     })
 }
 
-pub(super) async fn add_openresearch_ssh_key() -> Result<OkReply, ApiError> {
-    let creds = crate::config::load_credentials()
+pub async fn add_openresearch_ssh_key() -> Result<OkReply, ApiError> {
+    let creds = orx_account::config::load_credentials()
         .await?
         .ok_or_else(|| bad_request("Sign in to OpenResearch first."))?;
-    crate::commands::ssh_key::ensure_default_registered(&creds).await?;
+    ssh_identity::ensure_default_registered(&creds).await?;
     Ok(OkReply { ok: true })
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct AccountFailure {
+pub struct AccountFailure {
     kind: &'static str,
     api_url: String,
     status: Option<u16>,
@@ -2120,42 +2035,42 @@ pub(crate) struct AccountFailure {
 
 #[derive(Serialize, JsonSchema)]
 #[serde(untagged)]
-pub(crate) enum OpenResearchAccount {
+pub enum OpenResearchAccount {
     #[serde(rename_all = "camelCase")]
     Known {
         logged_in: bool,
         api_url: Option<String>,
-        user: Option<crate::client::CurrentUser>,
+        user: Option<orx_account::client::CurrentUser>,
     },
     Failed {
         failure: AccountFailure,
     },
 }
 
-pub(crate) async fn openresearch_account() -> Result<OpenResearchAccount, ApiError> {
+pub async fn openresearch_account() -> Result<OpenResearchAccount, ApiError> {
     let signed_out = OpenResearchAccount::Known {
         logged_in: false,
         api_url: None,
         user: None,
     };
-    let Some(creds) = crate::config::load_credentials().await? else {
+    let Some(creds) = orx_account::config::load_credentials().await? else {
         return Ok(signed_out);
     };
-    match crate::client::current_user(&creds).await {
+    match orx_account::client::current_user(&creds).await {
         Ok(response) => Ok(OpenResearchAccount::Known {
             logged_in: true,
             api_url: Some(creds.api_url),
             user: Some(response.user),
         }),
-        Err(error) if error.is::<crate::client::Unauthorized>() => Ok(signed_out),
+        Err(error) if error.is::<orx_account::client::Unauthorized>() => Ok(signed_out),
         Err(error) => {
-            let kind = if error.is::<crate::client::ApiTransportError>() {
+            let kind = if error.is::<orx_account::client::ApiTransportError>() {
                 "offline"
             } else {
                 "server"
             };
             let status = error
-                .downcast_ref::<crate::client::ApiResponseError>()
+                .downcast_ref::<orx_account::client::ApiResponseError>()
                 .map(|e| e.0);
             Ok(OpenResearchAccount::Failed {
                 failure: AccountFailure {
@@ -2168,9 +2083,9 @@ pub(crate) async fn openresearch_account() -> Result<OpenResearchAccount, ApiErr
     }
 }
 
-pub(crate) async fn openresearch_logout() -> Result<OkReply, ApiError> {
-    crate::config::clear_credentials().await?;
-    crate::alphaxiv::sign_out().await?;
+pub async fn openresearch_logout() -> Result<OkReply, ApiError> {
+    orx_account::config::clear_credentials().await?;
+    orx_account::alphaxiv::sign_out().await?;
     Ok(OkReply { ok: true })
 }
 
@@ -2200,7 +2115,7 @@ async fn show(backend: &str) -> Result<Value, ApiError> {
     }
 }
 
-pub(super) async fn configure(backend: &str, body: Value) -> Result<Value, ApiError> {
+pub async fn configure(backend: &str, body: Value) -> Result<Value, ApiError> {
     fn parsed<T: serde::de::DeserializeOwned>(body: Value) -> std::result::Result<T, ApiError> {
         serde_json::from_value(body).map_err(bad_request)
     }
@@ -2212,7 +2127,7 @@ pub(super) async fn configure(backend: &str, body: Value) -> Result<Value, ApiEr
             _ => return Err(bad_request(format!("No saved credentials for {backend}."))),
         };
         for key in keys {
-            crate::config::remove_synced_env_var(key)?;
+            orx_account::config::remove_synced_env_var(key)?;
         }
         let mut value = show(backend)
             .await
@@ -2233,7 +2148,7 @@ pub(super) async fn configure(backend: &str, body: Value) -> Result<Value, ApiEr
                     Some(container) => container.clone(),
                     None => {
                         let host = body["host"].as_str().unwrap_or_default().trim();
-                        json!(crate::config::ssh_settings()?
+                        json!(orx_compute::config::ssh_settings()?
                             .hosts
                             .get(host)
                             .and_then(|saved| saved.container.clone()))
@@ -2273,7 +2188,7 @@ pub(super) async fn configure(backend: &str, body: Value) -> Result<Value, ApiEr
     }
 }
 
-pub(crate) async fn check(
+pub async fn check(
     backend: &str,
     host: Option<String>,
     container: Option<String>,
@@ -2283,7 +2198,7 @@ pub(crate) async fn check(
 ) -> Result<Value> {
     let mut value = match backend {
         "ssh" => {
-            let settings = crate::config::ssh_settings()?;
+            let settings = orx_compute::config::ssh_settings()?;
             let host = host
                 .or(settings.default_host)
                 .ok_or_else(|| anyhow!("Pass --host or configure a default SSH host."))?;

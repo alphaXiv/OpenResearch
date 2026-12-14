@@ -3137,6 +3137,7 @@ version = "0.2.32"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "fd-lock",
  "futures",
  "libc",
  "orx-account",
@@ -3164,6 +3165,7 @@ dependencies = [
  "diesel",
  "fd-lock",
  "futures",
+ "glob",
  "libc",
  "once_cell",
  "orx-account",

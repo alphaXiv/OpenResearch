@@ -49,8 +49,8 @@ areas!(
 );
 
 pub(crate) use orx_system::command::{
-    params, source, Acknowledged, Agent, Command, ErrorBody, FieldErrors, IntoErrorBody, Message,
-    Method, Role, Source, ENGINE_BODY_LIMIT,
+    params, source, Acknowledged, Agent, Command, ErrorBody, IntoErrorBody, Message, Method, Role,
+    Source,
 };
 
 fn filter(method: Method) -> MethodFilter {

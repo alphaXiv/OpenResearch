@@ -60,15 +60,7 @@ fn keeps_matched(host: &str) -> bool {
         .is_some_and(|settings| settings.matched_remotes.iter().any(|saved| saved == host))
 }
 
-pub(crate) fn set_keeps_matched(host: &str, keep: bool) -> Result<()> {
-    crate::telemetry::mutate_settings(|settings| {
-        settings.matched_remotes.retain(|saved| saved != host);
-        if keep {
-            settings.matched_remotes.push(host.to_string());
-        }
-    })
-    .with_context(|| format!("Could not save whether to keep '{host}' on this computer's version"))
-}
+pub(crate) use orx_remote::session::set_keeps_matched;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]

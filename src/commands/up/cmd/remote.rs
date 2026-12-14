@@ -2,9 +2,9 @@ use schemars::JsonSchema;
 use serde::Serialize;
 
 use super::{Command, Cx, Method};
-use crate::commands::up::compute_settings::{
-    self as settings, AddRemoteHostReq, AddSshHostReq, AddedHost, OkReply, RemoteHosts,
-    UpdatedHost,
+use crate::commands::up::compute_settings::{AddSshHostReq, AddedHost, OkReply};
+use crate::commands::up::remote_hosts::{
+    self as settings, AddRemoteHostReq, RemoteHosts, UpdatedHost,
 };
 use crate::commands::up::{bad_request, not_found, ApiError};
 use crate::commands::up_remote::RemoteSessionInfo;

@@ -1,5 +1,7 @@
 use std::io::IsTerminal;
 
+use crate::error::{Context as _, Result};
+
 fn stderr_supports_ansi() -> bool {
     std::env::var_os("NO_COLOR").is_none() && std::io::stderr().is_terminal()
 }
@@ -146,4 +148,14 @@ impl SshSession {
             key_caveat = dim(key_caveat, ansi),
         )
     }
+}
+
+pub fn set_keeps_matched(host: &str, keep: bool) -> Result<()> {
+    orx_system::settings::mutate_settings(|settings| {
+        settings.matched_remotes.retain(|saved| saved != host);
+        if keep {
+            settings.matched_remotes.push(host.to_string());
+        }
+    })
+    .with_context(|| format!("Could not save whether to keep '{host}' on this computer's version"))
 }

@@ -1651,13 +1651,6 @@ fn hello_mac(token: &str, instance: &str, nonce: &str) -> hmac::Hmac<Sha256> {
     mac
 }
 
-pub(crate) fn active_runs(store: &Store) -> Result<crate::jobs::ssh::service::ActiveRuns> {
-    Ok(crate::jobs::ssh::service::ActiveRuns {
-        count: store.count_active_runs()?,
-        runs: Vec::new(),
-    })
-}
-
 pub(crate) fn ask_active_runs(
 ) -> futures::future::BoxFuture<'static, Result<crate::jobs::ssh::service::ActiveRuns>> {
     Box::pin(async {

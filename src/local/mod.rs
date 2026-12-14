@@ -14,7 +14,6 @@ pub use orx_runs::experiments;
 pub mod git;
 pub mod harness;
 pub use orx_store::model;
-pub(crate) use orx_system::keychain;
 pub use orx_turns::local_models;
 pub use orx_turns::opencode;
 pub use orx_turns::opencode_signin;
@@ -33,12 +32,12 @@ pub use orx_compute::trackio;
 pub use orx_turns::usage;
 pub use orx_turns::user_skills;
 
-use crate::error::{anyhow, Result};
+use crate::error::Result;
 use crate::store::{now_ms, Store};
 
 pub use orx_projects::projects::{compute_default, slugify};
 
-pub use orx_compute::source::{BACKENDS, FLAVORED_BACKENDS};
+pub use orx_runs::compute::validate_compute_default;
 
 pub fn disabled_lit_sources(
     store: &Store,
@@ -72,22 +71,6 @@ pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {
     )
     .await?;
     Ok(effective.disabled_lit_sources)
-}
-
-pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<()> {
-    if !BACKENDS.contains(&backend) {
-        return Err(anyhow!(
-            "Unknown backend '{backend}'. Valid backends: {}.",
-            BACKENDS.join(", ")
-        ));
-    }
-    if flavor.is_some_and(|f| !f.is_empty()) && !FLAVORED_BACKENDS.contains(&backend) {
-        return Err(anyhow!(
-            "Backend '{backend}' does not take a flavor (flavors apply to {}).",
-            FLAVORED_BACKENDS.join(", ")
-        ));
-    }
-    Ok(())
 }
 
 pub fn fmt_ago(ms: i64) -> String {

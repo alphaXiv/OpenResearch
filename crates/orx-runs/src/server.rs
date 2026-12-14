@@ -423,6 +423,33 @@ pub fn host_states(host: &str) -> Result<Vec<(String, crate::engine::transport::
     Ok(installed()?.commands.host_states(host))
 }
 
+pub async fn check_compute(
+    action: &str,
+    args: Value,
+    prompt: Option<crate::engine::transport::Prompt>,
+) -> Result<Value> {
+    compute_check(installed()?.commands.as_ref(), action, args, prompt).await
+}
+
+pub async fn compute_check(
+    commands: &dyn Commands,
+    action: &str,
+    args: Value,
+    prompt: Option<crate::engine::transport::Prompt>,
+) -> Result<Value> {
+    commands.connect(action, &args, prompt).await?;
+    crate::compute_settings::check(
+        args["backend"].as_str().unwrap_or_default(),
+        args["host"].as_str().map(str::to_owned),
+        args["container"].as_str().map(str::to_owned),
+        args["noContainer"] == true,
+        args["address"].as_str().map(str::to_owned),
+        &serde_json::from_value::<Option<_>>(args["callerPythonOverrides"].clone())?
+            .unwrap_or_default(),
+    )
+    .await
+}
+
 pub fn follow_log(run: &str) -> Result<Box<dyn Send>> {
     installed()?.commands.follow_log(run)
 }

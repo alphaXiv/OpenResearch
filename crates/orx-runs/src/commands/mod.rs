@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+pub mod compute;
 pub mod experiments;
 pub mod runs;
 

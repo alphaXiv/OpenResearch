@@ -1,4 +1,3 @@
-use crate::store::StoreExt;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::process::Stdio;
 use std::sync::OnceLock;
@@ -8,11 +7,11 @@ use futures::future::join_all;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::ApiError;
 use crate::engine::handle::Handle;
 use crate::error::{anyhow, Result};
 use crate::jobs::ssh::{ssh_run, SshTarget};
-use crate::store::{now_ms, Store};
+use crate::store::{now_ms, RunStoreExt as _, Store};
+use orx_store::api_error::ApiError;
 
 const CACHE_TTL: Duration = Duration::from_secs(4);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -33,14 +32,14 @@ const K8S_LIVE: &str = "--field-selector=status.phase!=Succeeded,status.phase!=F
 const DCGM_PORT: u16 = 9400;
 
 #[derive(Deserialize, JsonSchema)]
-pub(crate) struct GpusQuery {
+pub struct GpusQuery {
     backend: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(rename = "ComputeGpus")]
-pub(crate) struct GpuReport {
+pub struct GpuReport {
     sampled_at: i64,
     machines: Vec<Machine>,
     gaps: Vec<String>,
@@ -80,7 +79,7 @@ struct LiveRun {
     flavor: Option<String>,
 }
 
-pub(super) async fn get_compute_gpus(query: GpusQuery) -> Result<GpuReport, ApiError> {
+pub async fn get_compute_gpus(query: GpusQuery) -> Result<GpuReport, ApiError> {
     static CACHE: OnceLock<tokio::sync::Mutex<HashMap<String, (Instant, GpuReport)>>> =
         OnceLock::new();
     let mut cache = CACHE.get_or_init(Default::default).lock().await;
@@ -527,7 +526,7 @@ async fn this_computer(runs: &[LiveRun], report: &mut GpuReport) {
         Ok(Ok(out)) => {
             let out = String::from_utf8_lossy(&out.stdout);
             let (name, gpus) = if cfg!(windows) {
-                let name = crate::local::shell_env::var("COMPUTERNAME")
+                let name = orx_system::shell_env::var("COMPUTERNAME")
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 (name, out.as_ref())

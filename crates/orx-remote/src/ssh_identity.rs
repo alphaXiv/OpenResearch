@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::client::{list_ssh_keys, SshKey};
 use crate::config::Credentials;
+use crate::error::{anyhow, Result};
 
 pub fn fingerprint(line: &str) -> Option<String> {
     let mut parts = line.split_whitespace();
@@ -424,4 +425,131 @@ pub async fn explain_refusal(creds: &Credentials, sandbox_id: &str) -> String {
         KeyStatus::Unknown { .. } => "run `orx ssh-key list` to see which key to register, then relaunch.".into(),
     };
     format!("Box {sandbox_id} refused this computer's SSH key: {cause}")
+}
+
+pub const DEFAULT_KEY: &str = "~/.ssh/id_ed25519.pub";
+
+const REGISTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+pub async fn ensure_default_registered(creds: &Credentials) -> Result<bool> {
+    tokio::time::timeout(REGISTER_TIMEOUT, async {
+        let ssh_dir = crate::config::home_dir()
+            .ok_or_else(|| anyhow!("Couldn't locate your home directory."))?
+            .join(".ssh");
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&ssh_dir)?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(ssh_dir.join(".orx-key-setup.lock"))?;
+        let mut lock = fd_lock::RwLock::new(file);
+        let _guard = lock
+            .try_write()
+            .map_err(|_| anyhow!("SSH key setup is already running. Try again shortly."))?;
+        let existing = list_ssh_keys(creds).await?;
+        let line = ensure_default_public_key(&ssh_dir).await?;
+        let fp =
+            fingerprint(&line).ok_or_else(|| anyhow!("{DEFAULT_KEY} isn't an SSH public key."))?;
+        if existing
+            .ssh_keys
+            .iter()
+            .any(|key| fingerprint(&key.public_key).as_deref() == Some(fp.as_str()))
+        {
+            return Ok(false);
+        }
+        crate::client::create_ssh_key(creds, &device_name(&line), &line).await?;
+        Ok(true)
+    })
+    .await
+    .map_err(|_| anyhow!("SSH key setup timed out. Try again."))?
+}
+
+pub async fn default_key_fingerprint() -> Option<String> {
+    let body = tokio::fs::read_to_string(expand(DEFAULT_KEY)).await.ok()?;
+    body.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .and_then(sha256_fingerprint)
+}
+
+async fn ensure_default_public_key(ssh_dir: &std::path::Path) -> Result<String> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+
+    let private = ssh_dir.join("id_ed25519");
+    let public = ssh_dir.join("id_ed25519.pub");
+    if !public.try_exists()? {
+        let mut command = crate::process::tokio_command("ssh-keygen");
+        if private.try_exists()? {
+            println!("Restoring the public-key file from the existing private key\u{2026}");
+            command.args(["-y", "-P", "", "-f"]).arg(&private);
+        } else {
+            println!("Creating ~/.ssh/id_ed25519 and its public-key file\u{2026}");
+            command
+                .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+                .arg(&private);
+        }
+        let output = command
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output()
+            .await?;
+        if !output.status.success() {
+            return Err(anyhow!("Couldn't prepare ~/.ssh/id_ed25519.pub. Existing keys were preserved. If the private key is passphrase-protected, restore its public-key file manually."));
+        }
+        if !public.try_exists()? {
+            let mut file = tokio::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&public)
+                .await?;
+            file.write_all(&output.stdout).await?;
+            file.flush().await?;
+        }
+    }
+    if !private.is_file() {
+        return Err(anyhow!("~/.ssh/id_ed25519.pub exists, but its private key is missing. Restore ~/.ssh/id_ed25519; no keys were overwritten."));
+    }
+    let body = tokio::fs::read_to_string(&public).await?;
+    let line = body
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    if line.starts_with("-----BEGIN") || fingerprint(line).is_none() {
+        return Err(anyhow!(
+            "~/.ssh/id_ed25519.pub is not an SSH public key. Nothing was uploaded."
+        ));
+    }
+    Ok(line.to_string())
+}
+
+pub fn expand(path: &str) -> std::path::PathBuf {
+    match path.strip_prefix("~/") {
+        Some(rest) => crate::config::home_dir()
+            .map(|h| h.join(rest))
+            .unwrap_or_else(|| path.into()),
+        None => path.into(),
+    }
+}
+
+pub fn device_name(line: &str) -> String {
+    key_comment(line)
+        .or_else(|| {
+            crate::process::command("hostname")
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+                .filter(|h| !h.is_empty())
+        })
+        .unwrap_or_else(|| "this computer".to_string())
 }

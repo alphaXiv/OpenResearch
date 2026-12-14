@@ -1,9 +1,7 @@
 use crate::error::Result;
 
 pub use orx_account::config::*;
-pub use orx_compute::config::{
-    set_ssh_default, set_ssh_host, ssh_config, ssh_settings, SshHostSettings,
-};
+pub use orx_compute::config::{ssh_config, ssh_settings};
 
 #[cfg(desktop_app)]
 pub fn desktop_zoom_percent() -> i32 {
@@ -21,15 +19,6 @@ pub fn set_desktop_zoom_percent(percent: i32) -> Result<()> {
 
 pub fn set_settings_data_dir(data_dir: Option<String>) -> Result<()> {
     crate::telemetry::set_persisted_data_dir(data_dir)?;
-    Ok(())
-}
-
-pub fn compute_default() -> Option<(String, Option<String>)> {
-    crate::telemetry::compute_default()
-}
-
-pub fn set_compute_default(backend: Option<String>, flavor: Option<String>) -> Result<()> {
-    crate::telemetry::set_compute_default(backend, flavor)?;
     Ok(())
 }
 

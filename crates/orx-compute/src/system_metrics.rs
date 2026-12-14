@@ -4,9 +4,8 @@ use std::time::{Duration, Instant};
 use schemars::JsonSchema;
 use serde::Serialize;
 
-use super::{blocking_api, ApiError};
 use crate::error::Result;
-use crate::store::now_ms;
+use orx_system::clock::now_ms;
 
 const CACHE_TTL: Duration = Duration::from_secs(2);
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -17,7 +16,7 @@ type CoreTicks = Vec<(u64, u64)>;
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ProcessSample {
+pub struct ProcessSample {
     pub pid: u32,
     pub name: String,
     pub cpu_percent: f64,
@@ -26,7 +25,7 @@ pub(crate) struct ProcessSample {
 
 #[derive(Debug, Clone, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SystemMetrics {
+pub struct SystemMetrics {
     pub cpu_percent: f64,
     pub cpu_cores: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -62,28 +61,25 @@ fn cache() -> &'static Mutex<Option<(Instant, SystemMetrics)>> {
     CACHE.get_or_init(|| Mutex::new(None))
 }
 
-pub(super) async fn get_system_metrics() -> Result<SystemMetrics, ApiError> {
-    blocking_api(|| {
-        let now = Instant::now();
-        {
-            let guard = cache().lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((at, metrics)) = guard.as_ref() {
-                if now.duration_since(*at) < CACHE_TTL {
-                    return Ok(metrics.clone());
-                }
+pub fn system_metrics() -> Result<SystemMetrics> {
+    let now = Instant::now();
+    {
+        let guard = cache().lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, metrics)) = guard.as_ref() {
+            if now.duration_since(*at) < CACHE_TTL {
+                return Ok(metrics.clone());
             }
         }
-        let metrics = sample_system_metrics()?;
-        {
-            let mut guard = cache().lock().unwrap_or_else(PoisonError::into_inner);
-            *guard = Some((Instant::now(), metrics.clone()));
-        }
-        Ok(metrics)
-    })
-    .await
+    }
+    let metrics = sample_system_metrics()?;
+    {
+        let mut guard = cache().lock().unwrap_or_else(PoisonError::into_inner);
+        *guard = Some((Instant::now(), metrics.clone()));
+    }
+    Ok(metrics)
 }
 
-pub(super) fn sample_system_metrics() -> Result<SystemMetrics> {
+pub fn sample_system_metrics() -> Result<SystemMetrics> {
     #[cfg(target_os = "macos")]
     {
         sample_macos()

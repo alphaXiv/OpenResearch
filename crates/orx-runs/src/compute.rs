@@ -441,3 +441,19 @@ fn resolve_compute_default(
     });
     (Some(backend), flavor)
 }
+
+pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<()> {
+    if !BACKENDS.contains(&backend) {
+        return Err(anyhow!(
+            "Unknown backend '{backend}'. Valid backends: {}.",
+            BACKENDS.join(", ")
+        ));
+    }
+    if flavor.is_some_and(|f| !f.is_empty()) && !FLAVORED_BACKENDS.contains(&backend) {
+        return Err(anyhow!(
+            "Backend '{backend}' does not take a flavor (flavors apply to {}).",
+            FLAVORED_BACKENDS.join(", ")
+        ));
+    }
+    Ok(())
+}

@@ -97,33 +97,6 @@ async fn older_cli() -> RawError {
     ).into()
 }
 
-pub(crate) async fn check_compute(
-    action: &str,
-    args: Value,
-    prompt: Option<crate::engine::transport::Prompt>,
-) -> Result<Value> {
-    compute_check(installed()?.commands.as_ref(), action, args, prompt).await
-}
-
-pub(crate) async fn compute_check(
-    commands: &dyn Commands,
-    action: &str,
-    args: Value,
-    prompt: Option<crate::engine::transport::Prompt>,
-) -> Result<Value> {
-    commands.connect(action, &args, prompt).await?;
-    super::compute_settings::check(
-        args["backend"].as_str().unwrap_or_default(),
-        args["host"].as_str().map(str::to_owned),
-        args["container"].as_str().map(str::to_owned),
-        args["noContainer"] == true,
-        args["address"].as_str().map(str::to_owned),
-        &serde_json::from_value::<Option<_>>(args["callerPythonOverrides"].clone())?
-            .unwrap_or_default(),
-    )
-    .await
-}
-
 #[derive(Default)]
 pub(crate) struct Idle {
     since: Option<Duration>,

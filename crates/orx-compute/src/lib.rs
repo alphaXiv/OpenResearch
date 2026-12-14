@@ -11,4 +11,5 @@ pub mod jobs;
 pub mod kept;
 pub mod source;
 pub mod specs;
+pub mod system_metrics;
 pub mod trackio;

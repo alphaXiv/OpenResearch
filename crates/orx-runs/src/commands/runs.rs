@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 
 use base64::Engine as _;
 use schemars::JsonSchema;
@@ -14,7 +15,9 @@ use crate::error::{Context as _, Result};
 use crate::server::{self, Filter};
 use crate::store::{is_terminal_status, Contact, HostStore, RunStoreExt as _, Store, StoredRun};
 use orx_store::api_error::{bad_request, blocking_api, not_found, ApiError};
-use orx_system::command::{Command, ErrorBody, IntoErrorBody, Method, StatusCode, TooSoon};
+use orx_system::command::{
+    Command, ErrorBody, IntoErrorBody, Method, StatusCode, TooSoon, ENGINE_BODY_LIMIT,
+};
 
 #[derive(Default, Serialize, Deserialize, JsonSchema)]
 pub struct ProjectRunsQuery {
@@ -545,6 +548,77 @@ impl Command for Backends {
         Ok(BackendList {
             backends: crate::compute::capabilities(),
         })
+    }
+}
+
+pub struct Compute;
+
+impl Command for Compute {
+    const NAME: &'static str = "compute.action";
+    const METHOD: Method = Method::Post;
+    const PATH: &'static str = "/api/compute/{action}";
+    const BODY_LIMIT: Option<usize> = Some(ENGINE_BODY_LIMIT);
+    type Cx = Cx;
+    type Path = String;
+    type Input = Value;
+    type Output = Value;
+    type Error = ApiError;
+
+    async fn handle(cx: Cx, action: String, mut args: Value) -> Result<Value, ApiError> {
+        if !matches!(action.as_str(), "connect" | "test") {
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                "Unknown compute action".into(),
+            ));
+        }
+        #[derive(Deserialize)]
+        struct Endpoint {
+            port: u16,
+            token: String,
+        }
+        let api = &cx.api;
+        let endpoint: Option<Endpoint> = args
+            .as_object_mut()
+            .and_then(|args| args.remove("prompt"))
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(crate::error::Error::from)?;
+        let prompt: Option<crate::engine::transport::Prompt> = if let Some(endpoint) = endpoint {
+            if action != "connect"
+                || endpoint.port == 0
+                || endpoint.token.len() < 32
+                || endpoint.token.len() > 256
+            {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "Incorrect prompt callback".into(),
+                ));
+            }
+            let client = orx_system::net::loopback_client()
+                .build()
+                .map_err(crate::error::Error::from)?;
+            Some(Arc::new(move |question| {
+                let client = client.clone();
+                let token = endpoint.token.clone();
+                let port = endpoint.port;
+                Box::pin(async move {
+                    Ok(client
+                        .post(format!("http://127.0.0.1:{port}/prompt"))
+                        .bearer_auth(token)
+                        .json(&question)
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .json::<Option<String>>()
+                        .await?)
+                })
+            }))
+        } else {
+            None
+        };
+        server::compute_check(api.commands.as_ref(), &action, args, prompt)
+            .await
+            .map_err(bad_request)
     }
 }
 
