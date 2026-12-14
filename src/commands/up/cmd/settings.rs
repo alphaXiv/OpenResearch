@@ -230,7 +230,7 @@ impl Command for SetEnv {
         .await
         .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
         if rechecks {
-            recheck_opencode(cx.app()).await;
+            recheck_opencode(&cx.app().catalog).await;
         }
         Ok(response)
     }
@@ -269,7 +269,7 @@ impl Command for DeleteEnv {
         .await
         .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
         if rechecks {
-            recheck_opencode(cx.app()).await;
+            recheck_opencode(&cx.app().catalog).await;
         }
         Ok(response)
     }

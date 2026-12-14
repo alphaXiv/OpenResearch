@@ -169,7 +169,7 @@ pub(super) async fn switch_member_agent(
     reject_if_moving(state)?;
     let mut agent = body.agent;
     check_agent(&agent)?;
-    let catalog = harnesses_payload(state, &HarnessQuery::default()).await;
+    let catalog = harnesses_payload(&state.catalog, &HarnessQuery::default()).await;
     agent.model = harness::selected_model(
         &catalog,
         &agent.harness,

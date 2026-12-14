@@ -300,6 +300,26 @@ async fn observe_command<T>(
     result
 }
 
+pub(crate) struct Telemetry;
+
+impl orx_turns::commands::harnesses::HarnessTelemetry for Telemetry {
+    fn capture_detect(
+        &self,
+        fill_id: uuid::Uuid,
+        pass: &'static str,
+        duration_ms: u64,
+        first_ready_ms: Option<u64>,
+        installed: usize,
+        ready: usize,
+    ) {
+        capture_detect(fill_id, pass, duration_ms, first_ready_ms, installed, ready);
+    }
+
+    fn capture_initial(&self, harnesses: &Value) {
+        capture_initial(harnesses);
+    }
+}
+
 pub(crate) mod contract {
     pub(crate) const OUTCOMES: &[&str] = &[
         "started",

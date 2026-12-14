@@ -209,7 +209,7 @@ pub(super) async fn connect(
                 if request.harness == "claude-code" && request.profile.is_none() {
                     state.claude.clear_runtime_rejection();
                 }
-                super::publish_harness(&state, &harness).await;
+                super::publish_harness(&state.catalog, &harness).await;
                 json!({ "type": "complete" })
             }
             Err(error) => {
@@ -249,7 +249,7 @@ async fn run(
     };
     if request.trigger == Trigger::Automatic {
         let payload = super::harnesses_payload(
-            state,
+            &state.catalog,
             &super::HarnessQuery {
                 refresh: Some(1),
                 retry: None,

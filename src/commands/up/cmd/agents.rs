@@ -85,7 +85,7 @@ impl Command for Harnesses {
     type Error = ApiError;
 
     async fn handle(cx: Cx, (): (), q: HarnessQuery) -> Result<Value, ApiError> {
-        let mut payload = harnesses_payload(cx.app(), &q).await;
+        let mut payload = harnesses_payload(&cx.app().catalog, &q).await;
         let store = Store::open()?;
         let hidden = store.ui_state()?.hidden_agents;
         let used = store.chat_agents_used()?;
@@ -386,7 +386,7 @@ impl Command for EditAgent {
                 .map_err(|e| anyhow!("Agent update failed: {e}"))?
                 .map_err(bad_request)?;
         if relabels {
-            recheck_opencode(state).await;
+            recheck_opencode(&state.catalog).await;
         } else {
             state.chat.emit_event(UiEvent::HarnessCatalog {});
         }
@@ -559,7 +559,7 @@ impl Command for ConnectLocalModel {
         let (model, created) = local::local_models::connect(req)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
-        recheck_opencode(cx.app()).await;
+        recheck_opencode(&cx.app().catalog).await;
         Ok(ConnectedModel { model, created })
     }
 }
@@ -660,7 +660,7 @@ impl Command for RemoveLocalModel {
         query: RemoveLocalModelQuery,
     ) -> Result<Acknowledged, OpenCodeError> {
         local::local_models::remove(&id, query.model.as_deref())?;
-        recheck_opencode(cx.app()).await;
+        recheck_opencode(&cx.app().catalog).await;
         Ok(OK)
     }
 }
@@ -707,7 +707,7 @@ impl Command for AddOpenCodeProvider {
         let id = local::local_models::add_provider(binary.as_ref(), req)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
-        recheck_opencode(cx.app()).await;
+        recheck_opencode(&cx.app().catalog).await;
         Ok(CreatedId { id })
     }
 }
@@ -736,7 +736,7 @@ impl Command for RemoveOpenCodeProvider {
             }
         }
         local::local_models::remove_provider(&id)?;
-        recheck_opencode(state).await;
+        recheck_opencode(&state.catalog).await;
         Ok(OK)
     }
 }
@@ -811,7 +811,7 @@ impl Command for RemoveFoundProvider {
             };
             ApiError(status, error.to_string())
         })?;
-        recheck_opencode(state).await;
+        recheck_opencode(&state.catalog).await;
         Ok(OK)
     }
 }
@@ -840,7 +840,7 @@ impl Command for ReplaceOpenCodeKey {
         }
         local::local_models::replace_key(&id, &req.api_key)
             .map_err(|e| bad_request(e.to_string()))?;
-        recheck_opencode(cx.app()).await;
+        recheck_opencode(&cx.app().catalog).await;
         Ok(OK)
     }
 }
@@ -913,7 +913,7 @@ impl Command for OpenCodeSignInStatus {
             .status(&attempt)
             .ok_or_else(|| not_found("sign-in"))?;
         if matches!(status, local::opencode_signin::Status::Complete) {
-            recheck_opencode(state).await;
+            recheck_opencode(&state.catalog).await;
         }
         Ok(status)
     }

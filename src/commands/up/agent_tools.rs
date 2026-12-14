@@ -977,7 +977,7 @@ pub(super) async fn models(
         retry: None,
         harness: None,
     };
-    let mut catalog = harnesses_payload(state, &query).await;
+    let mut catalog = harnesses_payload(&state.catalog, &query).await;
     model_routes::filter_agents(&mut catalog, &preferences.hidden_agents, requested)
         .map_err(|error| anyhow!(error))?;
     Ok(model_routes::models(&catalog, &preferences.hidden_models))

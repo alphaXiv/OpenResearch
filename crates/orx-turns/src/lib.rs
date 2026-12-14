@@ -11,6 +11,7 @@ pub mod acp;
 pub mod agent_profiles;
 pub mod chat;
 pub mod claude;
+pub mod commands;
 pub mod event;
 pub mod harness;
 pub mod local_models;

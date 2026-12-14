@@ -67,7 +67,7 @@ async fn readers(state: &AppState) -> Vec<Reader> {
     let mut events = state.chat.subscribe();
     let deadline = tokio::time::Instant::now() + SIGN_IN_CHECK;
     let query = HarnessQuery::default();
-    let mut payload = harnesses_payload(state, &query).await;
+    let mut payload = harnesses_payload(&state.catalog, &query).await;
     while payload_is_provisional(&payload) {
         let checked = async {
             loop {
@@ -81,7 +81,7 @@ async fn readers(state: &AppState) -> Vec<Reader> {
         if tokio::time::timeout_at(deadline, checked).await != Ok(true) {
             break;
         }
-        payload = harnesses_payload(state, &query).await;
+        payload = harnesses_payload(&state.catalog, &query).await;
     }
     let hidden = match Store::open().and_then(|store| store.ui_state()) {
         Ok(ui) => ui.hidden_agents,

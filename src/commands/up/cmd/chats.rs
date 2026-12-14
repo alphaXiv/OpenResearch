@@ -264,7 +264,7 @@ impl Command for Create {
         } else {
             None
         };
-        let catalog = harnesses_payload(state, &HarnessQuery::default()).await;
+        let catalog = harnesses_payload(&state.catalog, &HarnessQuery::default()).await;
         if req.harness.is_none() {
             if let Some(profile) = req.profile.as_deref() {
                 req.harness = Some(
@@ -498,7 +498,7 @@ impl Command for Update {
                 }
             };
             check_agent(&selection)?;
-            let catalog = harnesses_payload(state, &HarnessQuery::default()).await;
+            let catalog = harnesses_payload(&state.catalog, &HarnessQuery::default()).await;
             selection.model = local::harness::selected_model(
                 &catalog,
                 &selection.harness,
@@ -1145,7 +1145,7 @@ async fn submit_chat_message(
     let (response, capture_message) = if let Some(mut agent) = takeover {
         check_agent(&agent)?;
         local::chat::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
-        let catalog = harnesses_payload(state, &HarnessQuery::default()).await;
+        let catalog = harnesses_payload(&state.catalog, &HarnessQuery::default()).await;
         agent.model = local::harness::selected_model(
             &catalog,
             &agent.harness,
@@ -1575,7 +1575,7 @@ impl Command for ReportModels {
     type Error = ApiError;
 
     async fn handle(cx: Cx, id: String, (): ()) -> Result<ReportModelList, ApiError> {
-        let catalog = harnesses_payload(cx.app(), &HarnessQuery::default()).await;
+        let catalog = harnesses_payload(&cx.app().catalog, &HarnessQuery::default()).await;
         blocking_api(move || {
             let store = Store::open()?;
             store
@@ -1631,7 +1631,7 @@ impl Command for SetReportModel {
                 ))
             }
         };
-        let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
+        let catalog = harnesses_payload(&state.catalog, &HarnessQuery::default()).await;
         blocking_api(move || {
             let store = Store::open()?;
             let chat = store
@@ -1914,7 +1914,7 @@ impl Command for NativeImport {
         if !local::native_chats::is_importable(&req.harness) {
             return Err(bad_request("that agent's chats cannot be adopted"));
         }
-        let catalog = harnesses_payload(state, &HarnessQuery::default()).await;
+        let catalog = harnesses_payload(&state.catalog, &HarnessQuery::default()).await;
         let native_model =
             local::native_chats::selection_model(&catalog, &req.harness, None, &req.native_id)?;
         let model =
@@ -2042,7 +2042,7 @@ impl Command for Side {
             return Err(bad_request("a side chat cannot open its own side chat"));
         }
         let _admission = state.admit_project(&parent.project_id)?;
-        harnesses_payload(state, &HarnessQuery::default()).await;
+        harnesses_payload(&state.catalog, &HarnessQuery::default()).await;
         let session = state
             .chat
             .open_side_chat(&parent, req.agent)
