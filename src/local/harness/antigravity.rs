@@ -684,11 +684,11 @@ fn turn_model(events: &dyn SessionEvents, started: i64) -> Option<String> {
     }
 }
 
-fn turn_usage(result: &Value) -> Option<store::TokenUsage> {
+fn turn_usage(result: &Value) -> Option<system::usage::TokenUsage> {
     let usage = &result["usage"];
     let cache_read = usage["cachedReadTokens"].as_u64();
     let cache_write = usage["cachedWriteTokens"].as_u64();
-    let tokens = store::TokenUsage {
+    let tokens = system::usage::TokenUsage {
         input_tokens: Some(
             usage["inputTokens"]
                 .as_u64()?
@@ -790,7 +790,7 @@ fn compaction_outcome(result: &Value, answer: &str, cause: impl FnOnce() -> Stri
 
 fn write_hooks(repo: &Path) -> Result<()> {
     std::fs::create_dir_all(repo)?;
-    let tracked = projects::git::git_command()
+    let tracked = system::git::command()
         .args(["ls-files", "--error-unmatch", ".agents/hooks.json"])
         .current_dir(repo)
         .stdout(Stdio::null())

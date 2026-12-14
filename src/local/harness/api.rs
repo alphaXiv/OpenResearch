@@ -612,10 +612,10 @@ pub struct UsageSample {
 
 #[derive(Debug, Clone)]
 pub enum NativeUsage {
-    Prompts(Vec<(Option<String>, store::TokenUsage, bool)>),
+    Prompts(Vec<(Option<String>, system::usage::TokenUsage, bool)>),
     SessionCost {
         native_session: String,
-        cost: store::Cost,
+        cost: system::usage::Cost,
         restored: bool,
     },
 }

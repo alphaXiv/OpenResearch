@@ -681,7 +681,7 @@ pub(super) fn api_key(key: &str) -> Option<String> {
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
-        .or_else(|| crate::config::synced_env_var(key))
+        .or_else(|| system::synced_env::synced_env_var(key))
 }
 
 pub(super) fn read_json(path: PathBuf) -> Option<Value> {

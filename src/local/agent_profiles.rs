@@ -421,17 +421,7 @@ pub fn forget(key: &str) -> Result<()> {
             save_labels(&labels)?;
         }
     }
-    let store = store::Store::open()?;
-    let mut hidden = store.ui_state()?.hidden_agents;
-    let before = hidden.len();
-    hidden.retain(|hidden| hidden != key);
-    if hidden.len() != before {
-        store.update_ui_state(&store::UiStateChanges {
-            hidden_agents: Some(serde_json::to_value(hidden)?),
-            ..Default::default()
-        })?;
-    }
-    Ok(())
+    crate::local::harness::hooks::hooks().agent_forgotten(key)
 }
 
 pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> {

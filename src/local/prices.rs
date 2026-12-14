@@ -6,14 +6,14 @@ use std::time::{Duration, SystemTime};
 use serde::Deserialize;
 use serde_json::Value;
 
-use store::{Cost, TokenUsage};
 use system::error::{anyhow, Result};
+use system::usage::{Cost, TokenUsage};
 
 const URL: &str = "https://models.dev/api.json";
 const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
 pub(crate) fn path() -> PathBuf {
-    projects::git::cache_root().join("models.dev.json")
+    system::config::cache_root().join("models.dev.json")
 }
 
 #[derive(Deserialize)]

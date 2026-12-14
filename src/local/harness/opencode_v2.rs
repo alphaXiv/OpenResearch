@@ -1058,10 +1058,7 @@ async fn review(endpoint: &AgentEndpoint, models: &[String], user: &str, request
                 .join("\n")
         });
     if action == "shell"
-        && super::super::plan_gate::command_is_readonly(
-            &target,
-            crate::commands::plan_gate::readonly_orx,
-        )
+        && super::super::plan_gate::command_is_readonly(&target, super::super::hooks::readonly_orx)
     {
         return true;
     }

@@ -1066,7 +1066,7 @@ fn delegate_prompt_cache_ttl() -> Option<String> {
         system::shell_env::var(key)
             .map(|value| value.to_string_lossy().into_owned())
             .or_else(|| {
-                crate::config::list_synced_env()
+                system::synced_env::list_synced_env()
                     .into_iter()
                     .find_map(|(name, value)| (name == key).then_some(value))
             })
@@ -1512,7 +1512,7 @@ impl ClaudeHost {
             } else if !profile && !unverified && !live.matches_auth(&auth) {
                 self.inner.lock().await.remove(&session);
                 stop_client(live, "authentication-changed").await;
-            } else if projects::user_skills::changed(live.skills, spec.skills)
+            } else if crate::local::harness::hooks::skills_changed(live.skills, spec.skills)
                 && live.turn.lock().unwrap().idle(Instant::now())
             {
                 self.inner.lock().await.remove(&session);

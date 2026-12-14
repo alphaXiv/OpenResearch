@@ -196,7 +196,7 @@ fn cached() -> Option<ModelFeed> {
 }
 
 pub(crate) fn hosted_endpoints() -> Vec<HostedEndpoint> {
-    if !crate::local::harness::free_models_offered() {
+    if !free_models_offered() {
         return Vec::new();
     }
     cached().map(|feed| feed.endpoints).unwrap_or_default()
@@ -220,7 +220,7 @@ pub(crate) fn ensure_offered(model: &str) -> Result<()> {
         None => Err(anyhow!(
             "{model} is no longer one of OpenResearch's free models. Choose another model for this chat."
         )),
-        Some(hosted) if !crate::local::harness::free_models_offered() => Err(anyhow!(
+        Some(hosted) if !free_models_offered() => Err(anyhow!(
             "{} is one of OpenResearch's free models, which are turned off. Turn on Free Models in Settings → Agents, or choose another model for this chat.",
             hosted.name
         )),
@@ -342,5 +342,15 @@ impl command::Command for GetModelFeed {
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<ModelFeed, ApiError> {
         Ok(FEED.read::<ModelFeed>()?)
+    }
+}
+
+pub(crate) fn free_models_offered() -> bool {
+    match store::Store::open().and_then(|store| store.ui_state()) {
+        Ok(state) => state.opencode_free_models,
+        Err(error) => {
+            eprintln!("orx up: could not read whether free models are offered: {error:#}");
+            true
+        }
     }
 }

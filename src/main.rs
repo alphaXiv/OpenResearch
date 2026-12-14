@@ -1,3 +1,4 @@
+mod agent_hooks;
 mod browser;
 mod commands;
 mod compute_hooks;
@@ -1414,6 +1415,7 @@ fn main() {
         std::process::exit(1);
     }
     store::install_hooks(&store_hooks::Orx);
+    local::harness::hooks::install_hooks(&agent_hooks::Orx);
     account::telemetry::install_hooks(&telemetry::Orx);
     remote::gateway::install_hooks(&commands::up_remote::Orx);
     projects::install_hooks(&project_hooks::Orx);

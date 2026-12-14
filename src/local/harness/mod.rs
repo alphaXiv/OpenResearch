@@ -5,6 +5,7 @@ pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod cursor;
 mod detect;
+pub mod hooks;
 pub(crate) mod managed;
 pub(crate) mod opencode;
 mod options;
@@ -645,7 +646,7 @@ pub(crate) fn prepare_env(cmd: &mut tokio::process::Command) {
         cmd.env("PATH", path);
     }
     system::shell_env::restore_host_gui_env(cmd.as_std_mut());
-    for (key, value) in crate::config::list_synced_env() {
+    for (key, value) in system::synced_env::list_synced_env() {
         if system::shell_env::var(&key).is_none() {
             cmd.env(key, value);
         }
@@ -703,16 +704,6 @@ pub fn is_chat_harness(id: &str) -> bool {
     registry().iter().any(|h| h.id() == id && h.supports_chat())
 }
 
-pub(crate) fn free_models_offered() -> bool {
-    match store::Store::open().and_then(|store| store.ui_state()) {
-        Ok(state) => state.opencode_free_models,
-        Err(error) => {
-            eprintln!("orx up: could not read whether free models are offered: {error:#}");
-            true
-        }
-    }
-}
-
 pub(crate) async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo> {
     let timing = detect::detect_timing();
     let start = std::time::Instant::now();
@@ -721,7 +712,7 @@ pub(crate) async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<
             agent
                 .detect(&api::DetectInput {
                     snapshot,
-                    offer_free_models: free_models_offered,
+                    offer_free_models: || hooks::hooks().free_models_offered(),
                 })
                 .await
         }

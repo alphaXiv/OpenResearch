@@ -627,10 +627,6 @@ fn fingerprint_in(root: &Path, harness: &str, native_roots: &[PathBuf]) -> Optio
     Some(hasher.finish())
 }
 
-pub fn changed(started: Option<u64>, current: Option<u64>) -> bool {
-    current.is_some() && current != started
-}
-
 pub fn list_project_skills(repo: &Path, harness: Option<&str>) -> Vec<UserSkill> {
     let Some(dir) = harness
         .and_then(|harness| crate::hooks::hooks().chat_skill_agent(harness))

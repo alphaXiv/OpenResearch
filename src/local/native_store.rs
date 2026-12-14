@@ -25,7 +25,7 @@ static LINK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn user_env(key: &str) -> Option<OsString> {
     system::shell_env::var(key)
-        .or_else(|| crate::config::synced_env_var(key).map(|value| value.trim().into()))
+        .or_else(|| system::synced_env::synced_env_var(key).map(|value| value.trim().into()))
 }
 
 fn user_env_path(key: &str) -> Option<PathBuf> {

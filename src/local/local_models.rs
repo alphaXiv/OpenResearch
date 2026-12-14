@@ -624,7 +624,7 @@ pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Re
     crate::local::harness::prepare_env(cmd);
     let connections = read()?;
     let records = providers()?;
-    let hosted = crate::commands::up::model_feed::hosted_endpoints();
+    let hosted = crate::local::harness::hooks::hooks().hosted_endpoints();
     if connections.is_empty() && records.is_empty() && hosted.is_empty() {
         return Ok(());
     }
@@ -640,11 +640,25 @@ pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Re
     Ok(())
 }
 
+pub struct HostedEndpoint {
+    pub id: String,
+    pub base_url: reqwest::Url,
+    pub key: String,
+    pub models: Vec<HostedModel>,
+}
+
+pub struct HostedModel {
+    pub id: String,
+    pub name: String,
+    pub context: u64,
+    pub output: u64,
+}
+
 const IDENTIFIED_HOSTS: &[&str] = &["openresearch.sh", "alphaxiv.org"];
 
 fn merge_hosted(
     config: &mut Value,
-    endpoints: &[crate::commands::up::model_feed::HostedEndpoint],
+    endpoints: &[HostedEndpoint],
     user: Option<&str>,
 ) -> Result<()> {
     let providers = config

@@ -1383,9 +1383,11 @@ impl Harness for ClaudeCode {
 }
 
 async fn session_files(events: &dyn SessionEvents) -> Result<(Option<u64>, (PathBuf, PathBuf))> {
-    let skills = tokio::task::spawn_blocking(|| projects::user_skills::fingerprint(&SPEC.id))
-        .await
-        .map_err(|error| anyhow!("playbook task failed: {error}"))?;
+    let skills = tokio::task::spawn_blocking(|| {
+        crate::local::harness::hooks::hooks().skills_fingerprint(&SPEC.id)
+    })
+    .await
+    .map_err(|error| anyhow!("playbook task failed: {error}"))?;
     let files = events
         .playbook_file(ClaudeCode.session_skills_dir())
         .await?;

@@ -44,7 +44,7 @@ pub(crate) fn source(harness: &str) -> Option<&'static str> {
 }
 
 fn root() -> PathBuf {
-    projects::git::cache_root().join("managed-agents")
+    system::config::cache_root().join("managed-agents")
 }
 
 pub(crate) fn lock_installations() -> Result<system::file_lock::FileLock> {
@@ -709,7 +709,7 @@ pub(crate) async fn verify(harness: &str, bin: &Path, version: &semver::Version)
             .await?
             .version
     } else {
-        let home = projects::git::TemporaryDirectory::new("orx-agent-verify")?;
+        let home = system::paths::TemporaryDirectory::new("orx-agent-verify")?;
         let mut command = system::process::tokio_command(bin);
         command
             .env("HOME", home.path())
@@ -782,7 +782,7 @@ async fn get_json(client: &reqwest::Client, url: &str) -> Result<Value> {
 
 fn client() -> Result<reqwest::Client> {
     system::net::remote_client()
-        .user_agent(projects::github::UA)
+        .user_agent(system::net::UA)
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))
         .build()

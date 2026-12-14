@@ -1078,7 +1078,7 @@ impl CodexHost {
         let profile = profile.map(str::to_string);
         let preparing_profile = profile.clone();
         let (codex_home, skills) = tokio::task::spawn_blocking(move || {
-            let skills = projects::user_skills::fingerprint("codex");
+            let skills = crate::local::harness::hooks::hooks().skills_fingerprint("codex");
             match preparing_profile {
                 Some(id) => crate::local::agent_profiles::prepare(&id, "codex"),
                 None => native_store::prepare_codex(native_store),
@@ -1225,7 +1225,7 @@ impl CodexHost {
             && client.profile.as_deref() == profile
             && bin.is_none_or(|bin| bin == client.bin)
             && client.alphaxiv_signed_in == account::alphaxiv::signed_in()
-            && (!projects::user_skills::changed(client.skills, skills)
+            && (!crate::local::harness::hooks::skills_changed(client.skills, skills)
                 || client.running_a_command().await)
             && client.child.try_wait().is_none()
         {

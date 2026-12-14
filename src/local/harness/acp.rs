@@ -27,8 +27,8 @@ use crate::local::harness::api::{
     OrxTools, PromptAnswer, SessionEvents, SessionRef, Steering, TurnInput, TurnSink, WirePart,
     WirePrompt,
 };
-use store::TokenUsage;
 use system::error::{anyhow, Result};
+use system::usage::TokenUsage;
 
 mod auth;
 
@@ -1175,7 +1175,7 @@ struct ToolUpdates {
     calls: HashMap<String, Value>,
     terminals: HashMap<String, String>,
     text_break: bool,
-    session_cost: Option<store::Cost>,
+    session_cost: Option<system::usage::Cost>,
 }
 
 impl ToolUpdates {
@@ -1311,8 +1311,8 @@ fn apply_event(ctx: &mut Turn<'_>, event: Event, tools: &mut ToolUpdates) -> Res
     Ok(())
 }
 
-fn usage_cost(cost: &Value) -> Option<store::Cost> {
-    store::Cost::of(cost["amount"].as_f64()?, cost["currency"].as_str()?)
+fn usage_cost(cost: &Value) -> Option<system::usage::Cost> {
+    system::usage::Cost::of(cost["amount"].as_f64()?, cost["currency"].as_str()?)
 }
 
 fn permission_input(tool: &Value) -> Option<Value> {

@@ -13,7 +13,6 @@ use remote::keep::KeptHandle;
 use crate::local::harness::api::{InterruptOutcome, OrxTools, SessionEvents};
 use crate::local::harness::PermissionMode;
 use crate::local::native_store::{self, NativeStore};
-use projects::git;
 use system::error::{anyhow, Context, Result};
 
 #[path = "opencode_runtime.rs"]
@@ -132,25 +131,26 @@ async fn write_agent_files(
     let skills_dir = crate::local::harness::opencode::OpenCode.session_skills_dir();
     let (repo, _) = launch.events.playbook(skills_dir).await?;
     let playbook = repo.join(PLAYBOOK_REL);
-    let config_override = if git::is_tracked(&repo, "opencode.json") {
-        let path = repo
-            .join(".openresearch")
-            .join("agent")
-            .join("opencode.json");
-        std::fs::write(
-            &path,
-            opencode_config_json(model, &playbook.to_string_lossy(), &launch.tools)?,
-        )
-        .map_err(|e| anyhow!("Could not write {}: {}", path.display(), e))?;
-        Some(path)
-    } else {
-        std::fs::write(
-            repo.join("opencode.json"),
-            opencode_config_json(model, PLAYBOOK_REL, &launch.tools)?,
-        )
-        .map_err(|e| anyhow!("Could not write opencode.json: {e}"))?;
-        None
-    };
+    let config_override =
+        if crate::local::harness::hooks::hooks().is_tracked(&repo, "opencode.json") {
+            let path = repo
+                .join(".openresearch")
+                .join("agent")
+                .join("opencode.json");
+            std::fs::write(
+                &path,
+                opencode_config_json(model, &playbook.to_string_lossy(), &launch.tools)?,
+            )
+            .map_err(|e| anyhow!("Could not write {}: {}", path.display(), e))?;
+            Some(path)
+        } else {
+            std::fs::write(
+                repo.join("opencode.json"),
+                opencode_config_json(model, PLAYBOOK_REL, &launch.tools)?,
+            )
+            .map_err(|e| anyhow!("Could not write opencode.json: {e}"))?;
+            None
+        };
     Ok((repo, config_override))
 }
 
@@ -979,7 +979,8 @@ impl AgentHost {
         let config = launch_config(&current);
         let skills = tokio::task::spawn_blocking(|| {
             use crate::local::harness::Harness;
-            projects::user_skills::fingerprint(crate::local::harness::opencode::OpenCode.id())
+            crate::local::harness::hooks::hooks()
+                .skills_fingerprint(crate::local::harness::opencode::OpenCode.id())
         })
         .await
         .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
@@ -990,7 +991,7 @@ impl AgentHost {
                 let resident = &agent.resident;
                 if resident.project_id == launch.project_id
                     && resident.alphaxiv_signed_in == account::alphaxiv::signed_in()
-                    && !projects::user_skills::changed(resident.skills, skills)
+                    && !crate::local::harness::hooks::skills_changed(resident.skills, skills)
                     && resident.native_store == native_store
                     && resident.binary == binary
                     && agent.database.path() == database_path
