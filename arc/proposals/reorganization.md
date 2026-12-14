@@ -56,10 +56,10 @@ The grid shows all 42 direct dependencies. A crate only ever uses crates to its 
 
 **Rules**
 
-- **Plugins never touch the store.** Agents get their data in `TurnInput` and send changes back through `TurnSink`. `runs` stores compute's `Handle` and `LaunchSpec` as JSON without reading them.
+- **Plugins never touch the store.** Agents get their data in `TurnInput` and send changes back through `TurnSink`.
 - **`account` is the only path to openresearch.sh and alphaXiv.** That includes a user's search text sent to paper APIs. Calls to cloud providers stay in `compute`, GitHub and Overleaf in `projects`, and agent downloads in `agents`.
 - **Callbacks use traits defined in the lower crate.** The crate above implements them: `agents::TurnSink`/`SessionEvents`, `turns::TurnObserver`, `compute::Fence`/`HostAuth`.
-- **`store` knows rows, not product types.** The startup import and the legacy upgrade move up to `orx`.
+- **`store` never names a product type.** It owns tables, transactions and migrations. Typed JSON columns go through a generic accessor (`get_json::<T>` / `set_json`), and each type lives with the crate that owns it. Examples: compute's `Handle`, the dashboard's `WorkspaceState`. The startup import and the legacy upgrade move up to `orx`.
 
 ## Interfaces
 
@@ -189,13 +189,12 @@ flowchart LR
 - **Older peers:** the CLI and remote workspaces are version-locked, and everything else they call is frozen above.
 - **A bad merge:** reverting the one PR restores `main` exactly.
 
-## Open items
+## Settled details
 
-- **Needs a yes before work starts:**
-  - the exact `Command` shape;
-  - the `orx schema` format;
-  - checking in the generated files;
-  - a debug build in Rust CI.
-- **Small homes still to settle:** `workspace_state.rs`, and the split between per-agent usage and run spend.
-- **Egress check:** the ipaddress.to lookup in `up/network.rs` needs checking against the storage egress list.
-- **Out of scope:** renaming the `openresearch-cli` package.
+- **Declaring commands:** each command is a struct implementing `Command`, listed in a plain `macro_rules!` registry. No proc-macro crate.
+- **Generated files:** `ui/src/api.schema.json` and `ui/src/api.gen.ts` are both committed. They are regenerated, never edited by hand, and marked `linguist-generated`.
+- **Staleness check:** runs in the merge queue, which already builds `orx` for e2e. PR CI adds no build.
+- **Dashboard state:** `WorkspaceState` stays in `orx`, and the store persists it through its generic JSON accessor.
+- **Usage and cost:** token usage lives in `agents`, run spend in `runs`. The combined usage views are commands in `orx`.
+- **Public-IP lookup:** the ipaddress.to call in `up/network.rs` is already on the storage egress list (the remote network check). It stays with its handler.
+- **Package name:** `openresearch-cli` stays. The installer, update receipt and User-Agent depend on it.
