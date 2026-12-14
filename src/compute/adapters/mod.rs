@@ -5,12 +5,12 @@ pub mod slurm;
 pub mod ssh;
 
 macro_rules! providers {
-    ($($module:ident => ($kind:literal, |$account:ident| $build:expr)),* $(,)?) => {
+    ($($module:ident => ($kind:literal, |$account:ident, $ledger:ident| $build:expr)),* $(,)?) => {
         $(pub mod $module;)*
         pub(crate) const PROVIDERS: &[api::Provider] = &[
             $(api::Provider {
                 kind: $kind,
-                build: |$account, clock, spools| {
+                build: |$account, clock, spools, $ledger| {
                     Ok(std::sync::Arc::new(api::Adapter::new($build, clock, spools)))
                 },
             }),*
@@ -19,11 +19,11 @@ macro_rules! providers {
 }
 
 providers! {
-    hf => ("hf_job", |account| hf::HfAccount::new(account.target()?.into())),
-    modal => ("modal_job", |_account| modal::ModalAccount),
-    k8s => ("k8s_job", |account| k8s::K8sAccount::new(
-        account.context.clone(), account.target()?.into()
+    hf => ("hf_job", |account, _ledger| hf::HfAccount::new(account.target()?.into())),
+    modal => ("modal_job", |_account, _ledger| modal::ModalAccount),
+    k8s => ("k8s_job", |account, ledger| k8s::K8sAccount::new(
+        account.context.clone(), account.target()?.into(), ledger
     )),
-    ray => ("ray_job", |account| ray::RayAccount { address: account.target()?.into() }),
-    vercel => ("vercel_job", |_account| vercel::VercelAccount),
+    ray => ("ray_job", |account, _ledger| ray::RayAccount { address: account.target()?.into() }),
+    vercel => ("vercel_job", |_account, _ledger| vercel::VercelAccount),
 }

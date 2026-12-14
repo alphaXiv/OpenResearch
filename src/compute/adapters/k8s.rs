@@ -12,6 +12,7 @@ const COPY_WAIT: Duration = Duration::from_secs(5);
 pub struct K8sAccount {
     context: Option<String>,
     namespace: String,
+    ledger: std::sync::Arc<dyn Ledger>,
     copies: std::sync::Mutex<HashMap<String, Shared<BoxFuture<'static, Copied>>>>,
 }
 
@@ -23,10 +24,15 @@ enum Copied {
 }
 
 impl K8sAccount {
-    pub fn new(context: Option<String>, namespace: String) -> Self {
+    pub fn new(
+        context: Option<String>,
+        namespace: String,
+        ledger: std::sync::Arc<dyn Ledger>,
+    ) -> Self {
         Self {
             context,
             namespace,
+            ledger,
             copies: Default::default(),
         }
     }
@@ -280,8 +286,9 @@ impl K8sAccount {
         }
         let (context, namespace) = (self.context.clone(), self.namespace.clone());
         let (job, id) = (job.to_owned(), run.id.clone());
+        let ledger = self.ledger.clone();
         let task = tokio::spawn(async move {
-            stage(context.as_deref(), &namespace, &job, &id)
+            stage(context.as_deref(), &namespace, &job, &id, ledger.as_ref())
                 .await
                 .unwrap_or_else(|error| Copied::Failed(format!("{error:#}")))
         });
@@ -296,11 +303,17 @@ impl K8sAccount {
     }
 }
 
-async fn stage(context: Option<&str>, namespace: &str, job: &str, run: &str) -> Result<Copied> {
+async fn stage(
+    context: Option<&str>,
+    namespace: &str,
+    job: &str,
+    run: &str,
+    ledger: &dyn Ledger,
+) -> Result<Copied> {
     let pod = k8s::leader_pod(context, namespace, job)
         .await?
         .ok_or_else(|| anyhow!("Job {namespace}/{job} has no pod to copy the source into"))?;
-    let spec = launch_spec(run)?;
+    let spec = launch_spec(ledger, run)?;
     // Before the copy, so the command never runs without its deadline.
     if let Err(error) = k8s::start_deadline(context, namespace, job, &pod, spec.timeout_seconds).await
     {
@@ -340,10 +353,9 @@ async fn stage(context: Option<&str>, namespace: &str, job: &str, run: &str) -> 
     Ok(Copied::Staged)
 }
 
-fn launch_spec(run: &str) -> Result<k8s::ManifestSpec> {
-    let launch = store::Store::open()?
-        .engine_run_state(run)?
-        .and_then(|state| state.launch)
+fn launch_spec(ledger: &dyn Ledger, run: &str) -> Result<k8s::ManifestSpec> {
+    let launch = ledger
+        .launch_spec(run)?
         .ok_or_else(|| anyhow!("Run {run} has no launch spec to start it from"))?;
     Ok(serde_json::from_value(launch.options)?)
 }

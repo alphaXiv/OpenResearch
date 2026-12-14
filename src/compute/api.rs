@@ -1,14 +1,17 @@
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use serde::Serialize;
+use tokio::sync::OwnedMutexGuard;
 
 pub use super::handle::Handle;
 use super::SourceSnapshot;
 pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 pub use store::{
-    Contact, EngineRunState, LaunchSpec, LocalExperiment, LocalProject, Quote, StoredRun,
+    Contact, EngineRunState, LaunchSpec, LocalExperiment, LocalProject, Per, Phase, Quote,
+    StoredRun,
 };
 use system::error::{anyhow, Result};
 
@@ -193,6 +196,61 @@ impl dyn Fence + '_ {
         }
         recorded
     }
+}
+
+pub const PREPARATION_BUDGET: Duration = Duration::from_secs(10 * 60);
+
+pub fn phase_of(run: &StoredRun) -> Result<Phase> {
+    Phase::parse(&run.status).ok_or_else(|| anyhow!("Unknown run status: {}", run.status))
+}
+
+#[derive(Debug)]
+pub struct HostGone(pub String);
+
+impl std::fmt::Display for HostGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for HostGone {}
+
+#[async_trait]
+pub trait Ledger: Send + Sync {
+    fn load(&self, run_id: &str) -> Result<(StoredRun, EngineRunState)>;
+    fn try_gate(&self, run_id: &str) -> Option<OwnedMutexGuard<()>>;
+    fn wall_ms(&self) -> i64;
+    fn hold(&self, run_id: &str);
+    fn set_backend_json(&self, run_id: &str, backend_json: &serde_json::Value) -> Result<()>;
+    fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool>;
+    fn launch_spec(&self, run_id: &str) -> Result<Option<LaunchSpec>>;
+    fn observe(&self, run_id: &str, observation: Observation) -> Result<()>;
+    async fn cancel(&self, backend: &dyn Backend, run_id: &str, reason: &str) -> Result<bool>;
+    async fn collect_signals(
+        &self,
+        data: &Path,
+        backend: &dyn Backend,
+        run: &WatchedRun,
+        terminal: bool,
+        now: i64,
+    ) -> Result<bool>;
+    fn signals_delayed(&self, data: &Path, run_id: &str, cause: &str) -> Result<()>;
+    fn host_gone(&self, data: &Path, run_id: &str, cause: &str) -> Result<()>;
+    async fn collect_log(
+        &self,
+        data: &Path,
+        backend: &dyn Backend,
+        run: &WatchedRun,
+        progressed: &mut bool,
+    ) -> Result<()>;
+    fn kept_page(
+        &self,
+        directory: &Path,
+        run_id: &str,
+        range: ByteRange,
+        expected: Option<&FileIdent>,
+    ) -> Result<LogPage>;
+    fn seal_kept_log(&self, data_dir: &Path, run_id: &str) -> Result<()>;
 }
 
 #[async_trait]

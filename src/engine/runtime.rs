@@ -18,6 +18,7 @@ use super::{
 use crate::commands::up::api_v2::{Commands, ComputeAction, ComputeArgs, KeptRange};
 use crate::compute::adapters::openresearch::LegacyTransport;
 use crate::compute::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
+use crate::compute::api::PREPARATION_BUDGET;
 use crate::compute::handle::ApiAccount;
 use orx_host_proto::LogInfo;
 use remote::ssh::SshTarget;
@@ -35,7 +36,6 @@ const KEEP_HEAD: u64 = 64 << 20;
 const KEEP_TAIL: u64 = 256 << 20;
 const COLLECTION_BUDGET: Duration = Duration::from_secs(120);
 const EARLY_COLLECTION_BUDGET: Duration = Duration::from_secs(3);
-pub(crate) const PREPARATION_BUDGET: Duration = Duration::from_secs(10 * 60);
 
 pub fn engine_root(remote_root: Option<&str>) -> String {
     remote_root.map_or_else(|| DEFAULT_ROOT.into(), |root| format!("{root}/engine"))
@@ -327,7 +327,7 @@ impl Runtime {
             Key::Slurm { .. } => Arc::new(Slurm::new(self.ssh(key)?, clock)),
             Key::Local => Arc::new(Local::new(self.data_dir.join("local-runs"))),
             Key::Api { provider, account } => {
-                (api::provider(provider)?.build)(account, clock, spools)?
+                (api::provider(provider)?.build)(account, clock, spools, self.engine.clone())?
             }
             Key::OpenResearch { .. } => {
                 let me = self.me.clone();
@@ -939,7 +939,7 @@ impl Runtime {
                     let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, deadline);
                     let recorded = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, attempt).await {
                         Ok(Ok(_)) => Ok(()),
-                        Ok(Err(error)) => match error.downcast_ref::<super::signals::HostGone>() {
+                        Ok(Err(error)) => match error.downcast_ref::<crate::compute::api::HostGone>() {
                             Some(gone) => super::signals::host_gone(&self.data_dir, run_id, &gone.0),
                             None => super::signals::delayed(&self.data_dir, run_id, &format!("{error:#}")),
                         },

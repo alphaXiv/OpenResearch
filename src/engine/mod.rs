@@ -1,6 +1,7 @@
 pub mod bus;
 pub(crate) mod estimate;
 pub(crate) mod flags;
+mod ledger;
 pub mod locks;
 pub(crate) mod media;
 pub(crate) mod monitor;
@@ -21,7 +22,7 @@ use std::time::Duration;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::compute::api::{
-    Backend, ByteRange, CancelOutcome, Fence, FileIdent, LaunchError, LogFile, LogPage,
+    phase_of, Backend, ByteRange, CancelOutcome, Fence, FileIdent, LaunchError, LogFile, LogPage,
     Observation, Recovery, RunIntent, WatchedRun,
 };
 use crate::compute::handle::{handle_of, is_engine_row, Handle};
@@ -80,7 +81,7 @@ struct Memory {
 
 pub struct Engine {
     store: Mutex<Store>,
-    pub(crate) clock: Arc<dyn Clock>,
+    clock: Arc<dyn Clock>,
     pub bus: Bus,
     memory: Mutex<Memory>,
 }
@@ -101,7 +102,7 @@ impl Engine {
         }
     }
 
-    pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
+    fn store(&self) -> MutexGuard<'_, Store> {
         lock(&self.store)
     }
 
@@ -117,7 +118,7 @@ impl Engine {
             .clone()
     }
 
-    pub(crate) fn try_gate(&self, run_id: &str) -> Option<OwnedMutexGuard<()>> {
+    fn try_gate(&self, run_id: &str) -> Option<OwnedMutexGuard<()>> {
         self.gate(run_id).try_lock_owned().ok()
     }
 
@@ -226,7 +227,7 @@ impl Engine {
         self.memory().cancel_errors.get(run_id).cloned()
     }
 
-    pub(crate) fn load(&self, run_id: &str) -> Result<(StoredRun, EngineRunState)> {
+    fn load(&self, run_id: &str) -> Result<(StoredRun, EngineRunState)> {
         load(&self.store(), run_id)
     }
 }
@@ -236,8 +237,4 @@ fn load(store: &Store, run_id: &str) -> Result<(StoredRun, EngineRunState)> {
     let run = store.get_run(run_id)?.ok_or_else(missing)?;
     let state = store.engine_run_state(run_id)?.ok_or_else(missing)?;
     Ok((run, state))
-}
-
-pub(crate) fn phase_of(run: &StoredRun) -> Result<Phase> {
-    Phase::parse(&run.status).ok_or_else(|| anyhow!("Unknown run status: {}", run.status))
 }

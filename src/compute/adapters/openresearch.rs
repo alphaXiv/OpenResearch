@@ -8,10 +8,8 @@ use orx_host_proto::{LogTarget, Request, Response};
 use super::ssh::Ssh;
 use crate::compute::api::*;
 use crate::compute::handle::{self, handle_of};
-use crate::engine::{phase_of, Engine};
 use crate::jobs::{ssh, BackendDescriptor};
 use remote::ssh::Exec as _;
-use store::StoredRun;
 use system::error::{anyhow, Result};
 
 pub type TransportFactory =
@@ -106,7 +104,7 @@ fn box_quote(sandbox: &account::openresearch::Sandbox) -> Result<Quote> {
         .ok_or_else(|| anyhow!("OpenResearch gave box {} no hourly price", sandbox.id))?;
     Ok(Quote {
         amount_micros: (dollars * 1e6).round() as u64,
-        per: store::Per::Hour,
+        per: Per::Hour,
         currency: "USD".into(),
         source: "openresearch.sh".into(),
         quoted_at: system::now_ms(),
@@ -141,59 +139,8 @@ fn box_failure(sandbox: &account::openresearch::Sandbox) -> Option<String> {
     }
 }
 
-fn kept_page(
-    directory: &Path,
-    run: &str,
-    range: ByteRange,
-    expected: Option<&FileIdent>,
-) -> Result<LogPage> {
-    let data_dir = directory
-        .parent()
-        .ok_or_else(|| anyhow!("Missing log parent"))?;
-    let mut kept = crate::commands::up::api_v2::kept_log(data_dir, run)?;
-    for range in &mut kept {
-        let Some(name) = range.file.to_str().and_then(|f| f.strip_suffix(".part")) else {
-            continue;
-        };
-        let whole = PathBuf::from(name);
-        let file = std::fs::OpenOptions::new().write(true).open(&range.file)?;
-        file.set_len(range.len)?;
-        file.sync_all()?;
-        std::fs::rename(&range.file, &whole)?;
-        std::fs::remove_file(format!("{name}.part.json"))?;
-        range.file = whole;
-    }
-    if kept.is_empty() {
-        std::fs::create_dir_all(directory)?;
-        let path = directory.join(format!("{run}.log"));
-        system::atomic_write_with_mode(&path, &[], Some(0o600))?;
-        kept.push(crate::commands::up::api_v2::KeptRange {
-            offset: 0,
-            len: 0,
-            file: path,
-            ident: FileIdent { dev: 0, ino: 0 },
-            eof: true,
-        });
-    }
-    let last = kept.last_mut().unwrap();
-    last.eof = true;
-    let len = last.offset + last.len;
-    let ident = last.ident.clone();
-    crate::commands::up::api_v2::keep_ranges(data_dir, run, kept)?;
-    let kept = crate::commands::up::api_v2::kept_ranges(data_dir, run)?;
-    if range.start > len {
-        return Ok(LogPage::Reset {
-            info: Some(orx_host_proto::LogInfo { ident, len }),
-        });
-    }
-    match crate::commands::up::api_v2::kept_page(&kept, &range, expected)? {
-        Some(page) => Ok(page),
-        None => Err(anyhow!("Page not on this computer")),
-    }
-}
-
 pub struct OpenResearch {
-    engine: Arc<Engine>,
+    ledger: Arc<dyn Ledger>,
     transport: TransportFactory,
     bootstrap: tokio::sync::Mutex<Option<account::rental::Heartbeat>>,
 }
@@ -210,11 +157,11 @@ enum Refusal {
 
 fn refusal(
     run: &StoredRun,
-    contact: &store::Contact,
+    contact: &Contact,
     host: &remote::transport::HostState,
     now: i64,
 ) -> Option<Refusal> {
-    let store::Contact::NeedsAuth { since, .. } = contact else {
+    let Contact::NeedsAuth { since, .. } = contact else {
         return None;
     };
     if host.status != remote::transport::Status::NeedsAuth
@@ -241,9 +188,9 @@ fn unreached(run: &StoredRun, host: &remote::transport::HostState) -> bool {
 }
 
 impl OpenResearch {
-    pub fn new(engine: Arc<Engine>, transport: TransportFactory) -> Self {
+    pub fn new(ledger: Arc<dyn Ledger>, transport: TransportFactory) -> Self {
         Self {
-            engine,
+            ledger,
             transport,
             bootstrap: tokio::sync::Mutex::new(None),
         }
@@ -273,7 +220,7 @@ impl OpenResearch {
         watched: &WatchedRun,
         budget: Duration,
     ) -> Result<Vec<(String, Observation)>> {
-        let (mut stored, state) = self.engine.load(&watched.id)?;
+        let (mut stored, state) = self.ledger.load(&watched.id)?;
         if state.cancel_accepted_at.is_some() || phase_of(&stored)?.is_terminal() {
             return Ok(Vec::new());
         }
@@ -285,23 +232,22 @@ impl OpenResearch {
         {
             return Ok(Vec::new());
         }
-        let Some(_gate) = self.engine.try_gate(&watched.id) else {
+        let Some(_gate) = self.ledger.try_gate(&watched.id) else {
             return Ok(Vec::new());
         };
         let age = Duration::from_millis(
-            self.engine
-                .clock
+            self.ledger
                 .wall_ms()
                 .saturating_sub(stored.created_at)
                 .max(0)
                 .unsigned_abs(),
         );
         {
-            let remaining = crate::engine::runtime::PREPARATION_BUDGET.saturating_sub(age);
+            let remaining = PREPARATION_BUDGET.saturating_sub(age);
             let mut bootstrap = self.bootstrap.lock().await;
             if matches!(watched.handle, Handle::OpenResearch { .. })
                 && state.started_at.is_none()
-                && state.contact == store::Contact::Live
+                && state.contact == Contact::Live
                 && !remaining.is_zero()
             {
                 if bootstrap.is_none() {
@@ -353,12 +299,12 @@ impl OpenResearch {
                 || sandbox.ssh_port.is_none()
                 || sandbox.ssh_username.is_none()
             {
-                if age >= crate::engine::runtime::PREPARATION_BUDGET {
+                if age >= PREPARATION_BUDGET {
                     self.release(&descriptor).await?;
                     return failed(format!(
                         "box {id} was still {} after {} minutes, so orx released it.",
                         sandbox.status,
-                        crate::engine::runtime::PREPARATION_BUDGET.as_secs() / 60
+                        PREPARATION_BUDGET.as_secs() / 60
                     ));
                 }
                 return Ok(vec![(
@@ -376,8 +322,7 @@ impl OpenResearch {
             };
             let metadata = BackendDescriptor::from_value(&stored.backend_json)?;
             stored.backend_json = handle::backend_json(&stored.id, Some(&handle), &metadata)?;
-            self.engine
-                .store()
+            self.ledger
                 .set_backend_json(&stored.id, &stored.backend_json)?;
         }
         let target = descriptor.openresearch_ssh_target().unwrap();
@@ -397,7 +342,7 @@ impl OpenResearch {
             summary.state,
             orx_host_proto::RunState::Missing | orx_host_proto::RunState::Staging
         ) {
-            let (current, current_state) = self.engine.load(&watched.id)?;
+            let (current, current_state) = self.ledger.load(&watched.id)?;
             if current_state.cancel_accepted_at.is_some() || phase_of(&current)?.is_terminal() {
                 return Ok(Vec::new());
             }
@@ -413,7 +358,7 @@ impl OpenResearch {
             let payload = transport
                 .ssh
                 .payload(&intent, &|| {
-                    self.engine
+                    self.ledger
                         .load(&watched.id)
                         .map_or(true, |(_, state)| state.cancel_accepted_at.is_some())
                 })
@@ -440,7 +385,7 @@ impl OpenResearch {
                 .execute(&setup, &serde_json::to_vec(&config)?)
                 .await?;
             if self
-                .engine
+                .ledger
                 .load(&watched.id)?
                 .1
                 .cancel_accepted_at
@@ -467,7 +412,7 @@ impl OpenResearch {
     async fn end_rejected_key(
         &self,
         run: &StoredRun,
-        contact: &store::Contact,
+        contact: &Contact,
         descriptor: &BackendDescriptor,
     ) -> Result<bool> {
         let Some(target) = descriptor.openresearch_ssh_target() else {
@@ -478,16 +423,16 @@ impl OpenResearch {
             return Ok(false);
         };
         let host = transport.ssh.conn.state().borrow().clone();
-        if refusal(run, contact, &host, self.engine.clock.wall_ms()).is_none() {
+        if refusal(run, contact, &host, self.ledger.wall_ms()).is_none() {
             return Ok(false);
         }
 
-        let Some(_gate) = self.engine.try_gate(&run.id) else {
+        let Some(_gate) = self.ledger.try_gate(&run.id) else {
             return Ok(true);
         };
         let sandbox = lookup(descriptor).await?;
 
-        let (current, state) = self.engine.load(&run.id)?;
+        let (current, state) = self.ledger.load(&run.id)?;
         let host = transport.ssh.conn.state().borrow().clone();
         if current.cancel_requested
             || state.cancel_accepted_at.is_some()
@@ -495,8 +440,7 @@ impl OpenResearch {
         {
             return Ok(true);
         }
-        let Some(refusal) = refusal(&current, &state.contact, &host, self.engine.clock.wall_ms())
-        else {
+        let Some(refusal) = refusal(&current, &state.contact, &host, self.ledger.wall_ms()) else {
             return Ok(true);
         };
 
@@ -507,7 +451,7 @@ impl OpenResearch {
                 }
                 let failure = sandbox.as_ref().and_then(box_failure);
                 let reason = self.unreached_reason(descriptor, &host, failure).await?;
-                self.engine.observe(
+                self.ledger.observe(
                     &run.id,
                     Observation::Failed {
                         started_at: None,
@@ -516,14 +460,14 @@ impl OpenResearch {
                     },
                 )?;
             }
-            Refusal::Expired if sandbox.is_none() => self.engine.observe(
+            Refusal::Expired if sandbox.is_none() => self.ledger.observe(
                 &run.id,
                 Observation::Gone {
                     reason: crate::plane::LABELS["run_notice_rental_outcome_unavailable"].clone(),
                 },
             )?,
             Refusal::Expired => {
-                self.engine
+                self.ledger
                     .cancel(
                         self,
                         &run.id,
@@ -563,7 +507,7 @@ impl OpenResearch {
 
     async fn ended(&self, watched: &WatchedRun) -> Result<Option<(Observation, String)>> {
         let descriptor = descriptor(&watched.handle)?;
-        let (run, _) = self.engine.load(&watched.id)?;
+        let (run, _) = self.ledger.load(&watched.id)?;
         let unreached_host = descriptor
             .openresearch_ssh_target()
             .and_then(|target| (self.transport)(&target).ok())
@@ -662,7 +606,7 @@ impl Backend for OpenResearch {
             }
         })?;
         if let Ok(quote) = box_quote(&created.sandbox) {
-            if let Err(error) = self.engine.store().record_run_price(&intent.run.id, &quote) {
+            if let Err(error) = self.ledger.record_run_price(&intent.run.id, &quote) {
                 eprintln!(
                     "orx up: run {}: could not record its price: {error:#}",
                     intent.run.id
@@ -723,7 +667,7 @@ impl Backend for OpenResearch {
     async fn observe(&self, runs: &[WatchedRun], budget: Duration) -> Vec<(String, Observation)> {
         let mut observations = Vec::new();
         for watched in runs {
-            crate::engine::locks::hold(&watched.id);
+            self.ledger.hold(&watched.id);
             let result = self.inspect(watched, budget).await;
             match result {
                 Ok(mut changes) => observations.append(&mut changes),
@@ -737,9 +681,7 @@ impl Backend for OpenResearch {
                                 .and_then(|target| (self.transport)(&target).ok())
                                 .and_then(|t| t.log_dir.parent().map(Path::to_path_buf))
                                 .unwrap_or_else(system::data_dir::data_dir);
-                            if let Err(error) =
-                                crate::engine::signals::host_gone(&data, &watched.id, &gone)
-                            {
+                            if let Err(error) = self.ledger.host_gone(&data, &watched.id, &gone) {
                                 eprintln!("run {} signals: {error}", watched.id);
                             }
                             observations.push((watched.id.clone(), observation));
@@ -797,14 +739,9 @@ impl Backend for OpenResearch {
                     .await;
                 }
                 let data = transport.log_dir.parent().unwrap();
-                let signals = crate::engine::signals::collect(
-                    data,
-                    self,
-                    run,
-                    false,
-                    self.engine.clock.wall_ms(),
-                    || crate::engine::view::run_patterns(&self.engine.store(), &run.id),
-                );
+                let signals =
+                    self.ledger
+                        .collect_signals(data, self, run, false, self.ledger.wall_ms());
                 match tokio::time::timeout(Duration::from_secs(3), signals).await {
                     Ok(Ok(_)) => {}
                     outcome => {
@@ -812,14 +749,13 @@ impl Backend for OpenResearch {
                             "Signal collection before rental release did not finish: {outcome:?}"
                         );
                         eprintln!("run {}: {detail}", run.id);
-                        if let Err(error) = crate::engine::signals::delayed(data, &run.id, &detail)
-                        {
+                        if let Err(error) = self.ledger.signals_delayed(data, &run.id, &detail) {
                             eprintln!("run {} signals: {error}", run.id);
                         }
                     }
                 }
                 let mut progressed = false;
-                let collected = crate::engine::runtime::Runtime::collect_log(
+                let collected = self.ledger.collect_log(
                     transport.log_dir.parent().unwrap(),
                     self,
                     run,
@@ -840,8 +776,8 @@ impl Backend for OpenResearch {
     async fn finish(&self, run: &WatchedRun) -> Result<()> {
         self.bootstrap.lock().await.take();
         let descriptor = descriptor(&run.handle)?;
-        let (_, state) = self.engine.load(&run.id)?;
-        if state.cancel_accepted_at.is_some() && state.contact == store::Contact::Live {
+        let (_, state) = self.ledger.load(&run.id)?;
+        if state.cancel_accepted_at.is_some() && state.contact == Contact::Live {
             return Ok(());
         }
         let transport = descriptor
@@ -865,11 +801,7 @@ impl Backend for OpenResearch {
                 .log_dir
                 .parent()
                 .ok_or_else(|| anyhow!("Missing log parent"))?;
-            let mut ranges = crate::commands::up::api_v2::kept_ranges(data_dir, &run.id)?;
-            if let Some(last) = ranges.last_mut() {
-                last.eof = true;
-                crate::commands::up::api_v2::keep_ranges(data_dir, &run.id, ranges)?;
-            }
+            self.ledger.seal_kept_log(data_dir, &run.id)?;
         }
         Ok(())
     }
@@ -906,13 +838,13 @@ impl Backend for OpenResearch {
         let Some(target) = descriptor.openresearch_ssh_target() else {
             return Ok(None);
         };
-        let (stored, state) = self.engine.load(&run.id)?;
+        let (stored, state) = self.ledger.load(&run.id)?;
         let released = phase_of(&stored)?.is_terminal()
             && state.cancel_accepted_at.is_some()
-            && state.contact == store::Contact::Live;
+            && state.contact == Contact::Live;
         if released {
             let gone = "The rental was released before final signal collection finished";
-            return Err(crate::engine::signals::HostGone(gone.into()).into());
+            return Err(HostGone(gone.into()).into());
         }
         let transport = (self.transport)(&target)?;
         let native = WatchedRun {
@@ -924,7 +856,7 @@ impl Backend for OpenResearch {
             Err(error) => {
                 if rental_deleted(descriptor).await {
                     let gone = "The rental was deleted before final signal collection finished";
-                    return Err(crate::engine::signals::HostGone(gone.into()).into());
+                    return Err(HostGone(gone.into()).into());
                 }
                 Err(error)
             }
@@ -943,10 +875,10 @@ impl Backend for OpenResearch {
             return Ok(LogPage::Reset { info: None });
         };
         let transport = (self.transport)(&target)?;
-        let (stored, state) = self.engine.load(&run.id)?;
+        let (stored, state) = self.ledger.load(&run.id)?;
         let released = phase_of(&stored)?.is_terminal()
             && state.cancel_accepted_at.is_some()
-            && state.contact == store::Contact::Live;
+            && state.contact == Contact::Live;
         let page = if released {
             Err(anyhow!("Rental released"))
         } else if matches!(run.handle, Handle::OpenResearch { .. }) {
@@ -987,7 +919,8 @@ impl Backend for OpenResearch {
                 if file != LogFile::Log {
                     return Ok(LogPage::Reset { info: None });
                 }
-                kept_page(&transport.log_dir, &run.id, range, ident)
+                self.ledger
+                    .kept_page(&transport.log_dir, &run.id, range, ident)
             }
         }
     }

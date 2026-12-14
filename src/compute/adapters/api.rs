@@ -12,7 +12,8 @@ use std::time::Duration;
 use system::clock::Clock;
 use system::error::{anyhow, Result};
 
-type ProviderFactory = fn(&ApiAccount, Arc<dyn Clock>, PathBuf) -> Result<Arc<dyn Backend>>;
+type ProviderFactory =
+    fn(&ApiAccount, Arc<dyn Clock>, PathBuf, Arc<dyn Ledger>) -> Result<Arc<dyn Backend>>;
 
 pub struct Provider {
     pub kind: &'static str,

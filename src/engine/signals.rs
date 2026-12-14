@@ -688,17 +688,6 @@ pub(crate) fn delayed(data: &Path, run: &str, cause: &str) -> Result<()> {
     behind(data, run, "collectionError", cause, false)
 }
 
-#[derive(Debug)]
-pub(crate) struct HostGone(pub String);
-
-impl std::fmt::Display for HostGone {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for HostGone {}
-
 pub(crate) fn host_gone(data: &Path, run: &str, cause: &str) -> Result<()> {
     behind(data, run, "hostGone", cause, true)
 }
