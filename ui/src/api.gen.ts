@@ -894,8 +894,13 @@ export interface LogChunk {
 export type LogCollection = "pending" | "failed";
 
 export type MaybeSwarm =
-  | unknown
+  | SwarmDetail
   | NoSwarm;
+
+export interface MemberFailing {
+  cause: FailureCause | null;
+  resetsAt: number | null;
+}
 
 export interface Message {
   error: string;
@@ -1014,7 +1019,7 @@ export interface NeedsModel {
 }
 
 export interface NoSwarm {
-  swarm: unknown;
+  swarm: null;
 }
 
 export interface NoWorktree {
@@ -1967,12 +1972,123 @@ export interface SummaryStage {
   unit: string | null;
 }
 
+export interface Swarm {
+  id: string;
+  projectId: string;
+  sessionId: string;
+  title: string;
+  goal: string;
+  status: string;
+  config: SwarmConfig;
+  userLastReadPostId: number;
+  startedAt: number;
+  endsAt: number | null;
+  endedAt: number | null;
+  stopReason: string | null;
+  createdAt: number;
+  updatedAt: number;
+  companionSessionId?: string;
+  companionLastReadPostId: number;
+  checkinIntervalMs?: number;
+  checkinPaused: boolean;
+  nextCheckinAt?: number;
+  lastCheckinAt?: number;
+  openOperatorQuestions: number;
+}
+
+export interface SwarmAgentConfig {
+  harness: HarnessId;
+  profileId?: string | null;
+  model: string;
+  reasoningLevel?: string | null;
+  count: number;
+}
+
+export interface SwarmConfig {
+  agents: SwarmAgentConfig[];
+  computeBackend?: string;
+  maxConcurrentRuns?: number;
+  spendLimitUsd?: number;
+  computeSpendLimitUsd?: number;
+  timeLimitMs?: number;
+  autoPostRuns: boolean;
+  assignReviewers: boolean;
+  allowModelSwap: boolean;
+  kickoffNotes?: string;
+  checkinIntervalMs?: number;
+}
+
+export interface SwarmDetail {
+  swarm: Swarm;
+  members: SwarmMemberRow[];
+  posts: SwarmPost[];
+  questions: SwarmQuestion[];
+  spentUsd: number | null;
+  spend: SwarmSpend;
+  shownRuns: SwarmShownRun[];
+}
+
 export interface SwarmList {
-  swarms: unknown[];
+  swarms: Swarm[];
+}
+
+export interface SwarmMemberRow {
+  id: string;
+  swarmId: string;
+  sessionId: string;
+  name: string;
+  shape: string;
+  tone: string;
+  harness: HarnessId;
+  profileId: string | null;
+  model: string;
+  reasoningLevel: string | null;
+  statusLine: string;
+  lastReadPostId: number;
+  lastWokenPostId: number;
+  reviewCount: number;
+  lastReviewedAt: number | null;
+  createdAt: number;
+  busy: boolean;
+  spentUsd: number;
+  activeRuns: number;
+  failing: MemberFailing | null;
+  pendingAgent: StoredAgentSelection | null;
+}
+
+export interface SwarmPost {
+  id: number;
+  swarmId: string;
+  authorKind: string;
+  authorMemberId: string | null;
+  replyToPostId: number | null;
+  body: string;
+  meta: SwarmPostMeta | null;
+  mentions: string[];
+  createdAt: number;
+}
+
+export interface SwarmPostMeta {
+  kind: string;
+  runId?: string;
+  experimentId?: string;
+  slug?: string;
+  ownerMemberId?: string;
+  ownerName?: string;
+  reviewerMemberId?: string;
+  reviewerName?: string;
+  crossLab: boolean;
+  summary?: string;
+  frontier: boolean;
+  signal?: string;
+  status?: string;
+  provider?: SwarmProvider;
+  resetsAt?: number;
+  questionId?: string;
 }
 
 export interface SwarmPostReply {
-  post: unknown;
+  post: SwarmPost;
 }
 
 export interface SwarmProposedAgent {
@@ -1984,8 +2100,43 @@ export interface SwarmProposedAgent {
   role?: string;
 }
 
+export interface SwarmProvider {
+  harness: HarnessId;
+  profile?: string;
+}
+
+export interface SwarmQuestion {
+  id: string;
+  swarmId: string;
+  askerKind: string;
+  askerMemberId?: string;
+  audience: string;
+  status: string;
+  title: string;
+  body: string;
+  options?: SwarmQuestionOption[];
+  multiSelect: boolean;
+  fallbackAction?: string;
+  directorNote?: string;
+  boardPostId?: number;
+  mergedIntoId?: string;
+  subscriberMemberIds?: string[];
+  answerOptions?: string[];
+  answerText?: string;
+  answeredBy?: string;
+  answeredAt?: number;
+  answerDeliveredAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface SwarmQuestionOption {
+  label: string;
+  description?: string;
+}
+
 export interface SwarmQuestionReply {
-  question: unknown;
+  question: SwarmQuestion;
 }
 
 export interface SwarmSetupProposal {
@@ -2001,6 +2152,22 @@ export interface SwarmSetupProposal {
   autoPostRuns: boolean;
   assignReviewers: boolean;
   revision: number;
+}
+
+export interface SwarmShownRun {
+  sessionId: string;
+  run: ApiRun;
+  experimentName: string | null;
+  experimentSlug: string;
+  runNo: number;
+  runCount: number;
+}
+
+export interface SwarmSpend {
+  agentsUsd: number | null;
+  computeUsd: number;
+  agentsBilled: boolean;
+  computeBilled: boolean;
 }
 
 export interface SystemMetrics {
@@ -2582,7 +2749,16 @@ export interface CompleteOnboardingReq {
   papers?: ProfilePaperInput[];
 }
 
-export type ControlSwarmBody = { action: string; reason?: string | null; };
+export interface ControlSwarmBody {
+  action: string;
+  reason?: string | null;
+  extendMs?: number | null;
+  clearTimeLimit?: boolean;
+  spendLimitUsd?: number | null;
+  clearSpendLimit?: boolean;
+  computeSpendLimitUsd?: number | null;
+  clearComputeSpendLimit?: boolean;
+}
 
 export interface CreatePostBody {
   body: string;
@@ -2594,7 +2770,7 @@ export interface CreateSwarmBody {
   sourceSessionId?: string | null;
   title?: string | null;
   goal: string;
-  config?: unknown;
+  config?: SwarmConfigInput;
   launchTurns?: boolean;
 }
 
@@ -3157,8 +3333,22 @@ export interface SubagentQuery {
   partId: string;
 }
 
+export interface SwarmConfigInput {
+  agents?: SwarmAgentConfig[];
+  computeBackend?: string | null;
+  maxConcurrentRuns?: number | null;
+  spendLimitUsd?: number | null;
+  computeSpendLimitUsd?: number | null;
+  timeLimitMs?: number | null;
+  autoPostRuns?: boolean;
+  assignReviewers?: boolean;
+  allowModelSwap?: boolean;
+  kickoffNotes?: string | null;
+  checkinIntervalMs?: number | null;
+}
+
 export interface SwitchMemberAgentBody {
-  agent: unknown;
+  agent: StoredAgentSelectionInput;
 }
 
 export interface TaskWorkspaceInput {
@@ -3557,14 +3747,14 @@ export function commands(send: Send) {
     },
     swarms: {
       answerQuestion: (id: string, questionId: string, input: AnswerQuestionBody, init?: Init) => send<SwarmQuestionReply>("POST", `/api/swarms/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}/answer`, input, init),
-      checkin: (id: string, input: CheckinControlBody, init?: Init) => send<unknown>("POST", `/api/swarms/${encodeURIComponent(id)}/checkin`, input, init),
-      control: (id: string, input: ControlSwarmBody, init?: Init) => send<unknown>("POST", `/api/swarms/${encodeURIComponent(id)}/control`, input, init),
-      create: (id: string, input: CreateSwarmBody, init?: Init) => send<unknown>("POST", `/api/projects/${encodeURIComponent(id)}/swarms`, input, init),
-      get: (id: string, init?: Init) => send<unknown>("GET", `/api/swarms/${encodeURIComponent(id)}`, undefined, init),
+      checkin: (id: string, input: CheckinControlBody, init?: Init) => send<SwarmDetail>("POST", `/api/swarms/${encodeURIComponent(id)}/checkin`, input, init),
+      control: (id: string, input: ControlSwarmBody, init?: Init) => send<SwarmDetail>("POST", `/api/swarms/${encodeURIComponent(id)}/control`, input, init),
+      create: (id: string, input: CreateSwarmBody, init?: Init) => send<SwarmDetail>("POST", `/api/projects/${encodeURIComponent(id)}/swarms`, input, init),
+      get: (id: string, init?: Init) => send<SwarmDetail>("GET", `/api/swarms/${encodeURIComponent(id)}`, undefined, init),
       list: (id: string, init?: Init) => send<SwarmList>("GET", `/api/projects/${encodeURIComponent(id)}/swarms`, undefined, init),
       markRead: (id: string, input: MarkReadBody, init?: Init) => send<Acknowledged>("POST", `/api/swarms/${encodeURIComponent(id)}/read`, input, init),
       post: (id: string, input: CreatePostBody, init?: Init) => send<SwarmPostReply>("POST", `/api/swarms/${encodeURIComponent(id)}/posts`, input, init),
-      switchMemberAgent: (id: string, memberId: string, input: SwitchMemberAgentBody, init?: Init) => send<unknown>("POST", `/api/swarms/${encodeURIComponent(id)}/members/${encodeURIComponent(memberId)}/agent`, input, init),
+      switchMemberAgent: (id: string, memberId: string, input: SwitchMemberAgentBody, init?: Init) => send<SwarmDetail>("POST", `/api/swarms/${encodeURIComponent(id)}/members/${encodeURIComponent(memberId)}/agent`, input, init),
     },
     terminals: {
       close: (id: string, terminalId: string, init?: Init) => send<Done>("DELETE", `/api/projects/${encodeURIComponent(id)}/terminals/${encodeURIComponent(terminalId)}`, undefined, init),

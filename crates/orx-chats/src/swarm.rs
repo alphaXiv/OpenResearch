@@ -2097,7 +2097,7 @@ pub async fn post_as_user(
     Ok(post)
 }
 
-#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmLimitChange {
     #[serde(default)]

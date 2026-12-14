@@ -7,7 +7,7 @@ import {
   type Harness,
   type OptionChoice,
   type SwarmAgentConfig,
-  type SwarmConfig as ApiSwarmConfig,
+  type SwarmConfigInput as ApiSwarmConfig,
   type SwarmSetupProposal,
 } from "../../api";
 import { TARGET_LABELS } from "../../computeTargets";

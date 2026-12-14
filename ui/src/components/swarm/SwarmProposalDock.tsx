@@ -5,7 +5,7 @@ import { useContext, useId, useMemo, useState, type ReactNode } from "react";
 import {
   modelLabel,
   type Harness,
-  type SwarmConfig,
+  type SwarmConfigInput,
   type SwarmDetail,
   type SwarmMember,
   type SwarmSetupProposal,
@@ -157,7 +157,7 @@ export interface SwarmLaunchRequest {
   sourceSessionId: string | null;
   title?: string;
   goal: string;
-  config: SwarmConfig;
+  config: SwarmConfigInput;
   optimistic: SwarmDetail;
   onCreated?: (detail: SwarmDetail) => void;
 }
@@ -170,14 +170,14 @@ function buildOptimisticSwarmDetail(
   sourceSessionId: string | null,
   title: string,
   goal: string,
-  config: SwarmConfig,
+  config: SwarmConfigInput,
 ): SwarmDetail {
   const now = Date.now();
   const swarmId = `swarm_optimistic_${now}`;
   const sessionId = `chat_optimistic_${now}`;
   const members: SwarmMember[] = [];
   let idx = 0;
-  for (const agent of config.agents) {
+  for (const agent of config.agents ?? []) {
     for (let i = 0; i < agent.count; i += 1) {
       members.push({
         id: `smem_optimistic_${idx}`,
@@ -197,7 +197,10 @@ function buildOptimisticSwarmDetail(
         lastReviewedAt: null,
         createdAt: now + idx,
         busy: true,
+        spentUsd: 0,
         activeRuns: 0,
+        failing: null,
+        pendingAgent: null,
       });
       idx += 1;
     }
@@ -210,7 +213,19 @@ function buildOptimisticSwarmDetail(
       title,
       goal,
       status: "running",
-      config,
+      config: {
+        agents: config.agents ?? [],
+        computeBackend: config.computeBackend ?? undefined,
+        maxConcurrentRuns: config.maxConcurrentRuns ?? undefined,
+        spendLimitUsd: config.spendLimitUsd ?? undefined,
+        computeSpendLimitUsd: config.computeSpendLimitUsd ?? undefined,
+        timeLimitMs: config.timeLimitMs ?? undefined,
+        autoPostRuns: config.autoPostRuns ?? true,
+        assignReviewers: config.assignReviewers ?? true,
+        allowModelSwap: config.allowModelSwap ?? false,
+        kickoffNotes: config.kickoffNotes ?? undefined,
+        checkinIntervalMs: config.checkinIntervalMs ?? undefined,
+      },
       userLastReadPostId: 1,
       startedAt: now,
       endsAt: config.timeLimitMs ? now + config.timeLimitMs : null,
@@ -218,10 +233,13 @@ function buildOptimisticSwarmDetail(
       stopReason: null,
       createdAt: now,
       updatedAt: now,
-      companionSessionId: sourceSessionId,
+      companionSessionId: sourceSessionId ?? undefined,
+      companionLastReadPostId: 0,
+      checkinPaused: false,
       openOperatorQuestions: 0,
     },
     members,
+    questions: [],
     posts: [
       {
         id: 1,

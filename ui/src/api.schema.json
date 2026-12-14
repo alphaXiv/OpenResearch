@@ -4190,7 +4190,9 @@
           "$ref": "#/inputs/CheckinControlBody"
         }
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/SwarmDetail"
+      }
     },
     {
       "name": "swarms.control",
@@ -4207,7 +4209,9 @@
           "$ref": "#/inputs/ControlSwarmBody"
         }
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/SwarmDetail"
+      }
     },
     {
       "name": "swarms.create",
@@ -4224,7 +4228,9 @@
           "$ref": "#/inputs/CreateSwarmBody"
         }
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/SwarmDetail"
+      }
     },
     {
       "name": "swarms.get",
@@ -4238,7 +4244,9 @@
       "input": {
         "in": "none"
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/SwarmDetail"
+      }
     },
     {
       "name": "swarms.list",
@@ -4310,7 +4318,9 @@
           "$ref": "#/inputs/SwitchMemberAgentBody"
         }
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/SwarmDetail"
+      }
     },
     {
       "name": "terminals.close",
@@ -9489,10 +9499,38 @@
     },
     "MaybeSwarm": {
       "anyOf": [
-        true,
+        {
+          "$ref": "#/outputs/SwarmDetail"
+        },
         {
           "$ref": "#/outputs/NoSwarm"
         }
+      ]
+    },
+    "MemberFailing": {
+      "type": "object",
+      "properties": {
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/FailureCause"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resetsAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "required": [
+        "cause",
+        "resetsAt"
       ]
     },
     "Message": {
@@ -9941,7 +9979,9 @@
     "NoSwarm": {
       "type": "object",
       "properties": {
-        "swarm": true
+        "swarm": {
+          "type": "null"
+        }
       },
       "required": [
         "swarm"
@@ -14238,22 +14278,598 @@
         "unit"
       ]
     },
+    "Swarm": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "config": {
+          "$ref": "#/outputs/SwarmConfig"
+        },
+        "userLastReadPostId": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "startedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "endsAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "endedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "stopReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "companionSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "companionLastReadPostId": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        },
+        "checkinIntervalMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "checkinPaused": {
+          "type": "boolean",
+          "default": false
+        },
+        "nextCheckinAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "lastCheckinAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "openOperatorQuestions": {
+          "type": "integer",
+          "format": "int64",
+          "default": 0
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "sessionId",
+        "title",
+        "goal",
+        "status",
+        "config",
+        "userLastReadPostId",
+        "startedAt",
+        "endsAt",
+        "endedAt",
+        "stopReason",
+        "createdAt",
+        "updatedAt",
+        "companionLastReadPostId",
+        "checkinPaused",
+        "openOperatorQuestions"
+      ]
+    },
+    "SwarmAgentConfig": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "$ref": "#/outputs/HarnessId"
+        },
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "harness",
+        "model",
+        "count"
+      ]
+    },
+    "SwarmConfig": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/SwarmAgentConfig"
+          },
+          "default": []
+        },
+        "computeBackend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxConcurrentRuns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "spendLimitUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "computeSpendLimitUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "timeLimitMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "autoPostRuns": {
+          "type": "boolean",
+          "default": true
+        },
+        "assignReviewers": {
+          "type": "boolean",
+          "default": true
+        },
+        "allowModelSwap": {
+          "type": "boolean",
+          "default": false
+        },
+        "kickoffNotes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkinIntervalMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "required": [
+        "agents",
+        "autoPostRuns",
+        "assignReviewers",
+        "allowModelSwap"
+      ]
+    },
+    "SwarmDetail": {
+      "type": "object",
+      "properties": {
+        "swarm": {
+          "$ref": "#/outputs/Swarm"
+        },
+        "members": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/SwarmMemberRow"
+          }
+        },
+        "posts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/SwarmPost"
+          }
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/SwarmQuestion"
+          }
+        },
+        "spentUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "spend": {
+          "$ref": "#/outputs/SwarmSpend"
+        },
+        "shownRuns": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/SwarmShownRun"
+          }
+        }
+      },
+      "required": [
+        "swarm",
+        "members",
+        "posts",
+        "questions",
+        "spentUsd",
+        "spend",
+        "shownRuns"
+      ]
+    },
     "SwarmList": {
       "type": "object",
       "properties": {
         "swarms": {
           "type": "array",
-          "items": true
+          "items": {
+            "$ref": "#/outputs/Swarm"
+          }
         }
       },
       "required": [
         "swarms"
       ]
     },
+    "SwarmMemberRow": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "swarmId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "shape": {
+          "type": "string"
+        },
+        "tone": {
+          "type": "string"
+        },
+        "harness": {
+          "$ref": "#/outputs/HarnessId"
+        },
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "statusLine": {
+          "type": "string"
+        },
+        "lastReadPostId": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "lastWokenPostId": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "reviewCount": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "lastReviewedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "spentUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "activeRuns": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "failing": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/MemberFailing"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "pendingAgent": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/StoredAgentSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "swarmId",
+        "sessionId",
+        "name",
+        "shape",
+        "tone",
+        "harness",
+        "profileId",
+        "model",
+        "reasoningLevel",
+        "statusLine",
+        "lastReadPostId",
+        "lastWokenPostId",
+        "reviewCount",
+        "lastReviewedAt",
+        "createdAt",
+        "busy",
+        "spentUsd",
+        "activeRuns",
+        "failing",
+        "pendingAgent"
+      ]
+    },
+    "SwarmPost": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "swarmId": {
+          "type": "string"
+        },
+        "authorKind": {
+          "type": "string"
+        },
+        "authorMemberId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "replyToPostId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "body": {
+          "type": "string"
+        },
+        "meta": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SwarmPostMeta"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mentions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "id",
+        "swarmId",
+        "authorKind",
+        "authorMemberId",
+        "replyToPostId",
+        "body",
+        "meta",
+        "mentions",
+        "createdAt"
+      ]
+    },
+    "SwarmPostMeta": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "runId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "experimentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slug": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ownerMemberId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ownerName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reviewerMemberId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reviewerName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "crossLab": {
+          "type": "boolean",
+          "default": false
+        },
+        "summary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "frontier": {
+          "type": "boolean",
+          "default": false
+        },
+        "signal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SwarmProvider"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resetsAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "questionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "crossLab",
+        "frontier"
+      ]
+    },
     "SwarmPostReply": {
       "type": "object",
       "properties": {
-        "post": true
+        "post": {
+          "$ref": "#/outputs/SwarmPost"
+        }
       },
       "required": [
         "post"
@@ -14298,10 +14914,171 @@
         "count"
       ]
     },
+    "SwarmProvider": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "$ref": "#/outputs/HarnessId"
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "harness"
+      ]
+    },
+    "SwarmQuestion": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "swarmId": {
+          "type": "string"
+        },
+        "askerKind": {
+          "type": "string"
+        },
+        "askerMemberId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "audience": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/SwarmQuestionOption"
+          }
+        },
+        "multiSelect": {
+          "type": "boolean",
+          "default": false
+        },
+        "fallbackAction": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "directorNote": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "boardPostId": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "mergedIntoId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subscriberMemberIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "answerOptions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "answerText": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "answeredBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "answeredAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "answerDeliveredAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "id",
+        "swarmId",
+        "askerKind",
+        "audience",
+        "status",
+        "title",
+        "body",
+        "multiSelect",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SwarmQuestionOption": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ]
+    },
     "SwarmQuestionReply": {
       "type": "object",
       "properties": {
-        "question": true
+        "question": {
+          "$ref": "#/outputs/SwarmQuestion"
+        }
       },
       "required": [
         "question"
@@ -14384,6 +15161,70 @@
         "autoPostRuns",
         "assignReviewers",
         "revision"
+      ]
+    },
+    "SwarmShownRun": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "run": {
+          "$ref": "#/outputs/ApiRun"
+        },
+        "experimentName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "experimentSlug": {
+          "type": "string"
+        },
+        "runNo": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "runCount": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "sessionId",
+        "run",
+        "experimentName",
+        "experimentSlug",
+        "runNo",
+        "runCount"
+      ]
+    },
+    "SwarmSpend": {
+      "type": "object",
+      "properties": {
+        "agentsUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "computeUsd": {
+          "type": "number",
+          "format": "double"
+        },
+        "agentsBilled": {
+          "type": "boolean"
+        },
+        "computeBilled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agentsUsd",
+        "computeUsd",
+        "agentsBilled",
+        "computeBilled"
       ]
     },
     "SystemMetrics": {
@@ -17941,12 +18782,47 @@
             "null"
           ],
           "default": null
+        },
+        "extendMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "default": null
+        },
+        "clearTimeLimit": {
+          "type": "boolean",
+          "default": false
+        },
+        "spendLimitUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "clearSpendLimit": {
+          "type": "boolean",
+          "default": false
+        },
+        "computeSpendLimitUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        },
+        "clearComputeSpendLimit": {
+          "type": "boolean",
+          "default": false
         }
       },
       "required": [
         "action"
-      ],
-      "additionalProperties": true
+      ]
     },
     "CreatePostBody": {
       "type": "object",
@@ -17995,6 +18871,7 @@
           "type": "string"
         },
         "config": {
+          "$ref": "#/inputs/SwarmConfig",
           "default": {
             "agents": [],
             "autoPostRuns": true,
@@ -20428,10 +21305,117 @@
         "partId"
       ]
     },
+    "SwarmAgentConfig": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "$ref": "#/inputs/HarnessId"
+        },
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "harness",
+        "model",
+        "count"
+      ]
+    },
+    "SwarmConfig": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/inputs/SwarmAgentConfig"
+          },
+          "default": []
+        },
+        "computeBackend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxConcurrentRuns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "spendLimitUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "computeSpendLimitUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "timeLimitMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "autoPostRuns": {
+          "type": "boolean",
+          "default": true
+        },
+        "assignReviewers": {
+          "type": "boolean",
+          "default": true
+        },
+        "allowModelSwap": {
+          "type": "boolean",
+          "default": false
+        },
+        "kickoffNotes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "checkinIntervalMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      }
+    },
     "SwitchMemberAgentBody": {
       "type": "object",
       "properties": {
-        "agent": true
+        "agent": {
+          "$ref": "#/inputs/StoredAgentSelection"
+        }
       },
       "required": [
         "agent"

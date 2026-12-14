@@ -2185,7 +2185,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             swarmQuestions={shownSwarm ? {
               swarmId: shownSwarm.detail.swarm.id,
               paused: shownSwarm.detail.swarm.status === "paused",
-              questions: shownSwarm.detail.questions ?? [],
+              questions: shownSwarm.detail.questions,
               members: shownSwarm.detail.members,
               hidden: swarmQuestionsHidden,
               focusId: focusedSwarmQuestionId,

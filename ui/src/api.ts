@@ -7,7 +7,7 @@ import type { GlobalWorkspace, ProjectWorkspace } from "./workspaceState";
 import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
-import type { ChartEdit, ChatShownRun, Flag, RunMonitor } from "./runMonitor/types";
+import type { ChartEdit, Flag, RunMonitor } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
 import { commands, type ApiRun as Run, type Init, type AcpDefinition, type SkillListing, type CompleteOnboardingReq as OnboardingSelection, type ComputeDefault, type ComputeTargetId, type HarnessId, type ProjectSettingsEdit, type RunBannerLevel, type StoredAgentSelectionReq as AgentSelection, type SidebarCursor, type AgentIcon, type ReleaseChannel, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
 export type { LitSource };
@@ -88,8 +88,8 @@ export type {
   UpdateStatus,
 } from "./api.gen";
 export type { ActiveRun as ChatActiveRun, ApiRun as Run, ChatExperiment as SessionExperiment, Contact as RunContact, RunInstance as Instance, RunStatus } from "./api.gen";
-import type { ReportModel as ChatReportRoute, ChangedFile, ChangedStatus, ChatImageAttachment, ChatReport, ChatSession as GenChatSession, ChatTurnResult, CitedMessage, ContextUsage, EnvAnswer, EnvRequestVar, EnvScope, FailureCause, HarnessModel, HarnessOptions, ModelName, ModelVariant, OptionChoice, OrxSource, QueuedMessage, SidebarBatch, SidebarCard, SidebarChat, SidebarChatTotals, SidebarPage, SwarmProposedAgent, SwarmSetupProposal, TextAnnotation as ChatTextAnnotation, WireMessage, WirePart, WirePrompt as ChatPrompt, WireQuestionOption as ChatQuestionOption, WireToolState as ChatToolState } from "./api.gen";
-export type { ChatReportRoute, ChangedFile, ChangedStatus, ChatImageAttachment, ChatPrompt, ChatQuestionOption, ChatReport, ChatTextAnnotation, ChatToolState, ChatTurnResult, CitedMessage, ContextUsage, EnvAnswer, EnvRequestVar, EnvScope, FailureCause, HarnessModel, HarnessOptions, ModelName, ModelVariant, OptionChoice, OrxSource, QueuedMessage, SidebarBatch, SidebarCard, SidebarChat, SidebarChatTotals, SwarmProposedAgent, SwarmSetupProposal };
+import type { ReportModel as ChatReportRoute, ChangedFile, ChangedStatus, ChatImageAttachment, ChatReport, ChatSession as GenChatSession, ChatTurnResult, CitedMessage, ContextUsage, EnvAnswer, EnvRequestVar, EnvScope, FailureCause, HarnessModel, HarnessOptions, ModelName, ModelVariant, OptionChoice, OrxSource, QueuedMessage, SidebarBatch, SidebarCard, SidebarChat, SidebarChatTotals, SidebarPage, Swarm, SwarmAgentConfig, SwarmConfig, SwarmConfigInput, SwarmDetail, SwarmMemberRow as SwarmMember, SwarmPost, SwarmPostMeta, SwarmProposedAgent, SwarmQuestion, SwarmQuestionOption, SwarmSetupProposal, SwarmShownRun, SwarmSpend, TextAnnotation as ChatTextAnnotation, WireMessage, WirePart, WirePrompt as ChatPrompt, WireQuestionOption as ChatQuestionOption, WireToolState as ChatToolState } from "./api.gen";
+export type { ChatReportRoute, ChangedFile, ChangedStatus, ChatImageAttachment, ChatPrompt, ChatQuestionOption, ChatReport, ChatTextAnnotation, ChatToolState, ChatTurnResult, CitedMessage, ContextUsage, EnvAnswer, EnvRequestVar, EnvScope, FailureCause, HarnessModel, HarnessOptions, ModelName, ModelVariant, OptionChoice, OrxSource, QueuedMessage, SidebarBatch, SidebarCard, SidebarChat, SidebarChatTotals, Swarm, SwarmAgentConfig, SwarmConfig, SwarmConfigInput, SwarmDetail, SwarmMember, SwarmPost, SwarmPostMeta, SwarmProposedAgent, SwarmQuestion, SwarmQuestionOption, SwarmSetupProposal, SwarmShownRun, SwarmSpend };
 export type ChatSession = GenChatSession & Partial<Omit<SidebarChat, keyof GenChatSession>>;
 export type SidebarChatPage = Omit<SidebarPage, "sessions"> & { sessions: ChatSession[] };
 export type ChatPart = WirePart & { name?: string };
@@ -603,135 +603,14 @@ export function tidyModelName(name: string): string {
 
 
 
-export interface SwarmAgentConfig {
-  harness: HarnessId;
-  profileId?: string | null;
-  model: string;
-  reasoningLevel?: string | null;
-  count: number;
-}
 
-export interface SwarmConfig {
-  agents: SwarmAgentConfig[];
-  computeBackend?: string | null;
-  maxConcurrentRuns?: number | null;
-  spendLimitUsd?: number | null;
-  computeSpendLimitUsd?: number | null;
-  timeLimitMs?: number | null;
-  autoPostRuns?: boolean;
-  assignReviewers?: boolean;
-  allowModelSwap?: boolean;
-  kickoffNotes?: string | null;
-  checkinIntervalMs?: number | null;
-}
 
-export interface Swarm {
-  id: string;
-  projectId: string;
-  sessionId: string;
-  title: string;
-  goal: string;
-  status: "running" | "paused" | "stopped" | "completed" | string;
-  config: SwarmConfig;
-  userLastReadPostId: number;
-  startedAt: number;
-  endsAt: number | null;
-  endedAt: number | null;
-  stopReason: string | null;
-  createdAt: number;
-  updatedAt: number;
-  companionSessionId?: string | null;
-  companionLastReadPostId?: number;
-  checkinIntervalMs?: number | null;
-  checkinPaused?: boolean;
-  nextCheckinAt?: number | null;
-  lastCheckinAt?: number | null;
-  openOperatorQuestions: number;
-}
 
-export interface SwarmMember {
-  id: string;
-  swarmId: string;
-  sessionId: string;
-  name: string;
-  shape: "diamond" | "triangle" | "hexagon" | "circle" | "square" | "pentagon" | string;
-  tone: string;
-  harness: HarnessId;
-  profileId: string | null;
-  model: string;
-  reasoningLevel: string | null;
-  statusLine: string;
-  lastReadPostId: number;
-  lastWokenPostId: number;
-  reviewCount: number;
-  lastReviewedAt: number | null;
-  createdAt: number;
-  busy: boolean;
-  activeRuns: number;
-  failing?: { cause: FailureCause | null; resetsAt: number | null } | null;
-  pendingAgent?: AgentSelection | null;
-}
 
-export interface SwarmPostMeta {
-  kind: "run_launched" | "run_finished" | "lifecycle" | string;
-  runId?: string;
-  experimentId?: string;
-  slug?: string;
-  ownerMemberId?: string;
-  ownerName?: string;
-  reviewerMemberId?: string;
-  reviewerName?: string;
-  crossLab?: boolean;
-  summary?: string;
-  frontier?: boolean;
-  signal?: "breakthrough" | "frontier" | "blocker" | "director" | string;
-  status?: string;
-  questionId?: string;
-}
 
-export interface SwarmQuestionOption {
-  label: string;
-  description?: string | null;
-}
 
-export interface SwarmQuestion {
-  id: string;
-  swarmId: string;
-  askerKind: "member" | "director" | string;
-  askerMemberId?: string | null;
-  audience: "operator" | "director" | string;
-  status: "open" | "answered" | "dismissed" | string;
-  title: string;
-  body: string;
-  options?: SwarmQuestionOption[];
-  multiSelect?: boolean;
-  fallbackAction?: string | null;
-  directorNote?: string | null;
-  boardPostId?: number | null;
-  mergedIntoId?: string | null;
-  subscriberMemberIds?: string[];
-  answerOptions?: string[];
-  answerText?: string | null;
-  answeredBy?: "operator" | "director" | string | null;
-  answeredAt?: number | null;
-  answerDeliveredAt?: number | null;
-  createdAt: number;
-  updatedAt: number;
-}
 
-export interface SwarmPost {
-  id: number;
-  swarmId: string;
-  authorKind: "member" | "user" | "system" | string;
-  authorMemberId: string | null;
-  replyToPostId: number | null;
-  body: string;
-  meta: SwarmPostMeta | null;
-  mentions: string[];
-  createdAt: number;
-}
 
-export type { ChatShownRun as SwarmShownRun };
 
 export interface SystemProcessSample {
   pid: number;
@@ -750,22 +629,7 @@ export interface SwarmControlOptions {
   clearComputeSpendLimit?: boolean;
 }
 
-export interface SwarmDetail {
-  swarm: Swarm;
-  members: SwarmMember[];
-  posts: SwarmPost[];
-  questions?: SwarmQuestion[];
-  spentUsd: number | null;
-  spend?: SwarmSpend;
-  shownRuns: ChatShownRun[];
-}
 
-export interface SwarmSpend {
-  agentsUsd: number | null;
-  computeUsd: number;
-  agentsBilled: boolean;
-  computeBilled: boolean;
-}
 
 
 
@@ -1999,23 +1863,21 @@ export function createApi(
     cmd.chats.subagent(sessionId, { partId }, signal);
 
   const listProjectSwarms = (projectId: string, signal?: AbortSignal) =>
-    cmd.swarms.list(projectId, signal).then((r) => r.swarms as Swarm[]);
+    cmd.swarms.list(projectId, signal).then((r) => r.swarms);
 
   const createSwarm = (
     projectId: string,
-    body: { sessionId?: string; sourceSessionId?: string; title?: string; goal: string; config: SwarmConfig },
-  ) => cmd.swarms.create(projectId, body) as Promise<SwarmDetail>;
+    body: { sessionId?: string; sourceSessionId?: string; title?: string; goal: string; config: SwarmConfigInput },
+  ) => cmd.swarms.create(projectId, body);
 
   const getSwarm = (swarmId: string, signal?: AbortSignal) =>
-    cmd.swarms.get(swarmId, signal) as Promise<SwarmDetail>;
+    cmd.swarms.get(swarmId, signal);
 
   const getSessionSwarm = (sessionId: string, signal?: AbortSignal) =>
-    (cmd.chats.swarm(sessionId, signal) as Promise<SwarmDetail | { swarm: null }>).then(
-      (r) => (r.swarm ? r : null),
-    );
+    cmd.chats.swarm(sessionId, signal).then((r) => ("members" in r ? r : null));
 
   const postSwarmMessage = (swarmId: string, body: { body: string; replyTo?: number | null }) =>
-    cmd.swarms.post(swarmId, body).then((r) => r.post as SwarmPost);
+    cmd.swarms.post(swarmId, body).then((r) => r.post);
 
   const markSwarmRead = (swarmId: string, postId: number) =>
     cmd.swarms.markRead(swarmId, { postId });
@@ -2025,10 +1887,10 @@ export function createApi(
     action: "pause" | "resume" | "stop" | "limits",
     options?: SwarmControlOptions,
   ) =>
-    cmd.swarms.control(swarmId, { action, ...options }) as Promise<SwarmDetail>;
+    cmd.swarms.control(swarmId, { action, ...options });
 
   const switchSwarmMemberAgent = (swarmId: string, memberId: string, agent: AgentSelection) =>
-    cmd.swarms.switchMemberAgent(swarmId, memberId, { agent }) as Promise<SwarmDetail>;
+    cmd.swarms.switchMemberAgent(swarmId, memberId, { agent });
 
   const controlSwarmCheckin = (
     swarmId: string,
@@ -2038,14 +1900,14 @@ export function createApi(
     cmd.swarms.checkin(swarmId, {
       action,
       ...(intervalMs !== undefined ? { intervalMs } : {}),
-    }) as Promise<SwarmDetail>;
+    });
 
   const answerSwarmQuestion = (
     swarmId: string,
     questionId: string,
     body: { answers?: string[]; note?: string },
   ) =>
-    cmd.swarms.answerQuestion(swarmId, questionId, body).then((r) => r.question as SwarmQuestion);
+    cmd.swarms.answerQuestion(swarmId, questionId, body).then((r) => r.question);
 
   const getSystemMetrics = () => cmd.compute.systemMetrics();
 

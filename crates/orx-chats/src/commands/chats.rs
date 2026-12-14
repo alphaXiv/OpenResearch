@@ -2531,13 +2531,13 @@ impl Command for Milestone {
 
 #[derive(Serialize, JsonSchema)]
 pub struct NoSwarm {
-    pub swarm: Option<Value>,
+    pub swarm: (),
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(untagged)]
 pub enum MaybeSwarm {
-    Swarm(Value),
+    Swarm(Box<super::swarm::SwarmDetail>),
     None(NoSwarm),
 }
 
@@ -2556,17 +2556,16 @@ impl Command for SessionSwarm {
     async fn handle(cx: Cx, session_id: String, (): ()) -> Result<MaybeSwarm, ApiError> {
         let store = Store::open()?;
         let Some(swarm) = store.get_swarm_by_session(&session_id)? else {
-            return Ok(MaybeSwarm::None(NoSwarm { swarm: None }));
+            return Ok(MaybeSwarm::None(NoSwarm { swarm: () }));
         };
-        Ok(MaybeSwarm::Swarm(
+        Ok(MaybeSwarm::Swarm(Box::new(
             super::swarm::build_swarm_detail(&cx, &swarm).await?,
-        ))
+        )))
     }
 }
 
 #[derive(Serialize, JsonSchema)]
 pub struct SwarmList {
-    #[schemars(with = "Vec<Value>")]
     pub swarms: Vec<crate::store::StoredSwarm>,
 }
 
@@ -2598,14 +2597,14 @@ impl Command for CreateSwarm {
     type Cx = Cx;
     type Path = String;
     type Input = super::swarm::CreateSwarmBody;
-    type Output = Value;
+    type Output = super::swarm::SwarmDetail;
     type Error = ApiError;
 
     async fn handle(
         cx: Cx,
         project_id: String,
         body: super::swarm::CreateSwarmBody,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<super::swarm::SwarmDetail, ApiError> {
         super::swarm::create_swarm(&cx, project_id, body).await
     }
 }
@@ -2619,10 +2618,14 @@ impl Command for GetSwarm {
     type Cx = Cx;
     type Path = String;
     type Input = ();
-    type Output = Value;
+    type Output = super::swarm::SwarmDetail;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, swarm_id: String, (): ()) -> Result<Value, ApiError> {
+    async fn handle(
+        cx: Cx,
+        swarm_id: String,
+        (): (),
+    ) -> Result<super::swarm::SwarmDetail, ApiError> {
         let store = Store::open()?;
         let Some(swarm) = store.get_swarm(&swarm_id)? else {
             return Err(not_found("swarm"));
@@ -2633,7 +2636,6 @@ impl Command for GetSwarm {
 
 #[derive(Serialize, JsonSchema)]
 pub struct SwarmPostReply {
-    #[schemars(with = "Value")]
     pub post: crate::store::StoredSwarmPost,
 }
 
@@ -2705,14 +2707,14 @@ impl Command for ControlSwarm {
     type Cx = Cx;
     type Path = String;
     type Input = super::swarm::ControlSwarmBody;
-    type Output = Value;
+    type Output = super::swarm::SwarmDetail;
     type Error = ApiError;
 
     async fn handle(
         cx: Cx,
         swarm_id: String,
         body: super::swarm::ControlSwarmBody,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<super::swarm::SwarmDetail, ApiError> {
         super::swarm::control_swarm(&cx, swarm_id, body).await
     }
 }
@@ -2726,14 +2728,14 @@ impl Command for SwitchSwarmMemberAgent {
     type Cx = Cx;
     type Path = (String, String);
     type Input = super::swarm::SwitchMemberAgentBody;
-    type Output = Value;
+    type Output = super::swarm::SwarmDetail;
     type Error = ApiError;
 
     async fn handle(
         cx: Cx,
         (swarm_id, member_id): (String, String),
         body: super::swarm::SwitchMemberAgentBody,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<super::swarm::SwarmDetail, ApiError> {
         super::swarm::switch_member_agent(&cx, swarm_id, member_id, body).await
     }
 }
@@ -2747,21 +2749,20 @@ impl Command for SwarmCheckin {
     type Cx = Cx;
     type Path = String;
     type Input = super::swarm::CheckinControlBody;
-    type Output = Value;
+    type Output = super::swarm::SwarmDetail;
     type Error = ApiError;
 
     async fn handle(
         cx: Cx,
         swarm_id: String,
         body: super::swarm::CheckinControlBody,
-    ) -> Result<Value, ApiError> {
+    ) -> Result<super::swarm::SwarmDetail, ApiError> {
         super::swarm::control_swarm_checkin(&cx, swarm_id, body).await
     }
 }
 
 #[derive(Serialize, JsonSchema)]
 pub struct SwarmQuestionReply {
-    #[schemars(with = "Value")]
     pub question: crate::store::StoredSwarmQuestion,
 }
 

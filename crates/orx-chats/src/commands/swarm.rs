@@ -1,15 +1,14 @@
 use std::collections::{HashMap, HashSet};
 
 use schemars::JsonSchema;
-use serde::Deserialize;
-use serde_json::{json, Value};
+use serde::{Deserialize, Serialize};
 
 use super::chats::check_agent;
 use super::Cx;
 use crate::harness;
 use crate::store::{
-    is_terminal_status, now_ms, Store, StoredAgentSelection, StoredSwarm, StoredSwarmQuestion,
-    SwarmConfig, TurnStoreExt,
+    is_terminal_status, now_ms, Store, StoredAgentSelection, StoredSwarm, StoredSwarmMember,
+    StoredSwarmPost, StoredSwarmQuestion, SwarmConfig, TurnStoreExt,
 };
 use crate::swarm::{self, StartSwarmRequest, SwapBy};
 use orx_runs::commands::ApiRun;
@@ -28,7 +27,6 @@ pub struct CreateSwarmBody {
     pub title: Option<String>,
     pub goal: String,
     #[serde(default)]
-    #[schemars(with = "Value")]
     pub config: SwarmConfig,
     #[serde(default = "default_true")]
     pub launch_turns: bool,
@@ -59,7 +57,6 @@ pub struct ControlSwarmBody {
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(flatten)]
-    #[schemars(with = "serde_json::Map<String, Value>")]
     pub limits: swarm::SwarmLimitChange,
 }
 
@@ -84,7 +81,7 @@ pub async fn create_swarm(
     state: &Cx,
     project_id: String,
     body: CreateSwarmBody,
-) -> Result<Value, ApiError> {
+) -> Result<SwarmDetail, ApiError> {
     let _admission = state.gates.admit_project(&project_id)?;
     let (swarm, _members) = swarm::start_swarm(
         &state.chat,
@@ -109,7 +106,7 @@ pub async fn control_swarm(
     state: &Cx,
     swarm_id: String,
     body: ControlSwarmBody,
-) -> Result<Value, ApiError> {
+) -> Result<SwarmDetail, ApiError> {
     state.gates.reject_if_moving()?;
     let updated = swarm::control_swarm(
         &state.chat,
@@ -130,7 +127,7 @@ pub async fn control_swarm_checkin(
     state: &Cx,
     swarm_id: String,
     body: CheckinControlBody,
-) -> Result<Value, ApiError> {
+) -> Result<SwarmDetail, ApiError> {
     state.gates.reject_if_moving()?;
     let updated = swarm::control_swarm_checkin(
         &state.chat,
@@ -156,7 +153,6 @@ pub async fn control_swarm_checkin(
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SwitchMemberAgentBody {
-    #[schemars(with = "Value")]
     pub agent: StoredAgentSelection,
 }
 
@@ -165,7 +161,7 @@ pub async fn switch_member_agent(
     swarm_id: String,
     member_id: String,
     body: SwitchMemberAgentBody,
-) -> Result<Value, ApiError> {
+) -> Result<SwarmDetail, ApiError> {
     state.gates.reject_if_moving()?;
     let mut agent = body.agent;
     check_agent(&agent)?;
@@ -221,7 +217,63 @@ pub fn map_question_resolve_error(err: swarm::QuestionResolveError) -> ApiError 
     }
 }
 
-pub async fn build_swarm_detail(state: &Cx, swarm: &StoredSwarm) -> crate::error::Result<Value> {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmDetail {
+    pub swarm: StoredSwarm,
+    pub members: Vec<SwarmMemberRow>,
+    pub posts: Vec<StoredSwarmPost>,
+    pub questions: Vec<StoredSwarmQuestion>,
+    pub spent_usd: Option<f64>,
+    pub spend: SwarmSpendView,
+    pub shown_runs: Vec<SwarmShownRun>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(rename = "SwarmMemberRow")]
+pub struct SwarmMemberRow {
+    #[serde(flatten)]
+    pub member: StoredSwarmMember,
+    pub busy: bool,
+    pub spent_usd: f64,
+    pub active_runs: usize,
+    pub failing: Option<MemberFailing>,
+    pub pending_agent: Option<StoredAgentSelection>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MemberFailing {
+    pub cause: Option<crate::harness::FailureCause>,
+    pub resets_at: Option<i64>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(rename = "SwarmSpend")]
+pub struct SwarmSpendView {
+    pub agents_usd: Option<f64>,
+    pub compute_usd: f64,
+    pub agents_billed: bool,
+    pub compute_billed: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SwarmShownRun {
+    pub session_id: String,
+    pub run: ApiRun,
+    pub experiment_name: Option<String>,
+    pub experiment_slug: String,
+    pub run_no: i64,
+    pub run_count: i64,
+}
+
+pub async fn build_swarm_detail(
+    state: &Cx,
+    swarm: &StoredSwarm,
+) -> crate::error::Result<SwarmDetail> {
     let store = Store::open()?;
     let members = store.list_swarm_members(&swarm.id)?;
     let posts = store.list_recent_swarm_posts(&swarm.id, 5_000)?;
@@ -272,24 +324,21 @@ pub async fn build_swarm_detail(state: &Cx, swarm: &StoredSwarm) -> crate::error
             .filter(|cost| cost.currency == "USD")
             .map(|cost| cost.micros)
             .sum();
-        let mut row = serde_json::to_value(member)?;
-        if let Some(obj) = row.as_object_mut() {
-            obj.insert("busy".into(), json!(busy));
-            obj.insert("spentUsd".into(), json!(listed_usd as f64 / 1e6));
-            obj.insert("activeRuns".into(), json!(active_runs));
-            let failing = swarm::member_failure(&store, member, now)?
-                .map(|failure| json!({ "cause": failure.cause, "resetsAt": failure.resets_at }));
-            obj.insert("failing".into(), json!(failing));
-            obj.insert(
-                "pendingAgent".into(),
-                json!(state.chat.queued_agent_switch(&member.session_id)),
-            );
-        }
-        member_rows.push(row);
+        member_rows.push(SwarmMemberRow {
+            member: member.clone(),
+            busy,
+            spent_usd: listed_usd as f64 / 1e6,
+            active_runs,
+            failing: swarm::member_failure(&store, member, now)?.map(|failure| MemberFailing {
+                cause: failure.cause,
+                resets_at: failure.resets_at,
+            }),
+            pending_agent: state.chat.queued_agent_switch(&member.session_id),
+        });
     }
 
     let mut listed = HashSet::new();
-    let shown_runs: Vec<Value> = store
+    let shown_runs: Vec<SwarmShownRun> = store
         .chat_shown_runs()?
         .into_iter()
         .filter(|item| member_session_ids.contains(&item.session_id))
@@ -301,29 +350,29 @@ pub async fn build_swarm_detail(state: &Cx, swarm: &StoredSwarm) -> crate::error
                 .chat_session_id
                 .filter(|owner| member_session_ids.contains(owner))
                 .unwrap_or(item.session_id);
-            Some(json!({
-                "sessionId": session_id,
-                "run": run,
-                "experimentName": item.experiment_name,
-                "experimentSlug": item.experiment_slug,
-                "runNo": item.run_no,
-                "runCount": item.run_count,
-            }))
+            Some(SwarmShownRun {
+                session_id,
+                run,
+                experiment_name: item.experiment_name,
+                experiment_slug: item.experiment_slug,
+                run_no: item.run_no,
+                run_count: item.run_count,
+            })
         })
         .collect();
 
-    Ok(json!({
-        "swarm": swarm,
-        "members": member_rows,
-        "posts": posts,
-        "questions": questions,
-        "spentUsd": spend.agents_usd,
-        "spend": {
-            "agentsUsd": spend.agents_usd,
-            "computeUsd": spend.compute_usd,
-            "agentsBilled": agents_billed,
-            "computeBilled": compute_billed,
+    Ok(SwarmDetail {
+        swarm: swarm.clone(),
+        members: member_rows,
+        posts,
+        questions,
+        spent_usd: spend.agents_usd,
+        spend: SwarmSpendView {
+            agents_usd: spend.agents_usd,
+            compute_usd: spend.compute_usd,
+            agents_billed,
+            compute_billed,
         },
-        "shownRuns": shown_runs,
-    }))
+        shown_runs,
+    })
 }

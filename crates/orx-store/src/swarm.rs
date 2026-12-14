@@ -12,9 +12,10 @@ use super::schema::{
 use super::{now_ms, Cost, Store};
 use crate::error::{Context, Result};
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmAgentConfig {
+    #[schemars(with = "orx_system::ids::HarnessId")]
     pub harness: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
@@ -24,7 +25,7 @@ pub struct SwarmAgentConfig {
     pub count: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmConfig {
     #[serde(default)]
@@ -82,9 +83,12 @@ impl From<Lossy<Self>> for SwarmConfig {
 const OPEN_OPERATOR_QUESTIONS: &str = "(SELECT COUNT(*) FROM swarm_questions q \
      WHERE q.swarm_id = swarms.id AND q.status = 'open' AND q.audience = 'operator')";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Queryable, Selectable)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, PartialEq, Queryable, Selectable, schemars::JsonSchema,
+)]
 #[diesel(table_name = swarms, check_for_backend(Sqlite))]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "Swarm")]
 pub struct StoredSwarm {
     pub id: String,
     pub project_id: String,
@@ -119,10 +123,21 @@ pub struct StoredSwarm {
     pub open_operator_questions: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, QueryableByName, Insertable)]
+#[derive(
+    Debug,
+    Clone,
+    Serialize,
+    Deserialize,
+    PartialEq,
+    Eq,
+    QueryableByName,
+    Insertable,
+    schemars::JsonSchema,
+)]
 #[diesel(table_name = swarm_members, check_for_backend(Sqlite))]
 #[diesel(treat_none_as_default_value = false)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "SwarmMember")]
 pub struct StoredSwarmMember {
     pub id: String,
     pub swarm_id: String,
@@ -130,6 +145,7 @@ pub struct StoredSwarmMember {
     pub name: String,
     pub shape: String,
     pub tone: String,
+    #[schemars(with = "orx_system::ids::HarnessId")]
     pub harness: String,
     pub profile_id: Option<String>,
     pub model: String,
@@ -142,7 +158,7 @@ pub struct StoredSwarmMember {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmPostMeta {
     pub kind: String,
@@ -178,7 +194,7 @@ pub struct SwarmPostMeta {
     pub question_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmQuestionOption {
     pub label: String,
@@ -186,8 +202,9 @@ pub struct SwarmQuestionOption {
     pub description: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "SwarmQuestion")]
 pub struct StoredSwarmQuestion {
     pub id: String,
     pub swarm_id: String,
@@ -226,16 +243,20 @@ pub struct StoredSwarmQuestion {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmProvider {
+    #[schemars(with = "orx_system::ids::HarnessId")]
     pub harness: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "SwarmPost")]
 pub struct StoredSwarmPost {
     pub id: i64,
     pub swarm_id: String,
