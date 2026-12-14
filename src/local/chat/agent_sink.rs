@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -304,6 +305,7 @@ impl SessionEvents for ChatEvents {
                     usage.model.as_deref(),
                     &usage.total,
                     &usage.last,
+                    &crate::store::Reports,
                 )
             }
             LateUsage::Finalize { execution, outcome } => {

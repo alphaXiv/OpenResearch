@@ -22,6 +22,8 @@ mod workspace_state;
 use orx_system::{data_dir, editors, file_lock, invocation, keep, net, output, paths, process};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+pub use orx_system::ids::LitSource;
+use store::StoreExt;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -1198,40 +1200,6 @@ pub enum FeedbackKind {
     Bug,
     FeatureRequest,
     Frustration,
-}
-
-#[derive(ValueEnum, Clone, Copy, Debug, PartialEq, Eq, schemars::JsonSchema)]
-#[value(rename_all = "lower")]
-#[serde(rename_all = "lowercase")]
-pub enum LitSource {
-    /// alphaXiv (arXiv corpus: CS, math, physics, stats — the default).
-    Alphaxiv,
-    /// OpenAlex (general scholarly graph across all disciplines).
-    Openalex,
-    /// bioRxiv biology preprints (searched via OpenAlex, fetched via bioRxiv).
-    Biorxiv,
-    /// PubMed biomedical literature (NCBI E-utilities).
-    Pubmed,
-}
-
-impl LitSource {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            LitSource::Alphaxiv => "alphaxiv",
-            LitSource::Openalex => "openalex",
-            LitSource::Biorxiv => "biorxiv",
-            LitSource::Pubmed => "pubmed",
-        }
-    }
-
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            LitSource::Alphaxiv => "alphaXiv",
-            LitSource::Openalex => "OpenAlex",
-            LitSource::Biorxiv => "bioRxiv",
-            LitSource::Pubmed => "PubMed",
-        }
-    }
 }
 
 #[derive(Args, Debug)]

@@ -6,10 +6,10 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use diesel::{OptionalExtension, SqliteExpressionMethods};
 
-pub(crate) const NOTES_KEPT: usize = 20;
+pub const NOTES_KEPT: usize = 20;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct ChatReport {
+pub struct ChatReport {
     pub body: Option<String>,
     pub version: Option<i64>,
     pub read: bool,
@@ -23,7 +23,7 @@ pub(crate) struct ChatReport {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct ReportTaken {
+pub struct ReportTaken {
     pub read_at: i64,
     pub last_note: Option<i64>,
     pub due_at: Option<i64>,
@@ -31,7 +31,7 @@ pub(crate) struct ReportTaken {
     pub unread_version: Option<i64>,
 }
 
-pub(crate) enum ReportOutcome<'a> {
+pub enum ReportOutcome<'a> {
     Written(&'a str),
     Unchanged,
     Failed(&'a str),
@@ -60,7 +60,7 @@ struct ReportRow {
 }
 
 impl Store {
-    pub(crate) fn chat_report(&self, chat: &str) -> Result<Option<ChatReport>> {
+    pub fn chat_report(&self, chat: &str) -> Result<Option<ChatReport>> {
         let report = diesel::sql_query(
             "SELECT v.body, MAX(COALESCE(v.written_at, r.confirmed_at),
                                 COALESCE(r.confirmed_at, v.written_at)) AS updated_at,
@@ -97,7 +97,7 @@ impl Store {
         }))
     }
 
-    pub(crate) fn mark_chat_report_read(&self, chat: &str, version: i64) -> Result<bool> {
+    pub fn mark_chat_report_read(&self, chat: &str, version: i64) -> Result<bool> {
         Ok(diesel::sql_query(
             "UPDATE chat_reports SET read_version = MAX(COALESCE(read_version, 0), ?2)
              WHERE chat_session_id = ?1 AND EXISTS (
@@ -109,7 +109,7 @@ impl Store {
             > 0)
     }
 
-    pub(crate) fn chat_report_due(&self, chat: &str, note: Option<&str>, now: i64) -> Result<()> {
+    pub fn chat_report_due(&self, chat: &str, note: Option<&str>, now: i64) -> Result<()> {
         let tx = self.begin_immediate()?;
         diesel::sql_query(
             "INSERT INTO chat_reports (chat_session_id)
@@ -147,7 +147,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn chat_report_due_after_turn(&self, chat: &str, now: i64) -> Result<()> {
+    pub fn chat_report_due_after_turn(&self, chat: &str, now: i64) -> Result<()> {
         diesel::sql_query(
             "UPDATE chat_reports SET turn_due_at = MAX(COALESCE(turn_due_at, 0), ?2)
              WHERE chat_session_id = ?1 AND enabled",
@@ -158,7 +158,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn open_chat_report(&self, chat: &str, now: i64) -> Result<()> {
+    pub fn open_chat_report(&self, chat: &str, now: i64) -> Result<()> {
         diesel::sql_query(
             "INSERT INTO chat_reports (chat_session_id, enabled, turn_due_at)
              SELECT ?1, 1, ?2 WHERE EXISTS (SELECT 1 FROM chat_sessions WHERE id = ?1)
@@ -171,12 +171,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn set_chat_report_enabled(
-        &self,
-        chat: &str,
-        enabled: bool,
-        now: i64,
-    ) -> Result<()> {
+    pub fn set_chat_report_enabled(&self, chat: &str, enabled: bool, now: i64) -> Result<()> {
         let tx = self.begin_immediate()?;
         diesel::sql_query(
             "INSERT INTO chat_reports (chat_session_id, enabled, due_at)
@@ -198,12 +193,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn chats_opening_reports(
-        &self,
-        now: i64,
-        after: i64,
-        recent: i64,
-    ) -> Result<Vec<String>> {
+    pub fn chats_opening_reports(&self, now: i64, after: i64, recent: i64) -> Result<Vec<String>> {
         let rows = diesel::sql_query(
             "SELECT DISTINCT t.session_id AS id FROM chat_turns t JOIN runs r
                  ON r.chat_session_id = t.session_id
@@ -235,7 +225,7 @@ impl Store {
         Ok(rows.into_iter().map(|row| row.id).collect())
     }
 
-    pub(crate) fn due_chat_reports(&self) -> Result<Vec<String>> {
+    pub fn due_chat_reports(&self) -> Result<Vec<String>> {
         Ok(chat_reports::table
             .filter(chat_reports::enabled.eq(true))
             .filter(
@@ -247,7 +237,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub(crate) fn finish_chat_report(
+    pub fn finish_chat_report(
         &self,
         chat: &str,
         outcome: ReportOutcome,
@@ -308,7 +298,7 @@ impl Store {
         Ok(true)
     }
 
-    pub(crate) fn chat_report_blocked(&self, chat: &str, message: &str, now: i64) -> Result<bool> {
+    pub fn chat_report_blocked(&self, chat: &str, message: &str, now: i64) -> Result<bool> {
         Ok(diesel::update(
             chat_reports::table
                 .find(chat)
@@ -322,19 +312,14 @@ impl Store {
             > 0)
     }
 
-    pub(crate) fn clear_chat_report_error(&self, chat: &str) -> Result<()> {
+    pub fn clear_chat_report_error(&self, chat: &str) -> Result<()> {
         diesel::update(chat_reports::table.find(chat))
             .set(chat_reports::error.eq(None::<String>))
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub(crate) fn chat_report_runs(
-        &self,
-        chat: &str,
-        since: i64,
-        limit: usize,
-    ) -> Result<Vec<StoredRun>> {
+    pub fn chat_report_runs(&self, chat: &str, since: i64, limit: usize) -> Result<Vec<StoredRun>> {
         let rows = diesel::sql_query(
             "SELECT * FROM runs WHERE (chat_session_id = ?1
                      OR id IN (SELECT run_id FROM chat_runs
@@ -349,7 +334,7 @@ impl Store {
         Ok(rows)
     }
 
-    pub(crate) fn chat_report_notices(
+    pub fn chat_report_notices(
         &self,
         chat: &str,
         since: i64,

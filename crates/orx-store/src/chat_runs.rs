@@ -160,7 +160,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn run_followers(&self, run_id: &str) -> Result<Vec<String>> {
+    pub fn run_followers(&self, run_id: &str) -> Result<Vec<String>> {
         let rows = diesel::sql_query(
             "SELECT chat_session_id AS id FROM (
                  SELECT chat_session_id, 0 AS at FROM runs WHERE id = ?1 AND chat_session_id IS NOT NULL

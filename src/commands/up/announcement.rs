@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};

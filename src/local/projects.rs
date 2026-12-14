@@ -221,11 +221,7 @@ pub fn create_project(
     Ok(project)
 }
 
-pub fn scratch_root() -> PathBuf {
-    crate::store::data_dir().join("scratch")
-}
-
-pub const UNNAMED_SCRATCH: &str = "No project";
+pub use crate::store::model::{scratch_root, UNNAMED_SCRATCH};
 
 pub fn scratch_project(store: &Store) -> Result<LocalProject> {
     for project in store.list_local_projects()? {

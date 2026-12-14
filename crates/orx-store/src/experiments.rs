@@ -3,9 +3,9 @@ use diesel::sql_types::{BigInt, Nullable, Text};
 use serde::Serialize;
 
 use super::artifacts::validate_deleted_runs;
-use super::{now_ms, schema, Store, StoredRun};
+use super::{now_ms, schema, RunFiles, Store, StoredRun};
 use crate::error::{anyhow, Result};
-use crate::local::model::LocalExperiment;
+use crate::model::LocalExperiment;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -160,13 +160,14 @@ impl Store {
         Ok(changed)
     }
 
-    pub fn delete_local_experiment(
+    pub fn delete_local_experiment_with(
         &self,
         id: &str,
         before_rows: impl FnOnce() -> Result<()>,
+        files: &dyn RunFiles,
     ) -> Result<()> {
         self.while_deleting("experiment", || {
-            self.delete_local_experiment_locked(id, before_rows)
+            self.delete_local_experiment_locked(id, before_rows, files)
         })
     }
 
@@ -174,6 +175,7 @@ impl Store {
         &self,
         id: &str,
         before_rows: impl FnOnce() -> Result<()>,
+        files: &dyn RunFiles,
     ) -> Result<()> {
         if self.get_local_experiment(id)?.is_none() {
             return Err(anyhow!("Experiment {id} not found."));
@@ -199,10 +201,10 @@ impl Store {
         validate_deleted_runs(&runs)?;
         self.validate_run_artifact_roots()?;
         for run in &runs {
-            self.orphan_fate(&run.id, true)?;
+            self.orphan_fate(&run.id, true, files)?;
         }
         before_rows()?;
-        self.cleanup_deleted_run_artifacts(&runs, "experiment")?;
+        self.cleanup_deleted_run_artifacts(&runs, "experiment", files)?;
         let tx = self.begin_immediate()?;
         self.queue_remote_cleanups("experiment_id", id, true)?;
         diesel::delete(schema::runs::table.filter(schema::runs::experiment_id.eq(id)))
@@ -212,7 +214,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn experiment_monitor_settings(
+    pub fn experiment_monitor_settings(
         &self,
         experiment: &str,
     ) -> Result<Option<serde_json::Value>> {
@@ -225,7 +227,7 @@ impl Store {
             .flatten())
     }
 
-    pub(crate) fn run_patterns(&self, run: &str) -> Result<orx_signals::Config> {
+    pub fn run_patterns(&self, run: &str) -> Result<orx_signals::Config> {
         use schema::{local_experiments, runs};
         let settings = runs::table
             .left_join(local_experiments::table.on(local_experiments::id.eq(runs::experiment_id)))
@@ -237,14 +239,12 @@ impl Store {
             .first::<(String, Option<serde_json::Value>)>(&mut *self.conn())
             .optional()?;
         match settings {
-            Some((experiment, raw)) => {
-                crate::engine::view::stored_patterns(&experiment, raw.as_ref())
-            }
+            Some((experiment, raw)) => stored_patterns(&experiment, raw.as_ref()),
             None => Ok(orx_signals::Config::default()),
         }
     }
 
-    pub(crate) fn patch_experiment_monitor_settings(
+    pub fn patch_experiment_monitor_settings(
         &self,
         experiment: &str,
         expected: &str,
@@ -252,7 +252,7 @@ impl Store {
     ) -> Result<Option<serde_json::Value>> {
         let tx = self.begin_immediate()?;
         let current = self.experiment_monitor_settings(experiment)?;
-        if crate::engine::view::etag(current.as_ref()) != expected {
+        if etag(current.as_ref()) != expected {
             return Ok(None);
         }
         let next = patch(current.as_ref())?;
@@ -262,10 +262,8 @@ impl Store {
                 schema::local_experiments::updated_at.eq(bumped_updated_at()),
             ))
             .execute(&mut *self.conn())?;
-        let desired = crate::engine::view::stored_patterns(experiment, Some(&next))?;
-        if !crate::engine::view::stored_patterns(experiment, current.as_ref())
-            .is_ok_and(|old| old == desired)
-        {
+        let desired = stored_patterns(experiment, Some(&next))?;
+        if !stored_patterns(experiment, current.as_ref()).is_ok_and(|old| old == desired) {
             self.queue_signal_refolds(experiment)?;
         }
         tx.commit()?;
@@ -275,4 +273,30 @@ impl Store {
 
 fn bumped_updated_at() -> diesel::expression::SqlLiteral<BigInt> {
     diesel::dsl::sql(&format!("MAX(updated_at + 1, {})", now_ms()))
+}
+
+pub fn etag(raw: Option<&serde_json::Value>) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(
+        raw.map(serde_json::Value::to_string)
+            .unwrap_or_default()
+            .as_bytes(),
+    );
+    format!("\"{}\"", &format!("{digest:x}")[..16])
+}
+
+pub fn stored_patterns(
+    experiment: &str,
+    raw: Option<&serde_json::Value>,
+) -> crate::error::Result<orx_signals::Config> {
+    let Some(patterns) = raw.and_then(|settings| settings.get("patterns")) else {
+        return Ok(orx_signals::Config::default());
+    };
+    let patterns = serde_json::from_value(patterns.clone()).map_err(|error| {
+        crate::error::anyhow!("Experiment {experiment}'s patterns are unreadable: {error}")
+    })?;
+    Ok(orx_signals::Config {
+        patterns,
+        ..Default::default()
+    })
 }

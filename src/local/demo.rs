@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::path::{Path, PathBuf};
 
 use rust_embed::RustEmbed;
@@ -704,6 +705,7 @@ fn seed_at(
             literature_user,
             literature_assistant,
         ],
+        crate::local::acp::registered_definitions,
     )?;
     seed_monitor(store, data_root, &vocab_probe_config)?;
     validate_snapshot(store, repo, newly_created)

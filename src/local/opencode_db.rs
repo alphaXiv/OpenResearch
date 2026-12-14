@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};

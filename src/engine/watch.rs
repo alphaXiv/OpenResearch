@@ -2,6 +2,7 @@ mod digest;
 pub(super) mod reply;
 pub(crate) mod report;
 
+use crate::store::StoreExt;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -207,7 +208,7 @@ fn known_routes() -> &'static Mutex<Option<Vec<WatchRoute>>> {
 
 pub(crate) fn remember_routes(catalog: &Value) {
     let routes = Store::open()
-        .and_then(|store| store.ui_state())
+        .and_then(|store| store.ui_state_raw())
         .and_then(|ui| watch_routes(catalog, &ui));
     match routes {
         Ok(Some(routes)) => {
@@ -2872,7 +2873,7 @@ async fn take(id: i64) -> Result<()> {
         id,
         state,
         now,
-        usage.as_ref(),
+        usage.as_ref().map(serde_json::to_value).transpose()?,
         error.as_deref(),
         summary
             .as_ref()
@@ -3149,7 +3150,11 @@ fn read_facts(
             .map(|(_, name)| name.clone().unwrap_or_default())
             .collect();
         let share = (others.len() + 1) as f64;
-        if let Some(usage) = &look.usage {
+        if let Some(usage) = look
+            .usage
+            .clone()
+            .and_then(|usage| serde_json::from_value::<OneShotUsage>(usage).ok())
+        {
             tokens += ((usage.input_tokens + usage.output_tokens) as f64 / share) as u64;
             if let Some(cost) = usage.cost_usd {
                 spent = Some(spent.unwrap_or(0.0) + cost / share);

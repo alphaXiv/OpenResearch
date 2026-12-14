@@ -1,3 +1,4 @@
+use crate::store::{OverleafLinkExt, StoreExt};
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::IsTerminal as _;
@@ -5695,7 +5696,7 @@ async fn selected_chat_model(
 
 fn new_chat_settings(
     project_id: String,
-    preferences: crate::store::StoredUiState,
+    preferences: crate::store::StoredUiState<crate::workspace_state::GlobalWorkspaceState>,
     catalog: &Value,
 ) -> Result<cmd::chats::NewChat> {
     let harnesses = catalog
@@ -5797,7 +5798,7 @@ fn report_routes(
     store: &Store,
     catalog: &Value,
 ) -> std::result::Result<Vec<crate::engine::watch::WatchRoute>, ApiError> {
-    crate::engine::watch::watch_routes(catalog, &store.ui_state()?)?.ok_or_else(|| {
+    crate::engine::watch::watch_routes(catalog, &store.ui_state_raw()?)?.ok_or_else(|| {
         ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             "orx is still reading which models your agents offer. Try again in a moment.".into(),

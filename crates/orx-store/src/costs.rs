@@ -36,7 +36,7 @@ impl Per {
     }
 }
 
-pub(crate) struct BilledRun {
+pub struct BilledRun {
     pub id: String,
     pub backend: String,
     pub created_at: i64,
@@ -47,14 +47,14 @@ pub(crate) struct BilledRun {
     pub billed: Option<Cost>,
 }
 
-pub(crate) struct UnbilledRun {
+pub struct UnbilledRun {
     pub id: String,
     pub app: Option<String>,
     pub created_at: i64,
     pub ended_at: i64,
 }
 
-pub(crate) struct SpentSample {
+pub struct SpentSample {
     pub harness: String,
     pub profile: Option<String>,
     pub day: String,
@@ -121,7 +121,7 @@ struct LocalDay {
 }
 
 impl Store {
-    pub(crate) fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool> {
+    pub fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool> {
         Ok(
             diesel::update(runs::table.find(run_id).filter(runs::price_json.is_null()))
                 .set(runs::price_json.eq(serde_json::to_value(quote)?))
@@ -130,7 +130,7 @@ impl Store {
         )
     }
 
-    pub(crate) fn record_run_bill(&self, run_id: &str, billed: &Cost) -> Result<bool> {
+    pub fn record_run_bill(&self, run_id: &str, billed: &Cost) -> Result<bool> {
         Ok(
             diesel::update(runs::table.find(run_id).filter(runs::billed_json.is_null()))
                 .set(runs::billed_json.eq(serde_json::to_value(billed)?))
@@ -139,7 +139,7 @@ impl Store {
         )
     }
 
-    pub(crate) fn unbilled_runs(&self, kind: &str, since: i64) -> Result<Vec<UnbilledRun>> {
+    pub fn unbilled_runs(&self, kind: &str, since: i64) -> Result<Vec<UnbilledRun>> {
         let rows = diesel::sql_query(
             "SELECT id, status, json_extract(launch_spec, '$.options.app') AS app, created_at,
                     COALESCE(ended_at, updated_at) AS ended_at
@@ -162,7 +162,7 @@ impl Store {
             .collect())
     }
 
-    pub(crate) fn unpriced_finished(&self, kinds: &[&str]) -> Result<Vec<String>> {
+    pub fn unpriced_finished(&self, kinds: &[&str]) -> Result<Vec<String>> {
         let rows: Vec<(String, String)> = runs::table
             .filter(runs::price_json.is_null())
             .filter(runs::started_at.is_not_null())
@@ -179,7 +179,7 @@ impl Store {
             .collect())
     }
 
-    pub(crate) fn unpriced_launch(&self, run_id: &str) -> Result<Option<LaunchSpec>> {
+    pub fn unpriced_launch(&self, run_id: &str) -> Result<Option<LaunchSpec>> {
         let launch: Option<Value> = runs::table
             .find(run_id)
             .filter(runs::price_json.is_null())
@@ -190,7 +190,7 @@ impl Store {
         Ok(launch.map(serde_json::from_value).transpose()?)
     }
 
-    pub(crate) fn billed_runs(
+    pub fn billed_runs(
         &self,
         backends: &[&str],
         since: i64,
@@ -230,7 +230,7 @@ impl Store {
             .collect())
     }
 
-    pub(crate) fn spent_samples(&self, from: i64, to: i64) -> Result<Vec<SpentSample>> {
+    pub fn spent_samples(&self, from: i64, to: i64) -> Result<Vec<SpentSample>> {
         let rows = diesel::sql_query(
             "SELECT s.harness, date(s.recorded_at / 1000, 'unixepoch', 'localtime') AS day,
                     s.usage_json, s.cost_micros, s.cost_currency,
@@ -275,7 +275,7 @@ impl Store {
             .collect()
     }
 
-    pub(crate) fn local_day(&self, now: i64, offset: i64) -> Result<(String, i64)> {
+    pub fn local_day(&self, now: i64, offset: i64) -> Result<(String, i64)> {
         let shift = format!("{offset} days");
         let day = diesel::sql_query(
             "SELECT date(?1 / 1000, 'unixepoch', 'localtime', ?2) AS day,

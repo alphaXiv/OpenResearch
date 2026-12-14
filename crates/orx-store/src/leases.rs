@@ -7,7 +7,7 @@ use super::{open_lifecycle_lock_at, Store};
 use crate::data_dir::data_dir_move_lock_path;
 use crate::error::{anyhow, Result};
 
-pub(crate) const CHAT_TURN_LEASE_TTL: Duration = Duration::from_secs(60);
+pub const CHAT_TURN_LEASE_TTL: Duration = Duration::from_secs(60);
 const CHAT_SUBSCRIPTION_CLAIM_TTL: Duration = Duration::from_secs(60);
 
 struct Lease {
@@ -51,7 +51,7 @@ impl Store {
         })
     }
 
-    pub(crate) fn leased_chats(&self, held: &[String]) -> Result<Vec<String>> {
+    pub fn leased_chats(&self, held: &[String]) -> Result<Vec<String>> {
         self.leases(|leases| {
             expire_turn_leases(leases, held);
             leases.turns.keys().cloned().collect()
@@ -91,7 +91,7 @@ impl Store {
         })
     }
 
-    pub(super) fn drop_chat_turn_leases(&self, chats: &[String]) -> Result<()> {
+    pub fn drop_chat_turn_leases(&self, chats: &[String]) -> Result<()> {
         self.leases(|leases| leases.turns.retain(|chat, _| !chats.contains(chat)))
     }
 
@@ -140,7 +140,7 @@ impl Store {
         })
     }
 
-    pub(super) fn data_dir_move_claimed(&self) -> Result<bool> {
+    pub fn data_dir_move_claimed(&self) -> Result<bool> {
         self.clear_stale_data_dir_move_lease()?;
         self.data_dir_move_lease_exists()
     }
@@ -149,7 +149,7 @@ impl Store {
         self.leases(|leases| leases.data_dir_move.is_some())
     }
 
-    pub(super) fn hold_off_data_dir_move(&self) -> Result<Option<crate::file_lock::FileLock>> {
+    pub fn hold_off_data_dir_move(&self) -> Result<Option<crate::file_lock::FileLock>> {
         if self.data_dir_move_claimed()? {
             return Ok(None);
         }
@@ -163,7 +163,7 @@ impl Store {
         Ok((!self.data_dir_move_lease_exists()?).then_some(hold))
     }
 
-    pub(super) fn chat_subscription_claimed(&self, subscriber: &str, target: &str) -> Result<bool> {
+    pub fn chat_subscription_claimed(&self, subscriber: &str, target: &str) -> Result<bool> {
         self.leases(|leases| {
             leases
                 .subscriptions
@@ -172,7 +172,7 @@ impl Store {
         })
     }
 
-    pub(super) fn claim_chat_subscription_lease(
+    pub fn claim_chat_subscription_lease(
         &self,
         subscriber: &str,
         target: &str,
@@ -198,7 +198,7 @@ impl Store {
         })
     }
 
-    pub(super) fn release_chat_subscription_lease(
+    pub fn release_chat_subscription_lease(
         &self,
         subscriber: &str,
         target: &str,

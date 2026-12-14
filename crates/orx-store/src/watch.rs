@@ -4,7 +4,6 @@ use super::schema::{
 };
 use super::{NewFlag, Raise, Store};
 use crate::error::{anyhow, Result};
-use crate::local::harness::OneShotUsage;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
 use diesel::sqlite::Sqlite;
@@ -14,7 +13,7 @@ use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = watch_looks, check_for_backend(Sqlite))]
-pub(crate) struct WatchLook {
+pub struct WatchLook {
     pub id: i64,
     pub chat_session_id: String,
     pub kind: String,
@@ -24,14 +23,14 @@ pub(crate) struct WatchLook {
     pub done_at: Option<i64>,
     pub summary_template: Option<String>,
     pub summary_text: Option<String>,
-    #[diesel(column_name = usage_json, deserialize_as = Lossy<Option<OneShotUsage>>)]
-    pub usage: Option<OneShotUsage>,
+    #[diesel(column_name = usage_json, deserialize_as = Lossy<Option<Value>>)]
+    pub usage: Option<Value>,
     pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = watch_look_runs, check_for_backend(Sqlite))]
-pub(crate) struct WatchLookRun {
+pub struct WatchLookRun {
     pub run_id: String,
     pub key: String,
     pub role: String,
@@ -45,7 +44,7 @@ pub(crate) struct WatchLookRun {
     pub cursor: Value,
 }
 
-pub(crate) struct LookResult {
+pub struct LookResult {
     pub run_id: String,
     pub result: String,
     pub template: Option<String>,
@@ -57,10 +56,10 @@ pub(crate) struct LookResult {
 
 const TERMINAL_TRIES: i64 = 2;
 
-pub(crate) type WatchCount = (String, u64, u64, String);
+pub type WatchCount = (String, u64, u64, String);
 
-impl From<Lossy<Option<OneShotUsage>>> for Option<OneShotUsage> {
-    fn from(json: Lossy<Option<OneShotUsage>>) -> Self {
+impl From<Lossy<Option<Value>>> for Option<Value> {
+    fn from(json: Lossy<Option<Value>>) -> Self {
         json.0
     }
 }
@@ -74,7 +73,7 @@ struct Company {
 }
 
 impl Store {
-    pub(crate) fn prepare_watch_look(
+    pub fn prepare_watch_look(
         &self,
         chat_session_id: &str,
         kind: &str,
@@ -127,7 +126,7 @@ impl Store {
         Ok(id)
     }
 
-    pub(crate) fn watch_look_sent(&self, id: i64) -> Result<bool> {
+    pub fn watch_look_sent(&self, id: i64) -> Result<bool> {
         Ok(diesel::update(
             watch_looks::table
                 .filter(watch_looks::id.eq(id))
@@ -144,12 +143,12 @@ impl Store {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn finish_watch_look(
+    pub fn finish_watch_look(
         &self,
         id: i64,
         state: &str,
         now: i64,
-        usage: Option<&OneShotUsage>,
+        usage: Option<Value>,
         error: Option<&str>,
         summary: Option<(&str, &str, usize)>,
         results: &[LookResult],
@@ -162,7 +161,7 @@ impl Store {
             .set((
                 watch_looks::state.eq(state),
                 watch_looks::done_at.eq(now),
-                watch_looks::usage_json.eq(usage.map(serde_json::to_value).transpose()?),
+                watch_looks::usage_json.eq(usage),
                 watch_looks::error.eq(error),
                 watch_looks::summary_template.eq(summary.map(|s| s.0)),
                 watch_looks::summary_text.eq(summary.map(|s| s.1)),
@@ -220,7 +219,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn recover_watch_looks(&self, now: i64) -> Result<Vec<WatchLook>> {
+    pub fn recover_watch_looks(&self, now: i64) -> Result<Vec<WatchLook>> {
         let tx = self.begin_immediate()?;
         diesel::update(
             watch_look_runs::table
@@ -249,7 +248,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub(crate) fn prepared_watch_looks(&self, chat_session_id: &str) -> Result<Vec<WatchLook>> {
+    pub fn prepared_watch_looks(&self, chat_session_id: &str) -> Result<Vec<WatchLook>> {
         Ok(watch_looks::table
             .filter(watch_looks::chat_session_id.eq(chat_session_id))
             .filter(watch_looks::state.eq("prepared"))
@@ -258,7 +257,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub(crate) fn prepared_watch_looks_chats(&self) -> Result<Vec<String>> {
+    pub fn prepared_watch_looks_chats(&self) -> Result<Vec<String>> {
         Ok(watch_looks::table
             .filter(watch_looks::state.eq("prepared"))
             .select(watch_looks::chat_session_id)
@@ -266,7 +265,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub(crate) fn watch_look(&self, id: i64) -> Result<Option<WatchLook>> {
+    pub fn watch_look(&self, id: i64) -> Result<Option<WatchLook>> {
         Ok(watch_looks::table
             .find(id)
             .select(WatchLook::as_select())
@@ -274,7 +273,7 @@ impl Store {
             .optional()?)
     }
 
-    pub(crate) fn watch_look_runs(&self, look_id: i64) -> Result<Vec<WatchLookRun>> {
+    pub fn watch_look_runs(&self, look_id: i64) -> Result<Vec<WatchLookRun>> {
         Ok(watch_look_runs::table
             .filter(watch_look_runs::look_id.eq(look_id))
             .order(watch_look_runs::key)
@@ -282,7 +281,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub(crate) fn run_watch_looks(
+    pub fn run_watch_looks(
         &self,
         run_id: &str,
         limit: usize,
@@ -298,7 +297,7 @@ impl Store {
         Ok(looks)
     }
 
-    pub(crate) fn watch_look_company(&self, run_id: &str) -> Result<Vec<(i64, Option<String>)>> {
+    pub fn watch_look_company(&self, run_id: &str) -> Result<Vec<(i64, Option<String>)>> {
         let rows = diesel::sql_query(
             "SELECT o.look_id, COALESCE(NULLIF(TRIM(e.title), ''), e.slug, x.experiment_id) AS label
              FROM watch_look_runs r
@@ -315,7 +314,7 @@ impl Store {
             .collect())
     }
 
-    pub(crate) fn run_watch_version(&self, run_id: &str) -> Result<String> {
+    pub fn run_watch_version(&self, run_id: &str) -> Result<String> {
         Ok(diesel::sql_query(
             "SELECT (SELECT IFNULL(MAX(look_id), 0) || ':' || COUNT(result) FROM watch_look_runs WHERE run_id = ?1)
                     || ':' || (SELECT IFNULL(SUM(lines), 0) || ':' || COUNT(*) FROM watch_counts WHERE run_id = ?1)
@@ -326,7 +325,7 @@ impl Store {
         .id)
     }
 
-    pub(crate) fn chat_has_watch_look_since(&self, chat: &str, since: i64) -> Result<bool> {
+    pub fn chat_has_watch_look_since(&self, chat: &str, since: i64) -> Result<bool> {
         Ok(diesel::select(diesel::dsl::exists(
             watch_looks::table
                 .filter(watch_looks::chat_session_id.eq(chat))
@@ -339,11 +338,7 @@ impl Store {
         .get_result(&mut *self.conn())?)
     }
 
-    pub(crate) fn chat_watch_looks(
-        &self,
-        chat_session_id: &str,
-        since: i64,
-    ) -> Result<Vec<WatchLook>> {
+    pub fn chat_watch_looks(&self, chat_session_id: &str, since: i64) -> Result<Vec<WatchLook>> {
         Ok(watch_looks::table
             .filter(watch_looks::chat_session_id.eq(chat_session_id))
             .filter(
@@ -356,7 +351,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub(crate) fn watch_auth_refusal(
+    pub fn watch_auth_refusal(
         &self,
         harness: &str,
         profile: Option<&str>,
@@ -368,7 +363,7 @@ impl Store {
             .optional()?)
     }
 
-    pub(crate) fn record_watch_auth_refusal(
+    pub fn record_watch_auth_refusal(
         &self,
         harness: &str,
         profile: Option<&str>,
@@ -387,7 +382,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn chat_watch_route(&self, chat: &str) -> Result<Option<Option<String>>> {
+    pub fn chat_watch_route(&self, chat: &str) -> Result<Option<Option<String>>> {
         let model = chat_sessions::table
             .find(chat)
             .select(chat_sessions::watch_model)
@@ -397,21 +392,21 @@ impl Store {
         Ok(model.map(|model| model["route"].as_str().map(str::to_owned)))
     }
 
-    pub(crate) fn set_chat_watch_route(&self, chat: &str, route: Option<&str>) -> Result<()> {
+    pub fn set_chat_watch_route(&self, chat: &str, route: Option<&str>) -> Result<()> {
         diesel::update(chat_sessions::table.find(chat))
             .set(chat_sessions::watch_model.eq(serde_json::json!({ "route": route })))
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub(crate) fn last_chat_watch_at(&self, chat: &str) -> Result<Option<i64>> {
+    pub fn last_chat_watch_at(&self, chat: &str) -> Result<Option<i64>> {
         Ok(watch_looks::table
             .filter(watch_looks::chat_session_id.eq(chat))
             .select(diesel::dsl::max(watch_looks::created_at))
             .first(&mut *self.conn())?)
     }
 
-    pub(crate) fn run_watch_owner(&self, run_id: &str) -> Result<Option<String>> {
+    pub fn run_watch_owner(&self, run_id: &str) -> Result<Option<String>> {
         Ok(watch_look_runs::table
             .inner_join(watch_looks::table)
             .filter(watch_look_runs::run_id.eq(run_id))
@@ -421,7 +416,7 @@ impl Store {
             .optional()?)
     }
 
-    pub(crate) fn watch_counts(&self, run_id: &str) -> Result<Vec<WatchCount>> {
+    pub fn watch_counts(&self, run_id: &str) -> Result<Vec<WatchCount>> {
         let rows = watch_counts::table
             .filter(watch_counts::run_id.eq(run_id))
             .order(watch_counts::pattern)
@@ -438,7 +433,7 @@ impl Store {
             .collect())
     }
 
-    pub(crate) fn advance_watch_count(
+    pub fn advance_watch_count(
         &self,
         run_id: &str,
         before: &WatchCount,
@@ -463,7 +458,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn set_watch_count(
+    pub fn set_watch_count(
         &self,
         run_id: &str,
         pattern: &str,
@@ -485,7 +480,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn run_watch_terminal_done(&self, run_id: &str) -> Result<bool> {
+    pub fn run_watch_terminal_done(&self, run_id: &str) -> Result<bool> {
         Ok(diesel::sql_query(
             "SELECT COUNT(CASE WHEN r.result IS NULL OR r.result IN ('line', 'same', 'flag') THEN 1 END) > 0
                     OR COUNT(CASE WHEN r.result IN ('error', 'interrupted') THEN 1 END) >= ?2 AS found

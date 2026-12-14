@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,9 @@ use serde_json::{json, Value};
 
 use crate::error::{anyhow, bail, Context, Result};
 use crate::local::native_store::{self, NativeStore};
+pub(crate) use orx_system::icon_schema::{
+    nullable_agent_icon_schema, nullable_project_icon_schema,
+};
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -36,83 +40,6 @@ pub fn harness_of(id: &str) -> Option<&'static str> {
         "codex" => Some("codex"),
         _ => None,
     }
-}
-
-pub(crate) fn project_icon_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    let root = generator
-        .settings()
-        .definitions_path
-        .trim_end_matches('/')
-        .to_owned();
-    let color = json!({ "$ref": format!("#{root}/AgentIconColor") });
-    let definitions = generator.definitions_mut();
-    definitions.insert(
-        "AgentIconColor".into(),
-        json!({
-            "type": "string",
-            "enum": ["gray", "red", "orange", "amber", "green", "teal", "blue", "indigo", "purple", "pink"],
-        }),
-    );
-    let mark = |key: &str, schema: Value| json!({ "type": "object", "properties": { key: schema }, "required": [key] });
-    definitions.insert(
-        "AgentIcon".into(),
-        json!({
-            "allOf": [
-                { "type": "object", "properties": { "color": color } },
-                { "anyOf": [
-                    mark("brand", json!({ "const": true })),
-                    mark("glyph", json!({ "type": "string" })),
-                    mark("emoji", json!({ "type": "string" })),
-                    mark("image", json!({
-                        "type": "object",
-                        "properties": {
-                            "type": { "type": "string", "enum": ["image/webp", "image/png"] },
-                            "data": { "type": "string" },
-                        },
-                        "required": ["type", "data"],
-                    })),
-                ] },
-            ],
-        }),
-    );
-    definitions.insert(
-        "ProjectIcon".into(),
-        json!({
-            "anyOf": [
-                { "$ref": format!("#{root}/AgentIcon") },
-                {
-                    "type": "object",
-                    "properties": { "color": color, "file": { "type": "string" } },
-                    "required": ["file"],
-                },
-            ],
-        }),
-    );
-    schemars::Schema::new_ref(format!("#{root}/ProjectIcon"))
-}
-
-pub(crate) fn agent_icon_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-    let root = generator
-        .settings()
-        .definitions_path
-        .trim_end_matches('/')
-        .to_owned();
-    project_icon_schema(generator);
-    schemars::Schema::new_ref(format!("#{root}/AgentIcon"))
-}
-
-pub(crate) fn nullable_agent_icon_schema(
-    generator: &mut schemars::SchemaGenerator,
-) -> schemars::Schema {
-    let icon = agent_icon_schema(generator);
-    schemars::json_schema!({ "anyOf": [icon, { "type": "null" }] })
-}
-
-pub(crate) fn nullable_project_icon_schema(
-    generator: &mut schemars::SchemaGenerator,
-) -> schemars::Schema {
-    let icon = project_icon_schema(generator);
-    schemars::json_schema!({ "anyOf": [icon, { "type": "null" }] })
 }
 
 pub fn validate_icon(icon: &Value) -> Result<()> {

@@ -9,7 +9,7 @@ use crate::engine::handle::Handle;
 use crate::error::{anyhow, Result};
 use crate::jobs::BackendDescriptor;
 
-pub(crate) const SOURCE_IDLE_MINUTES: i64 = 60;
+pub(crate) use crate::store::SOURCE_IDLE_MINUTES;
 const HOST_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) type SourceCache = (Option<String>, bool);

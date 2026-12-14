@@ -33,56 +33,7 @@ use clock::Clock;
 use handle::Handle;
 pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Phase {
-    Submitting,
-    Starting,
-    Running,
-    Done,
-    Failed,
-    Cancelled,
-    Lost,
-}
-
-impl Phase {
-    pub fn parse(status: &str) -> Option<Self> {
-        Some(match status {
-            "submitting" => Self::Submitting,
-            "starting" => Self::Starting,
-            "running" => Self::Running,
-            "done" => Self::Done,
-            "failed" => Self::Failed,
-            "cancelled" => Self::Cancelled,
-            "lost" => Self::Lost,
-            _ => return None,
-        })
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Submitting => "submitting",
-            Self::Starting => "starting",
-            Self::Running => "running",
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-            Self::Lost => "lost",
-        }
-    }
-
-    fn rank(self) -> u8 {
-        match self {
-            Self::Submitting => 0,
-            Self::Starting => 1,
-            Self::Running => 2,
-            Self::Done | Self::Failed | Self::Cancelled | Self::Lost => 3,
-        }
-    }
-
-    pub fn is_terminal(self) -> bool {
-        self.rank() == 3
-    }
-}
+pub use crate::store::Phase;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Observation {

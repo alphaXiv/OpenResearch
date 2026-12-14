@@ -253,6 +253,12 @@ impl WorkspaceState {
     }
 }
 
+impl orx_store::StoredWorkspace for GlobalWorkspaceState {
+    fn from_stored(json: serde_json::Value) -> Option<Self> {
+        Self::from_stored(json)
+    }
+}
+
 impl GlobalWorkspaceState {
     pub fn validate(&self) -> Result<()> {
         if !self.last_location.as_deref().is_none_or(valid_location)

@@ -2,6 +2,7 @@ pub mod askpass;
 mod ssh;
 
 #[cfg(unix)]
+use crate::store::StoreExt;
 pub(crate) use orx_system::host_binary::local_binary;
 pub(crate) use ssh::read_stderr;
 

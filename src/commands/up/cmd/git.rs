@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use axum::http::StatusCode;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

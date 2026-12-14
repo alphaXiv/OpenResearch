@@ -5,7 +5,11 @@ use serde::Serialize;
 use super::{now_ms, schema, Store};
 use crate::error::{Context, Result};
 
-const SOURCE_SWEEP_DELAY_MS: i64 = (crate::jobs::ssh::cleanup::SOURCE_IDLE_MINUTES + 1) * 60 * 1000;
+pub const SOURCE_IDLE_MINUTES: i64 = 60;
+
+const SOURCE_SWEEP_DELAY_MS: i64 = (SOURCE_IDLE_MINUTES + 1) * 60 * 1000;
+
+pub type HostRootRow = (String, String, serde_json::Value, Option<serde_json::Value>);
 
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -21,7 +25,7 @@ pub struct SshHostTest {
 }
 
 impl Store {
-    pub(crate) fn schedule_source_sweep(&self, host: &str, root: Option<&str>) -> Result<()> {
+    pub fn schedule_source_sweep(&self, host: &str, root: Option<&str>) -> Result<()> {
         use schema::host_roots;
         let due_at = now_ms() + SOURCE_SWEEP_DELAY_MS;
         let tx = self.begin_immediate()?;
@@ -39,7 +43,7 @@ impl Store {
         tx.commit()
     }
 
-    pub(crate) fn due_source_sweeps(&self) -> Result<Vec<(String, Option<String>)>> {
+    pub fn due_source_sweeps(&self) -> Result<Vec<(String, Option<String>)>> {
         use schema::host_roots;
         Ok(host_roots::table
             .filter(host_roots::sweep_due_at.le(now_ms()))
@@ -50,7 +54,7 @@ impl Store {
             .collect())
     }
 
-    pub(crate) fn finish_source_sweep(&self, host: &str, root: Option<&str>) -> Result<()> {
+    pub fn finish_source_sweep(&self, host: &str, root: Option<&str>) -> Result<()> {
         use schema::host_roots;
         let tx = self.begin_immediate()?;
         diesel::update(host_roots::table.find((host, root.unwrap_or_default())))
@@ -115,28 +119,20 @@ impl Store {
             .collect()
     }
 
-    pub(crate) fn host_auth(&self, alias: &str) -> Result<crate::engine::transport::AuthState> {
+    pub fn host_auth_json(&self, alias: &str) -> Result<Option<serde_json::Value>> {
         use schema::hosts as h;
         let auth: Option<Option<serde_json::Value>> = h::table
             .find(alias)
             .select(h::auth)
             .first(&mut *self.conn())
             .optional()?;
-        Ok(auth
-            .flatten()
-            .map(serde_json::from_value)
-            .transpose()?
-            .unwrap_or_default())
+        Ok(auth.flatten())
     }
 
-    pub(crate) fn save_host_auth(
-        &self,
-        alias: &str,
-        state: &crate::engine::transport::AuthState,
-    ) -> Result<()> {
+    pub fn save_host_auth_json(&self, alias: &str, state: serde_json::Value) -> Result<()> {
         use schema::hosts as h;
         diesel::insert_into(h::table)
-            .values((h::alias.eq(alias), h::auth.eq(serde_json::to_value(state)?)))
+            .values((h::alias.eq(alias), h::auth.eq(state)))
             .on_conflict(h::alias)
             .do_update()
             .set(h::auth.eq(excluded(h::auth)))
@@ -173,58 +169,33 @@ impl Store {
         Ok(())
     }
 
-    pub fn host_roots(&self) -> Result<Vec<(String, String, crate::engine::transport::HostState)>> {
-        use crate::engine::transport::{AuthState, HostState, Status};
+    pub fn host_roots_json(&self) -> Result<Vec<HostRootRow>> {
         use schema::{host_roots as r, hosts as h};
-        let rows: Vec<(String, String, serde_json::Value, Option<serde_json::Value>)> = r::table
+        Ok(r::table
             .inner_join(h::table)
             .filter(r::state.is_not_null())
             .order((r::alias, r::root))
             .select((r::alias, r::root, r::state.assume_not_null(), h::auth))
-            .load(&mut *self.conn())?;
-        rows.into_iter()
-            .map(|(alias, root, state, auth)| {
-                let mut state: HostState = serde_json::from_value(state)?;
-                let auth: Option<AuthState> = auth.map(serde_json::from_value).transpose()?;
-                if let Some((since, cause)) = auth.and_then(|auth| auth.blocked) {
-                    state.status = Status::NeedsAuth;
-                    state.since_ms = since;
-                    state.cause = Some(cause);
-                    state.next_retry_ms = None;
-                }
-                Ok((alias, root, state))
-            })
-            .collect()
+            .load(&mut *self.conn())?)
     }
 
-    pub(crate) fn host_root(
-        &self,
-        alias: &str,
-        root: &str,
-    ) -> Result<Option<crate::engine::transport::HostState>> {
+    pub fn host_root_json(&self, alias: &str, root: &str) -> Result<Option<serde_json::Value>> {
         use schema::host_roots as r;
         let state: Option<Option<serde_json::Value>> = r::table
             .find((alias, root))
             .select(r::state)
             .first(&mut *self.conn())
             .optional()?;
-        Ok(state.flatten().map(serde_json::from_value).transpose()?)
+        Ok(state.flatten())
     }
 
-    pub fn save_host_root(
+    pub fn save_host_root_json(
         &self,
         alias: &str,
         root: &str,
-        state: &crate::engine::transport::HostState,
+        state: serde_json::Value,
     ) -> Result<()> {
-        use crate::engine::transport::Status;
         use schema::host_roots as r;
-        let mut state = state.clone();
-        if state.status == Status::NeedsAuth {
-            state.status = Status::Idle;
-            state.cause = None;
-        }
-        let state = serde_json::to_value(state)?;
         let tx = self.begin_immediate()?;
         self.ensure_host(alias)?;
         diesel::insert_into(r::table)
@@ -236,7 +207,7 @@ impl Store {
         tx.commit()
     }
 
-    pub(crate) fn forget_host_state(&self, alias: &str) -> Result<()> {
+    pub fn forget_host_state(&self, alias: &str) -> Result<()> {
         use schema::{host_roots as r, hosts as h};
         let tx = self.begin_immediate()?;
         diesel::update(r::table.filter(r::alias.eq(alias)))

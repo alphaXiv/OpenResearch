@@ -19,7 +19,7 @@ enum SearchScope {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(rename = "ChatSearchQuery")]
-pub(crate) struct SearchRequest {
+pub struct SearchRequest {
     q: String,
     scope: SearchScope,
     session_id: Option<String>,
@@ -34,7 +34,7 @@ enum SearchFilter {
     All,
 }
 
-pub(crate) struct SearchQuery {
+pub struct SearchQuery {
     terms: Vec<String>,
     filter: SearchFilter,
     limit: usize,
@@ -42,7 +42,7 @@ pub(crate) struct SearchQuery {
 }
 
 impl SearchRequest {
-    pub(crate) fn prepare(self) -> Result<SearchQuery> {
+    pub fn prepare(self) -> Result<SearchQuery> {
         if self.q.chars().count() > 256 {
             return Err(anyhow!("Search is limited to 256 characters."));
         }
@@ -82,17 +82,17 @@ impl SearchRequest {
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(rename = "ChatSearchPage")]
-pub(crate) struct SearchPage {
-    pub(crate) hits: Vec<SearchHit>,
-    pub(crate) cursor: Option<String>,
-    pub(crate) requires_longer_query: bool,
+pub struct SearchPage {
+    pub hits: Vec<SearchHit>,
+    pub cursor: Option<String>,
+    pub requires_longer_query: bool,
 }
 
 #[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(rename = "ChatSearchHit")]
-pub(crate) struct SearchHit {
-    pub(crate) session_id: String,
+pub struct SearchHit {
+    pub session_id: String,
     project_id: String,
     message_id: String,
     part_id: Option<String>,
@@ -102,7 +102,7 @@ pub(crate) struct SearchHit {
     chat_title: Option<String>,
     archived: bool,
     on_active_branch: bool,
-    pub(crate) snippet: String,
+    pub snippet: String,
 }
 
 #[derive(QueryableByName)]
@@ -144,7 +144,7 @@ struct SearchPart {
 }
 
 impl Store {
-    pub(crate) fn search_chat_messages(&self, query: &SearchQuery) -> Result<SearchPage> {
+    pub fn search_chat_messages(&self, query: &SearchQuery) -> Result<SearchPage> {
         self.conn().transaction::<_, crate::error::Error, _>(|conn| {
         let mut page = SearchPage {
             hits: Vec::new(),

@@ -12,14 +12,14 @@ use diesel::sql_types::{Bool, Text};
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
-use super::{data_dir, import};
-use crate::data_dir::require_owner;
+use super::data_dir;
+use super::data_dir::require_owner;
 use crate::error::{anyhow, bail, Context, Result};
 
-pub(crate) const STORE_FILE: &str = "store.db";
-pub(crate) const IMPORTING_STORE_FILE: &str = "store.db.import";
-pub(crate) const LEGACY_STORE_FILE: &str = "orx.db";
-pub(super) const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
+pub const STORE_FILE: &str = "store.db";
+pub const IMPORTING_STORE_FILE: &str = "store.db.import";
+pub const LEGACY_STORE_FILE: &str = "orx.db";
+pub const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
@@ -27,7 +27,7 @@ static MIGRATED: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 pub struct Store {
     conn: RefCell<SqliteConnection>,
-    pub(super) data_dir: PathBuf,
+    pub data_dir: PathBuf,
 }
 
 #[must_use = "a transaction rolls back unless it is committed"]
@@ -59,7 +59,7 @@ impl Drop for Transaction<'_> {
     }
 }
 
-pub(crate) fn is_db_locked(error: &crate::error::Error) -> bool {
+pub fn is_db_locked(error: &crate::error::Error) -> bool {
     error.chain().any(|cause| {
         matches!(
             cause.downcast_ref::<DieselError>(),
@@ -75,7 +75,7 @@ fn path_text(path: &Path) -> Result<&str> {
         .ok_or_else(|| anyhow!("The data directory {} is not valid UTF-8.", path.display()))
 }
 
-pub(super) fn read_only_uri(db: &Path) -> Result<String> {
+pub fn read_only_uri(db: &Path) -> Result<String> {
     let absolute = crate::paths::absolute(db)
         .with_context(|| format!("Could not find the full path of {}", db.display()))?;
     let text = path_text(&absolute)?;
@@ -89,7 +89,7 @@ pub(super) fn read_only_uri(db: &Path) -> Result<String> {
     Ok(format!("file://{root}{escaped}?mode=ro"))
 }
 
-pub(super) fn establish(url: &str, path: &Path) -> Result<SqliteConnection> {
+pub fn establish(url: &str, path: &Path) -> Result<SqliteConnection> {
     let mut conn = SqliteConnection::establish(url)
         .with_context(|| format!("Could not open {}", path.display()))?;
     conn.batch_execute(&format!(
@@ -100,7 +100,7 @@ pub(super) fn establish(url: &str, path: &Path) -> Result<SqliteConnection> {
     Ok(conn)
 }
 
-pub(super) fn connect(path: &Path) -> Result<SqliteConnection> {
+pub fn connect(path: &Path) -> Result<SqliteConnection> {
     let opened_at = Instant::now();
     let mut conn = establish(path_text(path)?, path)?;
     let mut delay = Duration::from_millis(1);
@@ -163,7 +163,7 @@ fn require_known_migrations(conn: &mut SqliteConnection, path: &Path) -> Result<
     Ok(())
 }
 
-pub(super) fn migrate(conn: &mut SqliteConnection, path: &Path) -> Result<()> {
+pub fn migrate(conn: &mut SqliteConnection, path: &Path) -> Result<()> {
     require_known_migrations(conn, path)?;
     conn.run_pending_migrations(MIGRATIONS).map_err(|error| {
         anyhow!(
@@ -175,44 +175,47 @@ pub(super) fn migrate(conn: &mut SqliteConnection, path: &Path) -> Result<()> {
 }
 
 impl Store {
-    pub(crate) fn data_dir(&self) -> &Path {
+    pub fn data_dir(&self) -> &Path {
         &self.data_dir
     }
 
-    pub(crate) fn conn(&self) -> RefMut<'_, SqliteConnection> {
+    pub fn conn(&self) -> RefMut<'_, SqliteConnection> {
         self.conn.borrow_mut()
     }
 
-    pub(super) fn wrap(conn: SqliteConnection, data_dir: PathBuf) -> Self {
+    pub fn wrap(conn: SqliteConnection, data_dir: PathBuf) -> Self {
         Self {
             conn: RefCell::new(conn),
             data_dir,
         }
     }
 
-    pub(super) fn into_conn(self) -> SqliteConnection {
+    pub fn into_conn(self) -> SqliteConnection {
         self.conn.into_inner()
     }
 
-    pub fn open() -> Result<Self> {
-        Self::open_at(data_dir())
+    pub fn open_with(import: impl FnOnce(&Path) -> Result<()>) -> Result<Self> {
+        Self::open_at_with(data_dir(), import)
     }
 
-    pub(crate) fn open_read_only(dir: PathBuf) -> Result<Self> {
+    pub fn open_read_only_with(
+        dir: PathBuf,
+        import: impl FnOnce(&Path) -> Result<()>,
+    ) -> Result<Self> {
         require_owner()?;
         let db = dir.join(STORE_FILE);
         let exists = db
             .try_exists()
             .with_context(|| format!("Could not read {}", db.display()))?;
         if !exists {
-            return Self::open_at(dir);
+            return Self::open_at_with(dir, import);
         }
         let mut conn = establish(&read_only_uri(&db)?, &db)?;
         require_known_migrations(&mut conn, &db)?;
         Ok(Self::wrap(conn, dir))
     }
 
-    pub fn open_at(dir: PathBuf) -> Result<Self> {
+    pub fn open_at_with(dir: PathBuf, import: impl FnOnce(&Path) -> Result<()>) -> Result<Self> {
         require_owner()?;
         crate::paths::create_dir_all(&dir)?;
         #[cfg(unix)]
@@ -227,7 +230,7 @@ impl Store {
         })?;
         let fresh = !migrated.contains(&dir);
         if fresh {
-            import::prepare(&dir)?;
+            import(&dir)?;
         }
         let mut conn = connect(&db)?;
         if fresh {

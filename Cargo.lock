@@ -2889,6 +2889,7 @@ dependencies = [
  "orx-host-proto",
  "orx-keep",
  "orx-signals",
+ "orx-store",
  "orx-system",
  "orx-test-support",
  "pbkdf2",
@@ -2999,10 +3000,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "orx-store"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "diesel",
+ "diesel_migrations",
+ "fd-lock",
+ "orx-host-proto",
+ "orx-signals",
+ "orx-system",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "uuid",
+]
+
+[[package]]
 name = "orx-system"
 version = "0.2.32"
 dependencies = [
  "anyhow",
+ "clap",
  "dirs 5.0.1",
  "fd-lock",
  "libc",

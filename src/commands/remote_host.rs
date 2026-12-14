@@ -1,5 +1,6 @@
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 
+use crate::store::StoreExt;
 use std::collections::HashSet;
 use std::fs::{File, OpenOptions};
 use std::path::{Path, PathBuf};

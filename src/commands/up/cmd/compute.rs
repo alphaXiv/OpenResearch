@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use serde_json::Value;
 
 use super::{Command, Cx, Method};

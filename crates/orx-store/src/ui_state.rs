@@ -6,13 +6,12 @@ use std::collections::BTreeMap;
 use super::rows::Lossy;
 use super::{schema, Store};
 use crate::error::Result;
-use crate::workspace_state::GlobalWorkspaceState;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredAgentSelection {
     pub profile: Option<String>,
-    #[schemars(with = "crate::local::harness::HarnessId")]
+    #[schemars(with = "orx_system::ids::HarnessId")]
     pub harness: String,
     pub model: Option<String>,
     pub service_tier: Option<String>,
@@ -50,13 +49,16 @@ impl RunBannerLevel {
 #[diesel(table_name = schema::ui_state, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 #[schemars(rename = "UiState")]
-pub struct StoredUiState {
+pub struct StoredUiState<W = serde_json::Value>
+where
+    Option<W>: From<Lossy<serde_json::Value>>,
+{
     pub onboarding_completed: bool,
     pub tour_completed: bool,
     #[diesel(deserialize_as = Lossy<Option<StoredAgentSelection>>)]
     pub preferred_agent: Option<StoredAgentSelection>,
     #[diesel(column_name = workspace_state_json, deserialize_as = Lossy<serde_json::Value>)]
-    pub workspace: Option<GlobalWorkspaceState>,
+    pub workspace: Option<W>,
     pub nested_delegation: bool,
     pub opencode_free_models: bool,
     pub opencode_review_model: Option<String>,
@@ -78,7 +80,7 @@ pub struct StoredUiState {
     pub seen_nudges: Vec<String>,
     pub created_at: Option<i64>,
     pub status_for_new_chats: bool,
-    #[schemars(schema_with = "crate::local::agent_profiles::nullable_agent_icon_schema")]
+    #[schemars(schema_with = "orx_system::icon_schema::nullable_agent_icon_schema")]
     pub machine_icon: Option<serde_json::Value>,
     #[diesel(deserialize_as = Lossy<BTreeMap<String, String>>)]
     pub machine_names: BTreeMap<String, String>,
@@ -121,9 +123,19 @@ impl From<Lossy<Self>> for Option<StoredAgentSelection> {
     }
 }
 
-impl From<Lossy<serde_json::Value>> for Option<GlobalWorkspaceState> {
+pub trait StoredWorkspace: Sized {
+    fn from_stored(json: serde_json::Value) -> Option<Self>;
+}
+
+impl StoredWorkspace for serde_json::Value {
+    fn from_stored(json: serde_json::Value) -> Option<Self> {
+        Some(json)
+    }
+}
+
+impl<W: StoredWorkspace> From<Lossy<serde_json::Value>> for Option<W> {
     fn from(json: Lossy<serde_json::Value>) -> Self {
-        GlobalWorkspaceState::from_stored(json.0)
+        W::from_stored(json.0)
     }
 }
 
@@ -140,10 +152,14 @@ impl From<Lossy<Self>> for BTreeMap<String, String> {
 }
 
 impl Store {
-    pub fn ui_state(&self) -> Result<StoredUiState> {
+    pub fn ui_state_raw(&self) -> Result<StoredUiState> {
+        self.ui_state_as()
+    }
+
+    pub fn ui_state_as<W: StoredWorkspace + 'static>(&self) -> Result<StoredUiState<W>> {
         Ok(schema::ui_state::table
             .find(1)
-            .select(StoredUiState::as_select())
+            .select(StoredUiState::<W>::as_select())
             .first(&mut *self.conn())?)
     }
 

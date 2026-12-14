@@ -7,9 +7,9 @@ repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store"]
 
 [workspace.package]
 version = "0.2.32"
@@ -142,6 +142,7 @@ orx-host-proto = { path = "crates/orx-host-proto" }
 orx-keep = { path = "crates/orx-keep" }
 orx-signals = { path = "crates/orx-signals" }
 orx-system = { path = "crates/orx-system" }
+orx-store = { path = "crates/orx-store" }
 sha2 = "0.10"
 hmac = "0.12"
 # Import the Overleaf editor session cookie from a local browser store, so the

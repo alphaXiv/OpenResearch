@@ -1,5 +1,6 @@
 pub(crate) mod harness;
 
+use crate::store::StoreExt;
 use std::io::IsTerminal;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -56,6 +57,7 @@ fn flush_window() -> Duration {
     }
 }
 
+pub(crate) use orx_system::clock::iso8601_utc;
 pub(crate) use orx_system::settings::*;
 
 pub(crate) fn update_channel() -> crate::updates::ReleaseChannel {
@@ -420,28 +422,6 @@ fn build_payload(
     properties: serde_json::Value,
 ) -> serde_json::Value {
     build_payload_with_id(event, install_id, uuid::Uuid::new_v4(), properties)
-}
-
-pub(crate) fn iso8601_utc(ms: i64) -> String {
-    let ms = ms.max(0);
-    let secs = ms / 1000;
-    let millis = ms % 1000;
-    let days = secs.div_euclid(86_400);
-    let tod = secs.rem_euclid(86_400);
-    let (hh, mm, ss) = (tod / 3600, (tod % 3600) / 60, tod % 60);
-
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-
-    format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}.{millis:03}Z")
 }
 
 #[derive(Debug, PartialEq, Eq)]

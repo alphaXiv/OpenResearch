@@ -44,7 +44,7 @@ pub struct SubmittingRun<'a> {
     pub id: &'a str,
     pub experiment_id: &'a str,
     pub project_id: &'a str,
-    pub metadata: &'a crate::jobs::BackendDescriptor,
+    pub backend_json: serde_json::Value,
     pub command: &'a str,
     pub created_at: i64,
     pub commit_sha: Option<&'a str>,
@@ -140,7 +140,7 @@ pub struct EngineRunState {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum AfterQuit {
+pub enum AfterQuit {
     Reports,
     Continues,
     NeedsApp,
@@ -148,7 +148,7 @@ pub(crate) enum AfterQuit {
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, QueryableByName)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct PendingAgent {
+pub struct PendingAgent {
     #[diesel(sql_type = Text)]
     pub project_id: String,
     #[diesel(sql_type = Nullable<Text>)]
@@ -167,7 +167,7 @@ pub(crate) struct PendingAgent {
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct PendingRun {
+pub struct PendingRun {
     pub project_id: String,
     pub project: Option<String>,
     pub experiment_id: String,
@@ -179,7 +179,7 @@ pub(crate) struct PendingRun {
 }
 
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(crate) struct PendingWork {
+pub struct PendingWork {
     pub agents: Vec<PendingAgent>,
     pub runs: Vec<PendingRun>,
 }
@@ -223,7 +223,7 @@ impl Store {
         Ok(rows)
     }
 
-    pub(crate) fn pending_work(&self, working: &[String]) -> Result<PendingWork> {
+    pub fn pending_work(&self, working: &[String]) -> Result<PendingWork> {
         #[derive(QueryableByName)]
         struct RunWorkRow {
             #[diesel(sql_type = Text)]
@@ -276,8 +276,8 @@ impl Store {
         for row in rows {
             let status = row.status;
             let backend = row.backend;
-            let phase = crate::engine::Phase::parse(&status)
-                .ok_or_else(|| anyhow!("Unknown run status: {status}"))?;
+            let phase =
+                Phase::parse(&status).ok_or_else(|| anyhow!("Unknown run status: {status}"))?;
             let after_quit = match (phase.is_terminal(), backend.as_deref()) {
                 (true, _) if row.unreported => AfterQuit::Reports,
                 (true, _) => continue,
@@ -300,7 +300,7 @@ impl Store {
         Ok(PendingWork { agents, runs })
     }
 
-    pub fn count_active_runs(&self) -> Result<usize> {
+    pub fn count_active_runs_with(&self, files: &dyn crate::RunFiles) -> Result<usize> {
         use schema::runs;
         let active = runs::table
             .filter(runs::status.eq_any(["submitting", "starting", "running"]))
@@ -322,7 +322,7 @@ impl Store {
             if active.contains(entry.file_name().to_string_lossy().as_ref()) {
                 continue;
             }
-            if crate::jobs::localbox::orphaned_job_is_running(&entry.path()).unwrap_or(true) {
+            if files.job_is_running(&entry.path()).unwrap_or(true) {
                 count += 1;
             }
         }
@@ -405,7 +405,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn run_monitor_state(&self, run_id: &str) -> Result<Option<serde_json::Value>> {
+    pub fn run_monitor_state(&self, run_id: &str) -> Result<Option<serde_json::Value>> {
         use schema::runs;
         Ok(runs::table
             .find(run_id)
@@ -415,7 +415,7 @@ impl Store {
             .flatten())
     }
 
-    pub(crate) fn set_run_monitor_published(
+    pub fn set_run_monitor_published(
         &self,
         run_id: &str,
         published: &serde_json::Value,
@@ -439,7 +439,7 @@ impl Store {
     }
 
     pub fn insert_submitting_run(&self, run: SubmittingRun<'_>) -> Result<()> {
-        let backend_json = crate::engine::handle::backend_json(run.id, None, run.metadata)?;
+        let backend_json = run.backend_json;
         diesel::insert_into(schema::runs::table)
             .values((
                 schema::runs::id.eq(run.id),
@@ -461,7 +461,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn run_monitor_config(&self, run_id: &str) -> Result<Option<serde_json::Value>> {
+    pub fn run_monitor_config(&self, run_id: &str) -> Result<Option<serde_json::Value>> {
         let config: Option<Option<serde_json::Value>> = schema::runs::table
             .find(run_id)
             .select(schema::runs::monitor_config_json)
@@ -637,18 +637,17 @@ impl Store {
             == 1)
     }
 
-    pub fn record_run_handle(
+    pub fn record_run_handle_with(
         &self,
         run_id: &str,
         attempt: u32,
-        handle: &crate::engine::handle::Handle,
+        backend_json: impl FnOnce(&serde_json::Value) -> Result<serde_json::Value>,
     ) -> Result<bool> {
         let tx = self.begin_immediate()?;
         let run = self
             .get_run(run_id)?
             .ok_or_else(|| anyhow!("Run {run_id} not found"))?;
-        let metadata = crate::jobs::BackendDescriptor::from_value(&run.backend_json)?;
-        let json = crate::engine::handle::backend_json(run_id, Some(handle), &metadata)?;
+        let json = backend_json(&run.backend_json)?;
         let changed = diesel::sql_query(
             "UPDATE runs SET backend_json = ?3,
                status = CASE WHEN status = 'submitting' THEN 'starting' ELSE status END,
@@ -736,7 +735,7 @@ impl Store {
         Ok(accepted.map(|row| row.cancel_accepted_at))
     }
 
-    pub(crate) fn record_rules(
+    pub fn record_rules(
         &self,
         run: &StoredRun,
         counts: &serde_json::Value,
@@ -788,7 +787,7 @@ impl Store {
         Ok(accepted)
     }
 
-    pub(crate) fn run_stop(&self, run_id: &str) -> Result<Option<StopContext>> {
+    pub fn run_stop(&self, run_id: &str) -> Result<Option<StopContext>> {
         use schema::runs as r;
         let row: Option<(Option<serde_json::Value>, Option<i64>)> = r::table
             .find(run_id)
@@ -804,7 +803,7 @@ impl Store {
         Ok(Some(stop))
     }
 
-    pub(crate) fn runs_ended_since(&self, since: i64) -> Result<Vec<StoredRun>> {
+    pub fn runs_ended_since(&self, since: i64) -> Result<Vec<StoredRun>> {
         use schema::runs;
         let rows = runs::table
             .filter(runs::ended_at.ge(since))
@@ -877,5 +876,56 @@ fn serialize_public_backend<S: serde::Serializer>(
 }
 
 pub fn is_terminal_status(status: &str) -> bool {
-    crate::engine::Phase::parse(status).is_some_and(crate::engine::Phase::is_terminal)
+    Phase::parse(status).is_some_and(Phase::is_terminal)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Submitting,
+    Starting,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+    Lost,
+}
+
+impl Phase {
+    pub fn parse(status: &str) -> Option<Self> {
+        Some(match status {
+            "submitting" => Self::Submitting,
+            "starting" => Self::Starting,
+            "running" => Self::Running,
+            "done" => Self::Done,
+            "failed" => Self::Failed,
+            "cancelled" => Self::Cancelled,
+            "lost" => Self::Lost,
+            _ => return None,
+        })
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Submitting => "submitting",
+            Self::Starting => "starting",
+            Self::Running => "running",
+            Self::Done => "done",
+            Self::Failed => "failed",
+            Self::Cancelled => "cancelled",
+            Self::Lost => "lost",
+        }
+    }
+
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::Submitting => 0,
+            Self::Starting => 1,
+            Self::Running => 2,
+            Self::Done | Self::Failed | Self::Cancelled | Self::Lost => 3,
+        }
+    }
+
+    pub fn is_terminal(self) -> bool {
+        self.rank() == 3
+    }
 }

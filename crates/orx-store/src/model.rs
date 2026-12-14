@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::store::schema::{local_experiments, local_projects};
+use crate::schema::{local_experiments, local_projects};
 
 #[derive(
     Debug,
@@ -29,7 +29,7 @@ pub struct LocalProject {
     pub paper_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[diesel(column_name = icon_json)]
-    #[schemars(schema_with = "crate::local::agent_profiles::project_icon_schema")]
+    #[schemars(schema_with = "orx_system::icon_schema::project_icon_schema")]
     pub icon: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[diesel(column_name = proposal_id)]
@@ -48,11 +48,11 @@ impl LocalProject {
     }
 
     pub fn is_scratch(&self) -> bool {
-        std::path::Path::new(&self.repo_path).starts_with(super::projects::scratch_root())
+        std::path::Path::new(&self.repo_path).starts_with(scratch_root())
     }
 
     pub fn is_unnamed_scratch(&self) -> bool {
-        self.is_scratch() && self.name == super::projects::UNNAMED_SCRATCH
+        self.is_scratch() && self.name == UNNAMED_SCRATCH
     }
 
     pub fn github_url(&self) -> Option<String> {
@@ -108,3 +108,9 @@ impl LocalExperiment {
         }
     }
 }
+
+pub fn scratch_root() -> std::path::PathBuf {
+    crate::data_dir().join("scratch")
+}
+
+pub const UNNAMED_SCRATCH: &str = "No project";

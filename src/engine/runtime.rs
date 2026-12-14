@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::collections::HashMap;
 use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -1546,7 +1547,11 @@ impl Commands for Runtime {
                 id: &submission.run_id,
                 experiment_id: &submission.experiment.id,
                 project_id: &submission.experiment.project_id,
-                metadata: &metadata,
+                backend_json: crate::engine::handle::backend_json(
+                    &submission.run_id,
+                    None,
+                    &metadata,
+                )?,
                 command: &submission.command,
                 created_at: crate::store::now_ms(),
                 commit_sha: Some(&submission.source.revision),

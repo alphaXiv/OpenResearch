@@ -9,14 +9,14 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 pub const WATCH_FLAG: &str = "watch_flag";
-pub(crate) const FLAG_DELIVERY_UNCONFIRMED: &str =
+pub const FLAG_DELIVERY_UNCONFIRMED: &str =
     "The chat turn was accepted without confirming that the flag reached the agent";
 
-pub(crate) fn flag_ask_dedupe(request: Option<&str>) -> String {
+pub fn flag_ask_dedupe(request: Option<&str>) -> String {
     format!("ask:{}", request.unwrap_or_default())
 }
 
-pub(crate) struct NewFlag {
+pub struct NewFlag {
     pub run_id: String,
     pub body: Value,
     pub wakes: Vec<(String, String)>,
@@ -25,7 +25,7 @@ pub(crate) struct NewFlag {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Raise {
+pub enum Raise {
     Raised,
     Stopped,
     Repeated,
@@ -33,7 +33,7 @@ pub(crate) enum Raise {
 }
 
 #[derive(Debug, Clone, Queryable)]
-pub(crate) struct FlagEvent {
+pub struct FlagEvent {
     pub seq: i64,
     pub kind: String,
     pub at: i64,
@@ -41,7 +41,7 @@ pub(crate) struct FlagEvent {
 }
 
 #[derive(Debug, Clone, QueryableByName)]
-pub(crate) struct FlagWake {
+pub struct FlagWake {
     #[diesel(sql_type = BigInt)]
     pub id: i64,
     #[diesel(sql_type = Text)]
@@ -76,14 +76,14 @@ struct Admitted {
     ended: bool,
 }
 
-pub(crate) struct FlagChoice {
+pub struct FlagChoice {
     pub run_id: String,
     pub body: Value,
     pub wakes: Vec<(String, String)>,
 }
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum Chosen {
+pub enum Chosen {
     Recorded,
     Repeated,
     Settled,
@@ -93,7 +93,7 @@ fn settles(event: &FlagEvent) -> bool {
     event.kind == "choice" && matches!(event.body["c"].as_str(), Some("keep" | "stop"))
 }
 
-pub(super) fn open_flag(events: &[FlagEvent]) -> Option<&str> {
+pub fn open_flag(events: &[FlagEvent]) -> Option<&str> {
     let settled: BTreeSet<&str> = events
         .iter()
         .filter(|event| settles(event))
@@ -108,7 +108,7 @@ pub(super) fn open_flag(events: &[FlagEvent]) -> Option<&str> {
 }
 
 impl Store {
-    pub(crate) fn retire_unadmitted_flag_wakes(&self, now: i64) -> Result<()> {
+    pub fn retire_unadmitted_flag_wakes(&self, now: i64) -> Result<()> {
         diesel::sql_query(
             "UPDATE run_notices AS n SET retired_at = ?1, client_turn_id = NULL,
                     next_delivery_at = NULL, delivery_error = NULL
@@ -141,7 +141,13 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn admit_flag_wakes(&self, chat: &str, turn: &str, now: i64) -> Result<Vec<String>> {
+    pub fn admit_flag_wakes_with(
+        &self,
+        chat: &str,
+        turn: &str,
+        now: i64,
+        wake: impl Fn(&StoredRun, &serde_json::Value) -> String,
+    ) -> Result<Vec<String>> {
         self.retire_unadmitted_flag_wakes(now)?;
         diesel::sql_query(format!(
             "UPDATE run_notices AS n SET client_turn_id = NULL
@@ -179,7 +185,7 @@ impl Store {
                     .into_iter()
                     .find(|event| event.kind == "flag" && event.body["id"] == flag)
                     .ok_or_else(|| anyhow!("Run {} has no flag {flag}", run.id))?;
-                body = crate::engine::flags::wake(&run, &event.body, true);
+                body = wake(&run, &event.body);
                 diesel::update(run_notices::table.find(id))
                     .set(run_notices::body.eq(&body))
                     .execute(&mut *self.conn())?;
@@ -189,7 +195,7 @@ impl Store {
         Ok(bodies)
     }
 
-    pub(crate) fn run_flag_events(&self, run_id: &str) -> Result<Vec<FlagEvent>> {
+    pub fn run_flag_events(&self, run_id: &str) -> Result<Vec<FlagEvent>> {
         Ok(run_monitor_events::table
             .filter(run_monitor_events::run_id.eq(run_id))
             .filter(run_monitor_events::kind.eq_any(["flag", "choice", "noted"]))
@@ -203,7 +209,7 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub(super) fn append_monitor_event(
+    pub fn append_monitor_event(
         &self,
         run_id: &str,
         kind: &str,
@@ -223,12 +229,12 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn record_revision(&self, run_id: &str, turn: &str) -> Result<()> {
+    pub fn record_revision(&self, run_id: &str, turn: &str) -> Result<()> {
         let body = serde_json::json!({"turnId": turn});
         self.append_monitor_event(run_id, "revision", now_ms(), &body)
     }
 
-    pub(crate) fn run_revising(&self, run: &StoredRun) -> Result<bool> {
+    pub fn run_revising(&self, run: &StoredRun) -> Result<bool> {
         use schema::run_monitor_events as e;
         if run.status != "cancelled" {
             return Ok(false);
@@ -258,7 +264,7 @@ impl Store {
         .found)
     }
 
-    pub(crate) fn run_flag_wakes(&self, run_id: &str) -> Result<Vec<FlagWake>> {
+    pub fn run_flag_wakes(&self, run_id: &str) -> Result<Vec<FlagWake>> {
         Ok(diesel::sql_query(
             "SELECT n.chat_session_id, n.dedupe, n.client_turn_id IS NOT NULL AS claimed,
                     n.delivered_at IS NOT NULL AS delivered,
@@ -273,7 +279,7 @@ impl Store {
         .load(&mut *self.conn())?)
     }
 
-    pub(crate) fn flag_wake_runs_for_turn(&self, turn_id: &str) -> Result<Vec<String>> {
+    pub fn flag_wake_runs_for_turn(&self, turn_id: &str) -> Result<Vec<String>> {
         let rows = diesel::sql_query(
             "SELECT DISTINCT n.run_id AS id FROM chat_turns t
              JOIN run_notices n ON n.chat_session_id = t.session_id AND n.client_turn_id = t.client_turn_id
@@ -284,7 +290,7 @@ impl Store {
         Ok(rows.into_iter().map(|row| row.id).collect())
     }
 
-    pub(super) fn confirm_flag_wake_delivery(&self, turn_id: &str, now: i64) -> Result<()> {
+    pub fn confirm_flag_wake_delivery(&self, turn_id: &str, now: i64) -> Result<()> {
         diesel::sql_query(
             "UPDATE run_notices SET delivered_at = ?2, next_delivery_at = NULL
              WHERE kind = 'watch_flag' AND delivered_at IS NULL AND retired_at IS NULL
@@ -298,12 +304,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn reattach_flag_wakes(
-        &self,
-        chat: &str,
-        previous: &str,
-        recovery: &str,
-    ) -> Result<()> {
+    pub fn reattach_flag_wakes(&self, chat: &str, previous: &str, recovery: &str) -> Result<()> {
         diesel::update(
             run_notices::table
                 .filter(run_notices::kind.eq(WATCH_FLAG))
@@ -323,7 +324,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn retire_unconfirmed_flag_wakes(
+    pub fn retire_unconfirmed_flag_wakes(
         &self,
         chat: Option<&str>,
         now: i64,
@@ -348,7 +349,7 @@ impl Store {
         Ok(rows.into_iter().map(|row| row.id).collect())
     }
 
-    pub(crate) fn flag_follow_up_runs(&self, turn: Option<(&str, &str)>) -> Result<Vec<String>> {
+    pub fn flag_follow_up_runs(&self, turn: Option<(&str, &str)>) -> Result<Vec<String>> {
         let (chat, client_turn_id) = turn.unzip();
         let rows = diesel::sql_query(
             "SELECT DISTINCT n.run_id AS id FROM run_notices n
@@ -377,7 +378,7 @@ impl Store {
         Ok(rows.into_iter().map(|row| row.id).collect())
     }
 
-    pub(crate) fn queue_flag_follow_up(
+    pub fn queue_flag_follow_up(
         &self,
         run: &str,
         latest: &FlagWake,
@@ -419,7 +420,7 @@ impl Store {
         Ok(inserted)
     }
 
-    pub(crate) fn insert_flag_wake(
+    pub fn insert_flag_wake(
         &self,
         run: &str,
         chat: &str,
@@ -447,7 +448,7 @@ impl Store {
             == 1)
     }
 
-    pub(crate) fn pending_flag_review_runs(&self) -> Result<Vec<String>> {
+    pub fn pending_flag_review_runs(&self) -> Result<Vec<String>> {
         let rows = diesel::sql_query(
             "SELECT DISTINCT n.run_id AS id FROM run_notices n
              WHERE n.kind = 'watch_flag' AND n.retired_at IS NULL AND (
@@ -464,7 +465,7 @@ impl Store {
         Ok(rows.into_iter().map(|row| row.id).collect())
     }
 
-    pub(crate) fn append_flags<'a>(
+    pub fn append_flags<'a>(
         &self,
         flags: impl IntoIterator<Item = &'a NewFlag>,
         now: i64,
@@ -513,7 +514,7 @@ impl Store {
         Ok(raised)
     }
 
-    pub(crate) fn record_flag_choices(
+    pub fn record_flag_choices(
         &self,
         choices: &[FlagChoice],
         stop: Option<(&str, &StopContext)>,

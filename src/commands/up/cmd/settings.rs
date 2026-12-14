@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::collections::BTreeMap;
 use std::sync::atomic::Ordering;
 
@@ -1026,10 +1027,10 @@ impl Command for UiState {
     const PATH: &'static str = "/api/settings/ui-state";
     type Path = ();
     type Input = ();
-    type Output = StoredUiState;
+    type Output = StoredUiState<GlobalWorkspaceState>;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, (): (), (): ()) -> Result<StoredUiState, ApiError> {
+    async fn handle(cx: Cx, (): (), (): ()) -> Result<StoredUiState<GlobalWorkspaceState>, ApiError> {
         let mut preferences = Store::open()?.ui_state()?;
         if let Some(selection) = preferences.preferred_agent.as_mut() {
             if selection
@@ -1086,10 +1087,10 @@ impl Command for SetUiState {
     const PATH: &'static str = "/api/settings/ui-state";
     type Path = ();
     type Input = SetUiStateReq;
-    type Output = StoredUiState;
+    type Output = StoredUiState<GlobalWorkspaceState>;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, (): (), mut req: SetUiStateReq) -> Result<StoredUiState, ApiError> {
+    async fn handle(cx: Cx, (): (), mut req: SetUiStateReq) -> Result<StoredUiState<GlobalWorkspaceState>, ApiError> {
         let state = cx.app();
         let run_banner = req
             .run_banner
@@ -1173,7 +1174,7 @@ impl Command for SetUiState {
                 "Model sightings must be a JSON object of up to 512 KiB",
             ));
         }
-        let saved = tokio::task::spawn_blocking(move || -> Result<StoredUiState> {
+        let saved = tokio::task::spawn_blocking(move || -> Result<StoredUiState<GlobalWorkspaceState>> {
             let store = Store::open()?;
             let selection = req
                 .preferred_agent

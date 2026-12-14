@@ -1,5 +1,5 @@
---- a/src/store/schema.rs
-+++ b/src/store/schema.rs
+--- a/crates/orx-store/src/schema.rs
++++ b/crates/orx-store/src/schema.rs
 @@ -5,7 +5,7 @@
          id -> Text,
          session_id -> Text,

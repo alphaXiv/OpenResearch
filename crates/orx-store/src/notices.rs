@@ -2,16 +2,16 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
 use super::rows::IdRow;
-use super::{now_ms, schema, Store, WATCH_FLAG};
+use super::{now_ms, schema, Store, StoredRun, WATCH_FLAG};
 use crate::error::{anyhow, Result};
 
 pub const TERMINAL: &str = "terminal";
 
 pub const ATTENTION: &str = "attention";
 
-pub(crate) const INCOMPLETE_SIGNAL_NOTICE: &str = "signal-collection-incomplete";
+pub const INCOMPLETE_SIGNAL_NOTICE: &str = "signal-collection-incomplete";
 
-pub(crate) const SIGNAL_AVAILABILITY_PREFIX: &str = "\n\nSignal availability: ";
+pub const SIGNAL_AVAILABILITY_PREFIX: &str = "\n\nSignal availability: ";
 
 const SIGNAL_COLLECTION_FAILED: &str = "'s signal collection could not finish: ";
 
@@ -34,12 +34,12 @@ pub struct RunNotice {
 }
 
 impl RunNotice {
-    pub(crate) fn terminal_signal_details(run: &str, reason: &str) -> String {
+    pub fn terminal_signal_details(run: &str, reason: &str) -> String {
         let reason = reason.trim_end_matches(['.', ' ']);
         format!("{reason}\n\nAny signals already read are kept{READ_SAVED_OUTPUT}{run}`.")
     }
 
-    pub(crate) fn signal_collection_failed(run: &str, cause: &str, kept: bool) -> String {
+    pub fn signal_collection_failed(run: &str, cause: &str, kept: bool) -> String {
         let kept = if kept {
             "The signals read before then are kept"
         } else {
@@ -62,7 +62,7 @@ impl RunNotice {
         cause_and_kept.rsplit_once(". ").map(|(cause, _)| cause)
     }
 
-    pub(crate) fn is_flag_wake(&self) -> bool {
+    pub fn is_flag_wake(&self) -> bool {
         self.client_turn_id.starts_with(FLAG_WAKE_TURN)
     }
 }
@@ -71,7 +71,7 @@ const RUN_NOTICE_TURN: &str = "run-notice:";
 
 const FLAG_WAKE_TURN: &str = "flag-wake:";
 
-pub(super) const PENDING_NOTICE: &str = "n.delivered_at IS NULL AND n.retired_at IS NULL
+pub const PENDING_NOTICE: &str = "n.delivered_at IS NULL AND n.retired_at IS NULL
     AND (n.kind != 'watch_flag' OR (
         n.dedupe NOT GLOB 'resume:*'
         AND (n.client_turn_id IS NULL OR n.client_turn_id GLOB 'flag-wake:*')
@@ -144,7 +144,7 @@ impl Store {
             == 1)
     }
 
-    pub(crate) fn dismiss_run_notices(&self, run_id: &str, chat: &str, now: i64) -> Result<()> {
+    pub fn dismiss_run_notices(&self, run_id: &str, chat: &str, now: i64) -> Result<()> {
         use schema::run_notices as n;
         let undelivered = n::table
             .filter(n::run_id.eq(run_id))
@@ -175,7 +175,7 @@ impl Store {
         tx.commit()
     }
 
-    pub(crate) fn result_read_by_agent(&self, run_id: &str, chat: &str, now: i64) -> Result<bool> {
+    pub fn result_read_by_agent(&self, run_id: &str, chat: &str, now: i64) -> Result<bool> {
         Ok(diesel::sql_query(
             "UPDATE run_notices SET delivered_at = ?3, next_delivery_at = NULL
              WHERE run_id = ?1 AND chat_session_id = ?2 AND kind = ?4 AND delivered_at IS NULL
@@ -191,11 +191,12 @@ impl Store {
             > 0)
     }
 
-    pub(crate) fn queue_cancel_settled_notice(
+    pub fn queue_cancel_settled_notice(
         &self,
         run_id: &str,
         chat: &str,
         now: i64,
+        describe: impl FnOnce(&Store, &StoredRun) -> Result<(String, bool)>,
     ) -> Result<bool> {
         use schema::run_notices as n;
         let notified: bool = diesel::select(diesel::dsl::exists(
@@ -211,9 +212,8 @@ impl Store {
         let run = self
             .get_run(run_id)?
             .ok_or_else(|| anyhow!("Run {run_id} not found"))?;
-        let view = crate::plane::Run::from_store(self, &run)?;
-        let status = view.display_status();
-        let detail = if view.cancel_unconfirmed.is_some() {
+        let (status, cancel_unconfirmed) = describe(self, &run)?;
+        let detail = if cancel_unconfirmed {
             run.result_markdown.as_deref().unwrap_or_default()
         } else {
             "All remaining processes have stopped."
@@ -293,7 +293,7 @@ impl Store {
         Ok(Some(failures + 1))
     }
 
-    pub(crate) fn run_notice_error(&self, run_id: &str) -> Result<Option<String>> {
+    pub fn run_notice_error(&self, run_id: &str) -> Result<Option<String>> {
         use schema::run_notices as n;
         let error: Option<Option<String>> = n::table
             .filter(n::run_id.eq(run_id))

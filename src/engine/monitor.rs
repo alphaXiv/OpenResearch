@@ -3,6 +3,7 @@ use super::estimate;
 use super::Phase;
 use crate::error::{anyhow, Context, Result};
 use crate::local::share::find_secret;
+use crate::store::StoreExt;
 use crate::store::{Contact, Store, StoredRun};
 use orx_signals::Snapshot;
 use serde_json::{json, Value};

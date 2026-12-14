@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

@@ -1126,30 +1126,10 @@ pub(crate) fn markup(tree: &Value) -> String {
     lines.join("\n") + "\n"
 }
 
-pub(crate) fn etag(raw: Option<&Value>) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(raw.map(Value::to_string).unwrap_or_default().as_bytes());
-    format!("\"{}\"", &format!("{digest:x}")[..16])
-}
+pub(crate) use crate::store::{etag, stored_patterns};
 
 pub(crate) fn stored(raw: Option<&Value>) -> Option<String> {
     raw?["view"].as_str().map(str::to_owned)
-}
-
-pub(crate) fn stored_patterns(
-    experiment: &str,
-    raw: Option<&Value>,
-) -> crate::error::Result<orx_signals::Config> {
-    let Some(patterns) = raw.and_then(|settings| settings.get("patterns")) else {
-        return Ok(orx_signals::Config::default());
-    };
-    let patterns = serde_json::from_value(patterns.clone()).map_err(|error| {
-        crate::error::anyhow!("Experiment {experiment}'s patterns are unreadable: {error}")
-    })?;
-    Ok(orx_signals::Config {
-        patterns,
-        ..Default::default()
-    })
 }
 
 pub(crate) fn stored_plan(

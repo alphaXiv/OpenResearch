@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use super::api::{self, Api};
 use crate::engine::*;
 use crate::error::{anyhow, Result};

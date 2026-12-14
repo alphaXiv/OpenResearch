@@ -4,6 +4,7 @@ mod state;
 mod transport;
 mod wire;
 
+use crate::store::StoreExt;
 use std::collections::HashMap;
 use std::path::Path;
 use std::process::Stdio;

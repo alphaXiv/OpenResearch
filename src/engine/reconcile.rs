@@ -452,7 +452,12 @@ impl Engine {
             };
 
             let recorded = match &change.handle {
-                Some((attempt, handle)) => store.record_run_handle(run_id, *attempt, handle)?,
+                Some((attempt, handle)) => {
+                    store.record_run_handle_with(run_id, *attempt, |json| {
+                        let metadata = crate::jobs::BackendDescriptor::from_value(json)?;
+                        crate::engine::handle::backend_json(run_id, Some(handle), &metadata)
+                    })?
+                }
                 None => false,
             };
             let phase = if recorded && old_phase == Phase::Submitting {
@@ -555,7 +560,13 @@ impl Engine {
                     store.settle_outage_notice(run_id, &chat)?;
                     Some((TERMINAL, body.clone()))
                 } else if phase == Phase::Cancelled && contact_changed && contact == Contact::Live {
-                    if store.queue_cancel_settled_notice(run_id, &chat, now)? {
+                    if store.queue_cancel_settled_notice(run_id, &chat, now, |store, run| {
+                        let view = crate::plane::Run::from_store(store, run)?;
+                        Ok((
+                            view.display_status().into_owned(),
+                            view.cancel_unconfirmed.is_some(),
+                        ))
+                    })? {
                         chats.push(chat);
                     }
                     continue;

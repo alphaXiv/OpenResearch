@@ -7,11 +7,11 @@ use diesel::sql_types::{Bool, Nullable, Text};
 use super::{is_terminal_status, open_lifecycle_lock_at, schema, Store, StoredRun};
 use crate::error::{anyhow, Context, Result};
 
-pub(crate) const RUN_ARTIFACTS_WAIT: Duration = Duration::from_secs(60);
+pub const RUN_ARTIFACTS_WAIT: Duration = Duration::from_secs(60);
 
-pub(crate) const RUN_ARTIFACTS_POLL: Duration = Duration::from_millis(250);
+pub const RUN_ARTIFACTS_POLL: Duration = Duration::from_millis(250);
 
-pub(super) const ORPHAN_PASS_BUDGET: Duration = Duration::from_secs(5);
+pub const ORPHAN_PASS_BUDGET: Duration = Duration::from_secs(5);
 
 const FULL_RUNS_PER_PROJECT: i64 = 3;
 
@@ -48,12 +48,12 @@ const RUN_ARTIFACTS: [(&str, &str); 25] = [
 ];
 
 #[derive(Default)]
-pub(crate) struct OrphanPass {
+pub struct OrphanPass {
     pub more: bool,
     pub kept: Vec<(String, crate::error::Error)>,
 }
 
-pub(super) enum OrphanFate {
+pub enum OrphanFate {
     Reclaim,
     KeepWithAllSnapshots,
 }
@@ -61,12 +61,16 @@ pub(super) enum OrphanFate {
 const LOCAL_RUNS: &str = "(json_extract(backend_json, '$.kind') IN ('local_job', 'tinker_job')
     OR json_extract(backend_json, '$.handle.type') IN ('Local', 'Tinker'))";
 
-pub(super) const REMOTE_RUNS: &str =
-    "(json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
+pub const REMOTE_RUNS: &str = "(json_extract(backend_json, '$.kind') IN ('ssh_job', 'slurm_job')
     OR json_extract(backend_json, '$.handle.type') IN ('Ssh', 'Slurm'))";
 
+pub trait RunFiles {
+    fn job_is_running(&self, dir: &Path) -> Result<bool>;
+    fn source_digest(&self, backend_json: &serde_json::Value) -> Result<Option<String>>;
+}
+
 impl Store {
-    pub(crate) fn run_artifacts_lock(&self) -> Result<fd_lock::RwLock<std::fs::File>> {
+    pub fn run_artifacts_lock(&self) -> Result<fd_lock::RwLock<std::fs::File>> {
         open_lifecycle_lock_at(&self.data_dir.join("run-artifacts.lock"))
     }
 
@@ -74,7 +78,7 @@ impl Store {
         self.data_dir.join(root).join(format!("{run_id}{suffix}"))
     }
 
-    pub(super) fn validate_run_artifact_roots(&self) -> Result<()> {
+    pub fn validate_run_artifact_roots(&self) -> Result<()> {
         for name in RUN_ARTIFACTS
             .iter()
             .map(|(root, _)| *root)
@@ -118,7 +122,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn cleanup_orphaned_run_artifacts(&self) -> Result<OrphanPass> {
+    pub fn cleanup_orphaned_run_artifacts_with(&self, files: &dyn RunFiles) -> Result<OrphanPass> {
         let mut lock = self.run_artifacts_lock()?;
         let _guard = match lock.try_write() {
             Ok(guard) => guard,
@@ -131,9 +135,9 @@ impl Store {
             return Ok(OrphanPass::default());
         }
         let started = std::time::Instant::now();
-        let mut pass = self.cleanup_run_artifacts_locked(None)?;
+        let mut pass = self.cleanup_run_artifacts_locked(None, files)?;
         if !pass.more {
-            self.slim_finished_runs_locked(started, &mut pass)?;
+            self.slim_finished_runs_locked(started, &mut pass, files)?;
         }
         Ok(pass)
     }
@@ -142,6 +146,7 @@ impl Store {
         &self,
         started: std::time::Instant,
         pass: &mut OrphanPass,
+        files: &dyn RunFiles,
     ) -> Result<()> {
         let runs =
             diesel::dsl::sql::<(Text, Text)>(&runs_past_newest(LOCAL_RUNS))
@@ -152,7 +157,7 @@ impl Store {
             if !is_terminal_status(&status) || uuid::Uuid::parse_str(&id).is_err() {
                 continue;
             }
-            match self.slim_run(&id) {
+            match self.slim_run(&id, files) {
                 Ok(false) => continue,
                 Ok(true) => {}
                 Err(error) => pass.kept.push((id, error)),
@@ -165,7 +170,7 @@ impl Store {
         Ok(())
     }
 
-    fn slim_run(&self, id: &str) -> Result<bool> {
+    fn slim_run(&self, id: &str, files: &dyn RunFiles) -> Result<bool> {
         let root = self.data_dir.join("local-runs");
         let mut targets = Vec::new();
         for parts in SLIMMED_RUN_PATHS {
@@ -177,9 +182,7 @@ impl Store {
         if targets.is_empty() {
             return Ok(false);
         }
-        if crate::jobs::localbox::orphaned_job_is_running(&root.join(id))?
-            || crate::engine::locks::held(id)
-        {
+        if files.job_is_running(&root.join(id))? || crate::locks::held(id) {
             return Ok(false);
         }
         for target in &targets {
@@ -191,6 +194,7 @@ impl Store {
     fn cleanup_run_artifacts_locked(
         &self,
         deleting_runs: Option<&std::collections::HashSet<String>>,
+        files: &dyn RunFiles,
     ) -> Result<OrphanPass> {
         let started = std::time::Instant::now();
         let mut pass = OrphanPass::default();
@@ -208,8 +212,8 @@ impl Store {
                 continue;
             }
             retained_runs.insert(id);
-            match crate::jobs::BackendDescriptor::from_value(&json) {
-                Ok(descriptor) => retained_snapshots.extend(descriptor.source_digest),
+            match files.source_digest(&json) {
+                Ok(digest) => retained_snapshots.extend(digest),
                 Err(_) => retain_all_snapshots = true,
             }
         }
@@ -274,7 +278,7 @@ impl Store {
         let mut reclaimable = Vec::new();
         for id in &candidates {
             let deleting = deleted_runs.contains(id);
-            let fate = match self.orphan_fate(id, deleting) {
+            let fate = match self.orphan_fate(id, deleting, files) {
                 Ok(fate) => fate,
                 Err(error) if deleting => return Err(error),
                 Err(error) => {
@@ -321,7 +325,12 @@ impl Store {
         Ok(pass)
     }
 
-    pub(super) fn orphan_fate(&self, id: &str, deleting: bool) -> Result<OrphanFate> {
+    pub fn orphan_fate(
+        &self,
+        id: &str,
+        deleting: bool,
+        files: &dyn RunFiles,
+    ) -> Result<OrphanFate> {
         let live = |reason: &str| {
             if deleting {
                 Err(anyhow!(
@@ -332,7 +341,7 @@ impl Store {
             }
         };
         let dir = self.data_dir.join("local-runs").join(id);
-        if dir.exists() && crate::jobs::localbox::orphaned_job_is_running(&dir)? {
+        if dir.exists() && files.job_is_running(&dir)? {
             return live("still has running processes");
         }
         let forgetting_kill = deleting
@@ -343,16 +352,17 @@ impl Store {
                     .filter(diesel::dsl::sql::<Nullable<Bool>>(REMOTE_RUNS)),
             ))
             .get_result(&mut *self.conn())?;
-        if !forgetting_kill && crate::engine::locks::held(id) {
+        if !forgetting_kill && crate::locks::held(id) {
             return live("is still held by the orx server");
         }
         Ok(OrphanFate::Reclaim)
     }
 
-    pub(super) fn cleanup_deleted_run_artifacts(
+    pub fn cleanup_deleted_run_artifacts(
         &self,
         runs: &[StoredRun],
         noun: &str,
+        files: &dyn RunFiles,
     ) -> Result<()> {
         if runs.is_empty() {
             return Ok(());
@@ -364,11 +374,11 @@ impl Store {
         }
         validate_deleted_runs(runs)?;
         let ids = runs.iter().map(|run| run.id.clone()).collect();
-        self.cleanup_run_artifacts_locked(Some(&ids))?;
+        self.cleanup_run_artifacts_locked(Some(&ids), files)?;
         Ok(())
     }
 
-    pub(crate) fn with_run_artifacts_shared<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
+    pub fn with_run_artifacts_shared<T>(&self, f: impl FnOnce() -> Result<T>) -> Result<T> {
         let lock = self.run_artifacts_lock()?;
         let deadline = std::time::Instant::now() + RUN_ARTIFACTS_WAIT;
         let _guard = loop {
@@ -391,11 +401,7 @@ impl Store {
         f()
     }
 
-    pub(super) fn while_deleting(
-        &self,
-        noun: &str,
-        delete: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
+    pub fn while_deleting(&self, noun: &str, delete: impl FnOnce() -> Result<()>) -> Result<()> {
         let mut lock = self.run_artifacts_lock()?;
         let deadline = std::time::Instant::now() + RUN_ARTIFACTS_WAIT;
         let _guard = loop {
@@ -430,7 +436,7 @@ pub fn log_path(data_dir: &Path, run_id: &str) -> PathBuf {
     data_dir.join("run-logs").join(format!("{safe}.log"))
 }
 
-pub(super) fn runs_past_newest(runs: &'static str) -> String {
+pub fn runs_past_newest(runs: &'static str) -> String {
     format!(
         "SELECT id, status FROM (
            SELECT id, status, ROW_NUMBER() OVER
@@ -441,7 +447,7 @@ pub(super) fn runs_past_newest(runs: &'static str) -> String {
     )
 }
 
-pub(super) fn validate_deleted_runs(runs: &[StoredRun]) -> Result<()> {
+pub fn validate_deleted_runs(runs: &[StoredRun]) -> Result<()> {
     for run in runs {
         if run.id.is_empty()
             || !run

@@ -503,6 +503,7 @@ pub(crate) fn record_post_invocation(
             None,
             &Default::default(),
             crate::store::SampleCost::Unreported { one_request: false },
+            &crate::store::Reports,
         )?;
     }
     Ok(())

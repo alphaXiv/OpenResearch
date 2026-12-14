@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;

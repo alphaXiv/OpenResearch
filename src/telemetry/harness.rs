@@ -1,7 +1,8 @@
 use super::*;
+use crate::store::StoreExt;
 use serde_json::Value;
 
-pub(crate) const IDS: [&str; 5] = ["claude-code", "codex", "opencode", "cursor", "antigravity"];
+pub(crate) use orx_system::ids::HARNESS_IDS as IDS;
 
 pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
     if id.starts_with("acp:") {

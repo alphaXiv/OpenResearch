@@ -3,6 +3,7 @@ pub mod agent_lifecycle;
 pub mod agent_profiles;
 pub mod agent_skills;
 pub(crate) mod agent_surface;
+use crate::store::StoreExt;
 pub use orx_system::bash;
 pub mod browser_cookies;
 pub mod chat;
@@ -23,7 +24,7 @@ pub mod latex_templates;
 pub mod local_models;
 pub mod localrun;
 pub mod modal;
-pub mod model;
+pub use orx_store::model;
 pub mod model_routes;
 pub mod native_chats;
 pub mod native_store;
@@ -81,30 +82,7 @@ pub fn slugify(text: &str) -> String {
     }
 }
 
-pub const BACKENDS: &[&str] = &[
-    "local",
-    "tinker",
-    "hf",
-    "modal",
-    "k8s",
-    "ssh",
-    "slurm",
-    "ray",
-    "vercel",
-    "openresearch",
-];
-
-pub struct ComputeTargetId;
-
-impl schemars::JsonSchema for ComputeTargetId {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "ComputeTargetId".into()
-    }
-
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({ "type": "string", "enum": BACKENDS })
-    }
-}
+pub use orx_system::ids::BACKENDS;
 
 pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
 

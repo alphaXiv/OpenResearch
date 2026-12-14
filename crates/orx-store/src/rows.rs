@@ -6,7 +6,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 #[derive(FromSqlRow)]
-pub struct Lossy<T>(pub(crate) T);
+pub struct Lossy<T>(pub T);
 
 impl<T: DeserializeOwned + Default> FromSql<Jsonb, Sqlite> for Lossy<T> {
     fn from_sql(value: SqliteValue<'_, '_, '_>) -> deserialize::Result<Self> {
@@ -35,13 +35,13 @@ impl From<Lossy<Value>> for Value {
 }
 
 #[derive(QueryableByName)]
-pub(super) struct IdRow {
+pub struct IdRow {
     #[diesel(sql_type = Text)]
-    pub(super) id: String,
+    pub id: String,
 }
 
 #[derive(QueryableByName)]
-pub(super) struct Exists {
+pub struct Exists {
     #[diesel(sql_type = Bool)]
-    pub(super) found: bool,
+    pub found: bool,
 }

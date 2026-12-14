@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::path::{Path, PathBuf};
 
 use axum::extract::{FromRequestParts, Request};

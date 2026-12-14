@@ -13,13 +13,13 @@ use super::schema::{
 };
 use super::{now_ms, Store};
 use crate::error::{anyhow, Result};
-use crate::local::harness::api::valid_model_label;
-pub(crate) use crate::local::harness::api::{InvocationIdentity, TokenUsage};
+use orx_system::usage::valid_model_label;
+pub use orx_system::usage::{InvocationIdentity, TokenUsage};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(rename = "Money")]
-pub(crate) struct Cost {
+pub struct Cost {
     pub micros: u64,
     pub currency: String,
 }
@@ -44,7 +44,7 @@ impl Cost {
     }
 }
 
-pub(crate) enum SampleCost<'a> {
+pub enum SampleCost<'a> {
     Reported(&'a Cost),
     Unreported { one_request: bool },
 }
@@ -138,8 +138,22 @@ struct CurrencyCost {
     micros: i64,
 }
 
+pub trait UsageReports {
+    fn enabled(&self) -> bool;
+    fn chat_ref(&self, chat_id: &str) -> Option<String>;
+    fn event(&self, name: &str, properties: Value) -> Option<(String, Value)>;
+    fn price(
+        &self,
+        harness: &str,
+        model: &str,
+        provider: Option<&str>,
+        usage: &TokenUsage,
+        one_request: bool,
+    ) -> Option<Cost>;
+}
+
 impl Store {
-    pub(crate) fn native_invocation_identity(
+    pub fn native_invocation_identity(
         &self,
         harness: &str,
         call_id: &str,
@@ -152,7 +166,7 @@ impl Store {
         Ok(json.map(serde_json::from_value).transpose()?)
     }
 
-    pub(crate) fn chat_invocation_models(
+    pub fn chat_invocation_models(
         &self,
         harness: &str,
         session_id: &str,
@@ -171,7 +185,7 @@ impl Store {
         Ok(models.into_iter().collect())
     }
 
-    pub(crate) fn record_native_invocation(
+    pub fn record_native_invocation(
         &self,
         call_id: &str,
         identity: &InvocationIdentity,
@@ -214,7 +228,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn record_native_reroute(
+    pub fn record_native_reroute(
         &self,
         call_id: &str,
         identity: &InvocationIdentity,
@@ -251,7 +265,7 @@ impl Store {
         Ok(())
     }
 
-    pub(super) fn stage_run_terminal(&self, run_id: &str, status: &str) -> Result<()> {
+    pub fn stage_run_terminal(&self, run_id: &str, status: &str) -> Result<()> {
         let report: Option<Value> = runs::table
             .find(run_id)
             .select(runs::telemetry_report)
@@ -261,7 +275,7 @@ impl Store {
         if let Some(mut payload) = report {
             payload["events"][0]["properties"]["status"] = serde_json::json!(status);
             payload["events"][0]["occurredAt"] =
-                serde_json::json!(crate::telemetry::iso8601_utc(now_ms()));
+                serde_json::json!(crate::clock::iso8601_utc(now_ms()));
             let id = payload["events"][0]["eventId"]
                 .as_str()
                 .ok_or_else(|| anyhow!("Missing run telemetry event ID"))?
@@ -335,7 +349,7 @@ impl Store {
         Ok(latest)
     }
 
-    pub(crate) fn cumulative_counted(
+    pub fn cumulative_counted(
         &self,
         harness: &str,
         native_scope: &str,
@@ -369,7 +383,7 @@ impl Store {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn record_cumulative_usage(
+    pub fn record_cumulative_usage(
         &self,
         execution_id: &str,
         harness: &str,
@@ -378,6 +392,7 @@ impl Store {
         model: Option<&str>,
         total: &TokenUsage,
         last: &TokenUsage,
+        reports: &dyn UsageReports,
     ) -> Result<()> {
         total.validate()?;
         last.validate()?;
@@ -411,6 +426,7 @@ impl Store {
                 None,
                 &delta,
                 SampleCost::Unreported { one_request },
+                reports,
             )?;
             self.mark_sample_complete(execution_id, &sample_id, complete)?;
         }
@@ -423,7 +439,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn begin_native_usage_attempt(
+    pub fn begin_native_usage_attempt(
         &self,
         execution_id: &str,
         prefix: &str,
@@ -450,13 +466,14 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn replace_native_usage_aggregate(
+    pub fn replace_native_usage_aggregate_with(
         &self,
         execution_id: &str,
         prefix: &str,
         harness: &str,
         native_scope: &str,
         samples: &[(String, Option<String>, TokenUsage, Option<Cost>)],
+        reports: &dyn UsageReports,
     ) -> Result<()> {
         for (_, _, usage, _) in samples {
             usage.validate()?;
@@ -533,6 +550,7 @@ impl Store {
                             Some(cost) => SampleCost::Reported(cost),
                             None => SampleCost::Unreported { one_request: false },
                         },
+                        reports,
                     )?;
                     self.mark_sample_complete(
                         execution_id,
@@ -572,11 +590,12 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn begin_usage_execution(
+    pub fn begin_usage_execution_with(
         &self,
         execution_id: &str,
         turn_id: &str,
         harness: &str,
+        reports: &dyn UsageReports,
     ) -> Result<()> {
         diesel::insert_into(chat_usage_executions::table)
             .values((
@@ -584,15 +603,18 @@ impl Store {
                 chat_usage_executions::turn_id.eq(turn_id),
                 chat_usage_executions::harness.eq(harness),
                 chat_usage_executions::report_id.eq(uuid::Uuid::new_v4().to_string()),
-                chat_usage_executions::suppressed
-                    .eq(!crate::telemetry::accounting_reports_enabled()),
+                chat_usage_executions::suppressed.eq(!reports.enabled()),
             ))
             .on_conflict_do_nothing()
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub(crate) fn recover_terminal_usage(&self, held: &[String]) -> Result<()> {
+    pub fn recover_terminal_usage_with(
+        &self,
+        held: &[String],
+        reports: &dyn UsageReports,
+    ) -> Result<()> {
         let leased = self.leased_chats(held)?;
         let turns: Vec<(String, String)> = chat_usage_executions::table
             .inner_join(chat_turns::table.on(chat_turns::id.eq(chat_usage_executions::turn_id)))
@@ -603,19 +625,25 @@ impl Store {
             .distinct()
             .load(&mut *self.conn())?;
         for (id, state) in turns {
-            self.finalize_turn_usage(
+            self.finalize_turn_usage_with(
                 &id,
                 match state.as_str() {
                     "completed" => "done",
                     "interrupted" => "cancelled",
                     _ => "failed",
                 },
+                reports,
             )?;
         }
         Ok(())
     }
 
-    pub(crate) fn finalize_usage_turns(&self, turn_prefix: &str, outcome: &str) -> Result<()> {
+    pub fn finalize_usage_turns_with(
+        &self,
+        turn_prefix: &str,
+        outcome: &str,
+        reports: &dyn UsageReports,
+    ) -> Result<()> {
         let turns = diesel::sql_query(
             "SELECT DISTINCT turn_id AS id FROM chat_usage_executions
              WHERE outcome IS NULL AND substr(turn_id, 1, length(?1)) = ?1",
@@ -623,12 +651,17 @@ impl Store {
         .bind::<Text, _>(turn_prefix)
         .load::<IdRow>(&mut *self.conn())?;
         for turn in turns {
-            self.finalize_turn_usage(&turn.id, outcome)?;
+            self.finalize_turn_usage_with(&turn.id, outcome, reports)?;
         }
         Ok(())
     }
 
-    pub(crate) fn finalize_turn_usage(&self, turn_id: &str, outcome: &str) -> Result<()> {
+    pub fn finalize_turn_usage_with(
+        &self,
+        turn_id: &str,
+        outcome: &str,
+        reports: &dyn UsageReports,
+    ) -> Result<()> {
         let tx = self.begin_immediate()?;
         let rows: Vec<(String, String, String, bool)> = diesel::update(
             chat_usage_executions::table
@@ -649,7 +682,7 @@ impl Store {
             .first::<(String, String)>(&mut *self.conn())
             .optional()?
             .unzip();
-        let chat_ref = chat.as_deref().and_then(crate::telemetry::chat_ref);
+        let chat_ref = chat.as_deref().and_then(|chat| reports.chat_ref(chat));
         for (execution_id, harness, report_id, suppressed) in rows {
             if suppressed {
                 continue;
@@ -744,9 +777,7 @@ impl Store {
                     } else {
                         "partial"
                     });
-                if let Some((id, payload)) =
-                    crate::telemetry::pending_event_payload("chat_model_usage", properties)
-                {
+                if let Some((id, payload)) = reports.event("chat_model_usage", properties) {
                     self.stage_telemetry(&id, &payload)?;
                 }
             }
@@ -755,7 +786,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn stage_telemetry(&self, event_id: &str, payload: &Value) -> Result<()> {
+    pub fn stage_telemetry(&self, event_id: &str, payload: &Value) -> Result<()> {
         diesel::insert_into(telemetry_pending_events::table)
             .values((
                 telemetry_pending_events::event_id.eq(event_id),
@@ -766,7 +797,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn pending_telemetry(&self) -> Result<Vec<(String, Value)>> {
+    pub fn pending_telemetry(&self) -> Result<Vec<(String, Value)>> {
         Ok(telemetry_pending_events::table
             .order(sql::<BigInt>("rowid"))
             .limit(100)
@@ -777,13 +808,13 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub(crate) fn acknowledge_pending_telemetry(&self, event_id: &str) -> Result<()> {
+    pub fn acknowledge_pending_telemetry(&self, event_id: &str) -> Result<()> {
         diesel::delete(telemetry_pending_events::table.find(event_id))
             .execute(&mut *self.conn())?;
         Ok(())
     }
 
-    pub(crate) fn purge_pending_telemetry(&self) -> Result<()> {
+    pub fn purge_pending_telemetry(&self) -> Result<()> {
         let tx = self.begin_immediate()?;
         diesel::delete(telemetry_pending_events::table).execute(&mut *self.conn())?;
         diesel::update(runs::table.filter(runs::telemetry_report.is_not_null()))
@@ -798,11 +829,12 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn record_acp_prompt_usage(
+    pub fn record_acp_prompt_usage_with(
         &self,
         execution_id: &str,
         harness: &str,
         samples: &[(Option<String>, TokenUsage, bool)],
+        reports: &dyn UsageReports,
     ) -> Result<()> {
         let tx = self.begin_immediate()?;
         if self.usage_execution_active(execution_id)? {
@@ -816,6 +848,7 @@ impl Store {
                     None,
                     usage,
                     SampleCost::Unreported { one_request: false },
+                    reports,
                 )?;
                 self.mark_sample_complete(execution_id, &sample_id, *complete)?;
             }
@@ -825,7 +858,7 @@ impl Store {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn record_usage_sample(
+    pub fn record_usage_sample(
         &self,
         execution_id: &str,
         sample_id: &str,
@@ -834,6 +867,7 @@ impl Store {
         provider: Option<&str>,
         usage: &TokenUsage,
         cost: SampleCost,
+        reports: &dyn UsageReports,
     ) -> Result<()> {
         #[derive(QueryableByName)]
         struct Written {
@@ -878,17 +912,13 @@ impl Store {
             SampleCost::Unreported { one_request } => {
                 let usage: TokenUsage = serde_json::from_value(written.usage_json)?;
                 match written.model {
-                    Some(model) if usage.total().is_some_and(|total| total > 0) => {
-                        crate::local::prices::current().and_then(|list| {
-                            list.price(
-                                harness,
-                                &model,
-                                written.provider.as_deref(),
-                                &usage,
-                                one_request,
-                            )
-                        })
-                    }
+                    Some(model) if usage.total().is_some_and(|total| total > 0) => reports.price(
+                        harness,
+                        &model,
+                        written.provider.as_deref(),
+                        &usage,
+                        one_request,
+                    ),
                     _ => None,
                 }
             }
@@ -902,13 +932,14 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn record_acp_cost(
+    pub fn record_acp_cost_with(
         &self,
         execution_id: &str,
         harness: &str,
         native_session: &str,
         total: &Cost,
         restored: bool,
+        reports: &dyn UsageReports,
     ) -> Result<()> {
         let tx = self.begin_immediate()?;
         if !self.usage_execution_active(execution_id)? {
@@ -946,6 +977,7 @@ impl Store {
                 None,
                 &TokenUsage::default(),
                 SampleCost::Reported(&spent),
+                reports,
             )?;
             diesel::update(
                 chat_usage_samples::table
@@ -962,7 +994,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn chat_cost(&self, session_id: &str) -> Result<Vec<Cost>> {
+    pub fn chat_cost(&self, session_id: &str) -> Result<Vec<Cost>> {
         let late = format!("codex-late:{session_id}:");
         let after_late = format!("codex-late:{session_id};");
         let costs = diesel::sql_query(CHAT_COST)
@@ -979,7 +1011,7 @@ impl Store {
             .collect())
     }
 
-    pub(crate) fn last_reported_chat_model(&self, session_id: &str) -> Result<Option<String>> {
+    pub fn last_reported_chat_model(&self, session_id: &str) -> Result<Option<String>> {
         let latest = diesel::sql_query(
             "SELECT s.harness, s.model FROM chat_usage_samples s
              JOIN chat_usage_executions u ON u.execution_id = s.execution_id

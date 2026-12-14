@@ -2,13 +2,13 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Jsonb, Nullable, Text};
 
 use super::rows::IdRow;
-use super::{now_ms, schema, Store};
+use super::{now_ms, schema, Store, UsageReports};
 use crate::error::{anyhow, Result};
 
 const RECOVERY_ACTION_SQL: &str =
     "CASE WHEN delivery_state IN ('not_sent', 'rejected') THEN 'retry' ELSE 'continue' END";
 
-pub(crate) const QUIT_ERROR_KIND: &str = "server_quit";
+pub const QUIT_ERROR_KIND: &str = "server_quit";
 
 const RESTART_RETRY_SQL: &str =
     "delivery_state IN ('not_sent', 'rejected') AND restart_retried = 0";
@@ -157,7 +157,7 @@ impl Store {
         )
     }
 
-    pub(super) fn insert_chat_message(&self, m: &StoredChatMessage) -> Result<()> {
+    pub fn insert_chat_message(&self, m: &StoredChatMessage) -> Result<()> {
         self.write_chat_message(m, "")
     }
 
@@ -268,7 +268,7 @@ impl Store {
         Ok(actionable)
     }
 
-    pub(crate) fn append_chat_turn(
+    pub fn append_chat_turn(
         &self,
         user_message: Option<&StoredChatMessage>,
         turn: &StoredChatTurn,
@@ -347,7 +347,7 @@ impl Store {
         Ok(self.recent_chat_turns(session_id, 1)?.pop())
     }
 
-    pub(crate) fn steer_receipt(
+    pub fn steer_receipt(
         &self,
         session_id: &str,
         client_turn_id: &str,
@@ -363,7 +363,7 @@ impl Store {
             .optional()?)
     }
 
-    pub(crate) fn claim_steer(
+    pub fn claim_steer(
         &self,
         session_id: &str,
         client_turn_id: &str,
@@ -382,7 +382,7 @@ impl Store {
             == 1)
     }
 
-    pub(crate) fn finish_steer(&self, session_id: &str, client_turn_id: &str) -> Result<()> {
+    pub fn finish_steer(&self, session_id: &str, client_turn_id: &str) -> Result<()> {
         use schema::chat_steer_receipts;
         diesel::update(chat_steer_receipts::table.find((session_id, client_turn_id)))
             .set(chat_steer_receipts::delivered.eq(true))
@@ -390,7 +390,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn discard_steer(&self, session_id: &str, client_turn_id: &str) -> Result<()> {
+    pub fn discard_steer(&self, session_id: &str, client_turn_id: &str) -> Result<()> {
         use schema::chat_steer_receipts;
         diesel::delete(
             chat_steer_receipts::table
@@ -540,14 +540,14 @@ impl Store {
         .load(&mut *self.conn())?)
     }
 
-    pub fn update_chat_turn_progress(
+    pub fn update_chat_turn_progress_raw(
         &self,
         id: &str,
         state: &str,
         delivery_state: &str,
         attempt_count: i64,
         next_retry_at: Option<i64>,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         use schema::chat_turns;
         let tx = self.begin_immediate()?;
         let now = now_ms();
@@ -569,10 +569,7 @@ impl Store {
             self.confirm_flag_wake_delivery(id, now)?;
         }
         tx.commit()?;
-        if accepted {
-            crate::commands::up::api_v2::flag_turn_changed(self, id);
-        }
-        Ok(())
+        Ok(accepted)
     }
 
     pub fn complete_chat_turn(&self, id: &str) -> Result<bool> {
@@ -761,22 +758,27 @@ impl Store {
         .load::<StoredChatTurn>(&mut *self.conn())?)
     }
 
-    pub fn reconcile_unfinished_chat_turns(&self) -> Result<Vec<StoredChatTurn>> {
-        self.finalize_usage_turns("codex-late:", "cancelled")?;
-        self.reconcile_unfinished_chat_turns_inner(true, &[])
+    pub fn reconcile_unfinished_chat_turns_with(
+        &self,
+        reports: &dyn UsageReports,
+    ) -> Result<Vec<StoredChatTurn>> {
+        self.finalize_usage_turns_with("codex-late:", "cancelled", reports)?;
+        self.reconcile_unfinished_chat_turns_inner(true, &[], reports)
     }
 
-    pub fn reconcile_expired_unfinished_chat_turns(
+    pub fn reconcile_expired_unfinished_chat_turns_with(
         &self,
         held: &[String],
+        reports: &dyn UsageReports,
     ) -> Result<Vec<StoredChatTurn>> {
-        self.reconcile_unfinished_chat_turns_inner(false, held)
+        self.reconcile_unfinished_chat_turns_inner(false, held, reports)
     }
 
     fn reconcile_unfinished_chat_turns_inner(
         &self,
         include_existing_failures: bool,
         held: &[String],
+        reports: &dyn UsageReports,
     ) -> Result<Vec<StoredChatTurn>> {
         use schema::chat_turns;
         let transaction = self.begin_immediate()?;
@@ -801,7 +803,7 @@ impl Store {
         .map(|row| row.id)
         .collect();
         transaction.commit()?;
-        self.recover_terminal_usage(held)?;
+        self.recover_terminal_usage_with(held, reports)?;
         let failed = chat_turns::table
             .filter(chat_turns::state.eq("failed"))
             .filter(chat_turns::recovery_action.is_not_null())
@@ -882,7 +884,7 @@ impl Store {
             .optional()?)
     }
 
-    pub(crate) fn active_chat_turn(&self, chat: &str) -> Result<Option<String>> {
+    pub fn active_chat_turn(&self, chat: &str) -> Result<Option<String>> {
         use schema::chat_turns as t;
         Ok(t::table
             .filter(t::session_id.eq(chat))
@@ -893,7 +895,7 @@ impl Store {
             .optional()?)
     }
 
-    pub(crate) fn chat_turn_running_from(&self, chat: &str, at: i64) -> Result<bool> {
+    pub fn chat_turn_running_from(&self, chat: &str, at: i64) -> Result<bool> {
         use schema::chat_turns;
         Ok(diesel::select(diesel::dsl::exists(
             chat_turns::table

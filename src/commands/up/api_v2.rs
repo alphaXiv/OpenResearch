@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::path::PathBuf;

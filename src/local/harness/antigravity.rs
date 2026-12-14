@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;

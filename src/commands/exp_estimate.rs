@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::fmt::Write as _;
 use std::time::Duration;
 

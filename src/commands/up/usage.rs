@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use schemars::JsonSchema;
 use tokio::sync::broadcast::error::RecvError;
 

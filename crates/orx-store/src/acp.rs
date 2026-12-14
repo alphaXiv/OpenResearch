@@ -6,7 +6,7 @@ use serde_json::Value;
 use super::schema::chat_sessions;
 use super::{Store, StoredChatSession};
 use crate::error::{anyhow, Result};
-use crate::local::acp::Definition;
+use orx_system::settings::AcpDefinition as Definition;
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,11 +16,7 @@ pub struct AcpSessionState {
 }
 
 impl Store {
-    pub(super) fn save_acp_session_state(
-        &self,
-        session_id: &str,
-        state: &AcpSessionState,
-    ) -> Result<()> {
+    pub fn save_acp_session_state(&self, session_id: &str, state: &AcpSessionState) -> Result<()> {
         diesel::update(
             chat_sessions::table
                 .filter(chat_sessions::id.eq(session_id))
@@ -34,7 +30,11 @@ impl Store {
         Ok(())
     }
 
-    pub fn ensure_acp_session_state(&self, session_id: &str) -> Result<Option<AcpSessionState>> {
+    pub fn ensure_acp_session_state_with(
+        &self,
+        session_id: &str,
+        definitions: impl FnOnce() -> Vec<Definition>,
+    ) -> Result<Option<AcpSessionState>> {
         if let Some(state) = self.acp_session_state(session_id)? {
             return Ok(Some(state));
         }
@@ -46,7 +46,7 @@ impl Store {
                 "The ACP chat's saved launch configuration is missing"
             ));
         }
-        if let Some(state) = self.acp_launch_for_session(&session)? {
+        if let Some(state) = self.acp_launch_for_session(&session, definitions)? {
             self.save_acp_session_state(session_id, &state)?;
         }
         self.acp_session_state(session_id)
@@ -127,9 +127,10 @@ impl Store {
         Ok(())
     }
 
-    pub(super) fn acp_launch_for_session(
+    pub fn acp_launch_for_session(
         &self,
         session: &StoredChatSession,
+        definitions: impl FnOnce() -> Vec<Definition>,
     ) -> Result<Option<AcpSessionState>> {
         if !session.harness.starts_with("acp:") {
             return Ok(None);
@@ -141,7 +142,7 @@ impl Store {
                 }
             }
         }
-        let launch = crate::local::acp::registered_definitions()
+        let launch = definitions()
             .into_iter()
             .find(|definition| definition.id == session.harness)
             .ok_or_else(|| anyhow!("This ACP agent is no longer configured"))?;

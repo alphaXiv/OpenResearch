@@ -1,3 +1,4 @@
+use crate::store::StoreExt;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, Weak};

@@ -18,6 +18,7 @@ pub(crate) use crate::local::harness::api::{
     with_selected_chat_context, DeliveryState, OrxDisplay, OrxKind, OrxSource,
 };
 pub use crate::local::shell_env::prepare_env;
+use crate::store::StoreExt;
 pub use adoption::{adopt_kept_work, stop_kept};
 pub(crate) use agent_sink::{session_events, settle_interrupted};
 
@@ -709,7 +710,7 @@ pub struct SavedAttachment {
     pub display_name: String,
 }
 
-pub const ATTACHMENTS_DIR: &str = "chat-attachments";
+pub use crate::store::attachments::ATTACHMENTS_DIR;
 
 pub fn attachments_dir() -> Result<std::path::PathBuf> {
     let dir = crate::store::data_dir().join(ATTACHMENTS_DIR);
@@ -793,35 +794,8 @@ fn safe_attachment_name(original: Option<&str>, ext: &str) -> String {
     }
 }
 
-const ATTACHMENT_ID_LEN: usize = 12;
-
-pub(crate) fn stays_in_attachments_dir(name: &str) -> bool {
-    let parts: Vec<&str> = name.split('/').collect();
-    parts.len() <= 2
-        && parts.iter().all(|part| {
-            !part.is_empty()
-                && !part.starts_with('.')
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-        })
-}
-
-pub(crate) fn is_attachment_name(name: &str) -> bool {
-    if !stays_in_attachments_dir(name) {
-        return false;
-    }
-    match name.split_once('/') {
-        None => name.starts_with("att-"),
-        Some((id, _)) => id.len() == ATTACHMENT_ID_LEN && id.bytes().all(|b| b.is_ascii_hexdigit()),
-    }
-}
-
-pub(crate) fn attachment_path(dir: &std::path::Path, file_name: &str) -> std::path::PathBuf {
-    file_name
-        .split('/')
-        .fold(dir.to_path_buf(), |path, part| path.join(part))
-}
+use crate::store::attachments::ATTACHMENT_ID_LEN;
+pub(crate) use crate::store::attachments::{attachment_path, stays_in_attachments_dir};
 
 fn save_images(images: &[ImageAttachment]) -> Result<Vec<SavedAttachment>> {
     if images.is_empty() {
@@ -9070,6 +9044,7 @@ impl TurnCtx {
                 model,
                 &total,
                 &last,
+                &crate::store::Reports,
             )
         }) {
             eprintln!("orx up: could not persist cumulative usage: {error}");
@@ -9135,6 +9110,7 @@ impl TurnCtx {
                 provider,
                 &usage,
                 cost,
+                &crate::store::Reports,
             )
         }) {
             eprintln!("orx up: could not persist native token usage: {error}");

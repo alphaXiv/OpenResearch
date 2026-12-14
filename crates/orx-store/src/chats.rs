@@ -11,8 +11,6 @@ use crate::error::{anyhow, Context, Result};
 
 const CHAT_ATTACHMENT_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
 
-const NATIVE_SESSION_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
-
 #[derive(Debug, Clone, Queryable, QueryableByName, Selectable)]
 #[diesel(table_name = schema::chat_sessions, check_for_backend(diesel::sqlite::Sqlite))]
 pub struct StoredChatSession {
@@ -43,7 +41,7 @@ pub struct StoredChatSession {
     pub updated_at: i64,
 }
 
-pub(super) const TOP_LEVEL_CHATS: &str = "side_parent_session_id IS NULL
+pub const TOP_LEVEL_CHATS: &str = "side_parent_session_id IS NULL
      AND delegate_parent_id IS NULL
      AND id NOT IN (SELECT session_id FROM swarm_members)
      AND id NOT IN (SELECT companion_session_id FROM swarms WHERE companion_session_id IS NOT NULL)";
@@ -113,9 +111,13 @@ impl Store {
             > 0)
     }
 
-    pub fn create_chat_session(&self, s: &StoredChatSession) -> Result<()> {
+    pub fn create_chat_session_with(
+        &self,
+        s: &StoredChatSession,
+        acp_definitions: impl FnOnce() -> Vec<orx_system::settings::AcpDefinition>,
+    ) -> Result<()> {
         use schema::chat_sessions as c;
-        let acp_state = self.acp_launch_for_session(s)?;
+        let acp_state = self.acp_launch_for_session(s, acp_definitions)?;
         let tx = self.begin_immediate()?;
         diesel::insert_into(c::table)
             .values((
@@ -424,7 +426,7 @@ impl Store {
         Ok(())
     }
 
-    pub(super) fn chat_attachment_names_where(
+    pub fn chat_attachment_names_where(
         &self,
         filter: &'static str,
         id: Option<&str>,
@@ -446,10 +448,7 @@ impl Store {
             .collect())
     }
 
-    pub(super) fn remove_unreferenced_chat_attachments(
-        &self,
-        names: std::collections::HashSet<String>,
-    ) {
+    pub fn remove_unreferenced_chat_attachments(&self, names: std::collections::HashSet<String>) {
         if names.is_empty() {
             return;
         }
@@ -459,19 +458,19 @@ impl Store {
         let Ok(referenced) = self.chat_attachment_names_where("1", None) else {
             return;
         };
-        let dir = self.data_dir.join(crate::local::chat::ATTACHMENTS_DIR);
+        let dir = self.data_dir.join(crate::attachments::ATTACHMENTS_DIR);
         for name in names.difference(&referenced) {
-            if crate::local::chat::is_attachment_name(name) {
+            if crate::attachments::is_attachment_name(name) {
                 remove_attachment(&dir, name);
             }
         }
     }
 
-    pub(crate) fn cleanup_orphaned_chat_attachments(&self) -> Result<bool> {
+    pub fn cleanup_orphaned_chat_attachments(&self) -> Result<bool> {
         let Some(_move_hold) = self.hold_off_data_dir_move()? else {
             return Ok(false);
         };
-        let dir = self.data_dir.join(crate::local::chat::ATTACHMENTS_DIR);
+        let dir = self.data_dir.join(crate::attachments::ATTACHMENTS_DIR);
         let entries = match std::fs::read_dir(&dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -486,7 +485,7 @@ impl Store {
                         .modified()
                         .is_ok_and(|at| at.elapsed().unwrap_or_default() >= CHAT_ATTACHMENT_SETTLE)
             });
-            if !crate::local::chat::is_attachment_name(&name) || settled.is_none() {
+            if !crate::attachments::is_attachment_name(&name) || settled.is_none() {
                 continue;
             }
             let referenced = match &mut referenced {
@@ -503,18 +502,6 @@ impl Store {
             }
         }
         Ok(false)
-    }
-
-    pub(crate) fn cleanup_orphaned_native_sessions(&self) -> Result<bool> {
-        let Some(_move_hold) = self.hold_off_data_dir_move()? else {
-            return Ok(false);
-        };
-        crate::local::native_store::sweep_isolated_sessions(
-            &self.data_dir.join("agents"),
-            self.native_ids_outside(&[])?,
-            NATIVE_SESSION_SETTLE,
-            ORPHAN_PASS_BUDGET,
-        )
     }
 
     pub fn native_ids_outside(
@@ -918,7 +905,7 @@ impl Store {
 }
 
 fn remove_attachment(dir: &std::path::Path, file_name: &str) {
-    let _ = std::fs::remove_file(crate::local::chat::attachment_path(dir, file_name));
+    let _ = std::fs::remove_file(crate::attachments::attachment_path(dir, file_name));
     if let Some((folder, _)) = file_name.split_once('/') {
         let _ = std::fs::remove_dir(dir.join(folder));
     }

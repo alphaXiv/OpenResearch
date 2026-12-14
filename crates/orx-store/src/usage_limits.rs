@@ -11,7 +11,7 @@ use crate::error::Result;
 #[diesel(table_name = usage_limits, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct UsageLimit {
-    #[schemars(with = "crate::local::harness::HarnessId")]
+    #[schemars(with = "orx_system::ids::HarnessId")]
     pub harness: String,
     #[diesel(
         select_expression = diesel::dsl::sql::<Nullable<Text>>("NULLIF(profile, '')"),

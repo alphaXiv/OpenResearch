@@ -8,8 +8,7 @@ use super::{
     now_ms, schema, Store, StoredAgentSelection, StoredChatMessage, StoredChatSession, StoredRun,
 };
 use crate::error::{anyhow, Context, Result};
-use crate::local::model::{LocalExperiment, LocalProject};
-use crate::workspace_state::WorkspaceState;
+use crate::model::{LocalExperiment, LocalProject};
 
 #[derive(Debug, Clone, QueryableByName)]
 pub struct ProjectActivitySummary {
@@ -36,15 +35,6 @@ pub struct OverleafLink {
     pub root: String,
 }
 
-impl OverleafLink {
-    pub fn project(&self) -> crate::local::overleaf::Project {
-        crate::local::overleaf::Project {
-            id: self.overleaf_project_id.clone(),
-            host: self.host.clone(),
-        }
-    }
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectSettings {
@@ -53,7 +43,7 @@ pub struct ProjectSettings {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<StoredAgentSelection>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<Vec<crate::LitSource>>")]
+    #[schemars(with = "Option<Vec<orx_system::ids::LitSource>>")]
     pub disabled_lit_sources: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "SlurmDefaults::is_empty")]
     pub slurm: SlurmDefaults,
@@ -84,31 +74,29 @@ impl SlurmDefaults {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ComputeDefault {
-    #[schemars(with = "crate::local::ComputeTargetId")]
+    #[schemars(with = "orx_system::ids::ComputeTargetId")]
     pub backend: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flavor: Option<String>,
 }
 
 impl Store {
-    pub fn project_workspace_state(&self, id: &str) -> Result<Option<WorkspaceState>> {
+    pub fn project_workspace_state_json(&self, id: &str) -> Result<Option<serde_json::Value>> {
         use schema::local_projects;
-        let json: Option<serde_json::Value> = local_projects::table
+        Ok(local_projects::table
             .find(id)
             .select(local_projects::workspace_state_json)
-            .first(&mut *self.conn())?;
-        Ok(json.and_then(WorkspaceState::from_stored))
+            .first(&mut *self.conn())?)
     }
 
-    pub fn set_project_workspace_state(
+    pub fn set_project_workspace_state_json(
         &self,
         id: &str,
-        workspace: &WorkspaceState,
+        workspace: serde_json::Value,
     ) -> Result<bool> {
         use schema::local_projects;
-        workspace.validate()?;
         Ok(diesel::update(local_projects::table.find(id))
-            .set(local_projects::workspace_state_json.eq(serde_json::to_value(workspace)?))
+            .set(local_projects::workspace_state_json.eq(workspace))
             .execute(&mut *self.conn())?
             > 0)
     }
@@ -152,6 +140,7 @@ impl Store {
         run: &StoredRun,
         sessions: &[StoredChatSession],
         messages: &[StoredChatMessage],
+        acp_definitions: impl Fn() -> Vec<orx_system::settings::AcpDefinition>,
     ) -> Result<bool> {
         let tx = self.begin_immediate()?;
         let inserted = diesel::insert_or_ignore_into(schema::local_projects::table)
@@ -168,7 +157,7 @@ impl Store {
         }
         self.insert_run(run)?;
         for session in sessions {
-            self.create_chat_session(session)?;
+            self.create_chat_session_with(session, &acp_definitions)?;
         }
         for message in messages {
             self.insert_chat_message(message)?;
@@ -210,13 +199,14 @@ impl Store {
             .load(&mut *self.conn())?)
     }
 
-    pub fn delete_local_project_with(
+    pub fn delete_local_project_with_files(
         &self,
         id: &str,
         native_purge: Option<impl FnOnce() -> Result<()>>,
+        files: &dyn crate::RunFiles,
     ) -> Result<()> {
         self.while_deleting("project", || {
-            self.delete_local_project_locked(id, native_purge)
+            self.delete_local_project_locked(id, native_purge, files)
         })
     }
 
@@ -224,12 +214,13 @@ impl Store {
         &self,
         id: &str,
         native_purge: Option<impl FnOnce() -> Result<()>>,
+        files: &dyn crate::RunFiles,
     ) -> Result<()> {
         let _native_deletion = native_purge
             .is_some()
             .then(|| self.lock_native_deletion())
             .transpose()?;
-        self.cleanup_deleted_run_artifacts(&self.list_runs_by_project(id)?, "project")?;
+        self.cleanup_deleted_run_artifacts(&self.list_runs_by_project(id)?, "project", files)?;
         if let Some(purge) = native_purge {
             purge()?;
         }
@@ -516,7 +507,7 @@ impl Store {
         Ok(())
     }
 
-    pub(crate) fn relocate_project_paths(&self, paths: &[(String, String)]) -> Result<()> {
+    pub fn relocate_project_paths(&self, paths: &[(String, String)]) -> Result<()> {
         use schema::local_projects;
         let tx = self.begin_immediate()?;
         for (old, new) in paths {

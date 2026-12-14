@@ -12,6 +12,7 @@ mod plan_gate;
 mod selection;
 pub(crate) mod title;
 
+use crate::store::StoreExt;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
