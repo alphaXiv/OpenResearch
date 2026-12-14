@@ -17,7 +17,7 @@ function codexLog(orx: Orx): Logged[] {
 const requests = (orx: Orx, method: string) => codexLog(orx).filter(({ direction, message }) => direction === '←' && message.method === method)
 
 async function openCodex(orx: Orx, page: Page, name: string) {
-  await orx.onboard('', { codex: true })
+  await orx.onboard('', { harness: 'codex' })
   const project = await orx.createProject(name)
   await project.open(page)
 }
