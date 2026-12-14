@@ -378,10 +378,11 @@ async fn ask_server<C: crate::commands::up::command::Command>(
 #[cfg(desktop_app)]
 async fn server_busy(port: u16) -> bool {
     let busy = async {
-        let state: serde_json::Value = ask_server::<crate::commands::up::AppWindowState>(port)
-            .await?
-            .json()
-            .await?;
+        let state: serde_json::Value =
+            ask_server::<crate::commands::up::app_window::AppWindowState>(port)
+                .await?
+                .json()
+                .await?;
         anyhow::Ok(state["busy"].as_bool())
     };
     busy.await.ok().flatten().unwrap_or(true)
@@ -1324,7 +1325,7 @@ mod imp {
                         return;
                     }
                     tokio::spawn(async move {
-                        if let Err(error) = super::ask_server::<crate::commands::up::QuitAppWindow>(port).await {
+                        if let Err(error) = super::ask_server::<crate::commands::up::app_window::QuitAppWindow>(port).await {
                             eprintln!("openresearch app: could not ask the server to quit: {error:#}");
                         }
                     });
