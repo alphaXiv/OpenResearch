@@ -3,9 +3,9 @@ use std::sync::Arc;
 
 use crate::local::chat::forks::active_path;
 use crate::local::chat::{delegation, ChatHost};
-use crate::local::turns::ctx::TurnOverrides;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
+use turns::ctx::TurnOverrides;
 
 impl ChatHost {
     pub async fn set_goal(

@@ -4,11 +4,11 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::local::chat::ChatHost;
-use crate::local::turns::answer::mark_prompt_resolved;
-use crate::local::turns::message_event;
 use agents::api::{EnvRequestVar, EnvScope, PermissionDecision, PromptAnswer, WirePrompt};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Context, Result};
+use turns::answer::mark_prompt_resolved;
+use turns::message_event;
 
 pub const MAX_VARIABLES: usize = 10;
 
@@ -156,8 +156,8 @@ fn save(session: &StoredChatSession, prompt: &WirePrompt, req: &PromptAnswer) ->
         lines.push(line);
     }
     if !exported.is_empty() {
-        let live = crate::local::turns::env::export_to_chat_shell(&session.id, &exported)
-            .unwrap_or_else(|error| {
+        let live =
+            turns::env::export_to_chat_shell(&session.id, &exported).unwrap_or_else(|error| {
                 eprintln!(
                     "orx up: chat {} keeps its old environment until its agent restarts: {error:#}",
                     session.id

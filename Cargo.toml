@@ -10,9 +10,9 @@ repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents", "crates/runs"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents", "crates/runs", "crates/turns"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents", "crates/runs"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents", "crates/runs", "crates/turns"]
 
 [workspace.dependencies]
 agent-client-protocol = "2.2"
@@ -165,6 +165,7 @@ remote = { path = "crates/remote" }
 compute = { path = "crates/compute" }
 projects = { path = "crates/projects" }
 runs = { path = "crates/runs" }
+turns = { path = "crates/turns" }
 sha2.workspace = true
 hmac = "0.12"
 

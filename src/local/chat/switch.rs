@@ -10,14 +10,14 @@ use crate::local::chat::{
     client_turn_conflict, handoff, message_request_hash, message_transcript, ChatHost,
     SendMessageResult,
 };
-use crate::local::turns::ctx::TurnOverrides;
-use crate::local::turns::interrupt::StopMode;
-use crate::local::turns::slot::{TurnGuard, TurnState};
-use crate::local::turns::{message_event, sink, stored_to_wire};
 use agents::api::{OrxDisplay, TextAnnotation, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession, StoredQueuedChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::ctx::TurnOverrides;
+use turns::interrupt::StopMode;
+use turns::slot::{TurnGuard, TurnState};
+use turns::{message_event, sink, stored_to_wire};
 
 pub(crate) fn fresh_branches(session: &StoredChatSession) -> bool {
     sink::session_harness(&session.harness, &session.id)

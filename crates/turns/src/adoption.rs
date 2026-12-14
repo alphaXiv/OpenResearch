@@ -4,12 +4,12 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::local::turns::ctx::{turn_ctx_from_stored, TurnCtx};
-use crate::local::turns::restart::materialize_unfinished_turns;
-use crate::local::turns::sink::session_harness;
-use crate::local::turns::slot::{TurnGuard, TurnState};
-use crate::local::turns::TurnEvent;
-use crate::local::turns::{message_event, stored_to_wire, Turns};
+use crate::ctx::{turn_ctx_from_stored, TurnCtx};
+use crate::restart::materialize_unfinished_turns;
+use crate::sink::session_harness;
+use crate::slot::{TurnGuard, TurnState};
+use crate::TurnEvent;
+use crate::{message_event, stored_to_wire, Turns};
 use agents::api::WireMessage;
 use agents::{Adoption, Harness};
 use remote::keep::{self, Liveness, Owner, Record};
@@ -21,7 +21,7 @@ const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Resumable {
+pub struct Resumable {
     turn_id: String,
     keep_id: String,
     offset: u64,
@@ -170,7 +170,7 @@ async fn adopt(
             .collect();
         let adopted = tokio::time::timeout(
             ADOPT_TIMEOUT,
-            crate::local::turns::sink::adopt(harness.as_ref(), chat, adoption),
+            crate::sink::adopt(harness.as_ref(), chat, adoption),
         )
         .await
         .unwrap_or_else(|_| {
@@ -290,7 +290,7 @@ fn resumed_turn(
     Ok(ctx)
 }
 
-pub(crate) async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec<StoredChatTurn>> {
+pub async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec<StoredChatTurn>> {
     let store = Store::open()?;
     let pending: Vec<(String, Resumable)> = chat
         .resumable
@@ -408,13 +408,13 @@ pub async fn stop_kept(which: impl Fn(Option<&Owner>) -> bool, because: &str) {
     futures::future::join_all(stops).await;
 }
 
-pub(crate) struct Survivors {
+pub struct Survivors {
     keepers: HashMap<String, HashSet<String>>,
     store: Option<Store>,
 }
 
 impl Survivors {
-    pub(crate) fn now() -> Self {
+    pub fn now() -> Self {
         let mut keepers: HashMap<String, HashSet<String>> = HashMap::new();
         let entries = keep::entries().unwrap_or_else(|error| {
             eprintln!("orx up: no kept child counts as surviving a restart: {error:#}");
@@ -433,7 +433,7 @@ impl Survivors {
         }
     }
 
-    pub(crate) fn resume(&self, session_id: &str, turn: Option<&TurnState>) -> bool {
+    pub fn resume(&self, session_id: &str, turn: Option<&TurnState>) -> bool {
         let (Some(keepers), Some(store)) = (self.keepers.get(session_id), &self.store) else {
             return false;
         };

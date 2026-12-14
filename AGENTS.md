@@ -5,7 +5,8 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 | Path | Owns |
 | --- | --- |
 | `src/commands/` | One module per `orx` command; `up` is the server and its API, `app` the window. |
-| `src/local/` | Chats (`chat/`), turns (`turns/`), papers. |
+| `src/local/` | Chats (`chat/`), papers. |
+| `crates/turns/` | The turn loop: launch, steering, permissions and the Claude permission bridge, checkpoints, compaction, interrupts, restart adoption. |
 | `crates/projects/` | Projects and Git, worktrees, artifacts, skills, LaTeX and Overleaf, GitHub. |
 | `crates/agents/` | One folder per agent with its adapter and process host, agent homes, detection, sign-in and installs; the agent API in `agents::api`. |
 | `crates/runs/`, `crates/orx-host*` | The run engine in `orx up` with its monitor, watcher, run logs, views and spend, and the `orx-host` binary that runs jobs on hosts. |

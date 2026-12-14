@@ -5,7 +5,6 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::local::chat::ChatHost;
-use crate::local::turns::sink::record_unowned;
 use crate::ui_event::UiEvent;
 use agents::api::{
     NativeConfiguration, OrxDisplay, PermissionDecision, SessionEvents, UsageEvent, WirePart,
@@ -14,6 +13,7 @@ use agents::{HarnessAuthState, PermissionMode};
 use remote::keep::KeptHandle;
 use store::{InvocationIdentity, LocalProject, Store};
 use system::error::{anyhow, Result};
+use turns::sink::record_unowned;
 
 struct ChatEvents {
     host: Weak<ChatHost>,
@@ -68,12 +68,7 @@ impl SessionEvents for ChatEvents {
 
     fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()> {
         let up_port = self.host.upgrade().and_then(|host| host.up_port());
-        crate::local::turns::env::set_chat_session_env(
-            command,
-            &self.session_id,
-            &self.harness,
-            up_port,
-        )
+        turns::env::set_chat_session_env(command, &self.session_id, &self.harness, up_port)
     }
 
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, String)> {
@@ -103,7 +98,7 @@ impl SessionEvents for ChatEvents {
     }
 
     fn agent_token(&self) -> String {
-        crate::local::turns::env::agent_token(&self.session_id)
+        turns::env::agent_token(&self.session_id)
     }
 
     fn delegated(&self) -> bool {
@@ -383,15 +378,11 @@ impl SessionEvents for ChatEvents {
     }
 
     async fn reserve(&self) -> Result<Box<dyn Send>> {
-        let guard = crate::local::turns::slot::TurnGuard::claim(
-            &self.host()?.turns,
-            &self.session_id,
-            None,
-        )
-        .await
-        .ok_or_else(|| {
-            anyhow!("Chat is busy; try changing the option again after the turn finishes")
-        })?;
+        let guard = turns::slot::TurnGuard::claim(&self.host()?.turns, &self.session_id, None)
+            .await
+            .ok_or_else(|| {
+                anyhow!("Chat is busy; try changing the option again after the turn finishes")
+            })?;
         Ok(Box::new(guard))
     }
 }

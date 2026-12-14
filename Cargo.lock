@@ -2996,6 +2996,7 @@ dependencies = [
  "tokio-util",
  "toml 0.8.2",
  "tower",
+ "turns",
  "url",
  "urlencoding",
  "uuid",
@@ -4988,6 +4989,29 @@ dependencies = [
  "rustls-pki-types",
  "sha1",
  "thiserror 2.0.18",
+]
+
+[[package]]
+name = "turns"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agents",
+ "anyhow",
+ "async-trait",
+ "fd-lock",
+ "futures",
+ "remote",
+ "reqwest",
+ "rusqlite",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "store",
+ "system",
+ "tokio",
+ "uuid",
 ]
 
 [[package]]

@@ -5,17 +5,17 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
-use crate::local::turns::slot::{ActiveTurn, TurnGuard, TurnState};
-use crate::local::turns::TurnEvent;
-use crate::local::turns::{message_event, sink, stored_to_wire, Turns};
+use crate::slot::{ActiveTurn, TurnGuard, TurnState};
+use crate::TurnEvent;
+use crate::{message_event, sink, stored_to_wire, Turns};
 use agents::api::{ContextUsage, WireMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
-pub(crate) const COMPACTED_TOOL: &str = "compacted";
+pub const COMPACTED_TOOL: &str = "compacted";
 
-pub(crate) fn fail_running_compaction(parts: &mut [WirePart]) {
+pub fn fail_running_compaction(parts: &mut [WirePart]) {
     for part in parts {
         if part.tool.as_deref() != Some(COMPACTED_TOOL) {
             continue;
@@ -28,13 +28,13 @@ pub(crate) fn fail_running_compaction(parts: &mut [WirePart]) {
     }
 }
 
-pub(crate) const COMPACT_SUMMARY_TIMEOUT: Duration = Duration::from_secs(180);
+pub const COMPACT_SUMMARY_TIMEOUT: Duration = Duration::from_secs(180);
 
-pub(crate) const COMPACT_SYSTEM_PROMPT: &str = "You are compacting a coding chat so it can continue in a fresh session. \
+pub const COMPACT_SYSTEM_PROMPT: &str = "You are compacting a coding chat so it can continue in a fresh session. \
 Summarize the transcript below: what the user is trying to do, the decisions taken and why, the files and commands that matter, \
 what is done, and what is still open. Keep specifics — paths, ids, names, numbers. Write the summary only.";
 
-pub(crate) const DIRECTOR_COMPACT_SYSTEM_PROMPT: &str = "You are compacting a research planning chat because a multi-agent Research Swarm just launched and this chat is restarting as the swarm's autonomous Director in a fresh session. \
+pub const DIRECTOR_COMPACT_SYSTEM_PROMPT: &str = "You are compacting a research planning chat because a multi-agent Research Swarm just launched and this chat is restarting as the swarm's autonomous Director in a fresh session. \
 Summarize the planning conversation for the incoming Director: the research goal, primary metric, baseline commit and measured numbers, evaluation/guardrail commands, ruled-out dead ends, compute and roster constraints, and any user preferences or hard constraints. \
 Keep exact commit SHAs, run IDs, file paths, thresholds, and numbers. Write the handoff summary only.";
 
@@ -114,7 +114,7 @@ impl Turns {
             .await
     }
 
-    pub(crate) fn defer_director_compaction(
+    pub fn defer_director_compaction(
         self: &Arc<Self>,
         swarm_id: String,
         session_id: String,
@@ -203,7 +203,7 @@ impl Turns {
         }
     }
 
-    pub(crate) async fn compact_for_director_with_guard(
+    pub async fn compact_for_director_with_guard(
         self: &Arc<Self>,
         guard: TurnGuard,
         session_id: &str,
@@ -276,7 +276,7 @@ impl Turns {
         Ok(true)
     }
 
-    pub(crate) async fn run_director_compaction(
+    pub async fn run_director_compaction(
         self: Arc<Self>,
         session_id: String,
         session: StoredChatSession,
@@ -331,7 +331,7 @@ impl Turns {
         self.observer().drain_queue(&session_id).await;
     }
 
-    pub(crate) async fn director_compaction_summary(
+    pub async fn director_compaction_summary(
         &self,
         session: &StoredChatSession,
         snapshot: &str,
@@ -371,7 +371,7 @@ impl Turns {
         )
     }
 
-    pub(crate) async fn run_compaction(
+    pub async fn run_compaction(
         self: Arc<Self>,
         session_id: String,
         session: StoredChatSession,
@@ -414,7 +414,7 @@ impl Turns {
         self.observer().drain_queue(&session_id).await;
     }
 
-    pub(crate) async fn compaction_outcome(
+    pub async fn compaction_outcome(
         self: &Arc<Self>,
         session_id: &str,
         session: &StoredChatSession,
@@ -454,7 +454,7 @@ impl Turns {
         }
     }
 
-    pub(crate) fn apply_compaction(
+    pub fn apply_compaction(
         &self,
         store: &Store,
         session_id: &str,
@@ -472,7 +472,7 @@ impl Turns {
         Ok(())
     }
 
-    pub(crate) fn plan_resume_compaction(
+    pub fn plan_resume_compaction(
         &self,
         store: &Store,
         session_id: &str,
@@ -517,7 +517,7 @@ impl Turns {
         })
     }
 
-    pub(crate) async fn spawn_resume_compaction<F, Fut>(
+    pub async fn spawn_resume_compaction<F, Fut>(
         self: &Arc<Self>,
         plan: ResumeCompaction,
         guard: TurnGuard,
@@ -628,14 +628,14 @@ impl Turns {
         Ok(())
     }
 
-    pub(crate) async fn owns_compaction(&self, session_id: &str, message_id: &str) -> bool {
+    pub async fn owns_compaction(&self, session_id: &str, message_id: &str) -> bool {
         matches!(
             self.slots.lock().await.get(session_id),
             Some(TurnState::Active(active)) if active.message_id == message_id
         )
     }
 
-    pub(crate) async fn compaction_summary(
+    pub async fn compaction_summary(
         &self,
         session: &StoredChatSession,
         harness: &dyn agents::Harness,
@@ -672,7 +672,7 @@ impl Turns {
         ))
     }
 
-    pub(crate) fn publish_compaction_marker(
+    pub fn publish_compaction_marker(
         &self,
         store: &Store,
         session_id: &str,
@@ -723,13 +723,13 @@ impl Turns {
     }
 }
 
-pub(crate) struct ResumeCompaction {
-    pub(crate) session_id: String,
-    pub(crate) session: StoredChatSession,
-    pub(crate) snapshot: String,
+pub struct ResumeCompaction {
+    pub session_id: String,
+    pub session: StoredChatSession,
+    pub snapshot: String,
 }
 
-pub(crate) fn is_reseeded_compaction(message: &StoredChatMessage) -> bool {
+pub fn is_reseeded_compaction(message: &StoredChatMessage) -> bool {
     stored_to_wire(message).parts.iter().any(|part| {
         part.tool.as_deref() == Some(COMPACTED_TOOL)
             && part.state.as_ref().is_some_and(|state| {
@@ -744,10 +744,10 @@ pub(crate) fn is_reseeded_compaction(message: &StoredChatMessage) -> bool {
     })
 }
 
-pub(crate) const WAKE_COMPACT_SHARE: f64 = 0.70;
-pub(crate) const COLD_COMPACT_MIN_TOKENS: u64 = 200_000;
+pub const WAKE_COMPACT_SHARE: f64 = 0.70;
+pub const COLD_COMPACT_MIN_TOKENS: u64 = 200_000;
 
-pub(crate) struct CompactCtx {
+pub struct CompactCtx {
     pub profile: Option<String>,
     pub host: Arc<Turns>,
     pub session_id: String,

@@ -7,13 +7,13 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::local::turns::steer::SteerReceiver;
-use crate::local::turns::targets::{
+use crate::steer::SteerReceiver;
+use crate::targets::{
     attach_target_event, cap_tool_parts, tool_state_signature, TOOL_TARGET_INSPECTION_CAP,
     TOOL_TARGET_SCAN_BYTES,
 };
-use crate::local::turns::TurnEvent;
-use crate::local::turns::{classify_turn_failure, message_event, stored_parts, Turns};
+use crate::TurnEvent;
+use crate::{classify_turn_failure, message_event, stored_parts, Turns};
 use agents::api::{
     find_part_mut, upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase, Resume,
     SteerMessage, WireMessage, WirePart,
@@ -21,7 +21,7 @@ use agents::api::{
 use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
 use system::error::{anyhow, Result};
 
-pub(crate) const FLUSH_INTERVAL: Duration = Duration::from_millis(75);
+pub const FLUSH_INTERVAL: Duration = Duration::from_millis(75);
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,15 +32,15 @@ pub struct TurnOverrides {
     pub service_tier: Option<String>,
     pub permission_mode: Option<String>,
     #[serde(skip)]
-    pub(crate) permission_revision: Option<u64>,
+    pub permission_revision: Option<u64>,
     pub plan_mode: Option<bool>,
     #[serde(skip)]
-    pub(crate) plan_revision: Option<u64>,
+    pub plan_revision: Option<u64>,
     pub reasoning_level: Option<String>,
 }
 
 impl TurnOverrides {
-    pub(crate) fn apply_explicit(&mut self, next: &Self) {
+    pub fn apply_explicit(&mut self, next: &Self) {
         if next.clear_model {
             self.model = None;
             self.clear_model = true;
@@ -69,22 +69,22 @@ pub struct TurnCtx {
     pub profile: Option<String>,
     pub host: Arc<Turns>,
     pub turn_id: String,
-    pub(crate) asking: Option<String>,
-    pub(crate) durable: bool,
-    pub(crate) usage_execution_id: String,
-    pub(crate) native_message_models: HashMap<String, store::InvocationIdentity>,
-    pub(crate) native_usage_scopes: HashSet<String>,
-    pub(crate) delivery_state: DeliveryState,
-    pub(crate) retry_delivery_at: Option<Instant>,
-    pub(crate) attempt_count: i64,
-    pub(crate) retry_owner: Option<String>,
-    pub(crate) retry_started_emitted: bool,
-    pub(crate) retry_exhausted: bool,
-    pub(crate) setup_failure_reason: Option<&'static str>,
-    pub(crate) orx_retry_started: Option<Instant>,
-    pub(crate) orx_retry_count: u32,
-    pub(crate) terminal_error: Option<(String, String)>,
-    pub(crate) usage_reset_at: Option<i64>,
+    pub asking: Option<String>,
+    pub durable: bool,
+    pub usage_execution_id: String,
+    pub native_message_models: HashMap<String, store::InvocationIdentity>,
+    pub native_usage_scopes: HashSet<String>,
+    pub delivery_state: DeliveryState,
+    pub retry_delivery_at: Option<Instant>,
+    pub attempt_count: i64,
+    pub retry_owner: Option<String>,
+    pub retry_started_emitted: bool,
+    pub retry_exhausted: bool,
+    pub setup_failure_reason: Option<&'static str>,
+    pub orx_retry_started: Option<Instant>,
+    pub orx_retry_count: u32,
+    pub terminal_error: Option<(String, String)>,
+    pub usage_reset_at: Option<i64>,
     pub session_id: String,
     pub harness: String,
     pub native_session_id: Option<String>,
@@ -102,53 +102,53 @@ pub struct TurnCtx {
     pub assistant: WireMessage,
     pub context_usage: Option<ContextUsage>,
     pub steering: Option<SteerReceiver>,
-    pub(crate) last_flush: Instant,
-    pub(crate) deferred_flush: bool,
-    pub(crate) read_steers: Vec<String>,
-    pub(crate) last_flushed_tool_states: Vec<(String, String)>,
-    pub(crate) last_attempted_tool_states: Vec<(String, String)>,
-    pub(crate) last_saved: Option<SavedMessageSnapshot>,
-    pub(crate) target_event_path: Option<PathBuf>,
-    pub(crate) target_event_offset: u64,
-    pub(crate) pending_target_events: Vec<(String, String, String, String, String)>,
-    pub(crate) target_event_bindings: HashMap<String, Vec<String>>,
+    pub last_flush: Instant,
+    pub deferred_flush: bool,
+    pub read_steers: Vec<String>,
+    pub last_flushed_tool_states: Vec<(String, String)>,
+    pub last_attempted_tool_states: Vec<(String, String)>,
+    pub last_saved: Option<SavedMessageSnapshot>,
+    pub target_event_path: Option<PathBuf>,
+    pub target_event_offset: u64,
+    pub pending_target_events: Vec<(String, String, String, String, String)>,
+    pub target_event_bindings: HashMap<String, Vec<String>>,
     pub continuation: bool,
     pub resume: Option<Resume>,
-    pub(crate) checkpointed: bool,
+    pub checkpointed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct SavedMessageSnapshot {
-    pub(crate) parts_json: String,
-    pub(crate) completed_at: Option<i64>,
-    pub(crate) result_native_session_id: Option<String>,
-    pub(crate) result_native_message_id: Option<String>,
-    pub(crate) native_harness: String,
+pub struct SavedMessageSnapshot {
+    pub parts_json: String,
+    pub completed_at: Option<i64>,
+    pub result_native_session_id: Option<String>,
+    pub result_native_message_id: Option<String>,
+    pub native_harness: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
-pub(crate) struct CtxCheckpoint {
-    pub(crate) delivery_state: Option<DeliveryState>,
-    pub(crate) attempt_count: i64,
-    pub(crate) usage_execution_id: String,
-    pub(crate) native_message_models: HashMap<String, store::InvocationIdentity>,
-    pub(crate) native_usage_scopes: HashSet<String>,
-    pub(crate) retry_owner: Option<String>,
-    pub(crate) retry_started_emitted: bool,
-    pub(crate) retry_exhausted: bool,
-    pub(crate) orx_retry_count: u32,
-    pub(crate) terminal_error: Option<(String, String)>,
-    pub(crate) native_session_id: Option<String>,
-    pub(crate) native_message_id: Option<String>,
-    pub(crate) context_usage: Option<ContextUsage>,
-    pub(crate) target_event_offset: u64,
-    pub(crate) pending_target_events: Vec<(String, String, String, String, String)>,
-    pub(crate) target_event_bindings: HashMap<String, Vec<String>>,
-    pub(crate) continuation: bool,
+pub struct CtxCheckpoint {
+    pub delivery_state: Option<DeliveryState>,
+    pub attempt_count: i64,
+    pub usage_execution_id: String,
+    pub native_message_models: HashMap<String, store::InvocationIdentity>,
+    pub native_usage_scopes: HashSet<String>,
+    pub retry_owner: Option<String>,
+    pub retry_started_emitted: bool,
+    pub retry_exhausted: bool,
+    pub orx_retry_count: u32,
+    pub terminal_error: Option<(String, String)>,
+    pub native_session_id: Option<String>,
+    pub native_message_id: Option<String>,
+    pub context_usage: Option<ContextUsage>,
+    pub target_event_offset: u64,
+    pub pending_target_events: Vec<(String, String, String, String, String)>,
+    pub target_event_bindings: HashMap<String, Vec<String>>,
+    pub continuation: bool,
 }
 
-pub(crate) fn turn_ctx_from_stored(
+pub fn turn_ctx_from_stored(
     host: Arc<Turns>,
     store: &Store,
     session: &StoredChatSession,
@@ -219,7 +219,7 @@ pub(crate) fn turn_ctx_from_stored(
 }
 
 impl TurnCtx {
-    pub(crate) fn record_cumulative_usage(
+    pub fn record_cumulative_usage(
         &self,
         native_scope: &str,
         native_turn: &str,
@@ -245,7 +245,7 @@ impl TurnCtx {
         }
     }
 
-    pub(crate) fn record_native_aggregate(
+    pub fn record_native_aggregate(
         &self,
         prefix: &str,
         native_scope: &str,
@@ -272,15 +272,15 @@ impl TurnCtx {
         }
     }
 
-    pub(crate) fn usage_execution_id(&self) -> Option<&str> {
+    pub fn usage_execution_id(&self) -> Option<&str> {
         self.durable.then_some(self.usage_execution_id.as_str())
     }
 
-    pub(crate) fn attempt_count_for_usage(&self) -> i64 {
+    pub fn attempt_count_for_usage(&self) -> i64 {
         self.attempt_count
     }
 
-    pub(crate) fn record_native_usage(
+    pub fn record_native_usage(
         &self,
         sample_id: &str,
         model: Option<&str>,
@@ -365,7 +365,7 @@ impl TurnCtx {
         self.terminal_error = Some((kind.into(), message.into()));
     }
 
-    pub(crate) fn mark_setup_failure(&mut self, kind: &'static str, error: &system::error::Error) {
+    pub fn mark_setup_failure(&mut self, kind: &'static str, error: &system::error::Error) {
         self.setup_failure_reason = error
             .downcast_ref::<agents::SetupFailure>()
             .map(|failure| failure.reason);
@@ -373,7 +373,7 @@ impl TurnCtx {
         self.mark_terminal_failure(kind, error.to_string());
     }
 
-    pub(crate) fn exhausted_retry_properties(&self, owner: &str, kind: &str) -> Option<Value> {
+    pub fn exhausted_retry_properties(&self, owner: &str, kind: &str) -> Option<Value> {
         self.retry_exhausted.then(|| {
             json!({
                 "harness": self.harness,
@@ -514,7 +514,7 @@ impl TurnCtx {
         }
     }
 
-    pub(crate) fn push_turn_failure(&mut self, kind: &str, message: String, recovery_action: &str) {
+    pub fn push_turn_failure(&mut self, kind: &str, message: String, recovery_action: &str) {
         self.clear_retry_status();
         let mut part = WirePart::tool("turn-recovery", "error", "error", Some(message));
         if let Some(state) = part.state.as_mut() {
@@ -534,11 +534,11 @@ impl TurnCtx {
         self.upsert_part_raw(part);
     }
 
-    pub(crate) fn upsert_part_raw(&mut self, part: WirePart) {
+    pub fn upsert_part_raw(&mut self, part: WirePart) {
         upsert_preserving_children(&mut self.assistant.parts, part);
     }
 
-    pub(crate) fn apply_target_events(&mut self) {
+    pub fn apply_target_events(&mut self) {
         if let Some(path) = self.target_event_path.as_ref() {
             if let Ok(mut file) = std::fs::File::open(path) {
                 if let Ok(length) = file.metadata().map(|metadata| metadata.len()) {
@@ -689,7 +689,7 @@ impl TurnCtx {
         }
     }
 
-    pub(crate) fn publish_usage(&mut self, usage: ContextUsage) {
+    pub fn publish_usage(&mut self, usage: ContextUsage) {
         if self.context_usage.as_ref() == Some(&usage) {
             return;
         }
@@ -817,7 +817,7 @@ impl TurnCtx {
             .push(WirePart::tool(id, "error", "error", Some(message)));
     }
 
-    pub(crate) fn flush_interval(&self) -> Duration {
+    pub fn flush_interval(&self) -> Duration {
         const SMALL_BYTES: usize = 64 * 1024;
         const LARGE_BYTES: usize = 512 * 1024;
         const EXTRA_MAX_MS: usize = 425;
@@ -897,7 +897,7 @@ impl TurnCtx {
         Ok(())
     }
 
-    pub(crate) fn ctx_checkpoint(&self) -> CtxCheckpoint {
+    pub fn ctx_checkpoint(&self) -> CtxCheckpoint {
         CtxCheckpoint {
             delivery_state: Some(self.delivery_state),
             attempt_count: self.attempt_count,
@@ -919,10 +919,7 @@ impl TurnCtx {
         }
     }
 
-    pub(crate) fn restore_checkpoint(
-        &mut self,
-        checkpoint: &store::StoredTurnCheckpoint,
-    ) -> Result<()> {
+    pub fn restore_checkpoint(&mut self, checkpoint: &store::StoredTurnCheckpoint) -> Result<()> {
         let mut state = checkpoint.state_json.clone();
         let ctx: CtxCheckpoint = serde_json::from_value(state["ctx"].take()).map_err(|error| {
             anyhow!(
@@ -973,7 +970,7 @@ impl TurnCtx {
         Ok(())
     }
 
-    pub(crate) fn flush_with(&mut self, checkpoint: store::TurnCheckpointWrite<'_>) -> Result<()> {
+    pub fn flush_with(&mut self, checkpoint: store::TurnCheckpointWrite<'_>) -> Result<()> {
         self.save(checkpoint)?;
         let host = self.host.clone();
         let session_id = self.session_id.clone();
@@ -982,7 +979,7 @@ impl TurnCtx {
         Ok(())
     }
 
-    pub(crate) fn save(&mut self, checkpoint: store::TurnCheckpointWrite<'_>) -> Result<()> {
+    pub fn save(&mut self, checkpoint: store::TurnCheckpointWrite<'_>) -> Result<()> {
         self.last_flush = Instant::now();
         self.deferred_flush = false;
         if self
@@ -1086,7 +1083,7 @@ impl TurnCtx {
         Ok(())
     }
 
-    pub(crate) fn adopt_resolved_prompts(&mut self, stored: Option<&StoredChatMessage>) {
+    pub fn adopt_resolved_prompts(&mut self, stored: Option<&StoredChatMessage>) {
         let Some(stored) = stored else {
             return;
         };

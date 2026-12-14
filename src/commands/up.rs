@@ -161,8 +161,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
         eprintln!("orx up: agents started now will not survive a restart: {error:#}");
     }
     let token = lineage.token.clone();
-    local::turns::env::set_up_auth_token(token.clone());
-    local::turns::env::set_agent_key(lineage.agent_key);
+    turns::env::set_up_auth_token(token.clone());
+    turns::env::set_agent_key(lineage.agent_key);
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
     let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
     let engine = Arc::new(::runs::Engine::new(Store::open()?, clock.clone()));
@@ -261,7 +261,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Err(error) = recovered.await {
         eprintln!("orx up: recovering interrupted project moves stopped: {error}");
     }
-    local::turns::adoption::adopt_kept_work(&state.chat.turns, reachable).await?;
+    turns::adoption::adopt_kept_work(&state.chat.turns, reachable).await?;
     state.chat.resume_quit_turns().await;
     {
         let chat = state.chat.clone();
@@ -529,7 +529,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     state.terminals.shutdown().await;
     if !hand_off {
         agents::shutdown().await;
-        local::turns::adoption::stop_kept(|_| true, "orx up stopped").await;
+        turns::adoption::stop_kept(|_| true, "orx up stopped").await;
     }
     state.chat.turns.release_turn_leases();
     if let Some(server) = control_server {
@@ -4090,7 +4090,7 @@ async fn delete_project_inner(
     }
     for session in &sessions {
         agents::end_session(&session.id, agents::api::EndReason::Deleted).await;
-        local::turns::targets::cleanup_session_transcript_artifacts(&session.id);
+        turns::targets::cleanup_session_transcript_artifacts(&session.id);
         local::chat::cleanup_session_worktree(&project, &session.id);
     }
     let _ = std::fs::remove_dir(projects::git::worktrees_root(&id));
@@ -7447,7 +7447,7 @@ async fn move_data_dir(
 
     let chat = state.chat.clone();
     chat.shutdown_harnesses().await;
-    local::turns::adoption::stop_kept(
+    turns::adoption::stop_kept(
         |owner| !matches!(owner, Some(remote::keep::Owner::Terminal { .. })),
         "the data directory moved",
     )
@@ -13271,7 +13271,7 @@ impl command::Command for SetChatConfiguration {
         let session = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        local::turns::sink::configure(&state.chat.turns, &session, &input.option_id, &input.value)
+        turns::sink::configure(&state.chat.turns, &session, &input.option_id, &input.value)
             .await
             .map_err(bad_request)?;
         let session = Store::open()?.get_chat_session(&id)?;
@@ -13516,7 +13516,7 @@ impl command::Command for ChatSubagent {
             .iter_mut()
             .find_map(|message| agents::api::find_part_mut(&mut message.parts, &query.part_id))
             .ok_or_else(|| not_found("subagent"))?;
-        Ok(local::turns::subagent::snapshot(&session, spawn)?)
+        Ok(turns::subagent::snapshot(&session, spawn)?)
     }
 }
 
@@ -13555,7 +13555,7 @@ impl command::Command for CitedChatMessage {
         let store = Store::open()?;
         let message = local::chat::delegation::cited_message(&store, &cited)?
             .ok_or_else(|| not_found("message"))?;
-        let source = local::turns::stored_to_wire(&message)
+        let source = turns::stored_to_wire(&message)
             .parts
             .into_iter()
             .find_map(|part| part.orx);
@@ -13875,7 +13875,7 @@ async fn submit_chat_message(
     if text.is_empty() && req.images.is_empty() && annotations.is_empty() {
         return Err(bad_request("text is required"));
     }
-    let overrides = local::turns::ctx::TurnOverrides {
+    let overrides = turns::ctx::TurnOverrides {
         clear_model: req.model == Some(None),
         model: req.model.flatten(),
         service_tier: req.service_tier,
@@ -14286,7 +14286,7 @@ impl command::Command for StopAndArchiveChat {
                 ));
             }
             chat.turns.interrupt(&id).await?;
-            let mut guard = local::turns::slot::TurnGuard::claim(&chat.turns, &id, None)
+            let mut guard = turns::slot::TurnGuard::claim(&chat.turns, &id, None)
                 .await
                 .ok_or_else(|| {
                     ApiError(

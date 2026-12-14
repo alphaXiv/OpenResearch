@@ -1,18 +1,18 @@
 use std::sync::Arc;
 
-use crate::local::turns::ctx::TurnOverrides;
-use crate::local::turns::launch::held_reply;
-use crate::local::turns::Turns;
+use crate::ctx::TurnOverrides;
+use crate::launch::held_reply;
+use crate::Turns;
 use store::Store;
 use system::error::{anyhow, Result};
 
-pub(crate) struct ActiveTurn {
-    pub(crate) handle: tokio::task::JoinHandle<()>,
-    pub(crate) message_id: String,
-    pub(crate) turn_id: String,
+pub struct ActiveTurn {
+    pub handle: tokio::task::JoinHandle<()>,
+    pub message_id: String,
+    pub turn_id: String,
 }
 
-pub(crate) enum TurnState {
+pub enum TurnState {
     Reserved { turn_id: Option<String> },
     Switching,
     Draining,
@@ -20,14 +20,14 @@ pub(crate) enum TurnState {
     Cancelling,
 }
 
-pub(crate) struct TurnGuard {
-    pub(crate) host: Arc<Turns>,
-    pub(crate) session_id: String,
-    pub(crate) armed: bool,
+pub struct TurnGuard {
+    pub host: Arc<Turns>,
+    pub session_id: String,
+    pub armed: bool,
 }
 
 impl TurnGuard {
-    pub(crate) fn adopt(host: &Arc<Turns>, session_id: &str) -> Self {
+    pub fn adopt(host: &Arc<Turns>, session_id: &str) -> Self {
         Self {
             host: host.clone(),
             session_id: session_id.to_string(),
@@ -35,7 +35,7 @@ impl TurnGuard {
         }
     }
 
-    pub(crate) async fn claim(
+    pub async fn claim(
         host: &Arc<Turns>,
         session_id: &str,
         overrides: Option<&mut TurnOverrides>,
@@ -66,7 +66,7 @@ impl TurnGuard {
         })
     }
 
-    pub(crate) async fn claim_idle(
+    pub async fn claim_idle(
         host: &Arc<Turns>,
         session_id: &str,
         reservation: TurnState,
@@ -98,11 +98,11 @@ impl TurnGuard {
         })
     }
 
-    pub(crate) fn defuse(mut self) {
+    pub fn defuse(mut self) {
         self.armed = false;
     }
 
-    pub(crate) async fn release(&mut self) {
+    pub async fn release(&mut self) {
         if !self.armed {
             return;
         }
@@ -146,7 +146,7 @@ impl Drop for TurnGuard {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SlotHolder {
+pub enum SlotHolder {
     Queue,
     HeldReply,
     None,
@@ -187,7 +187,7 @@ impl Turns {
         }
     }
 
-    pub(crate) fn claim_durable_turn(&self, session_id: &str) -> bool {
+    pub fn claim_durable_turn(&self, session_id: &str) -> bool {
         if self.exiting.load(std::sync::atomic::Ordering::SeqCst) {
             return false;
         }
@@ -207,14 +207,14 @@ impl Turns {
         true
     }
 
-    pub(crate) fn release_durable_turn(&self, session_id: &str) {
+    pub fn release_durable_turn(&self, session_id: &str) {
         let token = self.durable_turns.lock().unwrap().remove(session_id);
         if let (Some(token), Ok(store)) = (token, Store::open()) {
             let _ = store.release_chat_turn(session_id, &token);
         }
     }
 
-    pub(crate) fn renew_turn_leases(&self) -> Vec<(String, String)> {
+    pub fn renew_turn_leases(&self) -> Vec<(String, String)> {
         let claims = self.durable_turns.lock().unwrap().clone();
         let Ok(store) = Store::open() else {
             return Vec::new();
@@ -228,7 +228,7 @@ impl Turns {
         lost
     }
 
-    pub(crate) fn held_turn_leases(&self) -> Vec<String> {
+    pub fn held_turn_leases(&self) -> Vec<String> {
         self.durable_turns
             .lock()
             .unwrap()

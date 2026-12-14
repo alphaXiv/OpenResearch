@@ -3,12 +3,12 @@ use std::sync::Arc;
 
 use super::ORX_MESSAGE_PREFIX;
 use crate::local::chat::{session_json, ChatHost};
-use crate::local::turns::ctx::TurnOverrides;
-use crate::local::turns::slot::{TurnGuard, TurnState};
 use crate::ui_event::UiEvent;
 use agents::api::{OrxDisplay, OrxKind, OrxSource};
 use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
+use turns::ctx::TurnOverrides;
+use turns::slot::{TurnGuard, TurnState};
 
 pub type ProjectChangeGuard = Box<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;
 

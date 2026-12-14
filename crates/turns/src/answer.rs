@@ -3,16 +3,16 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use crate::local::turns::permissions::Posted;
-use crate::local::turns::TurnEvent;
-use crate::local::turns::{message_event, stored_parts, stored_to_wire, Turns};
+use crate::permissions::Posted;
+use crate::TurnEvent;
+use crate::{message_event, stored_parts, stored_to_wire, Turns};
 use agents::api::{PermissionDecision, PromptAnswer, WireMessage, WirePart, WirePrompt};
 use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
 impl Turns {
-    pub(crate) async fn post_card(
+    pub async fn post_card(
         self: &Arc<Self>,
         session_id: &str,
         prompt_id: &str,
@@ -46,7 +46,7 @@ impl Turns {
         Ok(())
     }
 
-    pub(crate) fn latest_open_card_prompt(
+    pub fn latest_open_card_prompt(
         &self,
         session_id: &str,
         kind: &str,
@@ -70,7 +70,7 @@ impl Turns {
         Ok(None)
     }
 
-    pub(crate) async fn upsert_open_card(
+    pub async fn upsert_open_card(
         self: &Arc<Self>,
         session_id: &str,
         new_prompt_id: &str,
@@ -113,7 +113,7 @@ impl Turns {
         Ok(false)
     }
 
-    pub(crate) fn take_over_card(
+    pub fn take_over_card(
         self: &Arc<Self>,
         session_id: &str,
         prompt_id: &str,
@@ -143,7 +143,7 @@ impl Turns {
         ))
     }
 
-    pub(crate) async fn respond_lock(&self, session_id: &str) -> Arc<Mutex<()>> {
+    pub async fn respond_lock(&self, session_id: &str) -> Arc<Mutex<()>> {
         self.respond_locks
             .lock()
             .await
@@ -158,7 +158,7 @@ impl Turns {
         }
     }
 
-    pub(crate) fn resolve_prompt_card(&self, req: &PromptAnswer) {
+    pub fn resolve_prompt_card(&self, req: &PromptAnswer) {
         let resolved =
             mark_prompt_resolved(&self.msg_write, &req.session_id, &req.prompt_id, Some(req))
                 .and_then(|m| m.ok_or_else(|| anyhow!("prompt not found")));
@@ -181,7 +181,7 @@ impl Turns {
     }
 }
 
-pub(crate) fn ensure_annotation_answer_display(prompt: &WirePrompt, answer: &mut PromptAnswer) {
+pub fn ensure_annotation_answer_display(prompt: &WirePrompt, answer: &mut PromptAnswer) {
     if prompt.kind == "question"
         && !answer.annotations.is_empty()
         && answer.plain_answer_text().is_empty()
@@ -206,7 +206,7 @@ impl ResumeCtx {
     }
 }
 
-pub(crate) fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Option<WirePrompt>> {
+pub fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Option<WirePrompt>> {
     let store = Store::open()?;
     for msg in store.list_chat_messages(session_id)?.iter().rev() {
         if msg.role != "assistant" {
@@ -224,7 +224,7 @@ pub(crate) fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Opt
     Ok(None)
 }
 
-pub(crate) fn first_unresolved_permission_in_parts(parts: &[WirePart]) -> Option<String> {
+pub fn first_unresolved_permission_in_parts(parts: &[WirePart]) -> Option<String> {
     for part in parts {
         if part
             .prompt
@@ -240,7 +240,7 @@ pub(crate) fn first_unresolved_permission_in_parts(parts: &[WirePart]) -> Option
     None
 }
 
-pub(crate) fn first_unresolved_permission_id(session_id: &str) -> Result<Option<String>> {
+pub fn first_unresolved_permission_id(session_id: &str) -> Result<Option<String>> {
     let store = Store::open()?;
     for msg in store.list_chat_messages(session_id)? {
         if msg.role != "assistant" {
@@ -254,7 +254,7 @@ pub(crate) fn first_unresolved_permission_id(session_id: &str) -> Result<Option<
     Ok(None)
 }
 
-pub(crate) fn stamp_resolved(prompt: &mut WirePrompt, answer: Option<&PromptAnswer>) {
+pub fn stamp_resolved(prompt: &mut WirePrompt, answer: Option<&PromptAnswer>) {
     prompt.resolved = true;
     if let Some(answer) = answer {
         prompt.answers = answer.answers.clone();
@@ -272,7 +272,7 @@ pub(crate) fn stamp_resolved(prompt: &mut WirePrompt, answer: Option<&PromptAnsw
     }
 }
 
-pub(crate) fn mark_prompt_resolved(
+pub fn mark_prompt_resolved(
     msg_write: &std::sync::Mutex<()>,
     session_id: &str,
     prompt_id: &str,
@@ -327,7 +327,7 @@ pub(crate) fn mark_prompt_resolved(
 ///
 /// Same `msg_write` contract as `mark_prompt_resolved`. Returns the updated
 /// messages so the caller can broadcast them.
-pub(crate) fn resolve_stale_prompts(
+pub fn resolve_stale_prompts(
     msg_write: &std::sync::Mutex<()>,
     session_id: &str,
     native_only: bool,
@@ -359,7 +359,7 @@ pub(crate) fn resolve_stale_prompts(
     Ok(updated)
 }
 
-pub(crate) fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only: bool) -> bool {
+pub fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only: bool) -> bool {
     let mut changed = false;
     for part in parts {
         if let Some(prompt) = part.prompt.as_mut() {

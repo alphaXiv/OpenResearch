@@ -14,18 +14,18 @@ use crate::local::chat::{
     AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments,
     TurnSubmission,
 };
-use crate::local::turns::ctx::TurnOverrides;
-use crate::local::turns::launch::held_reply;
-use crate::local::turns::slot::SlotHolder;
-use crate::local::turns::slot::{TurnGuard, TurnState};
-use crate::local::turns::steer::TurnSettings;
-use crate::local::turns::targets::cap_tool_text;
 use crate::ui_event::UiEvent;
 use agents::api::{OrxDisplay, SteerMessage, TextAnnotation};
 use store::StoredQueuedChatMessage;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::ctx::TurnOverrides;
+use turns::launch::held_reply;
+use turns::slot::SlotHolder;
+use turns::slot::{TurnGuard, TurnState};
+use turns::steer::TurnSettings;
+use turns::targets::cap_tool_text;
 
 pub(crate) struct PendingClientTurnGuard {
     pub(crate) host: Arc<ChatHost>,

@@ -8,12 +8,12 @@ use crate::local::chat::{
     is_client_turn_conflict, turn_request_hash, AnnotatedText, ChatHost, RecoveryOverrides,
     SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments, TurnSubmission,
 };
-use crate::local::turns::ctx::TurnOverrides;
-use crate::local::turns::slot::{TurnGuard, TurnState};
 use crate::ui_event::UiEvent;
 use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::ctx::TurnOverrides;
+use turns::slot::{TurnGuard, TurnState};
 
 #[derive(Debug)]
 pub(crate) struct PermanentRunNoticeError(String);

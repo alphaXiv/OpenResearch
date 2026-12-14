@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 
 use sha2::{Digest as _, Sha256};
 
-use crate::local::turns::targets::{
+use crate::targets::{
     safe_session_name, target_event_pointer, CHAT_TARGET_FILE_ENV, CHAT_TARGET_POINTER_ENV,
 };
 use store::Store;
@@ -13,7 +13,7 @@ use system::session::{
     UP_VERSION_ENV,
 };
 
-pub(crate) const CHAT_SHELL_ENV: &str = "env";
+pub const CHAT_SHELL_ENV: &str = "env";
 
 pub fn export_to_chat_shell(session_id: &str, vars: &[(&str, &str)]) -> Result<bool> {
     use std::io::Write;
@@ -36,23 +36,23 @@ pub fn export_to_chat_shell(session_id: &str, vars: &[(&str, &str)]) -> Result<b
     Ok(true)
 }
 
-pub(crate) fn shell_hook_dir(session_id: &str) -> PathBuf {
+pub fn shell_hook_dir(session_id: &str) -> PathBuf {
     system::data_dir::data_dir()
         .join("chat-shell")
         .join(safe_session_name(session_id))
 }
 
-pub(crate) static UP_AUTH_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+pub static UP_AUTH_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
-pub(crate) fn set_up_auth_token(token: String) {
+pub fn set_up_auth_token(token: String) {
     let _ = UP_AUTH_TOKEN.set(token);
 }
 
-pub(crate) fn up_auth_token() -> Option<&'static str> {
+pub fn up_auth_token() -> Option<&'static str> {
     UP_AUTH_TOKEN.get().map(String::as_str)
 }
 
-pub(crate) const BIN_DIR_ENV: &str = "ORX_BIN_DIR";
+pub const BIN_DIR_ENV: &str = "ORX_BIN_DIR";
 
 /// Re-front [`BIN_DIR_ENV`] on `PATH` once the user's own startup file has run:
 /// a profile prepending its bin dir, or macOS `path_helper`, would otherwise
@@ -60,16 +60,16 @@ pub(crate) const BIN_DIR_ENV: &str = "ORX_BIN_DIR";
 /// non-interactive bash sources a file this rides on; an interactive bash
 /// ignores `BASH_ENV`. A harness that snapshots the user's shell inherits the
 /// guarded order, because capturing the snapshot runs these same files.
-pub(crate) const PATH_GUARD: &str =
+pub const PATH_GUARD: &str =
     "if [ -n \"${ORX_BIN_DIR-}\" ] && [ \"${PATH%%:*}\" != \"$ORX_BIN_DIR\" ]; then\n\
      export PATH=\"$ORX_BIN_DIR${PATH:+:$PATH}\"\n\
      fi\n";
 
-pub(crate) fn shell_single_quote(path: &std::path::Path) -> String {
+pub fn shell_single_quote(path: &std::path::Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
 }
 
-pub(crate) fn zsh_startup_wrapper(name: &str) -> String {
+pub fn zsh_startup_wrapper(name: &str) -> String {
     format!(
         "_ORX_CHAT_SHIM_ZDOTDIR=$ZDOTDIR\n\
          ZDOTDIR=$_ORX_CHAT_USER_ZDOTDIR\n\
@@ -79,7 +79,7 @@ pub(crate) fn zsh_startup_wrapper(name: &str) -> String {
     ) + PATH_GUARD
 }
 
-pub(crate) fn zshenv_hook(original_zdotdir: &std::path::Path) -> String {
+pub fn zshenv_hook(original_zdotdir: &std::path::Path) -> String {
     format!(
         "_ORX_CHAT_SHIM_ZDOTDIR=$ZDOTDIR\n\
          _ORX_CHAT_USER_ZDOTDIR={}\n\
@@ -99,7 +99,7 @@ pub(crate) fn zshenv_hook(original_zdotdir: &std::path::Path) -> String {
     ) + PATH_GUARD
 }
 
-pub(crate) fn bash_env_hook(original: Option<String>) -> String {
+pub fn bash_env_hook(original: Option<String>) -> String {
     let source = original
         .map(|value| {
             format!(
@@ -123,7 +123,7 @@ pub(crate) fn bash_env_hook(original: Option<String>) -> String {
     ) + PATH_GUARD
 }
 
-pub(crate) fn child_env_value(key: &str) -> Option<std::ffi::OsString> {
+pub fn child_env_value(key: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(key).or_else(|| {
         system::synced_env::list_synced_env()
             .into_iter()

@@ -11,7 +11,6 @@ pub mod starter;
 pub mod storage;
 pub mod swarm;
 pub mod trackio;
-pub mod turns;
 
 use compute::BACKENDS;
 use store::Store;

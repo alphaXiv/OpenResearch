@@ -16,7 +16,7 @@ pub(crate) mod shell;
 pub(crate) mod switch;
 mod usage_hold;
 mod view;
-pub use crate::local::turns::view::{ChatSessionView, DelegateLink, PendingProject};
+pub use turns::view::{ChatSessionView, DelegateLink, PendingProject};
 pub use view::{Background, QueuedItem};
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
@@ -39,16 +39,6 @@ use crate::local::chat::settings::{
     resolve_permission_change, resolve_plan_change, stamp_turn_revisions,
 };
 use crate::local::chat::shell::{pending_shell_exchanges, shell_context};
-use crate::local::turns::answer::{
-    ensure_annotation_answer_display, first_unresolved_permission_id, unresolved_prompt, ResumeCtx,
-};
-use crate::local::turns::ctx::{turn_ctx_from_stored, TurnOverrides};
-use crate::local::turns::interrupt::StopMode;
-use crate::local::turns::launch::interrupt_background;
-use crate::local::turns::slot::{TurnGuard, TurnState};
-use crate::local::turns::targets::cleanup_session_transcript_artifacts;
-use crate::local::turns::{adoption, Turns};
-use crate::local::turns::{message_event, sink, stored_to_wire};
 use crate::ui_event::UiEvent;
 use agents::api::with_selected_chat_context;
 use agents::api::{
@@ -62,6 +52,16 @@ use store::{
 };
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::answer::{
+    ensure_annotation_answer_display, first_unresolved_permission_id, unresolved_prompt, ResumeCtx,
+};
+use turns::ctx::{turn_ctx_from_stored, TurnOverrides};
+use turns::interrupt::StopMode;
+use turns::launch::interrupt_background;
+use turns::slot::{TurnGuard, TurnState};
+use turns::targets::cleanup_session_transcript_artifacts;
+use turns::{adoption, Turns};
+use turns::{message_event, sink, stored_to_wire};
 
 const IMPORTED_TOOL: &str = "imported";
 

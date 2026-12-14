@@ -10,15 +10,15 @@ use crate::local::chat::{
     handoff, AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission,
     TurnAttachments, TurnSubmission,
 };
-use crate::local::turns::compaction::{is_reseeded_compaction, COMPACTED_TOOL};
-use crate::local::turns::ctx::TurnOverrides;
-use crate::local::turns::slot::TurnGuard;
-use crate::local::turns::{sink, stored_to_wire};
 use crate::ui_event::UiEvent;
 use agents::api::{TextAnnotation, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::compaction::{is_reseeded_compaction, COMPACTED_TOOL};
+use turns::ctx::TurnOverrides;
+use turns::slot::TurnGuard;
+use turns::{sink, stored_to_wire};
 
 impl ChatHost {
     pub async fn fork_turn(

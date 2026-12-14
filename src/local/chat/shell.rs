@@ -5,13 +5,13 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::local::chat::ChatHost;
-use crate::local::turns::targets::cap_tool_text;
-use crate::local::turns::{message_event, stored_to_wire};
 use agents::api::{WireMessage, WirePart};
 use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
 use system::process::kill_shell_group;
+use turns::targets::cap_tool_text;
+use turns::{message_event, stored_to_wire};
 
 pub(crate) const USER_SHELL_TOOL: &str = "bash";
 

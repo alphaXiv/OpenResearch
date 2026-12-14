@@ -10,13 +10,13 @@ use serde_json::{json, Value};
 use super::command::{self, Agent, Command, Cx};
 use super::{harnesses_payload, reject_if_moving, ApiError, ApiResult, AppState, HarnessQuery};
 use crate::local::chat::{delegation, env_request, news};
-use crate::local::turns::ctx::TurnOverrides;
 use agents::api::ORX_MESSAGE_PREFIX;
 use agents::api::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
 use agents::model_routes;
 use store::search::SearchRequest;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Result};
+use turns::ctx::TurnOverrides;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -32,7 +32,7 @@ pub(super) async fn agent_tools(
     State(state): State<AppState>,
     Json(request): Json<AgentToolRequest>,
 ) -> ApiResult {
-    if crate::local::turns::env::agent_token(&request.session_id) != request.token {
+    if turns::env::agent_token(&request.session_id) != request.token {
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "unknown agent token".into(),
@@ -1332,7 +1332,7 @@ fn longest_wait(harness: &str) -> u64 {
     if harness == "antigravity" {
         170
     } else {
-        crate::local::turns::env::WAIT_MAX_SECONDS
+        turns::env::WAIT_MAX_SECONDS
     }
 }
 

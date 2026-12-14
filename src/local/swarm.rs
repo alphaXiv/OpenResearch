@@ -8,7 +8,6 @@ use serde_json::Value;
 use tokio::sync::{broadcast, Mutex, Notify};
 
 use crate::local::chat::ChatHost;
-use crate::local::turns::ctx::TurnOverrides;
 use crate::ui_event::UiEvent;
 use agents::api::ORX_MESSAGE_PREFIX;
 use agents::api::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
@@ -20,6 +19,7 @@ use store::{
 };
 use system::error::{anyhow, bail, Result};
 use system::now_ms;
+use turns::ctx::TurnOverrides;
 
 const MEMBER_NAMES: &[&str] = &[
     "blip", "whir", "thrum", "chirp", "thud", "boop", "tilde", "caret", "brace", "serif", "kern",

@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use crate::local::turns::adoption::{self, Survivors};
-use crate::local::turns::interrupt::StopMode;
-use crate::local::turns::slot::TurnState;
-use crate::local::turns::{stored_to_wire, Turns};
+use crate::adoption::{self, Survivors};
+use crate::interrupt::StopMode;
+use crate::slot::TurnState;
+use crate::{stored_to_wire, Turns};
 use agents::api::{upsert_preserving_children, WireMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatTurn};
 use system::error::Result;
@@ -26,7 +26,7 @@ impl Turns {
         self.restart_stops(&turns)
     }
 
-    pub(crate) fn restart_stops(&self, turns: &HashMap<String, TurnState>) -> HashSet<String> {
+    pub fn restart_stops(&self, turns: &HashMap<String, TurnState>) -> HashSet<String> {
         let mut sessions: HashSet<String> = turns.keys().cloned().collect();
         sessions.extend(self.observer().queued_sessions());
         sessions.extend(
@@ -78,7 +78,7 @@ impl Turns {
     }
 }
 
-pub(crate) fn materialize_unfinished_turns(
+pub fn materialize_unfinished_turns(
     store: &Store,
     turns: Vec<StoredChatTurn>,
 ) -> Result<Vec<(String, WireMessage)>> {

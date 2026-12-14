@@ -2,12 +2,10 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::local::turns::compaction::fail_running_compaction;
-use crate::local::turns::slot::TurnState;
-use crate::local::turns::targets::{
-    reconcile_target_file, remove_target_pointer_if_matches, target_event_path,
-};
-use crate::local::turns::{message_event, sink, stored_to_wire, Turns};
+use crate::compaction::fail_running_compaction;
+use crate::slot::TurnState;
+use crate::targets::{reconcile_target_file, remove_target_pointer_if_matches, target_event_path};
+use crate::{message_event, sink, stored_to_wire, Turns};
 use agents::api::{EndReason, SteerMessage, WireMessage, WirePart};
 use store::{Store, StoredChatMessage};
 use system::error::Result;
@@ -45,7 +43,7 @@ impl Turns {
         Ok(())
     }
 
-    pub(crate) async fn end_agents(&self, session_id: &str) {
+    pub async fn end_agents(&self, session_id: &str) {
         agents::end_session(session_id, EndReason::Ended).await;
     }
 
@@ -57,11 +55,7 @@ impl Turns {
         self.stop_turn(session_id, StopMode::Hold).await
     }
 
-    pub(crate) async fn stop_turn(
-        self: &Arc<Self>,
-        session_id: &str,
-        mode: StopMode,
-    ) -> Result<bool> {
+    pub async fn stop_turn(self: &Arc<Self>, session_id: &str, mode: StopMode) -> Result<bool> {
         let user = matches!(mode, StopMode::User | StopMode::TakeOver(_));
         let cancel = user || matches!(mode, StopMode::Cancel | StopMode::Hold);
         let active = {
@@ -325,7 +319,7 @@ impl Turns {
         Ok(true)
     }
 
-    pub(crate) fn record_interruption(&self, session_id: &str) {
+    pub fn record_interruption(&self, session_id: &str) {
         let mut msg = WireMessage {
             id: format!("msg_{}", uuid::Uuid::new_v4()),
             role: "assistant".into(),
@@ -370,7 +364,7 @@ impl Turns {
 }
 
 #[derive(PartialEq, Eq)]
-pub(crate) enum StopMode {
+pub enum StopMode {
     Cancel,
     Hold,
     User,

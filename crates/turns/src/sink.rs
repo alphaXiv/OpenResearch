@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::local::turns::compaction::CompactCtx;
-use crate::local::turns::ctx::TurnCtx;
-use crate::local::turns::steer::SteerReceiver;
-use crate::local::turns::{stored_to_wire, Turns};
+use crate::compaction::CompactCtx;
+use crate::ctx::TurnCtx;
+use crate::steer::SteerReceiver;
+use crate::{stored_to_wire, Turns};
 use agents::api::{
     CompactInput, ContextUsage, DeliveryState, FlushDue, InterruptOutcome, NativeUsage, OrxMcp,
     OrxTools, PromptAnswer, PromptAnswers, Reconcile, SessionRef, SteerMessage, SteerSource,
@@ -20,7 +20,7 @@ use remote::keep::KeptHandle;
 use store::{Store, StoredChatMessage, TokenUsage};
 use system::error::{anyhow, Error, Result};
 
-pub(crate) async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnResult {
+pub async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnResult {
     let Some(agent) = harness.agent() else {
         return Err(TurnFailure {
             kind: "unsupported",
@@ -29,19 +29,14 @@ pub(crate) async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnRe
         });
     };
     if let Some(model) = ctx.model.as_deref().filter(|_| ctx.resume.is_none()) {
-        if let Err(error) =
-            crate::local::turns::hooks::hooks().and_then(|hooks| hooks.ensure_offered(model))
-        {
+        if let Err(error) = crate::hooks::hooks().and_then(|hooks| hooks.ensure_offered(model)) {
             return Err(TurnFailure::adapter(error, ctx.delivery_state));
         }
     }
-    let swarm_answer =
-        match crate::local::turns::permissions::is_swarm_member_session(&ctx.session_id) {
-            Ok(member) => member.then(|| {
-                crate::local::turns::permissions::SWARM_MEMBER_NO_BLOCKING_QUESTION.into()
-            }),
-            Err(error) => return Err(TurnFailure::adapter(error, ctx.delivery_state)),
-        };
+    let swarm_answer = match crate::permissions::is_swarm_member_session(&ctx.session_id) {
+        Ok(member) => member.then(|| crate::permissions::SWARM_MEMBER_NO_BLOCKING_QUESTION.into()),
+        Err(error) => return Err(TurnFailure::adapter(error, ctx.delivery_state)),
+    };
     let input = TurnInput {
         session_id: ctx.session_id.clone(),
         project_id: ctx.project.id.clone(),
@@ -70,11 +65,7 @@ pub(crate) async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnRe
     agent.run_turn(input, ctx).await
 }
 
-pub(crate) async fn adopt(
-    harness: &dyn Harness,
-    chat: &Arc<Turns>,
-    adoption: Adoption,
-) -> Result<()> {
+pub async fn adopt(harness: &dyn Harness, chat: &Arc<Turns>, adoption: Adoption) -> Result<()> {
     let Some(agent) = harness.agent() else {
         return Err(anyhow!("{} cannot take back a kept agent", harness.name()));
     };
@@ -84,7 +75,7 @@ pub(crate) async fn adopt(
     agent.adopt(adoption, events).await
 }
 
-pub(crate) async fn compact(
+pub async fn compact(
     harness: &dyn Harness,
     ctx: &CompactCtx,
     harness_id: &str,
@@ -111,9 +102,9 @@ pub(crate) async fn compact(
     agent.compact(input, events).await
 }
 
-pub(crate) async fn answer(
+pub async fn answer(
     harness: &dyn Harness,
-    ctx: &crate::local::turns::answer::ResumeCtx,
+    ctx: &crate::answer::ResumeCtx,
     prompt: &WirePrompt,
     answer: &PromptAnswer,
 ) -> Result<ResumeAction> {
@@ -131,7 +122,7 @@ pub(crate) async fn answer(
     agent.answer(&session, prompt, answer).await
 }
 
-pub(crate) async fn interrupt(
+pub async fn interrupt(
     harness: &dyn Harness,
     session_id: &str,
     native_session_id: Option<&str>,
@@ -141,7 +132,7 @@ pub(crate) async fn interrupt(
     Some(agent.interrupt(session_id, native_session_id, steers).await)
 }
 
-pub(crate) async fn compact_ready(
+pub async fn compact_ready(
     harness: &dyn Harness,
     session_id: &str,
     model: Option<&str>,
@@ -157,7 +148,7 @@ pub(crate) async fn compact_ready(
     }
 }
 
-pub(crate) async fn configure(
+pub async fn configure(
     host: &Arc<Turns>,
     session: &store::StoredChatSession,
     option_id: &str,
@@ -180,7 +171,7 @@ pub(crate) async fn configure(
         .await
 }
 
-pub(crate) fn native_sessions(harness: &str) -> Result<Vec<String>> {
+pub fn native_sessions(harness: &str) -> Result<Vec<String>> {
     let store = Store::open()?;
     let mut ids = Vec::new();
     for (id, _) in store.list_chat_session_project_ids()? {
@@ -199,7 +190,7 @@ pub(crate) fn native_sessions(harness: &str) -> Result<Vec<String>> {
     Ok(ids)
 }
 
-pub(crate) fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harness>> {
+pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harness>> {
     let launch = if id.starts_with("acp:") {
         let state = Store::open()
             .ok()?
@@ -212,7 +203,7 @@ pub(crate) fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harn
     agents::resolve(id, launch)
 }
 
-pub(crate) fn reconcile_interrupted(
+pub fn reconcile_interrupted(
     session_id: &str,
     message_id: &str,
     reconcile: Reconcile,
@@ -239,7 +230,7 @@ fn orx_tools(host: &Turns, session_id: &str) -> OrxTools {
         .up_port
         .get()
         .copied()
-        .and_then(|port| crate::local::turns::env::mcp_server(session_id, port).ok())
+        .and_then(|port| crate::env::mcp_server(session_id, port).ok())
         .map(|server| OrxMcp {
             command: server.command,
             args: server.args.iter().map(ToString::to_string).collect(),
@@ -248,7 +239,7 @@ fn orx_tools(host: &Turns, session_id: &str) -> OrxTools {
                 .iter()
                 .map(|(name, value)| (name.to_string(), value.clone()))
                 .collect(),
-            tool_timeout_secs: crate::local::turns::env::TOOL_TIMEOUT_SECONDS,
+            tool_timeout_secs: crate::env::TOOL_TIMEOUT_SECONDS,
         });
     OrxTools {
         mcp,
@@ -286,7 +277,7 @@ fn late_execution(harness: &str, session_id: &str, scope: &str, turn: &str) -> S
     format!("{harness}-late:{session_id}:{scope}:{turn}")
 }
 
-pub(crate) fn record_unowned(
+pub fn record_unowned(
     store: &Store,
     harness: &str,
     session_id: &str,
@@ -459,7 +450,7 @@ impl TurnSink for TurnCtx {
     fn plan_limits_changed(&mut self) {
         let host = self.host.clone();
         agents::usage::observed(&self.harness, self.profile.as_deref(), move || {
-            host.emit(crate::local::turns::TurnEvent::UsageChanged {})
+            host.emit(crate::TurnEvent::UsageChanged {})
         });
     }
 
@@ -577,7 +568,7 @@ impl TurnSink for TurnCtx {
     }
 
     fn recovery_context(&self, agent: &str) -> Result<Option<String>> {
-        crate::local::turns::native_recovery_context(self, agent)
+        crate::native_recovery_context(self, agent)
     }
 
     fn persist_native_session(&mut self, id: &str) -> Result<()> {

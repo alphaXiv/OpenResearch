@@ -4,20 +4,20 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use crate::local::turns::env::shell_hook_dir;
-use crate::local::turns::stored_to_wire;
+use crate::env::shell_hook_dir;
+use crate::stored_to_wire;
 use agents::api::{WireMessage, WirePart, WireToolState};
 use store::{Store, StoredChatMessage};
 
-pub(crate) const TOOL_TEXT_CAP: usize = 16_000;
-pub(crate) const TOOL_TEXT_TRUNCATION_MARKER: &str = "\n… [output truncated]";
-pub(crate) const TOOL_TARGET_CAP: usize = 256;
-pub(crate) const TOOL_TARGET_INSPECTION_CAP: usize = 1_024;
-pub(crate) const TOOL_TARGET_SCAN_BYTES: usize = 256_000;
-pub(crate) const CHAT_TARGET_FILE_ENV: &str = "ORX_CHAT_TARGET_FILE";
-pub(crate) const CHAT_TARGET_POINTER_ENV: &str = "ORX_CHAT_TARGET_POINTER";
+pub const TOOL_TEXT_CAP: usize = 16_000;
+pub const TOOL_TEXT_TRUNCATION_MARKER: &str = "\n… [output truncated]";
+pub const TOOL_TARGET_CAP: usize = 256;
+pub const TOOL_TARGET_INSPECTION_CAP: usize = 1_024;
+pub const TOOL_TARGET_SCAN_BYTES: usize = 256_000;
+pub const CHAT_TARGET_FILE_ENV: &str = "ORX_CHAT_TARGET_FILE";
+pub const CHAT_TARGET_POINTER_ENV: &str = "ORX_CHAT_TARGET_POINTER";
 
-pub(crate) fn cap_tool_text(text: &mut String) {
+pub fn cap_tool_text(text: &mut String) {
     if text.len() <= TOOL_TEXT_CAP {
         return;
     }
@@ -45,7 +45,7 @@ pub(crate) fn cap_tool_text(text: &mut String) {
     *text = capped;
 }
 
-pub(crate) fn bounded_tool_scan_windows(text: &str) -> Vec<&str> {
+pub fn bounded_tool_scan_windows(text: &str) -> Vec<&str> {
     if text.len() <= TOOL_TARGET_SCAN_BYTES {
         return vec![text];
     }
@@ -61,7 +61,7 @@ pub(crate) fn bounded_tool_scan_windows(text: &str) -> Vec<&str> {
     vec![&text[..end], &text[start..]]
 }
 
-pub(crate) fn valid_tool_target(value: &str) -> bool {
+pub fn valid_tool_target(value: &str) -> bool {
     let bytes = value.as_bytes();
     (bytes.len() == 8 && bytes.iter().all(u8::is_ascii_hexdigit))
         || (bytes.len() == 36
@@ -74,7 +74,7 @@ pub(crate) fn valid_tool_target(value: &str) -> bool {
             }))
 }
 
-pub(crate) fn tool_command(input: &serde_json::Map<String, Value>) -> &str {
+pub fn tool_command(input: &serde_json::Map<String, Value>) -> &str {
     let arguments = input.get("arguments").and_then(Value::as_object);
     [
         input.get("command"),
@@ -88,7 +88,7 @@ pub(crate) fn tool_command(input: &serde_json::Map<String, Value>) -> &str {
     .unwrap_or("")
 }
 
-pub(crate) fn push_tool_target(targets: &mut Vec<String>, seen: &mut HashSet<String>, value: &str) {
+pub fn push_tool_target(targets: &mut Vec<String>, seen: &mut HashSet<String>, value: &str) {
     if targets.len() >= TOOL_TARGET_CAP {
         return;
     }
@@ -101,7 +101,7 @@ pub(crate) fn push_tool_target(targets: &mut Vec<String>, seen: &mut HashSet<Str
     }
 }
 
-pub(crate) fn marker_tool_targets(
+pub fn marker_tool_targets(
     text: &str,
     resource: &str,
     targets: &mut Vec<String>,
@@ -125,7 +125,7 @@ pub(crate) fn marker_tool_targets(
     }
 }
 
-pub(crate) fn heuristic_tool_targets(
+pub fn heuristic_tool_targets(
     text: &str,
     resource: &str,
     targets: &mut Vec<String>,
@@ -156,7 +156,7 @@ pub(crate) fn heuristic_tool_targets(
     }
 }
 
-pub(crate) fn strip_tool_target_markers(text: &mut String) {
+pub fn strip_tool_target_markers(text: &mut String) {
     if !text.contains("[orx-") {
         return;
     }
@@ -171,7 +171,7 @@ pub(crate) fn strip_tool_target_markers(text: &mut String) {
     *text = filtered;
 }
 
-pub(crate) fn preserve_tool_targets(state: &mut WireToolState) {
+pub fn preserve_tool_targets(state: &mut WireToolState) {
     let Some(input) = state.input.as_mut().and_then(Value::as_object_mut) else {
         return;
     };
@@ -274,7 +274,7 @@ pub(crate) fn preserve_tool_targets(state: &mut WireToolState) {
     }
 }
 
-pub(crate) fn safe_session_name(session_id: &str) -> String {
+pub fn safe_session_name(session_id: &str) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = String::with_capacity(session_id.len() * 2);
     for byte in session_id.as_bytes() {
@@ -284,7 +284,7 @@ pub(crate) fn safe_session_name(session_id: &str) -> String {
     encoded
 }
 
-pub(crate) fn target_event_path(session_id: &str, message_id: &str) -> PathBuf {
+pub fn target_event_path(session_id: &str, message_id: &str) -> PathBuf {
     let safe = safe_session_name(session_id);
     let message = safe_session_name(message_id);
     system::data_dir::data_dir()
@@ -292,13 +292,13 @@ pub(crate) fn target_event_path(session_id: &str, message_id: &str) -> PathBuf {
         .join(format!("{safe}-{message}.events"))
 }
 
-pub(crate) fn target_event_pointer(session_id: &str) -> PathBuf {
+pub fn target_event_pointer(session_id: &str) -> PathBuf {
     system::data_dir::data_dir()
         .join("chat-targets")
         .join(format!("{}.current", safe_session_name(session_id)))
 }
 
-pub(crate) fn target_event_start(session_id: &str, message_id: &str) -> (PathBuf, u64) {
+pub fn target_event_start(session_id: &str, message_id: &str) -> (PathBuf, u64) {
     let path = target_event_path(session_id, message_id);
     let _ = std::fs::remove_file(&path);
     if let Some(parent) = path.parent() {
@@ -354,7 +354,7 @@ pub fn record_chat_target(resource: &str, target: &str) {
     }
 }
 
-pub(crate) fn target_command_matches(command: &str, command_hint: &str, resource: &str) -> bool {
+pub fn target_command_matches(command: &str, command_hint: &str, resource: &str) -> bool {
     let resource_matches = if resource == "runs" {
         command.contains("orx logs")
     } else {
@@ -366,7 +366,7 @@ pub(crate) fn target_command_matches(command: &str, command_hint: &str, resource
             || command_hint.contains(command))
 }
 
-pub(crate) fn target_candidates(
+pub fn target_candidates(
     parts: &[WirePart],
     command_hint: &str,
     resource: &str,
@@ -398,7 +398,7 @@ pub(crate) fn target_candidates(
     }
 }
 
-pub(crate) fn attach_target_to_ids(
+pub fn attach_target_to_ids(
     parts: &mut [WirePart],
     part_ids: &HashSet<String>,
     resource: &str,
@@ -441,7 +441,7 @@ pub(crate) fn attach_target_to_ids(
     }
 }
 
-pub(crate) fn attach_target_event(
+pub fn attach_target_event(
     parts: &mut [WirePart],
     bound_part_ids: Option<&[String]>,
     claimed_part_ids: &HashSet<String>,
@@ -486,7 +486,7 @@ pub(crate) fn attach_target_event(
     ids.into_iter().collect()
 }
 
-pub(crate) fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireMessage> {
+pub fn reconcile_target_file(session_id: &str, message_id: &str) -> Option<WireMessage> {
     let path = target_event_path(session_id, message_id);
     let mut contents = String::new();
     if let Ok(file) = std::fs::File::open(&path) {
@@ -553,7 +553,7 @@ pub(crate) fn reconcile_target_file(session_id: &str, message_id: &str) -> Optio
     Some(message)
 }
 
-pub(crate) fn settle_interrupted_tool_parts(parts: &mut [WirePart]) {
+pub fn settle_interrupted_tool_parts(parts: &mut [WirePart]) {
     for part in parts {
         settle_interrupted_tool_parts(&mut part.children);
         if let Some(state) = part.state.as_mut() {
@@ -564,7 +564,7 @@ pub(crate) fn settle_interrupted_tool_parts(parts: &mut [WirePart]) {
     }
 }
 
-pub(crate) fn remove_target_pointer_if_matches(session_id: &str, message_id: &str) {
+pub fn remove_target_pointer_if_matches(session_id: &str, message_id: &str) {
     let pointer = target_event_pointer(session_id);
     let expected = target_event_path(session_id, message_id);
     if std::fs::read_to_string(&pointer)
@@ -591,7 +591,7 @@ pub fn cleanup_session_transcript_artifacts(session_id: &str) {
     let _ = std::fs::remove_dir_all(shell_hook_dir(session_id));
 }
 
-pub(crate) fn cap_tool_parts(parts: &mut [WirePart]) {
+pub fn cap_tool_parts(parts: &mut [WirePart]) {
     for part in parts.iter_mut() {
         if let Some(state) = part.state.as_mut() {
             preserve_tool_targets(state);
@@ -606,7 +606,7 @@ pub(crate) fn cap_tool_parts(parts: &mut [WirePart]) {
     }
 }
 
-pub(crate) fn tool_state_signature(parts: &[WirePart]) -> Vec<(String, String)> {
+pub fn tool_state_signature(parts: &[WirePart]) -> Vec<(String, String)> {
     fn collect(parts: &[WirePart], parent: &str, states: &mut Vec<(String, String)>) {
         for part in parts {
             let path = if parent.is_empty() {

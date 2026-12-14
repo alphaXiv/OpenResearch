@@ -8,11 +8,11 @@ use super::delegation::{
 };
 use super::ORX_MESSAGE_PREFIX;
 use crate::local::chat::{ChatHost, TurnSubmission};
-use crate::local::turns::slot::{TurnGuard, TurnState};
-use crate::local::turns::stored_to_wire;
 use agents::api::{OrxDisplay, OrxKind, OrxSource};
 use store::{ReadyChatSubscription, Store, ToldEvent};
 use system::error::Result;
+use turns::slot::{TurnGuard, TurnState};
+use turns::stored_to_wire;
 
 const USER_PREVIEW_CHARS: usize = 300;
 

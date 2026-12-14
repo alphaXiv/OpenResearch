@@ -1,18 +1,18 @@
-pub(crate) mod adoption;
-pub(crate) mod answer;
-pub(crate) mod compaction;
-pub(crate) mod ctx;
-pub(crate) mod env;
+pub mod adoption;
+pub mod answer;
+pub mod compaction;
+pub mod ctx;
+pub mod env;
 pub mod hooks;
-pub(crate) mod interrupt;
-pub(crate) mod launch;
-pub(crate) mod permissions;
-pub(crate) mod restart;
-pub(crate) mod sink;
-pub(crate) mod slot;
-pub(crate) mod steer;
-pub(crate) mod subagent;
-pub(crate) mod targets;
+pub mod interrupt;
+pub mod launch;
+pub mod permissions;
+pub mod restart;
+pub mod sink;
+pub mod slot;
+pub mod steer;
+pub mod subagent;
+pub mod targets;
 pub mod view;
 
 use std::collections::{HashMap, HashSet};
@@ -23,42 +23,42 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, Mutex};
 
-use crate::local::turns::adoption::Resumable;
-use crate::local::turns::ctx::TurnOverrides;
-use crate::local::turns::permissions::{GateToken, PendingPermission};
-use crate::local::turns::slot::{SlotHolder, TurnState};
-use crate::local::turns::steer::SteerSink;
-use crate::local::turns::targets::cap_tool_parts;
-use crate::local::turns::view::ChatSessionView;
+use crate::adoption::Resumable;
+use crate::ctx::TurnOverrides;
+use crate::permissions::{GateToken, PendingPermission};
+use crate::slot::{SlotHolder, TurnState};
+use crate::steer::SteerSink;
+use crate::targets::cap_tool_parts;
+use crate::view::ChatSessionView;
 use agents::api::{ContextUsage, SessionEvents, SteerMessage, WireMessage, WirePart};
 use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
 use system::error::Result;
 
-pub(crate) struct Turns {
+pub struct Turns {
     observer: Weak<dyn TurnObserver>,
-    pub(crate) http: reqwest::Client,
+    pub http: reqwest::Client,
     forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
     events: broadcast::Sender<TurnEvent>,
-    pub(crate) slots: Mutex<HashMap<String, TurnState>>,
-    pub(crate) durable_turns: std::sync::Mutex<HashMap<String, String>>,
-    pub(crate) exiting: AtomicBool,
-    pub(crate) resuming_quit_turns: AtomicBool,
-    pub(crate) deleting_sessions: Arc<std::sync::Mutex<HashSet<String>>>,
-    pub(crate) respond_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    pub(crate) msg_write: std::sync::Mutex<()>,
-    pub(crate) prompt_answered: broadcast::Sender<String>,
-    pub(crate) pending_permissions: std::sync::Mutex<HashMap<String, PendingPermission>>,
-    pub(crate) permission_review_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    pub(crate) gate_tokens: std::sync::Mutex<HashMap<String, GateToken>>,
-    pub(crate) bridge_prompted: std::sync::Mutex<HashSet<String>>,
-    pub(crate) up_port: OnceLock<u16>,
-    pub(crate) steering: std::sync::Mutex<HashMap<String, SteerSink>>,
-    pub(crate) resumable: std::sync::Mutex<HashMap<String, Resumable>>,
-    pub(crate) stopped: std::sync::Mutex<HashSet<String>>,
+    pub slots: Mutex<HashMap<String, TurnState>>,
+    pub durable_turns: std::sync::Mutex<HashMap<String, String>>,
+    pub exiting: AtomicBool,
+    pub resuming_quit_turns: AtomicBool,
+    pub deleting_sessions: Arc<std::sync::Mutex<HashSet<String>>>,
+    pub respond_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    pub msg_write: std::sync::Mutex<()>,
+    pub prompt_answered: broadcast::Sender<String>,
+    pub pending_permissions: std::sync::Mutex<HashMap<String, PendingPermission>>,
+    pub permission_review_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    pub gate_tokens: std::sync::Mutex<HashMap<String, GateToken>>,
+    pub bridge_prompted: std::sync::Mutex<HashSet<String>>,
+    pub up_port: OnceLock<u16>,
+    pub steering: std::sync::Mutex<HashMap<String, SteerSink>>,
+    pub resumable: std::sync::Mutex<HashMap<String, Resumable>>,
+    pub stopped: std::sync::Mutex<HashSet<String>>,
 }
 
 impl Turns {
-    pub(crate) fn new(
+    pub fn new(
         observer: Weak<dyn TurnObserver>,
         forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
     ) -> Self {
@@ -89,26 +89,26 @@ impl Turns {
         }
     }
 
-    pub(crate) fn observer(&self) -> Arc<dyn TurnObserver> {
+    pub fn observer(&self) -> Arc<dyn TurnObserver> {
         self.observer
             .upgrade()
             .expect("the chat host outlives its turns")
     }
 
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<TurnEvent> {
+    pub fn subscribe(&self) -> broadcast::Receiver<TurnEvent> {
         self.events.subscribe()
     }
 
-    pub(crate) fn emit(&self, event: TurnEvent) {
+    pub fn emit(&self, event: TurnEvent) {
         (self.forward)(event.clone());
         let _ = self.events.send(event);
     }
 
-    pub(crate) fn delegator(store: &Store, session_id: &str) -> Option<String> {
+    pub fn delegator(store: &Store, session_id: &str) -> Option<String> {
         store.delegation(session_id).ok()?.parent
     }
 
-    pub(crate) fn emit_busy(&self, session_id: &str, busy: bool, delegator: Option<String>) {
+    pub fn emit_busy(&self, session_id: &str, busy: bool, delegator: Option<String>) {
         self.emit(TurnEvent::ChatBusy {
             session_id: session_id.to_string(),
             busy,
@@ -143,7 +143,7 @@ pub enum TurnEvent {
 }
 
 #[async_trait::async_trait]
-pub(crate) trait TurnObserver: Send + Sync {
+pub trait TurnObserver: Send + Sync {
     async fn turn_ended(self: Arc<Self>, session_id: &str, next: SlotHolder);
     async fn slot_passed(self: Arc<Self>, session_id: &str, next: SlotHolder);
     async fn drain_queue(self: Arc<Self>, session_id: &str);
@@ -186,14 +186,14 @@ pub(crate) trait TurnObserver: Send + Sync {
     fn context_snapshot(&self, session_id: &str, current_turn_id: &str) -> Result<String>;
 }
 
-pub(crate) fn message_event(m: &WireMessage, session_id: &str) -> TurnEvent {
+pub fn message_event(m: &WireMessage, session_id: &str) -> TurnEvent {
     TurnEvent::ChatMessage {
         session_id: session_id.to_string(),
         message: m.clone(),
     }
 }
 
-pub(crate) fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {
+pub fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {
     Deserialize::deserialize(&m.parts_json).unwrap_or_else(|error| {
         eprintln!(
             "orx up: message {} of chat {} has unreadable parts, read as none: {error}",
@@ -203,7 +203,7 @@ pub(crate) fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {
     })
 }
 
-pub(crate) fn stored_to_wire(m: &StoredChatMessage) -> WireMessage {
+pub fn stored_to_wire(m: &StoredChatMessage) -> WireMessage {
     let mut message = WireMessage {
         id: m.id.clone(),
         role: m.role.clone(),
@@ -221,7 +221,7 @@ pub(crate) fn stored_to_wire(m: &StoredChatMessage) -> WireMessage {
     message
 }
 
-pub(crate) fn classify_turn_failure(part: &mut WirePart) {
+pub fn classify_turn_failure(part: &mut WirePart) {
     let Some(state) = part.state.as_mut() else {
         return;
     };
@@ -242,10 +242,7 @@ pub(crate) fn classify_turn_failure(part: &mut WirePart) {
     }
 }
 
-pub(crate) fn native_recovery_context(
-    ctx: &crate::local::turns::ctx::TurnCtx,
-    harness: &str,
-) -> Result<Option<String>> {
+pub fn native_recovery_context(ctx: &crate::ctx::TurnCtx, harness: &str) -> Result<Option<String>> {
     let snapshot = ctx
         .host
         .observer()

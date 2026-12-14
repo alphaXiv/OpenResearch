@@ -3,17 +3,17 @@ use std::sync::Arc;
 use serde_json::json;
 use tokio::sync::mpsc;
 
-use crate::local::turns::ctx::{TurnCtx, TurnOverrides};
-use crate::local::turns::{message_event, stored_to_wire, Turns};
+use crate::ctx::{TurnCtx, TurnOverrides};
+use crate::{message_event, stored_to_wire, Turns};
 use agents::api::{SteerMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::now_ms;
 
 pub struct SteerReceiver {
-    pub(crate) rx: mpsc::UnboundedReceiver<SteerMessage>,
-    pub(crate) host: Arc<Turns>,
-    pub(crate) session_id: String,
-    pub(crate) _route: Option<SteerRoute>,
+    pub rx: mpsc::UnboundedReceiver<SteerMessage>,
+    pub host: Arc<Turns>,
+    pub session_id: String,
+    pub _route: Option<SteerRoute>,
 }
 
 impl SteerReceiver {
@@ -33,22 +33,22 @@ impl Drop for SteerReceiver {
     }
 }
 
-pub(crate) struct SteerSink {
-    pub(crate) tx: mpsc::UnboundedSender<SteerMessage>,
-    pub(crate) settings: TurnSettings,
+pub struct SteerSink {
+    pub tx: mpsc::UnboundedSender<SteerMessage>,
+    pub settings: TurnSettings,
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct TurnSettings {
-    pub(crate) model: Option<String>,
-    pub(crate) service_tier: Option<String>,
-    pub(crate) permission_mode: Option<String>,
-    pub(crate) plan_mode: bool,
-    pub(crate) reasoning_level: Option<String>,
+pub struct TurnSettings {
+    pub model: Option<String>,
+    pub service_tier: Option<String>,
+    pub permission_mode: Option<String>,
+    pub plan_mode: bool,
+    pub reasoning_level: Option<String>,
 }
 
 impl TurnSettings {
-    pub(crate) fn of(ctx: &TurnCtx) -> Self {
+    pub fn of(ctx: &TurnCtx) -> Self {
         Self {
             model: ctx.model.clone(),
             service_tier: ctx.service_tier.clone(),
@@ -60,7 +60,7 @@ impl TurnSettings {
         }
     }
 
-    pub(crate) fn accept(&self, overrides: &TurnOverrides) -> bool {
+    pub fn accept(&self, overrides: &TurnOverrides) -> bool {
         let matches = |sent: Option<&str>, running: Option<&str>| {
             sent.filter(|value| !value.is_empty())
                 .is_none_or(|value| running == Some(value))
@@ -88,11 +88,7 @@ impl TurnSettings {
                 .is_none_or(|mode| mode == self.plan_mode)
     }
 
-    pub(crate) fn accept_queued(
-        &self,
-        session: &StoredChatSession,
-        overrides: &TurnOverrides,
-    ) -> bool {
+    pub fn accept_queued(&self, session: &StoredChatSession, overrides: &TurnOverrides) -> bool {
         let effective = TurnOverrides {
             model: if overrides.clear_model {
                 None
@@ -142,10 +138,10 @@ impl TurnSettings {
     }
 }
 
-pub(crate) struct SteerRoute {
-    pub(crate) host: Arc<Turns>,
-    pub(crate) session_id: String,
-    pub(crate) tx: mpsc::UnboundedSender<SteerMessage>,
+pub struct SteerRoute {
+    pub host: Arc<Turns>,
+    pub session_id: String,
+    pub tx: mpsc::UnboundedSender<SteerMessage>,
 }
 
 impl Drop for SteerRoute {
@@ -169,7 +165,7 @@ impl Drop for SteerRoute {
 }
 
 impl Turns {
-    pub(crate) fn register_steering(
+    pub fn register_steering(
         self: &Arc<Self>,
         session_id: &str,
         tx: mpsc::UnboundedSender<SteerMessage>,
@@ -190,7 +186,7 @@ impl Turns {
         }
     }
 
-    pub(crate) fn record_stop_steers(
+    pub fn record_stop_steers(
         &self,
         session_id: &str,
         message_id: &str,

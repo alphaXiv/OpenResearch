@@ -4,11 +4,11 @@ use std::fmt::Write;
 use crate::local::chat::attachments::{attachment_path, attachments_dir, stays_in_attachments_dir};
 use crate::local::chat::delegation;
 use crate::local::chat::forks::active_path;
-use crate::local::turns::stored_to_wire;
 use agents::api::WirePart;
 use store::StoredChatTurn;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::Result;
+use turns::stored_to_wire;
 
 pub(crate) const SWITCH_TOOL: &str = "provider_switch";
 const MAX_TOKENS: usize = 24_000;
@@ -302,7 +302,7 @@ pub(crate) fn context(
     };
     let compacted_after = if seen.is_none() && prior.is_some() {
         path.iter()
-            .rposition(|message| crate::local::turns::compaction::is_reseeded_compaction(message))
+            .rposition(|message| turns::compaction::is_reseeded_compaction(message))
     } else {
         None
     };

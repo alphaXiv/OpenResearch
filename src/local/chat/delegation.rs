@@ -2,13 +2,13 @@ use sha2::{Digest as _, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
 use crate::local::chat::attachments::{attachment_path, attachments_dir};
-use crate::local::turns::stored_to_wire;
 use agents::api::{MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt};
 use agents::model_routes::Route;
 use agents::PermissionMode;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
+use turns::stored_to_wire;
 
 const ANSWER_INLINE_BYTES: usize = 16 * 1024;
 

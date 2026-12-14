@@ -3,21 +3,21 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use crate::local::turns::ctx::TurnCtx;
-use crate::local::turns::slot::{ActiveTurn, SlotHolder, TurnGuard, TurnState};
-use crate::local::turns::steer::{SteerReceiver, TurnSettings};
-use crate::local::turns::targets::{
+use crate::ctx::TurnCtx;
+use crate::slot::{ActiveTurn, SlotHolder, TurnGuard, TurnState};
+use crate::steer::{SteerReceiver, TurnSettings};
+use crate::targets::{
     remove_target_pointer_if_matches, target_event_path, target_event_pointer, target_event_start,
 };
-use crate::local::turns::TurnEvent;
-use crate::local::turns::{sink, Turns};
+use crate::TurnEvent;
+use crate::{sink, Turns};
 use agents::api::DeliveryState;
 use store::Store;
 use system::error::Result;
 use system::now_ms;
 
 impl Turns {
-    pub(crate) async fn launch_turn_ctx(
+    pub async fn launch_turn_ctx(
         self: &Arc<Self>,
         ctx: TurnCtx,
         mut guard: TurnGuard,
@@ -36,7 +36,7 @@ impl Turns {
         self.launch_turn_ctx_locked(ctx, guard, turns)
     }
 
-    pub(crate) fn launch_turn_ctx_locked(
+    pub fn launch_turn_ctx_locked(
         self: &Arc<Self>,
         mut ctx: TurnCtx,
         guard: TurnGuard,
@@ -219,7 +219,7 @@ impl Turns {
         Ok(Some(turn_id))
     }
 
-    pub(crate) async fn finish_turn(
+    pub async fn finish_turn(
         self: &Arc<Self>,
         session_id: &str,
         message_id: Option<&str>,
@@ -279,7 +279,7 @@ impl Turns {
         self.observer().turn_ended(session_id, next).await;
     }
 
-    pub(crate) fn pass_slot(
+    pub fn pass_slot(
         &self,
         turns: &mut HashMap<String, TurnState>,
         session_id: &str,
@@ -314,7 +314,7 @@ impl Turns {
     }
 }
 
-pub(crate) async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::api::HeldReply>> {
+pub async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::api::HeldReply>> {
     for agent in agents::builtin_agents() {
         if let Some(held) = agent.held_reply(session_id).await {
             return Some(held);
@@ -323,7 +323,7 @@ pub(crate) async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::api::
     None
 }
 
-pub(crate) async fn interrupt_background(session_id: &str) -> bool {
+pub async fn interrupt_background(session_id: &str) -> bool {
     for agent in agents::builtin_agents() {
         if agent.interrupt_background(session_id).await {
             return true;

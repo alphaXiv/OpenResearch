@@ -3,18 +3,18 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::local::turns::answer::mark_prompt_resolved;
-use crate::local::turns::{message_event, Turns};
+use crate::answer::mark_prompt_resolved;
+use crate::{message_event, Turns};
 use agents::api::{PermissionDecision, WirePrompt};
 use store::Store;
 use system::error::{anyhow, Result};
 
-pub(crate) const BRIDGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(55 * 60);
+pub const BRIDGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(55 * 60);
 
-pub(crate) struct PendingPermission {
-    pub(crate) session_id: String,
-    pub(crate) tx: Option<tokio::sync::oneshot::Sender<PermissionDecision>>,
-    pub(crate) held: u64,
+pub struct PendingPermission {
+    pub session_id: String,
+    pub tx: Option<tokio::sync::oneshot::Sender<PermissionDecision>>,
+    pub held: u64,
 }
 
 /// The card-less tier of plan-mode permission policy: `Some(decision)` where
@@ -27,7 +27,7 @@ pub(crate) struct PendingPermission {
 /// so allow. File edits DENY: with a permission tool configured the CLI
 /// *delegates* plan mode's edit block to it (verified: an allow here creates
 /// files mid-plan), so this branch IS the plan-mode safety, not dead defense.
-pub(crate) fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<PermissionDecision> {
+pub fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<PermissionDecision> {
     if tool_name == "Bash" {
         let readonly = tool_input
             .get("command")
@@ -54,11 +54,11 @@ pub(crate) fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<Pe
     }
 }
 
-pub(crate) struct PendingGuard {
-    pub(crate) host: Arc<Turns>,
-    pub(crate) session_id: String,
-    pub(crate) prompt_id: String,
-    pub(crate) held: u64,
+pub struct PendingGuard {
+    pub host: Arc<Turns>,
+    pub session_id: String,
+    pub prompt_id: String,
+    pub held: u64,
 }
 
 impl Drop for PendingGuard {
@@ -92,22 +92,22 @@ impl Drop for PendingGuard {
     }
 }
 
-pub(crate) const TURN_ENDED: &str = "the turn this approval belonged to has already ended";
+pub const TURN_ENDED: &str = "the turn this approval belonged to has already ended";
 
-pub(crate) const RESUMING_TURN_WAIT: Duration = Duration::from_secs(30);
+pub const RESUMING_TURN_WAIT: Duration = Duration::from_secs(30);
 
-pub(crate) enum Posted {
+pub enum Posted {
     Held(HeldPermission),
     Refused(PermissionDecision),
 }
 
-pub(crate) struct HeldPermission {
-    pub(crate) rx: tokio::sync::oneshot::Receiver<PermissionDecision>,
-    pub(crate) _guard: PendingGuard,
+pub struct HeldPermission {
+    pub rx: tokio::sync::oneshot::Receiver<PermissionDecision>,
+    pub _guard: PendingGuard,
 }
 
 impl HeldPermission {
-    pub(crate) async fn decision(self) -> PermissionDecision {
+    pub async fn decision(self) -> PermissionDecision {
         self.wait(BRIDGE_ANSWER_TIMEOUT).await.unwrap_or_else(|| {
             PermissionDecision::deny(
                 "No one answered this approval within 55 minutes; treat it as denied \
@@ -116,7 +116,7 @@ impl HeldPermission {
         })
     }
 
-    pub(crate) async fn wait(mut self, timeout: std::time::Duration) -> Option<PermissionDecision> {
+    pub async fn wait(mut self, timeout: std::time::Duration) -> Option<PermissionDecision> {
         let result = match tokio::time::timeout(timeout, &mut self.rx).await {
             Ok(result) => result,
             Err(_) => {
@@ -135,10 +135,10 @@ impl HeldPermission {
     }
 }
 
-pub(crate) struct GateToken {
-    pub(crate) value: String,
-    pub(crate) plan_mode: bool,
-    pub(crate) bypass: bool,
+pub struct GateToken {
+    pub value: String,
+    pub plan_mode: bool,
+    pub bypass: bool,
 }
 
 impl Turns {
@@ -263,7 +263,7 @@ impl Turns {
         )
     }
 
-    pub(crate) async fn turn_resuming(&self, session_id: &str) -> Result<bool> {
+    pub async fn turn_resuming(&self, session_id: &str) -> Result<bool> {
         let deadline = tokio::time::Instant::now() + RESUMING_TURN_WAIT;
         loop {
             if self.is_busy(session_id).await {
@@ -283,7 +283,7 @@ impl Turns {
         }
     }
 
-    pub(crate) async fn post_permission(
+    pub async fn post_permission(
         self: &Arc<Self>,
         session_id: &str,
         token: &str,
@@ -352,7 +352,7 @@ impl Turns {
         Ok(Posted::Held(held))
     }
 
-    pub(crate) async fn post_held_card(
+    pub async fn post_held_card(
         self: &Arc<Self>,
         session_id: &str,
         prompt_id: String,
@@ -363,11 +363,7 @@ impl Turns {
         Ok(held)
     }
 
-    pub(crate) fn hold_card(
-        self: &Arc<Self>,
-        session_id: &str,
-        prompt_id: String,
-    ) -> HeldPermission {
+    pub fn hold_card(self: &Arc<Self>, session_id: &str, prompt_id: String) -> HeldPermission {
         static NEXT_HELD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let held = NEXT_HELD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -390,7 +386,7 @@ impl Turns {
         }
     }
 
-    pub(crate) fn take_pending_permission(
+    pub fn take_pending_permission(
         &self,
         prompt_id: &str,
     ) -> Option<tokio::sync::oneshot::Sender<PermissionDecision>> {
@@ -415,7 +411,7 @@ impl Turns {
             .any(|p| p.session_id == session_id)
     }
 
-    pub(crate) fn cancel_pending_permissions(&self, session_id: &str) {
+    pub fn cancel_pending_permissions(&self, session_id: &str) {
         let drained: Vec<_> = {
             let mut map = self.pending_permissions.lock().unwrap();
             map.extract_if(|_, p| p.session_id == session_id && p.tx.is_some())

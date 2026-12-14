@@ -2,7 +2,7 @@
 
 orx has no model of its own. A chat drives a coding agent the user already has, signed in with their own account: Claude Code, Codex, OpenCode, Cursor, Antigravity, or any agent that speaks the Agent Client Protocol (ACP). Each has its own process model, event format, permission system and session store, and each changes on its own release schedule. orx presents one chat over all of them, keeps the agent's hands off the user's checkout and configuration, and never loses a turn because a process died.
 
-`src/local/chat/` owns chats and turns, and `crates/agents/` the agents: one folder per agent with its adapter and its process host (`claude/`, `codex/`, `opencode/`, `acp/`), and the interface turns drive them through (`api.rs`).
+`src/local/chat/` owns chats, `crates/turns/` the turn loop, and `crates/agents/` the agents: one folder per agent with its adapter and its process host (`claude/`, `codex/`, `opencode/`, `acp/`), and the interface turns drive them through (`api.rs`).
 
 ## A chat
 
