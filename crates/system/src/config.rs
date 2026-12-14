@@ -16,49 +16,41 @@ pub fn config_dir() -> PathBuf {
 
 pub use user_dirs::*;
 
-#[cfg(not(feature = "test-hooks"))]
 #[allow(clippy::disallowed_methods)]
 mod user_dirs {
     use std::path::PathBuf;
 
+    #[cfg(feature = "test-hooks")]
+    fn test_home() -> Option<PathBuf> {
+        Some(super::test_home())
+    }
+
+    #[cfg(not(feature = "test-hooks"))]
+    fn test_home() -> Option<PathBuf> {
+        None
+    }
+
     pub fn home_dir() -> Option<PathBuf> {
-        dirs::home_dir()
+        test_home().or_else(dirs::home_dir)
     }
 
     pub fn cache_dir() -> Option<PathBuf> {
-        dirs::cache_dir()
+        test_home()
+            .map(|home| home.join(".cache"))
+            .or_else(dirs::cache_dir)
     }
 
     pub fn data_local_dir() -> Option<PathBuf> {
-        dirs::data_local_dir()
+        test_home()
+            .map(|home| home.join(".local/share"))
+            .or_else(dirs::data_local_dir)
     }
 
     #[cfg(windows)]
     pub fn roaming_config_dir() -> Option<PathBuf> {
-        dirs::config_dir()
-    }
-}
-
-#[cfg(feature = "test-hooks")]
-mod user_dirs {
-    use super::test_home;
-    use std::path::PathBuf;
-
-    pub fn home_dir() -> Option<PathBuf> {
-        Some(test_home())
-    }
-
-    pub fn cache_dir() -> Option<PathBuf> {
-        Some(test_home().join(".cache"))
-    }
-
-    pub fn data_local_dir() -> Option<PathBuf> {
-        Some(test_home().join(".local/share"))
-    }
-
-    #[cfg(windows)]
-    pub fn roaming_config_dir() -> Option<PathBuf> {
-        Some(test_home().join("AppData/Roaming"))
+        test_home()
+            .map(|home| home.join("AppData/Roaming"))
+            .or_else(dirs::config_dir)
     }
 }
 
