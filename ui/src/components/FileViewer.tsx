@@ -21,7 +21,8 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { formatForDisplay, useHotkey } from "@tanstack/react-hotkeys";
-import { FILE_PREVIEW_BYTES, FileChangedError, type ArtifactEntry } from "../api";
+import { FILE_PREVIEW_BYTES, FileChangedError } from "../api";
+import type { ArtifactEntry } from "../api.gen";
 import { useFileVersion } from "../useFileVersion";
 import {
   conflictAfterRefresh,

@@ -6,6 +6,7 @@ import { readLiveSnapshot, mergeLiveList, markLiveUpdate } from "./live";
 import { mutations } from "./mutations";
 import { QueryObserver, queryOptions, skipToken } from "@tanstack/react-query";
 import type * as api from "../api";
+import type { CreateProjectReq } from "../api.gen";
 
 export function createProjectQueries(client: WorkspaceClient, api: Api) {
   const { workspaceKey } = client;
@@ -142,7 +143,7 @@ function showProject(ws: Workspace, project: api.Project) {
 
 export const mutCreateProject = mutations.define({
   id: "projects/create",
-  mutate: (ws: Workspace, project: api.NewProject) => ws.api.createProject(project),
+  mutate: (ws: Workspace, project: CreateProjectReq) => ws.api.createProject(project),
   optimistic({ args: [ws], onSuccess }) {
     onSuccess(({ project }) => showProject(ws, project));
   },

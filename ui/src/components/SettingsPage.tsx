@@ -103,7 +103,6 @@ import {
   type AcpDefinition,
   fmtDuration,
   fmtNumber,
-  type DataDirSettings,
   type DataDirValidation,
   timeAgo,
   type EngineHost,
@@ -113,7 +112,6 @@ import {
   type ProjectSettings,
   type ComputeTargetId,
   type ComputeTargetSummary,
-  type EnvVar,
   type FoundProvider,
   type Project,
   type ProjectIcon,
@@ -129,7 +127,6 @@ import {
   type K8sSettings,
   type VercelPlan,
   type RayPreflight,
-  type TrackioPreflight,
   type RaySettings,
   type Run,
   type SlurmPreflight,
@@ -137,11 +134,11 @@ import {
   type SshPreflight,
   type SshExecutionPreflight,
   type InstallChannel,
-  type InstalledCli,
   AlphaXivNotConnectedError,
   FieldErrors,
   reasoningFor,
 } from "../api";
+import type { DataDirSettings, EnvVarView, InstalledCli, TrackioPreflight } from "../api.gen";
 import { selectionHarness } from "../modelSelection";
 
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "./UpdateBanner";
@@ -3703,7 +3700,7 @@ function EnvRow({
   projectId,
 }: {
   name: string;
-  entry: EnvVar | undefined;
+  entry: EnvVarView | undefined;
   projectId?: string;
 }) {
   const workspace = useWorkspace();

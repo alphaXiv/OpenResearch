@@ -1,86 +1,26 @@
 import { LogPageUnavailable } from "./logWindow";
 import {
   commands,
-  type Announcement as GeneratedAnnouncement,
-  type ArtifactEntry,
-  type ArtifactsListing,
-  type BugReportSettings as GeneratedBugReportSettings,
-  type BuildNotes as GeneratedBuildNotes,
-  type Changes as GeneratedChanges,
   type CodeTree as CodeTreeOutput,
   type Commands,
   type DiffView,
   type CreatedProject,
   type CreateProjectReq,
-  type DataDirSettings as GeneratedDataDirSettings,
-  type DataDirSource as GeneratedDataDirSource,
-  type EnvSettings as GeneratedEnvSettings,
-  type EnvVarView,
   type ErrorDetail,
-  type FastPaperHit,
   type FilePresentation,
-  type GitSettings as GeneratedGitSettings,
-  type InstalledCli as GeneratedInstalledCli,
-  type LatexCompiled,
-  type LatexEngineOutput,
-  type LatexTemplate,
-  type LitSourcesSettings as GeneratedLitSourcesSettings,
-  type ManagedFile,
-  type MetricPoint,
-  type MetricSummary,
-  type OverleafLinkView,
-  type OverleafLive,
-  type OverleafLiveStatus,
-  type OverleafSettings,
-  type OverleafState,
-  type OverleafSynced,
-  type PathStatus,
-  type ProjectActivity,
-  type ProjectDefaultsSettings as GeneratedProjectDefaultsSettings,
+  type LitSourcesSettings,
   type ProjectFileResponse,
-  type ProjectGit,
   type ProjectRuns,
   type ProjectView,
   type ProjectWithGit as ProjectWithGitOutput,
-  type PublicNetwork as GeneratedPublicNetwork,
-  type PublicProject,
   type PublishedProject,
-  type ReleaseChannel as GeneratedReleaseChannel,
-  type ResetOutcome as GeneratedResetOutcome,
-  type ResolvedPaper,
-  type RunMetrics,
-  type SearchHit,
-  type SearchPage,
+  type ReleaseChannel,
   type SearchScope,
-  type SshConfigFile,
   type SendMessageResult,
   type SidebarTotals,
-  type SkillDiscovery,
-  type StarterPrompt,
-  type StarterPrompts,
-  type TelemetrySettings as GeneratedTelemetrySettings,
-  type TrackioPreflight,
   type UnlistedCode,
-  type UpdateStatus as GeneratedUpdateStatus,
-  type UserSkillView,
 } from "./api.gen";
 
-export type {
-  ArtifactEntry,
-  FilePresentation,
-  LatexTemplate,
-  OverleafLive,
-  OverleafLiveStatus,
-  OverleafSettings,
-  OverleafState,
-  ProjectActivity,
-  PublicProject,
-  PublishedProject,
-  ResolvedPaper,
-  SkillDiscovery,
-  StarterPrompt,
-  TrackioPreflight,
-};
 
 import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
@@ -251,7 +191,6 @@ export interface ModelFeed {
   releases?: Record<string, string>;
 }
 
-export type Announcement = GeneratedAnnouncement;
 
 export interface ModelNudge {
   id: string;
@@ -284,17 +223,13 @@ export interface ChatReportRoute {
 export type ChatReportChoice = { same: true } | ChatReportRoute;
 
 
-export type ProjectPathStatus = PathStatus;
 
-export type NewProject = CreateProjectReq;
 
 export type CreateProjectResult = Omit<CreatedProject, "project"> & { project: Project };
 
-export type PaperHit = FastPaperHit;
 
 
 
-export type ProjectStarterPrompts = StarterPrompts;
 
 export interface Instance extends Run {
   projectName?: string;
@@ -326,7 +261,6 @@ export interface EngineHost {
   cause: string | null;
 }
 
-export type DiffPayload = DiffView;
 
 export type CheckoutRoot = "worktree" | "clone" | "branch";
 
@@ -348,13 +282,9 @@ export type AbsoluteFile = Omit<ProjectFile, "root">;
 export type FileAction =
   { action: "rename"; newName: string } | { action: "duplicate" | "delete" };
 
-export type FileActionResult = ManagedFile;
 
-export type LatexEngine = LatexEngineOutput;
 
-export type LatexCompileResult = LatexCompiled;
 
-export type OverleafLink = OverleafLinkView;
 
 
 
@@ -362,7 +292,6 @@ export type OverleafLink = OverleafLinkView;
 
 export type OverleafResolution = "keep-local" | "take-overleaf";
 
-export type OverleafSyncResult = OverleafSynced;
 
 export type CodeTree = Omit<CodeTreeOutput, "root"> & { root: CheckoutRoot };
 
@@ -380,7 +309,7 @@ export interface SessionWorktree {
   baselineBranch?: string;
   baseSha?: string;
   files?: ChangedFile[];
-  diff?: DiffPayload;
+  diff?: DiffView;
 }
 
 export const githubBranchUrl = (owner: string, repo: string, branch: string) =>
@@ -423,11 +352,8 @@ export type InstallChannel =
   | "homebrew"
   | "nix"
   | "unknown";
-export type ReleaseChannel = GeneratedReleaseChannel;
 
-export type Changes = GeneratedChanges;
 
-export type BuildNotes = GeneratedBuildNotes;
 
 export type AfterQuit = "reports" | "continues" | "needsApp";
 
@@ -457,9 +383,7 @@ export interface PendingWork {
   runs: PendingRun[];
 }
 
-export type UpdateStatus = GeneratedUpdateStatus;
 
-export type InstalledCli = GeneratedInstalledCli;
 
 export interface K8sPreflight {
   kubectlFound: boolean;
@@ -506,9 +430,7 @@ export interface VercelSettings {
   error: string | null;
 }
 
-export type EnvVar = EnvVarView;
 
-export type EnvSettings = GeneratedEnvSettings;
 
 export interface EnvVarChange {
   key: string;
@@ -517,9 +439,7 @@ export interface EnvVarChange {
   projectId?: string;
 }
 
-export type DataDirSource = GeneratedDataDirSource;
 
-export type DataDirSettings = GeneratedDataDirSettings;
 
 export interface DataDirValidation {
   ok: boolean;
@@ -546,7 +466,6 @@ export interface SshExecutionPreflight extends SshPreflight {
   container: { reference: string; ready: boolean; error: string | null } | null;
 }
 
-export type { SshConfigFile };
 
 export type RemoteSessionStatus =
   | "connecting"
@@ -637,13 +556,9 @@ export interface RayPreflight {
   error: string | null;
 }
 
-export type TrackioRuns = ProjectRuns;
 
-export type TrackioPoint = MetricPoint;
 
-export type TrackioMetric = MetricSummary;
 
-export type TrackioRunMetrics = RunMetrics;
 
 
 export type ComputeTargetId =
@@ -704,7 +619,6 @@ export interface LocalGpu {
   memMib: number | null;
 }
 
-export type PublicNetwork = GeneratedPublicNetwork;
 
 export interface LocalMachine {
   hostname: string;
@@ -745,7 +659,6 @@ export interface OpenResearchSettings {
 
 
 
-export type ProjectArtifacts = ArtifactsListing;
 
 export interface FileTextBody {
   content: string;
@@ -776,23 +689,17 @@ export interface ArtifactFileMetadata {
   presentation: FilePresentation;
 }
 
-export type GitSettings = GeneratedGitSettings;
 
 export interface ChatLitSources {
   disabledLitSources: LitSource[] | null;
 }
 
-export type LitSourcesSettings = GeneratedLitSourcesSettings;
 
-export type ProjectDefaultsSettings = GeneratedProjectDefaultsSettings;
 
-export type ProjectGitStatus = ProjectGit;
 
 type ProjectWithGit = Omit<ProjectWithGitOutput, "project"> & { project: Project };
 
-export type BugReportSettings = GeneratedBugReportSettings;
 
-export type TelemetrySettings = GeneratedTelemetrySettings;
 
 export type OnboardingStep = "welcome" | "environment" | "profile";
 export type FirstActionSurface = "demo" | "project";
@@ -1069,7 +976,6 @@ export interface SkillInfo {
 }
 
 
-export type UserSkill = UserSkillView;
 
 
 const MODEL_WORDS: Record<string, string> = { gpt: "GPT", glm: "GLM", oss: "OSS", deepseek: "DeepSeek", minimax: "MiniMax", longcat: "LongCat", mimo: "MiMo" };
@@ -1505,7 +1411,6 @@ export interface ResetCredit {
   expiresAt: string | null;
 }
 
-export type ResetOutcome = GeneratedResetOutcome;
 
 export interface PlanWindow {
   minutes: number | null;
@@ -1606,19 +1511,15 @@ export interface NativeChat {
   updatedAt: number;
 }
 
-export type ChatSearchScope = SearchScope;
 export interface ChatSearchParams {
   q: string;
-  scope: ChatSearchScope;
+  scope: SearchScope;
   sessionId?: string;
   projectId?: string;
 }
-export type ChatSearchHit = SearchHit;
-export type ChatSearchPage = SearchPage;
 export interface SidebarChatCursor { updatedAt: number; id: string }
-export type SidebarChatTotals = SidebarTotals;
 export interface SidebarCard { sessionId: string; session: ChatSession | null; atWork: boolean }
-export interface SidebarChatPage { sessions: ChatSession[]; next: SidebarChatCursor | null; total?: number; totals?: SidebarChatTotals }
+export interface SidebarChatPage { sessions: ChatSession[]; next: SidebarChatCursor | null; total?: number; totals?: SidebarTotals }
 
 export interface TurnOptions {
   agent?: AgentSelection;
@@ -1650,7 +1551,6 @@ export interface ChatTextAnnotation {
   text: string;
 }
 
-export type ChatTurnResult = SendMessageResult;
 
 export interface PromptAnswer {
   promptId: string;
@@ -1919,7 +1819,7 @@ export function createApi(
       `/api/projects/${projectId}/file/overleaf/upload?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
     );
 
-  function trackioRunUrl(trackio: TrackioRuns | undefined, runId: string, embed?: { theme: string }) {
+  function trackioRunUrl(trackio: ProjectRuns | undefined, runId: string, embed?: { theme: string }) {
     if (!trackio?.dashboardUrl || !trackio.runs.includes(runId)) return null;
     const query = new URLSearchParams({ project: trackio.project, runs: runId });
     if (trackio.dashboardSign) query.set("__sign", trackio.dashboardSign);
@@ -1996,7 +1896,7 @@ export function createApi(
   const pickProjectFolder = () =>
     call("projectPath.pick", null, null).then((result) => result.path ?? null);
 
-  const createProject = (body: NewProject) =>
+  const createProject = (body: CreateProjectReq) =>
     call("projects.create", null, body) as Promise<CreateProjectResult>;
 
   const searchPapers = (q: string, signal?: AbortSignal) =>
@@ -2747,7 +2647,7 @@ export function createApi(
     const sent = opts.agent
       ? call("chats.takeOver", { id: sessionId }, { agent: opts.agent, ...message })
       : call("chats.send", { id: sessionId }, message);
-    return sent as Promise<{ ok: boolean; turn?: ChatTurnResult; steered?: boolean }>;
+    return sent as Promise<{ ok: boolean; turn?: SendMessageResult; steered?: boolean }>;
   };
 
   /** A positive result confirms admission; absence does not prove rejection. */
@@ -2766,7 +2666,7 @@ export function createApi(
     action: "retry" | "continue",
     opts: TurnOptions = {},
   ) =>
-    call("chats.recoverTurn", { id: sessionId, turnId }, { action, ...opts }) as Promise<{ ok: boolean; turn: ChatTurnResult }>;
+    call("chats.recoverTurn", { id: sessionId, turnId }, { action, ...opts }) as Promise<{ ok: boolean; turn: SendMessageResult }>;
 
   const forkChatTurn = (sessionId: string, messageId: string, text?: string) =>
     call("chats.fork", { id: sessionId }, { messageId, text });

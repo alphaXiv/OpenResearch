@@ -1,6 +1,7 @@
 import { queryOptions } from "@tanstack/react-query";
 
-import type { LocalMachine, RuntimeInfo, UpdateStatus } from "./api";
+import type { LocalMachine, RuntimeInfo } from "./api";
+import type { UpdateStatus } from "./api.gen";
 
 export const bugReportsOffered = (runtime: RuntimeInfo, status: UpdateStatus | null | undefined) =>
   runtime.kind === "local" && (runtime.buildChannel === "development" || (status?.build.startsWith("canary-") ?? false));

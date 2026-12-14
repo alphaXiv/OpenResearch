@@ -24,7 +24,8 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { FILE_PREVIEW_BYTES, type ArtifactEntry, type FileAction, type Project, type ProjectArtifacts } from "../api";
+import { FILE_PREVIEW_BYTES, type FileAction, type Project } from "../api";
+import type { ArtifactEntry, ArtifactsListing } from "../api.gen";
 import { mutDeleteArtifact, mutManageArtifactFile } from "../queries/files";
 import { CodeView } from "./CodeView";
 import { FileTypeIcon, isMarkdownFile } from "./FileTypeIcon";
@@ -503,7 +504,7 @@ export function ArtifactsTab({
   remote = false,
 }: {
   project: Project;
-  artifacts: ProjectArtifacts | null;
+  artifacts: ArtifactsListing | null;
   onOpenFile: (path: string) => void;
   canRenameFile: (path: string) => boolean;
   remote?: boolean;

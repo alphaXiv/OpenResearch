@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { DiffPayload, EngineHost, Experiment, LocalMachine, UiState } from "../src/api";
+import type { EngineHost, Experiment, LocalMachine, UiState } from "../src/api";
+import type { DiffView } from "../src/api.gen";
 import { createWorkspace } from "../src/workspace";
 import { now, readError, sessionId, specimenGroups, type Specimen } from "./fixtures/gallery";
 
@@ -66,7 +67,7 @@ const local = {
 const diff = {
   diff: "diff --git a/train.py b/train.py\n--- a/train.py\n+++ b/train.py\n@@ -1 +1,2 @@\n-lr = 0.1\n+lr = 0.05\n+epochs = 90\n",
   truncated: false, bytesRead: 99, byteLimit: 100_000,
-} satisfies DiffPayload;
+} satisfies DiffView;
 
 export function galleryWorkspace(specimen: Specimen & { id: string }, client: QueryClient) {
   const workspace = createWorkspace(`run-gallery-${specimen.id}`, prefix + specimen.id, client);

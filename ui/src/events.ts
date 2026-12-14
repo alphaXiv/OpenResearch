@@ -8,16 +8,13 @@ import type {
   ContextUsage,
   Experiment,
   HarnessId,
-  OverleafLiveStatus,
   Project,
   EngineHost,
   QueuedMessage,
   Run,
   SidebarCard,
-  SidebarChatTotals,
-  UpdateStatus,
 } from "./api";
-import type { UiEventMap } from "./api.gen";
+import type { UiEventMap, OverleafLiveStatus, SidebarTotals, UpdateStatus } from "./api.gen";
 import type { RunMonitorEvent } from "./runMonitor/types";
 import type { SettingsSection } from "./workspaceState";
 
@@ -35,7 +32,7 @@ export type ChatEvent =
   | { type: "runsChanged" }
   | { type: "session"; session: ChatSession }
   | { type: "sessionDeleted"; sessionId: string }
-  | { type: "sidebar"; cards: SidebarCard[]; totals: SidebarChatTotals }
+  | { type: "sidebar"; cards: SidebarCard[]; totals: SidebarTotals }
   | { type: "message"; sessionId: string; message: ChatMessage }
   | { type: "busy"; sessionId: string; busy: boolean }
   | { type: "background"; sessionId: string }

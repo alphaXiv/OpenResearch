@@ -169,7 +169,6 @@ import {
   modelLabel,
   type FirstActionSurface,
   type ChatImageAttachment,
-  type ArtifactEntry,
   type ChatMessage,
   type ChatPart,
   type ChatToolState,
@@ -178,7 +177,6 @@ import {
   type ChatSession,
   type SidebarChatCursor,
   type CitedMessage,
-  type ChatSearchHit,
   type Harness,
   type HarnessId,
   type Project,
@@ -187,8 +185,8 @@ import {
   type Run,
   type NativeChat,
   type SkillInfo,
-  type StarterPrompt,
 } from "../api";
+import type { ArtifactEntry, SearchHit, StarterPrompt } from "../api.gen";
 import { getLocale } from "../paraglide/runtime.js";
 import { activePath, forkPositions } from "../transcriptTree";
 import {
@@ -4629,7 +4627,7 @@ export function ChatPanel({
   chatInfo?: ChatLinks["chat"];
   onOpenMessage?: (cited: string) => void;
   focusedMessage?: FocusedMessage | null;
-  onOpenSearchHit: (hit: ChatSearchHit, query: string) => void;
+  onOpenSearchHit: (hit: SearchHit, query: string) => void;
   onClearSearch: () => void;
   onOpenExperiment?: OpenTranscriptTarget;
   experimentName?: (experimentId: string) => string;
