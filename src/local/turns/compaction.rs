@@ -61,7 +61,7 @@ impl Turns {
             session.native_session_id.as_deref(),
         )
         .await?;
-        let snapshot = crate::local::harness::compaction_snapshot(session_id)?;
+        let snapshot = self.observer().context_snapshot(session_id, "")?;
         if snapshot.trim().is_empty() {
             return Err(anyhow!("this chat has nothing to compact yet"));
         }
@@ -217,7 +217,7 @@ impl Turns {
                 None => return Ok(false),
             }
         };
-        let snapshot = crate::local::harness::compaction_snapshot(session_id)?;
+        let snapshot = self.observer().context_snapshot(session_id, "")?;
         let has_history = !snapshot.trim().is_empty();
         if !has_history && session.native_session_id.is_none() {
             return Ok(false);
@@ -425,7 +425,7 @@ impl Turns {
         if let Some(profile) = &session.profile_id {
             crate::local::agent_profiles::home(profile, &session.harness)?;
         }
-        let ctx = crate::local::harness::CompactCtx {
+        let ctx = CompactCtx {
             profile: session.profile_id.clone(),
             host: self.clone(),
             session_id: session_id.to_string(),
@@ -502,7 +502,10 @@ impl Turns {
         }
         let supported = sink::session_harness(&session.harness, session_id)
             .is_some_and(|harness| harness.supports_compaction());
-        let snapshot = crate::local::harness::compaction_snapshot(session_id).unwrap_or_default();
+        let snapshot = self
+            .observer()
+            .context_snapshot(session_id, "")
+            .unwrap_or_default();
         if !supported || snapshot.trim().is_empty() {
             return None;
         }
@@ -742,3 +745,16 @@ pub(crate) fn is_reseeded_compaction(message: &StoredChatMessage) -> bool {
 
 pub(crate) const WAKE_COMPACT_SHARE: f64 = 0.70;
 pub(crate) const COLD_COMPACT_MIN_TOKENS: u64 = 200_000;
+
+pub(crate) struct CompactCtx {
+    pub profile: Option<String>,
+    pub host: Arc<Turns>,
+    pub session_id: String,
+    pub native_session_id: Option<String>,
+    pub model: Option<String>,
+    pub project: store::LocalProject,
+    pub permission_mode: Option<crate::local::harness::PermissionMode>,
+    pub plan_mode: bool,
+    pub service_tier: Option<String>,
+    pub reasoning_level: Option<String>,
+}

@@ -755,7 +755,8 @@ fn resolve_companion_session(
                         return Ok(updated);
                     }
                 } else {
-                    let source_snapshot = crate::local::harness::compaction_snapshot(&source.id)?;
+                    let source_snapshot =
+                        crate::local::chat::handoff::recovery_snapshot(&source.id, "")?;
                     let trimmed_snapshot = source_snapshot.trim();
                     let bootstrap_context = (!trimmed_snapshot.is_empty()).then(|| {
                         format!(

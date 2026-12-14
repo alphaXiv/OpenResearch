@@ -2,7 +2,8 @@ use tokio::sync::broadcast::error::RecvError;
 
 use super::*;
 use crate::local::harness::codex::{AccountError, ResetOutcome};
-use crate::local::usage::{ChatSpend, Reader, Sweep, UsageReport, PLANS};
+use crate::local::spend::{ChatSpend, UsageReport};
+use crate::local::usage::{Reader, Sweep, PLANS};
 
 const SIGN_IN_CHECK: Duration = Duration::from_secs(120);
 

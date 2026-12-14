@@ -163,4 +163,8 @@ impl TurnObserver for ChatHost {
     ) -> Result<String> {
         handoff::turn_text(store, session, turn)
     }
+
+    fn context_snapshot(&self, session_id: &str, current_turn_id: &str) -> Result<String> {
+        handoff::recovery_snapshot(session_id, current_turn_id)
+    }
 }

@@ -1,26 +1,11 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
 
 use crate::local::codex::CodexHost;
-use crate::local::turns::Turns;
-use crate::ui_event::UiEvent;
-
-#[derive(Debug, Clone, Default, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct UsageReport {
-    #[schemars(schema_with = "system::schema::nullable::<Vec<PlanUsage>>")]
-    pub plans: Option<Vec<PlanUsage>>,
-    pub days: Vec<String>,
-    pub agents: Vec<AgentSpend>,
-    pub compute: Vec<BackendSpend>,
-    pub limits: Vec<store::UsageLimit>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub chat: Option<ChatSpend>,
-}
 
 #[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -99,43 +84,6 @@ pub struct ResetCredit {
 pub enum PlanError {
     Unsupported { version: String },
     Failed { message: String },
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentSpend {
-    #[schemars(with = "system::settings::HarnessId")]
-    pub harness: String,
-    pub currency: String,
-    pub day_micros: Vec<u64>,
-    pub unpriced: u32,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct BackendSpend {
-    pub backend: String,
-    pub currency: String,
-    pub day_micros: Vec<u64>,
-    pub unpriced: u32,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatSpend {
-    pub agent: Vec<store::Cost>,
-    #[schemars(schema_with = "system::schema::nullable::<ChatCompute>")]
-    pub compute: Option<ChatCompute>,
-}
-
-#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct ChatCompute {
-    pub runs: u32,
-    pub cost_micros: u64,
-    pub currency: String,
-    pub running: bool,
-    pub unpriced: u32,
 }
 
 pub const STALE_AFTER: Duration = Duration::from_secs(60);
@@ -545,7 +493,7 @@ impl Drop for Claim<'_> {
     }
 }
 
-pub fn observed(host: &Arc<Turns>, harness: &str, profile: Option<&str>) {
+pub fn observed(harness: &str, profile: Option<&str>, changed: impl FnOnce() + Send + 'static) {
     let now = Instant::now();
     let claimed = PLANS.claim(Some((harness, profile)), now, false);
     let deferred = if claimed.is_empty() {
@@ -556,11 +504,7 @@ pub fn observed(host: &Arc<Turns>, harness: &str, profile: Option<&str>) {
     } else {
         None
     };
-    let (host, harness, profile) = (
-        host.clone(),
-        harness.to_string(),
-        profile.map(str::to_string),
-    );
+    let (harness, profile) = (harness.to_string(), profile.map(str::to_string));
     tokio::spawn(async move {
         let claimed = match deferred {
             None => claimed,
@@ -581,7 +525,7 @@ pub fn observed(host: &Arc<Turns>, harness: &str, profile: Option<&str>) {
             return;
         }
         PLANS.read(claimed, crate::local::codex::host()).await;
-        host.emit(UiEvent::UsageChanged {});
+        changed();
     });
 }
 

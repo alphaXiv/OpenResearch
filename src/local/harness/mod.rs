@@ -14,17 +14,12 @@ pub(crate) mod title;
 
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
 use futures::StreamExt;
 
-use crate::local::harness::api::{DeliveryState, PromptAnswer, SteerMessage, WirePrompt};
-use crate::local::turns::answer::ResumeCtx;
-use crate::local::turns::ctx::TurnCtx;
-use crate::local::turns::steer::SteerReceiver;
-use store::Store;
+use crate::local::harness::api::{DeliveryState, SteerMessage};
 use system::error::{anyhow, Error, Result};
 
 pub(crate) use claude::{
@@ -48,27 +43,6 @@ pub(crate) const TURN_WATCHDOG: Duration = Duration::from_secs(30 * 60);
 pub(crate) const ORX_MAX_RETRIES: u32 = 3;
 pub(crate) const ORX_MAX_ATTEMPTS: u32 = ORX_MAX_RETRIES + 1;
 pub(crate) const ORX_RETRY_BUDGET: Duration = Duration::from_secs(15);
-pub(crate) fn native_recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<String> {
-    let store = Store::open()?;
-    let session = store
-        .get_chat_session(session_id)?
-        .ok_or_else(|| anyhow!("chat session not found"))?;
-    let current_user_id = store
-        .get_chat_turn(session_id, current_turn_id)?
-        .and_then(|turn| turn.user_message_id);
-    let window = session
-        .context_usage_json
-        .as_ref()
-        .and_then(|usage| usage["contextWindow"].as_u64());
-    crate::local::chat::handoff::context(&store, &session, current_user_id.as_deref(), None, window)
-}
-
-pub(crate) fn native_recovery_context(ctx: &TurnCtx, harness: &str) -> Result<Option<String>> {
-    let snapshot = native_recovery_snapshot(&ctx.session_id, &ctx.turn_id)?;
-    Ok((!snapshot.is_empty()).then(|| format!(
-        "<orx-recovery-context>\nThe native {harness} session was unavailable. Continue from the saved conversation and inspect completed work before repeating actions.\n{snapshot}\n</orx-recovery-context>"
-    )))
-}
 
 pub(crate) fn orx_retry_delay(
     turn_id: &str,
@@ -308,14 +282,6 @@ pub trait Harness: Send + Sync {
         self.detect().await
     }
 
-    async fn run_turn(&self, _ctx: &mut TurnCtx) -> TurnResult {
-        Err(TurnFailure {
-            kind: "unsupported",
-            message: format!("{} cannot run chat turns", self.id()),
-            delivery: DeliveryState::Rejected,
-        })
-    }
-
     fn supports_steering(&self) -> bool {
         false
     }
@@ -324,20 +290,8 @@ pub trait Harness: Send + Sync {
         false
     }
 
-    async fn adopt(
-        &self,
-        _chat: &Arc<crate::local::turns::Turns>,
-        _adoption: Adoption,
-    ) -> Result<()> {
-        Err(anyhow!("{} cannot take back a kept agent", self.name()))
-    }
-
     fn supports_compaction(&self) -> bool {
         false
-    }
-
-    async fn compact(&self, _ctx: &CompactCtx) -> Result<CompactOutcome> {
-        Ok(CompactOutcome::Fallback)
     }
 
     fn options(&self) -> HarnessOptions {
@@ -385,15 +339,6 @@ pub trait Harness: Send + Sync {
             "{} cannot run a request without tools",
             self.name()
         ))
-    }
-
-    async fn resume_from_prompt(
-        &self,
-        _ctx: &ResumeCtx,
-        _prompt: &WirePrompt,
-        _answer: &PromptAnswer,
-    ) -> Result<ResumeAction> {
-        Ok(ResumeAction::Nothing)
     }
 
     fn config_home(&self) -> Option<PathBuf> {
@@ -467,16 +412,6 @@ pub(crate) enum Waited<T> {
     Event(T),
     Steer(SteerMessage),
     Flush,
-}
-
-pub(crate) async fn next_steer(steering: &mut Option<SteerReceiver>) -> SteerMessage {
-    match steering {
-        Some(rx) => match rx.recv().await {
-            Some(message) => message,
-            None => std::future::pending().await,
-        },
-        None => std::future::pending().await,
-    }
 }
 
 pub fn supports_steering(harness_id: &str) -> bool {
@@ -688,23 +623,6 @@ pub(crate) fn one_line(text: &str, max_chars: usize) -> String {
 pub enum OneShotQuality {
     Cheap,
     Standard,
-}
-
-pub(crate) fn compaction_snapshot(session_id: &str) -> Result<String> {
-    native_recovery_snapshot(session_id, "")
-}
-
-pub struct CompactCtx {
-    pub profile: Option<String>,
-    pub host: Arc<crate::local::turns::Turns>,
-    pub session_id: String,
-    pub native_session_id: Option<String>,
-    pub model: Option<String>,
-    pub project: store::LocalProject,
-    pub permission_mode: Option<PermissionMode>,
-    pub plan_mode: bool,
-    pub service_tier: Option<String>,
-    pub reasoning_level: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]

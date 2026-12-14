@@ -2,11 +2,63 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::local::usage::{AgentSpend, BackendSpend, ChatCompute, PlanUsage, UsageReport};
 use compute::api::Quote;
 use compute::jobs::modal;
+use serde::Serialize;
+
+use crate::local::usage::PlanUsage;
 use store::{BilledRun, Cost, Store};
 use system::error::Result;
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageReport {
+    #[schemars(schema_with = "system::schema::nullable::<Vec<PlanUsage>>")]
+    pub plans: Option<Vec<PlanUsage>>,
+    pub days: Vec<String>,
+    pub agents: Vec<AgentSpend>,
+    pub compute: Vec<BackendSpend>,
+    pub limits: Vec<store::UsageLimit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<ChatSpend>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSpend {
+    #[schemars(with = "system::settings::HarnessId")]
+    pub harness: String,
+    pub currency: String,
+    pub day_micros: Vec<u64>,
+    pub unpriced: u32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct BackendSpend {
+    pub backend: String,
+    pub currency: String,
+    pub day_micros: Vec<u64>,
+    pub unpriced: u32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSpend {
+    pub agent: Vec<store::Cost>,
+    #[schemars(schema_with = "system::schema::nullable::<ChatCompute>")]
+    pub compute: Option<ChatCompute>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatCompute {
+    pub runs: u32,
+    pub cost_micros: u64,
+    pub currency: String,
+    pub running: bool,
+    pub unpriced: u32,
+}
 
 pub(crate) const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];
 

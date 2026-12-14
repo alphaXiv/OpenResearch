@@ -478,3 +478,18 @@ pub(crate) fn rebase_prepared_attachment_paths(input: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+pub(crate) fn recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<String> {
+    let store = Store::open()?;
+    let session = store
+        .get_chat_session(session_id)?
+        .ok_or_else(|| system::error::anyhow!("chat session not found"))?;
+    let current_user_id = store
+        .get_chat_turn(session_id, current_turn_id)?
+        .and_then(|turn| turn.user_message_id);
+    let window = session
+        .context_usage_json
+        .as_ref()
+        .and_then(|usage| usage["contextWindow"].as_u64());
+    context(&store, &session, current_user_id.as_deref(), None, window)
+}

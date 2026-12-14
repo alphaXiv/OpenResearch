@@ -12,8 +12,9 @@ use crate::local::harness::api::{
     WirePrompt,
 };
 use crate::local::harness::{
-    Adoption, CompactCtx, CompactOutcome, Harness, ResumeAction, TurnFailure, TurnResult,
+    Adoption, CompactOutcome, Harness, ResumeAction, TurnFailure, TurnResult,
 };
+use crate::local::turns::compaction::CompactCtx;
 use crate::local::turns::ctx::TurnCtx;
 use crate::local::turns::steer::SteerReceiver;
 use crate::local::turns::{stored_to_wire, Turns};
@@ -23,7 +24,11 @@ use system::error::{anyhow, Error, Result};
 
 pub(crate) async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnResult {
     let Some(agent) = harness.agent() else {
-        return harness.run_turn(ctx).await;
+        return Err(TurnFailure {
+            kind: "unsupported",
+            message: format!("{} cannot run chat turns", harness.id()),
+            delivery: DeliveryState::Rejected,
+        });
     };
     if let Some(model) = ctx.model.as_deref().filter(|_| ctx.resume.is_none()) {
         if let Err(error) = crate::commands::up::model_feed::ensure_offered(model) {
@@ -68,7 +73,7 @@ pub(crate) async fn adopt(
     adoption: Adoption,
 ) -> Result<()> {
     let Some(agent) = harness.agent() else {
-        return harness.adopt(chat, adoption).await;
+        return Err(anyhow!("{} cannot take back a kept agent", harness.name()));
     };
     let events = chat
         .observer()
@@ -82,7 +87,7 @@ pub(crate) async fn compact(
     harness_id: &str,
 ) -> Result<CompactOutcome> {
     let Some(agent) = harness.agent() else {
-        return harness.compact(ctx).await;
+        return Ok(CompactOutcome::Fallback);
     };
     let input = CompactInput {
         session_id: ctx.session_id.clone(),
@@ -110,7 +115,7 @@ pub(crate) async fn answer(
     answer: &PromptAnswer,
 ) -> Result<ResumeAction> {
     let Some(agent) = harness.agent() else {
-        return harness.resume_from_prompt(ctx, prompt, answer).await;
+        return Ok(ResumeAction::Nothing);
     };
     let session = SessionRef {
         session_id: ctx.session_id.clone(),
@@ -449,7 +454,10 @@ impl TurnSink for TurnCtx {
     }
 
     fn plan_limits_changed(&mut self) {
-        crate::local::usage::observed(&self.host, &self.harness, self.profile.as_deref());
+        let host = self.host.clone();
+        crate::local::usage::observed(&self.harness, self.profile.as_deref(), move || {
+            host.emit(crate::ui_event::UiEvent::UsageChanged {})
+        });
     }
 
     fn plan_reset_applied(&mut self) -> Result<()> {
@@ -566,7 +574,7 @@ impl TurnSink for TurnCtx {
     }
 
     fn recovery_context(&self, agent: &str) -> Result<Option<String>> {
-        crate::local::harness::native_recovery_context(self, agent)
+        crate::local::turns::native_recovery_context(self, agent)
     }
 
     fn persist_native_session(&mut self, id: &str) -> Result<()> {
