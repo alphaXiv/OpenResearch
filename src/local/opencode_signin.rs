@@ -203,7 +203,7 @@ async fn disconnect(server: &Server, integration: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct SignIn {
     pub integration: String,
     pub method: String,

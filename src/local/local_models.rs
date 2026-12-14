@@ -22,7 +22,7 @@ pub struct Connection {
     pub models: BTreeMap<String, usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Probe {
     pub base_url: String,
@@ -30,7 +30,7 @@ pub struct Probe {
     pub api_key: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Connect {
     pub name: String,
@@ -67,7 +67,7 @@ pub enum ProviderCredential {
     Oauth,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AddProvider {
     pub provider: String,

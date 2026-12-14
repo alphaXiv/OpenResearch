@@ -416,7 +416,7 @@ fn write_agent_files(
     Ok((repo, config_override))
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStatus {
     pub running: bool,

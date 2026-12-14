@@ -3,6 +3,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::local::datadir::{MoveOutcome, MoveProgress};
+use crate::local::harness::api::{ContextUsage, WireMessage};
 use crate::local::harness::HarnessAuthState;
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -37,15 +38,24 @@ pub enum UiEvent {
     #[serde(rename = "chat.session.deleted", rename_all = "camelCase")]
     ChatSessionDeleted { session_id: String },
     #[serde(rename = "chat.message", rename_all = "camelCase")]
-    ChatMessage { session_id: String, message: Value },
+    ChatMessage {
+        session_id: String,
+        message: WireMessage,
+    },
     #[serde(rename = "chat.busy", rename_all = "camelCase")]
     ChatBusy { session_id: String, busy: bool },
     #[serde(rename = "chat.background", rename_all = "camelCase")]
     ChatBackground { session_id: String },
     #[serde(rename = "chat.usage", rename_all = "camelCase")]
-    ChatUsage { session_id: String, usage: Value },
+    ChatUsage {
+        session_id: String,
+        usage: Option<ContextUsage>,
+    },
     #[serde(rename = "chat.queued", rename_all = "camelCase")]
-    ChatQueued { session_id: String, items: Value },
+    ChatQueued {
+        session_id: String,
+        items: Vec<Value>,
+    },
     #[serde(rename = "chat.branch", rename_all = "camelCase")]
     ChatBranch {
         session_id: String,
@@ -54,7 +64,10 @@ pub enum UiEvent {
     #[serde(rename = "chat.report", rename_all = "camelCase")]
     ChatReport { session_id: String, report: Value },
     #[serde(rename = "chat.sidebar")]
-    ChatSidebar { cards: Vec<Value>, totals: Value },
+    ChatSidebar {
+        cards: Vec<SidebarCard>,
+        totals: SidebarTotals,
+    },
     #[serde(rename = "swarm.updated", rename_all = "camelCase")]
     SwarmUpdated {
         swarm_id: String,
@@ -88,4 +101,18 @@ pub enum UiEvent {
         session_id: Option<String>,
         paths: Vec<String>,
     },
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarCard {
+    pub session_id: String,
+    pub session: Option<Value>,
+    pub at_work: bool,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SidebarTotals {
+    pub active: i64,
+    pub archived: i64,
 }

@@ -695,7 +695,7 @@ fn tool_state_signature(parts: &[WirePart]) -> Vec<(String, String)> {
 
 const BRIDGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(55 * 60);
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageAttachment {
     pub media_type: String,
@@ -1087,7 +1087,7 @@ pub(crate) fn project_model(value: &mut Value, session: &StoredChatSession, cata
 fn message_event(m: &WireMessage, session_id: &str) -> UiEvent {
     UiEvent::ChatMessage {
         session_id: session_id.to_string(),
-        message: json!(m),
+        message: m.clone(),
     }
 }
 
@@ -1717,7 +1717,7 @@ impl ChatHost {
         }
         self.emit(UiEvent::ChatUsage {
             session_id: session_id.to_string(),
-            usage: serde_json::Value::Null,
+            usage: None,
         });
 
         if !has_history {
@@ -1953,7 +1953,7 @@ impl ChatHost {
         store.clear_chat_session_context_usage(session_id)?;
         self.emit(UiEvent::ChatUsage {
             session_id: session_id.to_string(),
-            usage: serde_json::Value::Null,
+            usage: None,
         });
         Ok(())
     }
@@ -2904,7 +2904,7 @@ pub fn is_client_turn_conflict(error: &system::error::Error) -> bool {
     error.downcast_ref::<ClientTurnConflict>().is_some()
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SendMessageResult {
     pub turn_id: String,
@@ -4323,7 +4323,7 @@ impl ChatHost {
     fn emit_queued(&self, session_id: &str) {
         self.emit(UiEvent::ChatQueued {
             session_id: session_id.to_string(),
-            items: json!(self.queued_items(session_id)),
+            items: self.queued_items(session_id),
         });
     }
 
@@ -9554,7 +9554,7 @@ impl TurnCtx {
         self.context_usage = Some(usage.clone());
         self.host.emit(UiEvent::ChatUsage {
             session_id: self.session_id.to_string(),
-            usage: json!(usage),
+            usage: Some(usage),
         });
     }
 

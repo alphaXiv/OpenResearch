@@ -364,7 +364,7 @@ export function createEvents(client: WorkspaceClient) {
           emitProjectActivityEvent();
           emitChat({ type: "session", session: d.session as ChatSession });
         });
-        listen("chat.sidebar", (d) => emitChat({ type: "sidebar", cards: d.cards as SidebarCard[], totals: d.totals as SidebarChatTotals }));
+        listen("chat.sidebar", (d) => emitChat({ type: "sidebar", cards: d.cards as SidebarCard[], totals: d.totals }));
         listen("chat.session.deleted", (d) => {
           emitProjectActivityEvent();
           emitChat({ type: "sessionDeleted", sessionId: d.sessionId });

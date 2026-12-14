@@ -1,5 +1,5 @@
 import { LogPageUnavailable } from "./logWindow";
-import { commands, type Commands, type ErrorDetail, type ProjectView, type UnlistedCode } from "./api.gen";
+import { commands, type Commands, type ErrorDetail, type ProjectView, type SendMessageResult, type SidebarTotals, type UnlistedCode } from "./api.gen";
 
 import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
@@ -1828,7 +1828,7 @@ export interface ChatSearchPage {
   requiresLongerQuery: boolean;
 }
 export interface SidebarChatCursor { updatedAt: number; id: string }
-export interface SidebarChatTotals { active: number; archived: number }
+export type SidebarChatTotals = SidebarTotals;
 export interface SidebarCard { sessionId: string; session: ChatSession | null; atWork: boolean }
 export interface SidebarChatPage { sessions: ChatSession[]; next: SidebarChatCursor | null; total?: number; totals?: SidebarChatTotals }
 
@@ -1862,11 +1862,7 @@ export interface ChatTextAnnotation {
   text: string;
 }
 
-export interface ChatTurnResult {
-  turnId: string;
-  queued: boolean;
-  existing: boolean;
-}
+export type ChatTurnResult = SendMessageResult;
 
 export interface PromptAnswer {
   promptId: string;
@@ -2108,12 +2104,14 @@ export function createApi(
       if (typeof value !== "string" && typeof value !== "number") throw new Error(`${template} needs ${key}`);
       return encodeURIComponent(value);
     });
-    if (method === "GET") {
+    if (method === "GET" || method === "DELETE") {
       const query = new URLSearchParams();
       for (const [key, value] of entries(input)) {
         if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") query.set(key, String(value));
       }
-      return get(query.size ? `${path}?${query}` : path, signal);
+      const target = query.size ? `${path}?${query}` : path;
+      if (method === "GET") return get(target, signal);
+      return writeResponse(target, { method, signal }).then((r) => json(r));
     }
     return writeResponse(path, {
       method,
@@ -2182,7 +2180,7 @@ export function createApi(
 
   const getUiState = (signal?: AbortSignal) => get<UiState>("/api/settings/ui-state", signal);
 
-  const getModelFeed = (signal?: AbortSignal) => get<ModelFeed>("/api/model-feed", signal);
+  const getModelFeed = (signal?: AbortSignal) => call("modelFeed", null, null, signal) as Promise<ModelFeed>;
 
   const getAnnouncement = (signal?: AbortSignal) =>
     get<{ announcement: Announcement | null }>("/api/announcement", signal).then(({ announcement }) => announcement);
@@ -2259,15 +2257,10 @@ export function createApi(
     post<{ project: Project }>("/api/projects/scratch", {}).then((r) => r.project);
 
   const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean }) =>
-    post<{ pending: true } | { pending: false; project: Project }>(`/api/chat/sessions/${sessionId}/project`, body);
+    call("chats.moveToProject", { id: sessionId }, body) as Promise<{ pending: true } | { pending: false; project: Project }>;
 
   const cancelChatProjectMove = (sessionId: string, requestedAt?: number) =>
-    writeResponse(`/api/chat/sessions/${sessionId}/project${requestedAt == null ? "" : `?requestedAt=${requestedAt}`}`, { method: "DELETE" }).then(async (r) => {
-      if (!r.ok) {
-        const body: unknown = await r.json().catch(() => null);
-        throw new Error(typeof body === "object" && body !== null && "error" in body && typeof body.error === "string" ? body.error : `cancel failed (${r.status})`);
-      }
-    });
+    call("chats.cancelProjectMove", { id: sessionId }, { requestedAt }).then(() => undefined);
 
   const updateProject = (projectId: string, body: { runCommand?: string; name?: string; icon?: ProjectIcon | null }) =>
     patch<{ project: Project }>(`/api/projects/${projectId}`, body).then((r) => r.project);
@@ -2308,8 +2301,7 @@ export function createApi(
     );
 
   const getSessionExperiments = (sessionId: string, signal?: AbortSignal) =>
-    get<{ experiments: SessionExperiment[] }>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/experiments`, signal)
-      .then((r) => r.experiments);
+    call("chats.experiments", { id: sessionId }, null, signal).then((r) => r.experiments as SessionExperiment[]);
 
   const deleteExperiment = (id: string) =>
     writeResponse(`/api/experiments/${id}`, { method: "DELETE" }).then((r) => json<{ ok: boolean; branchCommit: string | null }>(r));
@@ -2514,7 +2506,7 @@ export function createApi(
   };
 
   const getSessionWorktree = (sessionId: string, signal?: AbortSignal) =>
-    get<SessionWorktree>(`/api/chat/sessions/${sessionId}/worktree`, signal);
+    call("chats.worktree", { id: sessionId }, null, signal) as Promise<SessionWorktree>;
 
   const getHfSettings = (signal?: AbortSignal) => get<HfSettings>("/api/settings/hf", signal);
 
@@ -2813,10 +2805,10 @@ export function createApi(
     post<LitSourcesSettings>("/api/settings/lit-sources", body);
 
   const getChatLitSources = (sessionId: string, signal?: AbortSignal) =>
-    get<ChatLitSources>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/lit-sources`, signal);
+    call("chats.litSources.get", { id: sessionId }, null, signal) as Promise<ChatLitSources>;
 
   const setChatLitSources = (sessionId: string, disabledLitSources: LitSource[] | null) =>
-    put<ChatLitSources>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/lit-sources`, { disabledLitSources });
+    call("chats.litSources.set", { id: sessionId }, { disabledLitSources }) as Promise<ChatLitSources>;
 
   const getProjectDefaults = (signal?: AbortSignal) =>
     get<ProjectDefaultsSettings>("/api/settings/projects", signal);
@@ -2831,7 +2823,7 @@ export function createApi(
     });
 
   const allowClaudeRootFullAccess = () =>
-    post<Record<string, never>>("/api/harnesses/claude-code/root-full-access");
+    call("harnesses.claude.allowRootFullAccess", null, null);
 
   const getProjectGitStatus = (projectId: string, signal?: AbortSignal) =>
     get<ProjectGitStatus>(`/api/projects/${projectId}/git`, signal);
@@ -2941,31 +2933,29 @@ export function createApi(
     }).then((r) => json<{ locale: string }>(r));
 
   const getHarnessSetupCommands = (signal?: AbortSignal) =>
-    get<Record<HarnessId, HarnessSetupCommands>>("/api/harnesses/setup/commands", signal);
+    call("harnesses.setup.commands", null, null, signal) as Promise<Record<HarnessId, HarnessSetupCommands>>;
 
   const getHarnesses = (refresh = false, retryRejected = false, signal?: AbortSignal, harness?: HarnessId) => {
-    const params = new URLSearchParams();
-    if (refresh) params.set("refresh", "1");
-    if (retryRejected) params.set("retry", "1");
-    if (harness) params.set("harness", harness);
-    const query = params.size > 0 ? `?${params.toString()}` : "";
-    return get<{ harnesses: Harness[] }>(`/api/harnesses${query}`, signal).then((r) => {
+    const query = { refresh: refresh ? 1 : null, retry: retryRejected ? 1 : null, harness: harness ?? null };
+    return (call("harnesses.list", null, query, signal) as Promise<{ harnesses: Harness[] }>).then((r) => {
       for (const model of r.harnesses.flatMap((h) => h.models)) model.parsed.variant.speed ??= model.parsed.variant.fast ? "fast" : null;
       return r.harnesses;
     });
   };
 
-  const listAcpHarnesses = () => get<AcpDefinition[]>("/api/harnesses/acp");
-  const listAcpPresets = () => get<AcpPreset[]>("/api/harnesses/acp/presets");
-  const saveAcpHarness = (definition: Omit<AcpDefinition, "id">, id?: string) => id
-    ? put<AcpDefinition>(`/api/harnesses/acp/${encodeURIComponent(id)}`, definition)
-    : post<AcpDefinition>("/api/harnesses/acp", definition);
-  const removeAcpHarness = (id: string) => writeResponse(`/api/harnesses/acp/${encodeURIComponent(id)}`, { method: "DELETE" }).then((response) => json<{ ok: boolean }>(response));
+  const listAcpHarnesses = () => call("harnesses.acp.list", null, null) as Promise<AcpDefinition[]>;
+  const listAcpPresets = () => call("harnesses.acp.presets", null, null) as Promise<AcpPreset[]>;
+  const saveAcpHarness = (definition: Omit<AcpDefinition, "id">, id?: string) => (id
+    ? call("harnesses.acp.update", { id }, definition)
+    : call("harnesses.acp.create", null, definition)) as Promise<AcpDefinition>;
+  const removeAcpHarness = (id: string) => call("harnesses.acp.delete", { id }, null);
   const removeHarnessInstall = (id: HarnessId) => writeResponse(`/api/harnesses/${encodeURIComponent(id)}/install`, { method: "DELETE" }).then(async (response) => {
     if (!response.ok) await json(response);
   });
-  const testAcpHarness = (definition: Omit<AcpDefinition, "id">) => post<{ status: string; agentInfo?: { version?: string }; harnessId: AcpDefinition["id"] | null }>("/api/harnesses/acp/test", definition);
-  const setChatConfiguration = (sessionId: string, optionId: string, value: string) => post<ChatSession>(`/api/chat/sessions/${sessionId}/configuration`, { optionId, value });
+  const testAcpHarness = (definition: Omit<AcpDefinition, "id">) =>
+    call("harnesses.acp.test", null, definition) as Promise<{ status: string; agentInfo?: { version?: string }; harnessId: AcpDefinition["id"] | null }>;
+  const setChatConfiguration = (sessionId: string, optionId: string, value: string) =>
+    call("chats.configure", { id: sessionId }, { optionId, value }) as Promise<ChatSession>;
 
   const getSkills = (signal?: AbortSignal, harness?: string, projectId?: string) => {
     const query = new URLSearchParams({ ...(harness ? { harness } : {}), ...(projectId ? { project: projectId } : {}) });
@@ -3017,24 +3007,21 @@ export function createApi(
     ).then((r) => r.skill);
 
   const listChatSessions = (projectId: string, signal?: AbortSignal) =>
-    get<{ sessions: ChatSession[] }>(
-      `/api/chat/sessions?projectId=${encodeURIComponent(projectId)}`,
-      signal,
-    ).then((r) => r.sessions);
+    call("chats.list", null, { projectId }, signal).then((r) => r.sessions as ChatSession[]);
 
   const listNativeChats = (signal?: AbortSignal) =>
-    get<{ chats: NativeChat[] }>("/api/chat/native-sessions", signal).then((r) => r.chats);
+    call("chats.native.list", null, null, signal).then((r) => r.chats as NativeChat[]);
 
   const importNativeChat = (projectId: string, chat: NativeChat) =>
-    post<{ session: ChatSession }>("/api/chat/native-sessions/import", {
+    call("chats.native.import", null, {
       projectId,
       harness: chat.harness,
       nativeId: chat.nativeId,
       title: chat.title,
-    }).then((r) => r.session);
+    }).then((r) => r.session as ChatSession);
 
   const listAllChatSessions = (signal?: AbortSignal) =>
-    get<{ sessions: ChatSession[] }>("/api/chat/sessions?scope=all", signal).then((r) => r.sessions);
+    call("chats.list", null, { scope: "all" }, signal).then((r) => r.sessions as ChatSession[]);
 
   const searchChatMessages = (query: ChatSearchParams, cursor: string | null, signal?: AbortSignal) => {
     const params = new URLSearchParams({ q: query.q, scope: query.scope });
@@ -3045,10 +3032,13 @@ export function createApi(
   };
 
   const listSidebarChatSessions = (filter: "active" | "archived" | "all", before: SidebarChatCursor | null, signal?: AbortSignal) => {
-    const params = new URLSearchParams({ scope: "sidebar" });
-    if (filter !== "all") params.set("archived", String(filter === "archived"));
-    if (before) { params.set("beforeUpdatedAt", String(before.updatedAt)); params.set("beforeId", before.id); }
-    return get<SidebarChatPage>(`/api/chat/sessions?${params}`, signal);
+    const query = {
+      scope: "sidebar",
+      archived: filter === "all" ? null : filter === "archived",
+      beforeUpdatedAt: before?.updatedAt ?? null,
+      beforeId: before?.id ?? null,
+    };
+    return call("chats.list", null, query, signal) as Promise<SidebarChatPage>;
   };
 
   const createChatSession = (
@@ -3056,57 +3046,40 @@ export function createApi(
     harness: HarnessId,
     opts: TurnOptions & { profile?: string | null; disabledLitSources?: LitSource[] } = {},
   ) =>
-    post<{ session: ChatSession }>("/api/chat/sessions", { projectId, harness, ...opts }).then(
-      (r) => r.session,
-    );
+    call("chats.create", null, { projectId, harness, ...opts }).then((r) => r.session as ChatSession);
 
   const getChatSession = (sessionId: string) =>
-    get<{ session: ChatSession }>(`/api/chat/sessions/${sessionId}`).then((r) => r.session);
+    call("chats.get", { id: sessionId }, null).then((r) => r.session as ChatSession);
 
   const closeProjectTerminal = (projectId: string, terminalId: string) =>
     writeResponse(`/api/projects/${encodeURIComponent(projectId)}/terminals/${encodeURIComponent(terminalId)}`, { method: "DELETE" })
       .then((r) => json<{ ok: boolean }>(r));
   const deleteChatSession = (sessionId: string) =>
-    writeResponse(`/api/chat/sessions/${sessionId}`, { method: "DELETE" }).then((r) =>
-      json<{ ok: boolean }>(r).then((result) => { removeSession(sessionId); return result; }),
-    );
+    call("chats.delete", { id: sessionId }, null).then((result) => { removeSession(sessionId); return result; });
 
   const patchChatSession = (sessionId: string, changes: ChatSessionPatch) =>
-    patch<{ session: ChatSession }>(`/api/chat/sessions/${sessionId}`, changes).then(
-      (r) => r.session,
-    );
+    call("chats.update", { id: sessionId }, changes).then((r) => r.session as ChatSession);
 
-  const citedMessage = (cited: string) => get<CitedMessage>(`/api/chat/messages/${encodeURIComponent(cited)}`);
+  const citedMessage = (cited: string) => call("chats.citedMessage", { cited }, null) as Promise<CitedMessage>;
 
   const openSideChat = (sessionId: string, agent?: AgentSelection) =>
-    post<{ session: ChatSession }>(`/api/chat/sessions/${sessionId}/side`, { agent }).then(
-      (r) => r.session,
-    );
+    call("chats.openSide", { id: sessionId }, { agent }).then((r) => r.session as ChatSession);
 
   const getChatMessages = (sessionId: string, signal?: AbortSignal) =>
-    get<{ messages: ChatMessage[]; queued?: QueuedMessage[]; activeLeafId?: string | null }>(
-      `/api/chat/sessions/${sessionId}/messages`,
-      signal,
-    ).then((r) => ({
-      messages: r.messages,
-      queued: r.queued ?? [],
+    call("chats.messages", { id: sessionId }, null, signal).then((r) => ({
+      messages: r.messages as ChatMessage[],
+      queued: r.queued as QueuedMessage[],
       activeLeafId: r.activeLeafId ?? null,
     }));
 
   const cancelQueuedMessage = (sessionId: string, itemId: string) =>
-    writeResponse(`/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}`, {
-      method: "DELETE",
-    }).then((r) => json<{ ok: boolean; removed: boolean }>(r));
+    call("chats.queue.cancel", { id: sessionId, itemId }, null);
 
   const retryQueuedMessage = (sessionId: string, itemId: string) =>
-    post<{ ok: boolean; retried: boolean }>(
-      `/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}`,
-    );
+    call("chats.queue.retry", { id: sessionId, itemId }, null);
 
   const steerQueuedMessage = (sessionId: string, itemId: string) =>
-    post<{ ok: boolean; steered: boolean }>(
-      `/api/chat/sessions/${sessionId}/queue/${encodeURIComponent(itemId)}/steer`,
-    );
+    call("chats.queue.steer", { id: sessionId, itemId }, null);
 
   const sendChatMessage = (
     sessionId: string,
@@ -3116,12 +3089,10 @@ export function createApi(
     annotations?: ChatTextAnnotation[],
     clientTurnId?: string,
     mode?: "steer",
-  ) =>
-    post<{ ok: boolean; turn?: ChatTurnResult; steered?: boolean }>(
-      `/api/chat/sessions/${sessionId}/${opts.agent ? "takeover" : "message"}`, {
+  ) => {
+    const message = {
       text,
       clientTurnId,
-      agent: opts.agent,
       model: opts.model,
       serviceTier: opts.serviceTier,
       permissionMode: opts.permissionMode,
@@ -3130,20 +3101,22 @@ export function createApi(
       images,
       annotations,
       mode,
-    },
-    );
+    };
+    const sent = opts.agent
+      ? call("chats.takeOver", { id: sessionId }, { agent: opts.agent, ...message })
+      : call("chats.send", { id: sessionId }, message);
+    return sent as Promise<{ ok: boolean; turn?: ChatTurnResult; steered?: boolean }>;
+  };
 
   /** A positive result confirms admission; absence does not prove rejection. */
   const getChatSubmission = (sessionId: string, clientTurnId: string) =>
-    get<{ accepted: boolean }>(
-      `/api/chat/sessions/${encodeURIComponent(sessionId)}/submissions/${encodeURIComponent(clientTurnId)}`,
-    );
+    call("chats.submission", { id: sessionId, client_id: clientTurnId }, null);
 
   const compactChatSession = (sessionId: string) =>
-    post<{ message: ChatMessage }>(`/api/chat/sessions/${sessionId}/compact`, {});
+    call("chats.compact", { id: sessionId }, null) as Promise<{ message: ChatMessage }>;
 
   const runShellCommand = (sessionId: string, command: string) =>
-    post<{ message: ChatMessage }>(`/api/chat/sessions/${sessionId}/shell`, { command });
+    call("chats.shell", { id: sessionId }, { command }) as Promise<{ message: ChatMessage }>;
 
   const recoverChatTurn = (
     sessionId: string,
@@ -3151,55 +3124,53 @@ export function createApi(
     action: "retry" | "continue",
     opts: TurnOptions = {},
   ) =>
-    post<{ ok: boolean; turn: ChatTurnResult }>(
-      `/api/chat/sessions/${sessionId}/turns/${turnId}/recover`,
-      { action, ...opts },
-    );
+    call("chats.recoverTurn", { id: sessionId, turnId }, { action, ...opts }) as Promise<{ ok: boolean; turn: ChatTurnResult }>;
 
   const forkChatTurn = (sessionId: string, messageId: string, text?: string) =>
-    post<{ ok: boolean }>(`/api/chat/sessions/${sessionId}/fork`, { messageId, text });
+    call("chats.fork", { id: sessionId }, { messageId, text });
 
   const selectChatBranch = (sessionId: string, leafId: string) =>
-    post<{ ok: boolean }>(`/api/chat/sessions/${sessionId}/branch`, { leafId });
+    call("chats.selectBranch", { id: sessionId }, { leafId });
 
   const interruptChat = (sessionId: string) =>
-    post<{ ok: boolean }>(`/api/chat/sessions/${sessionId}/interrupt`);
+    call("chats.interrupt", { id: sessionId }, null);
 
   const setChatLimitTimer = (sessionId: string, stopped: boolean) =>
-    post<{ ok: boolean }>(`/api/chat/sessions/${sessionId}/limit-timer`, { stopped });
+    call("chats.setLimitTimer", { id: sessionId }, { stopped });
 
   const stopAndArchiveChat = (sessionId: string) =>
-    post<ChatSession>(`/api/chat/sessions/${sessionId}/stop-and-archive`);
+    call("chats.stopAndArchive", { id: sessionId }, null) as Promise<ChatSession>;
 
   const stopBackgroundTask = (sessionId: string, taskId: string) =>
-    post<{ ok: boolean }>(`/api/chat/sessions/${sessionId}/background/${encodeURIComponent(taskId)}/stop`);
+    call("chats.stopBackground", { id: sessionId, task: taskId }, null);
 
   const respondChat = (sessionId: string, answer: PromptAnswer) =>
-    post<{ ok: boolean }>(`/api/chat/sessions/${sessionId}/respond`, answer);
-  const getLocalModels = (signal?: AbortSignal) => get<LocalModelConnection[]>("/api/local-models", signal);
-  const discoverLocalModels = (request: { baseUrl: string; apiKey: string }) => post<{ models: string[]; ownedBy?: string | null }>("/api/local-models/discover", request);
-  const connectLocalModel = (request: { name: string; baseUrl: string; apiKey: string; model: string; contextWindow: number }) => post<{ model: string; created: boolean }>("/api/local-models", request);
-  const checkLocalModel = (id: string) => post<{ models: string[] }>(`/api/local-models/${encodeURIComponent(id)}/check`, {});
-  const removeLocalModel = (id: string, model?: string) => writeResponse(`/api/local-models/${encodeURIComponent(id)}${model ? `?${new URLSearchParams({ model })}` : ""}`, { method: "DELETE" }).then((r) => json<{ ok: boolean }>(r));
+    call("chats.respond", { id: sessionId }, answer);
+  const getLocalModels = (signal?: AbortSignal) => call("localModels.list", null, null, signal) as Promise<LocalModelConnection[]>;
+  const discoverLocalModels = (request: { baseUrl: string; apiKey: string }) => call("localModels.discover", null, request);
+  const connectLocalModel = (request: { name: string; baseUrl: string; apiKey: string; model: string; contextWindow: number }) => call("localModels.connect", null, request);
+  const checkLocalModel = (id: string) => call("localModels.check", { id }, null);
+  const removeLocalModel = (id: string, model?: string) => call("localModels.remove", { id }, { model });
 
-  const createAgentProfile = (body: { harness: "claude-code" | "codex"; name: string; icon?: AgentIcon }) => post<{ id: string }>("/api/agent-profiles", body);
-  const updateAgent = (key: string, body: { name?: string | null; icon?: AgentIcon | null; logo?: string | null }) => patch<unknown>(`/api/agents/${encodeURIComponent(key)}`, body);
-  const removeAgentProfile = (id: string) => writeResponse(`/api/agent-profiles/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => json<unknown>(r));
+  const createAgentProfile = (body: { harness: "claude-code" | "codex"; name: string; icon?: AgentIcon }) => call("agentProfiles.create", null, body);
+  const updateAgent = (key: string, body: { name?: string | null; icon?: AgentIcon | null; logo?: string | null }) => call("agents.edit", { key }, body);
+  const removeAgentProfile = (id: string) => call("agentProfiles.delete", { id }, null);
 
-  const getOpenCodeProviders = (signal?: AbortSignal) => get<OpenCodeProvider[]>("/api/opencode/providers", signal);
-  const addOpenCodeProvider = (body: { provider: string; apiKey: string; name: string; icon?: AgentIcon }) => post<{ id: string }>("/api/opencode/providers", body);
-  const replaceOpenCodeProviderKey = (id: string, apiKey: string) => put<unknown>(`/api/opencode/providers/${encodeURIComponent(id)}/key`, { apiKey });
-  const removeOpenCodeProvider = (id: string) => writeResponse(`/api/opencode/providers/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => json<unknown>(r));
-  const removeFoundProvider = (id: string) => writeResponse(`/api/opencode/found-providers/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => json<unknown>(r));
-  const getOpenCodeIntegrations = (signal?: AbortSignal) => get<OpenCodeIntegration[]>("/api/opencode/integrations", signal);
-  const startOpenCodeSignIn = (body: { integration: string; method: string; name: string; icon?: AgentIcon; answer?: Record<string, OpenCodeAnswer> }) => post<OpenCodeSignIn>("/api/opencode/sign-in", body);
+  const getOpenCodeProviders = (signal?: AbortSignal) => call("opencode.providers.list", null, null, signal) as Promise<OpenCodeProvider[]>;
+  const addOpenCodeProvider = (body: { provider: string; apiKey: string; name: string; icon?: AgentIcon }) => call("opencode.providers.add", null, body);
+  const replaceOpenCodeProviderKey = (id: string, apiKey: string) => call("opencode.providers.replaceKey", { id }, { apiKey });
+  const removeOpenCodeProvider = (id: string) => call("opencode.providers.remove", { id }, null);
+  const removeFoundProvider = (id: string) => call("opencode.foundProviders.remove", { id }, null);
+  const getOpenCodeIntegrations = (signal?: AbortSignal) => call("opencode.integrations", null, null, signal) as Promise<OpenCodeIntegration[]>;
+  const startOpenCodeSignIn = (body: { integration: string; method: string; name: string; icon?: AgentIcon; answer?: Record<string, OpenCodeAnswer> }) =>
+    call("opencode.signIn.start", null, body) as Promise<OpenCodeSignIn>;
   const getOpenCodeSignIn = (attempt: string, signal?: AbortSignal) =>
-    get<{ status: "pending" | "complete" | "failed" | "expired"; message?: string }>(`/api/opencode/sign-in/${encodeURIComponent(attempt)}`, signal);
-  const sendOpenCodeSignInCode = (attempt: string, code: string) => post<unknown>(`/api/opencode/sign-in/${encodeURIComponent(attempt)}/code`, { code });
-  const cancelOpenCodeSignIn = (attempt: string) => writeResponse(`/api/opencode/sign-in/${encodeURIComponent(attempt)}`, { method: "DELETE" }).then((r) => json<unknown>(r));
+    call("opencode.signIn.status", { attempt }, null, signal) as Promise<{ status: "pending" | "complete" | "failed" | "expired"; message?: string }>;
+  const sendOpenCodeSignInCode = (attempt: string, code: string) => call("opencode.signIn.code", { attempt }, { code });
+  const cancelOpenCodeSignIn = (attempt: string) => call("opencode.signIn.cancel", { attempt }, null);
 
   const listChatActiveRuns = (signal?: AbortSignal) =>
-    get<ChatActiveRun[]>("/api/chat/active-runs", signal);
+    call("chats.activeRuns", null, null, signal) as Promise<ChatActiveRun[]>;
 
   const listChatShownRuns = async (signal?: AbortSignal) => {
     const response = await fetch("/api/chat/shown-runs?includeFailures=true", { signal });
@@ -3215,19 +3186,19 @@ export function createApi(
   };
 
   const listChatReportModels = (sessionId: string, signal?: AbortSignal) =>
-    get<{ models: ChatReportRoute[] }>(`/api/chat/sessions/${sessionId}/report/models`, signal).then((r) => r.models);
+    call("chats.report.models", { id: sessionId }, null, signal).then((r) => r.models as ChatReportRoute[]);
 
   const chooseChatReportModel = (sessionId: string, choice: ChatReportChoice) =>
-    post<ChatReport>(`/api/chat/sessions/${sessionId}/report/model`, choice);
+    call("chats.report.setModel", { id: sessionId }, choice) as Promise<ChatReport>;
 
   const setChatReportEnabled = (sessionId: string, enabled: boolean) =>
-    post<ChatReport>(`/api/chat/sessions/${sessionId}/report/enabled`, { enabled });
+    call("chats.report.setEnabled", { id: sessionId }, { enabled }) as Promise<ChatReport>;
 
   const markChatReportRead = (sessionId: string, version: number) =>
-    post<ChatReport>(`/api/chat/sessions/${sessionId}/report/read`, { version });
+    call("chats.report.markRead", { id: sessionId }, { version }) as Promise<ChatReport>;
 
   const refreshChatReport = (sessionId: string) =>
-    post<ChatReport>(`/api/chat/sessions/${sessionId}/report/refresh`);
+    call("chats.report.refresh", { id: sessionId }, null) as Promise<ChatReport>;
 
   const getRunMonitor = (runId: string, signal?: AbortSignal) =>
     get<RunMonitor>(`/api/runs/${encodeURIComponent(runId)}/monitor`, signal);
@@ -3254,65 +3225,59 @@ export function createApi(
     post<{ lookId: string; state: string }>(`/api/runs/${encodeURIComponent(runId)}/look`);
 
   const dismissShownRun = (sessionId: string, runId: string) =>
-    post<{ dismissed: true }>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/shown-runs/${encodeURIComponent(runId)}/dismiss`);
+    call("chats.dismissShownRun", { id: sessionId, run_id: runId }, null);
 
   const getSubagentTranscript = (sessionId: string, partId: string, signal?: AbortSignal) =>
-    get<ChatPart | null>(`/api/chat/sessions/${sessionId}/subagent?partId=${encodeURIComponent(partId)}`, signal);
+    call("chats.subagent", { id: sessionId }, { partId }, signal) as Promise<ChatPart | null>;
 
   const listProjectSwarms = (projectId: string, signal?: AbortSignal) =>
-    get<{ swarms: Swarm[] }>(`/api/projects/${encodeURIComponent(projectId)}/swarms`, signal).then((r) => r.swarms);
+    call("swarms.list", { id: projectId }, null, signal).then((r) => r.swarms as Swarm[]);
 
   const createSwarm = (
     projectId: string,
     body: { sessionId?: string; sourceSessionId?: string; title?: string; goal: string; config: SwarmConfig },
-  ) => post<SwarmDetail>(`/api/projects/${encodeURIComponent(projectId)}/swarms`, body);
+  ) => call("swarms.create", { id: projectId }, body) as Promise<SwarmDetail>;
 
   const getSwarm = (swarmId: string, signal?: AbortSignal) =>
-    get<SwarmDetail>(`/api/swarms/${encodeURIComponent(swarmId)}`, signal);
+    call("swarms.get", { id: swarmId }, null, signal) as Promise<SwarmDetail>;
 
   const getSessionSwarm = (sessionId: string, signal?: AbortSignal) =>
-    get<SwarmDetail | { swarm: null }>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/swarm`, signal).then(
+    (call("chats.swarm", { id: sessionId }, null, signal) as Promise<SwarmDetail | { swarm: null }>).then(
       (r) => (r.swarm ? r : null),
     );
 
   const postSwarmMessage = (swarmId: string, body: { body: string; replyTo?: number | null }) =>
-    post<{ post: SwarmPost }>(`/api/swarms/${encodeURIComponent(swarmId)}/posts`, body).then((r) => r.post);
+    call("swarms.post", { id: swarmId }, body).then((r) => r.post as SwarmPost);
 
   const markSwarmRead = (swarmId: string, postId: number) =>
-    post<{ ok: boolean }>(`/api/swarms/${encodeURIComponent(swarmId)}/read`, { postId });
+    call("swarms.markRead", { id: swarmId }, { postId });
 
   const controlSwarm = (
     swarmId: string,
     action: "pause" | "resume" | "stop" | "limits",
     options?: SwarmControlOptions,
   ) =>
-    post<SwarmDetail>(`/api/swarms/${encodeURIComponent(swarmId)}/control`, { action, ...options });
+    call("swarms.control", { id: swarmId }, { action, ...options }) as Promise<SwarmDetail>;
 
   const switchSwarmMemberAgent = (swarmId: string, memberId: string, agent: AgentSelection) =>
-    post<SwarmDetail>(
-      `/api/swarms/${encodeURIComponent(swarmId)}/members/${encodeURIComponent(memberId)}/agent`,
-      { agent },
-    );
+    call("swarms.switchMemberAgent", { id: swarmId, member_id: memberId }, { agent }) as Promise<SwarmDetail>;
 
   const controlSwarmCheckin = (
     swarmId: string,
     action: "now" | "pause" | "resume" | "set_interval" | "ensure",
     intervalMs?: number,
   ) =>
-    post<SwarmDetail>(`/api/swarms/${encodeURIComponent(swarmId)}/checkin`, {
+    call("swarms.checkin", { id: swarmId }, {
       action,
       ...(intervalMs !== undefined ? { intervalMs } : {}),
-    });
+    }) as Promise<SwarmDetail>;
 
   const answerSwarmQuestion = (
     swarmId: string,
     questionId: string,
     body: { answers?: string[]; note?: string },
   ) =>
-    post<{ question: SwarmQuestion }>(
-      `/api/swarms/${encodeURIComponent(swarmId)}/questions/${encodeURIComponent(questionId)}/answer`,
-      body,
-    ).then((r) => r.question);
+    call("swarms.answerQuestion", { id: swarmId, question_id: questionId }, body).then((r) => r.question as SwarmQuestion);
 
   const getSystemMetrics = () =>
     get<SystemMetrics>("/api/system/metrics");

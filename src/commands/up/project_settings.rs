@@ -93,35 +93,66 @@ pub(super) async fn update_project_settings(
     Ok(Json(json!(saved)))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ChatLitSources {
     disabled_lit_sources: Option<Vec<String>>,
 }
 
-pub(super) async fn chat_lit_sources(Path(id): Path<String>) -> ApiResult {
-    let store = Store::open()?;
-    store
-        .get_chat_session(&id)?
-        .ok_or_else(|| not_found("chat"))?;
-    Ok(Json(
-        json!({ "disabledLitSources": store.chat_lit_sources(&id)? }),
-    ))
+pub(super) struct GetChatLitSources;
+
+impl command::Command for GetChatLitSources {
+    const NAME: &'static str = "chats.litSources.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/chat/sessions/{id}/lit-sources";
+    type Path = SessionPath;
+    type Input = ();
+    type Output = ChatLitSources;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        SessionPath { id }: SessionPath,
+        (): (),
+    ) -> std::result::Result<ChatLitSources, ApiError> {
+        let store = Store::open()?;
+        store
+            .get_chat_session(&id)?
+            .ok_or_else(|| not_found("chat"))?;
+        Ok(ChatLitSources {
+            disabled_lit_sources: store.chat_lit_sources(&id)?,
+        })
+    }
 }
 
-pub(super) async fn set_chat_lit_sources(
-    Path(id): Path<String>,
-    Json(req): Json<ChatLitSources>,
-) -> ApiResult {
-    let disabled = req
-        .disabled_lit_sources
-        .map(lit_sources)
-        .transpose()
-        .map_err(bad_request)?;
-    if !Store::open()?.set_chat_lit_sources(&id, disabled.as_deref())? {
-        return Err(not_found("chat"));
+pub(super) struct SetChatLitSources;
+
+impl command::Command for SetChatLitSources {
+    const NAME: &'static str = "chats.litSources.set";
+    const METHOD: Option<Method> = Some(Method::PUT);
+    const PATH: &'static str = "/api/chat/sessions/{id}/lit-sources";
+    type Path = SessionPath;
+    type Input = ChatLitSources;
+    type Output = ChatLitSources;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        SessionPath { id }: SessionPath,
+        req: ChatLitSources,
+    ) -> std::result::Result<ChatLitSources, ApiError> {
+        let disabled = req
+            .disabled_lit_sources
+            .map(lit_sources)
+            .transpose()
+            .map_err(bad_request)?;
+        if !Store::open()?.set_chat_lit_sources(&id, disabled.as_deref())? {
+            return Err(not_found("chat"));
+        }
+        Ok(ChatLitSources {
+            disabled_lit_sources: disabled,
+        })
     }
-    Ok(Json(json!({ "disabledLitSources": disabled })))
 }
 
 pub(super) fn compute_default(target: ComputeDefault) -> Result<ComputeDefault> {

@@ -1,14 +1,13 @@
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::Query;
 use axum::extract::State;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, Method};
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use portable_pty::PtySize;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{bad_request, AppState};
+use super::{bad_request, command, ApiError, AppState};
 use crate::local::harness::managed;
 use crate::telemetry::harness::{InstallStep, SetupAttempt, MANAGED_INSTALL, MANAGED_LOOKUP};
 use system::data_dir::human_bytes;
@@ -38,27 +37,40 @@ fn update_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
     }
 }
 
-pub(super) async fn commands() -> Json<Value> {
-    let mut result = serde_json::Map::new();
-    for harness in crate::telemetry::harness::IDS {
-        let Some(host) = managed::source(harness).filter(|_| managed::supported(harness)) else {
-            continue;
-        };
-        let login = login_command(harness)
-            .map(|(label, _)| label)
-            .unwrap_or_default();
-        let update = update_command(harness)
-            .map(|(label, _)| label)
-            .unwrap_or_default();
-        result.insert(harness.into(), json!({"install":"", "installUrl":null, "managedFrom":host, "login":login, "update":update, "requiresNpm":false}));
-    }
-    for preset in crate::local::acp::presets() {
-        let id = preset.launch.id;
-        if let Some(host) = managed::source(&id).filter(|_| managed::supported(&id)) {
-            result.insert(id, json!({"install":"", "installUrl":null, "managedFrom":host, "login":"", "update":"", "requiresNpm":false}));
+pub(super) struct SetupCommands;
+
+impl command::Command for SetupCommands {
+    const NAME: &'static str = "harnesses.setup.commands";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/harnesses/setup/commands";
+    type Path = ();
+    type Input = ();
+    type Output = Value;
+    type Error = ApiError;
+
+    async fn handle(_: command::Cx, (): (), (): ()) -> Result<Value, ApiError> {
+        let mut result = serde_json::Map::new();
+        for harness in crate::telemetry::harness::IDS {
+            let Some(host) = managed::source(harness).filter(|_| managed::supported(harness))
+            else {
+                continue;
+            };
+            let login = login_command(harness)
+                .map(|(label, _)| label)
+                .unwrap_or_default();
+            let update = update_command(harness)
+                .map(|(label, _)| label)
+                .unwrap_or_default();
+            result.insert(harness.into(), json!({"install":"", "installUrl":null, "managedFrom":host, "login":login, "update":update, "requiresNpm":false}));
         }
+        for preset in crate::local::acp::presets() {
+            let id = preset.launch.id;
+            if let Some(host) = managed::source(&id).filter(|_| managed::supported(&id)) {
+                result.insert(id, json!({"install":"", "installUrl":null, "managedFrom":host, "login":"", "update":"", "requiresNpm":false}));
+            }
+        }
+        Ok(Value::Object(result))
     }
-    Json(Value::Object(result))
 }
 
 #[derive(Clone, Copy, Deserialize)]

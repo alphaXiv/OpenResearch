@@ -1,21 +1,23 @@
 use std::collections::{HashMap, HashSet};
 
-use axum::extract::{Path, State};
-use axum::http::StatusCode;
-use axum::Json;
-use serde::Deserialize;
-use serde_json::{json, Value};
+use axum::http::{Method, StatusCode};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{
-    bad_request, check_agent, harnesses_payload, not_found, reject_if_moving, ApiError, ApiResult,
-    ApiRun, AppState, HarnessQuery,
+    bad_request, check_agent, command, harnesses_payload, not_found, reject_if_moving, ApiError,
+    ApiRun, AppState, HarnessQuery, OkReply, SessionPath, OK,
 };
-use crate::local::harness;
+use crate::local::harness::{self, FailureCause};
 use crate::local::swarm::{self, StartSwarmRequest, SwapBy};
-use store::{is_terminal_status, Store, StoredAgentSelection, StoredSwarm, SwarmConfig};
+use store::{
+    is_terminal_status, Store, StoredAgentSelection, StoredSwarm, StoredSwarmMember,
+    StoredSwarmPost, StoredSwarmQuestion, SwarmConfig,
+};
 use system::now_ms;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CreateSwarmBody {
     #[serde(default)]
@@ -35,7 +37,7 @@ fn default_true() -> bool {
     true
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CreatePostBody {
     body: String,
@@ -43,13 +45,13 @@ pub(super) struct CreatePostBody {
     reply_to: Option<i64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct MarkReadBody {
     post_id: i64,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ControlSwarmBody {
     action: String,
@@ -59,7 +61,7 @@ pub(super) struct ControlSwarmBody {
     limits: swarm::SwarmLimitChange,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct CheckinControlBody {
     action: String,
@@ -67,7 +69,7 @@ pub(super) struct CheckinControlBody {
     interval_ms: Option<i64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AnswerQuestionBody {
     #[serde(default)]
@@ -76,196 +78,370 @@ pub(super) struct AnswerQuestionBody {
     note: Option<String>,
 }
 
-pub(super) async fn list_project_swarms(Path(project_id): Path<String>) -> ApiResult {
-    let store = Store::open()?;
-    let swarms = store.list_project_swarms(&project_id)?;
-    Ok(Json(json!({ "swarms": swarms })))
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct SwarmPath {
+    id: String,
 }
 
-pub(super) async fn create_swarm(
-    State(state): State<AppState>,
-    Path(project_id): Path<String>,
-    Json(body): Json<CreateSwarmBody>,
-) -> ApiResult {
-    let _admission = state.admit_project(&project_id)?;
-    let (swarm, _members) = swarm::start_swarm(
-        &state.chat,
-        &state.swarm_coordinator,
-        StartSwarmRequest {
-            project_id,
-            session_id: body.session_id,
-            source_session_id: body.source_session_id,
-            title: body.title,
-            goal: body.goal,
-            config: body.config,
-        },
-        body.launch_turns,
-    )
-    .await
-    .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
-    let detail = build_swarm_detail(&state, &swarm).await?;
-    Ok(Json(detail))
+#[derive(Serialize, JsonSchema)]
+pub(super) struct SwarmList {
+    swarms: Vec<StoredSwarm>,
 }
 
-pub(super) async fn get_swarm(
-    State(state): State<AppState>,
-    Path(swarm_id): Path<String>,
-) -> ApiResult {
-    let store = Store::open()?;
-    let Some(swarm) = store.get_swarm(&swarm_id)? else {
-        return Err(not_found("swarm"));
-    };
-    let detail = build_swarm_detail(&state, &swarm).await?;
-    Ok(Json(detail))
-}
+pub(super) struct ListProjectSwarms;
 
-pub(super) async fn get_session_swarm(
-    State(state): State<AppState>,
-    Path(session_id): Path<String>,
-) -> ApiResult {
-    let store = Store::open()?;
-    let Some(swarm) = store.get_swarm_by_session(&session_id)? else {
-        return Ok(Json(json!({ "swarm": null })));
-    };
-    let detail = build_swarm_detail(&state, &swarm).await?;
-    Ok(Json(detail))
-}
+impl command::Command for ListProjectSwarms {
+    const NAME: &'static str = "swarms.list";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/projects/{id}/swarms";
+    type Path = SwarmPath;
+    type Input = ();
+    type Output = SwarmList;
+    type Error = ApiError;
 
-pub(super) async fn post_swarm_message(
-    State(state): State<AppState>,
-    Path(swarm_id): Path<String>,
-    Json(body): Json<CreatePostBody>,
-) -> ApiResult {
-    reject_if_moving(&state)?;
-    let post = swarm::post_as_user(
-        &state.chat,
-        &state.swarm_coordinator,
-        &swarm_id,
-        &body.body,
-        body.reply_to,
-    )
-    .await
-    .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
-    Ok(Json(json!({ "post": post })))
-}
-
-pub(super) async fn mark_swarm_read(
-    State(state): State<AppState>,
-    Path(swarm_id): Path<String>,
-    Json(body): Json<MarkReadBody>,
-) -> ApiResult {
-    let store = Store::open()?;
-    let Some(swarm) = store.get_swarm(&swarm_id)? else {
-        return Err(not_found("swarm"));
-    };
-    store.mark_swarm_user_read(&swarm_id, body.post_id)?;
-    swarm::emit_swarm_updated(&state.chat, &swarm);
-    Ok(Json(json!({ "ok": true })))
-}
-
-pub(super) async fn control_swarm(
-    State(state): State<AppState>,
-    Path(swarm_id): Path<String>,
-    Json(body): Json<ControlSwarmBody>,
-) -> ApiResult {
-    reject_if_moving(&state)?;
-    let updated = swarm::control_swarm(
-        &state.chat,
-        &state.swarm_coordinator,
-        &swarm_id,
-        &body.action,
-        body.reason.as_deref(),
-        &body.limits,
-    )
-    .await
-    .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
-    account::telemetry::capture_swarm_control(&body.action);
-    let detail = build_swarm_detail(&state, &updated).await?;
-    Ok(Json(detail))
-}
-
-pub(super) async fn control_swarm_checkin(
-    State(state): State<AppState>,
-    Path(swarm_id): Path<String>,
-    Json(body): Json<CheckinControlBody>,
-) -> ApiResult {
-    reject_if_moving(&state)?;
-    let updated = swarm::control_swarm_checkin(
-        &state.chat,
-        &state.swarm_coordinator,
-        &swarm_id,
-        &body.action,
-        body.interval_ms,
-    )
-    .await
-    .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
-    if let Some(action) = match body.action.as_str() {
-        "now" => Some("checkin_now"),
-        "pause" => Some("checkin_pause"),
-        "resume" => Some("checkin_resume"),
-        "set_interval" => Some("checkin_interval"),
-        _ => None,
-    } {
-        account::telemetry::capture_swarm_control(action);
+    async fn handle(
+        _: command::Cx,
+        SwarmPath { id: project_id }: SwarmPath,
+        (): (),
+    ) -> Result<SwarmList, ApiError> {
+        let store = Store::open()?;
+        let swarms = store.list_project_swarms(&project_id)?;
+        Ok(SwarmList { swarms })
     }
-    let detail = build_swarm_detail(&state, &updated).await?;
-    Ok(Json(detail))
 }
 
-#[derive(Deserialize)]
+pub(super) struct CreateSwarm;
+
+impl command::Command for CreateSwarm {
+    const NAME: &'static str = "swarms.create";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/projects/{id}/swarms";
+    type Path = SwarmPath;
+    type Input = CreateSwarmBody;
+    type Output = SwarmDetail;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        SwarmPath { id: project_id }: SwarmPath,
+        body: CreateSwarmBody,
+    ) -> Result<SwarmDetail, ApiError> {
+        let state = cx.state;
+        let _admission = state.admit_project(&project_id)?;
+        let (swarm, _members) = swarm::start_swarm(
+            &state.chat,
+            &state.swarm_coordinator,
+            StartSwarmRequest {
+                project_id,
+                session_id: body.session_id,
+                source_session_id: body.source_session_id,
+                title: body.title,
+                goal: body.goal,
+                config: body.config,
+            },
+            body.launch_turns,
+        )
+        .await
+        .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
+        Ok(build_swarm_detail(&state, &swarm).await?)
+    }
+}
+
+pub(super) struct GetSwarm;
+
+impl command::Command for GetSwarm {
+    const NAME: &'static str = "swarms.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/swarms/{id}";
+    type Path = SwarmPath;
+    type Input = ();
+    type Output = SwarmDetail;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        SwarmPath { id: swarm_id }: SwarmPath,
+        (): (),
+    ) -> Result<SwarmDetail, ApiError> {
+        let store = Store::open()?;
+        let Some(swarm) = store.get_swarm(&swarm_id)? else {
+            return Err(not_found("swarm"));
+        };
+        Ok(build_swarm_detail(&cx.state, &swarm).await?)
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+pub(super) enum SessionSwarm {
+    Found(Box<SwarmDetail>),
+    Missing { swarm: () },
+}
+
+pub(super) struct GetSessionSwarm;
+
+impl command::Command for GetSessionSwarm {
+    const NAME: &'static str = "chats.swarm";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/chat/sessions/{id}/swarm";
+    type Path = SessionPath;
+    type Input = ();
+    type Output = SessionSwarm;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        SessionPath { id: session_id }: SessionPath,
+        (): (),
+    ) -> Result<SessionSwarm, ApiError> {
+        let store = Store::open()?;
+        let Some(swarm) = store.get_swarm_by_session(&session_id)? else {
+            return Ok(SessionSwarm::Missing { swarm: () });
+        };
+        Ok(SessionSwarm::Found(Box::new(
+            build_swarm_detail(&cx.state, &swarm).await?,
+        )))
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct PostReply {
+    post: StoredSwarmPost,
+}
+
+pub(super) struct PostSwarmMessage;
+
+impl command::Command for PostSwarmMessage {
+    const NAME: &'static str = "swarms.post";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/swarms/{id}/posts";
+    type Path = SwarmPath;
+    type Input = CreatePostBody;
+    type Output = PostReply;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        SwarmPath { id: swarm_id }: SwarmPath,
+        body: CreatePostBody,
+    ) -> Result<PostReply, ApiError> {
+        let state = cx.state;
+        reject_if_moving(&state)?;
+        let post = swarm::post_as_user(
+            &state.chat,
+            &state.swarm_coordinator,
+            &swarm_id,
+            &body.body,
+            body.reply_to,
+        )
+        .await
+        .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
+        Ok(PostReply { post })
+    }
+}
+
+pub(super) struct MarkSwarmRead;
+
+impl command::Command for MarkSwarmRead {
+    const NAME: &'static str = "swarms.markRead";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/swarms/{id}/read";
+    type Path = SwarmPath;
+    type Input = MarkReadBody;
+    type Output = OkReply;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        SwarmPath { id: swarm_id }: SwarmPath,
+        body: MarkReadBody,
+    ) -> Result<OkReply, ApiError> {
+        let store = Store::open()?;
+        let Some(swarm) = store.get_swarm(&swarm_id)? else {
+            return Err(not_found("swarm"));
+        };
+        store.mark_swarm_user_read(&swarm_id, body.post_id)?;
+        swarm::emit_swarm_updated(&cx.state.chat, &swarm);
+        Ok(OK)
+    }
+}
+
+pub(super) struct ControlSwarm;
+
+impl command::Command for ControlSwarm {
+    const NAME: &'static str = "swarms.control";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/swarms/{id}/control";
+    type Path = SwarmPath;
+    type Input = ControlSwarmBody;
+    type Output = SwarmDetail;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        SwarmPath { id: swarm_id }: SwarmPath,
+        body: ControlSwarmBody,
+    ) -> Result<SwarmDetail, ApiError> {
+        let state = cx.state;
+        reject_if_moving(&state)?;
+        let updated = swarm::control_swarm(
+            &state.chat,
+            &state.swarm_coordinator,
+            &swarm_id,
+            &body.action,
+            body.reason.as_deref(),
+            &body.limits,
+        )
+        .await
+        .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
+        account::telemetry::capture_swarm_control(&body.action);
+        Ok(build_swarm_detail(&state, &updated).await?)
+    }
+}
+
+pub(super) struct ControlSwarmCheckin;
+
+impl command::Command for ControlSwarmCheckin {
+    const NAME: &'static str = "swarms.checkin";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/swarms/{id}/checkin";
+    type Path = SwarmPath;
+    type Input = CheckinControlBody;
+    type Output = SwarmDetail;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        SwarmPath { id: swarm_id }: SwarmPath,
+        body: CheckinControlBody,
+    ) -> Result<SwarmDetail, ApiError> {
+        let state = cx.state;
+        reject_if_moving(&state)?;
+        let updated = swarm::control_swarm_checkin(
+            &state.chat,
+            &state.swarm_coordinator,
+            &swarm_id,
+            &body.action,
+            body.interval_ms,
+        )
+        .await
+        .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
+        if let Some(action) = match body.action.as_str() {
+            "now" => Some("checkin_now"),
+            "pause" => Some("checkin_pause"),
+            "resume" => Some("checkin_resume"),
+            "set_interval" => Some("checkin_interval"),
+            _ => None,
+        } {
+            account::telemetry::capture_swarm_control(action);
+        }
+        Ok(build_swarm_detail(&state, &updated).await?)
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
 pub(super) struct SwitchMemberAgentBody {
     agent: StoredAgentSelection,
 }
 
-pub(super) async fn switch_member_agent(
-    State(state): State<AppState>,
-    Path((swarm_id, member_id)): Path<(String, String)>,
-    Json(body): Json<SwitchMemberAgentBody>,
-) -> ApiResult {
-    reject_if_moving(&state)?;
-    let mut agent = body.agent;
-    check_agent(&agent)?;
-    let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
-    agent.model = harness::selected_model(
-        &catalog,
-        &agent.harness,
-        agent.profile.as_deref(),
-        agent.model.as_deref(),
-    )
-    .map_err(bad_request)?;
-    swarm::switch_member_agent(
-        &state.chat,
-        &state.swarm_coordinator,
-        &swarm_id,
-        &member_id,
-        agent,
-        SwapBy::User,
-    )
-    .await
-    .map_err(bad_request)?;
-    let updated = Store::open()?
-        .get_swarm(&swarm_id)?
-        .ok_or_else(|| not_found("swarm"))?;
-    Ok(Json(build_swarm_detail(&state, &updated).await?))
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct SwarmMemberPath {
+    id: String,
+    member_id: String,
 }
 
-pub(super) async fn answer_swarm_question(
-    State(state): State<AppState>,
-    Path((swarm_id, question_id)): Path<(String, String)>,
-    Json(body): Json<AnswerQuestionBody>,
-) -> ApiResult {
-    reject_if_moving(&state)?;
-    let question = swarm::answer_question_as_operator(
-        &state.chat,
-        &state.swarm_coordinator,
-        &swarm_id,
-        &question_id,
-        &body.answers,
-        body.note.as_deref(),
-    )
-    .await
-    .map_err(map_question_resolve_error)?;
-    Ok(Json(json!({ "question": question })))
+pub(super) struct SwitchMemberAgent;
+
+impl command::Command for SwitchMemberAgent {
+    const NAME: &'static str = "swarms.switchMemberAgent";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/swarms/{id}/members/{member_id}/agent";
+    type Path = SwarmMemberPath;
+    type Input = SwitchMemberAgentBody;
+    type Output = SwarmDetail;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        SwarmMemberPath {
+            id: swarm_id,
+            member_id,
+        }: SwarmMemberPath,
+        body: SwitchMemberAgentBody,
+    ) -> Result<SwarmDetail, ApiError> {
+        let state = cx.state;
+        reject_if_moving(&state)?;
+        let mut agent = body.agent;
+        check_agent(&agent)?;
+        let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
+        agent.model = harness::selected_model(
+            &catalog,
+            &agent.harness,
+            agent.profile.as_deref(),
+            agent.model.as_deref(),
+        )
+        .map_err(bad_request)?;
+        swarm::switch_member_agent(
+            &state.chat,
+            &state.swarm_coordinator,
+            &swarm_id,
+            &member_id,
+            agent,
+            SwapBy::User,
+        )
+        .await
+        .map_err(bad_request)?;
+        let updated = Store::open()?
+            .get_swarm(&swarm_id)?
+            .ok_or_else(|| not_found("swarm"))?;
+        Ok(build_swarm_detail(&state, &updated).await?)
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct SwarmQuestionPath {
+    id: String,
+    question_id: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct AnsweredQuestion {
+    question: StoredSwarmQuestion,
+}
+
+pub(super) struct AnswerSwarmQuestion;
+
+impl command::Command for AnswerSwarmQuestion {
+    const NAME: &'static str = "swarms.answerQuestion";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/swarms/{id}/questions/{question_id}/answer";
+    type Path = SwarmQuestionPath;
+    type Input = AnswerQuestionBody;
+    type Output = AnsweredQuestion;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        SwarmQuestionPath {
+            id: swarm_id,
+            question_id,
+        }: SwarmQuestionPath,
+        body: AnswerQuestionBody,
+    ) -> Result<AnsweredQuestion, ApiError> {
+        let state = cx.state;
+        reject_if_moving(&state)?;
+        let question = swarm::answer_question_as_operator(
+            &state.chat,
+            &state.swarm_coordinator,
+            &swarm_id,
+            &question_id,
+            &body.answers,
+            body.note.as_deref(),
+        )
+        .await
+        .map_err(map_question_resolve_error)?;
+        Ok(AnsweredQuestion { question })
+    }
 }
 
 fn map_question_resolve_error(err: swarm::QuestionResolveError) -> ApiError {
@@ -277,7 +453,62 @@ fn map_question_resolve_error(err: swarm::QuestionResolveError) -> ApiError {
     }
 }
 
-async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> system::error::Result<Value> {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SwarmDetail {
+    swarm: StoredSwarm,
+    members: Vec<SwarmMemberRow>,
+    posts: Vec<StoredSwarmPost>,
+    questions: Vec<StoredSwarmQuestion>,
+    spent_usd: Option<f64>,
+    spend: SwarmSpendView,
+    shown_runs: Vec<SwarmShownRun>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SwarmMemberRow {
+    #[serde(flatten)]
+    member: StoredSwarmMember,
+    busy: bool,
+    spent_usd: f64,
+    active_runs: usize,
+    failing: Option<MemberFailing>,
+    pending_agent: Option<StoredAgentSelection>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct MemberFailing {
+    cause: Option<FailureCause>,
+    resets_at: Option<i64>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SwarmSpendView {
+    agents_usd: Option<f64>,
+    compute_usd: f64,
+    agents_billed: bool,
+    compute_billed: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SwarmShownRun {
+    session_id: String,
+    #[schemars(with = "Value")]
+    run: ApiRun,
+    experiment_name: Option<String>,
+    experiment_slug: String,
+    run_no: i64,
+    run_count: i64,
+}
+
+async fn build_swarm_detail(
+    state: &AppState,
+    swarm: &StoredSwarm,
+) -> system::error::Result<SwarmDetail> {
     let store = Store::open()?;
     let members = store.list_swarm_members(&swarm.id)?;
     let posts = store.list_recent_swarm_posts(&swarm.id, 5_000)?;
@@ -328,24 +559,23 @@ async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> system::er
             .filter(|cost| cost.currency == "USD")
             .map(|cost| cost.micros)
             .sum();
-        let mut row = serde_json::to_value(member)?;
-        if let Some(obj) = row.as_object_mut() {
-            obj.insert("busy".into(), json!(busy));
-            obj.insert("spentUsd".into(), json!(listed_usd as f64 / 1e6));
-            obj.insert("activeRuns".into(), json!(active_runs));
-            let failing = swarm::member_failure(&store, member, now)?
-                .map(|failure| json!({ "cause": failure.cause, "resetsAt": failure.resets_at }));
-            obj.insert("failing".into(), json!(failing));
-            obj.insert(
-                "pendingAgent".into(),
-                json!(state.chat.queued_agent_switch(&member.session_id)),
-            );
-        }
+        let failing = swarm::member_failure(&store, member, now)?.map(|failure| MemberFailing {
+            cause: failure.cause,
+            resets_at: failure.resets_at,
+        });
+        let row = SwarmMemberRow {
+            member: member.clone(),
+            busy,
+            spent_usd: listed_usd as f64 / 1e6,
+            active_runs,
+            failing,
+            pending_agent: state.chat.queued_agent_switch(&member.session_id),
+        };
         member_rows.push(row);
     }
 
     let mut listed = HashSet::new();
-    let shown_runs: Vec<Value> = store
+    let shown_runs: Vec<SwarmShownRun> = store
         .chat_shown_runs()?
         .into_iter()
         .filter(|item| member_session_ids.contains(&item.session_id))
@@ -357,29 +587,29 @@ async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> system::er
                 .chat_session_id
                 .filter(|owner| member_session_ids.contains(owner))
                 .unwrap_or(item.session_id);
-            Some(json!({
-                "sessionId": session_id,
-                "run": run,
-                "experimentName": item.experiment_name,
-                "experimentSlug": item.experiment_slug,
-                "runNo": item.run_no,
-                "runCount": item.run_count,
-            }))
+            Some(SwarmShownRun {
+                session_id,
+                run,
+                experiment_name: item.experiment_name,
+                experiment_slug: item.experiment_slug,
+                run_no: item.run_no,
+                run_count: item.run_count,
+            })
         })
         .collect();
 
-    Ok(json!({
-        "swarm": swarm,
-        "members": member_rows,
-        "posts": posts,
-        "questions": questions,
-        "spentUsd": spend.agents_usd,
-        "spend": {
-            "agentsUsd": spend.agents_usd,
-            "computeUsd": spend.compute_usd,
-            "agentsBilled": agents_billed,
-            "computeBilled": compute_billed,
+    Ok(SwarmDetail {
+        swarm: swarm.clone(),
+        members: member_rows,
+        posts,
+        questions,
+        spent_usd: spend.agents_usd,
+        spend: SwarmSpendView {
+            agents_usd: spend.agents_usd,
+            compute_usd: spend.compute_usd,
+            agents_billed,
+            compute_billed,
         },
-        "shownRuns": shown_runs,
-    }))
+        shown_runs,
+    })
 }

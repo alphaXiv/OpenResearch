@@ -101,13 +101,16 @@ pub fn validate_identity(name: &str, icon: Option<&Value>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 pub struct Edit {
     #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<String>")]
     name: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<Value>")]
     icon: Option<Option<Value>>,
     #[serde(default, deserialize_with = "present")]
+    #[schemars(with = "Option<String>")]
     logo: Option<Option<String>>,
 }
 

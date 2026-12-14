@@ -13,7 +13,7 @@ use super::{Cost, Store};
 use system::error::{Context, Result};
 use system::now_ms;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmAgentConfig {
     pub harness: String,
@@ -25,7 +25,7 @@ pub struct SwarmAgentConfig {
     pub count: u32,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmConfig {
     #[serde(default)]
@@ -83,7 +83,9 @@ impl From<Lossy<Self>> for SwarmConfig {
 const OPEN_OPERATOR_QUESTIONS: &str = "(SELECT COUNT(*) FROM swarm_questions q \
      WHERE q.swarm_id = swarms.id AND q.status = 'open' AND q.audience = 'operator')";
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Queryable, Selectable)]
+#[derive(
+    Debug, Clone, Serialize, Deserialize, PartialEq, Queryable, Selectable, schemars::JsonSchema,
+)]
 #[diesel(table_name = swarms, check_for_backend(Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct StoredSwarm {
@@ -120,7 +122,17 @@ pub struct StoredSwarm {
     pub open_operator_questions: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, QueryableByName, Insertable)]
+#[derive(
+    Debug,
+    Clone,
+    Serialize,
+    Deserialize,
+    PartialEq,
+    Eq,
+    QueryableByName,
+    Insertable,
+    schemars::JsonSchema,
+)]
 #[diesel(table_name = swarm_members, check_for_backend(Sqlite))]
 #[diesel(treat_none_as_default_value = false)]
 #[serde(rename_all = "camelCase")]
@@ -143,7 +155,7 @@ pub struct StoredSwarmMember {
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmPostMeta {
     pub kind: String,
@@ -179,7 +191,7 @@ pub struct SwarmPostMeta {
     pub question_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmQuestionOption {
     pub label: String,
@@ -187,7 +199,7 @@ pub struct SwarmQuestionOption {
     pub description: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredSwarmQuestion {
     pub id: String,
@@ -227,7 +239,9 @@ pub struct StoredSwarmQuestion {
     pub updated_at: i64,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq, Hash, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmProvider {
     pub harness: String,
@@ -235,7 +249,7 @@ pub struct SwarmProvider {
     pub profile: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredSwarmPost {
     pub id: i64,

@@ -1,28 +1,32 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use axum::Json;
+use axum::http::Method;
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
 use serde_json::Value;
 
 use super::public_feed::PublicFeed;
-use super::ApiError;
+use super::{command, ApiError};
 use system::error::{anyhow, Result};
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize, schemars::JsonSchema)]
 pub(super) struct ModelFeed {
     #[serde(deserialize_with = "known_items")]
+    #[schemars(with = "Vec<FeaturedModel>")]
     featured: Vec<FeaturedModel>,
     #[serde(deserialize_with = "known_item")]
+    #[schemars(with = "Option<ModelNudge>")]
     nudge: Option<ModelNudge>,
     #[serde(
         default,
         deserialize_with = "known_items",
         serialize_with = "release_days"
     )]
+    #[schemars(with = "BTreeMap<String, String>")]
     releases: Vec<ModelRelease>,
     #[serde(default, deserialize_with = "known_items", skip_serializing)]
+    #[schemars(skip)]
     endpoints: Vec<HostedEndpoint>,
 }
 
@@ -140,12 +144,12 @@ fn release_days<S: Serializer>(
     days.serialize(serializer)
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 struct FeaturedModel {
     model: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 struct ModelNudge {
     id: String,
     model: String,
@@ -157,14 +161,14 @@ struct ModelNudge {
     colors: NudgeColors,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum NudgeKind {
     New,
     Trial,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 struct NudgeColors {
     from: String,
     to: String,
@@ -325,6 +329,18 @@ pub(super) fn spawn_refresh(state: super::AppState) {
     });
 }
 
-pub(super) async fn model_feed() -> std::result::Result<Json<ModelFeed>, ApiError> {
-    Ok(Json(FEED.read::<ModelFeed>()?))
+pub(super) struct GetModelFeed;
+
+impl command::Command for GetModelFeed {
+    const NAME: &'static str = "modelFeed";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/model-feed";
+    type Path = ();
+    type Input = ();
+    type Output = ModelFeed;
+    type Error = ApiError;
+
+    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<ModelFeed, ApiError> {
+        Ok(FEED.read::<ModelFeed>()?)
+    }
 }
