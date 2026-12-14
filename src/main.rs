@@ -4,7 +4,6 @@ mod commands;
 mod compute_hooks;
 mod config;
 mod editors;
-mod engine;
 mod folder_picker;
 #[allow(dead_code)]
 mod local;
@@ -19,7 +18,7 @@ mod updates;
 mod workspace_state;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-pub use engine::submit::ExpRunArgs;
+pub use runs::submit::ExpRunArgs;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -1208,7 +1207,7 @@ fn main() {
     remote::gateway::install_hooks(&commands::up_remote::Orx);
     projects::install_hooks(&project_hooks::Orx);
     compute::install_hooks(&compute_hooks::Orx);
-    engine::install_hooks(&run_hooks::Orx);
+    runs::install_hooks(&run_hooks::Orx);
     run_cli();
     commands::up::flush_stderr();
 }

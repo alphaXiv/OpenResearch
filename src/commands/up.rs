@@ -165,8 +165,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
     local::turns::env::set_agent_key(lineage.agent_key);
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
     let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
-    let engine = Arc::new(crate::engine::Engine::new(Store::open()?, clock.clone()));
-    let runtime = crate::engine::runtime::Runtime::new(
+    let engine = Arc::new(::runs::Engine::new(Store::open()?, clock.clone()));
+    let runtime = ::runs::runtime::Runtime::new(
         engine.clone(),
         clock.clone(),
         system::data_dir::data_dir(),
@@ -361,7 +361,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     crate::commands::remote_host::ServerDescriptor {
         instance,
         pid: std::process::id(),
-        starttime: crate::engine::process::identity(std::process::id())
+        starttime: ::runs::process::identity(std::process::id())
             .map_or(0, |identity| identity.starttime),
         port: actual_port,
         version: env!("CARGO_PKG_VERSION").into(),
@@ -454,12 +454,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     let restart = state.restart.clone();
     let (stop_monitoring, stop) = tokio::sync::watch::channel(());
-    let monitor = tokio::spawn(crate::engine::monitor::keep_current(engine, stop.clone()));
+    let monitor = tokio::spawn(::runs::monitor::keep_current(engine, stop.clone()));
     let reporter = tokio::spawn(crate::local::chat::report::keep_reporting(
         state.chat.clone(),
         stop.clone(),
     ));
-    let watcher = tokio::spawn(crate::engine::watch::keep_watching(
+    let watcher = tokio::spawn(::runs::watch::keep_watching(
         {
             let state = state.clone();
             move || {
@@ -1286,7 +1286,7 @@ impl From<system::error::Error> for ApiError {
         if store::is_db_locked(&err) {
             return Self(StatusCode::SERVICE_UNAVAILABLE, DB_BUSY.into());
         }
-        if err.is::<crate::engine::resolve::NotFound>() {
+        if err.is::<::runs::resolve::NotFound>() {
             return Self(StatusCode::NOT_FOUND, format!("{err:#}"));
         }
         Self(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
@@ -1314,7 +1314,7 @@ type ApiResult = std::result::Result<Json<Value>, ApiError>;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ApiRun {
     #[serde(flatten)]
-    pub(crate) run: crate::engine::run::Run,
+    pub(crate) run: ::runs::run::Run,
     project_id: String,
     #[schemars(with = "Option<serde_json::Map<String, Value>>")]
     pub(crate) backend: Value,
@@ -1350,7 +1350,7 @@ impl ApiRun {
             .and_then(|state| state.launch);
         let collection = store.log_collection(&run.id)?;
         Ok(Self {
-            run: crate::engine::run::Run::new(store, run)?,
+            run: ::runs::run::Run::new(store, run)?,
             project_id: run.project_id.clone(),
             backend: store::public_backend(&run.backend_json, launch.as_ref()),
             command: Some(run.command.clone()).filter(|c| !c.is_empty()),
@@ -1359,7 +1359,7 @@ impl ApiRun {
                 .as_ref()
                 .filter(|_| run.status == "lost")
                 .map(|reason| {
-                    if reason == crate::engine::reconcile::ABANDONED {
+                    if reason == ::runs::reconcile::ABANDONED {
                         "abandoned".into()
                     } else {
                         reason.clone()
@@ -1394,7 +1394,7 @@ fn run_outcome(store: &Store, run: &StoredRun) -> Option<RunOutcome> {
         reason: stop.reason,
         rule: stop
             .rule
-            .map(|rule| match crate::engine::rules::parse_rule(&rule) {
+            .map(|rule| match ::runs::rules::parse_rule(&rule) {
                 Ok(rule) => rule.shown(),
                 Err(_) => rule,
             }),
@@ -1402,7 +1402,7 @@ fn run_outcome(store: &Store, run: &StoredRun) -> Option<RunOutcome> {
 }
 
 fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Value> {
-    match crate::engine::monitor::current(store, run) {
+    match ::runs::monitor::current(store, run) {
         Ok(projection) => projection.map(|projection| projection.summary().clone()),
         Err(error) => {
             eprintln!("orx up: run {} monitor: {error:#}", run.id);
@@ -11915,10 +11915,10 @@ impl SidebarChanges {
 
     fn run_event(
         &mut self,
-        event: std::result::Result<crate::engine::bus::RunEvent, broadcast::error::RecvError>,
+        event: std::result::Result<::runs::bus::RunEvent, broadcast::error::RecvError>,
     ) {
         match event {
-            Ok(crate::engine::bus::RunEvent::Changed { run_id, .. }) => {
+            Ok(::runs::bus::RunEvent::Changed { run_id, .. }) => {
                 self.runs.insert(run_id);
             }
             Err(broadcast::error::RecvError::Lagged(_)) => self.lagged = true,
@@ -11930,7 +11930,7 @@ impl SidebarChanges {
 async fn publish_sidebar_rows(
     state: AppState,
     mut events: broadcast::Receiver<UiEvent>,
-    mut runs: broadcast::Receiver<crate::engine::bus::RunEvent>,
+    mut runs: broadcast::Receiver<::runs::bus::RunEvent>,
 ) {
     loop {
         let mut changes = SidebarChanges::default();
@@ -12104,8 +12104,8 @@ struct ChatShownRun {
     experiment_slug: String,
     run_no: i64,
     run_count: i64,
-    #[schemars(schema_with = "system::schema::nullable::<crate::engine::watch::ChatWatchSummary>")]
-    watch: Option<crate::engine::watch::ChatWatchSummary>,
+    #[schemars(schema_with = "system::schema::nullable::<::runs::watch::ChatWatchSummary>")]
+    watch: Option<::runs::watch::ChatWatchSummary>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -12150,7 +12150,7 @@ fn chat_shown_runs_json(store: &Store) -> Result<ChatShownRunList> {
     }
     for row in &mut runs {
         let watch = watched.entry(row.session_id.clone()).or_insert_with(|| {
-            crate::engine::watch::chat_summary(store, &row.session_id).unwrap_or_else(|error| {
+            ::runs::watch::chat_summary(store, &row.session_id).unwrap_or_else(|error| {
                 eprintln!(
                     "orx up: could not read chat {}'s watcher summary: {error:#}",
                     row.session_id
@@ -12236,7 +12236,7 @@ impl command::Command for DismissShownRun {
             if store.get_chat_session(&session_id)?.is_none() {
                 return Err(not_found("chat"));
             }
-            crate::engine::resolve::resolve_run(&store, &run_id)?;
+            ::runs::resolve::resolve_run(&store, &run_id)?;
             match store.dismiss_chat_run(&session_id, &run_id)? {
                 store::RunDismissal::Dismissed => Ok(Dismissed { dismissed: true }),
                 store::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
@@ -12723,8 +12723,8 @@ impl command::Command for ChatReportModels {
 fn report_routes(
     store: &Store,
     catalog: &Value,
-) -> std::result::Result<Vec<crate::engine::watch::WatchRoute>, ApiError> {
-    crate::engine::watch::watch_routes(catalog, &store.ui_state()?)?.ok_or_else(|| {
+) -> std::result::Result<Vec<::runs::watch::WatchRoute>, ApiError> {
+    ::runs::watch::watch_routes(catalog, &store.ui_state()?)?.ok_or_else(|| {
         ApiError(
             StatusCode::SERVICE_UNAVAILABLE,
             "orx is still reading which models your agents offer. Try again in a moment.".into(),
@@ -12760,7 +12760,7 @@ impl command::Command for SetChatReportModel {
         let state = cx.state;
         let pick = match (req.same, req.harness, req.model) {
             (true, None, None) => None,
-            (false, Some(harness), Some(model)) => Some(crate::engine::watch::route_id(
+            (false, Some(harness), Some(model)) => Some(::runs::watch::route_id(
                 &harness,
                 req.profile.as_deref(),
                 &model,
@@ -12778,10 +12778,9 @@ impl command::Command for SetChatReportModel {
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
             let routes = report_routes(&store, &catalog)?;
-            crate::engine::watch::check_pick(&chat, pick.as_deref(), &routes)
-                .map_err(bad_request)?;
+            ::runs::watch::check_pick(&chat, pick.as_deref(), &routes).map_err(bad_request)?;
             store.set_chat_watch_route(&chat.id, pick.as_deref())?;
-            crate::engine::watch::remember_routes(&catalog);
+            ::runs::watch::remember_routes(&catalog);
             Ok(crate::local::chat::report::picked_model(
                 &state.chat,
                 &store,
@@ -14693,9 +14692,9 @@ const UPDATE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
 async fn event_loop(
     tx: mpsc::Sender<UiEvent>,
-    mut runs: Option<tokio::sync::broadcast::Receiver<crate::engine::bus::RunEvent>>,
+    mut runs: Option<tokio::sync::broadcast::Receiver<::runs::bus::RunEvent>>,
 ) {
-    use crate::engine::bus::RunEvent;
+    use ::runs::bus::RunEvent;
     use tokio::sync::broadcast::error::RecvError;
     let period = Duration::from_millis(500);
     let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
@@ -14879,9 +14878,9 @@ fn push_chat_run_events(
 fn run_events(
     store: &Store,
     cursor: &mut EventCursor,
-    event: Option<crate::engine::bus::RunEvent>,
+    event: Option<::runs::bus::RunEvent>,
 ) -> Result<Vec<UiEvent>> {
-    use crate::engine::bus::RunEvent;
+    use ::runs::bus::RunEvent;
     let first = event.is_none() && cursor.runs.is_empty();
     let runs = match &event {
         None => store.list_runs(200)?,

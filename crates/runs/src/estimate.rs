@@ -711,7 +711,7 @@ pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Stage {
+pub struct Stage {
     pub name: String,
     pub of: Option<f64>,
     pub unit: Option<String>,
@@ -722,22 +722,19 @@ pub(crate) struct Stage {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Prior {
+pub struct Prior {
     pub ms: f64,
     pub by: TimedBy,
     pub per_unit_ms: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum TimedBy {
+pub enum TimedBy {
     Earlier,
     Parent,
 }
 
-pub(crate) fn prior_scale(
-    stage: &Stage,
-    previous: &orx_signals::Phase,
-) -> Result<f64, &'static str> {
+pub fn prior_scale(stage: &Stage, previous: &orx_signals::Phase) -> Result<f64, &'static str> {
     if stage
         .unit
         .as_deref()
@@ -755,7 +752,7 @@ pub(crate) fn prior_scale(
     }
 }
 
-pub(crate) fn stages(
+pub fn stages(
     plan: &[orx_signals::Stage],
     signals: Option<&orx_signals::Snapshot>,
     finished: bool,

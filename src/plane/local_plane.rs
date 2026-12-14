@@ -2,8 +2,8 @@ use std::time::{Duration, Instant};
 
 use crate::commands::remote_host::RELAUNCH_WAIT;
 use crate::commands::up::command::Command;
-use crate::engine::run::Run;
 use reqwest::Method;
+use runs::run::Run;
 use system::error::{anyhow, Result};
 
 fn experiment_wait_progress(run: Option<(&str, &str)>, last_status: &mut Option<String>) {

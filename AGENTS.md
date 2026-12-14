@@ -8,7 +8,7 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 | `src/local/` | Chats (`chat/`), turns (`turns/`), papers. |
 | `crates/projects/` | Projects and Git, worktrees, artifacts, skills, LaTeX and Overleaf, GitHub. |
 | `crates/agents/` | One folder per agent with its adapter and process host, agent homes, detection, sign-in and installs; the agent API in `agents::api`. |
-| `src/engine/`, `crates/orx-host*` | The run engine in `orx up` and the `orx-host` binary that runs jobs on hosts. |
+| `crates/runs/`, `crates/orx-host*` | The run engine in `orx up` with its monitor, watcher, run logs, views and spend, and the `orx-host` binary that runs jobs on hosts. |
 | `crates/compute/` | Backend clients (`jobs/`), the backend contract and its adapters. |
 | `crates/remote/` | SSH transport and the auth breaker, saved hosts, connection sharing, the SSH service, the remote workspace gateway. |
 | `crates/store/` | The SQLite store, its migrations and the Diesel schema generated from them. |

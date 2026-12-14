@@ -152,7 +152,7 @@ impl Lifecycle {
             .filter(|_| super::is_engine_row(row));
         let launch = state.as_ref().and_then(|state| state.launch.as_ref());
         let backend = store::public_backend(&row.backend_json, launch);
-        let run = crate::engine::run::Run::from_store(store, row)?;
+        let run = crate::run::Run::from_store(store, row)?;
         let state_word = run.display_status().into_owned();
         let experiment = store.get_local_experiment(&row.experiment_id)?;
         let parent = match experiment
@@ -340,7 +340,7 @@ fn availability(fold: &Fold, life: &Lifecycle, now: i64) -> (&'static str, Optio
     }
 }
 
-pub(crate) fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<String>> {
+pub fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<String>> {
     let status = super::signals::read_availability(store.data_dir(), run)?;
     if let Some(reason) = status.as_ref().and_then(|value| value["reason"].as_str()) {
         return Ok(Some(store::RunNotice::terminal_signal_details(run, reason)));
@@ -1514,7 +1514,7 @@ impl Published {
     }
 }
 
-pub(crate) struct Projection {
+pub struct Projection {
     summary: Value,
     body: Value,
     snapshot: Option<Arc<Snapshot>>,
@@ -1523,15 +1523,15 @@ pub(crate) struct Projection {
 }
 
 impl Projection {
-    pub(crate) fn summary(&self) -> &Value {
+    pub fn summary(&self) -> &Value {
         &self.summary
     }
 
-    pub(crate) fn snapshot(&self) -> Option<&Snapshot> {
+    pub fn snapshot(&self) -> Option<&Snapshot> {
         self.snapshot.as_deref()
     }
 
-    pub(crate) fn etag(&self) -> String {
+    pub fn etag(&self) -> String {
         format!("\"{}:{}\"", self.published.generation, self.published.rev)
     }
 
@@ -1780,7 +1780,7 @@ fn forget(store: &Store, run: &str) -> Result<()> {
 
 type Read = HashMap<Key, (Option<FileStamp>, Arc<Snapshot>)>;
 
-pub(crate) fn checkpoint(store: &Store, run: &str) -> Result<Option<Arc<Snapshot>>> {
+pub fn checkpoint(store: &Store, run: &str) -> Result<Option<Arc<Snapshot>>> {
     static READ: OnceLock<Mutex<Read>> = OnceLock::new();
     let read = || {
         READ.get_or_init(Mutex::default)
@@ -1839,7 +1839,7 @@ pub(crate) fn install_events(sink: impl Fn(String, Arc<Value>) + Send + Sync + '
     let _ = SINK.set(Box::new(sink));
 }
 
-pub(crate) fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>> {
+pub fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>> {
     let now = system::now_ms();
     let ended = Phase::parse(&run.status).filter(|phase| phase.is_terminal());
     let settled = |published: &Published| {
@@ -1904,10 +1904,7 @@ fn reprojected(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projectio
     })
 }
 
-pub(crate) async fn keep_current(
-    engine: Arc<super::Engine>,
-    mut stop: tokio::sync::watch::Receiver<()>,
-) {
+pub async fn keep_current(engine: Arc<super::Engine>, mut stop: tokio::sync::watch::Receiver<()>) {
     use super::bus::RunEvent;
     use tokio::sync::broadcast::error::RecvError;
     let sink = engine.clone();
@@ -2147,11 +2144,11 @@ fn check_rules(
             record(store)?;
         }
     }
-    crate::engine::hooks().notices_queued(woken);
+    crate::hooks().notices_queued(woken);
     Ok(())
 }
 
-pub(crate) fn advance(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
+pub fn advance(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
     publish(store, run, now, SINK.get(), false).map(|(projection, _)| projection)
 }
 
@@ -2476,7 +2473,7 @@ fn project(
     Ok(Some((projection, event)))
 }
 
-pub(crate) fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value)> {
+pub fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value)> {
     for _ in 0..3 {
         let projection = publish(store, run, system::now_ms(), SINK.get(), true)
             .map(|(projection, _)| projection)
@@ -2501,7 +2498,7 @@ pub(crate) fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>
     Err(anyhow!(SERIES_MOVING))
 }
 
-pub(crate) fn offline(store: &Store, run: &StoredRun, now: i64) -> Result<Value> {
+pub fn offline(store: &Store, run: &StoredRun, now: i64) -> Result<Value> {
     let life = Lifecycle::read(store, run)?;
     let [checkpoint, _] = signal_paths(store.data_dir(), &run.id);
     let fold = fold_at(store.data_dir(), &run.id, stamp_of(&checkpoint), None);
@@ -2518,7 +2515,7 @@ pub(crate) fn offline(store: &Store, run: &StoredRun, now: i64) -> Result<Value>
     Ok(monitor)
 }
 
-pub(crate) fn bounded(mut monitor: Value) -> Value {
+pub fn bounded(mut monitor: Value) -> Value {
     let size = monitor.to_string().len();
     if size <= MAX_BODY {
         return monitor;
@@ -2541,12 +2538,7 @@ pub(crate) fn bounded(mut monitor: Value) -> Value {
     monitor
 }
 
-pub(crate) fn series_page(
-    monitor: &Value,
-    name: &str,
-    after: Option<f64>,
-    limit: usize,
-) -> Option<Value> {
+pub fn series_page(monitor: &Value, name: &str, after: Option<f64>, limit: usize) -> Option<Value> {
     let points = monitor["series"][name].as_array()?;
     let start = after.map_or(0, |after| {
         points.partition_point(|p| p[0].as_f64().is_some_and(|x| x <= after))
@@ -2753,7 +2745,7 @@ fn stop_text(life: &Lifecycle) -> Option<String> {
     })
 }
 
-pub(crate) fn disagreement(disagrees: &Value) -> String {
+pub fn disagreement(disagrees: &Value) -> String {
     let unit = disagrees["unit"].as_str().unwrap_or("steps");
     format!(
         "the plan counts {} {unit} in {}, but the run reported {} rows in {} and no step, so its bar cannot move: report each finished one as a step (`\"step\": n`, or `p.step(n)` after `p.row(…)`), or declare the stage the run has",
@@ -2979,7 +2971,7 @@ fn with_cost(text: String, cost: Option<&Value>, last_seen: bool) -> String {
     }
 }
 
-pub(crate) fn short(ms: i64) -> String {
+pub fn short(ms: i64) -> String {
     let seconds = ms.max(0) / 1000;
     let (minutes, hours) = (seconds / 60, seconds / 3600);
     match (hours, minutes) {
@@ -2990,12 +2982,12 @@ pub(crate) fn short(ms: i64) -> String {
     }
 }
 
-pub(crate) fn clock_text(ms: i64) -> String {
+pub fn clock_text(ms: i64) -> String {
     let iso = system::iso8601_utc(ms);
     format!("{} UTC", &iso[11..16])
 }
 
-pub(crate) fn value_text(value: &Value, spec: &Value) -> String {
+pub fn value_text(value: &Value, spec: &Value) -> String {
     let raw = match value {
         Value::Number(n) => n.as_f64().map(|n| n.to_string()),
         Value::String(text) => Some(text.clone()),

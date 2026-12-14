@@ -10,19 +10,19 @@ const KINDS: &str =
     "nonFinite, compare, noImprovement, worseThanParent, noProgress, costAbove, projectedFinishPastLimit";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Does {
+pub enum Does {
     Stop,
     Ask,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Better {
+pub enum Better {
     Lower,
     Higher,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Op {
+pub enum Op {
     Lt,
     Le,
     Gt,
@@ -30,7 +30,7 @@ pub(crate) enum Op {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum When {
+pub enum When {
     NonFinite {
         signal: String,
         reports: u64,
@@ -63,7 +63,7 @@ pub(crate) enum When {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Rule {
+pub struct Rule {
     pub name: String,
     pub text: String,
     pub does: Does,
@@ -128,7 +128,7 @@ impl Rule {
         })
     }
 
-    pub(crate) fn shown(&self) -> Value {
+    pub fn shown(&self) -> Value {
         let mut shown = self.json();
         shown.as_object_mut().map(|rule| rule.remove("when"));
         shown
@@ -178,7 +178,7 @@ pub(crate) fn parse(value: &Value) -> Result<Vec<Rule>, String> {
     Ok(parsed)
 }
 
-pub(crate) fn parse_rule(value: &Value) -> Result<Rule, String> {
+pub fn parse_rule(value: &Value) -> Result<Rule, String> {
     let rule = value
         .as_object()
         .ok_or("give {\"name\", \"text\", \"does\", \"when\"}")?;

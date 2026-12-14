@@ -196,7 +196,7 @@ pub(crate) struct TerminalEvidence {
     signals: String,
 }
 
-pub(crate) fn terminal_notice_body(store: &Store, run: &StoredRun) -> Result<String> {
+pub fn terminal_notice_body(store: &Store, run: &StoredRun) -> Result<String> {
     render_terminal_notice(store, run, terminal_evidence(store, run)?)
 }
 
@@ -226,7 +226,7 @@ pub(crate) fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<Termin
         ));
     }
     let mut signals = String::new();
-    match crate::engine::monitor::offline(store, run, now_ms()) {
+    match crate::monitor::offline(store, run, now_ms()) {
         Ok(monitor) => {
             let view = &monitor["view"];
             let names: std::collections::BTreeSet<_> = view["headline"]
@@ -292,7 +292,7 @@ pub(crate) fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<Termin
     }
     Ok(TerminalEvidence {
         tail,
-        last_error: crate::engine::run::last_error(&log).map(str::to_owned),
+        last_error: crate::run::last_error(&log).map(str::to_owned),
         signals,
     })
 }
@@ -306,14 +306,11 @@ pub(crate) fn render_terminal_notice(
         .exit_code
         .map(|code| code.to_string())
         .unwrap_or_else(|| "unavailable".into());
-    let view = crate::engine::run::Run::new(store, run)?;
+    let view = crate::run::Run::new(store, run)?;
     let duration = match (view.never_started(), run.ended_at) {
         (true, _) => "none, the run never started".into(),
         (false, Some(_)) => {
-            format!(
-                "{} ms",
-                crate::engine::run::run_duration_ms(run, view.started_at)
-            )
+            format!("{} ms", crate::run::run_duration_ms(run, view.started_at))
         }
         (false, None) => "unavailable".into(),
     };
@@ -327,7 +324,7 @@ pub(crate) fn render_terminal_notice(
         .filter(|text| !text.trim().is_empty())
         .map(|text| {
             if run.status == "failed" {
-                crate::engine::run::reason_words(text)
+                crate::run::reason_words(text)
             } else {
                 text.to_owned()
             }

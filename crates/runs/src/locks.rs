@@ -15,6 +15,6 @@ pub(crate) fn release(run_id: &str) {
     runs().remove(run_id);
 }
 
-pub(crate) fn held(run_id: &str) -> bool {
+pub fn held(run_id: &str) -> bool {
     runs().contains(run_id)
 }

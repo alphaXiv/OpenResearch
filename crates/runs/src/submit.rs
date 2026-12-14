@@ -582,12 +582,10 @@ where
         .ok_or_else(|| anyhow!("Local project {} not found.", experiment.project_id))?;
     spec.project.id = project.id.clone();
     spec.project.repo_path = project.repo_path.clone();
-    let command = crate::engine::experiments::effective_run_command(
-        &experiment,
-        project.run_command.as_deref(),
-    )
-    .ok_or_else(|| anyhow!("{}", system::invocation::no_run_command(&project.id)))?
-    .to_string();
+    let command =
+        crate::experiments::effective_run_command(&experiment, project.run_command.as_deref())
+            .ok_or_else(|| anyhow!("{}", system::invocation::no_run_command(&project.id)))?
+            .to_string();
     let source = backend.stage_source(&project, &experiment).await?.0;
     let run_id = uuid::Uuid::new_v4().to_string();
     let launch = backend.prepare(&spec, &source, &run_id, &command).await?;

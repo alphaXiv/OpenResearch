@@ -277,7 +277,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
         (None, _) => println!("  parent:   — (root experiment)"),
     }
     let project_command = status.project_run_command.as_deref();
-    match crate::engine::experiments::effective_run_command(exp, project_command) {
+    match runs::experiments::effective_run_command(exp, project_command) {
         Some(cmd) if !exp.run_command.trim().is_empty() => println!("  command:  {cmd}"),
         Some(cmd) => println!("  command:  {cmd} (project default)"),
         None => println!(
@@ -768,7 +768,7 @@ fn checked(report: &serde_json::Value) -> String {
         lines.push(format!("Stages read from the log: {}.", stages.join(", ")));
     }
     if !report["disagrees"].is_null() {
-        let text = crate::engine::monitor::disagreement(&report["disagrees"]);
+        let text = runs::monitor::disagreement(&report["disagrees"]);
         lines.push(format!("The plan and the run disagree: {text}."));
     }
     let signals = names(&report["seen"]["signals"]);
@@ -805,8 +805,7 @@ fn checked(report: &serde_json::Value) -> String {
     for block in report["tree"]["blocks"].as_array().into_iter().flatten() {
         if let Some(glob) = block["media"].as_str() {
             let last = block["last"].as_u64().unwrap_or_default() as usize;
-            let shown =
-                crate::engine::media::describe(glob, &report["media"][glob], last, active, run);
+            let shown = runs::media::describe(glob, &report["media"][glob], last, active, run);
             lines.push(format!("media {glob}: {shown}"));
         }
     }

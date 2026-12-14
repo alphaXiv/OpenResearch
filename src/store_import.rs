@@ -756,19 +756,18 @@ fn migrate_run_wakeups(store: &Store) -> Result<()> {
             let Some(run) = store.get_run(run_id)? else {
                 continue;
             };
-            let body =
-                crate::engine::notify::terminal_notice_body(store, &run).unwrap_or_else(|error| {
-                    eprintln!(
-                        "orx up: could not read the log and signals of run {}, so its chats are \
+            let body = ::runs::notify::terminal_notice_body(store, &run).unwrap_or_else(|error| {
+                eprintln!(
+                    "orx up: could not read the log and signals of run {}, so its chats are \
                          told only how it ended: {error:#}",
-                        run.id
-                    );
-                    format!(
-                        "[orx] Run `{}` finished with status **{}**.\n",
-                        run.id,
-                        crate::engine::LABELS[format!("status_{}", run.status).as_str()]
-                    )
-                });
+                    run.id
+                );
+                format!(
+                    "[orx] Run `{}` finished with status **{}**.\n",
+                    run.id,
+                    ::runs::LABELS[format!("status_{}", run.status).as_str()]
+                )
+            });
             store.insert_run_notice(
                 run_id,
                 chat,
@@ -896,19 +895,18 @@ fn transfer(dir: &Path, source: &str, importing: &Path) -> Result<Vec<Note>> {
     .returning(StoredRun::as_returning())
     .get_results(&mut *store.conn())?;
     for run in lost {
-        let body =
-            crate::engine::notify::terminal_notice_body(&store, &run).unwrap_or_else(|error| {
-                eprintln!(
-                    "orx up: could not read the log and signals of run {}, so its chats are \
+        let body = ::runs::notify::terminal_notice_body(&store, &run).unwrap_or_else(|error| {
+            eprintln!(
+                "orx up: could not read the log and signals of run {}, so its chats are \
                      told only that its outcome is unknown: {error:#}",
-                    run.id
-                );
-                format!(
-                    "[orx] Run `{}` finished with status **{}**.\nReason: {LEGACY_RUN_LOST}\n",
-                    run.id,
-                    crate::engine::LABELS["status_lost"]
-                )
-            });
+                run.id
+            );
+            format!(
+                "[orx] Run `{}` finished with status **{}**.\nReason: {LEGACY_RUN_LOST}\n",
+                run.id,
+                ::runs::LABELS["status_lost"]
+            )
+        });
         for chat in store.run_followers(&run.id)? {
             store.insert_run_notice(&run.id, &chat, TERMINAL, TERMINAL, &body, now)?;
         }

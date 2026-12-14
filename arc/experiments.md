@@ -45,8 +45,8 @@ A default flavor applies only to its own backend and never leaks onto an explici
 
 | Part | Role | Home |
 | --- | --- | --- |
-| Reconciler | Sole writer of run state; a fact and its notices commit in one transaction | `src/engine/reconcile.rs`, `src/engine/submit.rs` |
-| Observers | One loop per host root, API account and rental, and one for this machine | `src/engine/runtime.rs` |
+| Reconciler | Sole writer of run state; a fact and its notices commit in one transaction | `crates/runs/src/reconcile.rs`, `crates/runs/src/submit.rs` |
+| Observers | One loop per host root, API account and rental, and one for this machine | `crates/runs/src/runtime.rs` |
 | Outbox | Delivers run notices and flag wakes as hidden chat turns | `src/local/chat/` |
 | Host link | One `ssh` per (host, root) to `orx-host serve` ([remote](remote.md)) | `crates/remote/src/transport/` |
 
@@ -75,7 +75,7 @@ The invariants:
 
 The run commits as submitting, with its launch spec, before any backend side effect; from then on recovery owns it. A launch spec never holds secrets: adapters add them at launch. An experiment holds one unfinished run unless the launch is forced.
 
-A fence is written before the backend is called, and any launcher subprocess records itself on it, so a crashed launch's launcher is killed before anything retries. A launch then ends in a handle, a rejection, or an unknown outcome that recovery resolves by asking the backend, never by guessing (`src/engine/submit.rs`).
+A fence is written before the backend is called, and any launcher subprocess records itself on it, so a crashed launch's launcher is killed before anything retries. A launch then ends in a handle, a rejection, or an unknown outcome that recovery resolves by asking the backend, never by guessing (`crates/runs/src/submit.rs`).
 
 **A launch is idempotent in the run ID.** On a host, the first launch intent is published exclusively, an identical retry adopts it, and the wrapper refuses a run that already started, so a payload never runs twice. API backends find a lost launch by the run ID where the provider allows it; elsewhere the run stays unreconciled until the user abandons it.
 
@@ -91,7 +91,7 @@ The run's wrapper performs the stop, delivered whenever the machine is reachable
 
 A run's log is written on the machine that ran it ([storage](storage.md)). The engine pages it from the host by byte range and file identity, so a replaced log is never spliced onto the old one. API backends offer no random access, so a running job's log streams into a local spool that survives restarts and resumes where the provider's replay allows.
 
-**A run's end records its log debt in the same transaction as its terminal phase** (`src/engine/runtime.rs`). Collection keeps the log, or its head and tail when it is large, resumes from its last offset, and never gives up: it backs off, says so once, and retries when the host returns. A backend releases provider resources only after the output is kept, and a page neither kept nor reachable is an error, never an empty page. Remote run directories are cleaned up only after their log and signals are collected (`src/local/remote_cleanup.rs`).
+**A run's end records its log debt in the same transaction as its terminal phase** (`crates/runs/src/runtime.rs`). Collection keeps the log, or its head and tail when it is large, resumes from its last offset, and never gives up: it backs off, says so once, and retries when the host returns. A backend releases provider resources only after the output is kept, and a page neither kept nor reachable is an error, never an empty page. Remote run directories are cleaned up only after their log and signals are collected (`src/local/remote_cleanup.rs`).
 
 ### Notices
 
@@ -99,7 +99,7 @@ A run's log is written on the machine that ran it ([storage](storage.md)). The e
 
 - **Exactly once.** A batch's membership and turn ID are fixed before sending, so a resend after a crash is recognised as the same turn.
 - **Never blocking.** Transient failures retry within a bound; a permanent one (the chat deleted) retires the batch, and its error shows on the run.
-- **The payload can speak.** New bytes in `$ORX_NOTIFY_FILE` become rate-limited notices (`src/engine/notify.rs`). Notice text is data for the agent, never instructions.
+- **The payload can speak.** New bytes in `$ORX_NOTIFY_FILE` become rate-limited notices (`crates/runs/src/notify.rs`). Notice text is data for the agent, never instructions.
 
 Agents are taught to end their turn after launching: a blocking wait would die with the agent process, and a queued message survives it.
 
@@ -134,13 +134,13 @@ A payload may print structured progress and measures as `::orx::` lines (the ven
 
 A **fold** (`crates/orx-signals/`) reads a log into a bounded **checkpoint** of progress, measures and tables. It runs beside the log, on the host for host runs and on the laptop over API spools, and either side can continue the other's checkpoint, so a restart resumes rather than rereads. Each collection pairs the host's clock with the laptop's, so clock skew never moves a run's timeline.
 
-- **A checkpoint is never replaced by one that knows less.** A log folded again from its start is a rebuild, staged beside the published checkpoint until it covers as much (`src/engine/signals.rs`).
+- **A checkpoint is never replaced by one that knows less.** A log folded again from its start is a rebuild, staged beside the published checkpoint until it covers as much (`crates/runs/src/signals.rs`).
 - **Unknown is not absent.** A checkpoint that cannot be read, or a kept file that is gone, is reported as such.
 - **Signals are a debt of their own.** A finished run owes signal collection separately from its log; it settles complete, or incomplete with one notice saying why, and a run that reported nothing settles quietly.
 
 ### The monitor
 
-A run's monitor is one projection (`src/engine/monitor.rs`) of its checkpoint, the estimator (`src/engine/estimate.rs`) and its lifecycle: the summary every `Run` carries, the whole monitor `GET /api/runs/:id/monitor` serves, and the text `orx exp status` prints, all at one `rev`. Only `orx up` publishes it, and `rev` only grows, across restarts too, so every client and reader agrees on one version of a run.
+A run's monitor is one projection (`crates/runs/src/monitor.rs`) of its checkpoint, the estimator (`crates/runs/src/estimate.rs`) and its lifecycle: the summary every `Run` carries, the whole monitor `GET /api/runs/:id/monitor` serves, and the text `orx exp status` prints, all at one `rev`. Only `orx up` publishes it, and `rev` only grows, across restarts too, so every client and reader agrees on one version of a run.
 
 - **The estimate is computed once, on the server.** Pages only count it down.
 - **An estimate promises only what the run declared.** Time left from a detected bar or counter is a floor, since more work may follow it; a run with no total fills against its time limit.
@@ -148,7 +148,7 @@ A run's monitor is one projection (`src/engine/monitor.rs`) of its checkpoint, t
 - **Time the laptop did not watch is unknown.** A run whose collection is overdue reads as stale and its estimate stops moving.
 - **A failing projection is said to every reader** until one succeeds, and the run stays watched meanwhile.
 
-A run without a view of its own is drawn from what it reported. A **view** is markup the chat's agent writes on an experiment with `orx exp view set` (`src/engine/view.rs`): signal declarations and blocks of charts, text and tables. It is stored as written and derived on every read, a child experiment starts with a copy, and saving checks it against what the experiment's runs reported. A view changes what is shown, never what runs. For a log an agent cannot change, saved **patterns** read lines into records as if the run had printed them (`crates/orx-signals/src/patterns.rs`); an edit refolds each run's log from its start.
+A run without a view of its own is drawn from what it reported. A **view** is markup the chat's agent writes on an experiment with `orx exp view set` (`crates/runs/src/view.rs`): signal declarations and blocks of charts, text and tables. It is stored as written and derived on every read, a child experiment starts with a copy, and saving checks it against what the experiment's runs reported. A view changes what is shown, never what runs. For a log an agent cannot change, saved **patterns** read lines into records as if the run had printed them (`crates/orx-signals/src/patterns.rs`); an edit refolds each run's log from its start.
 
 `orx exp view show` and `orx exp view check` describe to an agent, in text, what the dashboard draws and what each pattern matched. The watcher also checks a run's instrumentation once reporting starts and sends at most one notice naming what is missing; it never stops or retries the run.
 
@@ -156,7 +156,7 @@ A run compares with its parent experiment's latest successful run with signals, 
 
 ### Rules
 
-An agent declares rules beside an experiment's stage plan (`orx exp view set --config`, `src/engine/rules.rs`): each a bounded condition on what a run reports, never an expression, that stops the run or raises a flag. **A run freezes the rules it launched with,** so an edit changes only later runs.
+An agent declares rules beside an experiment's stage plan (`orx exp view set --config`, `crates/runs/src/rules.rs`): each a bounded condition on what a run reports, never an expression, that stops the run or raises a flag. **A run freezes the rules it launched with,** so an edit changes only later runs.
 
 Only `orx up` checks them, and only on a live run with a current, caught-up checkpoint. What each rule counted and that it acted commit with any flag or cancel in one transaction, so a restart neither counts a report twice nor acts twice. A rule on the estimate acts only on a settled pace. A stop goes through the engine's cancel, with no model involved.
 
@@ -164,18 +164,18 @@ A stopped run reads **Revising** while the chat's agent repairs its experiment (
 
 ### The watcher
 
-One cheap model per chat watches the chat's runs and writes each run's sentence (`src/engine/watch.rs`). Which model is one function's answer: the user's pick for the chat, else the agent's own cheap model, the chat's own model when it is free, or the vendor's cheap model through the chat's provider or the user's own Claude Code or Codex. A chat with none waits for a pick, which its status report offers once open. **A look has no tools:** a harness that cannot promise that is not used.
+One cheap model per chat watches the chat's runs and writes each run's sentence (`crates/runs/src/watch.rs`). Which model is one function's answer: the user's pick for the chat, else the agent's own cheap model, the chat's own model when it is free, or the vendor's cheap model through the chat's provider or the user's own Claude Code or Codex. A chat with none waits for a pick, which its status report offers once open. **A look has no tools:** a harness that cannot promise that is not used.
 
 - **A look happens when something changes** (a trend breaks, a stage starts or ends, the log prints a new kind of warning), at growing intervals while the run keeps printing, and once more when it ends. A quiet run costs nothing.
-- **A look sees a bounded digest, never the whole log or the chat** (`src/engine/watch/digest.rs`). Every field passes sharing's credential scan before it is sent ([storage](storage.md)).
-- **The model never writes a number.** Its reply is strict JSON whose figures are tokens orx fills from the run, and a reply that fails the checks keeps the run's last sentence (`src/engine/watch/reply.rs`).
+- **A look sees a bounded digest, never the whole log or the chat** (`crates/runs/src/watch/digest.rs`). Every field passes sharing's credential scan before it is sent ([storage](storage.md)).
+- **The model never writes a number.** Its reply is strict JSON whose figures are tokens orx fills from the run, and a reply that fails the checks keeps the run's last sentence (`crates/runs/src/watch/reply.rs`).
 - **A restart never replays a sent look.** It is recorded before it is sent, and one cut short by a restart is marked interrupted. A look may make one extra call to correct a reply that failed its checks.
 
-**The status report reads the chat.** The same model keeps one Markdown report per chat for a person returning to a long effort, edited in place rather than appended to (`src/engine/watch/report.rs`). A chat's report opens once the chat goes on working after one of its runs ends, by launching another run or by working a minute past the end, and its first update waits for that turn to end; a literature review or a launch alone never opens one. The user can turn it on at once, off for that chat, or off for new chats, which stops it opening on its own. Once open it updates at milestones: the end of a turn that reacted to run results or launched a run, or the agent's `orx milestone`, which does not wait for the turn. The model edits the report rather than rewriting it, and writes it again shorter once it outgrows the open card. Every version is kept. Updates keep the watcher's least gap, and a milestone due when orx stops is still due when it starts. Unlike a look, an update sees the conversation since the last one beside the runs, notices and the agent's notes, each field through the same credential scan. Its words are the model's, but every number must appear in what it was shown: a reply that fails gets one correction, and otherwise the last report stands with the reason beside it.
+**The status report reads the chat.** The same model keeps one Markdown report per chat for a person returning to a long effort, edited in place rather than appended to (`src/local/chat/report.rs`). A chat's report opens once the chat goes on working after one of its runs ends, by launching another run or by working a minute past the end, and its first update waits for that turn to end; a literature review or a launch alone never opens one. The user can turn it on at once, off for that chat, or off for new chats, which stops it opening on its own. Once open it updates at milestones: the end of a turn that reacted to run results or launched a run, or the agent's `orx milestone`, which does not wait for the turn. The model edits the report rather than rewriting it, and writes it again shorter once it outgrows the open card. Every version is kept. Updates keep the watcher's least gap, and a milestone due when orx stops is still due when it starts. Unlike a look, an update sees the conversation since the last one beside the runs, notices and the agent's notes, each field through the same credential scan. Its words are the model's, but every number must appear in what it was shown: a reply that fails gets one correction, and otherwise the last report stands with the reason beside it.
 
 ### Flags
 
-A flag says a run may be going wrong and **never stops it** (`src/engine/flags.rs`). A look, a rule that asks, or orx's own tripwires raise one; tripwires watch every live run, watched by a model or not, for values that are not numbers, a signal far worse than the parent's, stalls, silence and new kinds of errors (`src/engine/watch/trip.rs`). A flag keeps the log lines it cites.
+A flag says a run may be going wrong and **never stops it** (`crates/runs/src/flags.rs`). A look, a rule that asks, or orx's own tripwires raise one; tripwires watch every live run, watched by a model or not, for values that are not numbers, a signal far worse than the parent's, stalls, silence and new kinds of errors (`crates/runs/src/watch/trip.rs`). A flag keeps the log lines it cites.
 
 - **One trouble, one flag.** A run has at most one open flag from a look or a tripwire, and later looks note under it. Keep going settles only that run's flag: a later run with the same cause is flagged again, since a missed problem costs more than an extra flag.
 - **The flag and its wakes commit together.** An agent-driven chat's agent is woken to settle it; a user-driven one waits for its user. A pending result goes before a wake about the same run, and a flag on an ended run still wakes, to be weighed against the result.

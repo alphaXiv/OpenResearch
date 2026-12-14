@@ -223,7 +223,7 @@ pub(super) fn a(kind: &str) -> String {
     format!("{article} {kind}")
 }
 
-pub(crate) fn withheld_text(kind: &str) -> String {
+pub fn withheld_text(kind: &str) -> String {
     format!("[left out: it holds what looks like {}]", a(kind))
 }
 
@@ -252,7 +252,7 @@ pub(super) fn credentials<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Optio
         .collect()
 }
 
-pub(crate) fn scrub(value: &mut Value, found: &mut dyn FnMut(&'static str)) {
+pub fn scrub(value: &mut Value, found: &mut dyn FnMut(&'static str)) {
     match value {
         Value::String(text) => {
             if let Some(kind) = system::secrets::find_secret(text) {
@@ -611,7 +611,7 @@ fn run_json(
     entry
 }
 
-pub(crate) fn clip_bytes(text: &str, max: usize) -> String {
+pub fn clip_bytes(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
     }

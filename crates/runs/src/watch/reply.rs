@@ -129,7 +129,7 @@ fn plain_flag(template: &str) -> String {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(in crate::engine) enum Token {
+pub(crate) enum Token {
     Label(String),
     Signal(Option<String>, String),
     Versus(Option<String>, String),
@@ -154,7 +154,7 @@ impl Token {
     }
 }
 
-pub(in crate::engine) fn tokens(
+pub(crate) fn tokens(
     template: &str,
     summary: bool,
 ) -> Result<Vec<(std::ops::Range<usize>, Token)>, String> {

@@ -38,7 +38,7 @@ fn settles(event: &FlagEvent) -> bool {
     event.kind == "choice" && matches!(event.body["c"].as_str(), Some("keep" | "stop"))
 }
 
-pub(crate) fn settled(flag: &Value) -> bool {
+pub fn settled(flag: &Value) -> bool {
     matches!(flag["state"].as_str(), Some("kept" | "stopped"))
 }
 
@@ -77,7 +77,7 @@ fn needs_redelivery(notice: &FlagWake) -> bool {
     }
 }
 
-pub(crate) fn read(store: &Store, run: &StoredRun) -> Result<Vec<Value>> {
+pub fn read(store: &Store, run: &StoredRun) -> Result<Vec<Value>> {
     let events = store.run_flag_events(&run.id)?;
     if events.is_empty() {
         return Ok(Vec::new());
@@ -197,7 +197,7 @@ pub(crate) fn read(store: &Store, run: &StoredRun) -> Result<Vec<Value>> {
     Ok(flags)
 }
 
-pub(crate) fn carry_cut_flags(
+pub fn carry_cut_flags(
     store: &Store,
     chat: &StoredChatSession,
     client_turn_id: &str,
@@ -254,7 +254,7 @@ fn unrouted(events: &[FlagEvent]) -> impl Iterator<Item = (&str, &Value)> {
     })
 }
 
-pub(crate) fn follow_up_flags(store: &Store, now: i64) -> Result<()> {
+pub fn follow_up_flags(store: &Store, now: i64) -> Result<()> {
     for run_id in store.flag_follow_up_runs(None)? {
         let Some(run) = store.get_run(&run_id)? else {
             continue;
@@ -332,7 +332,7 @@ pub(crate) fn follow_up_flags(store: &Store, now: i64) -> Result<()> {
             }
         }
         if changed {
-            crate::engine::hooks().flag_changed(run_id);
+            crate::hooks().flag_changed(run_id);
         }
     }
     Ok(())
@@ -435,7 +435,7 @@ fn evidence_text(evidence: &Value) -> String {
     text
 }
 
-pub(crate) fn wake(run: &StoredRun, flag: &Value, asked: bool) -> String {
+pub fn wake(run: &StoredRun, flag: &Value, asked: bool) -> String {
     let (id, exp) = (&run.id, &run.experiment_id);
     let at = super::monitor::clock_text(flag["at"].as_i64().unwrap_or_default());
     let text = flag["text"]
@@ -517,7 +517,7 @@ fn tuning(run: &StoredRun, flag: &Value) -> String {
     format!("\n{advice} See `orx skill experiment-runs/watcher`.")
 }
 
-pub(crate) fn batch_text<'a>(bodies: impl Iterator<Item = &'a str>) -> String {
+pub fn batch_text<'a>(bodies: impl Iterator<Item = &'a str>) -> String {
     let bodies: Vec<&str> = bodies.collect();
     let watched = bodies
         .iter()

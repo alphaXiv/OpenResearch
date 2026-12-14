@@ -4,12 +4,10 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::engine::watch::{
-    digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S,
-};
 use crate::local::chat::ChatHost;
 use crate::ui_event::UiEvent;
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
+use runs::watch::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use store::LocalExperiment;
 use store::{ChatReport, ReportOutcome, ReportTaken, Store, StoredChatSession};
 use system::error::{anyhow, Result};
@@ -142,8 +140,8 @@ pub(crate) struct ReportView {
     writing: bool,
     #[schemars(schema_with = "system::schema::nullable::<ReportError>")]
     error: Option<ReportError>,
-    #[schemars(schema_with = "system::schema::nullable::<crate::engine::watch::NeedsModel>")]
-    needs_model: Option<crate::engine::watch::NeedsModel>,
+    #[schemars(schema_with = "system::schema::nullable::<runs::watch::NeedsModel>")]
+    needs_model: Option<runs::watch::NeedsModel>,
 }
 
 pub(crate) fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
@@ -165,7 +163,7 @@ pub(crate) fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView
             at: report.failed_at,
         }),
         needs_model: match store.get_chat_session(chat)? {
-            Some(chat) => crate::engine::watch::needs_model(store, &chat)?,
+            Some(chat) => runs::watch::needs_model(store, &chat)?,
             None => None,
         },
     }))
@@ -447,7 +445,7 @@ fn start(host: &Arc<ChatHost>, chat: &str, watching: Watching) {
                 let wait = paced_ms(MIN_GAP_S) << (failures - 1).min(5);
                 eprintln!(
                     "orx up: report: chat {chat}: {error:#}; trying again in {}",
-                    crate::engine::monitor::short(wait)
+                    runs::monitor::short(wait)
                 );
                 held.insert(chat.clone(), (system::now_ms() + wait, failures));
             }
@@ -885,7 +883,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
             "parent": name(parent),
             "status": run.status,
         });
-        match crate::engine::monitor::current(store, &run) {
+        match runs::monitor::current(store, &run) {
             Ok(Some(projection)) => {
                 let summary = projection.summary();
                 let measures: serde_json::Map<String, Value> = summary["signals"]
@@ -895,7 +893,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     .filter_map(|(name, spec)| {
                         let value = summary["bindings"].get(name).filter(|v| !v.is_null())?;
                         let label = spec["label"].as_str().unwrap_or(name);
-                        let text = crate::engine::monitor::value_text(value, spec);
+                        let text = runs::monitor::value_text(value, spec);
                         Some((label.to_owned(), field(&text, FIELD_BYTES)))
                     })
                     .take(MEASURES)
@@ -908,7 +906,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     said["measures"] = json!(measures);
                 }
                 if let Some(template) = summary["sentence"]["template"].as_str() {
-                    let sentence = crate::engine::watch::fill_values(
+                    let sentence = runs::watch::fill_values(
                         template,
                         &summary["bindings"],
                         &summary["signals"],

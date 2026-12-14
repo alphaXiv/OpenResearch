@@ -33,7 +33,7 @@ pub struct Run {
 }
 
 impl Run {
-    pub(crate) fn new(store: &Store, run: &StoredRun) -> Result<Self> {
+    pub fn new(store: &Store, run: &StoredRun) -> Result<Self> {
         let state = store
             .engine_run_state(&run.id)?
             .filter(|_| compute::handle::is_engine_row(run));
@@ -75,7 +75,7 @@ impl Run {
         })
     }
 
-    pub(crate) fn from_store(store: &Store, stored: &StoredRun) -> Result<Self> {
+    pub fn from_store(store: &Store, stored: &StoredRun) -> Result<Self> {
         let mut run = Self::new(store, stored)?;
         let silent = run
             .result_markdown

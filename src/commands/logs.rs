@@ -90,7 +90,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
         }
         Ok::<_, system::error::Error>(())
     };
-    let ranges = crate::engine::logs::kept_ranges(&system::data_dir::data_dir(), &run.id)?;
+    let ranges = runs::logs::kept_ranges(&system::data_dir::data_dir(), &run.id)?;
     if let Some(tail) = ranges.iter().max_by_key(|range| range.offset) {
         let total = ranges
             .iter()

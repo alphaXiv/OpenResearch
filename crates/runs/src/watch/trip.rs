@@ -286,7 +286,7 @@ fn route(store: &Store, run: &StoredRun) -> Result<()> {
             chats.push(chat);
         }
     }
-    crate::engine::hooks().notices_queued(chats);
+    crate::hooks().notices_queued(chats);
     Ok(())
 }
 
@@ -409,7 +409,7 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
             let raised = store.append_flags(&[flag], now)?;
             if raised.first() == Some(&Raise::Raised) {
                 super::super::monitor::advance(&store, &run.run, now)?;
-                crate::engine::hooks().notices_queued(chats);
+                crate::hooks().notices_queued(chats);
             }
             Ok::<_, system::error::Error>(raised.first().copied())
         })();

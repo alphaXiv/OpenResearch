@@ -23,7 +23,7 @@ impl store::Hooks for Orx {
     }
 
     fn run_held(&self, run_id: &str) -> bool {
-        crate::engine::locks::held(run_id)
+        runs::locks::held(run_id)
     }
 
     fn run_source_digest(&self, backend: &Value) -> Result<Option<String>> {
@@ -46,11 +46,11 @@ impl store::Hooks for Orx {
     }
 
     fn flag_wake(&self, run: &StoredRun, flag: &Value) -> String {
-        crate::engine::flags::wake(run, flag, true)
+        runs::flags::wake(run, flag, true)
     }
 
     fn run_display_status(&self, store: &Store, run: &StoredRun) -> Result<(String, bool)> {
-        let view = crate::engine::run::Run::from_store(store, run)?;
+        let view = runs::run::Run::from_store(store, run)?;
         Ok((
             view.display_status().into_owned(),
             view.cancel_unconfirmed.is_some(),

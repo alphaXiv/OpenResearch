@@ -150,13 +150,12 @@ pub(crate) fn run_notice_request(
                     other.run_id == notice.run_id && other.dedupe == store::INCOMPLETE_SIGNAL_NOTICE
                 })
             {
-                let availability =
-                    crate::engine::monitor::terminal_signal_note(store, &notice.run_id)
-                        .unwrap_or_else(|error| {
-                            Some(format!(
-                                "Could not check final signal collection: {error:#}"
-                            ))
-                        });
+                let availability = runs::monitor::terminal_signal_note(store, &notice.run_id)
+                    .unwrap_or_else(|error| {
+                        Some(format!(
+                            "Could not check final signal collection: {error:#}"
+                        ))
+                    });
                 if let Some(reason) = availability {
                     let body = body.to_mut();
                     body.push_str(store::SIGNAL_AVAILABILITY_PREFIX);
@@ -276,7 +275,7 @@ pub(crate) async fn process_run_notices(
     for run in store.retire_unconfirmed_flag_wakes(None, now_ms())? {
         crate::commands::up::api_v2::flag_changed(run);
     }
-    if let Err(error) = crate::engine::flags::follow_up_flags(&store, now_ms()) {
+    if let Err(error) = runs::flags::follow_up_flags(&store, now_ms()) {
         eprintln!("orx up: run notices: following up flags: {error:#}");
     }
     for session_id in store.pending_run_notice_sessions()? {
@@ -362,7 +361,7 @@ pub(crate) async fn process_run_notices(
 
 pub async fn watch_run_notices(
     chat: Arc<ChatHost>,
-    mut runs: broadcast::Receiver<crate::engine::bus::RunEvent>,
+    mut runs: broadcast::Receiver<runs::bus::RunEvent>,
     data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
 ) {
@@ -372,7 +371,7 @@ pub async fn watch_run_notices(
     loop {
         tokio::select! {
             event = runs.recv() => match event {
-                Ok(crate::engine::bus::RunEvent::Notices { .. })
+                Ok(runs::bus::RunEvent::Notices { .. })
                 | Err(broadcast::error::RecvError::Lagged(_)) => {},
                 Err(broadcast::error::RecvError::Closed) => return,
                 _ => continue,

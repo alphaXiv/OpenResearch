@@ -191,7 +191,7 @@ pub(super) fn project(store: &Store, run: &StoredRun, backend: &str, view: &Valu
         .collect()
 }
 
-pub(crate) fn open_preview(
+pub fn open_preview(
     store: &Store,
     run: &StoredRun,
     path: &str,
@@ -325,13 +325,7 @@ fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-pub(crate) fn describe(
-    glob: &str,
-    gallery: &Value,
-    last: usize,
-    active: bool,
-    run: &str,
-) -> String {
+pub fn describe(glob: &str, gallery: &Value, last: usize, active: bool, run: &str) -> String {
     let images = gallery["items"]
         .as_array()
         .into_iter()

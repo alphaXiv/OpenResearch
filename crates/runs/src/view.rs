@@ -1126,17 +1126,17 @@ pub(crate) fn markup(tree: &Value) -> String {
     lines.join("\n") + "\n"
 }
 
-pub(crate) fn etag(raw: Option<&Value>) -> String {
+pub fn etag(raw: Option<&Value>) -> String {
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(raw.map(Value::to_string).unwrap_or_default().as_bytes());
     format!("\"{}\"", &format!("{digest:x}")[..16])
 }
 
-pub(crate) fn stored(raw: Option<&Value>) -> Option<String> {
+pub fn stored(raw: Option<&Value>) -> Option<String> {
     raw?["view"].as_str().map(str::to_owned)
 }
 
-pub(crate) fn stored_patterns(
+pub fn stored_patterns(
     experiment: &str,
     raw: Option<&Value>,
 ) -> system::error::Result<orx_signals::Config> {
@@ -1162,7 +1162,7 @@ pub(crate) fn run_patterns(
     }
 }
 
-pub(crate) fn stored_plan(
+pub fn stored_plan(
     experiment: &str,
     raw: Option<&Value>,
 ) -> system::error::Result<Vec<orx_signals::Stage>> {
@@ -1284,7 +1284,7 @@ pub(crate) fn config_of(given: &Value, source: &Source, fix: &str) -> Result<Con
     })
 }
 
-pub(crate) fn patterns(
+pub fn patterns(
     given: &Value,
     source: &Source,
     fix: &str,
@@ -1321,7 +1321,7 @@ pub(crate) fn patterns(
 }
 
 #[derive(Debug)]
-pub(crate) enum Refusal {
+pub enum Refusal {
     Missing(String),
     Invalid(String),
     Changed(String),
@@ -1330,13 +1330,13 @@ pub(crate) enum Refusal {
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
-pub(crate) enum ChartEdit {
+pub enum ChartEdit {
     X { log: bool },
     Y { log: bool },
     Smooth { signal: String, weight: Option<f64> },
 }
 
-pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<String, Refusal> {
+pub fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<String, Refusal> {
     let unreadable = || {
         Refusal::Invalid("This chart's view couldn't be read. Reopen the run and try again.".into())
     };
@@ -1413,14 +1413,14 @@ pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<
 
 impl From<system::error::Error> for Refusal {
     fn from(error: system::error::Error) -> Self {
-        if error.is::<crate::engine::resolve::NotFound>() {
+        if error.is::<crate::resolve::NotFound>() {
             return Self::Missing(error.to_string());
         }
         Self::Failed(format!("{error:#}"))
     }
 }
 
-pub(crate) struct Source<'a> {
+pub struct Source<'a> {
     pub file: Option<&'a str>,
     pub patterns: Option<&'a str>,
     pub config: Option<&'a str>,
@@ -1461,10 +1461,10 @@ fn seen_on(
 }
 
 fn experiment_of(store: &store::Store, id: &str) -> Result<store::LocalExperiment, Refusal> {
-    Ok(crate::engine::resolve::resolve_experiment(store, id)?)
+    Ok(crate::resolve::resolve_experiment(store, id)?)
 }
 
-pub(crate) fn described(store: &store::Store, id: &str) -> Result<Value, Refusal> {
+pub fn described(store: &store::Store, id: &str) -> Result<Value, Refusal> {
     experiment_of(store, id)?;
     let raw = store.experiment_monitor_settings(id)?;
     let mut described = view_of(store, id, raw.as_ref())?;
@@ -1511,7 +1511,7 @@ fn view_of(store: &store::Store, id: &str, raw: Option<&Value>) -> Result<Value,
     )
 }
 
-pub(crate) fn set(
+pub fn set(
     store: &store::Store,
     id: &str,
     expected: &str,
@@ -1668,14 +1668,14 @@ pub(crate) fn set(
     Ok(answer)
 }
 
-pub(crate) fn check(
+pub fn check(
     store: &store::Store,
     run: &str,
     markup: Option<&str>,
     folded: Option<&orx_signals::Snapshot>,
     source: &Source,
 ) -> Result<Value, Refusal> {
-    let row = crate::engine::resolve::resolve_run(store, run)?;
+    let row = crate::resolve::resolve_run(store, run)?;
     let experiment = &row.experiment_id;
     let saved = stored(store.experiment_monitor_settings(experiment)?.as_ref());
     let (markup, name, fix) = match markup {
@@ -1768,7 +1768,7 @@ pub(crate) fn check(
     Ok(report)
 }
 
-pub(crate) fn shown(
+pub fn shown(
     run: &store::StoredRun,
     monitor: &Value,
     summary: &Value,
@@ -2673,7 +2673,7 @@ pub(crate) fn instrumentation(
     problems
 }
 
-pub(crate) async fn fold_for_check<F, Fut>(
+pub async fn fold_for_check<F, Fut>(
     id: &str,
     patterns: std::sync::Arc<orx_signals::Patterns>,
     max_bytes: u64,

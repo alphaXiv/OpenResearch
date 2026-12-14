@@ -18,7 +18,7 @@ use system::error::{anyhow, Result};
 
 const LADDER_S: [u64; 5] = [60, 60, 180, 300, 600];
 const MAX_GAP_S: u64 = 1800;
-pub(crate) const MIN_GAP_S: u64 = 120;
+pub const MIN_GAP_S: u64 = 120;
 const RUNS_PER_LOOK: usize = 6;
 const LOOKS_PER_SLOT: usize = 4;
 const TERMINAL_GATE_S: u64 = 60;
@@ -37,7 +37,7 @@ const NOTED: usize = 3;
 const FAMILIES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum Watching {
+pub enum Watching {
     Selected {
         harness: String,
         profile: Option<String>,
@@ -91,14 +91,14 @@ const READING_ROUTES: &str = "Reading which models your agents offer";
 const CATALOG_RETRY: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct WatchRoute {
-    pub(crate) harness: String,
-    pub(crate) profile: Option<String>,
-    pub(crate) model: String,
-    pub(crate) label: String,
+pub struct WatchRoute {
+    pub harness: String,
+    pub profile: Option<String>,
+    pub model: String,
+    pub label: String,
 }
 
-pub(crate) fn route_id(harness: &str, profile: Option<&str>, model: &str) -> String {
+pub fn route_id(harness: &str, profile: Option<&str>, model: &str) -> String {
     json!([harness, profile, model]).to_string()
 }
 
@@ -136,7 +136,7 @@ fn cheap_kind(model: &str) -> Option<&'static str> {
     cheap_name(model).filter(|name| canonical.split('-').any(|part| part == *name))
 }
 
-pub(crate) fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<WatchRoute>>> {
+pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<WatchRoute>>> {
     use agents::model_routes;
 
     let mut catalog = catalog.clone();
@@ -197,7 +197,7 @@ fn known_routes() -> &'static Mutex<Option<Vec<WatchRoute>>> {
     ROUTES.get_or_init(Default::default)
 }
 
-pub(crate) fn remember_routes(catalog: &Value) {
+pub fn remember_routes(catalog: &Value) {
     let routes = Store::open()
         .and_then(|store| store.ui_state())
         .and_then(|ui| watch_routes(catalog, &ui));
@@ -319,7 +319,7 @@ fn unpicked(chat: &StoredChatSession, routes: Option<&[WatchRoute]>) -> Watching
         .map_or(Watching::NeedsPick, WatchRoute::watching)
 }
 
-pub(crate) fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watching> {
+pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watching> {
     if !store.ui_state()?.run_watching {
         return Ok(Watching::Off);
     }
@@ -376,11 +376,11 @@ pub(crate) fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<
 }
 
 #[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
-pub(crate) struct NeedsModel {
+pub struct NeedsModel {
     same: bool,
 }
 
-pub(crate) fn needs_model(store: &Store, chat: &StoredChatSession) -> Result<Option<NeedsModel>> {
+pub fn needs_model(store: &Store, chat: &StoredChatSession) -> Result<Option<NeedsModel>> {
     if !matches!(
         watching_model(store, chat)?,
         Watching::NeedsPick | Watching::Unavailable(_)
@@ -395,7 +395,7 @@ pub(crate) fn needs_model(store: &Store, chat: &StoredChatSession) -> Result<Opt
     }))
 }
 
-pub(crate) fn check_pick(
+pub fn check_pick(
     chat: &StoredChatSession,
     pick: Option<&str>,
     routes: &[WatchRoute],
@@ -409,7 +409,7 @@ pub(crate) fn check_pick(
     }
 }
 
-pub(crate) async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
+pub async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
     for profile in profiles {
         let failures = {
             let known = luna().lock().unwrap_or_else(PoisonError::into_inner);
@@ -441,7 +441,7 @@ pub(crate) async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
     }
 }
 
-pub(crate) fn paced_ms(seconds: u64) -> i64 {
+pub fn paced_ms(seconds: u64) -> i64 {
     system::config::paced(Duration::from_secs(seconds)).as_millis() as i64
 }
 
@@ -771,11 +771,7 @@ async fn instrumentation(
             std::sync::Arc::new(compiled),
             limit,
             |range, expected| {
-                crate::engine::hooks().run_log(
-                    &run.run.id,
-                    range,
-                    expected.or_else(|| ident.clone()),
-                )
+                crate::hooks().run_log(&run.run.id, range, expected.or_else(|| ident.clone()))
             },
         ))
         .await?;
@@ -811,7 +807,7 @@ fn wake() -> &'static tokio::sync::Notify {
     WAKE.get_or_init(tokio::sync::Notify::new)
 }
 
-pub(crate) async fn keep_watching<Agents, Detected>(
+pub async fn keep_watching<Agents, Detected>(
     agents: Agents,
     mut stop: tokio::sync::watch::Receiver<()>,
 ) where
@@ -1109,7 +1105,7 @@ async fn pass(state: &mut State) -> Result<()> {
             }
         }
         tx.commit()?;
-        crate::engine::hooks().notices_queued(notified);
+        crate::hooks().notices_queued(notified);
     }
     start.extend(waiting);
     for chat in start {
@@ -1338,7 +1334,7 @@ async fn read_lines(
         .transpose()
         .map_err(|error| anyhow!("{error}"))?;
     let mut start = from;
-    let mut page = crate::engine::hooks()
+    let mut page = crate::hooks()
         .run_log(
             run,
             ByteRange {
@@ -1350,7 +1346,7 @@ async fn read_lines(
         .await?;
     if let LogPage::Reset { .. } = page {
         start = 0;
-        page = crate::engine::hooks()
+        page = crate::hooks()
             .run_log(run, ByteRange { start, end: max }, None)
             .await?;
     }
@@ -2027,10 +2023,7 @@ fn chat_min_gap<'a>(store: &Store, runs: impl IntoIterator<Item = &'a StoredRun>
     Ok(gap)
 }
 
-pub(crate) fn look_now(
-    store: &Store,
-    run: &StoredRun,
-) -> std::result::Result<LookStarted, LookNow> {
+pub fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<LookStarted, LookNow> {
     let (chat, watching) = match owner(store, run).map_err(LookNow::Failed)? {
         Ok(found) => found,
         Err(watching) => return Err(LookNow::NotWatched(not_watched(&watching))),
@@ -2108,19 +2101,19 @@ pub(crate) fn look_now(
 
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum LookState {
+pub enum LookState {
     Prepared,
     Sent,
 }
 
 #[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct LookStarted {
+pub struct LookStarted {
     look_id: i64,
     state: LookState,
 }
 
-pub(crate) enum LookNow {
+pub enum LookNow {
     NotWatched(String),
     TooSoon(i64),
     Failed(system::error::Error),
@@ -2908,7 +2901,7 @@ async fn take(id: i64) -> Result<()> {
         &results,
         &flags,
     )?;
-    crate::engine::hooks().notices_queued(woken);
+    crate::hooks().notices_queued(woken);
     if let Some(said) = read.notes {
         notes()
             .lock()
@@ -3324,7 +3317,7 @@ pub(crate) fn status_lines(watch: &Value, bindings: &Value, signals: &Value) -> 
     lines
 }
 
-pub(crate) fn fill_values(template: &str, bindings: &Value, signals: &Value) -> String {
+pub fn fill_values(template: &str, bindings: &Value, signals: &Value) -> String {
     filled(template, false, |token| match token {
         reply::Token::Signal(_, name) => {
             super::monitor::value_text(&bindings[name], &signals[name])
@@ -3380,13 +3373,13 @@ fn far_worse(vs: &Value, spec: &Value) -> bool {
 }
 
 #[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
-pub(crate) struct SummaryTemplate {
+pub struct SummaryTemplate {
     template: String,
 }
 
 #[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ChatWatchSummary {
+pub struct ChatWatchSummary {
     look_id: String,
     at: i64,
     run_ids: Vec<String>,
@@ -3396,7 +3389,7 @@ pub(crate) struct ChatWatchSummary {
     summary: Option<SummaryTemplate>,
 }
 
-pub(crate) fn chat_summary(store: &Store, chat: &str) -> Result<Option<ChatWatchSummary>> {
+pub fn chat_summary(store: &Store, chat: &str) -> Result<Option<ChatWatchSummary>> {
     let Some(look) = store
         .chat_watch_looks(chat, 0)?
         .into_iter()

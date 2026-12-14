@@ -39,7 +39,7 @@ pub enum RunEvent {
 pub struct Bus(broadcast::Sender<RunEvent>);
 
 impl Bus {
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self(broadcast::channel(1024).0)
     }
 

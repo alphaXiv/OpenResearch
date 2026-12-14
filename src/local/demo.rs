@@ -758,7 +758,7 @@ fn draw_run(checkpoint: &Path, ended_at: i64) -> Result<()> {
 }
 
 fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> Result<()> {
-    use crate::engine::view::{self, Refusal, Source};
+    use runs::view::{self, Refusal, Source};
 
     let signals = data_root.join("run-signals");
     let checkpoint = signals.join(format!("{RUN_ID}.json"));

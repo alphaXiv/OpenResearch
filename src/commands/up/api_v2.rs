@@ -20,14 +20,14 @@ use super::command::{Agent, Command, Cx, ErrorBody, ErrorDetail};
 use super::runs::{ExperimentPath, RunPath};
 use super::ApiError;
 use super::SessionPath;
-use crate::engine::bus::RunEvent;
-use crate::engine::logs::{kept_log, kept_page};
-pub(crate) use crate::engine::runtime::{Commands, ComputeAction, ComputeArgs, PromptEndpoint};
-use crate::engine::{Engine, Phase};
+use ::runs::bus::RunEvent;
+use ::runs::logs::{kept_log, kept_page};
+pub(crate) use ::runs::runtime::{Commands, ComputeAction, ComputeArgs, PromptEndpoint};
 use axum::http::Method;
 use compute::api::{ByteRange, LogFile, LogPage, WatchedRun};
 use compute::handle::handle_of;
 use compute::handle::Handle;
+use runs::{Engine, Phase};
 use schemars::JsonSchema;
 use store::{Contact, Store, StoredRun};
 use system::error::{anyhow, Context, Result};
@@ -116,7 +116,7 @@ impl Api {
             let store = self.store();
             let mut warnings = crate::local::trackio::launch_warnings(&store, &project, &backend)?;
             warnings.extend(store.get_local_project(&project)?.and_then(|project| {
-                crate::engine::experiments::legacy_root_warning(&project, experiment)
+                ::runs::experiments::legacy_root_warning(&project, experiment)
             }));
             warnings
         };
@@ -141,7 +141,7 @@ impl Api {
     }
 
     fn run(&self, id: &str) -> Result<StoredRun> {
-        crate::engine::resolve::resolve_run(&self.store(), id)
+        ::runs::resolve::resolve_run(&self.store(), id)
     }
 
     fn view(&self, run: &StoredRun) -> Result<Value> {
@@ -263,7 +263,7 @@ async fn run_image(
         let Some(run) = store.get_run(&id)? else {
             return Ok(None);
         };
-        crate::engine::media::open_preview(&store, &run, &query.path, &query.v)
+        ::runs::media::open_preview(&store, &run, &query.path, &query.v)
     })
     .await
     .context("Couldn't read the run image")??;
@@ -307,7 +307,7 @@ impl Command for Look {
     const PATH: &'static str = "/api/runs/{id}/look";
     type Path = RunPath;
     type Input = ();
-    type Output = crate::engine::watch::LookStarted;
+    type Output = ::runs::watch::LookStarted;
     type Error = RunError;
 
     fn status(_: &Self::Output) -> StatusCode {
@@ -319,19 +319,19 @@ impl Command for Look {
         RunPath { id }: RunPath,
         (): (),
     ) -> std::result::Result<Self::Output, RunError> {
-        use crate::engine::watch::LookNow;
+        use ::runs::watch::LookNow;
         let api = installed()?.clone();
         tokio::task::spawn_blocking(move || {
             let store = Store::open_at(api.data_dir.clone())?;
             let run = store
                 .get_run(&id)?
                 .ok_or_else(|| super::not_found(&format!("Run {id}")))?;
-            match crate::engine::watch::look_now(&store, &run) {
+            match ::runs::watch::look_now(&store, &run) {
                 Ok(look) => Ok(look),
                 Err(LookNow::TooSoon(at)) => Err(RunError::TooSoon {
                     error: format!(
                         "The next look can start at {}.",
-                        crate::engine::monitor::clock_text(at)
+                        ::runs::monitor::clock_text(at)
                     ),
                     not_before: at,
                 }),
@@ -534,7 +534,7 @@ impl Filter {
     fn rows(&self, api: &Api) -> Result<Vec<StoredRun>> {
         let store = Store::open_at(api.data_dir.clone())?;
         if let Some(id) = &self.experiment {
-            crate::engine::resolve::resolve_experiment(&store, id)?;
+            ::runs::resolve::resolve_experiment(&store, id)?;
         }
         if let Some(id) = &self.project {
             crate::local::resolve::resolve_project(&store, id)?;
@@ -580,7 +580,7 @@ impl Command for CreateRun {
     async fn handle(cx: Cx, (): (), mut args: crate::ExpRunArgs) -> ApiResult<LaunchedRun> {
         let caller = cx.caller()?;
         let api = installed()?;
-        let experiment = crate::engine::resolve::resolve_experiment(&api.store(), &args.exp_id)?;
+        let experiment = ::runs::resolve::resolve_experiment(&api.store(), &args.exp_id)?;
         args.chat_session_id = caller.chat_session_id;
         let (id, backend, warnings) = api
             .launch(&experiment, args)
@@ -693,7 +693,7 @@ impl Command for ExperimentStatus {
         let scheduler = query.scheduler;
         let mut status = super::blocking_api(move || {
             let store = Store::open_at(api.data_dir.clone())?;
-            let experiment = crate::engine::resolve::resolve_experiment(&store, &id)?;
+            let experiment = ::runs::resolve::resolve_experiment(&store, &id)?;
             let parent_branch = match &experiment.parent_experiment_id {
                 Some(parent) => store
                     .get_local_experiment(parent)?
@@ -719,10 +719,10 @@ impl Command for ExperimentStatus {
                     .or_else(|| rows.first()),
             };
             let (monitor, monitor_error) = match selected {
-                Some(run) => match crate::engine::monitor::monitor(&store, run) {
-                    Ok((_, monitor)) => (crate::engine::monitor::bounded(monitor), None),
+                Some(run) => match ::runs::monitor::monitor(&store, run) {
+                    Ok((_, monitor)) => (::runs::monitor::bounded(monitor), None),
                     Err(cause) => (
-                        crate::engine::monitor::offline(&store, run, system::now_ms())?,
+                        ::runs::monitor::offline(&store, run, system::now_ms())?,
                         Some(format!("{cause:#}")),
                     ),
                 },
@@ -733,7 +733,7 @@ impl Command for ExperimentStatus {
                 .map(|row| super::ApiRun::new(&store, row))
                 .collect::<Result<Vec<_>>>()?;
             if let (Some(run), Some(row)) = (runs.first_mut(), rows.first()) {
-                run.run = crate::engine::run::Run::from_store(&store, row)?;
+                run.run = ::runs::run::Run::from_store(&store, row)?;
             }
             Ok(StatusView {
                 experiment,
@@ -826,7 +826,7 @@ impl Command for Wake {
                     format!("The current chat session {session_id} no longer exists."),
                 ));
             }
-            crate::engine::resolve::resolve_experiment(&store, &id)?;
+            ::runs::resolve::resolve_experiment(&store, &id)?;
             let run = store.latest_run_for_experiment(&id)?.ok_or_else(|| {
                 ApiError(
                     StatusCode::CONFLICT,
@@ -841,7 +841,7 @@ impl Command for Wake {
                 if !store::is_terminal_status(&run.status) {
                     WakeOutcome::Scheduled
                 } else {
-                    let body = crate::engine::notify::terminal_notice_body(&store, &run)?;
+                    let body = ::runs::notify::terminal_notice_body(&store, &run)?;
                     let terminal = store::TERMINAL;
                     if store
                         .insert_run_notice(&run.id, session_id, terminal, terminal, &body, now)?
@@ -1032,17 +1032,15 @@ impl Command for Revise {
             ));
         };
         store.record_revision(&id, &turn)?;
-        crate::engine::monitor::advance(&store, &run, system::now_ms())?;
+        ::runs::monitor::advance(&store, &run, system::now_ms())?;
         drop(store);
         let state = api.store().engine_run_state(&id)?;
-        api.engine
-            .bus
-            .publish(crate::engine::bus::RunEvent::Changed {
-                run_id: id.clone(),
-                phase: Phase::Cancelled,
-                contact: state.map_or(store::Contact::Live, |state| state.contact),
-                cancelling: false,
-            });
+        api.engine.bus.publish(::runs::bus::RunEvent::Changed {
+            run_id: id.clone(),
+            phase: Phase::Cancelled,
+            contact: state.map_or(store::Contact::Live, |state| state.contact),
+            cancelling: false,
+        });
         let run = api.run(&id)?;
         let revising = api.store().run_revising(&run)?;
         Ok(Revised {
@@ -1067,7 +1065,7 @@ async fn choose(
     chat: Option<&str>,
     request: FlagRequest,
 ) -> std::result::Result<(Value, StoredRun), ApiError> {
-    use crate::engine::flags;
+    use ::runs::flags;
     let run = api.run(id)?;
     let flag_id = request.flag_id.trim();
     let choice = request.choice.as_str();
@@ -1127,17 +1125,15 @@ async fn choose(
         let Some(touched) = &store.get_run(&touched.id)? else {
             continue;
         };
-        crate::engine::monitor::advance(&store, touched, now)?;
+        ::runs::monitor::advance(&store, touched, now)?;
         let state = store.engine_run_state(&touched.id)?;
         let phase = Phase::parse(&touched.status).unwrap_or(Phase::Running);
-        api.engine
-            .bus
-            .publish(crate::engine::bus::RunEvent::Changed {
-                run_id: touched.id.clone(),
-                phase,
-                contact: state.map_or(store::Contact::Live, |state| state.contact),
-                cancelling: choice == "stop" && touched.id == id,
-            });
+        api.engine.bus.publish(::runs::bus::RunEvent::Changed {
+            run_id: touched.id.clone(),
+            phase,
+            contact: state.map_or(store::Contact::Live, |state| state.contact),
+            cancelling: choice == "stop" && touched.id == id,
+        });
     }
     let run = store
         .get_run(id)?
@@ -1167,7 +1163,7 @@ fn plan_choice(
     chat: Option<&str>,
     request: &FlagRequest,
 ) -> std::result::Result<Option<(Vec<store::FlagChoice>, Vec<StoredRun>)>, ApiError> {
-    use crate::engine::flags;
+    use ::runs::flags;
     let id = run.id.as_str();
     let exp = &run.experiment_id;
     let all = flags::read(store, run)?;
@@ -1650,8 +1646,8 @@ pub(crate) struct LogQuery {
     pub(crate) ident: Option<String>,
 }
 
-fn view_answer(answer: std::result::Result<Value, crate::engine::view::Refusal>) -> Response {
-    use crate::engine::view::Refusal;
+fn view_answer(answer: std::result::Result<Value, ::runs::view::Refusal>) -> Response {
+    use ::runs::view::Refusal;
     match answer {
         Ok(body) => {
             let etag = body["etag"].as_str().unwrap_or_default().to_owned();
@@ -1673,19 +1669,17 @@ fn view_answer(answer: std::result::Result<Value, crate::engine::view::Refusal>)
 }
 
 async fn blocking_view(
-    work: impl FnOnce() -> std::result::Result<Value, crate::engine::view::Refusal> + Send + 'static,
+    work: impl FnOnce() -> std::result::Result<Value, ::runs::view::Refusal> + Send + 'static,
 ) -> Response {
     match tokio::task::spawn_blocking(work).await {
         Ok(answer) => view_answer(answer),
-        Err(cause) => view_answer(Err(crate::engine::view::Refusal::Failed(cause.to_string()))),
+        Err(cause) => view_answer(Err(::runs::view::Refusal::Failed(cause.to_string()))),
     }
 }
 
 async fn view(State(api): State<Arc<Api>>, Path(id): Path<String>) -> Response {
-    blocking_view(move || {
-        crate::engine::view::described(&Store::open_at(api.data_dir.clone())?, &id)
-    })
-    .await
+    blocking_view(move || ::runs::view::described(&Store::open_at(api.data_dir.clone())?, &id))
+        .await
 }
 
 #[derive(Default, Deserialize)]
@@ -1713,15 +1707,15 @@ fn save_view(
     id: &str,
     expected: Option<&str>,
     body: ViewBody,
-) -> std::result::Result<Value, crate::engine::view::Refusal> {
+) -> std::result::Result<Value, ::runs::view::Refusal> {
     let store = api.store();
-    let current = crate::engine::view::etag(store.experiment_monitor_settings(id)?.as_ref());
-    let source = crate::engine::view::Source {
+    let current = ::runs::view::etag(store.experiment_monitor_settings(id)?.as_ref());
+    let source = ::runs::view::Source {
         file: body.file.as_deref(),
         patterns: body.pattern_file.as_deref(),
         config: body.config_file.as_deref(),
     };
-    let saved = crate::engine::view::set(
+    let saved = ::runs::view::set(
         &store,
         id,
         expected.unwrap_or(&current),
@@ -1737,7 +1731,7 @@ fn save_view(
         Ok(runs) => {
             let now = system::now_ms();
             for run in runs {
-                if let Err(error) = crate::engine::monitor::advance(&store, &run, now) {
+                if let Err(error) = ::runs::monitor::advance(&store, &run, now) {
                     eprintln!("orx up: run {} after its view changed: {error:#}", run.id);
                 }
             }
@@ -1753,7 +1747,7 @@ struct ChartEditBody {
     markup: String,
     is_default: bool,
     block: usize,
-    edit: crate::engine::view::ChartEdit,
+    edit: ::runs::view::ChartEdit,
 }
 
 async fn edit_chart(
@@ -1761,7 +1755,7 @@ async fn edit_chart(
     Path(id): Path<String>,
     Json(body): Json<ChartEditBody>,
 ) -> Response {
-    use crate::engine::{monitor, view};
+    use runs::{monitor, view};
     use view::Refusal;
 
     blocking_view(move || {
@@ -1833,7 +1827,7 @@ async fn show_view(
     caller: super::caller::Caller,
     Path(id): Path<String>,
 ) -> Response {
-    use crate::engine::view::Refusal;
+    use ::runs::view::Refusal;
     let reading = api.clone();
     let shown = move || {
         let chat = caller.chat_session_id.as_deref().ok_or_else(|| {
@@ -1875,7 +1869,7 @@ async fn show_view(
 }
 
 async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) -> Response {
-    use crate::engine::view::Refusal;
+    use ::runs::view::Refusal;
     let body = Arc::new(body);
     let (given, run) = (body.clone(), id.clone());
     let reading = api.clone();
@@ -1884,7 +1878,7 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
         let row = store
             .get_run(&run)?
             .ok_or_else(|| Refusal::Missing(format!("Run {run} not found.")))?;
-        let source = crate::engine::view::Source {
+        let source = ::runs::view::Source {
             file: given.file.as_deref(),
             patterns: given.pattern_file.as_deref(),
             config: None,
@@ -1897,16 +1891,12 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
             Some(list) => list.clone(),
             None => {
                 let raw = store.experiment_monitor_settings(&row.experiment_id)?;
-                json!(
-                    crate::engine::view::stored_patterns(&row.experiment_id, raw.as_ref())?
-                        .patterns
-                )
+                json!(::runs::view::stored_patterns(&row.experiment_id, raw.as_ref())?.patterns)
             }
         };
-        let patterns = crate::engine::view::patterns(&list, &source, &fix)?.1;
+        let patterns = ::runs::view::patterns(&list, &source, &fix)?.1;
         let generation = if show && patterns.is_some() {
-            crate::engine::monitor::checkpoint(&store, &run)?
-                .map(|snapshot| snapshot.generation.clone())
+            ::runs::monitor::checkpoint(&store, &run)?.map(|snapshot| snapshot.generation.clone())
         } else {
             None
         };
@@ -1920,11 +1910,8 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
     };
     let mut pattern_error = None;
     let folded = match patterns {
-        Some(patterns) => match crate::engine::view::fold_for_check(
-            &id,
-            patterns,
-            CHECK_BYTES,
-            |range, expected| {
+        Some(patterns) => {
+            match ::runs::view::fold_for_check(&id, patterns, CHECK_BYTES, |range, expected| {
                 let (api, id) = (&api, &id);
                 async move {
                     match read_log(api, id, range, expected).await {
@@ -1936,21 +1923,22 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
                         Err(ApiError(_, message)) => Err(anyhow!("{message}")),
                     }
                 }
-            },
-        )
-        .await
-        {
-            Ok(folded) => Some(folded),
-            Err(error) => {
-                let message =
-                    format!("Run {id}'s log could not be read to check its patterns: {error:#}");
-                if !show {
-                    return view_answer(Err(Refusal::Failed(message)));
+            })
+            .await
+            {
+                Ok(folded) => Some(folded),
+                Err(error) => {
+                    let message = format!(
+                        "Run {id}'s log could not be read to check its patterns: {error:#}"
+                    );
+                    if !show {
+                        return view_answer(Err(Refusal::Failed(message)));
+                    }
+                    pattern_error = Some(message);
+                    None
                 }
-                pattern_error = Some(message);
-                None
             }
-        },
+        }
         None => None,
     };
     blocking_view(move || {
@@ -1959,15 +1947,15 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
             let run = store.get_run(&id)?
                 .ok_or_else(|| Refusal::Missing(format!("Run {id} not found.")))?;
             let raw = store.experiment_monitor_settings(&run.experiment_id)?;
-            let (projection, monitor) = crate::engine::monitor::monitor(&store, &run)?;
+            let (projection, monitor) = ::runs::monitor::monitor(&store, &run)?;
 
             let kept = if projection.snapshot().is_none() {
-                crate::engine::monitor::checkpoint(&store, &id)?
+                ::runs::monitor::checkpoint(&store, &id)?
             } else { None };
             let snapshot = projection.snapshot().or(kept.as_deref());
-            let configured = crate::engine::view::stored_plan(&run.experiment_id, raw.as_ref())?;
+            let configured = ::runs::view::stored_plan(&run.experiment_id, raw.as_ref())?;
             let plan = snapshot.and_then(|snapshot| snapshot.plan.as_deref()).unwrap_or(&configured);
-            let pattern_hash = crate::engine::view::stored_patterns(&run.experiment_id, raw.as_ref())?.hash();
+            let pattern_hash = ::runs::view::stored_patterns(&run.experiment_id, raw.as_ref())?.hash();
             let folded = folded.as_ref().filter(|folded| {
                 let log_changed = generation.as_deref() != snapshot.map(|snapshot| snapshot.generation.as_str());
                 if log_changed {
@@ -1980,17 +1968,17 @@ async fn inspect_view(api: Arc<Api>, id: String, body: CheckBody, show: bool) ->
             if store.experiment_monitor_settings(&run.experiment_id)? != raw {
                 return Err(Refusal::Changed(format!("The view changed while reading it. Run `orx exp view show {id}` again.")));
             }
-            let text = crate::engine::view::shown(
+            let text = ::runs::view::shown(
                 &run, &monitor, projection.summary(), plan, folded, pattern_error.as_deref(),
             );
             return Ok(json!({"text": text}));
         }
-        let source = crate::engine::view::Source {
+        let source = ::runs::view::Source {
             file: body.file.as_deref(),
             patterns: body.pattern_file.as_deref(),
             config: None,
         };
-        crate::engine::view::check(
+        ::runs::view::check(
             &store,
             &id,
             body.markup.as_deref(),
@@ -2019,7 +2007,7 @@ async fn monitor(
         let Some(run) = store.get_run(&id)? else {
             return Ok(None);
         };
-        crate::engine::monitor::monitor(&store, &run).map(Some)
+        ::runs::monitor::monitor(&store, &run).map(Some)
     })
     .await;
     let (projection, monitor) = match read {
@@ -2036,12 +2024,8 @@ async fn monitor(
     };
     let etag = projection.etag();
     if let Some(name) = query.series {
-        let page = crate::engine::monitor::series_page(
-            &monitor,
-            &name,
-            query.after,
-            query.limit.unwrap_or(2048),
-        );
+        let page =
+            ::runs::monitor::series_page(&monitor, &name, query.after, query.limit.unwrap_or(2048));
         return match page {
             Some(page) => ([(axum::http::header::ETAG, etag)], Json(page)).into_response(),
             None => ApiError(
@@ -2057,7 +2041,7 @@ async fn monitor(
     {
         return (StatusCode::NOT_MODIFIED, [(axum::http::header::ETAG, etag)]).into_response();
     }
-    let body = crate::engine::monitor::bounded(monitor);
+    let body = ::runs::monitor::bounded(monitor);
     ([(axum::http::header::ETAG, etag)], Json(body)).into_response()
 }
 
@@ -2183,7 +2167,7 @@ impl Command for ReadLog {
         let api = installed()?.clone();
         super::blocking_api(move || {
             let store = Store::open_at(api.data_dir.clone())?;
-            let run = crate::engine::resolve::resolve_run(&store, &id)?;
+            let run = ::runs::resolve::resolve_run(&store, &id)?;
             if let Some(chat) = &caller.chat_session_id {
                 if store::is_terminal_status(&run.status)
                     && !store.collection_pending(&run.id, store::CollectionKind::Log)?
@@ -2331,9 +2315,7 @@ async fn read_log(
         .map(|state| state.since_ms)
         .filter(|since| *since > 0)
         .unwrap_or_else(system::now_ms);
-    let host = crate::engine::run::run_host(&api.store(), &run)
-        .ok()
-        .flatten();
+    let host = ::runs::run::run_host(&api.store(), &run).ok().flatten();
     Ok(Err(Unavailable {
         host,
         since,

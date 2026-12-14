@@ -1,5 +1,5 @@
-use crate::engine::runtime::Key;
-use crate::engine::{Backend, ByteRange, FileIdent, LogFile, LogPage, WatchedRun};
+use crate::runtime::Key;
+use crate::{Backend, ByteRange, FileIdent, LogFile, LogPage, WatchedRun};
 use compute::adapters::local::signals::{
     configure, load, note_replaced, publish as publish_snapshot, validate_run,
 };
@@ -48,7 +48,7 @@ pub(crate) fn publish(path: &Path, snapshot: &Snapshot) -> std::io::Result<bool>
         .is_some_and(|held| held.generation != snapshot.generation);
     let Some(mut held) = held.filter(|held| knows_less(snapshot, held)) else {
         publish_snapshot(path, snapshot)?;
-        crate::engine::monitor::hand_over(path, snapshot);
+        crate::monitor::hand_over(path, snapshot);
         if rebuilt || !rebuilding(snapshot) {
             remove_staging(&staging)?;
         }
@@ -64,7 +64,7 @@ pub(crate) fn publish(path: &Path, snapshot: &Snapshot) -> std::io::Result<bool>
     }
     if held != before {
         publish_snapshot(path, &held)?;
-        crate::engine::monitor::hand_over(path, &held);
+        crate::monitor::hand_over(path, &held);
     }
     if finished(snapshot) {
         remove_staging(&staging)?;

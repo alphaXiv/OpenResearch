@@ -1,25 +1,25 @@
 pub mod bus;
-pub(crate) mod estimate;
+pub mod estimate;
 pub mod experiments;
-pub(crate) mod flags;
+pub mod flags;
 mod hooks;
 mod ledger;
 pub mod locks;
 pub mod logs;
-pub(crate) mod media;
-pub(crate) mod monitor;
+pub mod media;
+pub mod monitor;
 pub mod notify;
 pub mod process;
 pub mod reconcile;
 pub mod resolve;
-pub(crate) mod rules;
+pub mod rules;
 pub mod run;
 pub mod runtime;
-pub(crate) mod signals;
+pub mod signals;
 pub mod spend;
 pub mod submit;
-pub(crate) mod view;
-pub(crate) mod watch;
+pub mod view;
+pub mod watch;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -43,7 +43,7 @@ pub use hooks::{install_hooks, Hooks};
 
 pub static LABELS: std::sync::LazyLock<std::collections::HashMap<String, String>> =
     std::sync::LazyLock::new(|| {
-        serde_json::from_str(include_str!("../../ui/messages/en.json"))
+        serde_json::from_str(include_str!("../../../ui/messages/en.json"))
             .expect("English message catalog")
     });
 

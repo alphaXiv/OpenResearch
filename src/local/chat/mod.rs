@@ -2134,7 +2134,7 @@ impl ChatHost {
             } else {
                 if !continuation && turn.flag_input.is_none() {
                     if let Some(current) = store.get_chat_session(session_id)? {
-                        flags.extend(crate::engine::flags::carry_cut_flags(
+                        flags.extend(runs::flags::carry_cut_flags(
                             &store,
                             &current,
                             &turn.client_turn_id,
@@ -2143,9 +2143,8 @@ impl ChatHost {
                     }
                 }
                 if !flags.is_empty() {
-                    turn.flag_input = Some(crate::engine::flags::batch_text(
-                        flags.iter().map(String::as_str),
-                    ));
+                    turn.flag_input =
+                        Some(runs::flags::batch_text(flags.iter().map(String::as_str)));
                 }
                 let mut ctx = turn_ctx_from_stored(
                     self.turns.clone(),
