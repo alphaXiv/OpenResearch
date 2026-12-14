@@ -1,4 +1,5 @@
 import { LogPageUnavailable } from "./logWindow";
+import { commands, type Commands, type ProjectView } from "./api.gen";
 
 import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
@@ -49,27 +50,7 @@ export class FileChangedError extends Error {
   }
 }
 
-export interface Project {
-  id: string;
-  name: string;
-  slug: string;
-  githubOwner: string;
-  githubRepo: string;
-  baselineBranch: string;
-  repoPath: string;
-  path: string;
-  githubEnabled: boolean;
-  githubUrl?: string | null;
-  scratch?: boolean;
-  unnamed?: boolean;
-  artifactsDir: string;
-  filesDir?: string;
-  runCommand?: string | null;
-  paperId?: string | null;
-  icon?: ProjectIcon;
-  createdAt: number;
-  updatedAt: number;
-}
+export type Project = Omit<ProjectView, "icon"> & { icon?: ProjectIcon };
 
 export interface Experiment {
   id: string;
@@ -2132,6 +2113,36 @@ export function createApi(
       body: JSON.stringify(body),
     }).then((r) => json<T>(r));
 
+  function send(method: string, template: string, params: unknown, input: unknown, signal?: AbortSignal): Promise<unknown> {
+    const entries = (value: unknown): [string, unknown][] => (typeof value === "object" && value !== null ? Object.entries(value) : []);
+    const values = new Map(entries(params));
+    const path = template.replace(/\{\*?(\w+)\}/g, (_, key: string) => {
+      const value = values.get(key);
+      if (typeof value !== "string" && typeof value !== "number") throw new Error(`${template} needs ${key}`);
+      return encodeURIComponent(value);
+    });
+    if (method === "GET") {
+      const query = new URLSearchParams();
+      for (const [key, value] of entries(input)) {
+        if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") query.set(key, String(value));
+      }
+      return get(query.size ? `${path}?${query}` : path, signal);
+    }
+    return writeResponse(path, {
+      method,
+      signal,
+      headers: input === null ? {} : { "content-type": "application/json" },
+      body: input === null ? undefined : JSON.stringify(input),
+    }).then((r) => json(r));
+  }
+
+  const call = <K extends keyof typeof commands>(
+    name: K,
+    params: Commands[K]["params"],
+    input: Commands[K]["input"],
+    signal?: AbortSignal,
+  ) => send(commands[name].method, commands[name].path, params, input, signal) as Promise<Commands[K]["output"]>;
+
   const projectFileUrl = (
     projectId: string,
     path: string,
@@ -2177,7 +2188,7 @@ export function createApi(
     url(`/api/chat/attachments/${name.split("/").map(encodeURIComponent).join("/")}`);
 
   const listProjects = (signal?: AbortSignal) =>
-    get<{ projects: Project[] }>("/api/projects", signal).then((r) => r.projects);
+    call("projects.list", null, null, signal).then((r) => r.projects as Project[]);
 
   const listProjectActivity = (signal?: AbortSignal) =>
     get<{ activity: ProjectActivity[] }>("/api/projects/activity", signal).then((r) => r.activity);

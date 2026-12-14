@@ -41,6 +41,7 @@ pub(crate) mod agent_tools;
 pub(crate) mod announcement;
 pub(crate) mod api_v2;
 pub(crate) mod caller;
+pub(crate) mod command;
 pub(crate) mod compute_settings;
 mod gpus;
 mod harness_setup;
@@ -1052,14 +1053,13 @@ fn router(
     reach: up_remote::Reach,
 ) -> Router {
     let app = Router::new()
-        .route("/api/health", get(health))
         .route("/api/search", get(search::search))
         .route("/api/file-manager", get(file_manager))
         .route("/api/onboarding/complete", post(complete_onboarding))
         .route("/api/project-path/status", get(project_path_status))
         .route("/api/project-path/pick", post(pick_project_folder))
         .route("/api/git/install", post(install_git))
-        .route("/api/projects", get(list_projects).post(create_project))
+        .route("/api/projects", post(create_project))
         .route(
             "/api/projects/starter-prompts/prewarm",
             post(prewarm_starter_prompts),
@@ -1614,7 +1614,7 @@ fn router(
     } else {
         app
     };
-    let app = app
+    let app = command::mount(app)
         .fallback(spa)
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .with_state(state);
@@ -1773,6 +1773,20 @@ impl std::fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
+impl schemars::JsonSchema for ApiError {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ApiError".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "object",
+            "properties": { "error": { "type": "string" } },
+            "required": ["error"],
+        })
+    }
+}
+
 const DB_BUSY: &str = "OpenResearch's database is busy. Try again in a moment.";
 
 impl From<system::error::Error> for ApiError {
@@ -1912,13 +1926,38 @@ fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Value> {
     }
 }
 
-async fn health(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({
-        "ok": true,
-        "version": env!("CARGO_PKG_VERSION"),
-        "dashboardProtocol": crate::commands::up_remote::DASHBOARD_PROTOCOL,
-        "instanceId": state.remote_instance_id,
-    }))
+struct Health;
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct HealthOutput {
+    ok: bool,
+    version: &'static str,
+    dashboard_protocol: u32,
+    instance_id: Option<String>,
+}
+
+impl command::Command for Health {
+    const NAME: &'static str = "health";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/health";
+    type Path = ();
+    type Input = ();
+    type Output = HealthOutput;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<HealthOutput, ApiError> {
+        Ok(HealthOutput {
+            ok: true,
+            version: env!("CARGO_PKG_VERSION"),
+            dashboard_protocol: crate::commands::up_remote::DASHBOARD_PROTOCOL,
+            instance_id: cx.state.remote_instance_id,
+        })
+    }
 }
 
 async fn file_manager(
@@ -2367,10 +2406,57 @@ fn project_json_with_artifacts_dir(p: &store::LocalProject, artifacts_dir: Strin
     v
 }
 
-async fn list_projects() -> ApiResult {
-    let projects = Store::open()?.list_local_projects()?;
-    let projects: Vec<Value> = projects.iter().map(project_json).collect();
-    Ok(Json(json!({ "projects": projects })))
+struct ListProjects;
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct ProjectView {
+    #[serde(flatten)]
+    project: store::LocalProject,
+    artifacts_dir: String,
+    files_dir: String,
+    path: String,
+    github_enabled: bool,
+    scratch: bool,
+    unnamed: bool,
+    github_url: Option<String>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct ProjectList {
+    projects: Vec<ProjectView>,
+}
+
+impl command::Command for ListProjects {
+    const NAME: &'static str = "projects.list";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/projects";
+    const AGENT: command::Agent = command::Agent::CLI;
+    type Path = ();
+    type Input = ();
+    type Output = ProjectList;
+    type Error = ApiError;
+
+    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<ProjectList, ApiError> {
+        let projects = Store::open()?
+            .list_local_projects()?
+            .into_iter()
+            .map(|project| {
+                let dir = local::files::files_dir_display(&project);
+                ProjectView {
+                    artifacts_dir: dir.clone(),
+                    files_dir: dir,
+                    path: project.repo_path.clone(),
+                    github_enabled: project.github_enabled(),
+                    scratch: project.is_scratch(),
+                    unnamed: project.is_unnamed_scratch(),
+                    github_url: project.github_url(),
+                    project,
+                }
+            })
+            .collect();
+        Ok(ProjectList { projects })
+    }
 }
 
 async fn list_project_activity(State(state): State<AppState>) -> ApiResult {

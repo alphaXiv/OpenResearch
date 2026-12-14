@@ -1,0 +1,198 @@
+{
+  "commands": [
+    {
+      "name": "health",
+      "method": "GET",
+      "path": "/api/health",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/HealthOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.list",
+      "method": "GET",
+      "path": "/api/projects",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    }
+  ],
+  "$defs": {
+    "ApiError": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ]
+    },
+    "HealthOutput": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        },
+        "dashboardProtocol": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "instanceId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "version",
+        "dashboardProtocol"
+      ]
+    },
+    "ProjectList": {
+      "type": "object",
+      "properties": {
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectView"
+          }
+        }
+      },
+      "required": [
+        "projects"
+      ]
+    },
+    "ProjectView": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "slug": {
+          "type": "string"
+        },
+        "githubOwner": {
+          "type": "string"
+        },
+        "githubRepo": {
+          "type": "string"
+        },
+        "githubSyncEnabled": {
+          "type": "boolean"
+        },
+        "baselineBranch": {
+          "type": "string"
+        },
+        "repoPath": {
+          "type": "string"
+        },
+        "runCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paperId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": true,
+        "proposal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "artifactsDir": {
+          "type": "string"
+        },
+        "filesDir": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "githubEnabled": {
+          "type": "boolean"
+        },
+        "scratch": {
+          "type": "boolean"
+        },
+        "unnamed": {
+          "type": "boolean"
+        },
+        "githubUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "slug",
+        "githubOwner",
+        "githubRepo",
+        "githubSyncEnabled",
+        "baselineBranch",
+        "repoPath",
+        "createdAt",
+        "updatedAt",
+        "artifactsDir",
+        "filesDir",
+        "path",
+        "githubEnabled",
+        "scratch",
+        "unnamed"
+      ]
+    }
+  }
+}

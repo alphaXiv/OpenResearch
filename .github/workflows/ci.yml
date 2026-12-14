@@ -175,6 +175,10 @@ jobs:
         env:
           CARGO_INCREMENTAL: 1
         run: node e2e/run.ts
+      - name: Generated API client is current
+        run: |
+          target/debug/orx --no-telemetry schema | diff -u ui/src/api.schema.json -
+          node ui/scripts/api-gen.mjs --check
       - name: Source builds disable production telemetry
         run: test "$(target/debug/orx --no-telemetry version --build-channel)" = "development"
       - name: Upload the report

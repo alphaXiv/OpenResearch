@@ -186,6 +186,10 @@ enum Command {
     /// Internal: writes what orx gives agents as JSON, for `scripts/agent-surface.mjs`.
     #[command(name = "agent-surface", hide = true)]
     AgentSurface { out: std::path::PathBuf },
+
+    /// Internal: prints the dashboard API's commands, events and errors as JSON Schema, for `ui/scripts/api-gen.mjs`.
+    #[command(name = "schema", hide = true)]
+    Schema,
 }
 
 #[derive(Args, Debug)]
@@ -1767,6 +1771,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::PublishBranch(_) => "publish-branch",
         Command::RemoteHost(_) => "remote-host",
         Command::AgentSurface { .. } => "agent-surface",
+        Command::Schema => "schema",
     }
 }
 
@@ -1844,6 +1849,7 @@ async fn dispatch(command: Command) -> system::error::Result<()> {
         Command::PublishBranch(_) => unreachable!("handled before dispatch"),
         Command::RemoteHost(_) => unreachable!("handled before dispatch"),
         Command::AgentSurface { out } => local::agent_surface::write(&out),
+        Command::Schema => commands::up::command::print_schema(),
     }
 }
 

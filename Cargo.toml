@@ -31,7 +31,8 @@ same-file = "1.0"
 # The Keychain item that keeps a saved SSH password (crates/system/src/keychain.rs). Already in the tree via rustls-native-certs.
 security-framework = "3"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+schemars = "1.2"
+serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
 uuid = { version = "1", features = ["v4", "v5"] }
@@ -110,6 +111,7 @@ reqwest.workspace = true
 clap = { version = "4", features = ["derive"] }
 serde.workspace = true
 serde_json.workspace = true
+schemars.workspace = true
 toml = "0.8"
 anyhow.workspace = true
 dirs.workspace = true
