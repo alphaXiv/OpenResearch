@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::{HostStore, StoreExt};
 use std::collections::HashMap;
 use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -267,6 +267,7 @@ impl Runtime {
                     #[cfg(unix)]
                     sharing_home: crate::config::home_dir(),
                     askpass_executable: crate::paths::spawnable_exe()?,
+                    helpers: Arc::new(crate::jobs::ssh::EngineHelpers),
                 },
                 Store::open_at(self.data_dir.clone())?,
                 self.clock.clone(),

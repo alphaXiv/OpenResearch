@@ -4,7 +4,6 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::import;
-use crate::engine::transport::{AuthState, HostState, Status};
 use crate::error::Result;
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 pub(crate) use orx_account::reports::Reports;
@@ -64,11 +63,6 @@ pub(crate) trait StoreExt: Sized {
     fn set_project_workspace_state(&self, id: &str, workspace: &WorkspaceState) -> Result<bool>;
     fn count_active_runs(&self) -> Result<usize>;
     fn admit_flag_wakes(&self, chat: &str, turn: &str, now: i64) -> Result<Vec<String>>;
-    fn host_auth(&self, alias: &str) -> Result<AuthState>;
-    fn save_host_auth(&self, alias: &str, state: &AuthState) -> Result<()>;
-    fn host_roots(&self) -> Result<Vec<(String, String, HostState)>>;
-    fn host_root(&self, alias: &str, root: &str) -> Result<Option<HostState>>;
-    fn save_host_root(&self, alias: &str, root: &str, state: &HostState) -> Result<()>;
     fn update_chat_turn_progress(
         &self,
         id: &str,
@@ -186,51 +180,6 @@ impl StoreExt for Store {
         self.admit_flag_wakes_with(chat, turn, now, |run, body| {
             crate::engine::flags::wake(run, body, true)
         })
-    }
-
-    fn host_auth(&self, alias: &str) -> Result<AuthState> {
-        Ok(self
-            .host_auth_json(alias)?
-            .map(serde_json::from_value)
-            .transpose()?
-            .unwrap_or_default())
-    }
-
-    fn save_host_auth(&self, alias: &str, state: &AuthState) -> Result<()> {
-        self.save_host_auth_json(alias, serde_json::to_value(state)?)
-    }
-
-    fn host_roots(&self) -> Result<Vec<(String, String, HostState)>> {
-        self.host_roots_json()?
-            .into_iter()
-            .map(|(alias, root, state, auth)| {
-                let mut state: HostState = serde_json::from_value(state)?;
-                let auth: Option<AuthState> = auth.map(serde_json::from_value).transpose()?;
-                if let Some((since, cause)) = auth.and_then(|auth| auth.blocked) {
-                    state.status = Status::NeedsAuth;
-                    state.since_ms = since;
-                    state.cause = Some(cause);
-                    state.next_retry_ms = None;
-                }
-                Ok((alias, root, state))
-            })
-            .collect()
-    }
-
-    fn host_root(&self, alias: &str, root: &str) -> Result<Option<HostState>> {
-        Ok(self
-            .host_root_json(alias, root)?
-            .map(serde_json::from_value)
-            .transpose()?)
-    }
-
-    fn save_host_root(&self, alias: &str, root: &str, state: &HostState) -> Result<()> {
-        let mut state = state.clone();
-        if state.status == Status::NeedsAuth {
-            state.status = Status::Idle;
-            state.cause = None;
-        }
-        self.save_host_root_json(alias, root, serde_json::to_value(state)?)
     }
 
     fn update_chat_turn_progress(

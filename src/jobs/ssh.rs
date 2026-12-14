@@ -1,6 +1,6 @@
 pub(crate) mod cleanup;
 mod container;
-pub(crate) mod hosts;
+pub(crate) use orx_remote::hosts;
 #[cfg(unix)]
 mod prepared;
 pub(crate) mod service;
@@ -17,6 +17,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use crate::error::{anyhow, Result};
+pub(crate) use crate::local::shell_env::sh_quote;
 #[cfg(unix)]
 use crate::local::shell_env::{control_dir, control_dir_for};
 
@@ -568,10 +569,6 @@ pub(crate) async fn direct_run_bytes(
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-pub(crate) fn sh_quote(s: &str) -> String {
-    format!("'{}'", s.replace('\'', "'\\''"))
-}
-
 const HOST_PROCESS_HELPERS: &str = r#"
 host_process_alive() {
     local p="$1" stat fields pgid state file
@@ -661,5 +658,41 @@ pub async fn preflight(target: &SshTarget) -> SshPreflight {
             missing_tools: Vec::new(),
             error: Some(e.to_string()),
         },
+    }
+}
+
+pub(crate) struct EngineHelpers;
+
+impl crate::engine::transport::SshHelpers for EngineHelpers {
+    #[cfg(unix)]
+    fn publish_engine(
+        &self,
+        home: PathBuf,
+        alias: String,
+        ssh_config: Option<PathBuf>,
+        path: PathBuf,
+        route: String,
+    ) -> futures::future::BoxFuture<'static, Result<()>> {
+        Box::pin(async move {
+            sharing::publish_engine(&home, &alias, ssh_config.as_deref(), &path, &route).await
+        })
+    }
+
+    #[cfg(unix)]
+    fn withdraw_engine(
+        &self,
+        home: PathBuf,
+        path: PathBuf,
+    ) -> futures::future::BoxFuture<'static, Result<()>> {
+        Box::pin(async move { sharing::withdraw_engine(&home, &path).await })
+    }
+
+    #[cfg(windows)]
+    fn hold(
+        &self,
+        operation: serde_json::Value,
+    ) -> futures::future::BoxFuture<'static, Result<(tokio::net::TcpStream, serde_json::Value)>>
+    {
+        Box::pin(service::hold(operation))
     }
 }

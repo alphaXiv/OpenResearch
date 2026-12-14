@@ -1,4 +1,4 @@
-use crate::store::{OverleafLinkExt, StoreExt};
+use crate::store::{HostStore, OverleafLinkExt, StoreExt};
 use crate::telemetry::UpLaunchModeExt as _;
 use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;

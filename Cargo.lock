@@ -2888,6 +2888,7 @@ dependencies = [
  "orx-host",
  "orx-host-proto",
  "orx-keep",
+ "orx-remote",
  "orx-signals",
  "orx-store",
  "orx-system",
@@ -3012,6 +3013,27 @@ dependencies = [
  "portable-pty",
  "serde",
  "serde_json",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "orx-remote"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "futures",
+ "libc",
+ "orx-account",
+ "orx-host-proto",
+ "orx-store",
+ "orx-system",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shell-words",
+ "tokio",
+ "uuid",
  "windows-sys 0.61.2",
 ]
 

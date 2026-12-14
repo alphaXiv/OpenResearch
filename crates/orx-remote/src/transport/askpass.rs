@@ -14,7 +14,7 @@ pub type Prompt = Arc<
     dyn Fn(String) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send>> + Send + Sync,
 >;
 
-pub(super) struct Askpass {
+pub struct Askpass {
     endpoint: String,
     token: String,
     task: JoinHandle<()>,
@@ -110,21 +110,21 @@ pub async fn relay() -> Result<()> {
 /// A host's saved password and passphrase answers. A password answers its prompt
 /// once per login attempt and a passphrase twice, since a ProxyJump hop decrypts
 /// the same key again; asked once more, it was rejected and the user decides.
-pub(crate) struct Saved {
+pub struct Saved {
     alias: String,
     state: std::sync::Mutex<SavedState>,
 }
 
 #[derive(Default)]
 struct SavedState {
-    loaded: Option<crate::local::keychain::Answers>,
+    loaded: Option<crate::keychain::Answers>,
     used: std::collections::BTreeMap<String, usize>,
     rejected: std::collections::BTreeSet<String>,
-    typed: crate::local::keychain::Answers,
+    typed: crate::keychain::Answers,
 }
 
 impl Saved {
-    pub(crate) fn new(alias: &str) -> Arc<Self> {
+    pub fn new(alias: &str) -> Arc<Self> {
         Arc::new(Self {
             alias: alias.to_owned(),
             state: Default::default(),
@@ -137,12 +137,12 @@ impl Saved {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    async fn loaded(&self) -> crate::local::keychain::Answers {
+    async fn loaded(&self) -> crate::keychain::Answers {
         if let Some(answers) = &self.state().loaded {
             return answers.clone();
         }
         let alias = self.alias.clone();
-        let answers = tokio::task::spawn_blocking(move || crate::local::keychain::load(&alias))
+        let answers = tokio::task::spawn_blocking(move || crate::keychain::load(&alias))
             .await
             .map_err(|error| anyhow!("{error}"))
             .and_then(|answers| answers)
@@ -154,11 +154,11 @@ impl Saved {
     }
 
     #[cfg_attr(windows, allow(dead_code))]
-    pub(crate) async fn has_answers(&self) -> bool {
+    pub async fn has_answers(&self) -> bool {
         !self.loaded().await.is_empty()
     }
 
-    pub(crate) fn wrap(self: &Arc<Self>, user: Option<Prompt>) -> Prompt {
+    pub fn wrap(self: &Arc<Self>, user: Option<Prompt>) -> Prompt {
         let saved = self.clone();
         Arc::new(move |question| {
             let saved = saved.clone();
@@ -189,7 +189,7 @@ impl Saved {
         })
     }
 
-    pub(crate) async fn finish(&self, authenticated: bool) {
+    pub async fn finish(&self, authenticated: bool) {
         let (rejected, typed) = {
             let state = self.state();
             let mut rejected = state.rejected.clone();
@@ -203,12 +203,12 @@ impl Saved {
         };
         let alias = self.alias.clone();
         let result = tokio::task::spawn_blocking(move || {
-            let mut answers = crate::local::keychain::load(&alias)?;
+            let mut answers = crate::keychain::load(&alias)?;
             answers.retain(|key, _| !rejected.contains(key));
             if authenticated {
                 answers.extend(typed);
             }
-            crate::local::keychain::save(&alias, &answers)
+            crate::keychain::save(&alias, &answers)
         })
         .await
         .map_err(|error| anyhow!("{error}"))

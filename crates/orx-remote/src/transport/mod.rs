@@ -1,12 +1,11 @@
 pub mod askpass;
 mod ssh;
 
-#[cfg(unix)]
-use crate::store::StoreExt;
-pub(crate) use orx_system::host_binary::local_binary;
-pub(crate) use ssh::read_stderr;
+pub use orx_system::host_binary::local_binary;
+pub use ssh::read_stderr;
 
 use anyhow::{anyhow, bail, Result};
+use futures::future::BoxFuture;
 use orx_host_proto::{Message, Request, Response};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
@@ -15,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::engine::clock::{Clock, JumpDetector};
+use crate::clock::{Clock, JumpDetector};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::store::Store;
@@ -59,11 +58,11 @@ const CHUNK: usize = 256 * 1024;
 
 const KEY_SYNC_GRACE_MS: i64 = 2 * 60 * 1000;
 
-pub(crate) fn managed(alias: &str) -> bool {
+pub fn managed(alias: &str) -> bool {
     alias.starts_with("orx-box-")
 }
 
-pub(crate) fn key_refused(cause: &str) -> bool {
+pub fn key_refused(cause: &str) -> bool {
     cause
         .to_ascii_lowercase()
         .starts_with("permission denied (publickey")
@@ -146,22 +145,42 @@ pub struct Config {
     pub sharing_home: Option<PathBuf>,
     pub binary_dir: Option<PathBuf>,
     pub askpass_executable: PathBuf,
+    pub helpers: Arc<dyn SshHelpers>,
+}
+
+pub trait SshHelpers: Send + Sync {
+    #[cfg(unix)]
+    fn publish_engine(
+        &self,
+        home: PathBuf,
+        alias: String,
+        ssh_config: Option<PathBuf>,
+        path: PathBuf,
+        route: String,
+    ) -> BoxFuture<'static, Result<()>>;
+    #[cfg(unix)]
+    fn withdraw_engine(&self, home: PathBuf, path: PathBuf) -> BoxFuture<'static, Result<()>>;
+    #[cfg(windows)]
+    fn hold(
+        &self,
+        operation: serde_json::Value,
+    ) -> BoxFuture<'static, Result<(tokio::net::TcpStream, serde_json::Value)>>;
 }
 
 #[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct AuthState {
+pub struct AuthState {
     pub blocked: Option<(i64, String)>,
     pub class: Option<HostClass>,
     pub route: Option<String>,
 }
 
-pub(crate) struct Auth {
+pub struct Auth {
     gate: tokio::sync::Mutex<()>,
     state: watch::Sender<AuthState>,
 }
 
 impl Auth {
-    pub(crate) fn new(store: &Store, alias: &str) -> Result<Arc<Self>> {
+    pub fn new(store: &Store, alias: &str) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
             gate: tokio::sync::Mutex::new(()),
             state: watch::channel(store.host_auth(alias)?).0,
@@ -225,7 +244,7 @@ enum Reply {
 }
 
 impl HostConn {
-    pub(crate) fn start_shared(
+    pub fn start_shared(
         config: Config,
         store: Store,
         clock: Arc<dyn Clock>,
@@ -294,7 +313,7 @@ impl HostConn {
         self.state.clone()
     }
 
-    pub(super) fn advertises_signals(&self) -> bool {
+    pub fn advertises_signals(&self) -> bool {
         self.signals_advertised.load(Ordering::Relaxed)
     }
 
@@ -377,14 +396,16 @@ async fn publish_master(config: &Config, route: &str) {
     let result = async {
         if let Some(home) = &config.sharing_home {
             let path = ssh::socket(config, route)?;
-            crate::jobs::ssh::sharing::publish_engine(
-                home,
-                &config.alias,
-                config.ssh_config.as_deref(),
-                &path,
-                route,
-            )
-            .await?;
+            config
+                .helpers
+                .publish_engine(
+                    home.clone(),
+                    config.alias.clone(),
+                    config.ssh_config.clone(),
+                    path,
+                    route.to_owned(),
+                )
+                .await?;
         }
         Ok::<(), anyhow::Error>(())
     }
@@ -1078,5 +1099,60 @@ impl Actor {
             task.abort();
             let _ = task.await;
         }
+    }
+}
+
+pub trait HostStore {
+    fn host_auth(&self, alias: &str) -> Result<AuthState>;
+    fn save_host_auth(&self, alias: &str, state: &AuthState) -> Result<()>;
+    fn host_roots(&self) -> Result<Vec<(String, String, HostState)>>;
+    fn host_root(&self, alias: &str, root: &str) -> Result<Option<HostState>>;
+    fn save_host_root(&self, alias: &str, root: &str, state: &HostState) -> Result<()>;
+}
+
+impl HostStore for Store {
+    fn host_auth(&self, alias: &str) -> Result<AuthState> {
+        Ok(self
+            .host_auth_json(alias)?
+            .map(serde_json::from_value)
+            .transpose()?
+            .unwrap_or_default())
+    }
+
+    fn save_host_auth(&self, alias: &str, state: &AuthState) -> Result<()> {
+        self.save_host_auth_json(alias, serde_json::to_value(state)?)
+    }
+
+    fn host_roots(&self) -> Result<Vec<(String, String, HostState)>> {
+        self.host_roots_json()?
+            .into_iter()
+            .map(|(alias, root, state, auth)| {
+                let mut state: HostState = serde_json::from_value(state)?;
+                let auth: Option<AuthState> = auth.map(serde_json::from_value).transpose()?;
+                if let Some((since, cause)) = auth.and_then(|auth| auth.blocked) {
+                    state.status = Status::NeedsAuth;
+                    state.since_ms = since;
+                    state.cause = Some(cause);
+                    state.next_retry_ms = None;
+                }
+                Ok((alias, root, state))
+            })
+            .collect()
+    }
+
+    fn host_root(&self, alias: &str, root: &str) -> Result<Option<HostState>> {
+        Ok(self
+            .host_root_json(alias, root)?
+            .map(serde_json::from_value)
+            .transpose()?)
+    }
+
+    fn save_host_root(&self, alias: &str, root: &str, state: &HostState) -> Result<()> {
+        let mut state = state.clone();
+        if state.status == Status::NeedsAuth {
+            state.status = Status::Idle;
+            state.cause = None;
+        }
+        self.save_host_root_json(alias, root, serde_json::to_value(state)?)
     }
 }

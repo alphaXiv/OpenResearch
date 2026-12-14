@@ -392,3 +392,7 @@ pub fn portable_git_cmd_dir() -> Option<PathBuf> {
     let dir = portable_git_base()?.join("PortableGit").join("cmd");
     dir.join("git.exe").is_file().then_some(dir)
 }
+
+pub fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}

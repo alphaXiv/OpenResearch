@@ -45,7 +45,7 @@ pub mod skills;
 pub mod slurm;
 pub mod spend;
 pub mod ssh;
-pub mod ssh_identity;
+pub use orx_remote::ssh_identity;
 pub mod starter;
 pub mod storage;
 pub mod swarm;

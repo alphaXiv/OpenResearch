@@ -9,7 +9,6 @@ mod jobs;
 #[allow(dead_code)]
 mod local;
 mod plane;
-mod remote;
 mod store;
 mod telemetry;
 mod ui_event;
@@ -17,6 +16,7 @@ mod updates;
 mod workspace_state;
 
 use orx_account::{alphaxiv, client};
+use orx_remote::session as remote;
 use orx_system::{data_dir, editors, file_lock, invocation, keep, net, output, paths, process};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};

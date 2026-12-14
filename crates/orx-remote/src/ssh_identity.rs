@@ -122,8 +122,7 @@ pub async fn local_keys() -> Vec<LocalKey> {
             Some(String::from_utf8_lossy(&out.stdout).into_owned())
         }
         Ok(Ok(out))
-            if out.status.code() == Some(1)
-                || crate::local::shell_env::var("SSH_AUTH_SOCK").is_none() =>
+            if out.status.code() == Some(1) || crate::shell_env::var("SSH_AUTH_SOCK").is_none() =>
         {
             Some(String::new())
         }

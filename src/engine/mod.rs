@@ -13,7 +13,7 @@ pub mod reconcile;
 pub(crate) mod rules;
 pub mod runtime;
 pub mod submit;
-pub mod transport;
+pub use orx_remote::transport;
 pub(crate) mod view;
 pub(crate) mod watch;
 
