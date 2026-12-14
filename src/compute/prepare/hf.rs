@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use crate::commands::exp::default_hf_image;
-use crate::compute::api::{LaunchSpec, RunSpec};
+use crate::compute::api::RunSpec;
 use crate::compute::SourceSnapshot;
 use crate::jobs::huggingface as hf;
+use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub async fn launch_spec(
@@ -47,4 +47,12 @@ pub async fn launch_spec(
         target: Some(namespace),
         options: serde_json::to_value(submission)?,
     })
+}
+
+fn default_hf_image(flavor: &str) -> String {
+    if flavor.starts_with("cpu") {
+        "python:3.12".to_string()
+    } else {
+        "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime".to_string()
+    }
 }

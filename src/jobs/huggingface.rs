@@ -83,7 +83,7 @@ pub fn resolve_token_with_source() -> Result<(String, TokenSource)> {
             return Ok((tok, TokenSource::Env));
         }
     }
-    if let Some(tok) = crate::config::synced_env_var("HF_TOKEN") {
+    if let Some(tok) = system::synced_env::synced_env_var("HF_TOKEN") {
         return Ok((tok, TokenSource::OpenresearchEnv));
     }
     let path = system::config::home_dir()
@@ -307,7 +307,7 @@ pub fn saved_namespace() -> Option<(String, &'static str)> {
         .and_then(present)
         .map(|v| (v, "env"))
         .or_else(|| {
-            crate::config::synced_env_var(NAMESPACE)
+            system::synced_env::synced_env_var(NAMESPACE)
                 .and_then(present)
                 .map(|v| (v, "syncedEnv"))
         })

@@ -1,12 +1,14 @@
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Output, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[cfg(unix)]
 use std::os::unix::{ffi::OsStrExt, process::CommandExt};
 
 use system::error::{anyhow, Result};
+pub use system::git::{command as git_command, failure_detail, run as git};
+use system::git::{local_head_sha, long_paths, ssh_command as git_ssh_command};
 
 pub const GITHUB_REMOTE: &str = "github";
 pub const INITIAL_SNAPSHOT_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
@@ -140,66 +142,6 @@ fn owner_worktree_path(project: &store::LocalProject, session_id: &str) -> PathB
         legacy
     } else {
         current
-    }
-}
-
-fn long_paths() -> &'static [&'static str] {
-    if cfg!(windows) {
-        &["-c", "core.longpaths=true"]
-    } else {
-        &[]
-    }
-}
-
-#[cfg(not(windows))]
-pub fn git_command() -> Command {
-    let mut command = system::process::command("git");
-    command.stdin(Stdio::null());
-    command
-}
-
-#[cfg(windows)]
-pub fn git_command() -> Command {
-    use std::os::windows::process::CommandExt;
-    let mut command = system::process::command("git");
-    command.stdin(Stdio::null());
-    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
-    command
-}
-
-/// Run git with `args`, returning trimmed stdout; failures carry git's stderr.
-/// Headless: git must fail fast rather than prompt on /dev/tty (these calls
-/// run under a server, where a prompt would hang a worker forever).
-pub fn git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
-    let mut cmd = git_command();
-    if let Some(dir) = dir {
-        cmd.current_dir(dir);
-    }
-    cmd.env("GIT_TERMINAL_PROMPT", "0");
-    if std::env::var_os("GIT_SSH_COMMAND").is_none() && std::env::var_os("GIT_SSH").is_none() {
-        cmd.env("GIT_SSH_COMMAND", git_ssh_command("ssh -oBatchMode=yes"));
-    }
-    let out = cmd
-        .args(long_paths())
-        .args(args)
-        .output()
-        .map_err(|e| anyhow!("Could not run git: {e}"))?;
-    if !out.status.success() {
-        return Err(anyhow!(
-            "git {} failed: {}",
-            args.join(" "),
-            failure_detail(&out)
-        ));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
-}
-
-pub fn failure_detail(output: &Output) -> String {
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if stderr.is_empty() {
-        output.status.to_string()
-    } else {
-        stderr
     }
 }
 
@@ -937,17 +879,6 @@ pub fn validate_project_repository(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn local_head_sha(path: &Path, branch: &str) -> Result<String> {
-    git(
-        Some(path),
-        &[
-            "rev-parse",
-            "--verify",
-            &format!("refs/heads/{branch}^{{commit}}"),
-        ],
-    )
-}
-
 pub fn remotes(path: &Path) -> Result<Vec<(String, String)>> {
     let out = git(Some(path), &["remote", "-v"])?;
     let mut remotes = Vec::new();
@@ -1547,16 +1478,6 @@ pub fn prepare_shallow_repository_for_publication(repo_path: &Path) -> Result<bo
     Ok(true)
 }
 
-#[cfg(unix)]
-fn git_ssh_command(base: &str) -> String {
-    base.to_string()
-}
-
-#[cfg(not(unix))]
-fn git_ssh_command(base: &str) -> String {
-    format!("{base} -oControlMaster=no -oControlPath=none")
-}
-
 const GITHUB_CREDENTIAL_HELPER: &str = "!gh auth git-credential";
 
 #[cfg(not(windows))]
@@ -1853,10 +1774,6 @@ pub fn create_experiment_branch(
         &["branch", "--no-track", new_branch, parent_branch],
     )?;
     Ok(())
-}
-
-pub fn file_at(repo_path: &Path, sha: &str, path: &str) -> Result<String> {
-    git(Some(repo_path), &["show", &format!("{sha}:{path}")])
 }
 
 pub fn is_tracked(repo_path: &Path, path: &str) -> bool {

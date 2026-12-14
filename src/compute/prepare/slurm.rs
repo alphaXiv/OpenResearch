@@ -1,6 +1,7 @@
-use crate::compute::api::{LaunchSpec, RunSpec};
+use crate::compute::api::RunSpec;
 use crate::jobs::{slurm, BackendDescriptor};
 use std::collections::BTreeMap;
+use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub fn requested_resources(backend: &BackendDescriptor) -> Option<String> {

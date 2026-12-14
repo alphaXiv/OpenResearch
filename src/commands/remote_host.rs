@@ -25,7 +25,7 @@ use remote::host::{
     HOST_MARKER, HOST_NOT_RESPONDING,
 };
 use store::Store;
-use system::error::{anyhow, Result};
+use system::error::{anyhow, Context, Result};
 
 static RESTART_BINARY: Mutex<Option<PathBuf>> = Mutex::new(None);
 pub(crate) static RESTART: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -1576,4 +1576,30 @@ fn hello_mac(token: &str, instance: &str, nonce: &str) -> hmac::Hmac<Sha256> {
     mac.update(b"\0");
     mac.update(nonce.as_bytes());
     mac
+}
+
+pub(crate) async fn ask_active_runs() -> Result<remote::ssh::service::ActiveRuns> {
+    let data_dir = canonical_data_dir()?;
+    let server = ServerDescriptor::live(&data_dir).await?.ok_or_else(|| {
+        anyhow!("OpenResearch is not running, so the SSH service can't tell which runs are active.")
+    })?;
+    let url = format!(
+        "http://127.0.0.1:{}/api/ssh-service/active-runs",
+        server.port
+    );
+    let response = system::net::loopback_client()
+        .timeout(Duration::from_secs(30))
+        .build()?
+        .get(&url)
+        .bearer_auth(&server.token)
+        .send()
+        .await
+        .with_context(|| format!("Could not ask OpenResearch at {url} for active runs"))?;
+    if !response.status().is_success() {
+        return Err(crate::plane::local_plane::refused(response).await);
+    }
+    response
+        .json()
+        .await
+        .with_context(|| format!("OpenResearch at {url} answered active runs unreadably"))
 }

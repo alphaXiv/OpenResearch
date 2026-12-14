@@ -2439,11 +2439,11 @@ pub(crate) enum SshReadiness {
 }
 
 pub(super) async fn openresearch_ssh_readiness() -> SshReadiness {
-    use crate::local::ssh_identity::KeyStatus;
+    use crate::compute::ssh_identity::KeyStatus;
     let Ok(Some(creds)) = account::credentials::load_credentials().await else {
         return SshReadiness::NoUsableKey;
     };
-    match crate::local::ssh_identity::check(&creds).await {
+    match crate::compute::ssh_identity::check(&creds).await {
         KeyStatus::Matched { .. } => SshReadiness::Ready,
         KeyStatus::NoLocalMatch { .. } | KeyStatus::NoneRegistered { .. } => {
             SshReadiness::NoUsableKey
@@ -2864,14 +2864,14 @@ async fn openresearch_settings() -> Answer<OpenResearchSettings> {
             None
         }
     };
-    use crate::local::ssh_identity::{preferred_local, tilde, KeyStatus};
+    use crate::compute::ssh_identity::{preferred_local, tilde, KeyStatus};
     let mut ssh_key_path: Option<String> = None;
-    let mut note_key = |local: &[crate::local::ssh_identity::LocalKey]| {
+    let mut note_key = |local: &[crate::compute::ssh_identity::LocalKey]| {
         ssh_key_path = preferred_local(local)
             .and_then(|k| k.path.as_deref())
             .map(tilde);
     };
-    let ssh_key_status = match crate::local::ssh_identity::check(&creds).await {
+    let ssh_key_status = match crate::compute::ssh_identity::check(&creds).await {
         KeyStatus::Matched { .. } => "matched",
         KeyStatus::NoLocalMatch { local, .. } => {
             note_key(&local);

@@ -20,7 +20,6 @@ pub mod remote_cleanup;
 pub mod resolve;
 pub mod share;
 pub mod spend;
-pub mod ssh_identity;
 pub mod starter;
 pub mod storage;
 pub mod swarm;
@@ -28,6 +27,7 @@ pub mod trackio;
 pub mod turns;
 pub mod usage;
 
+use crate::compute::BACKENDS;
 use store::{Store, StoredRun};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -38,19 +38,6 @@ pub fn local_run(store: &Store, run_id: &str) -> Result<Option<StoredRun>> {
         None => Ok(None),
     }
 }
-
-pub const BACKENDS: &[&str] = &[
-    "local",
-    "tinker",
-    "hf",
-    "modal",
-    "k8s",
-    "ssh",
-    "slurm",
-    "ray",
-    "vercel",
-    "openresearch",
-];
 
 pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
 

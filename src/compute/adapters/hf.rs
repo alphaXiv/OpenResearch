@@ -1,8 +1,9 @@
 use super::api::{self, Api};
 use crate::compute::api::*;
+use store::LaunchSpec;
 use system::error::{anyhow, Result};
 use crate::jobs::huggingface as hf;
-use crate::local::trackio;
+use crate::compute::trackio;
 use async_trait::async_trait;
 
 pub struct HfAccount {
@@ -43,7 +44,8 @@ impl Api for HfAccount {
             serde_json::from_value(intent.launch.options.clone()).map_err(api::rejected)?;
         let token = hf::resolve_token().map_err(api::rejected)?;
         spec.labels.insert("or_run".into(), intent.run.id.clone());
-        let mut saved = crate::config::saved_run_env(&intent.run).map_err(api::rejected)?;
+        let hooks = crate::compute::hooks::hooks().map_err(api::rejected)?;
+        let mut saved = hooks.saved_run_env(&intent.run).map_err(api::rejected)?;
         spec.secrets.insert("HF_TOKEN".into(), token.clone());
         for key in [trackio::SERVER_URL, trackio::WRITE_TOKEN] {
             if let Some(value) = saved.remove(key) {
@@ -51,7 +53,7 @@ impl Api for HfAccount {
             }
         }
         spec.environment
-            .extend(crate::config::run_context_env(&intent.run, &saved));
+            .extend(hooks.run_context_env(&intent.run, &saved));
         if let Some(space) = saved.remove(trackio::SPACE_ID) {
             spec.environment.insert(trackio::SPACE_ID.into(), space);
         }
@@ -105,7 +107,7 @@ impl Api for HfAccount {
             .and_then(|message| message.split_once(". Reason:"))
             .and_then(|(code, _)| code.parse().ok());
         let time = |stamp: Option<String>| {
-            stamp.as_deref().and_then(crate::local::native_chats::parse_iso_ms)
+            stamp.as_deref().and_then(system::parse_iso_ms)
         };
         Ok(api::stage(
             &job.status.stage,

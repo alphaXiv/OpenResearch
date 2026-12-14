@@ -1,8 +1,14 @@
 pub mod adapters;
 pub mod api;
 pub mod handle;
+mod hooks;
 pub mod prepare;
+pub mod ssh_identity;
+pub mod trackio;
 
+pub use hooks::{install_hooks, Hooks};
+
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -12,11 +18,35 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use async_trait::async_trait;
 
 use crate::jobs::BackendDescriptor;
-use api::{
-    Capabilities, ComputeBackend, LaunchSpec, LocalExperiment, LocalProject, Preflight, RunSpec,
-    StagedSource, StoredRun,
-};
+use api::{Capabilities, ComputeBackend, Preflight, RunSpec, StagedSource};
+use store::{LaunchSpec, LocalExperiment, LocalProject, StoredRun};
 use system::error::{anyhow, Result};
+
+pub const BACKENDS: &[&str] = &[
+    "local",
+    "tinker",
+    "hf",
+    "modal",
+    "k8s",
+    "ssh",
+    "slurm",
+    "ray",
+    "vercel",
+    "openresearch",
+];
+
+pub const RUN_ID_ENV: &str = "ORX_RUN_ID";
+
+pub fn launch_env(run: &StoredRun) -> Result<HashMap<String, String>> {
+    let hooks = hooks::hooks()?;
+    let mut env = hooks.saved_run_env(run)?;
+    let context = hooks.run_context_env(run, &env);
+    env.extend(context);
+    if let Ok(token) = crate::jobs::huggingface::resolve_token() {
+        env.entry("HF_TOKEN".to_string()).or_insert(token);
+    }
+    Ok(env)
+}
 
 #[derive(Debug, Clone)]
 pub struct SourceSnapshot {
@@ -34,7 +64,7 @@ impl SourceSnapshot {
         include_ray_package: bool,
     ) -> Result<Self> {
         let repo = Path::new(&project.repo_path);
-        let revision = projects::git::local_head_sha(repo, &experiment.branch_name)?;
+        let revision = system::git::local_head_sha(repo, &experiment.branch_name)?;
         let dir = system::data_dir::data_dir().join("source-snapshots");
         prepare_snapshot_dir(&dir)?;
 
@@ -126,7 +156,7 @@ fn archive(repo: &Path, revision: &str, format: &str, destination: &Path) -> Res
     #[cfg(unix)]
     options.mode(0o600);
     let file = options.open(destination)?;
-    let output = projects::git::git_command()
+    let output = system::git::command()
         .current_dir(repo)
         // Snapshots carry committed blob bytes; Git for Windows' system autocrlf would add CRs.
         .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
@@ -142,7 +172,7 @@ fn archive(repo: &Path, revision: &str, format: &str, destination: &Path) -> Res
     Err(anyhow!(
         "git archive failed for {}: {}",
         revision,
-        projects::git::failure_detail(&output)
+        system::git::failure_detail(&output)
     ))
 }
 
@@ -577,7 +607,7 @@ pub fn backend(id: &str) -> Result<Box<dyn ComputeBackend>> {
 }
 
 pub fn capabilities() -> Vec<Capabilities> {
-    crate::local::BACKENDS
+    BACKENDS
         .iter()
         .filter_map(|id| backend(id).ok())
         .map(|backend| backend.capabilities())
@@ -687,7 +717,7 @@ pub fn validate_run_args(spec: &RunSpec) -> Result<()> {
         }
     }
     if let Some(backend) = spec.backend.as_deref() {
-        if !crate::local::BACKENDS.contains(&backend) {
+        if !BACKENDS.contains(&backend) {
             return Err(anyhow!(
                 "Unknown --backend '{backend}'. Local experiments support: hf (Hugging Face Jobs), \
                  modal (Modal serverless GPUs), k8s (your Kubernetes cluster), ssh (your own box), \

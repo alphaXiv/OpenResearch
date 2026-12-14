@@ -10,6 +10,7 @@ use crate::compute::api::*;
 use crate::compute::handle::{self, handle_of};
 use crate::jobs::{ssh, BackendDescriptor};
 use remote::ssh::Exec as _;
+use store::{Contact, LaunchSpec, StoredRun};
 use system::error::{anyhow, Result};
 
 pub type TransportFactory =
@@ -463,7 +464,8 @@ impl OpenResearch {
             Refusal::Expired if sandbox.is_none() => self.ledger.observe(
                 &run.id,
                 Observation::Gone {
-                    reason: crate::plane::LABELS["run_notice_rental_outcome_unavailable"].clone(),
+                    reason: crate::compute::hooks::hooks()?
+                        .label("run_notice_rental_outcome_unavailable"),
                 },
             )?,
             Refusal::Expired => {
@@ -471,7 +473,7 @@ impl OpenResearch {
                     .cancel(
                         self,
                         &run.id,
-                        &crate::plane::LABELS["run_notice_rental_key_cancelled"],
+                        &crate::compute::hooks::hooks()?.label("run_notice_rental_key_cancelled"),
                     )
                     .await?;
             }
@@ -495,7 +497,7 @@ impl OpenResearch {
             let creds = account::credentials::load_credentials()
                 .await?
                 .ok_or_else(|| anyhow!("Missing OpenResearch credentials"))?;
-            crate::local::ssh_identity::explain_refusal(&creds, id).await
+            crate::compute::ssh_identity::explain_refusal(&creds, id).await
         } else {
             format!("Box {id} was released before orx could reach it: {cause}")
         };
@@ -541,10 +543,10 @@ impl OpenResearch {
             };
             return Ok(Some((failed, gone)));
         }
-        let reason = failure.map_or_else(
-            || crate::plane::LABELS["run_notice_rental_outcome_unavailable"].clone(),
-            |failure| format!("Outcome unavailable: {failure}"),
-        );
+        let reason = match failure {
+            Some(failure) => format!("Outcome unavailable: {failure}"),
+            None => crate::compute::hooks::hooks()?.label("run_notice_rental_outcome_unavailable"),
+        };
         Ok(Some((Observation::Gone { reason }, gone)))
     }
 }

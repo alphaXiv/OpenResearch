@@ -1867,7 +1867,7 @@ async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
     {
         let store = Store::open()?;
         for session in swarm_sessions(&store, swarm)? {
-            let billed = store.billed_runs(
+            let billed = store.billed_runs::<crate::compute::api::Quote>(
                 &crate::local::spend::BILLED,
                 swarm.started_at,
                 Some(&session),

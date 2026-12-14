@@ -177,12 +177,12 @@ impl Local {
                     }
                 }
             };
-            let mut env = crate::config::launch_env(&intent.run)?;
+            let mut env = crate::compute::launch_env(&intent.run)?;
             env.insert(
                 crate::compute::TENSORBOARD_LOGDIR.into(),
                 dir.join("tensorboard").to_string_lossy().into_owned(),
             );
-            let trackio_env = crate::local::trackio::local_run_env(&env);
+            let trackio_env = crate::compute::hooks::hooks()?.local_run_env(&env);
             env.extend(trackio_env);
             system::shell_env::export_to(|key, value| {
                 env.insert(key.into(), value.to_string_lossy().into_owned());

@@ -1,4 +1,4 @@
-use crate::local::ssh_identity::{self, fingerprint, key_comment};
+use crate::compute::ssh_identity::{self, fingerprint, key_comment};
 use account::credentials::Credentials;
 use account::openresearch::{create_ssh_key, list_ssh_keys};
 use system::error::{anyhow, Result};

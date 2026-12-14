@@ -11,12 +11,13 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::api::interrupted;
 use crate::compute::api::{
-    Backend, CancelOutcome, Contact, Fence, Handle, LaunchError, Observation, Recovery, RunIntent,
+    Backend, CancelOutcome, Fence, Handle, LaunchError, Observation, Recovery, RunIntent,
     WatchedRun,
 };
 use crate::jobs::BackendDescriptor;
 use remote::ssh::sh_quote;
 use remote::transport::{HostConn, Status, Unavailable, Unsupported};
+use store::Contact;
 use system::error::{anyhow, bail, Result};
 
 pub const DEFAULT_ROOT: &str = "~/.orx/engine";
@@ -330,7 +331,7 @@ impl Ssh {
         }
         let options: LaunchOptions =
             serde_json::from_value(intent.launch.options.clone()).map_err(rejected)?;
-        let mut env = crate::config::launch_env(&intent.run).map_err(rejected)?;
+        let mut env = crate::compute::launch_env(&intent.run).map_err(rejected)?;
         let metadata = BackendDescriptor::from_value(&intent.run.backend_json).map_err(rejected)?;
         if let Some(sha) = &metadata.source_digest {
             let path = metadata

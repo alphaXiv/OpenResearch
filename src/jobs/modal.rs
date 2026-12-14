@@ -226,7 +226,7 @@ fn modal_auth_env() -> Vec<(String, String)> {
         if std::env::var_os(key).is_some() {
             continue;
         }
-        if let Some(v) = crate::config::synced_env_var(key) {
+        if let Some(v) = system::synced_env::synced_env_var(key) {
             out.push((key.to_string(), v));
         }
     }
@@ -738,7 +738,7 @@ pub fn resolve_token() -> Result<Option<ModalToken>> {
         if let Ok(value) = std::env::var(key) {
             source = "env";
             Some(value)
-        } else if let Some(value) = crate::config::synced_env_var(key) {
+        } else if let Some(value) = system::synced_env::synced_env_var(key) {
             if source != "env" {
                 source = "syncedEnv";
             }

@@ -71,7 +71,7 @@ pub fn resolve_api_key() -> Result<String> {
 pub fn resolve_api_key_with_source() -> Result<(String, ApiKeySource)> {
     resolve(
         std::env::var(API_KEY_ENV).ok(),
-        crate::config::synced_env_var(API_KEY_ENV),
+        system::synced_env::synced_env_var(API_KEY_ENV),
     )
 }
 

@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use crate::compute::api::{LaunchSpec, RunSpec};
+use crate::compute::api::RunSpec;
 use crate::compute::SourceSnapshot;
 use crate::jobs::{huggingface as hf, kubernetes as k8s};
-use projects::git;
+use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 const DEFAULT_MANIFEST: &str = ".orx/k8s.yaml";
@@ -47,7 +47,10 @@ pub async fn launch_spec(
         let revision = source.revision.clone();
         let path = manifest_path.clone();
         tokio::task::spawn_blocking(move || -> Result<String> {
-            git::file_at(std::path::Path::new(&repo_path), &revision, &path).map_err(|_| {
+            system::git::run(
+                Some(std::path::Path::new(&repo_path)),
+                &["show", &format!("{revision}:{path}")],
+            ).map_err(|_| {
                     anyhow!(
                         "No manifest at '{path}' in committed revision {revision} — write one \
                          and commit it before running. Pass --manifest <path> if it lives elsewhere."

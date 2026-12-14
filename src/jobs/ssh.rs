@@ -1,10 +1,8 @@
 pub(crate) mod cleanup;
 
-use std::time::Duration;
-
 use crate::compute::api::RunSpec;
 use remote::ssh::sh_quote;
-use system::error::{anyhow, Context, Result};
+use system::error::{anyhow, Result};
 
 pub fn remote_run_dir(root: Option<&str>, run_id: &str) -> String {
     match root {
@@ -96,33 +94,3 @@ host_group_alive() {
     ps -e -o pgid= -o stat= 2>/dev/null | awk -v p="$p" '$1 == p && $2 !~ /^[ZX]/ { alive=1 } END { exit !alive }'
 }
 "#;
-
-pub(crate) async fn ask_active_runs() -> Result<remote::ssh::service::ActiveRuns> {
-    let data_dir = crate::commands::remote_host::canonical_data_dir()?;
-    let server = crate::commands::remote_host::ServerDescriptor::live(&data_dir)
-        .await?
-        .ok_or_else(|| {
-            anyhow!(
-                "OpenResearch is not running, so the SSH service can't tell which runs are active."
-            )
-        })?;
-    let url = format!(
-        "http://127.0.0.1:{}/api/ssh-service/active-runs",
-        server.port
-    );
-    let response = system::net::loopback_client()
-        .timeout(Duration::from_secs(30))
-        .build()?
-        .get(&url)
-        .bearer_auth(&server.token)
-        .send()
-        .await
-        .with_context(|| format!("Could not ask OpenResearch at {url} for active runs"))?;
-    if !response.status().is_success() {
-        return Err(crate::plane::local_plane::refused(response).await);
-    }
-    response
-        .json()
-        .await
-        .with_context(|| format!("OpenResearch at {url} answered active runs unreadably"))
-}

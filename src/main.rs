@@ -1,6 +1,7 @@
 mod browser;
 mod commands;
 mod compute;
+mod compute_hooks;
 mod config;
 mod editors;
 mod engine;
@@ -1419,6 +1420,7 @@ fn main() {
     account::telemetry::install_hooks(&telemetry::Orx);
     remote::gateway::install_hooks(&commands::up_remote::Orx);
     projects::install_hooks(&project_hooks::Orx);
+    compute::install_hooks(&compute_hooks::Orx);
     run_cli();
     commands::up::flush_stderr();
 }
@@ -1448,7 +1450,7 @@ async fn run_cli() {
         let result = if std::env::args().nth(2).as_deref() == Some("stop") {
             remote::ssh::service::shutdown_idle().await
         } else {
-            remote::ssh::service::run(jobs::ssh::ask_active_runs).await
+            remote::ssh::service::run(commands::remote_host::ask_active_runs).await
         };
         if let Err(error) = result {
             eprintln!("{error}");

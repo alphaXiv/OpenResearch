@@ -3,17 +3,43 @@ use std::path::Path;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::OwnedMutexGuard;
 
 pub use super::handle::Handle;
 use super::SourceSnapshot;
 pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
-pub use store::{
-    Contact, EngineRunState, LaunchSpec, LocalExperiment, LocalProject, Per, Phase, Quote,
-    SlurmDefaults, StoredRun, SOURCE_IDLE_MINUTES,
+use store::{
+    Contact, EngineRunState, LaunchSpec, LocalExperiment, LocalProject, Phase, SlurmDefaults,
+    StoredRun,
 };
 use system::error::{anyhow, Result};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Quote {
+    pub amount_micros: u64,
+    pub per: Per,
+    pub currency: String,
+    pub source: String,
+    pub quoted_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Per {
+    Minute,
+    Hour,
+}
+
+impl Per {
+    pub fn millis(self) -> u64 {
+        match self {
+            Self::Minute => 60_000,
+            Self::Hour => 3_600_000,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 pub struct RunSpec {

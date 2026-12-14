@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
+use crate::compute::api::Quote;
 use crate::jobs::modal;
 use crate::local::usage::{AgentSpend, BackendSpend, ChatCompute, PlanUsage, UsageReport};
 use store::{BilledRun, Cost, Store};
@@ -75,7 +76,7 @@ pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Resul
 
     let mut backends: BTreeMap<(String, String), [u64; 7]> = BTreeMap::new();
     let mut unpriced: BTreeMap<String, u32> = BTreeMap::new();
-    for run in store.billed_runs(&BILLED, from, None)? {
+    for run in store.billed_runs::<Quote>(&BILLED, from, None)? {
         let running = running_time(&run, now);
         let Some((start, end)) = running.or(run.ended_at.map(|end| (end, end))) else {
             continue;
@@ -127,7 +128,7 @@ pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Resul
 }
 
 pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<ChatCompute>> {
-    let runs = store.billed_runs(&BILLED, i64::MIN, Some(chat_id))?;
+    let runs = store.billed_runs::<Quote>(&BILLED, i64::MIN, Some(chat_id))?;
     if runs.is_empty() {
         return Ok(None);
     }
@@ -152,7 +153,7 @@ pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<Cha
 
 pub(crate) fn compute_cost_usd(store: &Store, chat_id: &str, since: i64, now: i64) -> Result<u64> {
     Ok(store
-        .billed_runs(&BILLED, since, Some(chat_id))?
+        .billed_runs::<Quote>(&BILLED, since, Some(chat_id))?
         .iter()
         .filter(|run| run.created_at >= since)
         .filter_map(|run| run_cost(run, now))
@@ -161,7 +162,7 @@ pub(crate) fn compute_cost_usd(store: &Store, chat_id: &str, since: i64, now: i6
         .sum())
 }
 
-fn run_cost(run: &BilledRun, now: i64) -> Option<Cost> {
+fn run_cost(run: &BilledRun<Quote>, now: i64) -> Option<Cost> {
     match (&run.billed, running_time(run, now), &run.quote) {
         (Some(billed), ..) => Some(Cost {
             currency: billed.currency.clone(),
@@ -175,7 +176,7 @@ fn run_cost(run: &BilledRun, now: i64) -> Option<Cost> {
     }
 }
 
-fn running_time(run: &BilledRun, now: i64) -> Option<(i64, i64)> {
+fn running_time(run: &BilledRun<Quote>, now: i64) -> Option<(i64, i64)> {
     let start = run.started_at?;
     let end = if run.finished { run.ended_at? } else { now };
     Some((start, end.max(start)))
@@ -232,7 +233,7 @@ pub(crate) async fn keep_modal_bills(data_dir: std::path::PathBuf) {
     }
 }
 
-pub(crate) fn cost(quote: &store::Quote, millis: i64) -> u64 {
+pub(crate) fn cost(quote: &Quote, millis: i64) -> u64 {
     let micros = u128::from(quote.amount_micros) * millis.max(0) as u128;
     let per = u128::from(quote.per.millis());
     ((micros + per / 2) / per) as u64

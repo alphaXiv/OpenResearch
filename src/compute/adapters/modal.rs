@@ -1,5 +1,6 @@
 use super::api::{self, Api};
 use crate::compute::api::*;
+use store::LaunchSpec;
 use system::error::{anyhow, Result};
 use crate::jobs::modal;
 use async_trait::async_trait;
@@ -22,7 +23,7 @@ impl Api for ModalAccount {
         let mut spec: modal::ModalJobSpec =
             serde_json::from_value(intent.launch.options.clone()).map_err(api::rejected)?;
         spec.tags.insert("or_run".into(), intent.run.id.clone());
-        spec.env.extend(crate::config::launch_env(&intent.run).map_err(api::rejected)?);
+        spec.env.extend(crate::compute::launch_env(&intent.run).map_err(api::rejected)?);
         modal::ensure_env().await.map_err(api::rejected)?;
         modal::run_job(&spec, Some(fence))
             .await

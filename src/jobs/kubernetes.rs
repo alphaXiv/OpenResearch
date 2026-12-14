@@ -672,8 +672,8 @@ fn prepare_docs(
             .unwrap_or_default();
         let forced = [
             "ORX_SCRIPT",
-            crate::config::RUN_ID_ENV,
-            crate::local::trackio::PROJECT,
+            crate::compute::RUN_ID_ENV,
+            crate::compute::trackio::PROJECT,
         ];
         let manifest_env: Vec<Value> = env
             .into_iter()

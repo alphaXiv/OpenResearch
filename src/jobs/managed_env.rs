@@ -27,7 +27,7 @@ impl ManagedEnv {
         std::env::var(var)
             .ok()
             .filter(|python| !python.trim().is_empty())
-            .or_else(|| crate::config::synced_env_var(var))
+            .or_else(|| system::synced_env::synced_env_var(var))
     }
 
     pub fn interpreter(&self) -> String {

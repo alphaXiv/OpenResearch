@@ -2,7 +2,8 @@ use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
 use diesel::OptionalExtension;
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
 use serde_json::Value;
 
 use super::rows::Lossy;
@@ -10,40 +11,14 @@ use super::schema::runs;
 use super::{Cost, LaunchSpec, Store, TokenUsage};
 use system::error::Result;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Quote {
-    pub amount_micros: u64,
-    pub per: Per,
-    pub currency: String,
-    pub source: String,
-    pub quoted_at: i64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Per {
-    Minute,
-    Hour,
-}
-
-impl Per {
-    pub fn millis(self) -> u64 {
-        match self {
-            Self::Minute => 60_000,
-            Self::Hour => 3_600_000,
-        }
-    }
-}
-
-pub struct BilledRun {
+pub struct BilledRun<Q> {
     pub id: String,
     pub backend: String,
     pub created_at: i64,
     pub finished: bool,
     pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
-    pub quote: Option<Quote>,
+    pub quote: Option<Q>,
     pub billed: Option<Cost>,
 }
 
@@ -77,7 +52,7 @@ struct UnbilledRow {
 }
 
 #[derive(QueryableByName)]
-struct BilledRow {
+struct BilledRow<Q: DeserializeOwned> {
     #[diesel(sql_type = Text)]
     id: String,
     #[diesel(sql_type = Text)]
@@ -91,7 +66,7 @@ struct BilledRow {
     #[diesel(sql_type = Nullable<BigInt>)]
     ended_at: Option<i64>,
     #[diesel(sql_type = Nullable<Jsonb>)]
-    price_json: Lossy<Option<Quote>>,
+    price_json: Lossy<Option<Q>>,
     #[diesel(sql_type = Nullable<Jsonb>)]
     billed_json: Lossy<Option<Cost>>,
 }
@@ -121,7 +96,7 @@ struct LocalDay {
 }
 
 impl Store {
-    pub fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool> {
+    pub fn record_run_price(&self, run_id: &str, quote: &impl Serialize) -> Result<bool> {
         Ok(
             diesel::update(runs::table.find(run_id).filter(runs::price_json.is_null()))
                 .set(runs::price_json.eq(serde_json::to_value(quote)?))
@@ -190,12 +165,12 @@ impl Store {
         Ok(launch.map(serde_json::from_value).transpose()?)
     }
 
-    pub fn billed_runs(
+    pub fn billed_runs<Q: DeserializeOwned + 'static>(
         &self,
         backends: &[&str],
         since: i64,
         chat: Option<&str>,
-    ) -> Result<Vec<BilledRun>> {
+    ) -> Result<Vec<BilledRun<Q>>> {
         let rows = diesel::sql_query(
             "SELECT id, kind, created_at, status, started_at, COALESCE(ended_at, updated_at) AS ended_at, price_json, billed_json FROM (
                  SELECT id, created_at, COALESCE(json_extract(launch_spec, '$.kind'),
@@ -211,7 +186,7 @@ impl Store {
         .bind::<Text, _>(serde_json::to_string(backends)?)
         .bind::<BigInt, _>(since)
         .bind::<Nullable<Text>, _>(chat)
-        .load::<BilledRow>(&mut *self.conn())?;
+        .load::<BilledRow<Q>>(&mut *self.conn())?;
         Ok(rows
             .into_iter()
             .map(|row| {

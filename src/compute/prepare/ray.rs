@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
-use crate::compute::api::{LaunchSpec, RunSpec};
+use crate::compute::api::RunSpec;
 use crate::compute::SourceSnapshot;
 use crate::jobs::ray;
 use remote::ssh::sh_quote;
+use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub async fn launch_spec(

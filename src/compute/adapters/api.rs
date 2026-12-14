@@ -9,6 +9,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use store::LaunchSpec;
 use system::clock::Clock;
 use system::error::{anyhow, Result};
 

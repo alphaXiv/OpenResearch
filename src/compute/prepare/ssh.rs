@@ -1,8 +1,9 @@
-use crate::compute::api::{LaunchSpec, RunSpec};
+use crate::compute::api::RunSpec;
+use store::LaunchSpec;
 use system::error::Result;
 
 pub fn launch_spec(spec: &RunSpec, command: &str) -> Result<LaunchSpec> {
-    let settings = crate::config::ssh_settings()?;
+    let settings = system::settings::ssh_settings()?;
     let (host, options) = crate::jobs::ssh::resolve_options(spec, &settings)?;
     let launch = crate::compute::adapters::ssh::LaunchOptions {
         run_sh: Some(format!(

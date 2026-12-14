@@ -9,10 +9,7 @@ use serde_json::{json, Value};
 
 use crate::config::synced_env_var;
 
-pub const SERVER_URL: &str = "TRACKIO_SERVER_URL";
-pub const SPACE_ID: &str = "TRACKIO_SPACE_ID";
-pub const PROJECT: &str = "TRACKIO_PROJECT";
-pub const WRITE_TOKEN: &str = "TRACKIO_WRITE_TOKEN";
+pub use crate::compute::trackio::{PROJECT, SERVER_URL, SPACE_ID, WRITE_TOKEN};
 const DIR: &str = "TRACKIO_DIR";
 const LOCAL_REQUIREMENT: &str = "trackio>=0.43,<1";
 
