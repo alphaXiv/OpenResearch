@@ -91,7 +91,7 @@ The run's wrapper performs the stop, delivered whenever the machine is reachable
 
 A run's log is written on the machine that ran it ([storage](storage.md)). The engine pages it from the host by byte range and file identity, so a replaced log is never spliced onto the old one. API backends offer no random access, so a running job's log streams into a local spool that survives restarts and resumes where the provider's replay allows.
 
-**A run's end records its log debt in the same transaction as its terminal phase** (`crates/orx-runs/src/engine/runtime.rs`). Collection keeps the log, or its head and tail when it is large, resumes from its last offset, and never gives up: it backs off, says so once, and retries when the host returns. A backend releases provider resources only after the output is kept, and a page neither kept nor reachable is an error, never an empty page. Remote run directories are cleaned up only after their log and signals are collected (`src/local/remote_cleanup.rs`).
+**A run's end records its log debt in the same transaction as its terminal phase** (`crates/orx-runs/src/engine/runtime.rs`). Collection keeps the log, or its head and tail when it is large, resumes from its last offset, and never gives up: it backs off, says so once, and retries when the host returns. A backend releases provider resources only after the output is kept, and a page neither kept nor reachable is an error, never an empty page. Remote run directories are cleaned up only after their log and signals are collected (`crates/orx-runs/src/remote_cleanup.rs`).
 
 ### Notices
 
