@@ -16,8 +16,9 @@ use crate::error::{anyhow, Result};
 use crate::local::harness::api::valid_model_label;
 pub(crate) use crate::local::harness::api::{InvocationIdentity, TokenUsage};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "Money")]
 pub(crate) struct Cost {
     pub micros: u64,
     pub currency: String,

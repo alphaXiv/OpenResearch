@@ -4,7 +4,7 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use portable_pty::PtySize;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{bad_request, AppState};
@@ -37,7 +37,26 @@ fn update_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
     }
 }
 
-pub(super) fn commands() -> Value {
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(rename = "HarnessSetupCommands")]
+pub(crate) struct SetupCommands {
+    install: &'static str,
+    install_url: Option<&'static str>,
+    managed_from: &'static str,
+    login: &'static str,
+    update: &'static str,
+    requires_npm: bool,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(transparent)]
+pub(crate) struct SetupCommandsByAgent(
+    #[schemars(with = "std::collections::BTreeMap<String, SetupCommands>")]
+    serde_json::Map<String, Value>,
+);
+
+pub(super) fn commands() -> SetupCommandsByAgent {
     let mut result = serde_json::Map::new();
     for harness in crate::telemetry::harness::IDS {
         let Some(host) = managed::source(harness).filter(|_| managed::supported(harness)) else {
@@ -49,15 +68,35 @@ pub(super) fn commands() -> Value {
         let update = update_command(harness)
             .map(|(label, _)| label)
             .unwrap_or_default();
-        result.insert(harness.into(), json!({"install":"", "installUrl":null, "managedFrom":host, "login":login, "update":update, "requiresNpm":false}));
+        result.insert(
+            harness.into(),
+            json!(SetupCommands {
+                install: "",
+                install_url: None,
+                managed_from: host,
+                login,
+                update,
+                requires_npm: false,
+            }),
+        );
     }
     for preset in crate::local::acp::presets() {
         let id = preset.launch.id;
         if let Some(host) = managed::source(&id).filter(|_| managed::supported(&id)) {
-            result.insert(id, json!({"install":"", "installUrl":null, "managedFrom":host, "login":"", "update":"", "requiresNpm":false}));
+            result.insert(
+                id,
+                json!(SetupCommands {
+                    install: "",
+                    install_url: None,
+                    managed_from: host,
+                    login: "",
+                    update: "",
+                    requires_npm: false,
+                }),
+            );
         }
     }
-    Value::Object(result)
+    SetupCommandsByAgent(result)
 }
 
 #[derive(Clone, Copy, Deserialize)]

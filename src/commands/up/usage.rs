@@ -17,7 +17,7 @@ pub(super) async fn report(
     state: &AppState,
     query: UsageQuery,
     force: bool,
-) -> std::result::Result<Value, ApiError> {
+) -> std::result::Result<UsageReport, ApiError> {
     if let Some(sweep) = PLANS.begin_sweep(std::time::Instant::now(), force) {
         tokio::spawn(read_plans(state.clone(), force, sweep));
     }
@@ -45,7 +45,7 @@ pub(super) async fn report(
     })
     .await
     .map_err(|error| anyhow!("Reading usage stopped: {error}"))??;
-    Ok(json!(report))
+    Ok(report)
 }
 
 async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
@@ -135,7 +135,6 @@ pub(crate) struct ResetRequest {
 #[derive(Serialize, JsonSchema)]
 #[schemars(rename = "UsageReset")]
 pub(crate) struct Reset {
-    #[schemars(with = "Value")]
     outcome: ResetOutcome,
 }
 

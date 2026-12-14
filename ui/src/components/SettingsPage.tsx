@@ -409,7 +409,7 @@ export function harnessSetupPath(h: Harness, setup: HarnessSetupCommands | undef
   // Install notes quote the vendor one-liner (`curl … | bash`) while the shown
   // setup command fetches to a temp file first, so exact equality would drop the
   // play button from every install note. The shared bootstrap URL identifies it.
-  const installsSameSource = setup.installUrl !== undefined && command.includes(setup.installUrl);
+  const installsSameSource = setup.installUrl !== null && command.includes(setup.installUrl);
   const action = command === setup.login ? "login" : command === setup.install ? "install" : command === setup.update ? "update" : installsSameSource ? "install" : null;
   if (!action) return undefined;
   if (action !== "install" && (!h.installed || h.installBroken)) return undefined;

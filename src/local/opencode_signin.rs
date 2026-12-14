@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -215,6 +215,41 @@ pub struct SignIn {
     pub answer: Option<serde_json::Map<String, Value>>,
 }
 
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+#[serde(tag = "status", rename_all = "lowercase")]
+#[schemars(rename = "OpenCodeSignInStatus")]
+pub enum Status {
+    Pending,
+    Complete,
+    Failed { message: String },
+    Expired,
+}
+
+impl Status {
+    fn failed(message: impl Into<String>) -> Self {
+        Self::Failed {
+            message: message.into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(rename = "OpenCodeSignInMode")]
+pub enum Mode {
+    Auto,
+    Code,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[schemars(rename = "OpenCodeSignIn")]
+pub struct Started {
+    attempt: String,
+    url: String,
+    mode: Mode,
+    instructions: String,
+}
+
 enum Command {
     Code(String, oneshot::Sender<Result<()>>),
     Cancel(oneshot::Sender<()>),
@@ -222,7 +257,7 @@ enum Command {
 
 struct Attempt {
     integration: String,
-    status: watch::Receiver<Value>,
+    status: watch::Receiver<Status>,
     commands: mpsc::Sender<Command>,
 }
 
@@ -241,7 +276,7 @@ impl Default for SignIns {
 }
 
 impl SignIns {
-    pub(crate) async fn start(&self, binary: &ResolvedBinary, req: SignIn) -> Result<Value> {
+    pub(crate) async fn start(&self, binary: &ResolvedBinary, req: SignIn) -> Result<Started> {
         if !local_models::is_provider_id(&req.integration)
             || req.method.is_empty()
             || req.method.len() > 128
@@ -272,7 +307,7 @@ impl SignIns {
         self.start_with_server(server, req).await
     }
 
-    async fn start_with_server(&self, server: Server, req: SignIn) -> Result<Value> {
+    async fn start_with_server(&self, server: Server, req: SignIn) -> Result<Started> {
         let integrations = catalog(&server, "integration").await?;
         let available = integrations["data"]
             .as_array()
@@ -308,15 +343,16 @@ impl SignIns {
         self.attach(server, req, &started["data"])
     }
 
-    fn attach(&self, server: Server, req: SignIn, started: &Value) -> Result<Value> {
+    fn attach(&self, server: Server, req: SignIn, started: &Value) -> Result<Started> {
         let remote_id = started["attemptID"]
             .as_str()
             .ok_or_else(|| anyhow!("OpenCode returned no sign-in attempt"))?
             .to_owned();
-        let mode = started["mode"]
-            .as_str()
-            .filter(|mode| ["auto", "code"].contains(mode))
-            .ok_or_else(|| anyhow!("OpenCode returned no sign-in mode"))?;
+        let mode = match started["mode"].as_str() {
+            Some("auto") => Mode::Auto,
+            Some("code") => Mode::Code,
+            _ => return Err(anyhow!("OpenCode returned no sign-in mode")),
+        };
         let url = started["url"]
             .as_str()
             .ok_or_else(|| anyhow!("OpenCode returned no sign-in URL"))?;
@@ -330,7 +366,7 @@ impl SignIns {
         let remaining = expires.saturating_sub(crate::store::now_ms()).max(0) as u64;
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(remaining).min(ATTEMPT_TIMEOUT);
-        let (status, receiver) = watch::channel(json!({"status":"pending"}));
+        let (status, receiver) = watch::channel(Status::Pending);
         let (commands, incoming) = mpsc::channel(4);
         let id = uuid::Uuid::new_v4().to_string();
         let mut guard = self
@@ -377,9 +413,15 @@ impl SignIns {
             status,
             incoming,
         ));
-        Ok(
-            json!({"attempt":id,"url":url,"mode":mode,"instructions":started["instructions"].as_str().unwrap_or_default()}),
-        )
+        Ok(Started {
+            attempt: id,
+            url: url.to_owned(),
+            mode,
+            instructions: started["instructions"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        })
     }
 
     pub fn in_progress(&self) -> bool {
@@ -391,7 +433,7 @@ impl SignIns {
             .any(|attempt| !attempt.commands.is_closed())
     }
 
-    pub fn status(&self, id: &str) -> Option<Value> {
+    pub fn status(&self, id: &str) -> Option<Status> {
         self.attempts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -476,7 +518,7 @@ async fn run_attempt(
     remote_id: String,
     deadline: tokio::time::Instant,
     records: PathBuf,
-    status: watch::Sender<Value>,
+    status: watch::Sender<Status>,
     mut commands: mpsc::Receiver<Command>,
 ) {
     let path = [
@@ -489,7 +531,7 @@ async fn run_attempt(
     ];
     let mut interval = tokio::time::interval(Duration::from_millis(500));
     let mut cancelled = None;
-    let outcome: Result<Value> = tokio::time::timeout_at(deadline, async {
+    let outcome: Result<Status> = tokio::time::timeout_at(deadline, async {
         loop {
             tokio::select! {
                 command = commands.recv() => {
@@ -502,12 +544,12 @@ async fn run_attempt(
                                 Err(_) => {
                                     let message = "OpenCode could not accept the code. Start sign-in again.";
                                     let _ = reply.send(Err(anyhow!(message)));
-                                    return Ok(json!({"status":"failed","message":message}));
+                                    return Ok(Status::failed(message));
                                 }
                             }
                         }
-                        Some(Command::Cancel(reply)) => { cancelled = Some(reply); return Ok(json!({"status":"failed","message":"Sign-in cancelled."})); }
-                        None => return Ok(json!({"status":"failed","message":"Sign-in cancelled."})),
+                        Some(Command::Cancel(reply)) => { cancelled = Some(reply); return Ok(Status::failed("Sign-in cancelled.")); }
+                        None => return Ok(Status::failed("Sign-in cancelled.")),
                     }
                 }
                 _ = interval.tick() => {
@@ -517,20 +559,17 @@ async fn run_attempt(
                         Some("pending") => {}
                         Some("complete") => {
                             local_models::record_oauth(&records, &req.integration, req.name.clone(), req.icon.clone())?;
-                            return Ok(json!({"status":"complete"}));
+                            return Ok(Status::Complete);
                         }
-                        Some("failed") => return Ok(json!({"status":"failed","message":response["data"]["message"].as_str().unwrap_or("OpenCode could not sign in. Start sign-in again.")})),
-                        Some("expired") => return Ok(json!({"status":"expired"})),
+                        Some("failed") => return Ok(Status::failed(response["data"]["message"].as_str().unwrap_or("OpenCode could not sign in. Start sign-in again."))),
+                        Some("expired") => return Ok(Status::Expired),
                         _ => return Err(anyhow!("OpenCode returned an unknown sign-in status. Re-check OpenCode.")),
                     }
                 }
             }
         }
-    }).await.unwrap_or_else(|_| Ok(json!({"status":"expired"})));
-    if !outcome
-        .as_ref()
-        .is_ok_and(|value| value["status"] == "complete")
-    {
+    }).await.unwrap_or_else(|_| Ok(Status::Expired));
+    if !matches!(outcome, Ok(Status::Complete)) {
         let _ = server
             .request(Method::DELETE, &path)
             .timeout(Duration::from_secs(2))
@@ -539,9 +578,7 @@ async fn run_attempt(
     }
     server.stop().await;
     drop(server);
-    status.send_replace(
-        outcome.unwrap_or_else(|error| json!({"status":"failed","message":error.to_string()})),
-    );
+    status.send_replace(outcome.unwrap_or_else(|error| Status::failed(error.to_string())));
     if let Some(reply) = cancelled {
         let _ = reply.send(());
     }

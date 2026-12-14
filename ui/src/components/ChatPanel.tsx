@@ -6884,7 +6884,7 @@ export function ChatPanel({
   const usage = useQuery(getUsageQuery()).data;
   const accountOf = (entry: { harness: string; profile?: string | null }) =>
     activeHarness && entry.harness === activeHarness.id && (entry.profile ?? null) === (activeHarness.profile?.id ?? null);
-  const usageLimit = usage?.limits?.find(accountOf);
+  const usageLimit = usage?.limits.find(accountOf);
   const limitTimerStopped = openSession?.limitTimerStopped ?? false;
   const limitTurn = messages.at(-1)?.parts
     .find((part) => isTurnStatusPart(part) && isUsageLimitPart(part))?.state?.input;

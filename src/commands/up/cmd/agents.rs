@@ -196,10 +196,10 @@ impl Command for SetupCommands {
     const PATH: &'static str = "/api/harnesses/setup/commands";
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = harness_setup::SetupCommandsByAgent;
     type Error = ApiError;
 
-    async fn handle(_: Cx, (): (), (): ()) -> Result<Value, ApiError> {
+    async fn handle(_: Cx, (): (), (): ()) -> Result<harness_setup::SetupCommandsByAgent, ApiError> {
         Ok(harness_setup::commands())
     }
 }
@@ -233,11 +233,11 @@ impl Command for AcpHarnesses {
     const PATH: &'static str = "/api/harnesses/acp";
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = Vec<local::acp::Definition>;
     type Error = ApiError;
 
-    async fn handle(_: Cx, (): (), (): ()) -> Result<Value, ApiError> {
-        Ok(json!(local::acp::definitions()))
+    async fn handle(_: Cx, (): (), (): ()) -> Result<Vec<local::acp::Definition>, ApiError> {
+        Ok(local::acp::definitions())
     }
 }
 
@@ -249,14 +249,18 @@ impl Command for CreateAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp";
     type Path = ();
     type Input = AcpHarnessInput;
-    type Output = Value;
+    type Output = local::acp::Definition;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, (): (), input: AcpHarnessInput) -> Result<Value, ApiError> {
+    async fn handle(
+        cx: Cx,
+        (): (),
+        input: AcpHarnessInput,
+    ) -> Result<local::acp::Definition, ApiError> {
         let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
         local::acp::save(definition.clone(), true).map_err(bad_request)?;
         *cx.app().harnesses.lock().await = None;
-        Ok(json!(definition))
+        Ok(definition)
     }
 }
 
@@ -268,18 +272,22 @@ impl Command for TestAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp/test";
     type Path = ();
     type Input = AcpHarnessInput;
-    type Output = Value;
+    type Output = local::acp::TestResult;
     type Error = ApiError;
 
-    async fn handle(_: Cx, (): (), input: AcpHarnessInput) -> Result<Value, ApiError> {
+    async fn handle(
+        _: Cx,
+        (): (),
+        input: AcpHarnessInput,
+    ) -> Result<local::acp::TestResult, ApiError> {
         let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
         let mut result = local::acp::test_connection(&definition)
             .await
             .map_err(bad_request)?;
-        result["harnessId"] = json!(local::acp::registered_definitions()
-            .iter()
+        result.harness_id = local::acp::registered_definitions()
+            .into_iter()
             .find(|registered| local::acp::same_launch(registered, &definition))
-            .map(|registered| &registered.id));
+            .map(|registered| registered.id);
         Ok(result)
     }
 }
@@ -292,11 +300,11 @@ impl Command for AcpPresets {
     const PATH: &'static str = "/api/harnesses/acp/presets";
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = Vec<local::acp::Preset>;
     type Error = ApiError;
 
-    async fn handle(_: Cx, (): (), (): ()) -> Result<Value, ApiError> {
-        Ok(json!(local::acp::presets()))
+    async fn handle(_: Cx, (): (), (): ()) -> Result<Vec<local::acp::Preset>, ApiError> {
+        Ok(local::acp::presets())
     }
 }
 
@@ -308,14 +316,18 @@ impl Command for UpdateAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp/{id}";
     type Path = String;
     type Input = AcpHarnessInput;
-    type Output = Value;
+    type Output = local::acp::Definition;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, id: String, input: AcpHarnessInput) -> Result<Value, ApiError> {
+    async fn handle(
+        cx: Cx,
+        id: String,
+        input: AcpHarnessInput,
+    ) -> Result<local::acp::Definition, ApiError> {
         let definition = input.definition(id);
         local::acp::save(definition.clone(), false).map_err(bad_request)?;
         *cx.app().harnesses.lock().await = None;
-        Ok(json!(definition))
+        Ok(definition)
     }
 }
 
@@ -495,10 +507,10 @@ impl Command for LocalModels {
     const PATH: &'static str = "/api/local-models";
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = Vec<local::local_models::Listed>;
     type Error = OpenCodeError;
 
-    async fn handle(_: Cx, (): (), (): ()) -> Result<Value, OpenCodeError> {
+    async fn handle(_: Cx, (): (), (): ()) -> Result<Vec<local::local_models::Listed>, OpenCodeError> {
         Ok(local::local_models::list()?)
     }
 }
@@ -640,10 +652,14 @@ impl Command for OpenCodeProviders {
     const PATH: &'static str = "/api/opencode/providers";
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = Vec<local::local_models::ListedProvider>;
     type Error = OpenCodeError;
 
-    async fn handle(_: Cx, (): (), (): ()) -> Result<Value, OpenCodeError> {
+    async fn handle(
+        _: Cx,
+        (): (),
+        (): (),
+    ) -> Result<Vec<local::local_models::ListedProvider>, OpenCodeError> {
         Ok(local::local_models::provider_list()?)
     }
 }
@@ -828,14 +844,14 @@ impl Command for StartOpenCodeSignIn {
     const PATH: &'static str = "/api/opencode/sign-in";
     type Path = ();
     type Input = local::opencode_signin::SignIn;
-    type Output = Value;
+    type Output = local::opencode_signin::Started;
     type Error = OpenCodeError;
 
     async fn handle(
         cx: Cx,
         (): (),
         req: local::opencode_signin::SignIn,
-    ) -> Result<Value, OpenCodeError> {
+    ) -> Result<local::opencode_signin::Started, OpenCodeError> {
         let binary = require_opencode().await?;
         Ok(cx
             .app()
@@ -854,16 +870,20 @@ impl Command for OpenCodeSignInStatus {
     const PATH: &'static str = "/api/opencode/sign-in/{attempt}";
     type Path = String;
     type Input = ();
-    type Output = Value;
+    type Output = local::opencode_signin::Status;
     type Error = OpenCodeError;
 
-    async fn handle(cx: Cx, attempt: String, (): ()) -> Result<Value, OpenCodeError> {
+    async fn handle(
+        cx: Cx,
+        attempt: String,
+        (): (),
+    ) -> Result<local::opencode_signin::Status, OpenCodeError> {
         let state = cx.app();
         let status = state
             .opencode_signins
             .status(&attempt)
             .ok_or_else(|| not_found("sign-in"))?;
-        if status["status"] == "complete" {
+        if matches!(status, local::opencode_signin::Status::Complete) {
             recheck_opencode(state).await;
         }
         Ok(status)
@@ -929,10 +949,14 @@ impl Command for Usage {
     const PATH: &'static str = "/api/usage";
     type Path = ();
     type Input = usage::UsageQuery;
-    type Output = Value;
+    type Output = crate::local::usage::UsageReport;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, (): (), query: usage::UsageQuery) -> Result<Value, ApiError> {
+    async fn handle(
+        cx: Cx,
+        (): (),
+        query: usage::UsageQuery,
+    ) -> Result<crate::local::usage::UsageReport, ApiError> {
         usage::report(cx.app(), query, false).await
     }
 }
@@ -946,10 +970,14 @@ impl Command for RefreshUsage {
     const SOURCE: Option<Source> = Some(Source::Query);
     type Path = ();
     type Input = usage::UsageQuery;
-    type Output = Value;
+    type Output = crate::local::usage::UsageReport;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, (): (), query: usage::UsageQuery) -> Result<Value, ApiError> {
+    async fn handle(
+        cx: Cx,
+        (): (),
+        query: usage::UsageQuery,
+    ) -> Result<crate::local::usage::UsageReport, ApiError> {
         usage::report(cx.app(), query, true).await
     }
 }
@@ -1033,8 +1061,30 @@ pub(crate) struct SkillsQuery {
 }
 
 #[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum SkillSource {
+    Builtin,
+    User,
+    Project,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[schemars(rename = "SkillListing")]
+pub(crate) struct SkillEntry {
+    name: String,
+    description: String,
+    source: SkillSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-nullable" = true))]
+    plugin: Option<Option<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-nullable" = true))]
+    harness: Option<Option<String>>,
+}
+
+#[derive(Serialize, JsonSchema)]
 pub(crate) struct SkillList {
-    skills: Vec<Value>,
+    skills: Vec<SkillEntry>,
 }
 
 pub(crate) struct Skills;
@@ -1064,41 +1114,48 @@ impl Command for Skills {
                 .unwrap_or_default();
             let project_names: HashSet<_> =
                 project_skills.iter().map(|skill| &skill.name).collect();
-            let mut skills: Vec<Value> = crate::local::skills::CATALOG
+            let mut skills: Vec<SkillEntry> = crate::local::skills::CATALOG
                 .iter()
-                .map(|s| {
-                    json!({
-                        "name": s.name,
-                        "description": s.description,
-                        "source": "builtin",
-                    })
+                .map(|s| SkillEntry {
+                    name: s.name.to_owned(),
+                    description: s.description.to_owned(),
+                    source: SkillSource::Builtin,
+                    plugin: None,
+                    harness: None,
                 })
                 .collect();
             for s in
                 crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Local)
             {
-                skills.push(json!({
-                    "name": s.name,
-                    "description": s.description(),
-                    "source": "builtin",
-                }));
+                skills.push(SkillEntry {
+                    name: s.name.to_owned(),
+                    description: s.description(),
+                    source: SkillSource::Builtin,
+                    plugin: None,
+                    harness: None,
+                });
             }
             for s in crate::local::user_skills::list_for_harness(q.harness.as_deref()) {
-                skills.push(json!({
-                    "name": if project_names.contains(&s.name) { format!("{}@u", s.name) } else { s.name },
-                    "description": s.description,
-                    "source": "user",
-                    "plugin": s.plugin,
-                    "harness": q.harness,
-                }));
+                skills.push(SkillEntry {
+                    name: if project_names.contains(&s.name) {
+                        format!("{}@u", s.name)
+                    } else {
+                        s.name
+                    },
+                    description: s.description,
+                    source: SkillSource::User,
+                    plugin: Some(s.plugin),
+                    harness: Some(q.harness.clone()),
+                });
             }
             for s in project_skills {
-                skills.push(json!({
-                    "name": format!("{}@p", s.name),
-                    "description": s.description,
-                    "source": "project",
-                    "harness": q.harness,
-                }));
+                skills.push(SkillEntry {
+                    name: format!("{}@p", s.name),
+                    description: s.description,
+                    source: SkillSource::Project,
+                    plugin: None,
+                    harness: Some(q.harness.clone()),
+                });
             }
             SkillList { skills }
         })
@@ -1195,7 +1252,7 @@ impl UserSkillInfo {
 #[derive(Serialize, JsonSchema)]
 pub(crate) struct UserSkillList {
     skills: Vec<UserSkillInfo>,
-    discovery: Value,
+    discovery: Vec<crate::local::user_skills::SkillDiscovery>,
 }
 
 pub(crate) struct UserSkills;
@@ -1214,7 +1271,7 @@ impl Command for UserSkills {
             let (skills, discovery) = crate::local::user_skills::list();
             UserSkillList {
                 skills: skills.iter().map(UserSkillInfo::of).collect(),
-                discovery: json!(discovery),
+                discovery,
             }
         })
         .await

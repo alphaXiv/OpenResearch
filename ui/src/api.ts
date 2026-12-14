@@ -9,9 +9,9 @@ import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
 import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
-import { commands, type CompleteOnboardingReq as OnboardingSelection, type ComputeDefault, type ComputeTargetId, type HarnessId, type ProjectSettingsEdit, type RunBannerLevel, type StoredAgentSelectionReq as AgentSelection, type UiState, type SidebarCursor, type AgentIcon, type UserSkill, type ReleaseChannel, type ComputeGpus, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
+import { commands, type AcpDefinition, type SkillListing, type UsageReport, type CompleteOnboardingReq as OnboardingSelection, type ComputeDefault, type ComputeTargetId, type HarnessId, type ProjectSettingsEdit, type RunBannerLevel, type StoredAgentSelectionReq as AgentSelection, type UiState, type SidebarCursor, type AgentIcon, type ReleaseChannel, type ComputeGpus, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
 export type { LitSource };
-export type { AgentIcon, AgentIconColor, Instructions, LatexTemplate, UserSkill, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
+export type { AcpDefinition, AcpPreset, AgentSpend, BackendSpend, ChatCompute, ChatSpend, HarnessSetupCommands, LocalModelConnection, Money, OpenCodeProvider, OpenCodeSignIn, PlanResets, PlanUsage, PlanWindow, ResetCredit, ResetOutcome, SkillDiscovery, UsageLimit, UsageReport, AgentIcon, AgentIconColor, Instructions, LatexTemplate, UserSkill, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
 export type {
   Announcement,
   BuildNotes,
@@ -656,39 +656,9 @@ export interface Harness {
   options?: HarnessOptions;
 }
 
-export interface HarnessSetupCommands {
-  install: string;
-  installUrl?: string;
-  managedFrom?: string | null;
-  login: string;
-  update: string;
-  requiresNpm: boolean;
-}
-
-export interface AcpDefinition {
-  id: `acp:${string}`;
-  name: string;
-  executable: string;
-  arguments: string[];
-}
-export interface AcpPreset extends AcpDefinition { setupUrl: string; needsConnectionAdapter: boolean }
-
-export interface SkillInfo {
-  name: string;
+export interface SkillInfo extends Omit<SkillListing, "source"> {
   disabled?: boolean;
-  plugin?: string | null;
-  harness?: string | null;
-  description: string;
-  source?: "builtin" | "user" | "project" | "command";
-}
-
-export interface SkillDiscovery {
-  agent: string;
-  origin: string;
-  path: string;
-  status: "scanned" | "missing" | "unreadable";
-  accepted: number;
-  skipped: { path: string; reason: string }[];
+  source?: SkillListing["source"] | "command";
 }
 
 const MODEL_WORDS: Record<string, string> = { gpt: "GPT", glm: "GLM", oss: "OSS", deepseek: "DeepSeek", minimax: "MiniMax", longcat: "LongCat", mimo: "MiMo" };
@@ -1019,87 +989,6 @@ export interface ContextUsage {
   cacheWarmedAt?: number;
 }
 
-export interface UsageReport {
-  plans: PlanUsage[] | null;
-  days: string[];
-  agents: AgentSpend[];
-  compute: BackendSpend[];
-  limits?: UsageLimit[];
-  chat?: ChatSpend;
-}
-
-export interface UsageLimit {
-  harness: HarnessId;
-  profile: string | null;
-  resetAt: number;
-}
-
-export interface ChatSpend {
-  agent: Money[];
-  compute: ChatCompute | null;
-}
-
-export interface Money {
-  micros: number;
-  currency: string;
-}
-
-export interface PlanUsage {
-  harness: "claude-code" | "codex";
-  profile?: string;
-  plan: string | null;
-  account: string | null;
-  windows: PlanWindow[];
-  credits?: { balance: string | null; unlimited: boolean };
-  extraUsage?: { usedMicros: number; limitMicros: number | null; currency: string };
-  resets?: PlanResets;
-  readAt: string | null;
-  error?: { kind: "unsupported"; version: string } | { kind: "failed"; message: string };
-}
-
-export interface PlanResets {
-  available: number;
-  credits: ResetCredit[] | null;
-}
-
-export interface ResetCredit {
-  id: string;
-  title: string | null;
-  description: string | null;
-  expiresAt: string | null;
-}
-
-export type ResetOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
-
-export interface PlanWindow {
-  minutes: number | null;
-  model: string | null;
-  remainingPercent: number;
-  resetsAt: string | null;
-}
-
-export interface AgentSpend {
-  harness: string;
-  currency: string;
-  dayMicros: number[];
-  unpriced: number;
-}
-
-export interface BackendSpend {
-  backend: string;
-  currency: string;
-  dayMicros: number[];
-  unpriced: number;
-}
-
-export interface ChatCompute {
-  runs: number;
-  costMicros: number;
-  currency: string;
-  running: boolean;
-  unpriced: number;
-}
-
 export interface ChatSession {
   awaitingInput?: boolean;
   id: string;
@@ -1282,26 +1171,6 @@ export function backendDetail(backend: Run["backend"]): string {
   return "";
 }
 
-export interface LocalModelConnection {
-  id: string;
-  name: string;
-  icon?: AgentIcon;
-  logo?: string;
-  baseUrl: string;
-  hasApiKey: boolean;
-  models: Record<string, number>;
-}
-
-export interface OpenCodeProvider {
-  id: string;
-  kind: "key" | "oauth";
-  canonical?: string;
-  keyEnding?: string;
-  name: string;
-  icon?: AgentIcon;
-  logo?: string;
-}
-
 export interface OpenCodeIntegration {
   id: string;
   name: string;
@@ -1321,13 +1190,6 @@ export interface OpenCodeFormField {
   default?: OpenCodeAnswer;
   options?: { value: string; label: string; description?: string }[];
   when?: { key: string; op: "eq" | "neq"; value: OpenCodeAnswer }[];
-}
-
-export interface OpenCodeSignIn {
-  attempt: string;
-  url: string;
-  mode: "auto" | "code";
-  instructions: string;
 }
 
 export type CitedMessage = { projectId: string | null; sessionId: string; messageId: string; harness: HarnessId | null; preview: string };
@@ -1810,7 +1672,7 @@ export function createApi(
   const refreshUsage = () => cmd.usage.refresh().then(() => undefined);
 
   const resetUsage = (body: { profile?: string; creditId?: string; attempt: string }) =>
-    cmd.usage.reset(body).then((r) => r.outcome as ResetOutcome);
+    cmd.usage.reset(body).then((r) => r.outcome);
 
   const clearUsageLimit = (body: { harness: string; profile?: string | null }) =>
     cmd.usage.clearLimit(body).then(() => undefined);
@@ -2184,7 +2046,7 @@ export function createApi(
     }).then((r) => json<{ locale: string }>(r));
 
   const getHarnessSetupCommands = (signal?: AbortSignal) =>
-    cmd.harnesses.setupCommands(signal) as Promise<Record<HarnessId, HarnessSetupCommands>>;
+    cmd.harnesses.setupCommands(signal);
 
   const getHarnesses = (refresh = false, retryRejected = false, signal?: AbortSignal, harness?: HarnessId) => {
     const query = { refresh: refresh ? 1 : undefined, retry: retryRejected ? 1 : undefined, harness };
@@ -2194,20 +2056,21 @@ export function createApi(
     });
   };
 
-  const listAcpHarnesses = () => cmd.harnesses.acp() as Promise<AcpDefinition[]>;
-  const listAcpPresets = () => cmd.harnesses.acpPresets() as Promise<AcpPreset[]>;
-  const saveAcpHarness = (definition: Omit<AcpDefinition, "id">, id?: string) => (id
+  const listAcpHarnesses = () => cmd.harnesses.acp();
+  const listAcpPresets = () => cmd.harnesses.acpPresets();
+  const saveAcpHarness = (definition: Omit<AcpDefinition, "id">, id?: string) => id
     ? cmd.harnesses.updateAcp(id, definition)
-    : cmd.harnesses.createAcp(definition)) as Promise<AcpDefinition>;
+    : cmd.harnesses.createAcp(definition);
   const removeAcpHarness = (id: string) => cmd.harnesses.deleteAcp(id);
   const removeHarnessInstall = (id: HarnessId) => writeResponse(`/api/harnesses/${encodeURIComponent(id)}/install`, { method: "DELETE" }).then(async (response) => {
     if (!response.ok) await json(response);
   });
-  const testAcpHarness = (definition: Omit<AcpDefinition, "id">) => cmd.harnesses.testAcp(definition) as Promise<{ status: string; agentInfo?: { version?: string }; harnessId: AcpDefinition["id"] | null }>;
+  const testAcpHarness = (definition: Omit<AcpDefinition, "id">) =>
+    cmd.harnesses.testAcp(definition).then((result) => ({ ...result, agentInfo: result.agentInfo as { version?: string } | null }));
   const setChatConfiguration = (sessionId: string, optionId: string, value: string) => cmd.chats.configure(sessionId, { optionId, value }) as Promise<ChatSession>;
 
   const getSkills = (signal?: AbortSignal, harness?: string, projectId?: string) =>
-    cmd.skills.list({ harness: harness || undefined, project: projectId || undefined }, signal) as Promise<{ skills: SkillInfo[] }>;
+    cmd.skills.list({ harness: harness || undefined, project: projectId || undefined }, signal);
 
   const getSkillContent = (name: string, projectId?: string, signal?: AbortSignal, harness?: string | null) =>
     cmd.skills.get(name, { project: projectId || undefined, harness: harness || undefined }, signal).then((r) => r.content);
@@ -2221,7 +2084,7 @@ export function createApi(
   const deleteLatexTemplate = (name: string) => cmd.latexTemplates.delete({ name });
 
   const listUserSkills = (signal?: AbortSignal) =>
-    cmd.userSkills.list(signal) as Promise<{ skills: UserSkill[]; discovery?: SkillDiscovery[] }>;
+    cmd.userSkills.list(signal);
 
   const uploadUserSkill = (req: { filename: string; contentBase64: string }) =>
     cmd.userSkills.upload(req).then((r) => r.skill);
@@ -2366,7 +2229,7 @@ export function createApi(
 
   const respondChat = (sessionId: string, answer: PromptAnswer) =>
     cmd.chats.respond(sessionId, answer);
-  const getLocalModels = (signal?: AbortSignal) => cmd.localModels.list(signal) as Promise<LocalModelConnection[]>;
+  const getLocalModels = (signal?: AbortSignal) => cmd.localModels.list(signal);
   const discoverLocalModels = (request: { baseUrl: string; apiKey: string }) => cmd.localModels.discover(request);
   const connectLocalModel = (request: { name: string; baseUrl: string; apiKey: string; model: string; contextWindow: number }) => cmd.localModels.connect(request);
   const checkLocalModel = (id: string) => cmd.localModels.check(id);
@@ -2376,15 +2239,15 @@ export function createApi(
   const updateAgent = (key: string, body: { name?: string | null; icon?: AgentIcon | null; logo?: string | null }) => cmd.agents.edit(key, body);
   const removeAgentProfile = (id: string) => cmd.agents.deleteProfile(id);
 
-  const getOpenCodeProviders = (signal?: AbortSignal) => cmd.opencode.providers(signal) as Promise<OpenCodeProvider[]>;
+  const getOpenCodeProviders = (signal?: AbortSignal) => cmd.opencode.providers(signal);
   const addOpenCodeProvider = (body: { provider: string; apiKey: string; name: string; icon?: AgentIcon }) => cmd.opencode.addProvider(body);
   const replaceOpenCodeProviderKey = (id: string, apiKey: string) => cmd.opencode.replaceKey(id, { apiKey });
   const removeOpenCodeProvider = (id: string) => cmd.opencode.removeProvider(id);
   const removeFoundProvider = (id: string) => cmd.opencode.removeFoundProvider(id);
   const getOpenCodeIntegrations = (signal?: AbortSignal) => cmd.opencode.integrations(signal) as Promise<OpenCodeIntegration[]>;
-  const startOpenCodeSignIn = (body: { integration: string; method: string; name: string; icon?: AgentIcon; answer?: Record<string, OpenCodeAnswer> }) => cmd.opencode.signIn(body) as Promise<OpenCodeSignIn>;
+  const startOpenCodeSignIn = (body: { integration: string; method: string; name: string; icon?: AgentIcon; answer?: Record<string, OpenCodeAnswer> }) => cmd.opencode.signIn(body);
   const getOpenCodeSignIn = (attempt: string, signal?: AbortSignal) =>
-    cmd.opencode.signInStatus(attempt, signal) as Promise<{ status: "pending" | "complete" | "failed" | "expired"; message?: string }>;
+    cmd.opencode.signInStatus(attempt, signal);
   const sendOpenCodeSignInCode = (attempt: string, code: string) => cmd.opencode.signInCode(attempt, { code });
   const cancelOpenCodeSignIn = (attempt: string) => cmd.opencode.cancelSignIn(attempt);
 

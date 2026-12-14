@@ -324,8 +324,8 @@ pub fn labels() -> Result<BTreeMap<String, Value>> {
     }
 }
 
-pub fn logo(labels: &BTreeMap<String, Value>, key: &str) -> Option<Value> {
-    labels.get(key)?.get("logo").cloned()
+pub fn logo(labels: &BTreeMap<String, Value>, key: &str) -> Option<String> {
+    labels.get(key)?.get("logo")?.as_str().map(str::to_owned)
 }
 
 fn label(id: &str, edit: &Edit) -> Result<()> {
@@ -786,13 +786,13 @@ fn profile_entry(own: &Value, id: &str, profile: &Profile, auth: Value) -> Value
     entry
 }
 
-fn identity(id: &str, profile: &Profile, logo: Option<Value>) -> Value {
+fn identity(id: &str, profile: &Profile, logo: Option<String>) -> Value {
     let mut out = json!({"id": id, "name": profile.name});
     if let Some(icon) = &profile.icon {
         out["icon"] = icon.clone();
     }
     if let Some(logo) = logo {
-        out["logo"] = logo;
+        out["logo"] = json!(logo);
     }
     out
 }

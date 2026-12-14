@@ -518,7 +518,7 @@ fn plan_read(answer: std::result::Result<Value, AccountError>) -> Read {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ResetOutcome {
     Reset,

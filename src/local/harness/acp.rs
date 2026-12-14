@@ -132,11 +132,7 @@ impl Harness for Acp {
                     .as_deref()
                     .and_then(|bin| super::managed::version_of(std::path::Path::new(bin)))
                     .map(|version| version.to_string())
-                    .or_else(|| {
-                        connection["agentInfo"]["version"]
-                            .as_str()
-                            .map(str::to_owned)
-                    });
+                    .or_else(|| connection.agent_info["version"].as_str().map(str::to_owned));
                 auth::detect(&self.0, &mut info).await;
                 match crate::local::acp::discover_models(&self.0).await {
                     Ok(configuration) => {

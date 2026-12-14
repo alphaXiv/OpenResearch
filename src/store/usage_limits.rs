@@ -7,10 +7,11 @@ use super::schema::{chat_sessions, usage_limits};
 use super::{now_ms, Store};
 use crate::error::Result;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Queryable, Selectable)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Queryable, Selectable, schemars::JsonSchema)]
 #[diesel(table_name = usage_limits, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct UsageLimit {
+    #[schemars(with = "crate::local::harness::HarnessId")]
     pub harness: String,
     #[diesel(
         select_expression = diesel::dsl::sql::<Nullable<Text>>("NULLIF(profile, '')"),

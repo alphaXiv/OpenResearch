@@ -2313,7 +2313,12 @@
       "input": {
         "in": "none"
       },
-      "output": true
+      "output": {
+        "type": "array",
+        "items": {
+          "$ref": "#/outputs/AcpDefinition"
+        }
+      }
     },
     {
       "name": "harnesses.acpPresets",
@@ -2325,7 +2330,12 @@
       "input": {
         "in": "none"
       },
-      "output": true
+      "output": {
+        "type": "array",
+        "items": {
+          "$ref": "#/outputs/AcpPreset"
+        }
+      }
     },
     {
       "name": "harnesses.allowClaudeRootFullAccess",
@@ -2354,7 +2364,9 @@
           "$ref": "#/inputs/AcpHarnessInput"
         }
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/AcpDefinition"
+      }
     },
     {
       "name": "harnesses.deleteAcp",
@@ -2413,7 +2425,9 @@
       "input": {
         "in": "none"
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/SetupCommandsByAgent"
+      }
     },
     {
       "name": "harnesses.snapshot",
@@ -2442,7 +2456,9 @@
           "$ref": "#/inputs/AcpHarnessInput"
         }
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/AcpTest"
+      }
     },
     {
       "name": "harnesses.updateAcp",
@@ -2459,7 +2475,9 @@
           "$ref": "#/inputs/AcpHarnessInput"
         }
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/AcpDefinition"
+      }
     },
     {
       "name": "instructions.get",
@@ -2614,7 +2632,12 @@
       "input": {
         "in": "none"
       },
-      "output": true
+      "output": {
+        "type": "array",
+        "items": {
+          "$ref": "#/outputs/LocalModelConnection"
+        }
+      }
     },
     {
       "name": "localModels.remove",
@@ -2690,7 +2713,12 @@
       "input": {
         "in": "none"
       },
-      "output": true
+      "output": {
+        "type": "array",
+        "items": {
+          "$ref": "#/outputs/OpenCodeProvider"
+        }
+      }
     },
     {
       "name": "opencode.removeFoundProvider",
@@ -2756,7 +2784,9 @@
           "$ref": "#/inputs/OpenCodeSignInRequest"
         }
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/OpenCodeSignIn"
+      }
     },
     {
       "name": "opencode.signInCode",
@@ -2789,7 +2819,9 @@
       "input": {
         "in": "none"
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/OpenCodeSignInStatus"
+      }
     },
     {
       "name": "operations.get",
@@ -5029,7 +5061,9 @@
           "$ref": "#/inputs/UsageQuery"
         }
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/UsageReport"
+      }
     },
     {
       "name": "usage.recordAntigravityInvocation",
@@ -5061,7 +5095,9 @@
           "$ref": "#/inputs/UsageQuery"
         }
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/UsageReport"
+      }
     },
     {
       "name": "usage.reset",
@@ -5249,6 +5285,95 @@
         "ok"
       ]
     },
+    "AcpDefinition": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^acp:"
+        },
+        "name": {
+          "type": "string"
+        },
+        "executable": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "executable",
+        "arguments"
+      ],
+      "additionalProperties": true
+    },
+    "AcpPreset": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^acp:"
+        },
+        "name": {
+          "type": "string"
+        },
+        "executable": {
+          "type": "string"
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "setupUrl": {
+          "type": "string"
+        },
+        "needsConnectionAdapter": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "executable",
+        "arguments",
+        "setupUrl",
+        "needsConnectionAdapter"
+      ],
+      "additionalProperties": true
+    },
+    "AcpTest": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "$ref": "#/outputs/TestStatus"
+        },
+        "agentInfo": true,
+        "capabilities": true,
+        "harnessId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^acp:"
+        }
+      },
+      "required": [
+        "status",
+        "agentInfo",
+        "capabilities",
+        "harnessId"
+      ]
+    },
     "ActiveRun": {
       "type": "object",
       "properties": {
@@ -5388,6 +5513,36 @@
         "indigo",
         "purple",
         "pink"
+      ]
+    },
+    "AgentSpend": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "$ref": "#/outputs/HarnessId"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "dayMicros": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "unpriced": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "harness",
+        "currency",
+        "dayMicros",
+        "unpriced"
       ]
     },
     "Announcement": {
@@ -5732,6 +5887,36 @@
         "backends"
       ]
     },
+    "BackendSpend": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "dayMicros": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "unpriced": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "backend",
+        "currency",
+        "dayMicros",
+        "unpriced"
+      ]
+    },
     "BugReportSettings": {
       "type": "object",
       "properties": {
@@ -5759,6 +5944,39 @@
       "required": [
         "base",
         "commits"
+      ]
+    },
+    "ChatCompute": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "costMicros": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "unpriced": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "runs",
+        "costMicros",
+        "currency",
+        "running",
+        "unpriced"
       ]
     },
     "ChatExperiment": {
@@ -5951,6 +6169,31 @@
         "hits",
         "cursor",
         "requiresLongerQuery"
+      ]
+    },
+    "ChatSpend": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/Money"
+          }
+        },
+        "compute": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ChatCompute"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "compute"
       ]
     },
     "ChatWorktree": {
@@ -7301,6 +7544,40 @@
         }
       ]
     },
+    "HarnessSetupCommands": {
+      "type": "object",
+      "properties": {
+        "install": {
+          "type": "string"
+        },
+        "installUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "managedFrom": {
+          "type": "string"
+        },
+        "login": {
+          "type": "string"
+        },
+        "update": {
+          "type": "string"
+        },
+        "requiresNpm": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "install",
+        "installUrl",
+        "managedFrom",
+        "login",
+        "update",
+        "requiresNpm"
+      ]
+    },
     "HfOrg": {
       "type": "object",
       "properties": {
@@ -7905,6 +8182,55 @@
         "gpus"
       ]
     },
+    "LocalModelConnection": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "baseUrl": {
+          "type": "string"
+        },
+        "models": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0
+          }
+        },
+        "hasApiKey": {
+          "type": "boolean"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/AgentIcon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "baseUrl",
+        "models",
+        "hasApiKey",
+        "icon"
+      ]
+    },
     "LocaleReply": {
       "type": "object",
       "properties": {
@@ -8096,6 +8422,23 @@
         "colors"
       ]
     },
+    "Money": {
+      "type": "object",
+      "properties": {
+        "micros": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "micros",
+        "currency"
+      ]
+    },
     "MovedChat": {
       "type": "object",
       "properties": {
@@ -8231,6 +8574,139 @@
       "required": [
         "project",
         "selection"
+      ]
+    },
+    "OpenCodeProvider": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/AgentIcon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "logo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind": {
+          "$ref": "#/outputs/ProviderKind"
+        },
+        "keyEnding": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "canonical": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ]
+    },
+    "OpenCodeSignIn": {
+      "type": "object",
+      "properties": {
+        "attempt": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "mode": {
+          "$ref": "#/outputs/OpenCodeSignInMode"
+        },
+        "instructions": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attempt",
+        "url",
+        "mode",
+        "instructions"
+      ]
+    },
+    "OpenCodeSignInMode": {
+      "type": "string",
+      "enum": [
+        "auto",
+        "code"
+      ]
+    },
+    "OpenCodeSignInStatus": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "pending"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "complete"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "status",
+            "message"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "const": "expired"
+            }
+          },
+          "required": [
+            "status"
+          ]
+        }
       ]
     },
     "OpenResearchAccount": {
@@ -8679,6 +9155,233 @@
       },
       "required": [
         "path"
+      ]
+    },
+    "PlanCredits": {
+      "type": "object",
+      "properties": {
+        "balance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unlimited": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "balance",
+        "unlimited"
+      ]
+    },
+    "PlanError": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "unsupported"
+            }
+          },
+          "required": [
+            "kind",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ]
+        }
+      ]
+    },
+    "PlanExtraUsage": {
+      "type": "object",
+      "properties": {
+        "usedMicros": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "limitMicros": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "usedMicros",
+        "limitMicros",
+        "currency"
+      ]
+    },
+    "PlanResets": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "credits": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/outputs/ResetCredit"
+          }
+        }
+      },
+      "required": [
+        "available",
+        "credits"
+      ]
+    },
+    "PlanUsage": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "type": "string",
+          "enum": [
+            "claude-code",
+            "codex"
+          ]
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plan": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/PlanWindow"
+          }
+        },
+        "credits": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/PlanCredits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extraUsage": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/PlanExtraUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resets": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/PlanResets"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/PlanError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "harness",
+        "plan",
+        "account",
+        "windows",
+        "readAt"
+      ]
+    },
+    "PlanWindow": {
+      "type": "object",
+      "properties": {
+        "minutes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remainingPercent": {
+          "type": "number",
+          "format": "double"
+        },
+        "resetsAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "minutes",
+        "model",
+        "remainingPercent",
+        "resetsAt"
       ]
     },
     "Prewarmed": {
@@ -9288,6 +9991,13 @@
         "blank"
       ]
     },
+    "ProviderKind": {
+      "type": "string",
+      "enum": [
+        "key",
+        "oauth"
+      ]
+    },
     "PublicNetwork": {
       "type": "object",
       "properties": {
@@ -9718,6 +10428,47 @@
         "otherArea",
         "background",
         "papers"
+      ]
+    },
+    "ResetCredit": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expiresAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "description",
+        "expiresAt"
+      ]
+    },
+    "ResetOutcome": {
+      "type": "string",
+      "enum": [
+        "reset",
+        "nothingToReset",
+        "noCredit",
+        "alreadyRedeemed"
       ]
     },
     "ResolvedPaper": {
@@ -10157,6 +10908,12 @@
         "diff"
       ]
     },
+    "SetupCommandsByAgent": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/outputs/HarnessSetupCommands"
+      }
+    },
     "SharedProjectReply": {
       "type": "object",
       "properties": {
@@ -10300,16 +11057,118 @@
         "content"
       ]
     },
+    "SkillDiscovery": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/outputs/SkillRootStatus"
+        },
+        "accepted": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/SkippedSkill"
+          }
+        }
+      },
+      "required": [
+        "agent",
+        "origin",
+        "path",
+        "status",
+        "accepted",
+        "skipped"
+      ]
+    },
     "SkillList": {
       "type": "object",
       "properties": {
         "skills": {
           "type": "array",
-          "items": true
+          "items": {
+            "$ref": "#/outputs/SkillListing"
+          }
         }
       },
       "required": [
         "skills"
+      ]
+    },
+    "SkillListing": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/outputs/SkillSource"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-nullable": true
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-nullable": true
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "source"
+      ]
+    },
+    "SkillRootStatus": {
+      "type": "string",
+      "enum": [
+        "scanned",
+        "missing",
+        "unreadable"
+      ]
+    },
+    "SkillSource": {
+      "type": "string",
+      "enum": [
+        "builtin",
+        "user",
+        "project"
+      ]
+    },
+    "SkippedSkill": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "reason"
       ]
     },
     "SlurmDefaults": {
@@ -11191,6 +12050,12 @@
       "required": [
         "host",
         "dir"
+      ]
+    },
+    "TestStatus": {
+      "type": "string",
+      "enum": [
+        "connected"
       ]
     },
     "TinkerKeyStatus": {
@@ -12512,10 +13377,90 @@
         "changed"
       ]
     },
+    "UsageLimit": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "$ref": "#/outputs/HarnessId"
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resetAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "harness",
+        "profile",
+        "resetAt"
+      ]
+    },
+    "UsageReport": {
+      "type": "object",
+      "properties": {
+        "plans": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/outputs/PlanUsage"
+          }
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/AgentSpend"
+          }
+        },
+        "compute": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/BackendSpend"
+          }
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/UsageLimit"
+          }
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ChatSpend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "plans",
+        "days",
+        "agents",
+        "compute",
+        "limits"
+      ]
+    },
     "UsageReset": {
       "type": "object",
       "properties": {
-        "outcome": true
+        "outcome": {
+          "$ref": "#/outputs/ResetOutcome"
+        }
       },
       "required": [
         "outcome"
@@ -12559,7 +13504,12 @@
             "$ref": "#/outputs/UserSkill"
           }
         },
-        "discovery": true
+        "discovery": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/SkillDiscovery"
+          }
+        }
       },
       "required": [
         "skills",

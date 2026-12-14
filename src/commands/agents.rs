@@ -216,34 +216,26 @@ async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
             ));
         }
     }
-    for provider in providers.as_array().into_iter().flatten() {
-        let key = json!(format!(
-            "opencode:{}",
-            provider["id"].as_str().unwrap_or_default()
-        ));
+    for provider in providers {
         rows.push(row(
-            &key,
+            &json!(format!("opencode:{}", provider.id)),
             "provider",
-            &provider["name"],
-            provider_on(&provider["id"]),
+            &json!(provider.name),
+            provider_on(&json!(provider.id)),
             true,
-            &provider["logo"],
+            &json!(provider.logo),
         ));
     }
-    for endpoint in endpoints.as_array().into_iter().flatten() {
-        let key = json!(format!(
-            "opencode:{}",
-            endpoint["id"].as_str().unwrap_or_default()
-        ));
+    for endpoint in endpoints {
         let mut endpoint_row = row(
-            &key,
+            &json!(format!("opencode:{}", endpoint.id)),
             "endpoint",
-            &endpoint["name"],
-            provider_on(&endpoint["id"]),
+            &json!(endpoint.name),
+            provider_on(&json!(endpoint.id)),
             true,
-            &endpoint["logo"],
+            &json!(endpoint.logo),
         );
-        endpoint_row["baseUrl"] = endpoint["baseUrl"].clone();
+        endpoint_row["baseUrl"] = json!(endpoint.base_url);
         rows.push(endpoint_row);
     }
     Ok(rows)

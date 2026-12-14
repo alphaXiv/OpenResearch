@@ -8,6 +8,17 @@ export interface Acknowledged {
   ok: boolean;
 }
 
+export type AcpDefinition = { id: `acp:${string}`; name: string; executable: string; arguments: string[]; };
+
+export type AcpPreset = { id: `acp:${string}`; name: string; executable: string; arguments: string[]; setupUrl: string; needsConnectionAdapter: boolean; };
+
+export interface AcpTest {
+  status: TestStatus;
+  agentInfo: unknown;
+  capabilities: unknown;
+  harnessId: `acp:${string}` | null;
+}
+
 export interface ActiveRun {
   sessionId: string;
   run: unknown;
@@ -26,6 +37,13 @@ export interface AddedHost {
 export type AgentIcon = { color?: AgentIconColor; } & ({ brand: true; } | { glyph: string; } | { emoji: string; } | { image: { type: "image/webp" | "image/png"; data: string; }; });
 
 export type AgentIconColor = "gray" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "indigo" | "purple" | "pink";
+
+export interface AgentSpend {
+  harness: HarnessId;
+  currency: string;
+  dayMicros: number[];
+  unpriced: number;
+}
 
 export interface Announcement {
   id: string;
@@ -101,6 +119,13 @@ export interface BackendList {
   backends: BackendCapabilities[];
 }
 
+export interface BackendSpend {
+  backend: string;
+  currency: string;
+  dayMicros: number[];
+  unpriced: number;
+}
+
 export interface BugReportSettings {
   linear: boolean;
 }
@@ -108,6 +133,14 @@ export interface BugReportSettings {
 export interface BuildNotes {
   base: string;
   commits: string[];
+}
+
+export interface ChatCompute {
+  runs: number;
+  costMicros: number;
+  currency: string;
+  running: boolean;
+  unpriced: number;
 }
 
 export interface ChatExperiment {
@@ -161,6 +194,11 @@ export interface ChatSearchPage {
   hits: ChatSearchHit[];
   cursor: string | null;
   requiresLongerQuery: boolean;
+}
+
+export interface ChatSpend {
+  agent: Money[];
+  compute: ChatCompute | null;
 }
 
 export type ChatWorktree =
@@ -476,6 +514,15 @@ export type HarnessId =
   | "claude-code" | "codex" | "opencode" | "cursor" | "antigravity"
   | `acp:${string}`;
 
+export interface HarnessSetupCommands {
+  install: string;
+  installUrl: string | null;
+  managedFrom: string;
+  login: string;
+  update: string;
+  requiresNpm: boolean;
+}
+
 export interface HfOrg {
   name: string;
   plan: string | null;
@@ -614,6 +661,16 @@ export interface LocalHardware {
   gpus: LocalGpu[];
 }
 
+export interface LocalModelConnection {
+  id: string;
+  name: string;
+  baseUrl: string;
+  models: Record<string, number>;
+  hasApiKey: boolean;
+  icon: AgentIcon | null;
+  logo?: string;
+}
+
 export interface LocaleReply {
   locale: string;
 }
@@ -666,6 +723,11 @@ export interface ModelNudge {
   colors: NudgeColors;
 }
 
+export interface Money {
+  micros: number;
+  currency: string;
+}
+
 export interface MovedChat {
   project: Project;
   pending: boolean;
@@ -707,6 +769,31 @@ export interface OnboardingCompleted {
   project: Project;
   selection: DemoSelection;
 }
+
+export interface OpenCodeProvider {
+  id: string;
+  name: string;
+  icon?: AgentIcon;
+  logo?: string;
+  kind: ProviderKind;
+  keyEnding?: string;
+  canonical?: string;
+}
+
+export interface OpenCodeSignIn {
+  attempt: string;
+  url: string;
+  mode: OpenCodeSignInMode;
+  instructions: string;
+}
+
+export type OpenCodeSignInMode = "auto" | "code";
+
+export type OpenCodeSignInStatus =
+  | { status: "pending"; }
+  | { status: "complete"; }
+  | { message: string; status: "failed"; }
+  | { status: "expired"; };
 
 export type OpenResearchAccount =
   | { loggedIn: boolean; apiUrl: string | null; user: CurrentUser | null; }
@@ -812,6 +899,46 @@ export interface PendingMove {
 
 export interface PickedFolder {
   path: string | null;
+}
+
+export interface PlanCredits {
+  balance: string | null;
+  unlimited: boolean;
+}
+
+export type PlanError =
+  | { version: string; kind: "unsupported"; }
+  | { message: string; kind: "failed"; };
+
+export interface PlanExtraUsage {
+  usedMicros: number;
+  limitMicros: number | null;
+  currency: string;
+}
+
+export interface PlanResets {
+  available: number;
+  credits: ResetCredit[] | null;
+}
+
+export interface PlanUsage {
+  harness: "claude-code" | "codex";
+  profile?: string;
+  plan: string | null;
+  account: string | null;
+  windows: PlanWindow[];
+  credits?: PlanCredits;
+  extraUsage?: PlanExtraUsage;
+  resets?: PlanResets;
+  readAt: string | null;
+  error?: PlanError;
+}
+
+export interface PlanWindow {
+  minutes: number | null;
+  model: string | null;
+  remainingPercent: number;
+  resetsAt: string | null;
 }
 
 export interface Prewarmed {
@@ -944,6 +1071,8 @@ export interface ProjectStarterPrompts {
   blank: boolean;
 }
 
+export type ProviderKind = "key" | "oauth";
+
 export interface PublicNetwork {
   ip: string;
   isDatacenter: boolean | null;
@@ -1052,6 +1181,15 @@ export interface ResearchProfile {
   background: string | null;
   papers: ProfilePaper[];
 }
+
+export interface ResetCredit {
+  id: string;
+  title: string | null;
+  description: string | null;
+  expiresAt: string | null;
+}
+
+export type ResetOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
 
 export interface ResolvedPaper {
   paperId: string;
@@ -1163,6 +1301,8 @@ export interface SessionWorktree {
   diff: unknown;
 }
 
+export type SetupCommandsByAgent = Record<string, HarnessSetupCommands>;
+
 export interface SharedProjectReply {
   sharedProject: PublicProject;
 }
@@ -1203,8 +1343,34 @@ export interface SkillContent {
   content: string;
 }
 
+export interface SkillDiscovery {
+  agent: string;
+  origin: string;
+  path: string;
+  status: SkillRootStatus;
+  accepted: number;
+  skipped: SkippedSkill[];
+}
+
 export interface SkillList {
-  skills: unknown[];
+  skills: SkillListing[];
+}
+
+export interface SkillListing {
+  name: string;
+  description: string;
+  source: SkillSource;
+  plugin?: string | null;
+  harness?: string | null;
+}
+
+export type SkillRootStatus = "scanned" | "missing" | "unreadable";
+
+export type SkillSource = "builtin" | "user" | "project";
+
+export interface SkippedSkill {
+  path: string;
+  reason: string;
 }
 
 export interface SlurmDefaults {
@@ -1398,6 +1564,8 @@ export interface TensorboardDir {
   dir: string;
 }
 
+export type TestStatus = "connected";
+
 export type TinkerKeyStatus = "missing" | "valid" | "invalid" | "billingRequired";
 
 export interface TinkerSettings {
@@ -1578,8 +1746,23 @@ export interface UpdatedHost {
   changed: boolean;
 }
 
+export interface UsageLimit {
+  harness: HarnessId;
+  profile: string | null;
+  resetAt: number;
+}
+
+export interface UsageReport {
+  plans: PlanUsage[] | null;
+  days: string[];
+  agents: AgentSpend[];
+  compute: BackendSpend[];
+  limits: UsageLimit[];
+  chat?: ChatSpend;
+}
+
 export interface UsageReset {
-  outcome: unknown;
+  outcome: ResetOutcome;
 }
 
 export interface UserSkill {
@@ -1591,7 +1774,7 @@ export interface UserSkill {
 
 export interface UserSkillList {
   skills: UserSkill[];
-  discovery: unknown;
+  discovery: SkillDiscovery[];
 }
 
 export type VercelPlan = "hobby" | "pro" | "enterprise";
@@ -2635,17 +2818,17 @@ export function commands(send: Send) {
       repoPreview: (input: RepoPreviewQuery, signal?: AbortSignal) => send<RepoPreview>("GET", `/api/github/project-repo-preview${query(input)}`, undefined, signal),
     },
     harnesses: {
-      acp: (signal?: AbortSignal) => send<unknown>("GET", `/api/harnesses/acp`, undefined, signal),
-      acpPresets: (signal?: AbortSignal) => send<unknown>("GET", `/api/harnesses/acp/presets`, undefined, signal),
+      acp: (signal?: AbortSignal) => send<AcpDefinition[]>("GET", `/api/harnesses/acp`, undefined, signal),
+      acpPresets: (signal?: AbortSignal) => send<AcpPreset[]>("GET", `/api/harnesses/acp/presets`, undefined, signal),
       allowClaudeRootFullAccess: (signal?: AbortSignal) => send<Done2>("POST", `/api/harnesses/claude-code/root-full-access`, undefined, signal),
-      createAcp: (input: AcpHarnessInput, signal?: AbortSignal) => send<unknown>("POST", `/api/harnesses/acp`, input, signal),
+      createAcp: (input: AcpHarnessInput, signal?: AbortSignal) => send<AcpDefinition>("POST", `/api/harnesses/acp`, input, signal),
       deleteAcp: (id: string, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/harnesses/acp/${encodeURIComponent(id)}`, undefined, signal),
       list: (input: HarnessQuery = {}, signal?: AbortSignal) => send<unknown>("GET", `/api/harnesses${query(input)}`, undefined, signal),
       removeInstall: (id: string, signal?: AbortSignal) => send<null>("DELETE", `/api/harnesses/${encodeURIComponent(id)}/install`, undefined, signal),
-      setupCommands: (signal?: AbortSignal) => send<unknown>("GET", `/api/harnesses/setup/commands`, undefined, signal),
+      setupCommands: (signal?: AbortSignal) => send<SetupCommandsByAgent>("GET", `/api/harnesses/setup/commands`, undefined, signal),
       snapshot: (id: string, signal?: AbortSignal) => send<unknown>("GET", `/api/harnesses/${encodeURIComponent(id)}/snapshot`, undefined, signal),
-      testAcp: (input: AcpHarnessInput, signal?: AbortSignal) => send<unknown>("POST", `/api/harnesses/acp/test`, input, signal),
-      updateAcp: (id: string, input: AcpHarnessInput, signal?: AbortSignal) => send<unknown>("PUT", `/api/harnesses/acp/${encodeURIComponent(id)}`, input, signal),
+      testAcp: (input: AcpHarnessInput, signal?: AbortSignal) => send<AcpTest>("POST", `/api/harnesses/acp/test`, input, signal),
+      updateAcp: (id: string, input: AcpHarnessInput, signal?: AbortSignal) => send<AcpDefinition>("PUT", `/api/harnesses/acp/${encodeURIComponent(id)}`, input, signal),
     },
     instructions: {
       get: (signal?: AbortSignal) => send<Instructions>("GET", `/api/settings/instructions`, undefined, signal),
@@ -2663,20 +2846,20 @@ export function commands(send: Send) {
       check: (id: string, signal?: AbortSignal) => send<CheckedModels>("POST", `/api/local-models/${encodeURIComponent(id)}/check`, undefined, signal),
       connect: (input: LocalModelConnect, signal?: AbortSignal) => send<ConnectedModel>("POST", `/api/local-models`, input, signal),
       discover: (input: LocalModelProbe, signal?: AbortSignal) => send<DiscoveredModels>("POST", `/api/local-models/discover`, input, signal),
-      list: (signal?: AbortSignal) => send<unknown>("GET", `/api/local-models`, undefined, signal),
+      list: (signal?: AbortSignal) => send<LocalModelConnection[]>("GET", `/api/local-models`, undefined, signal),
       remove: (id: string, input: RemoveLocalModelQuery = {}, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/local-models/${encodeURIComponent(id)}${query(input)}`, undefined, signal),
     },
     opencode: {
       addProvider: (input: OpenCodeProviderAdd, signal?: AbortSignal) => send<CreatedId>("POST", `/api/opencode/providers`, input, signal),
       cancelSignIn: (attempt: string, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/opencode/sign-in/${encodeURIComponent(attempt)}`, undefined, signal),
       integrations: (signal?: AbortSignal) => send<unknown>("GET", `/api/opencode/integrations`, undefined, signal),
-      providers: (signal?: AbortSignal) => send<unknown>("GET", `/api/opencode/providers`, undefined, signal),
+      providers: (signal?: AbortSignal) => send<OpenCodeProvider[]>("GET", `/api/opencode/providers`, undefined, signal),
       removeFoundProvider: (id: string, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/opencode/found-providers/${encodeURIComponent(id)}`, undefined, signal),
       removeProvider: (id: string, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/opencode/providers/${encodeURIComponent(id)}`, undefined, signal),
       replaceKey: (id: string, input: OpenCodeKey, signal?: AbortSignal) => send<Acknowledged>("PUT", `/api/opencode/providers/${encodeURIComponent(id)}/key`, input, signal),
-      signIn: (input: OpenCodeSignInRequest, signal?: AbortSignal) => send<unknown>("POST", `/api/opencode/sign-in`, input, signal),
+      signIn: (input: OpenCodeSignInRequest, signal?: AbortSignal) => send<OpenCodeSignIn>("POST", `/api/opencode/sign-in`, input, signal),
       signInCode: (attempt: string, input: SignInCode, signal?: AbortSignal) => send<Acknowledged>("POST", `/api/opencode/sign-in/${encodeURIComponent(attempt)}/code`, input, signal),
-      signInStatus: (attempt: string, signal?: AbortSignal) => send<unknown>("GET", `/api/opencode/sign-in/${encodeURIComponent(attempt)}`, undefined, signal),
+      signInStatus: (attempt: string, signal?: AbortSignal) => send<OpenCodeSignInStatus>("GET", `/api/opencode/sign-in/${encodeURIComponent(attempt)}`, undefined, signal),
     },
     operations: {
       get: (id: string, signal?: AbortSignal) => send<Operation>("GET", `/api/operations/${encodeURIComponent(id)}`, undefined, signal),
@@ -2830,9 +3013,9 @@ export function commands(send: Send) {
     },
     usage: {
       clearLimit: (input: ClearLimitRequest, signal?: AbortSignal) => send<Acknowledged>("POST", `/api/usage/limit/clear`, input, signal),
-      get: (input: UsageQuery = {}, signal?: AbortSignal) => send<unknown>("GET", `/api/usage${query(input)}`, undefined, signal),
+      get: (input: UsageQuery = {}, signal?: AbortSignal) => send<UsageReport>("GET", `/api/usage${query(input)}`, undefined, signal),
       recordAntigravityInvocation: (input: AntigravityInvocation, signal?: AbortSignal) => send<Done2>("POST", `/api/usage/antigravity-invocations`, input, signal),
-      refresh: (input: UsageQuery = {}, signal?: AbortSignal) => send<unknown>("POST", `/api/usage/refresh${query(input)}`, undefined, signal),
+      refresh: (input: UsageQuery = {}, signal?: AbortSignal) => send<UsageReport>("POST", `/api/usage/refresh${query(input)}`, undefined, signal),
       reset: (input: ResetRequest, signal?: AbortSignal) => send<UsageReset>("POST", `/api/usage/reset`, input, signal),
     },
     userSkills: {

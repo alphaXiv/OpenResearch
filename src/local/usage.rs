@@ -9,7 +9,7 @@ use crate::local::chat::ChatHost;
 use crate::local::codex::CodexHost;
 use crate::ui_event::UiEvent;
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageReport {
     pub plans: Option<Vec<PlanUsage>>,
@@ -21,9 +21,10 @@ pub struct UsageReport {
     pub chat: Option<ChatSpend>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanUsage {
+    #[schemars(schema_with = "plan_harness")]
     pub harness: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
@@ -41,7 +42,7 @@ pub struct PlanUsage {
     pub error: Option<PlanError>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanWindow {
     pub minutes: Option<u64>,
@@ -50,14 +51,14 @@ pub struct PlanWindow {
     pub resets_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanCredits {
     pub balance: Option<String>,
     pub unlimited: bool,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanExtraUsage {
     pub used_micros: u64,
@@ -65,14 +66,14 @@ pub struct PlanExtraUsage {
     pub currency: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanResets {
     pub available: u64,
     pub credits: Option<Vec<ResetCredit>>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ResetCredit {
     pub id: String,
@@ -81,14 +82,14 @@ pub struct ResetCredit {
     pub expires_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum PlanError {
     Unsupported { version: String },
     Failed { message: String },
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSpend {
     pub harness: String,
@@ -97,7 +98,7 @@ pub struct AgentSpend {
     pub unpriced: u32,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct BackendSpend {
     pub backend: String,
@@ -106,14 +107,14 @@ pub struct BackendSpend {
     pub unpriced: u32,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSpend {
     pub agent: Vec<crate::store::Cost>,
     pub compute: Option<ChatCompute>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatCompute {
     pub runs: u32,
@@ -121,6 +122,10 @@ pub struct ChatCompute {
     pub currency: String,
     pub running: bool,
     pub unpriced: u32,
+}
+
+fn plan_harness(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({ "type": "string", "enum": ["claude-code", "codex"] })
 }
 
 pub const STALE_AFTER: Duration = Duration::from_secs(60);
