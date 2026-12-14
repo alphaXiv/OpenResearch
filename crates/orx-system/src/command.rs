@@ -85,6 +85,11 @@ pub trait Command: 'static {
     }
 }
 
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct Acknowledged {
+    pub ok: bool,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     None,

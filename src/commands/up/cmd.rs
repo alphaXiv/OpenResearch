@@ -49,7 +49,7 @@ areas!(
 );
 
 pub(crate) use orx_system::command::{
-    params, source, Agent, Command, ErrorBody, FieldErrors, FileChanged, IntoErrorBody, Message,
+    params, source, Acknowledged, Agent, Command, ErrorBody, FieldErrors, IntoErrorBody, Message,
     Method, Role, Source, TooSoon, ENGINE_BODY_LIMIT,
 };
 
@@ -90,6 +90,16 @@ impl Provide<orx_projects::commands::Cx> for AppState {
     fn provide(&self) -> orx_projects::commands::Cx {
         orx_projects::commands::Cx {
             gates: self.gates(),
+        }
+    }
+}
+
+impl Provide<orx_turns::commands::Cx> for AppState {
+    fn provide(&self) -> orx_turns::commands::Cx {
+        orx_turns::commands::Cx {
+            harnesses: self.catalog.clone(),
+            gates: self.gates(),
+            opencode_signins: self.opencode_signins.clone(),
         }
     }
 }

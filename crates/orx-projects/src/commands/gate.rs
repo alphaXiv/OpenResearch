@@ -102,6 +102,7 @@ pub struct Gates {
     pub lifecycle: Arc<ProjectLifecycle>,
     pub moving: Arc<AtomicBool>,
     pub stopping: Arc<AtomicBool>,
+    pub data_dir: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl Gates {

@@ -46,7 +46,7 @@ use orx_projects::commands::files::{
 use orx_projects::commands::gate::{Gates, ProjectAdmissionLease, ProjectLifecycle};
 pub(crate) use orx_turns::commands::harnesses::{
     detected_harnesses, harnesses_payload, payload_is_provisional, publish_harness,
-    recheck_opencode, HarnessQuery, Harnesses, OpenCodeError, HARNESS_CACHE_TTL,
+    recheck_opencode, HarnessQuery, Harnesses, HARNESS_CACHE_TTL,
 };
 
 pub(crate) mod agent_tools;
@@ -2914,6 +2914,7 @@ impl AppState {
             lifecycle: self.project_lifecycle.clone(),
             moving: self.data_dir_move_in_progress.clone(),
             stopping: self.stopping.clone(),
+            data_dir: self.data_dir_gate.clone(),
         }
     }
 

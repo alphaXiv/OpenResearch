@@ -78,10 +78,7 @@ commands!(
     AnswerSwarmQuestion,
 );
 
-#[derive(Serialize, Deserialize, JsonSchema)]
-pub(crate) struct Acknowledged {
-    pub(crate) ok: bool,
-}
+pub(crate) use orx_system::command::Acknowledged;
 
 const OK: Acknowledged = Acknowledged { ok: true };
 

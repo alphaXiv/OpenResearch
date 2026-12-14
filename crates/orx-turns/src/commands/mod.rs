@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+pub mod agents;
 pub mod harnesses;
 
 #[derive(Clone)]
