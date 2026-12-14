@@ -4,7 +4,7 @@ Status: proposal, decisions agreed 2026-12-14. Measured on `main` @ 0f6ac920.
 
 ## The plan
 
-Split the 176k-line crate into eleven workspace crates. Each crate may use only the crates below it, and the compiler enforces that.
+Split the 176k-line crate into eleven workspace crates, in one PR. Each crate may use only the crates below it, and the compiler enforces that.
 
 - **`orx`**, the binary: CLI, server shell, desktop window.
 - **Product:** `chats`, `turns`, `runs`, `projects`.
@@ -21,11 +21,11 @@ The grid shows all 42 direct dependencies. A crate only ever uses crates to its 
 
 | Decision | Choice |
 |---|---|
-| Agent interface | Port Codex onto it in a spike before calling it final |
+| Agent interface | Port Codex onto it first; the other agents follow once it passes |
 | `chats` would be 30k+ lines | Split the turn loop (`turns`) from chat state (`chats`) |
 | openresearch.sh code | An `account` crate, the one door to our servers |
 | SSH for remote workspaces | A `remote` crate below `compute` |
-| Hand-matched API types | A typed command table that generates the TS client, done first, in one PR |
+| Hand-matched API types | A typed command table that generates the TS client, the first step |
 | Enforcement | Workspace crates, not a lint script |
 
 ## Why
@@ -145,48 +145,53 @@ Guards:
 
 ## Migration
 
+Everything ships in **one PR**. Its commits run in the order below, and each commit builds and passes clippy, so reviewers can read it one commit at a time.
+
 ```mermaid
 flowchart LR
-  A["1 · Typed commands<br/>one PR"] --> C["3 · Interfaces in place"]
-  B["2 · Codex spike"] --> C
+  A["1 · Typed commands"] --> B["2 · Codex on the agent API"]
+  B --> C["3 · Interfaces in place"]
   C --> D["4 · Extract crates<br/>bottom-up"]
   D --> E["5 · Handlers move<br/>into their crates"]
 ```
 
-1. **Typed commands, one PR** (~10–12k lines).
-   - Commits in order: the trait and codegen, errors, events, handlers by area, MCP tools, CLI, deleting the hand-written types. Each commit builds.
-   - A script diffs every route's response between `main` and the branch, to show no behaviour change.
-   - Rebase daily, with a short freeze on `up.rs` and `api.ts` announced a day ahead.
-2. **Codex spike.** Port Codex onto `agents::api`, with a fake Codex server for e2e (only ACP has one today). It passes when all of these hold:
+1. **Typed commands.** The trait and codegen, then errors, events, handlers by area, MCP tools and the CLI. Last, delete the hand-written types.
+2. **Codex on the agent API.** Port Codex first and add a fake Codex server for e2e (only ACP has one today). The other agents follow only once these all pass:
    - Codex builds without the store or chats.
    - A turn streams the same output as on `main`.
-   - Killing `orx up` mid-turn resumes from the checkpoint with nothing duplicated or lost.
+   - Killing `orx up` mid-turn resumes from the checkpoint, with nothing duplicated or lost.
    - A steer is delivered exactly once.
    - Permission cards work during the turn and after a restart.
    - A crash between the database commit and the keeper ack replays cleanly.
    - Compaction works.
    - `restart.spec.ts` passes.
-
-   If a check fails, fix the interface first.
 3. **Interfaces in place**, without moving files.
-   - Misplaced helpers and settings go to their `system` homes.
-   - Wire types go to `agents::api`, the backend contract to `compute::api`, SSH plumbing toward `remote`.
-   - Add `TurnSink` and `TurnObserver`. This is the one behaviour change in this step.
-4. **Extract crates bottom-up:** `system → store → account → remote → compute → agents → projects → runs → turns → chats`; `orx` is what remains. Each PR is a move only. Known blockers:
+   - Helpers and settings move to `system`.
+   - Wire types move to `agents::api`, the backend contract to `compute::api`, and the SSH plumbing toward `remote`.
+   - Add `TurnSink` and `TurnObserver`.
+4. **Extract crates bottom-up:** `system → store → account → remote → compute → agents → projects → runs → turns → chats`; `orx` is what is left. Known blockers:
    - `config.rs` splits five ways.
-   - Tests need a `test-hooks` feature on `system`, because `#[cfg(test)]` doesn't cross crates.
+   - `system` needs a `test-hooks` feature, because `#[cfg(test)]` doesn't cross crates.
    - `build.rs` splits per crate.
-   - `include_str!`, `embed_migrations!` and `RustEmbed` paths change, and workflow paths with them.
+   - `include_str!`, `embed_migrations!` and `RustEmbed` paths change, and so do workflow paths.
 5. **Handlers move** from `up.rs` into the crate that owns them. `up.rs` ends as a ~3.5k-line shell.
 
+**Landing it.**
+- **Conflicts.** The PR touches nearly every file, and `up.rs`, `chat/mod.rs` and `api.ts` change in about 8 PRs a day. So `main` freezes for the final rebase and merge, announced ahead.
+- **Order of commits.** Behaviour changes come before the moves, so a bisect separates them.
+- **Evidence.**
+  - A script diffs every route's response between `main` and the branch.
+  - The full e2e suite runs locally, beyond what the merge queue runs.
+  - Release-build smoke tests check embedded paths on all three platforms.
+
 **If something goes wrong:**
-- **Restart mid-migration:** no step changes stored bytes, so any build adopts the previous one's work.
-- **Older peers:** the CLI and remote workspaces are version-locked. Everything else they call is frozen above.
-- **A bad interface:** step 3 changes no file locations, so it reverts cleanly.
+- **Restart mid-update:** no commit changes stored bytes, so any build adopts the previous one's work.
+- **Older peers:** the CLI and remote workspaces are version-locked, and everything else they call is frozen above.
+- **A bad merge:** reverting the one PR restores `main` exactly.
 
 ## Open items
 
-- **Needs a yes before the typed-commands PR:**
+- **Needs a yes before work starts:**
   - the exact `Command` shape;
   - the `orx schema` format;
   - checking in the generated files;
