@@ -233,8 +233,8 @@ impl Api {
     }
 
     pub(crate) async fn pending_work(&self) -> Result<store::PendingWork> {
-        let working = self.chat.busy_sessions().await;
-        let stopped = self.chat.stopped_by_restart().await;
+        let working = self.chat.turns.busy_sessions().await;
+        let stopped = self.chat.turns.stopped_by_restart().await;
         let mut work = self.store().pending_work(&working)?;
         for agent in &mut work.agents {
             agent.resumes_after_restart = !stopped.contains(&agent.session_id);
@@ -1143,7 +1143,7 @@ async fn choose(
         .flat_map(|choice| choice.wakes.iter().map(|(chat, _)| chat.clone()))
         .collect();
     for chat in &woken {
-        api.chat.stopped.lock().unwrap().remove(chat);
+        api.chat.turns.stopped.lock().unwrap().remove(chat);
     }
     notices_queued(woken);
     for touched in &touched {

@@ -7,8 +7,6 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::local::chat::attachments::{attachment_path, attachments_dir, stays_in_attachments_dir};
-use crate::local::chat::{session_json, ChatHost};
 use crate::local::harness::api::{
     find_part_mut, upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase, Resume,
     SteerMessage, WireMessage, WirePart,
@@ -18,7 +16,7 @@ use crate::local::turns::targets::{
     attach_target_event, cap_tool_parts, tool_state_signature, TOOL_TARGET_INSPECTION_CAP,
     TOOL_TARGET_SCAN_BYTES,
 };
-use crate::local::turns::{classify_turn_failure, handoff, message_event, stored_parts};
+use crate::local::turns::{classify_turn_failure, message_event, stored_parts, Turns};
 use crate::ui_event::UiEvent;
 use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
 use system::error::{anyhow, Result};
@@ -69,7 +67,7 @@ impl TurnOverrides {
 
 pub struct TurnCtx {
     pub profile: Option<String>,
-    pub host: Arc<ChatHost>,
+    pub host: Arc<Turns>,
     pub turn_id: String,
     pub(crate) asking: Option<String>,
     pub(crate) durable: bool,
@@ -151,37 +149,14 @@ pub(crate) struct CtxCheckpoint {
 }
 
 pub(crate) fn turn_ctx_from_stored(
-    host: Arc<ChatHost>,
+    host: Arc<Turns>,
     store: &Store,
     session: &StoredChatSession,
     project: LocalProject,
     turn: &StoredChatTurn,
     assistant: WireMessage,
 ) -> Result<TurnCtx> {
-    let mut text = rebase_prepared_attachment_paths(&turn.prepared_input);
-    if let Some(flags) = &turn.flag_input {
-        if !text.is_empty() {
-            text.push_str("\n\n");
-        }
-        text.push_str(flags);
-    }
-    let position = handoff::position_for(store, session)?;
-    if position.switched || position.since.is_none() || session.native_fork_at.is_some() {
-        let prompt = turn
-            .user_message_id
-            .as_deref()
-            .or(session.active_leaf_id.as_deref());
-        let context = handoff::context(
-            store,
-            session,
-            prompt,
-            position.since.as_deref(),
-            position.context_window,
-        )?;
-        if !context.is_empty() {
-            text = format!("{context}\n\n{text}");
-        }
-    }
+    let text = host.observer().turn_text(store, session, turn)?;
 
     Ok(TurnCtx {
         profile: session.profile_id.clone(),
@@ -241,32 +216,6 @@ pub(crate) fn turn_ctx_from_stored(
         resume: None,
         checkpointed: false,
     })
-}
-
-pub(crate) fn rebase_prepared_attachment_paths(input: &str) -> String {
-    let Ok(current_dir) = attachments_dir() else {
-        return input.to_string();
-    };
-    input
-        .lines()
-        .map(|line| {
-            let Some((label, path)) = line.rsplit_once(" — ") else {
-                return line.to_string();
-            };
-            let normalized = path.replace('\\', "/");
-            let Some((_, file_name)) = normalized.rsplit_once("/chat-attachments/") else {
-                return line.to_string();
-            };
-            if !stays_in_attachments_dir(file_name) {
-                return line.to_string();
-            }
-            format!(
-                "{label} — {}",
-                attachment_path(&current_dir, file_name).display()
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
 }
 
 impl TurnCtx {
@@ -703,7 +652,11 @@ impl TurnCtx {
             }
             if let Ok(Some(session)) = store.get_chat_session(&self.session_id) {
                 self.host.emit(UiEvent::ChatSession {
-                    session: session_json(&session, true),
+                    session: self.host.observer().session_json(
+                        Store::open().ok().as_ref(),
+                        &session,
+                        true,
+                    ),
                 });
             }
         }
@@ -765,13 +718,10 @@ impl TurnCtx {
 
     pub fn pending_steer(&self, sent: impl Fn(&SteerMessage) -> bool) -> Option<SteerMessage> {
         self.host
-            .pending_steers
-            .lock()
-            .unwrap()
-            .get(&self.session_id)?
-            .iter()
+            .observer()
+            .pending_steers(&self.session_id)
+            .into_iter()
             .find(|steer| sent(steer) && !self.read_steers.contains(&steer.id))
-            .cloned()
     }
 
     pub fn record_steer(&mut self, steer: &SteerMessage) {
@@ -1031,7 +981,7 @@ impl TurnCtx {
         let host = self.host.clone();
         let session_id = self.session_id.clone();
         self.read_steers
-            .retain(|id| !host.forget_steer(&session_id, id));
+            .retain(|id| !host.observer().forget_steer(&session_id, id));
         Ok(())
     }
 
@@ -1125,7 +1075,11 @@ impl TurnCtx {
         if asking != self.asking {
             if let Some(session) = store.get_chat_session(&self.session_id)? {
                 self.host.emit(UiEvent::ChatSession {
-                    session: session_json(&session, true),
+                    session: self.host.observer().session_json(
+                        Store::open().ok().as_ref(),
+                        &session,
+                        true,
+                    ),
                 });
             }
             self.asking = asking;

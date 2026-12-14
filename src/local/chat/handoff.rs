@@ -1,10 +1,12 @@
 use std::collections::HashSet;
 use std::fmt::Write;
 
+use crate::local::chat::attachments::{attachment_path, attachments_dir, stays_in_attachments_dir};
 use crate::local::chat::delegation;
 use crate::local::chat::forks::active_path;
 use crate::local::harness::api::WirePart;
 use crate::local::turns::stored_to_wire;
+use store::StoredChatTurn;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::Result;
 
@@ -416,4 +418,63 @@ pub(crate) fn context(
         &format!("{header}{transcript}{footer}"),
         budget(context_window),
     ))
+}
+
+pub(crate) fn turn_text(
+    store: &Store,
+    session: &StoredChatSession,
+    turn: &StoredChatTurn,
+) -> Result<String> {
+    let mut text = rebase_prepared_attachment_paths(&turn.prepared_input);
+    if let Some(flags) = &turn.flag_input {
+        if !text.is_empty() {
+            text.push_str("\n\n");
+        }
+        text.push_str(flags);
+    }
+    let position = position_for(store, session)?;
+    if position.switched || position.since.is_none() || session.native_fork_at.is_some() {
+        let prompt = turn
+            .user_message_id
+            .as_deref()
+            .or(session.active_leaf_id.as_deref());
+        let context = context(
+            store,
+            session,
+            prompt,
+            position.since.as_deref(),
+            position.context_window,
+        )?;
+        if !context.is_empty() {
+            text = format!("{context}\n\n{text}");
+        }
+    }
+
+    Ok(text)
+}
+
+pub(crate) fn rebase_prepared_attachment_paths(input: &str) -> String {
+    let Ok(current_dir) = attachments_dir() else {
+        return input.to_string();
+    };
+    input
+        .lines()
+        .map(|line| {
+            let Some((label, path)) = line.rsplit_once(" — ") else {
+                return line.to_string();
+            };
+            let normalized = path.replace('\\', "/");
+            let Some((_, file_name)) = normalized.rsplit_once("/chat-attachments/") else {
+                return line.to_string();
+            };
+            if !stays_in_attachments_dir(file_name) {
+                return line.to_string();
+            }
+            format!(
+                "{label} — {}",
+                attachment_path(&current_dir, file_name).display()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }

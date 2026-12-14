@@ -7,13 +7,14 @@ use crate::local::chat::attachments::ImageAttachment;
 use crate::local::chat::forks::{active_path, fork_point, forks_at_message};
 use crate::local::chat::queue::{new_queued_id, QueuedMessage};
 use crate::local::chat::{
-    client_turn_conflict, message_request_hash, message_transcript, ChatHost, SendMessageResult,
+    client_turn_conflict, handoff, message_request_hash, message_transcript, ChatHost,
+    SendMessageResult,
 };
 use crate::local::harness::api::{OrxDisplay, TextAnnotation, WirePart};
 use crate::local::turns::ctx::TurnOverrides;
 use crate::local::turns::interrupt::StopMode;
 use crate::local::turns::slot::{TurnGuard, TurnState};
-use crate::local::turns::{handoff, message_event, sink, stored_to_wire};
+use crate::local::turns::{message_event, sink, stored_to_wire};
 use store::{Store, StoredChatMessage, StoredChatSession, StoredQueuedChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -42,7 +43,7 @@ impl ChatHost {
         session_id: &str,
         agent: store::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
-        let mut guard = TurnGuard::claim_idle(self, session_id, TurnState::Switching)
+        let mut guard = TurnGuard::claim_idle(&self.turns, session_id, TurnState::Switching)
             .await
             .ok_or_else(|| {
                 anyhow!("Remove queued messages and stop the turn before switching agents.")
@@ -174,7 +175,7 @@ impl ChatHost {
             command_plan,
         )?;
         drop(store);
-        self.end_agents(session_id).await;
+        self.turns.end_agents(session_id).await;
         self.emit(message_event(&stored_to_wire(&marker), session_id));
         Store::open()?
             .get_chat_session(session_id)?
@@ -208,7 +209,7 @@ impl ChatHost {
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| format!("ct_{}", uuid::Uuid::new_v4()));
         let request_hash = message_request_hash(&text, &overrides, &images, &annotations)?;
-        let running = match self.turns.lock().await.get(session_id) {
+        let running = match self.turns.slots.lock().await.get(session_id) {
             Some(TurnState::Active(active)) => Some(active.turn_id.clone()),
             Some(TurnState::Reserved { turn_id }) => turn_id.clone(),
             _ => None,
@@ -266,7 +267,8 @@ impl ChatHost {
         }
         let stopped = match running.filter(|_| interrupt) {
             Some(turn_id) => {
-                self.stop_turn(session_id, StopMode::TakeOver(turn_id))
+                self.turns
+                    .stop_turn(session_id, StopMode::TakeOver(turn_id))
                     .await?
             }
             None => false,

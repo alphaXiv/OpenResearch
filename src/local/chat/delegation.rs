@@ -1,5 +1,3 @@
-use std::sync::OnceLock;
-
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 
@@ -16,43 +14,6 @@ use system::now_ms;
 const ANSWER_INLINE_BYTES: usize = 16 * 1024;
 
 const ANSWER_PREVIEW_CHARS: usize = 200;
-
-pub const WAIT_MAX_SECONDS: u64 = 1800;
-pub const TOOL_TIMEOUT_SECONDS: u64 = WAIT_MAX_SECONDS + 60;
-
-static AGENT_KEY: OnceLock<String> = OnceLock::new();
-
-pub fn set_agent_key(key: String) {
-    let _ = AGENT_KEY.set(key);
-}
-
-pub fn agent_token(session_id: &str) -> String {
-    let key = AGENT_KEY.get_or_init(|| format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()));
-    Sha256::digest(format!("{key}:{session_id}").as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
-pub struct McpServer {
-    pub command: String,
-    pub args: [&'static str; 1],
-    pub env: [(&'static str, String); 3],
-}
-
-pub fn mcp_server(session_id: &str, up_port: u16) -> Result<McpServer> {
-    let command = system::paths::spawnable_exe()
-        .map_err(|e| anyhow!("cannot resolve the orx binary for its MCP server: {e}"))?;
-    Ok(McpServer {
-        command: command.to_string_lossy().into_owned(),
-        args: ["mcp"],
-        env: [
-            ("ORX_UP_PORT", up_port.to_string()),
-            ("ORX_SESSION_ID", session_id.to_string()),
-            ("ORX_AGENT_TOKEN", agent_token(session_id)),
-        ],
-    })
-}
 
 fn permission_rank(session: &StoredChatSession) -> Option<u8> {
     let mode =
@@ -492,7 +453,7 @@ pub fn transcript(
     let recent: Vec<String> = selected
         .iter()
         .rev()
-        .map(|message| crate::local::turns::handoff::snapshot([*message], 8 * 1024))
+        .map(|message| crate::local::chat::handoff::snapshot([*message], 8 * 1024))
         .collect();
     Ok(if recent.is_empty() {
         format!("Chat `{session_id}` has no messages yet.")

@@ -2,19 +2,18 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::local::chat::ChatHost;
 use crate::local::harness::api::{EndReason, SteerMessage, WireMessage, WirePart};
 use crate::local::turns::compaction::fail_running_compaction;
 use crate::local::turns::slot::TurnState;
 use crate::local::turns::targets::{
     reconcile_target_file, remove_target_pointer_if_matches, target_event_path,
 };
-use crate::local::turns::{message_event, sink, stored_to_wire};
+use crate::local::turns::{message_event, sink, stored_to_wire, Turns};
 use store::{Store, StoredChatMessage};
 use system::error::Result;
 use system::now_ms;
 
-impl ChatHost {
+impl Turns {
     pub async fn interrupt_all(self: &Arc<Self>) {
         let sessions = self.busy_sessions().await;
         futures::future::join_all(sessions.iter().map(|session_id| self.interrupt(session_id)))
@@ -66,7 +65,7 @@ impl ChatHost {
         let user = matches!(mode, StopMode::User | StopMode::TakeOver(_));
         let cancel = user || matches!(mode, StopMode::Cancel | StopMode::Hold);
         let active = {
-            let mut turns = self.turns.lock().await;
+            let mut turns = self.slots.lock().await;
             if let StopMode::TakeOver(turn_id) = &mode {
                 let running = match turns.get(session_id) {
                     Some(TurnState::Active(active)) => Some(&active.turn_id),
@@ -90,11 +89,7 @@ impl ChatHost {
             };
             if mode == StopMode::User
                 && matches!(state, TurnState::Reserved { .. })
-                && self
-                    .queue_dispatch_in_flight
-                    .lock()
-                    .unwrap()
-                    .contains_key(session_id)
+                && self.observer().dispatching(session_id)
             {
                 return Ok(false);
             }
@@ -161,13 +156,10 @@ impl ChatHost {
                             .filter(|harness| harness.agent().is_some())
                         {
                             let steers: Vec<String> = host
-                                .pending_steers
-                                .lock()
-                                .unwrap()
-                                .get(&session_id)
+                                .observer()
+                                .pending_steers(&session_id)
                                 .into_iter()
-                                .flatten()
-                                .map(|steer| steer.id.clone())
+                                .map(|steer| steer.id)
                                 .collect();
                             let outcome = sink::interrupt(
                                 harness.as_ref(),
@@ -177,13 +169,8 @@ impl ChatHost {
                             )
                             .await
                             .unwrap_or_default();
-                            let pending: Vec<SteerMessage> = host
-                                .pending_steers
-                                .lock()
-                                .unwrap()
-                                .get(&session_id)
-                                .cloned()
-                                .unwrap_or_default();
+                            let pending: Vec<SteerMessage> =
+                                host.observer().pending_steers(&session_id);
                             read_steers = pending
                                 .iter()
                                 .filter(|steer| outcome.read.contains(&steer.id))
@@ -258,13 +245,13 @@ impl ChatHost {
                     true
                 };
                 for steer in &read_steers {
-                    host.forget_steer(&session_id, &steer.id);
+                    host.observer().forget_steer(&session_id, &steer.id);
                 }
                 if recorded_notices {
                     for steer in retained_steers.iter().chain(&unknown_steers) {
-                        host.forget_steer(&session_id, &steer.id);
+                        host.observer().forget_steer(&session_id, &steer.id);
                     }
-                    host.release_steers(&session_id);
+                    host.observer().release_steers(&session_id);
                 } else {
                     let mut still_held = HashSet::new();
                     for steer in &retained_steers {
@@ -272,7 +259,10 @@ impl ChatHost {
                             "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
                             steer.display
                         );
-                        if !host.block_stop_steer(&session_id, &steer.id, &reason) {
+                        if !host
+                            .observer()
+                            .block_stop_steer(&session_id, &steer.id, &reason)
+                        {
                             still_held.insert(steer.id.clone());
                         }
                     }
@@ -285,24 +275,30 @@ impl ChatHost {
                             "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
                             steer.display
                         );
-                        if !host.block_stop_steer(&session_id, &steer.id, &reason) {
+                        if !host
+                            .observer()
+                            .block_stop_steer(&session_id, &steer.id, &reason)
+                        {
                             still_held.insert(steer.id.clone());
                         }
                     }
-                    host.release_steers_except(&session_id, &still_held);
+                    host.observer()
+                        .release_steers_except(&session_id, &still_held);
                 }
                 let _ = std::fs::remove_file(target_event_path(&session_id, &active.message_id));
                 remove_target_pointer_if_matches(&session_id, &active.message_id);
             } else {
                 for steer in &read_steers {
-                    host.forget_steer(&session_id, &steer.id);
+                    host.observer().forget_steer(&session_id, &steer.id);
                 }
                 for steer in &retained_steers {
                     let reason = format!(
                         "OpenCode kept this steered message in its inbox after stop; do not resend unless you confirm it did not run: \"{}\"",
                         steer.display
                     );
-                    let _ = host.block_stop_steer(&session_id, &steer.id, &reason);
+                    let _ = host
+                        .observer()
+                        .block_stop_steer(&session_id, &steer.id, &reason);
                 }
                 for steer in &unknown_steers {
                     let detail = unknown_reason
@@ -313,13 +309,15 @@ impl ChatHost {
                         "Could not confirm whether the agent received or cancelled this steered message after stop{detail}: \"{}\"",
                         steer.display
                     );
-                    let _ = host.block_stop_steer(&session_id, &steer.id, &reason);
+                    let _ = host
+                        .observer()
+                        .block_stop_steer(&session_id, &steer.id, &reason);
                 }
             }
             let _ = host.resolve_stale_prompts(&session_id, true);
             if user {
                 host.record_interruption(&session_id);
-                host.stop_delegates_of_stopped(&session_id).await;
+                host.observer().stopped_by_user(&session_id).await;
             }
             host.finish_turn(&session_id, None, user).await;
         });

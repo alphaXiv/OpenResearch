@@ -4,56 +4,47 @@ use std::sync::Arc;
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use crate::local::chat::{
-    session_json_with, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission,
-    TurnAttachments, TurnSubmission,
-};
 use crate::local::harness::api::DeliveryState;
-use crate::local::turns::ctx::{TurnCtx, TurnOverrides};
-use crate::local::turns::sink;
+use crate::local::turns::ctx::TurnCtx;
 use crate::local::turns::slot::{ActiveTurn, SlotHolder, TurnGuard, TurnState};
 use crate::local::turns::steer::{SteerReceiver, TurnSettings};
 use crate::local::turns::targets::{
     remove_target_pointer_if_matches, target_event_path, target_event_pointer, target_event_start,
 };
+use crate::local::turns::{sink, Turns};
 use crate::ui_event::UiEvent;
 use store::Store;
 use system::error::Result;
 use system::now_ms;
 
-impl ChatHost {
+impl Turns {
     pub(crate) async fn launch_turn_ctx(
         self: &Arc<Self>,
         ctx: TurnCtx,
         mut guard: TurnGuard,
-        title_seed: Option<String>,
-    ) -> Result<TurnSubmission> {
+    ) -> Result<Option<String>> {
         let sid = ctx.session_id.clone();
         let turn_id = ctx.turn_id.clone();
-        let turns = self.turns.lock().await;
+        let turns = self.slots.lock().await;
         if self.deleting_sessions.lock().unwrap().contains(&sid)
             || !matches!(turns.get(&sid), Some(TurnState::Reserved { .. }))
         {
             drop(turns);
             let _ = Store::open().and_then(|store| store.interrupt_chat_turn(&turn_id));
             guard.release().await;
-            return Ok(TurnSubmission::NotStarted);
+            return Ok(None);
         }
-        self.launch_turn_ctx_locked(ctx, guard, title_seed, turns)
+        self.launch_turn_ctx_locked(ctx, guard, turns)
     }
 
     pub(crate) fn launch_turn_ctx_locked(
         self: &Arc<Self>,
         mut ctx: TurnCtx,
         guard: TurnGuard,
-        title_seed: Option<String>,
         mut turns: tokio::sync::MutexGuard<'_, HashMap<String, TurnState>>,
-    ) -> Result<TurnSubmission> {
+    ) -> Result<Option<String>> {
         let sid = ctx.session_id.clone();
         let turn_id = ctx.turn_id.clone();
-        let harness = ctx.harness.clone();
-        let model = ctx.model.clone();
-        let profile = ctx.profile.clone();
         let resumed = ctx.resume.is_some();
         if resumed {
             let path = target_event_path(&sid, &ctx.assistant.id);
@@ -208,31 +199,28 @@ impl ChatHost {
             }
             let account = (ctx.harness.as_str(), ctx.profile.as_deref());
             match limited_until {
-                Some((reset_at, since)) => ctx.host.hold_for_usage_limit(account, reset_at, since),
+                Some(hold) => ctx.host.observer().usage_limit(account, Some(hold)),
                 None if _terminal_won && usage_outcome == "done" => {
-                    ctx.host.lift_usage_limit(account)
+                    ctx.host.observer().usage_limit(account, None)
                 }
                 None => {}
             }
             ctx.host
                 .finish_turn(&ctx.session_id, Some(&ctx.assistant.id), true)
                 .await;
-            ctx.host.drain_queue(&ctx.session_id).await;
+            ctx.host.observer().drain_queue(&ctx.session_id).await;
         });
         self.stopped.lock().unwrap().remove(&sid);
         turns.insert(
-            sid.clone(),
+            sid,
             TurnState::Active(ActiveTurn {
                 handle: task,
                 message_id,
                 turn_id: active_turn_id,
             }),
         );
-        if let Some(seed) = title_seed {
-            self.spawn_title_generation(sid, harness, seed, model, profile);
-        }
         guard.defuse();
-        Ok(TurnSubmission::Started(turn_id))
+        Ok(Some(turn_id))
     }
 
     pub(crate) async fn finish_turn(
@@ -242,7 +230,7 @@ impl ChatHost {
         to_queue: bool,
     ) {
         let should_finish = {
-            let turns = self.turns.lock().await;
+            let turns = self.slots.lock().await;
             match (turns.get(session_id), message_id) {
                 (Some(TurnState::Active(active)), Some(message_id)) => {
                     active.message_id == message_id
@@ -261,15 +249,15 @@ impl ChatHost {
                 .get_chat_session(session_id)
                 .ok()
                 .flatten()
-                .map(|session| session_json_with(Some(&store), &session, false));
+                .map(|session| self.observer().session_json(Some(&store), &session, false));
             (session, Self::delegator(&store, session_id))
         } else {
             (None, None)
         };
         let held = held_reply(session_id).await;
         let next = {
-            let refreshed = self.refresh_persisted_queue(session_id).is_ok();
-            let mut turns = self.turns.lock().await;
+            let refreshed = self.observer().refresh_queue(session_id);
+            let mut turns = self.slots.lock().await;
             let matches = match (turns.get(session_id), message_id) {
                 (Some(TurnState::Active(active)), Some(message_id)) => {
                     active.message_id == message_id
@@ -280,7 +268,7 @@ impl ChatHost {
             if !matches {
                 return;
             }
-            let drains = to_queue && refreshed && self.drains_queue(session_id);
+            let drains = to_queue && refreshed && self.observer().drains_queue(session_id);
             let next = self.pass_slot(&mut turns, session_id, drains, held.as_deref());
             let busy = next != SlotHolder::None;
             if let Some(mut session) = session {
@@ -290,57 +278,7 @@ impl ChatHost {
             self.emit_busy(session_id, busy, delegator);
             next
         };
-        self.start_slot_holder(session_id, next).await;
-        self.spawn_project_name_suggestion(session_id);
-        if next == SlotHolder::None
-            && self
-                .project_moves_waiting
-                .load(std::sync::atomic::Ordering::SeqCst)
-        {
-            let host = self.clone();
-            tokio::spawn(async move { host.apply_project_moves().await });
-        }
-    }
-
-    pub(crate) async fn record_continuation(self: &Arc<Self>, session_id: &str) {
-        let Some(mut guard) = TurnGuard::claim(self, session_id, None).await else {
-            return;
-        };
-        if !held_reply(session_id)
-            .await
-            .is_some_and(|held| held.claim())
-        {
-            guard.release().await;
-            return;
-        }
-        self.record_claimed_continuation(session_id, guard).await;
-    }
-
-    pub(crate) async fn record_claimed_continuation(
-        self: &Arc<Self>,
-        session_id: &str,
-        guard: TurnGuard,
-    ) {
-        let request = SendTurnRequest {
-            messages: Vec::new(),
-            prepared_input: Some(String::new()),
-            replace_settings: false,
-            transcript: TranscriptDisplay {
-                text: Some(String::new()),
-                annotations: None,
-                orx: Vec::new(),
-                record_user_message: false,
-            },
-            overrides: TurnOverrides::default(),
-            images: TurnAttachments::Uploaded(Vec::new()),
-            admission: TurnAdmission::Preclaimed(guard),
-            client_turn_id: None,
-            request_hash: None,
-            continuation: true,
-        };
-        if let Err(error) = self.send_message_showing(session_id, request).await {
-            eprintln!("orx up: could not record the continuation of chat {session_id}: {error}");
-        }
+        self.observer().turn_ended(session_id, next).await;
     }
 
     pub(crate) fn pass_slot(
@@ -375,23 +313,6 @@ impl ChatHost {
             }
         }
         next
-    }
-
-    pub(crate) async fn start_slot_holder(self: &Arc<Self>, session_id: &str, next: SlotHolder) {
-        match next {
-            SlotHolder::Queue => self.drain_queue(session_id).await,
-            SlotHolder::HeldReply => self.record_held_continuation(session_id),
-            SlotHolder::None => {}
-        }
-    }
-
-    pub(crate) fn record_held_continuation(self: &Arc<Self>, session_id: &str) {
-        let chat = self.clone();
-        let session_id = session_id.to_string();
-        tokio::spawn(async move {
-            let guard = TurnGuard::adopt(&chat, &session_id);
-            chat.record_claimed_continuation(&session_id, guard).await;
-        });
     }
 }
 

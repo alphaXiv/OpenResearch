@@ -548,7 +548,7 @@ async fn build_swarm_detail(
         });
     let mut member_rows = Vec::with_capacity(members.len());
     for member in &members {
-        let busy = state.chat.is_busy(&member.session_id).await;
+        let busy = state.chat.turns.is_busy(&member.session_id).await;
         let active_runs = active_runs_by_session
             .get(member.session_id.as_str())
             .copied()

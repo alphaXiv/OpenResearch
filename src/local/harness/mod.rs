@@ -59,13 +59,7 @@ pub(crate) fn native_recovery_snapshot(session_id: &str, current_turn_id: &str) 
         .context_usage_json
         .as_ref()
         .and_then(|usage| usage["contextWindow"].as_u64());
-    crate::local::turns::handoff::context(
-        &store,
-        &session,
-        current_user_id.as_deref(),
-        None,
-        window,
-    )
+    crate::local::chat::handoff::context(&store, &session, current_user_id.as_deref(), None, window)
 }
 
 pub(crate) fn native_recovery_context(ctx: &TurnCtx, harness: &str) -> Result<Option<String>> {
@@ -331,7 +325,7 @@ pub trait Harness: Send + Sync {
 
     async fn adopt(
         &self,
-        _chat: &Arc<crate::local::chat::ChatHost>,
+        _chat: &Arc<crate::local::turns::Turns>,
         _adoption: Adoption,
     ) -> Result<()> {
         Err(anyhow!("{} cannot take back a kept agent", self.name()))
@@ -701,7 +695,7 @@ pub(crate) fn compaction_snapshot(session_id: &str) -> Result<String> {
 
 pub struct CompactCtx {
     pub profile: Option<String>,
-    pub host: Arc<crate::local::chat::ChatHost>,
+    pub host: Arc<crate::local::turns::Turns>,
     pub session_id: String,
     pub native_session_id: Option<String>,
     pub model: Option<String>,

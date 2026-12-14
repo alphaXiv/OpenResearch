@@ -5,10 +5,9 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
-use crate::local::chat::ChatHost;
 use crate::local::harness::api::{ContextUsage, WireMessage, WirePart};
 use crate::local::turns::slot::{ActiveTurn, TurnGuard, TurnState};
-use crate::local::turns::{message_event, sink, stored_to_wire};
+use crate::local::turns::{message_event, sink, stored_to_wire, Turns};
 use crate::ui_event::UiEvent;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
@@ -39,7 +38,7 @@ pub(crate) const DIRECTOR_COMPACT_SYSTEM_PROMPT: &str = "You are compacting a re
 Summarize the planning conversation for the incoming Director: the research goal, primary metric, baseline commit and measured numbers, evaluation/guardrail commands, ruled-out dead ends, compute and roster constraints, and any user preferences or hard constraints. \
 Keep exact commit SHAs, run IDs, file paths, thresholds, and numbers. Write the handoff summary only.";
 
-impl ChatHost {
+impl Turns {
     pub async fn compact_session(self: &Arc<Self>, session_id: &str) -> Result<WireMessage> {
         let Some(guard) = TurnGuard::claim(self, session_id, None).await else {
             return Err(anyhow!("session is busy — interrupt it first"));
@@ -76,7 +75,7 @@ impl ChatHost {
         let host = self.clone();
         let owned_session = session_id.to_string();
         let owned_marker = marker.clone();
-        let mut turns = self.turns.lock().await;
+        let mut turns = self.slots.lock().await;
         let handle = tokio::spawn(async move {
             host.run_compaction(owned_session, session, snapshot, owned_marker)
                 .await;
@@ -251,7 +250,7 @@ impl ChatHost {
         let owned_marker = marker.clone();
         let title = swarm_title.to_string();
         let goal = swarm_goal.to_string();
-        let mut turns = self.turns.lock().await;
+        let mut turns = self.slots.lock().await;
         let handle = tokio::spawn(async move {
             host.run_director_compaction(
                 owned_session,
@@ -329,7 +328,7 @@ impl ChatHost {
             }
         }
         self.finish_turn(&session_id, Some(&marker.id), true).await;
-        self.drain_queue(&session_id).await;
+        self.observer().drain_queue(&session_id).await;
     }
 
     pub(crate) async fn director_compaction_summary(
@@ -412,7 +411,7 @@ impl ChatHost {
             }
         }
         self.finish_turn(&session_id, Some(&marker.id), true).await;
-        self.drain_queue(&session_id).await;
+        self.observer().drain_queue(&session_id).await;
     }
 
     pub(crate) async fn compaction_outcome(
@@ -521,7 +520,7 @@ impl ChatHost {
         resume: F,
     ) -> std::result::Result<(), TurnGuard>
     where
-        F: FnOnce(Arc<Self>, TurnGuard) -> Fut + Send + 'static,
+        F: FnOnce(TurnGuard) -> Fut + Send + 'static,
         Fut: std::future::Future<Output = ()> + Send + 'static,
     {
         let (marker, delegator) = {
@@ -540,7 +539,7 @@ impl ChatHost {
             };
             (marker, Self::delegator(&store, &plan.session_id))
         };
-        let mut turns = self.turns.lock().await;
+        let mut turns = self.slots.lock().await;
         if !matches!(
             turns.get(&plan.session_id),
             Some(TurnState::Reserved { .. })
@@ -599,7 +598,7 @@ impl ChatHost {
                 }
             }
             let guard = {
-                let mut turns = host.turns.lock().await;
+                let mut turns = host.slots.lock().await;
                 if !matches!(
                     turns.get(&session_id),
                     Some(TurnState::Active(active)) if active.message_id == owned_marker.id
@@ -609,7 +608,7 @@ impl ChatHost {
                 turns.insert(session_id.clone(), TurnState::Reserved { turn_id: None });
                 TurnGuard::adopt(&host, &session_id)
             };
-            resume(host, guard).await;
+            resume(guard).await;
         });
         turns.insert(
             plan.session_id.clone(),
@@ -627,7 +626,7 @@ impl ChatHost {
 
     pub(crate) async fn owns_compaction(&self, session_id: &str, message_id: &str) -> bool {
         matches!(
-            self.turns.lock().await.get(session_id),
+            self.slots.lock().await.get(session_id),
             Some(TurnState::Active(active)) if active.message_id == message_id
         )
     }

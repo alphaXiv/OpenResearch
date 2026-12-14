@@ -3,18 +3,19 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use crate::local::chat::{session_json, with_selected_chat_context, ChatHost};
 use crate::local::harness::api::{
     PermissionDecision, PromptAnswer, WireMessage, WirePart, WirePrompt,
 };
 use crate::local::turns::permissions::Posted;
-use crate::local::turns::{message_event, stored_parts, stored_to_wire};
+use crate::local::turns::{
+    message_event, stored_parts, stored_to_wire, with_selected_chat_context, Turns,
+};
 use crate::ui_event::UiEvent;
 use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
-impl ChatHost {
+impl Turns {
     pub(crate) async fn post_card(
         self: &Arc<Self>,
         session_id: &str,
@@ -43,7 +44,8 @@ impl ChatHost {
             native_harness: None,
         })?;
         self.emit(message_event(&msg, session_id));
-        self.emit_session(Store::open()?.get_chat_session(session_id)?)
+        self.observer()
+            .emit_session(Store::open()?.get_chat_session(session_id)?)
             .await;
         Ok(())
     }
@@ -104,7 +106,9 @@ impl ChatHost {
                 };
                 store.upsert_chat_message(&next)?;
                 self.emit(message_event(&msg, session_id));
-                self.emit_session(store.get_chat_session(session_id)?).await;
+                self.observer()
+                    .emit_session(store.get_chat_session(session_id)?)
+                    .await;
                 return Ok(true);
             }
         }
@@ -171,7 +175,9 @@ impl ChatHost {
             Store::open().and_then(|store| store.get_chat_session(&req.session_id))
         {
             self.emit(UiEvent::ChatSession {
-                session: session_json(&session, true),
+                session: self
+                    .observer()
+                    .session_json(Store::open().ok().as_ref(), &session, true),
             });
         }
     }
@@ -193,7 +199,7 @@ pub(crate) fn ensure_annotation_answer_display(prompt: &WirePrompt, answer: &mut
 }
 
 pub struct ResumeCtx {
-    pub host: Arc<ChatHost>,
+    pub host: Arc<Turns>,
     pub session_id: String,
     pub native_session_id: Option<String>,
 }
@@ -375,7 +381,7 @@ pub(crate) fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only
     changed
 }
 
-impl ChatHost {
+impl Turns {
     pub fn resolve_stale_prompts(&self, session_id: &str, native_only: bool) -> Result<()> {
         for msg in resolve_stale_prompts(&self.msg_write, session_id, native_only)? {
             self.emit(message_event(&msg, session_id));

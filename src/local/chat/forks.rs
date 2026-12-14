@@ -7,14 +7,14 @@ use crate::local::chat::attachments::{
 };
 use crate::local::chat::switch::fresh_branches;
 use crate::local::chat::{
-    AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments,
-    TurnSubmission,
+    handoff, AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission,
+    TurnAttachments, TurnSubmission,
 };
 use crate::local::harness::api::{TextAnnotation, WirePart};
 use crate::local::turns::compaction::{is_reseeded_compaction, COMPACTED_TOOL};
 use crate::local::turns::ctx::TurnOverrides;
 use crate::local::turns::slot::TurnGuard;
-use crate::local::turns::{handoff, sink, stored_to_wire};
+use crate::local::turns::{sink, stored_to_wire};
 use crate::ui_event::UiEvent;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
@@ -69,7 +69,7 @@ impl ChatHost {
         if text.is_empty() && annotations.is_empty() && attachments.is_empty() {
             return Err(anyhow!("nothing to re-sample"));
         }
-        let guard = TurnGuard::claim(self, session_id, Some(&mut overrides))
+        let guard = TurnGuard::claim(&self.turns, session_id, Some(&mut overrides))
             .await
             .ok_or_else(|| anyhow!("session is busy — interrupt it first"))?;
         let (leaf, display) = match &kind {
@@ -162,7 +162,7 @@ impl ChatHost {
     }
 
     pub async fn select_branch(self: &Arc<Self>, session_id: &str, leaf_id: &str) -> Result<()> {
-        let _guard = TurnGuard::claim(self, session_id, None)
+        let _guard = TurnGuard::claim(&self.turns, session_id, None)
             .await
             .ok_or_else(|| anyhow!("session is busy — interrupt it first"))?;
         let store = Store::open()?;
@@ -254,7 +254,12 @@ impl ChatHost {
         store.create_chat_session(&session)?;
         store.set_chat_lit_sources(&session.id, store.chat_lit_sources(&parent.id)?.as_deref())?;
         transaction.commit()?;
-        if self.deleting_sessions.lock().unwrap().contains(&parent.id)
+        if self
+            .turns
+            .deleting_sessions
+            .lock()
+            .unwrap()
+            .contains(&parent.id)
             || store.get_chat_session(&parent.id)?.is_none()
         {
             store.delete_chat_session(&session.id)?;

@@ -413,9 +413,9 @@ async fn handle_control(
 #[cfg(unix)]
 async fn stop_preview(chat: &ChatHost, auth: &RemoteAuth) -> StopPreview {
     StopPreview {
-        active_turn_count: chat.busy_sessions().await.len(),
+        active_turn_count: chat.turns.busy_sessions().await.len(),
         queued_message_count: chat.queued_count(),
-        pending_permission_count: chat.pending_permission_count(),
+        pending_permission_count: chat.turns.pending_permission_count(),
         // Read-only: opening for writing queues behind every chat writer, past the control timeout.
         active_run_count: Store::open_read_only(system::data_dir::data_dir())
             .and_then(|store| store.count_active_runs())

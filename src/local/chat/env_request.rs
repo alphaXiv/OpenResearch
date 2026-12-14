@@ -22,7 +22,7 @@ impl ChatHost {
         variables: Vec<EnvRequestVar>,
         timeout: Duration,
     ) -> Result<String> {
-        if !self.is_busy(session_id).await {
+        if !self.turns.is_busy(session_id).await {
             bail!("This chat's turn has ended, so there is no one to show the request to.");
         }
         let prompt_id = format!("env_{}", uuid::Uuid::new_v4());
@@ -34,7 +34,10 @@ impl ChatHost {
             native_id: Some(prompt_id.clone()),
             ..Default::default()
         };
-        let held = self.post_held_card(session_id, prompt_id, prompt).await?;
+        let held = self
+            .turns
+            .post_held_card(session_id, prompt_id, prompt)
+            .await?;
         match held.wait(timeout).await {
             Some(PermissionDecision::Allow { updated_input }) => Ok(updated_input
                 .and_then(|told| told["text"].as_str().map(str::to_string))
@@ -70,7 +73,7 @@ impl ChatHost {
 
         let host = self.clone();
         tokio::task::spawn_blocking(move || {
-            let tx = host.pending_permissions.lock().unwrap()
+            let tx = host.turns.pending_permissions.lock().unwrap()
                 .get_mut(&req.prompt_id)
                 .and_then(|pending| pending.tx.take())
                 .ok_or_else(|| anyhow!("This request has ended. The agent can ask again."))?;
@@ -85,7 +88,7 @@ impl ChatHost {
                 )),
             };
             match mark_prompt_resolved(
-                &host.msg_write,
+                &host.turns.msg_write,
                 &session.id,
                 &req.prompt_id,
                 result.is_ok().then_some(&req),

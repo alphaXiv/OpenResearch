@@ -3,10 +3,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::local::chat::ChatHost;
 use crate::local::harness::api::{PermissionDecision, WirePrompt};
 use crate::local::turns::answer::mark_prompt_resolved;
-use crate::local::turns::message_event;
+use crate::local::turns::{message_event, Turns};
 use store::Store;
 use system::error::{anyhow, Result};
 
@@ -59,7 +58,7 @@ pub(crate) fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<Pe
 }
 
 pub(crate) struct PendingGuard {
-    pub(crate) host: Arc<ChatHost>,
+    pub(crate) host: Arc<Turns>,
     pub(crate) session_id: String,
     pub(crate) prompt_id: String,
     pub(crate) held: u64,
@@ -145,7 +144,7 @@ pub(crate) struct GateToken {
     pub(crate) bypass: bool,
 }
 
-impl ChatHost {
+impl Turns {
     pub fn mint_gate_token(&self, session_id: &str, plan_mode: bool, bypass: bool) -> String {
         let token = uuid::Uuid::new_v4().to_string();
         self.gate_tokens.lock().unwrap().insert(

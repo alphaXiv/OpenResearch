@@ -162,7 +162,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     let token = lineage.token.clone();
     local::turns::env::set_up_auth_token(token.clone());
-    local::chat::delegation::set_agent_key(lineage.agent_key);
+    local::turns::env::set_agent_key(lineage.agent_key);
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
     let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
     let engine = Arc::new(crate::engine::Engine::new(Store::open()?, clock.clone()));
@@ -180,7 +180,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let agent = local::opencode::host().clone();
     agent.set_model_override(args.model.clone());
     agent.start_reaper();
-    let chat = Arc::new(ChatHost::new());
+    let chat = ChatHost::new();
     let harness_fill_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let host_events: Arc<dyn local::harness::api::HostEvents> = Arc::new(AgentHostEvents {
         chat: chat.clone(),
@@ -261,7 +261,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Err(error) = recovered.await {
         eprintln!("orx up: recovering interrupted project moves stopped: {error}");
     }
-    local::turns::adoption::adopt_kept_work(&state.chat, reachable).await?;
+    local::turns::adoption::adopt_kept_work(&state.chat.turns, reachable).await?;
     state.chat.resume_quit_turns().await;
     {
         let chat = state.chat.clone();
@@ -304,7 +304,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.chat.subscribe(),
         engine.bus.subscribe(),
     ));
-    tokio::spawn(local::turns::slot::keep_turn_leases(
+    tokio::spawn(local::chat::keep_turn_leases(
         state.chat.clone(),
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
@@ -488,7 +488,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if persistent_host {
         stopping.store(true, std::sync::atomic::Ordering::SeqCst);
     }
-    state.chat.stop_admitting();
+    state.chat.turns.stop_admitting();
     drop(stop_monitoring);
     for (name, task) in [
         ("run monitor", monitor),
@@ -501,11 +501,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
     }
     if hand_off {
         local::harness::ONE_SHOTS.finish().await;
-        state.chat.hand_off().await;
+        state.chat.turns.hand_off().await;
     } else if explicit_stop {
-        state.chat.interrupt_all().await;
+        state.chat.turns.interrupt_all().await;
     } else {
-        state.chat.stop_for_shutdown().await;
+        state.chat.turns.stop_for_shutdown().await;
     }
     state.opencode_signins.shutdown().await;
     state.remote_sessions.shutdown().await;
@@ -514,7 +514,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         crate::local::harness::shutdown().await;
         local::turns::adoption::stop_kept(|_| true, "orx up stopped").await;
     }
-    state.chat.release_turn_leases();
+    state.chat.turns.release_turn_leases();
     if let Some(server) = control_server {
         server.shutdown().await;
     }
@@ -2255,7 +2255,14 @@ impl command::Command for ListProjectActivity {
         (): (),
         (): (),
     ) -> std::result::Result<ProjectActivityList, ApiError> {
-        let busy: HashSet<String> = cx.state.chat.busy_sessions().await.into_iter().collect();
+        let busy: HashSet<String> = cx
+            .state
+            .chat
+            .turns
+            .busy_sessions()
+            .await
+            .into_iter()
+            .collect();
         tokio::task::spawn_blocking(move || -> Result<ProjectActivityList> {
             let store = Store::open()?;
             let mut active_agents = HashMap::<String, usize>::new();
@@ -2980,10 +2987,11 @@ async fn create_independent_project_repository(
             legacy.push(session.id);
         }
     }
-    chat.while_idle(&legacy, || {
-        local::git::migrate_legacy_project_worktrees(&project, &legacy)
-    })
-    .await?;
+    chat.turns
+        .while_idle(&legacy, || {
+            local::git::migrate_legacy_project_worktrees(&project, &legacy)
+        })
+        .await?;
     let source_repository = project
         .has_github_repository()
         .then(|| (project.github_owner.clone(), project.github_repo.clone()));
@@ -4021,7 +4029,7 @@ async fn delete_project_inner(
         .await;
     for session in &sessions {
         state.chat.clear_queue(&session.id)?;
-        let _ = state.chat.interrupt(&session.id).await;
+        let _ = state.chat.turns.interrupt(&session.id).await;
         crate::local::harness::end_session(
             &session.id,
             crate::local::harness::api::EndReason::Deleted,
@@ -6686,7 +6694,7 @@ async fn begin_restart(
         )
     }) {
         Some("OpenResearch is installing on a remote machine.")
-    } else if !stop_agents && !state.chat.stop_admitting_unless_restart_stops().await {
+    } else if !stop_agents && !state.chat.turns.stop_admitting_unless_restart_stops().await {
         Some("an agent is working that a restart would stop.")
     } else {
         None
@@ -6695,7 +6703,7 @@ async fn begin_restart(
         DRAINING.store(false, Ordering::SeqCst);
         return Err(blocked);
     }
-    state.chat.stop_admitting();
+    state.chat.turns.stop_admitting();
     *committed = true;
     Ok(())
 }
@@ -7302,7 +7310,7 @@ async fn move_data_dir(
         }
     };
     let move_claimed = move_store
-        .claim_data_dir_move(&move_token, &state.chat.held_turn_leases())
+        .claim_data_dir_move(&move_token, &state.chat.turns.held_turn_leases())
         .unwrap_or(false);
     if !move_claimed {
         release(&state);
@@ -7318,7 +7326,7 @@ async fn move_data_dir(
         }
     };
 
-    let busy = state.chat.busy_sessions().await;
+    let busy = state.chat.turns.busy_sessions().await;
     let active_runs = tokio::task::spawn_blocking(active_run_count)
         .await
         .unwrap_or(0);
@@ -11697,7 +11705,7 @@ async fn publish_sidebar_rows(
             state.chat.emit(UiEvent::ResyncRequired {});
             continue;
         }
-        let busy = state.chat.busy_sessions().await;
+        let busy = state.chat.turns.busy_sessions().await;
         let background = match state.chat.waiting_on().await {
             Ok(background) => background,
             Err(error) => {
@@ -12037,7 +12045,7 @@ impl command::Command for ListChatSessions {
                     updated_at: session.updated_at,
                     id: session.id.clone(),
                 });
-            let busy = state.chat.busy_sessions().await;
+            let busy = state.chat.turns.busy_sessions().await;
             let background = state.chat.waiting_on().await?;
             if before.is_none() {
                 let live: Vec<&str> = busy
@@ -12075,7 +12083,7 @@ impl command::Command for ListChatSessions {
             (None, Some("all")) => store.list_all_chat_sessions()?,
             (None, _) => return Err(bad_request("projectId or scope=all is required")),
         };
-        let busy = state.chat.busy_sessions().await;
+        let busy = state.chat.turns.busy_sessions().await;
         let background = state.chat.waiting_on().await?;
         let sessions: Vec<Value> = sessions
             .iter()
@@ -12254,7 +12262,7 @@ impl command::Command for GetChatSession {
                 reported_model.map(|model| crate::local::model_routes::canonical(&model)),
             )
         };
-        let busy = cx.state.chat.is_busy(&id).await;
+        let busy = cx.state.chat.turns.is_busy(&id).await;
         Ok(ChatSessionDetail {
             session: cx.state.chat.session_json(&session, busy).await,
             reported_model,
@@ -12974,7 +12982,7 @@ impl command::Command for SetChatConfiguration {
         let session = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        local::turns::sink::configure(&state.chat, &session, &input.option_id, &input.value)
+        local::turns::sink::configure(&state.chat.turns, &session, &input.option_id, &input.value)
             .await
             .map_err(bad_request)?;
         let session = Store::open()?.get_chat_session(&id)?;
@@ -12985,7 +12993,7 @@ impl command::Command for SetChatConfiguration {
             .ok_or_else(|| bad_request("Chat session no longer exists"))?;
         Ok(state
             .chat
-            .session_json(&session, state.chat.is_busy(&id).await)
+            .session_json(&session, state.chat.turns.is_busy(&id).await)
             .await)
     }
 }
@@ -13182,7 +13190,7 @@ impl command::Command for UpdateChatSession {
         } else {
             return Err(bad_request("nothing to update"));
         };
-        let busy = state.chat.is_busy(&id).await;
+        let busy = state.chat.turns.is_busy(&id).await;
         Ok(SessionReply {
             session: state.chat.session_json(&session, busy).await,
         })
@@ -13434,7 +13442,7 @@ impl command::Command for RunShellCommand {
         if command.is_empty() {
             return Err(bad_request("command is required"));
         }
-        if state.chat.is_busy(&id).await {
+        if state.chat.turns.is_busy(&id).await {
             return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
         }
         let session_id = id.clone();
@@ -13476,7 +13484,7 @@ impl command::Command for CompactChatSession {
         let state = cx.state;
         reject_if_stopping(&state)?;
         reject_if_moving(&state)?;
-        if state.chat.is_busy(&id).await {
+        if state.chat.turns.is_busy(&id).await {
             return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
         }
         let probe = id.clone();
@@ -13489,6 +13497,7 @@ impl command::Command for CompactChatSession {
         .map_err(|e| ApiError::from(anyhow!("compact task failed: {e}")))??;
         let message = state
             .chat
+            .turns
             .compact_session(&id)
             .await
             .map_err(ApiError::from)?;
@@ -13987,8 +13996,8 @@ impl command::Command for StopAndArchiveChat {
                     "This chat has queued messages. Remove them, then mark it done.".into(),
                 ));
             }
-            chat.interrupt(&id).await?;
-            let mut guard = local::turns::slot::TurnGuard::claim(&chat, &id, None)
+            chat.turns.interrupt(&id).await?;
+            let mut guard = local::turns::slot::TurnGuard::claim(&chat.turns, &id, None)
                 .await
                 .ok_or_else(|| {
                     ApiError(
@@ -13996,7 +14005,7 @@ impl command::Command for StopAndArchiveChat {
                         "The chat took on another turn. Try marking it done again.".into(),
                     )
                 })?;
-            chat.interrupt_agent(&id).await?;
+            chat.turns.interrupt_agent(&id).await?;
             chat.stop_delegates(&id).await?;
 
             let mut cancel_sessions = HashSet::from([id.clone()]);
@@ -14020,7 +14029,7 @@ impl command::Command for StopAndArchiveChat {
                 if let Some(companion_id) = fresh_swarm.companion_session_id.as_deref() {
                     cancel_sessions.insert(companion_id.to_string());
                     if companion_id != id {
-                        let _ = chat.interrupt(companion_id).await;
+                        let _ = chat.turns.interrupt(companion_id).await;
                     }
                 }
             }
@@ -14048,7 +14057,9 @@ impl command::Command for StopAndArchiveChat {
                 .emit_session(store.get_chat_session(&id)?)
                 .await
                 .ok_or_else(|| not_found("chat session"))?;
-            Ok(chat.session_json(&session, chat.is_busy(&id).await).await)
+            Ok(chat
+                .session_json(&session, chat.turns.is_busy(&id).await)
+                .await)
         })
         .await
         .map_err(|error| anyhow!("Could not finish marking the chat done: {error}"))?
@@ -14266,6 +14277,7 @@ async fn bridge_permission(
 ) -> ApiResult {
     let decision = state
         .chat
+        .turns
         .request_permission(
             &req.session_id,
             &req.token,

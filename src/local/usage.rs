@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::local::chat::ChatHost;
 use crate::local::codex::CodexHost;
+use crate::local::turns::Turns;
 use crate::ui_event::UiEvent;
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, schemars::JsonSchema)]
@@ -538,7 +538,7 @@ impl Drop for Claim<'_> {
     }
 }
 
-pub fn observed(host: &Arc<ChatHost>, harness: &str, profile: Option<&str>) {
+pub fn observed(host: &Arc<Turns>, harness: &str, profile: Option<&str>) {
     let now = Instant::now();
     let claimed = PLANS.claim(Some((harness, profile)), now, false);
     let deferred = if claimed.is_empty() {

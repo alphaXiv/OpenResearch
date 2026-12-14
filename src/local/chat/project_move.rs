@@ -182,7 +182,7 @@ impl ChatHost {
     }
 
     async fn idle(&self, sessions: &[String]) -> Result<bool> {
-        let busy = self.busy_sessions().await;
+        let busy = self.turns.busy_sessions().await;
         let store = Store::open()?;
         for id in sessions {
             if busy.contains(id) || store.chat_turn_leased(id)? {
@@ -204,7 +204,7 @@ impl ChatHost {
         };
         let mut reserved = Vec::new();
         for id in &checked {
-            let reservation = TurnGuard::claim_idle(self, id, TurnState::Switching);
+            let reservation = TurnGuard::claim_idle(&self.turns, id, TurnState::Switching);
             reserved.push(reservation.await.ok_or_else(|| anyhow!(BUSY))?);
         }
         for id in &checked {
@@ -295,7 +295,7 @@ impl ChatHost {
     }
 
     async fn emit_sessions(&self, sessions: &[String]) {
-        let busy = self.busy_sessions().await;
+        let busy = self.turns.busy_sessions().await;
         let Ok(store) = Store::open() else { return };
         for id in sessions {
             if let Ok(Some(session)) = store.get_chat_session(id) {

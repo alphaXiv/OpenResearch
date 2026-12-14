@@ -960,9 +960,9 @@ fn shared_session(
         .and_then(|leaf| message_ids.get(leaf))
         .map(|(_, id)| id.clone())
         .or_else(|| messages.last().map(|message| message.id.clone()));
-    let snapshot = super::turns::handoff::snapshot(
+    let snapshot = super::chat::handoff::snapshot(
         super::chat::forks::active_path(&messages, leaf.as_deref()),
-        super::turns::handoff::budget(None),
+        super::chat::handoff::budget(None),
     );
     let same_harness = harness == shared.harness;
     let session = StoredChatSession {

@@ -284,8 +284,12 @@ pub(crate) async fn process_run_notices(
         if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
             return Ok(held);
         }
-        let Some(mut guard) =
-            TurnGuard::claim_idle(chat, &session_id, TurnState::Reserved { turn_id: None }).await
+        let Some(mut guard) = TurnGuard::claim_idle(
+            &chat.turns,
+            &session_id,
+            TurnState::Reserved { turn_id: None },
+        )
+        .await
         else {
             held.push(session_id);
             continue;
@@ -305,11 +309,17 @@ pub(crate) async fn process_run_notices(
             .get_chat_turn_by_client_id(&session_id, &notices[0].client_turn_id)?
             .is_none()
         {
-            if let Some(plan) = chat.plan_resume_compaction(&store, &session_id, flagged) {
+            if let Some(plan) = chat
+                .turns
+                .plan_resume_compaction(&store, &session_id, flagged)
+            {
                 let session = session_id.clone();
                 let moving = data_dir_move_in_progress.clone();
+                let owner = chat.clone();
                 match chat
-                    .spawn_resume_compaction(plan, guard, move |chat, mut guard| async move {
+                    .turns
+                    .spawn_resume_compaction(plan, guard, move |mut guard| async move {
+                        let chat = owner;
                         if moving.load(std::sync::atomic::Ordering::SeqCst) {
                             guard.release().await;
                             return;
@@ -358,7 +368,7 @@ pub async fn watch_run_notices(
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
 ) {
     let mut chats = chat.subscribe();
-    let mut busy: HashSet<String> = chat.busy_sessions().await.into_iter().collect();
+    let mut busy: HashSet<String> = chat.turns.busy_sessions().await.into_iter().collect();
     let mut sweep = tokio::time::interval(Duration::from_secs(60));
     loop {
         tokio::select! {

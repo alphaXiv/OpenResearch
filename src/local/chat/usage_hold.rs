@@ -78,7 +78,7 @@ impl ChatHost {
                 let slice = Duration::from_millis(left.min(60_000) as u64);
                 tokio::time::sleep(system::config::paced(slice)).await;
             }
-            if host.exiting.load(std::sync::atomic::Ordering::SeqCst) {
+            if host.turns.exiting.load(std::sync::atomic::Ordering::SeqCst) {
                 return;
             }
             if let Err(error) = host.lift(
@@ -190,7 +190,7 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("chat session not found"))?;
         store.set_chat_limit_timer_stopped(session_id, stopped)?;
         self.emit(UiEvent::ChatSession {
-            session: session_json(&session, self.is_busy(session_id).await),
+            session: session_json(&session, self.turns.is_busy(session_id).await),
         });
         let limited = store
             .usage_limit(&session.harness, session.profile_id.as_deref())?

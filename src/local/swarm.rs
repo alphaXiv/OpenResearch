@@ -613,10 +613,12 @@ pub async fn start_swarm(
 
     if launch_turns {
         if let Err(err) = chat
+            .turns
             .compact_for_director(&swarm.id, &companion_id, &swarm.title, &swarm.goal)
             .await
         {
-            chat.report_director_compaction_error(&companion_id, &err);
+            chat.turns
+                .report_director_compaction_error(&companion_id, &err);
         }
         {
             let mut state = headroom_state()
@@ -972,7 +974,10 @@ pub fn open_swarm_proposal(
     chat: &ChatHost,
     session_id: &str,
 ) -> Result<Option<SwarmSetupProposal>> {
-    let Some(prompt) = chat.latest_open_card_prompt(session_id, "swarm_setup")? else {
+    let Some(prompt) = chat
+        .turns
+        .latest_open_card_prompt(session_id, "swarm_setup")?
+    else {
         return Ok(None);
     };
     let Some(value) = prompt.swarm_setup else {
@@ -1025,6 +1030,7 @@ pub async fn propose_swarm_setup(
     };
     let prompt_id = format!("swarm_setup_{}", uuid::Uuid::new_v4());
     let updated_existing = chat
+        .turns
         .upsert_open_card(session_id, &prompt_id, prompt)
         .await?;
     if !updated_existing {
@@ -1419,7 +1425,7 @@ pub async fn mcp_swarm_who(
     }
     let now = now_ms();
     for m in &members {
-        let busy = chat.is_busy(&m.session_id).await;
+        let busy = chat.turns.is_busy(&m.session_id).await;
         let state = if busy {
             "working"
         } else if member_failure(&store, m, now)?.is_some() {
@@ -1947,7 +1953,7 @@ pub async fn switch_member_agent(
 
     let now = now_ms();
     let failure = member_failure(&store, &member, now)?;
-    let waits = !same_provider && chat.is_busy(&member.session_id).await;
+    let waits = !same_provider && chat.turns.is_busy(&member.session_id).await;
     let describe = |harness: &str, model: &str, effort: Option<&str>| {
         let agent = provider_name(harness);
         match effort {
@@ -2228,7 +2234,7 @@ async fn control_swarm_inner(
             drop(store);
             if should_interrupt {
                 for m in &members {
-                    let _ = chat.interrupt_and_hold(&m.session_id).await;
+                    let _ = chat.turns.interrupt_and_hold(&m.session_id).await;
                 }
             }
             emit_swarm_updated(chat, &updated);
@@ -2330,7 +2336,7 @@ async fn control_swarm_inner(
             drop(store);
             if should_interrupt {
                 for m in &members {
-                    let _ = chat.interrupt_and_hold(&m.session_id).await;
+                    let _ = chat.turns.interrupt_and_hold(&m.session_id).await;
                 }
             }
             let mut held_member_qids: Vec<String> = Vec::new();
@@ -2734,7 +2740,7 @@ async fn trigger_companion_checkin(
     completed_reason: Option<&str>,
 ) -> Result<StoredSwarm> {
     let (swarm, companion_id) = ensure_companion_session(chat, swarm_id).await?;
-    if !manual && completed_reason.is_none() && chat.is_busy(&companion_id).await {
+    if !manual && completed_reason.is_none() && chat.turns.is_busy(&companion_id).await {
         return Ok(swarm);
     }
     let now = now_ms();
@@ -3170,7 +3176,7 @@ pub(crate) async fn coordinator_sweep(
         let mut busy_sessions: HashSet<String> = HashSet::new();
         let mut woken_member_ids: HashSet<String> = HashSet::new();
         for member in &members {
-            if chat.is_busy(&member.session_id).await {
+            if chat.turns.is_busy(&member.session_id).await {
                 busy_sessions.insert(member.session_id.clone());
             }
         }

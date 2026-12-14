@@ -90,7 +90,7 @@ impl ChatHost {
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             changes.insert(session_id.to_string(), (revision, id));
-            if let Some(gate) = self.gate_tokens.lock().unwrap().get_mut(session_id) {
+            if let Some(gate) = self.turns.gate_tokens.lock().unwrap().get_mut(session_id) {
                 gate.plan_mode = mode == PermissionMode::Plan;
                 gate.bypass = mode == PermissionMode::Bypass;
             }
@@ -123,7 +123,7 @@ impl ChatHost {
                 (revision, permission_mode.to_string()),
             );
         }
-        if let Some(gate) = self.gate_tokens.lock().unwrap().get_mut(session_id) {
+        if let Some(gate) = self.turns.gate_tokens.lock().unwrap().get_mut(session_id) {
             gate.bypass = permission_mode == "bypass";
         }
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)

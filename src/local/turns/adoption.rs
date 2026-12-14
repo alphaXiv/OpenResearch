@@ -5,14 +5,13 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::keep::{self, Liveness, Owner, Record};
-use crate::local::chat::{ChatHost, TurnSubmission};
 use crate::local::harness::api::WireMessage;
 use crate::local::harness::{Adoption, Harness};
 use crate::local::turns::ctx::{turn_ctx_from_stored, TurnCtx};
 use crate::local::turns::restart::materialize_unfinished_turns;
 use crate::local::turns::sink::session_harness;
 use crate::local::turns::slot::{TurnGuard, TurnState};
-use crate::local::turns::{message_event, stored_to_wire};
+use crate::local::turns::{message_event, stored_to_wire, Turns};
 use crate::ui_event::UiEvent;
 use store::{Store, StoredChatTurn};
 use system::error::{anyhow, bail, Result};
@@ -56,7 +55,7 @@ fn unfinished(turn: &StoredChatTurn) -> bool {
     matches!(turn.state.as_str(), "preparing" | "retrying" | "running")
 }
 
-pub async fn adopt_kept_work(chat: &Arc<ChatHost>, reachable: bool) -> Result<()> {
+pub async fn adopt_kept_work(chat: &Arc<Turns>, reachable: bool) -> Result<()> {
     let mut kept: BTreeMap<(String, String), Kept> = BTreeMap::new();
     let mut strays = Vec::new();
     for entry in keep::entries()? {
@@ -117,7 +116,7 @@ pub async fn adopt_kept_work(chat: &Arc<ChatHost>, reachable: bool) -> Result<()
 }
 
 async fn adopt(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Turns>,
     harness_id: String,
     session_id: String,
     kept: Kept,
@@ -204,7 +203,7 @@ async fn adopt(
 }
 
 fn claim(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Turns>,
     harness_id: &str,
     session_id: &str,
     keepers: &[&str],
@@ -254,7 +253,7 @@ fn claim(
 }
 
 fn resumed_turn(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Turns>,
     store: &Store,
     turn: &StoredChatTurn,
 ) -> std::result::Result<TurnCtx, Refusal> {
@@ -291,10 +290,7 @@ fn resumed_turn(
     Ok(ctx)
 }
 
-pub(crate) async fn resume_turns(
-    chat: &Arc<ChatHost>,
-    startup: bool,
-) -> Result<Vec<StoredChatTurn>> {
+pub(crate) async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec<StoredChatTurn>> {
     let store = Store::open()?;
     let pending: Vec<(String, Resumable)> = chat
         .resumable
@@ -318,7 +314,7 @@ pub(crate) async fn resume_turns(
                 );
                 stop(resume.keep_id.clone(), reason).await;
                 guard.defuse();
-                chat.turns.lock().await.remove(&session_id);
+                chat.slots.lock().await.remove(&session_id);
                 chat.release_durable_turn(&session_id);
             }
         }
@@ -344,7 +340,7 @@ pub(crate) async fn resume_turns(
     for (ctx, guard) in claimed {
         let (session_id, turn_id) = (ctx.session_id.clone(), ctx.turn_id.clone());
         if let Some(TurnState::Reserved { turn_id: reserved }) =
-            chat.turns.lock().await.get_mut(&session_id)
+            chat.slots.lock().await.get_mut(&session_id)
         {
             *reserved = Some(turn_id.clone());
         }
@@ -352,8 +348,8 @@ pub(crate) async fn resume_turns(
             session_id: session_id.to_string(),
             busy: true,
         });
-        match chat.launch_turn_ctx(ctx, guard, None).await {
-            Ok(TurnSubmission::Started(_)) => {}
+        match chat.launch_turn_ctx(ctx, guard).await {
+            Ok(Some(_)) => {}
             Ok(_) => eprintln!("orx up: turn {turn_id} of chat {session_id} did not resume"),
             Err(error) => {
                 eprintln!("orx up: could not resume turn {turn_id} of chat {session_id}: {error:#}")
@@ -364,7 +360,7 @@ pub(crate) async fn resume_turns(
 }
 
 fn resumed(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<Turns>,
     store: &Store,
     session_id: &str,
     resume: &Resumable,

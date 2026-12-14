@@ -1,6 +1,8 @@
 use std::path::PathBuf;
+use std::sync::OnceLock;
 
-use crate::local::chat::delegation;
+use sha2::{Digest as _, Sha256};
+
 use crate::local::turns::targets::{
     safe_session_name, target_event_pointer, CHAT_TARGET_FILE_ENV, CHAT_TARGET_POINTER_ENV,
 };
@@ -156,7 +158,7 @@ pub fn set_chat_session_env(
     cmd.env("ORX_DATA_DIR", data_dir);
     cmd.env(LOCAL_SESSION_ENV, "1");
     cmd.env("ORX_SESSION_ID", session_id);
-    cmd.env("ORX_AGENT_TOKEN", delegation::agent_token(session_id));
+    cmd.env("ORX_AGENT_TOKEN", agent_token(session_id));
     match up_port {
         Some(port) => {
             cmd.env(UP_PORT_ENV, port.to_string());
@@ -237,4 +239,41 @@ pub fn set_chat_session_env(
     cmd.env("ZDOTDIR", shell_dir);
     cmd.env("BASH_ENV", bash_env);
     Ok(())
+}
+
+pub const WAIT_MAX_SECONDS: u64 = 1800;
+pub const TOOL_TIMEOUT_SECONDS: u64 = WAIT_MAX_SECONDS + 60;
+
+static AGENT_KEY: OnceLock<String> = OnceLock::new();
+
+pub fn set_agent_key(key: String) {
+    let _ = AGENT_KEY.set(key);
+}
+
+pub fn agent_token(session_id: &str) -> String {
+    let key = AGENT_KEY.get_or_init(|| format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()));
+    Sha256::digest(format!("{key}:{session_id}").as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+pub struct McpServer {
+    pub command: String,
+    pub args: [&'static str; 1],
+    pub env: [(&'static str, String); 3],
+}
+
+pub fn mcp_server(session_id: &str, up_port: u16) -> Result<McpServer> {
+    let command = system::paths::spawnable_exe()
+        .map_err(|e| anyhow!("cannot resolve the orx binary for its MCP server: {e}"))?;
+    Ok(McpServer {
+        command: command.to_string_lossy().into_owned(),
+        args: ["mcp"],
+        env: [
+            ("ORX_UP_PORT", up_port.to_string()),
+            ("ORX_SESSION_ID", session_id.to_string()),
+            ("ORX_AGENT_TOKEN", agent_token(session_id)),
+        ],
+    })
 }

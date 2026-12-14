@@ -32,7 +32,7 @@ pub(super) async fn agent_tools(
     State(state): State<AppState>,
     Json(request): Json<AgentToolRequest>,
 ) -> ApiResult {
-    if delegation::agent_token(&request.session_id) != request.token {
+    if crate::local::turns::env::agent_token(&request.session_id) != request.token {
         return Err(ApiError(
             StatusCode::UNAUTHORIZED,
             "unknown agent token".into(),
@@ -326,7 +326,7 @@ tool!(
                 })
                 .map(|turn| turn.id);
             store.subscribe_chat(&caller.id, &target.id, told.as_deref())?;
-            let working = cx.state.chat.is_busy(&target.id).await;
+            let working = cx.state.chat.turns.is_busy(&target.id).await;
             lines.push(delegation::status(&store, &target, working, &caller.id)?);
         }
         format!("Subscribed.\n\n{}", lines.join("\n\n---\n\n"))
@@ -400,7 +400,7 @@ tool!(
         let caller = cx.agent()?;
         let store = Store::open()?;
         let target = chat(&store, required(&args.chat_id, "chatId")?)?;
-        let working = cx.state.chat.is_busy(&target.id).await;
+        let working = cx.state.chat.turns.is_busy(&target.id).await;
         delegation::status(&store, &target, working, &caller.id)?
     }
 );
@@ -1332,7 +1332,7 @@ fn longest_wait(harness: &str) -> u64 {
     if harness == "antigravity" {
         170
     } else {
-        delegation::WAIT_MAX_SECONDS
+        crate::local::turns::env::WAIT_MAX_SECONDS
     }
 }
 
@@ -1488,7 +1488,7 @@ async fn cancel(state: &AppState, caller: &StoredChatSession, args: &CancelArgs)
         );
     }
     let mut stopped = Vec::new();
-    if state.chat.interrupt_and_hold(&target.id).await? {
+    if state.chat.turns.interrupt_and_hold(&target.id).await? {
         stopped.push(target.id.clone());
         news::mark_told(&store, &caller.id, &target.id)?;
     }
@@ -1982,14 +1982,14 @@ async fn wait(state: &AppState, caller: &StoredChatSession, args: WaitArgs) -> R
     let mut gone: Vec<String> = Vec::new();
     loop {
         let store = Store::open()?;
-        if !state.chat.is_busy(&caller.id).await {
+        if !state.chat.turns.is_busy(&caller.id).await {
             return Ok("This turn ended before any news arrived.".into());
         }
         let mut asked = false;
         for item in news::chat_news(&store, Some(&caller.id))? {
             if !waiting.iter().any(|id| id == item.target())
                 || (matches!(item, news::News::Answer(_))
-                    && state.chat.is_busy(item.target()).await)
+                    && state.chat.turns.is_busy(item.target()).await)
             {
                 continue;
             }
@@ -2259,7 +2259,7 @@ struct Activity {
 impl Activity {
     async fn read(state: &AppState) -> Result<Self> {
         Ok(Self {
-            busy: state.chat.busy_sessions().await.into_iter().collect(),
+            busy: state.chat.turns.busy_sessions().await.into_iter().collect(),
             background: state.chat.waiting_on().await?.into_keys().collect(),
             runs: Store::open()?
                 .chat_active_runs()?

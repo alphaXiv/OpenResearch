@@ -261,7 +261,11 @@ impl ChatHost {
         let session = store.get_chat_session(session_id)?;
         let (Some(session), false) = (
             session,
-            self.deleting_sessions.lock().unwrap().contains(session_id),
+            self.turns
+                .deleting_sessions
+                .lock()
+                .unwrap()
+                .contains(session_id),
         ) else {
             return Err(anyhow!("chat session is gone"));
         };

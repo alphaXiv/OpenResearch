@@ -803,7 +803,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                 message
             })
             .collect();
-        let conversation = crate::local::turns::handoff::snapshot(&fresh, CONVERSATION_BYTES);
+        let conversation = crate::local::chat::handoff::snapshot(&fresh, CONVERSATION_BYTES);
         let mut notices: Vec<Value> = store
             .chat_report_notices(&chat.id, since, NOTICES)?
             .iter()

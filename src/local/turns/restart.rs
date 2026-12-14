@@ -3,18 +3,17 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use crate::local::chat::ChatHost;
 use crate::local::harness::api::{upsert_preserving_children, WireMessage, WirePart};
 use crate::local::turns::adoption::{self, Survivors};
 use crate::local::turns::interrupt::StopMode;
 use crate::local::turns::slot::TurnState;
-use crate::local::turns::stored_to_wire;
+use crate::local::turns::{stored_to_wire, Turns};
 use store::{Store, StoredChatMessage, StoredChatTurn};
 use system::error::Result;
 
-impl ChatHost {
+impl Turns {
     pub async fn stop_admitting_unless_restart_stops(&self) -> bool {
-        let turns = self.turns.lock().await;
+        let turns = self.slots.lock().await;
         let idle = self.restart_stops(&turns).is_empty();
         if idle {
             self.stop_admitting();
@@ -23,20 +22,13 @@ impl ChatHost {
     }
 
     pub async fn stopped_by_restart(&self) -> HashSet<String> {
-        let turns = self.turns.lock().await;
+        let turns = self.slots.lock().await;
         self.restart_stops(&turns)
     }
 
     pub(crate) fn restart_stops(&self, turns: &HashMap<String, TurnState>) -> HashSet<String> {
         let mut sessions: HashSet<String> = turns.keys().cloned().collect();
-        sessions.extend(
-            self.queued
-                .lock()
-                .unwrap()
-                .iter()
-                .filter(|(_, queue)| !queue.is_empty())
-                .map(|(session_id, _)| session_id.clone()),
-        );
+        sessions.extend(self.observer().queued_sessions());
         sessions.extend(
             self.pending_permissions
                 .lock()
@@ -73,7 +65,7 @@ impl ChatHost {
         .await;
 
         crate::keep::hand_off();
-        for state in self.turns.lock().await.drain().map(|(_, state)| state) {
+        for state in self.slots.lock().await.drain().map(|(_, state)| state) {
             if let TurnState::Active(active) = state {
                 active.handle.abort();
             }

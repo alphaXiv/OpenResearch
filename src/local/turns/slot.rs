@@ -1,12 +1,8 @@
 use std::sync::Arc;
-use std::time::Duration;
 
-use crate::local::chat::settings::stamp_turn_revisions;
-use crate::local::chat::{news, ChatHost};
-use crate::local::turns::adoption;
 use crate::local::turns::ctx::TurnOverrides;
-use crate::local::turns::interrupt::StopMode;
 use crate::local::turns::launch::held_reply;
+use crate::local::turns::Turns;
 use store::Store;
 use system::error::{anyhow, Result};
 
@@ -25,13 +21,13 @@ pub(crate) enum TurnState {
 }
 
 pub(crate) struct TurnGuard {
-    pub(crate) host: Arc<ChatHost>,
+    pub(crate) host: Arc<Turns>,
     pub(crate) session_id: String,
     pub(crate) armed: bool,
 }
 
 impl TurnGuard {
-    pub(crate) fn adopt(host: &Arc<ChatHost>, session_id: &str) -> Self {
+    pub(crate) fn adopt(host: &Arc<Turns>, session_id: &str) -> Self {
         Self {
             host: host.clone(),
             session_id: session_id.to_string(),
@@ -40,14 +36,14 @@ impl TurnGuard {
     }
 
     pub(crate) async fn claim(
-        host: &Arc<ChatHost>,
+        host: &Arc<Turns>,
         session_id: &str,
         overrides: Option<&mut TurnOverrides>,
     ) -> Option<Self> {
         if host.deleting_sessions.lock().unwrap().contains(session_id) {
             return None;
         }
-        let mut turns = host.turns.lock().await;
+        let mut turns = host.slots.lock().await;
         if host.deleting_sessions.lock().unwrap().contains(session_id)
             || turns.contains_key(session_id)
         {
@@ -61,14 +57,7 @@ impl TurnGuard {
             TurnState::Reserved { turn_id: None },
         );
         if let Some(overrides) = overrides {
-            let mut plan_changes = host.plan_changes.lock().unwrap();
-            let mut permission_changes = host.permission_changes.lock().unwrap();
-            stamp_turn_revisions(
-                overrides,
-                session_id,
-                &mut plan_changes,
-                &mut permission_changes,
-            );
+            host.observer().reserved(session_id, overrides);
         }
         Some(Self {
             host: host.clone(),
@@ -78,20 +67,21 @@ impl TurnGuard {
     }
 
     pub(crate) async fn claim_idle(
-        host: &Arc<ChatHost>,
+        host: &Arc<Turns>,
         session_id: &str,
         reservation: TurnState,
     ) -> Option<Self> {
         if host.deleting_sessions.lock().unwrap().contains(session_id) {
             return None;
         }
-        let mut turns = host.turns.lock().await;
-        let queued = host.queued.lock().unwrap();
+        let mut turns = host.slots.lock().await;
         if host.deleting_sessions.lock().unwrap().contains(session_id)
             || turns.contains_key(session_id)
-            || queued
-                .get(session_id)
-                .is_some_and(|messages| !messages.is_empty())
+            || host
+                .observer()
+                .queued_sessions()
+                .iter()
+                .any(|queued| queued == session_id)
             || (matches!(reservation, TurnState::Reserved { .. })
                 && host.stopped.lock().unwrap().contains(session_id))
         {
@@ -120,16 +110,16 @@ impl TurnGuard {
         let held = held_reply(&self.session_id).await;
         let delegator = Store::open()
             .ok()
-            .and_then(|store| ChatHost::delegator(&store, &self.session_id));
+            .and_then(|store| Turns::delegator(&store, &self.session_id));
         let next = {
-            let mut turns = self.host.turns.lock().await;
+            let mut turns = self.host.slots.lock().await;
             if !matches!(
                 turns.get(&self.session_id),
                 Some(TurnState::Reserved { .. } | TurnState::Switching)
             ) {
                 return;
             }
-            let drains = self.host.drains_queue(&self.session_id);
+            let drains = self.host.observer().drains_queue(&self.session_id);
             let next = self
                 .host
                 .pass_slot(&mut turns, &self.session_id, drains, held.as_deref());
@@ -137,7 +127,10 @@ impl TurnGuard {
                 .emit_busy(&self.session_id, next != SlotHolder::None, delegator);
             next
         };
-        self.host.start_slot_holder(&self.session_id, next).await;
+        self.host
+            .observer()
+            .slot_passed(&self.session_id, next)
+            .await;
     }
 }
 
@@ -159,13 +152,13 @@ pub(crate) enum SlotHolder {
     None,
 }
 
-impl ChatHost {
+impl Turns {
     pub async fn busy_sessions(&self) -> Vec<String> {
-        self.turns.lock().await.keys().cloned().collect()
+        self.slots.lock().await.keys().cloned().collect()
     }
 
     pub async fn is_busy(&self, session_id: &str) -> bool {
-        self.turns.lock().await.contains_key(session_id)
+        self.slots.lock().await.contains_key(session_id)
     }
 
     pub async fn while_idle<T>(
@@ -173,7 +166,7 @@ impl ChatHost {
         session_ids: &[String],
         f: impl FnOnce() -> Result<T>,
     ) -> Result<T> {
-        let turns = self.turns.lock().await;
+        let turns = self.slots.lock().await;
         for session_id in session_ids {
             if turns.contains_key(session_id) || Store::open()?.chat_turn_leased(session_id)? {
                 return Err(anyhow!(
@@ -242,52 +235,5 @@ impl ChatHost {
             .values()
             .cloned()
             .collect()
-    }
-
-    pub async fn reconcile_expired_turn_leases(self: &Arc<Self>) -> Result<()> {
-        if crate::keep::handing_off() {
-            return Ok(());
-        }
-        let turns = adoption::resume_turns(self, false).await?;
-        self.resume_turns_on_their_own(turns).await;
-        self.resume_persisted_queues();
-        Ok(())
-    }
-}
-
-pub async fn keep_turn_leases(
-    chat: Arc<ChatHost>,
-    data_dir_move_in_progress: Arc<std::sync::atomic::AtomicBool>,
-    data_dir_gate: Arc<tokio::sync::Mutex<()>>,
-) {
-    loop {
-        tokio::time::sleep(system::config::paced(Duration::from_secs(3))).await;
-        if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
-            continue;
-        }
-        let _data_dir_guard = data_dir_gate.lock().await;
-        if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
-            continue;
-        }
-        stop_turns_whose_lease_was_lost(&chat).await;
-        let Ok(store) = Store::open() else { continue };
-        if let Err(err) = news::deliver_news(&chat, store, Some(&data_dir_move_in_progress)).await {
-            eprintln!("orx up: news watcher: {err}");
-        }
-    }
-}
-
-pub(crate) async fn stop_turns_whose_lease_was_lost(chat: &Arc<ChatHost>) {
-    let lost = chat.renew_turn_leases();
-    for (session_id, token) in &lost {
-        let _ = chat
-            .stop_turn(session_id, StopMode::LeaseLost(token.clone()))
-            .await;
-    }
-    if lost.is_empty() {
-        return;
-    }
-    if let Err(error) = chat.reconcile_expired_turn_leases().await {
-        eprintln!("orx up: could not reconcile chat turns whose lease was lost: {error}");
     }
 }
