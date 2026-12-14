@@ -1,8 +1,9 @@
+use crate::commands::up::cmd::ApiErrorResponse as _;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::Query;
 use axum::extract::State;
 use axum::http::HeaderMap;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 use portable_pty::PtySize;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

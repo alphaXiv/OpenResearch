@@ -1593,6 +1593,7 @@ fn workspace_router(session: Arc<RemoteSession>) -> Router {
                 super::up::compute_settings::openresearch_account()
                     .await
                     .map(Json)
+                    .map_err(super::up::RawError::from)
             }),
         )
         .route(
@@ -1601,6 +1602,7 @@ fn workspace_router(session: Arc<RemoteSession>) -> Router {
                 super::up::compute_settings::openresearch_logout()
                     .await
                     .map(Json)
+                    .map_err(super::up::RawError::from)
             }),
         )
         .route(

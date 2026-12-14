@@ -50,6 +50,7 @@ impl Command for List {
     const NAME: &'static str = "experiments.list";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/experiments";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ExperimentList;
@@ -77,6 +78,7 @@ impl Command for Get {
     const NAME: &'static str = "experiments.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/experiments/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ExperimentReply;
@@ -119,6 +121,7 @@ impl Command for Update {
     const NAME: &'static str = "experiments.update";
     const METHOD: Method = Method::Patch;
     const PATH: &'static str = "/api/experiments/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ExperimentEdit;
     type Output = UpdatedExperiment;
@@ -173,6 +176,7 @@ impl Command for Delete {
     const NAME: &'static str = "experiments.delete";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/experiments/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = DeletedExperiment;
@@ -234,6 +238,7 @@ impl Command for Archive {
     const NAME: &'static str = "experiments.archive";
     const METHOD: Method = Method::Patch;
     const PATH: &'static str = "/api/experiments/{id}/archive";
+    type Cx = Cx;
     type Path = String;
     type Input = ArchiveRequest;
     type Output = ArchivedExperiments;
@@ -270,6 +275,7 @@ impl Command for Diff {
     const NAME: &'static str = "experiments.diff";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/experiments/{id}/diff";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = DiffReply;
@@ -316,6 +322,7 @@ impl Command for Commits {
     const NAME: &'static str = "experiments.commits";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/experiments/{id}/commits";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ExperimentCommits;
@@ -368,6 +375,7 @@ impl Command for CommitDiff {
     const NAME: &'static str = "experiments.commitDiff";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/experiments/{id}/commits/{sha}/diff";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = ();
     type Output = DiffReply;
@@ -417,6 +425,7 @@ impl Command for Status {
     const NAME: &'static str = "experiments.status";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/experiments/{id}/status";
+    type Cx = Cx;
     type Path = String;
     type Input = StatusQuery;
     type Output = ExperimentStatus;
@@ -527,6 +536,7 @@ impl Command for Estimate {
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/experiments/{id}/estimate";
     const BODY_LIMIT: Option<usize> = Some(ENGINE_BODY_LIMIT);
+    type Cx = Cx;
     type Path = String;
     type Input = crate::ExpRunArgs;
     type Output = EstimateReply;

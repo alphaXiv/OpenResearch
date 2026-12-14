@@ -30,10 +30,7 @@ pub(super) async fn agent_tools(
     Json(request): Json<AgentToolRequest>,
 ) -> ApiResult {
     if delegation::agent_token(&request.session_id) != request.token {
-        return Err(ApiError(
-            StatusCode::UNAUTHORIZED,
-            "unknown agent token".into(),
-        ));
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "unknown agent token".into()).into());
     }
     let caller = Store::open()?
         .get_chat_session(&request.session_id)?
@@ -80,10 +77,7 @@ pub(super) async fn agent_tools(
                 "isError": is_error,
             })))
         }
-        other => Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            format!("unknown method {other}"),
-        )),
+        other => Err(ApiError(StatusCode::BAD_REQUEST, format!("unknown method {other}")).into()),
     }
 }
 

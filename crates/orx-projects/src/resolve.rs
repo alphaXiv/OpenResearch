@@ -4,16 +4,7 @@ use crate::error::Result;
 use crate::model::{LocalExperiment, LocalProject};
 use crate::store::{Store, StoredRun};
 
-#[derive(Debug)]
-pub struct NotFound(String);
-
-impl std::fmt::Display for NotFound {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for NotFound {}
+pub use orx_store::api_error::NotFound;
 
 pub fn not_found(message: String) -> crate::error::Error {
     NotFound(message).into()

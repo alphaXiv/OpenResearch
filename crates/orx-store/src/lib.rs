@@ -1,6 +1,7 @@
 use orx_system::{clock, config, data_dir, error, file_lock, locks, paths};
 
 mod acp;
+pub mod api_error;
 mod artifacts;
 pub mod attachments;
 mod chat_runs;

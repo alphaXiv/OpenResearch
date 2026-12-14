@@ -68,6 +68,7 @@ impl Command for WorkingTree {
     const NAME: &'static str = "files.workingTree";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/working-tree";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = WorkingTreeDiff;
@@ -123,6 +124,7 @@ impl Command for CodeTree {
     const NAME: &'static str = "files.codeTree";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/code-tree";
+    type Cx = Cx;
     type Path = String;
     type Input = CodeTreeQuery;
     type Output = CodeTreeListing;
@@ -182,6 +184,7 @@ impl Command for Get {
     const NAME: &'static str = "files.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/file";
+    type Cx = Cx;
     type Path = String;
     type Input = ProjectFileQuery;
     type Output = ProjectFileResponse;
@@ -324,6 +327,7 @@ impl Command for Write {
     const NAME: &'static str = "files.write";
     const METHOD: Method = Method::Put;
     const PATH: &'static str = "/api/projects/{id}/file";
+    type Cx = Cx;
     type Path = String;
     type Input = WriteFileRequest;
     type Output = SavedFile;
@@ -430,6 +434,7 @@ impl Command for Manage {
     const NAME: &'static str = "files.manage";
     const METHOD: Method = Method::Patch;
     const PATH: &'static str = "/api/projects/{id}/file";
+    type Cx = Cx;
     type Path = String;
     type Input = ManageFileReq;
     type Output = FileActionResult;
@@ -461,6 +466,7 @@ impl Command for Open {
     const NAME: &'static str = "files.open";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/file/open";
+    type Cx = Cx;
     type Path = String;
     type Input = OpenProjectFileReq;
     type Output = Done;
@@ -486,6 +492,7 @@ impl Command for Reveal {
     const NAME: &'static str = "files.reveal";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/file/reveal";
+    type Cx = Cx;
     type Path = String;
     type Input = OpenProjectFileReq;
     type Output = Done;
@@ -532,6 +539,7 @@ impl Command for CompileLatex {
     const NAME: &'static str = "files.compileLatex";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/file/latex";
+    type Cx = Cx;
     type Path = String;
     type Input = CompileLatexRequest;
     type Output = LatexCompileResult;
@@ -582,6 +590,7 @@ impl Command for LatexEngine {
     const NAME: &'static str = "latex.engine";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/latex/engine";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = LatexToolchain;
@@ -647,6 +656,7 @@ impl Command for OverleafLink {
     const NAME: &'static str = "overleaf.link";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/file/overleaf";
+    type Cx = Cx;
     type Path = String;
     type Input = OverleafFileQ;
     type Output = OverleafState;
@@ -669,6 +679,7 @@ impl Command for LinkOverleaf {
     const NAME: &'static str = "overleaf.connect";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/file/overleaf";
+    type Cx = Cx;
     type Path = String;
     type Input = OverleafFileReq;
     type Output = OverleafState;
@@ -704,6 +715,7 @@ impl Command for UnlinkOverleaf {
     const NAME: &'static str = "overleaf.unlink";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/projects/{id}/file/overleaf";
+    type Cx = Cx;
     type Path = String;
     type Input = OverleafFileQ;
     type Output = OverleafState;
@@ -738,6 +750,7 @@ impl Command for SyncOverleaf {
     const NAME: &'static str = "overleaf.sync";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/file/overleaf/sync";
+    type Cx = Cx;
     type Path = String;
     type Input = OverleafFileReq;
     type Output = OverleafSyncResult;
@@ -815,6 +828,7 @@ impl Command for OverleafStatus {
     const NAME: &'static str = "overleaf.status";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/file/overleaf/status";
+    type Cx = Cx;
     type Path = String;
     type Input = OverleafFileQ;
     type Output = OverleafRemote;
@@ -848,6 +862,7 @@ impl Command for OverleafSettings {
     const NAME: &'static str = "overleaf.settings";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/overleaf/settings";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = OverleafCredentials;
@@ -881,6 +896,7 @@ impl Command for SetOverleafToken {
     const NAME: &'static str = "overleaf.setToken";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/overleaf/token";
+    type Cx = Cx;
     type Path = ();
     type Input = OverleafTokenRequest;
     type Output = OverleafToken;
@@ -915,6 +931,7 @@ impl Command for DeleteOverleafToken {
     const NAME: &'static str = "overleaf.deleteToken";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/overleaf/token";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = OverleafToken;
@@ -950,6 +967,7 @@ impl Command for SetOverleafSession {
     const NAME: &'static str = "overleaf.setSession";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/overleaf/session";
+    type Cx = Cx;
     type Path = ();
     type Input = OverleafSessionRequest;
     type Output = OverleafSession;
@@ -978,6 +996,7 @@ impl Command for DeleteOverleafSession {
     const NAME: &'static str = "overleaf.deleteSession";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/overleaf/session";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = OverleafSession;
@@ -1007,6 +1026,7 @@ impl Command for ImportOverleafSession {
     const NAME: &'static str = "overleaf.importSession";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/overleaf/session/import";
+    type Cx = Cx;
     type Path = ();
     type Input = ImportOverleafSessionRequest;
     type Output = OverleafSession;
@@ -1057,6 +1077,7 @@ impl Command for StartOverleafLive {
     const NAME: &'static str = "overleaf.startLive";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/file/overleaf/live";
+    type Cx = Cx;
     type Path = String;
     type Input = OverleafFileReq;
     type Output = OverleafLive;
@@ -1095,6 +1116,7 @@ impl Command for StopOverleafLive {
     const NAME: &'static str = "overleaf.stopLive";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/projects/{id}/file/overleaf/live";
+    type Cx = Cx;
     type Path = String;
     type Input = OverleafFileQ;
     type Output = OverleafLive;
@@ -1116,6 +1138,7 @@ impl Command for Absolute {
     const NAME: &'static str = "files.absolute";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/files/abs";
+    type Cx = Cx;
     type Path = ();
     type Input = AbsoluteFileQuery;
     type Output = ProjectFileResponse;
@@ -1186,6 +1209,7 @@ impl Command for ListArtifacts {
     const NAME: &'static str = "artifacts.list";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/files";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ArtifactsListing;
@@ -1208,6 +1232,7 @@ impl Command for ManageArtifact {
     const NAME: &'static str = "artifacts.manage";
     const METHOD: Method = Method::Patch;
     const PATH: &'static str = "/api/projects/{id}/files";
+    type Cx = Cx;
     type Path = String;
     type Input = ManageFileReq;
     type Output = FileActionResult;
@@ -1233,6 +1258,7 @@ impl Command for DeleteArtifact {
     const NAME: &'static str = "artifacts.delete";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/projects/{id}/files";
+    type Cx = Cx;
     type Path = String;
     type Input = ArtifactPathQuery;
     type Output = Done;
@@ -1261,6 +1287,7 @@ impl Command for RevealArtifact {
     const NAME: &'static str = "artifacts.reveal";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/files/reveal";
+    type Cx = Cx;
     type Path = String;
     type Input = ArtifactRevealRequest;
     type Output = Done;
@@ -1287,6 +1314,7 @@ impl Command for CloseTerminal {
     const NAME: &'static str = "terminals.close";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/projects/{id}/terminals/{terminal_id}";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = ();
     type Output = Done;

@@ -1949,14 +1949,14 @@ pub(super) async fn compute_settings(
     Query(query): Query<ComputeSettingsQuery>,
 ) -> ApiResult {
     let ssh = openresearch_ssh_readiness().await;
-    blocking_api(move || {
+    Ok(blocking_api(move || {
         let mut payload = compute_settings_json(ssh);
         if let Some((store, project)) = requested_project(&caller, query.project_id.as_deref())? {
             with_project(&mut payload, &store, &project)?;
         }
         Ok(Json(payload))
     })
-    .await
+    .await?)
 }
 
 #[derive(Deserialize)]
@@ -1983,7 +1983,7 @@ pub(super) async fn set_compute_default(
         local::validate_compute_default(b, flavor.as_deref()).map_err(bad_request)?;
     }
     let ssh = openresearch_ssh_readiness().await;
-    blocking_api(move || {
+    Ok(blocking_api(move || {
         let Some((store, project)) = requested_project(&caller, req.project_id.as_deref())? else {
             crate::config::set_compute_default(backend, flavor)?;
             return Ok(Json(compute_settings_json(ssh)));
@@ -1994,7 +1994,7 @@ pub(super) async fn set_compute_default(
         with_project(&mut payload, &store, &project)?;
         Ok(Json(payload))
     })
-    .await
+    .await?)
 }
 
 pub(super) async fn local_machine_settings(

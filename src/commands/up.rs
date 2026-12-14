@@ -1,3 +1,4 @@
+use crate::commands::up::cmd::ApiErrorResponse as _;
 use crate::store::{HostStore, OverleafLinkExt, StoreExt};
 use crate::telemetry::UpLaunchModeExt as _;
 use std::collections::{HashMap, HashSet};
@@ -1197,7 +1198,7 @@ fn laptop_build_mismatch(laptop: Option<&str>) -> Option<String> {
     }
 }
 
-async fn keep_forwarded_alphaxiv(body: axum::body::Bytes) -> Result<StatusCode, ApiError> {
+async fn keep_forwarded_alphaxiv(body: axum::body::Bytes) -> Result<StatusCode, RawError> {
     crate::alphaxiv::keep_forwarded(&body).map_err(|error| {
         match error.downcast_ref::<crate::alphaxiv::HttpFailure>() {
             Some(failure) => ApiError(failure.status, failure.message.clone()),
@@ -1207,7 +1208,7 @@ async fn keep_forwarded_alphaxiv(body: axum::body::Bytes) -> Result<StatusCode, 
     Ok(StatusCode::NO_CONTENT)
 }
 
-async fn forget_forwarded_alphaxiv() -> Result<StatusCode, ApiError> {
+async fn forget_forwarded_alphaxiv() -> Result<StatusCode, RawError> {
     crate::alphaxiv::forget_forwarded()?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1242,57 +1243,31 @@ fn remote_route_forbidden(path: &str) -> bool {
                 || path.ends_with("/files/reveal")))
 }
 
+pub(crate) use orx_store::api_error::{bad_request, blocking_api, not_found, refused, ApiError};
+pub(crate) use orx_system::command::double_option;
+
 #[derive(Debug)]
-pub(crate) struct ApiError(StatusCode, String);
+pub(crate) struct RawError(pub(crate) ApiError);
 
-impl IntoResponse for ApiError {
+impl From<ApiError> for RawError {
+    fn from(error: ApiError) -> Self {
+        Self(error)
+    }
+}
+
+impl From<crate::error::Error> for RawError {
+    fn from(error: crate::error::Error) -> Self {
+        Self(ApiError::from(error))
+    }
+}
+
+impl IntoResponse for RawError {
     fn into_response(self) -> Response {
-        cmd::respond(self)
+        cmd::respond(self.0)
     }
 }
 
-impl std::fmt::Display for ApiError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.1)
-    }
-}
-
-impl std::error::Error for ApiError {}
-
-use crate::store::DB_BUSY;
-
-impl From<crate::error::Error> for ApiError {
-    fn from(err: crate::error::Error) -> Self {
-        let err = match err.downcast::<ApiError>() {
-            Ok(error) => return error,
-            Err(err) => err,
-        };
-        if crate::store::is_db_locked(&err) {
-            return Self(StatusCode::SERVICE_UNAVAILABLE, DB_BUSY.into());
-        }
-        if err.is::<local::resolve::NotFound>() {
-            return Self(StatusCode::NOT_FOUND, format!("{err:#}"));
-        }
-        Self(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
-    }
-}
-
-fn bad_request(err: impl std::fmt::Display) -> ApiError {
-    ApiError(StatusCode::BAD_REQUEST, err.to_string())
-}
-
-fn refused(err: crate::error::Error) -> ApiError {
-    match ApiError::from(err) {
-        ApiError(StatusCode::INTERNAL_SERVER_ERROR, message) => bad_request(message),
-        error => error,
-    }
-}
-
-fn not_found(what: &str) -> ApiError {
-    ApiError(StatusCode::NOT_FOUND, format!("{what} not found"))
-}
-
-type ApiResult = std::result::Result<Json<Value>, ApiError>;
+type ApiResult = std::result::Result<Json<Value>, RawError>;
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1588,7 +1563,7 @@ async fn share_project(
     caller: caller::Caller,
     Path(id): Path<String>,
     Json(mut req): Json<ShareProjectReq>,
-) -> std::result::Result<axum::response::Response, ApiError> {
+) -> std::result::Result<axum::response::Response, RawError> {
     let project = local::resolve::resolve_project(&Store::open()?, &id)?;
     let admission = state.admit_project(&project.id)?;
     if req.save {
@@ -1597,7 +1572,7 @@ async fn share_project(
             .take()
             .unwrap_or_else(|| local::share::file_name(&project));
         let out = caller.path(&out).map_err(bad_request)?;
-        return blocking_api(move || {
+        return Ok(blocking_api(move || {
             let _admission = admission;
             let manifest = export_shared_project(&project, req, &out)
                 .with_context(|| format!("Could not save the project to {}", out.display()))
@@ -1610,7 +1585,7 @@ async fn share_project(
             }))
             .into_response())
         })
-        .await;
+        .await?);
     }
     let (name, scratch, out, skipped) = blocking_api(move || {
         let _admission = admission;
@@ -1632,7 +1607,7 @@ async fn share_project(
         let _keep = &scratch;
         chunk
     });
-    axum::response::Response::builder()
+    Ok(axum::response::Response::builder()
         .header(header::CONTENT_TYPE, "application/zip")
         .header(
             header::CONTENT_DISPOSITION,
@@ -1643,7 +1618,7 @@ async fn share_project(
             urlencoding::encode(&json!({ "skipped": skipped }).to_string()).into_owned(),
         )
         .body(axum::body::Body::from_stream(body))
-        .map_err(|error| ApiError::from(anyhow!("share response failed: {error}")))
+        .map_err(|error| ApiError::from(anyhow!("share response failed: {error}")))?)
 }
 
 fn export_shared_project(
@@ -1680,12 +1655,12 @@ async fn publish_project_link(
     Path(id): Path<String>,
     Query(query): Query<BackgroundQuery>,
     Json(req): Json<ShareProjectReq>,
-) -> std::result::Result<Response, ApiError> {
+) -> std::result::Result<Response, RawError> {
     let creds = openresearch_credentials().await?;
     let project = local::resolve::resolve_project(&Store::open()?, &id)?;
     let id = project.id.clone();
     let admission = state.admit_project(&id)?;
-    run_operation(
+    Ok(run_operation(
         &state.operations,
         query.background,
         "preparing",
@@ -1715,7 +1690,7 @@ async fn publish_project_link(
             }))
         },
     )
-    .await
+    .await?)
 }
 
 const SHARED_PROJECT_UPLOAD_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -1837,7 +1812,7 @@ async fn import_shared_project(
     Query(query): Query<ImportSharedProjectQuery>,
     Query(BackgroundQuery { background }): Query<BackgroundQuery>,
     body: axum::body::Body,
-) -> std::result::Result<Response, ApiError> {
+) -> std::result::Result<Response, RawError> {
     use futures::StreamExt;
     let admission = state.admit_project("__project_create__")?;
     let (file, slug, staged) = match (query.file, query.shared) {
@@ -1870,7 +1845,7 @@ async fn import_shared_project(
                     chunk.map_err(|error| bad_request(format!("Upload failed: {error}")))?;
                 received += chunk.len() as u64;
                 if received > SHARED_PROJECT_UPLOAD_BYTES {
-                    return Err(bad_request("This project file is too large to open."));
+                    return Err(bad_request("This project file is too large to open.").into());
                 }
                 tokio::io::AsyncWriteExt::write_all(&mut out, &chunk)
                     .await
@@ -1893,7 +1868,7 @@ async fn import_shared_project(
     } else {
         "unpacking"
     };
-    run_operation(
+    Ok(run_operation(
         &state.operations,
         background,
         phase,
@@ -1930,15 +1905,7 @@ async fn import_shared_project(
             .map_err(|error| anyhow!("Opening the project stopped unexpectedly: {error}"))?
         },
     )
-    .await
-}
-
-fn double_option<'de, T, D>(d: D) -> std::result::Result<Option<Option<T>>, D::Error>
-where
-    T: Deserialize<'de>,
-    D: serde::Deserializer<'de>,
-{
-    Option::<T>::deserialize(d).map(Some)
+    .await?)
 }
 
 fn validate_project_icon(icon: &Value) -> std::result::Result<(), ApiError> {
@@ -2115,7 +2082,7 @@ async fn create_experiment(
     caller: caller::Caller,
     Json(req): Json<CreateExperimentReq>,
 ) -> ApiResult {
-    blocking_api(move || {
+    Ok(blocking_api(move || {
         let store = Store::open()?;
         let project = local::resolve::resolve_project(&store, &id)?;
         let _admission = state.admit_project(&project.id)?;
@@ -2164,7 +2131,7 @@ async fn create_experiment(
             "repo": project.repo_path,
         })))
     })
-    .await
+    .await?)
 }
 
 pub(crate) fn absolute_config_dir() -> std::path::PathBuf {
@@ -2333,14 +2300,6 @@ async fn cancel_run(
 
 fn diff_json(d: local::git::DiffPayload) -> Value {
     json!(cmd::experiments::DiffReply::of(d))
-}
-
-async fn blocking_api<T: Send + 'static>(
-    f: impl FnOnce() -> std::result::Result<T, ApiError> + Send + 'static,
-) -> std::result::Result<T, ApiError> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
 }
 
 const FILE_READ_LIMIT: u64 = 512 * 1024;
@@ -2853,7 +2812,7 @@ async fn project_raw_file(
     Query(q): Query<ProjectFileQuery>,
     method: Method,
     headers: HeaderMap,
-) -> std::result::Result<Response, ApiError> {
+) -> std::result::Result<Response, RawError> {
     let source = tokio::task::spawn_blocking(move || {
         let (rel, rel_path) = validated_project_file_path(&q.path)?;
         let store = Store::open()?;
@@ -2904,7 +2863,7 @@ async fn project_raw_file(
     let (type_path, source) = source;
     let presentation = local::files::presentation_for_path(&type_path);
     match source {
-        RawProjectFileSource::Disk(file) => crate::commands::file_serve::disk_response(
+        RawProjectFileSource::Disk(file) => Ok(crate::commands::file_serve::disk_response(
             &type_path,
             file,
             presentation,
@@ -2913,9 +2872,9 @@ async fn project_raw_file(
             "no-cache",
         )
         .await
-        .map_err(ApiError::from),
+        .map_err(ApiError::from)?),
         RawProjectFileSource::Git { repo, spec, size } => {
-            crate::commands::file_serve::git_response(
+            Ok(crate::commands::file_serve::git_response(
                 &type_path,
                 repo,
                 spec,
@@ -2925,7 +2884,7 @@ async fn project_raw_file(
                 &headers,
             )
             .await
-            .map_err(ApiError::from)
+            .map_err(ApiError::from)?)
         }
     }
 }
@@ -2958,7 +2917,7 @@ async fn absolute_raw_file(
     Query(q): Query<AbsoluteFileQuery>,
     method: Method,
     headers: HeaderMap,
-) -> std::result::Result<Response, ApiError> {
+) -> std::result::Result<Response, RawError> {
     let (type_path, file) = tokio::task::spawn_blocking(
         move || -> std::result::Result<(String, std::fs::File), ApiError> {
             let (_, abs) = validated_absolute_file_path(&q.path)?;
@@ -2980,7 +2939,7 @@ async fn absolute_raw_file(
     .await
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))??;
     let presentation = local::files::presentation_for_path(&type_path);
-    crate::commands::file_serve::disk_response(
+    Ok(crate::commands::file_serve::disk_response(
         &type_path,
         file,
         presentation,
@@ -2989,7 +2948,7 @@ async fn absolute_raw_file(
         "no-cache",
     )
     .await
-    .map_err(ApiError::from)
+    .map_err(ApiError::from)?)
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -3002,7 +2961,7 @@ async fn serve_artifact(
     Query(q): Query<ArtifactPathQuery>,
     method: Method,
     headers: HeaderMap,
-) -> std::result::Result<Response, ApiError> {
+) -> std::result::Result<Response, RawError> {
     let (type_path, file) = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
         let project = local::resolve::resolve_project(&store, &id)?;
@@ -3019,7 +2978,7 @@ async fn serve_artifact(
     .await
     .map_err(|e| ApiError::from(anyhow!("file task failed: {e}")))??;
     let presentation = local::files::presentation_for_path(&type_path);
-    crate::commands::file_serve::disk_response(
+    Ok(crate::commands::file_serve::disk_response(
         &type_path,
         file,
         presentation,
@@ -3028,7 +2987,7 @@ async fn serve_artifact(
         "no-cache",
     )
     .await
-    .map_err(ApiError::from)
+    .map_err(ApiError::from)?)
 }
 
 fn spawn_background_tasks(check_updates: bool) {
@@ -3635,7 +3594,8 @@ async fn restart_after_update(
         return Err(ApiError(
             StatusCode::CONFLICT,
             "no newer orx is installed to restart into".into(),
-        ));
+        )
+        .into());
     };
     let mut began = Err("");
     for _ in 0..10 {
@@ -3649,7 +3609,8 @@ async fn restart_after_update(
         return Err(ApiError(
             StatusCode::CONFLICT,
             format!("OpenResearch can't restart yet: {blocked} Try again once it finishes."),
-        ));
+        )
+        .into());
     }
     let restart = state.restart.clone();
     tokio::spawn(async move {
@@ -3704,7 +3665,7 @@ fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAg
 }
 
 async fn effective_lit_sources(caller: caller::Caller) -> ApiResult {
-    blocking_api(move || {
+    Ok(blocking_api(move || {
         let store = Store::open()?;
         let project = local::resolve::current_project(&store, &caller)?;
         let disabled = local::disabled_lit_sources(
@@ -3714,7 +3675,7 @@ async fn effective_lit_sources(caller: caller::Caller) -> ApiResult {
         )?;
         Ok(Json(json!({ "disabledLitSources": disabled })))
     })
-    .await
+    .await?)
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -4470,10 +4431,10 @@ fn alphaxiv_error(error: crate::error::Error) -> ApiError {
 }
 
 pub(crate) async fn alphaxiv_folders() -> ApiResult {
-    crate::alphaxiv::folders()
+    Ok(crate::alphaxiv::folders()
         .await
         .map(Json)
-        .map_err(alphaxiv_error)
+        .map_err(alphaxiv_error)?)
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -4484,14 +4445,14 @@ pub(crate) struct AlphaXivPapersQuery {
 }
 
 pub(crate) async fn alphaxiv_papers(Query(query): Query<AlphaXivPapersQuery>) -> ApiResult {
-    crate::alphaxiv::papers(
+    Ok(crate::alphaxiv::papers(
         query.folder.as_deref(),
         query.cursor.as_deref(),
         query.search.as_deref(),
     )
     .await
     .map(Json)
-    .map_err(alphaxiv_error)
+    .map_err(alphaxiv_error)?)
 }
 
 const SETTINGS_COMMANDS: &[(&str, &[&str])] = &[
@@ -4749,10 +4710,10 @@ struct CreateRemoteSessionReq {
 async fn create_remote_session(
     State(state): State<AppState>,
     Json(req): Json<CreateRemoteSessionReq>,
-) -> std::result::Result<Response, ApiError> {
+) -> std::result::Result<Response, RawError> {
     let host = req.host.trim().to_string();
     if host.is_empty() {
-        return Err(bad_request("host is required"));
+        return Err(bad_request("host is required").into());
     }
     require_saved_remote(&host).await?;
     let (created, session) = state
@@ -5830,9 +5791,9 @@ async fn chat_attachment(
     Path(name): Path<String>,
     method: Method,
     headers: HeaderMap,
-) -> std::result::Result<Response, ApiError> {
+) -> std::result::Result<Response, RawError> {
     if !local::chat::stays_in_attachments_dir(&name) {
-        return Err(bad_request("invalid attachment name"));
+        return Err(bad_request("invalid attachment name").into());
     }
     let (type_path, file) = tokio::task::spawn_blocking(move || {
         let path = local::chat::attachment_path(&local::chat::attachments_dir()?, &name);
@@ -5846,7 +5807,7 @@ async fn chat_attachment(
     })
     .await
     .map_err(|e| ApiError::from(anyhow!("attachment task failed: {e}")))??;
-    crate::commands::file_serve::disk_response(
+    Ok(crate::commands::file_serve::disk_response(
         &type_path,
         file,
         local::files::presentation_for_path(&type_path),
@@ -5855,7 +5816,7 @@ async fn chat_attachment(
         "max-age=31536000, immutable",
     )
     .await
-    .map_err(ApiError::from)
+    .map_err(ApiError::from)?)
 }
 
 fn default_true() -> bool {

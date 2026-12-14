@@ -161,6 +161,7 @@ impl Command for Status {
     const NAME: &'static str = "git.status";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/git";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = GitStatus;
@@ -183,6 +184,7 @@ impl Command for Init {
     const NAME: &'static str = "git.init";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/git/init";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = GitStatus;
@@ -221,6 +223,7 @@ impl Command for EnableGithub {
     const NAME: &'static str = "github.enable";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/github";
+    type Cx = Cx;
     type Path = String;
     type Input = EnableGithubRequest;
     type Output = GithubReply;
@@ -258,6 +261,7 @@ impl Command for DisableGithub {
     const NAME: &'static str = "github.disable";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/github/disable";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = GithubReply;
@@ -285,6 +289,7 @@ impl Command for PushGithub {
     const NAME: &'static str = "github.push";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/github/push";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = GithubReply;
@@ -324,6 +329,7 @@ impl Command for PublishedLink {
     const NAME: &'static str = "sharing.link";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/publish";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ProjectLink;
@@ -365,6 +371,7 @@ impl Command for SharedProject {
     const NAME: &'static str = "sharing.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/shared-projects/{slug}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = SharedProjectReply;
@@ -389,6 +396,7 @@ impl Command for GetOperation {
     const NAME: &'static str = "operations.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/operations/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Operation;
@@ -416,6 +424,7 @@ impl Command for GithubAccount {
     const NAME: &'static str = "github.account";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/github/account";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = GithubLogin;
@@ -439,6 +448,7 @@ impl Command for GithubOrganizations {
     const NAME: &'static str = "github.organizations";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/github/organizations";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = GithubOrganizationList;
@@ -468,6 +478,7 @@ impl Command for GithubRepoPreview {
     const NAME: &'static str = "github.repoPreview";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/github/project-repo-preview";
+    type Cx = Cx;
     type Path = ();
     type Input = RepoPreviewQuery;
     type Output = RepoPreview;
@@ -500,6 +511,7 @@ impl Command for GithubRepoAccess {
     const NAME: &'static str = "github.repoAccess";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/github/repo-access";
+    type Cx = Cx;
     type Path = ();
     type Input = RepoAccessQuery;
     type Output = RepoAccess;
@@ -551,6 +563,7 @@ impl Command for PathStatus {
     const NAME: &'static str = "projectPath.status";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/project-path/status";
+    type Cx = Cx;
     type Path = ();
     type Input = PathStatusQuery;
     type Output = ProjectPathStatus;
@@ -618,6 +631,7 @@ impl Command for PickFolder {
     const NAME: &'static str = "projectPath.pick";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/project-path/pick";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = PickedFolder;
@@ -643,6 +657,7 @@ impl Command for InstallGit {
     const NAME: &'static str = "git.install";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/git/install";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = GitInstalled;
@@ -676,6 +691,7 @@ impl Command for SearchPapers {
     const NAME: &'static str = "papers.search";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/papers/search";
+    type Cx = Cx;
     type Path = ();
     type Input = PaperSearchQuery;
     type Output = PaperHits;
@@ -709,6 +725,7 @@ impl Command for ResolvePaper {
     const NAME: &'static str = "papers.resolve";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/papers/resolve";
+    type Cx = Cx;
     type Path = ();
     type Input = PaperResolveQuery;
     type Output = ResolvedPaperReply;
@@ -732,6 +749,7 @@ impl Command for GetSettings {
     const NAME: &'static str = "projectSettings.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/settings";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ProjectSettings;
@@ -768,6 +786,7 @@ impl Command for UpdateSettings {
     const NAME: &'static str = "projectSettings.update";
     const METHOD: Method = Method::Patch;
     const PATH: &'static str = "/api/projects/{id}/settings";
+    type Cx = Cx;
     type Path = String;
     type Input = ProjectSettingsEdit;
     type Output = ProjectSettings;
@@ -848,6 +867,7 @@ impl Command for GetWorkspace {
     const NAME: &'static str = "workspace.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/ui-state";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Option<WorkspaceState>;
@@ -870,6 +890,7 @@ impl Command for SaveWorkspace {
     const NAME: &'static str = "workspace.save";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/ui-state";
+    type Cx = Cx;
     type Path = String;
     type Input = WorkspaceState;
     type Output = WorkspaceState;
@@ -914,6 +935,7 @@ impl Command for StarterPrompts {
     const NAME: &'static str = "starterPrompts.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/starter-prompts";
+    type Cx = Cx;
     type Path = String;
     type Input = StarterPromptsQuery;
     type Output = ProjectStarterPrompts;
@@ -986,6 +1008,7 @@ impl Command for PrewarmStarterPrompts {
     const NAME: &'static str = "starterPrompts.prewarm";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/starter-prompts/prewarm";
+    type Cx = Cx;
     type Path = ();
     type Input = PrewarmRequest;
     type Output = Prewarmed;

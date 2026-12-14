@@ -132,6 +132,7 @@ impl Command for List {
     const NAME: &'static str = "chats.list";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/sessions";
+    type Cx = Cx;
     type Path = ();
     type Input = SessionsQuery;
     type Output = ChatList;
@@ -242,6 +243,7 @@ impl Command for Create {
     const NAME: &'static str = "chats.create";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions";
+    type Cx = Cx;
     type Path = ();
     type Input = NewChat;
     type Output = SessionReply;
@@ -379,6 +381,7 @@ impl Command for Get {
     const NAME: &'static str = "chats.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/sessions/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ChatReply;
@@ -434,6 +437,7 @@ impl Command for Update {
     const NAME: &'static str = "chats.update";
     const METHOD: Method = Method::Patch;
     const PATH: &'static str = "/api/chat/sessions/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ChatEdit;
     type Output = SessionReply;
@@ -603,6 +607,7 @@ impl Command for Delete {
     const NAME: &'static str = "chats.delete";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/chat/sessions/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Acknowledged;
@@ -667,6 +672,7 @@ impl Command for Messages {
     const NAME: &'static str = "chats.messages";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/sessions/{id}/messages";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ChatMessages;
@@ -705,6 +711,7 @@ impl Command for Cited {
     const NAME: &'static str = "chats.cited";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/messages/{cited}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = CitedMessage;
@@ -757,6 +764,7 @@ impl Command for Submission {
     const NAME: &'static str = "chats.submission";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/sessions/{id}/submissions/{client_id}";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = ();
     type Output = SubmissionState;
@@ -797,6 +805,7 @@ impl Command for Experiments {
     const NAME: &'static str = "chats.experiments";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/sessions/{id}/experiments";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ChatExperiments;
@@ -845,6 +854,7 @@ impl Command for Subagent {
     const NAME: &'static str = "chats.subagent";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/sessions/{id}/subagent";
+    type Cx = Cx;
     type Path = String;
     type Input = SubagentQuery;
     type Output = Value;
@@ -876,6 +886,7 @@ impl Command for Configure {
     const NAME: &'static str = "chats.configure";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/configuration";
+    type Cx = Cx;
     type Path = String;
     type Input = NativeConfiguration;
     type Output = Value;
@@ -988,6 +999,7 @@ impl Command for Worktree {
     const NAME: &'static str = "chats.worktree";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/sessions/{id}/worktree";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ChatWorktree;
@@ -1216,6 +1228,7 @@ impl Command for Send {
     const NAME: &'static str = "chats.send";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/message";
+    type Cx = Cx;
     type Path = String;
     type Input = ChatSend;
     type Output = Sent;
@@ -1232,6 +1245,7 @@ impl Command for TakeOver {
     const NAME: &'static str = "chats.takeOver";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/takeover";
+    type Cx = Cx;
     type Path = String;
     type Input = ChatTakeOver;
     type Output = Sent;
@@ -1259,6 +1273,7 @@ impl Command for Shell {
     const NAME: &'static str = "chats.shell";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/shell";
+    type Cx = Cx;
     type Path = String;
     type Input = ShellCommand;
     type Output = MessageReply;
@@ -1328,6 +1343,7 @@ impl Command for Move {
     const NAME: &'static str = "chats.move";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/project";
+    type Cx = Cx;
     type Path = String;
     type Input = ChatProjectMove;
     type Output = ChatMoved;
@@ -1369,6 +1385,7 @@ impl Command for CancelMove {
     const NAME: &'static str = "chats.cancelMove";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/chat/sessions/{id}/project";
+    type Cx = Cx;
     type Path = String;
     type Input = CancelMoveQuery;
     type Output = Acknowledged;
@@ -1390,6 +1407,7 @@ impl Command for Compact {
     const NAME: &'static str = "chats.compact";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/compact";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = MessageReply;
@@ -1425,6 +1443,7 @@ impl Command for Report {
     const NAME: &'static str = "chats.report";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/sessions/{id}/report";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Value;
@@ -1448,6 +1467,7 @@ impl Command for RefreshReport {
     const NAME: &'static str = "chats.refreshReport";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/report/refresh";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Value;
@@ -1478,6 +1498,7 @@ impl Command for MarkReportRead {
     const NAME: &'static str = "chats.markReportRead";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/report/read";
+    type Cx = Cx;
     type Path = String;
     type Input = ReportRead;
     type Output = Value;
@@ -1508,6 +1529,7 @@ impl Command for SetReportEnabled {
     const NAME: &'static str = "chats.setReportEnabled";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/report/enabled";
+    type Cx = Cx;
     type Path = String;
     type Input = ReportEnabled;
     type Output = Value;
@@ -1545,6 +1567,7 @@ impl Command for ReportModels {
     const NAME: &'static str = "chats.reportModels";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/sessions/{id}/report/models";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ReportModelList;
@@ -1586,6 +1609,7 @@ impl Command for SetReportModel {
     const NAME: &'static str = "chats.setReportModel";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/report/model";
+    type Cx = Cx;
     type Path = String;
     type Input = ReportModelPick;
     type Output = Value;
@@ -1642,6 +1666,7 @@ impl Command for ActiveRuns {
     const NAME: &'static str = "chats.activeRuns";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/active-runs";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = Vec<ActiveRun>;
@@ -1750,6 +1775,7 @@ impl Command for ShownRuns {
     const NAME: &'static str = "chats.shownRuns";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/shown-runs";
+    type Cx = Cx;
     type Path = ();
     type Input = ShownRunsQuery;
     type Output = ShownRunList;
@@ -1779,6 +1805,7 @@ impl Command for DismissShownRun {
     const NAME: &'static str = "chats.dismissShownRun";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = ();
     type Output = Dismissed;
@@ -1828,6 +1855,7 @@ impl Command for NativeList {
     const NAME: &'static str = "chats.nativeList";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/native-sessions";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = NativeChats;
@@ -1873,6 +1901,7 @@ impl Command for NativeImport {
     const NAME: &'static str = "chats.nativeImport";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/native-sessions/import";
+    type Cx = Cx;
     type Path = ();
     type Input = NativeImportRequest;
     type Output = SessionReply;
@@ -1935,6 +1964,7 @@ impl Command for RecoverTurn {
     const NAME: &'static str = "chats.recoverTurn";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/turns/{turnId}/recover";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = RecoverRequest;
     type Output = TurnReply;
@@ -1992,6 +2022,7 @@ impl Command for Side {
     const NAME: &'static str = "chats.side";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/side";
+    type Cx = Cx;
     type Path = String;
     type Input = SideChat;
     type Output = SessionReply;
@@ -2041,6 +2072,7 @@ impl Command for Fork {
     const NAME: &'static str = "chats.fork";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/fork";
+    type Cx = Cx;
     type Path = String;
     type Input = ForkRequest;
     type Output = Acknowledged;
@@ -2098,6 +2130,7 @@ impl Command for Branch {
     const NAME: &'static str = "chats.branch";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/branch";
+    type Cx = Cx;
     type Path = String;
     type Input = BranchPick;
     type Output = Acknowledged;
@@ -2119,6 +2152,7 @@ impl Command for Interrupt {
     const NAME: &'static str = "chats.interrupt";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/interrupt";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Acknowledged;
@@ -2141,6 +2175,7 @@ impl Command for LimitTimer {
     const NAME: &'static str = "chats.limitTimer";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/limit-timer";
+    type Cx = Cx;
     type Path = String;
     type Input = LimitTimerState;
     type Output = Acknowledged;
@@ -2162,6 +2197,7 @@ impl Command for StopAndArchive {
     const NAME: &'static str = "chats.stopAndArchive";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/stop-and-archive";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Value;
@@ -2257,6 +2293,7 @@ impl Command for StopBackground {
     const NAME: &'static str = "chats.stopBackground";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/background/{task}/stop";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = ();
     type Output = Acknowledged;
@@ -2290,6 +2327,7 @@ impl Command for CancelQueued {
     const NAME: &'static str = "chats.cancelQueued";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/chat/sessions/{id}/queue/{itemId}";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = ();
     type Output = QueueRemoved;
@@ -2317,6 +2355,7 @@ impl Command for RetryQueued {
     const NAME: &'static str = "chats.retryQueued";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/queue/{itemId}";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = ();
     type Output = QueueRetried;
@@ -2346,6 +2385,7 @@ impl Command for SteerQueued {
     const NAME: &'static str = "chats.steerQueued";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/queue/{itemId}/steer";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = ();
     type Output = Steered;
@@ -2400,6 +2440,7 @@ impl Command for Respond {
     const NAME: &'static str = "chats.respond";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/respond";
+    type Cx = Cx;
     type Path = String;
     type Input = PromptResponse;
     type Output = Acknowledged;
@@ -2442,6 +2483,7 @@ impl Command for LitSources {
     const NAME: &'static str = "chats.litSources";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/sessions/{id}/lit-sources";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ChatLitSourceSettings;
@@ -2464,6 +2506,7 @@ impl Command for SetLitSources {
     const NAME: &'static str = "chats.setLitSources";
     const METHOD: Method = Method::Put;
     const PATH: &'static str = "/api/chat/sessions/{id}/lit-sources";
+    type Cx = Cx;
     type Path = String;
     type Input = ChatLitSourceSettings;
     type Output = ChatLitSourceSettings;
@@ -2507,6 +2550,7 @@ impl Command for Milestone {
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/milestone";
     const BODY_LIMIT: Option<usize> = Some(ENGINE_BODY_LIMIT);
+    type Cx = Cx;
     type Path = String;
     type Input = MilestoneNote;
     type Output = MilestoneAnswer;
@@ -2567,6 +2611,7 @@ impl Command for SessionSwarm {
     const NAME: &'static str = "chats.swarm";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/chat/sessions/{id}/swarm";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = MaybeSwarm;
@@ -2595,6 +2640,7 @@ impl Command for ProjectSwarms {
     const NAME: &'static str = "swarms.list";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/swarms";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = SwarmList;
@@ -2613,6 +2659,7 @@ impl Command for CreateSwarm {
     const NAME: &'static str = "swarms.create";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/swarms";
+    type Cx = Cx;
     type Path = String;
     type Input = swarm::CreateSwarmBody;
     type Output = Value;
@@ -2633,6 +2680,7 @@ impl Command for GetSwarm {
     const NAME: &'static str = "swarms.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/swarms/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Value;
@@ -2659,6 +2707,7 @@ impl Command for PostToSwarm {
     const NAME: &'static str = "swarms.post";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/swarms/{id}/posts";
+    type Cx = Cx;
     type Path = String;
     type Input = swarm::CreatePostBody;
     type Output = SwarmPostReply;
@@ -2690,6 +2739,7 @@ impl Command for MarkSwarmRead {
     const NAME: &'static str = "swarms.markRead";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/swarms/{id}/read";
+    type Cx = Cx;
     type Path = String;
     type Input = swarm::MarkReadBody;
     type Output = Acknowledged;
@@ -2716,6 +2766,7 @@ impl Command for ControlSwarm {
     const NAME: &'static str = "swarms.control";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/swarms/{id}/control";
+    type Cx = Cx;
     type Path = String;
     type Input = swarm::ControlSwarmBody;
     type Output = Value;
@@ -2736,6 +2787,7 @@ impl Command for SwitchSwarmMemberAgent {
     const NAME: &'static str = "swarms.switchMemberAgent";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/swarms/{id}/members/{member_id}/agent";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = swarm::SwitchMemberAgentBody;
     type Output = Value;
@@ -2756,6 +2808,7 @@ impl Command for SwarmCheckin {
     const NAME: &'static str = "swarms.checkin";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/swarms/{id}/checkin";
+    type Cx = Cx;
     type Path = String;
     type Input = swarm::CheckinControlBody;
     type Output = Value;
@@ -2782,6 +2835,7 @@ impl Command for AnswerSwarmQuestion {
     const NAME: &'static str = "swarms.answerQuestion";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/swarms/{id}/questions/{question_id}/answer";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = swarm::AnswerQuestionBody;
     type Output = SwarmQuestionReply;

@@ -294,3 +294,22 @@ pub async fn read_log(
         contact,
     }))
 }
+
+impl orx_system::command::IntoErrorBody for Unavailable {
+    fn into_error_body(
+        self,
+    ) -> (
+        orx_system::command::StatusCode,
+        orx_system::command::ErrorBody,
+    ) {
+        (
+            orx_system::command::StatusCode::SERVICE_UNAVAILABLE,
+            orx_system::command::ErrorBody::Unavailable(orx_system::command::PageUnavailable {
+                error: "Page not on this computer",
+                host: self.host,
+                since: self.since,
+                contact: self.contact,
+            }),
+        )
+    }
+}

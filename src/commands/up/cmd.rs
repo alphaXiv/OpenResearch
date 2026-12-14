@@ -1,4 +1,3 @@
-use std::any::TypeId;
 use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -10,9 +9,6 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{on, MethodFilter};
 use axum::{Json, Router};
 use schemars::generate::{SchemaGenerator, SchemaSettings};
-use schemars::JsonSchema;
-use serde::de::DeserializeOwned;
-use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::{ApiError, AppState};
@@ -52,114 +48,19 @@ areas!(
     tools
 );
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Method {
-    Get,
-    Post,
-    Patch,
-    Put,
-    Delete,
-}
+pub(crate) use orx_system::command::{
+    params, source, Agent, Command, ErrorBody, FieldErrors, FileChanged, IntoErrorBody, Message,
+    Method, Role, Source, TooSoon, Unlisted, ENGINE_BODY_LIMIT,
+};
 
-impl Method {
-    pub(crate) fn as_str(self) -> &'static str {
-        match self {
-            Self::Get => "GET",
-            Self::Post => "POST",
-            Self::Patch => "PATCH",
-            Self::Put => "PUT",
-            Self::Delete => "DELETE",
-        }
+fn filter(method: Method) -> MethodFilter {
+    match method {
+        Method::Get => MethodFilter::GET,
+        Method::Post => MethodFilter::POST,
+        Method::Patch => MethodFilter::PATCH,
+        Method::Put => MethodFilter::PUT,
+        Method::Delete => MethodFilter::DELETE,
     }
-
-    fn filter(self) -> MethodFilter {
-        match self {
-            Self::Get => MethodFilter::GET,
-            Self::Post => MethodFilter::POST,
-            Self::Patch => MethodFilter::PATCH,
-            Self::Put => MethodFilter::PUT,
-            Self::Delete => MethodFilter::DELETE,
-        }
-    }
-
-    pub(crate) fn reqwest(self) -> reqwest::Method {
-        match self {
-            Self::Get => reqwest::Method::GET,
-            Self::Post => reqwest::Method::POST,
-            Self::Patch => reqwest::Method::PATCH,
-            Self::Put => reqwest::Method::PUT,
-            Self::Delete => reqwest::Method::DELETE,
-        }
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum Agent {
-    No,
-    Tool {
-        name: &'static str,
-        roles: &'static [Role],
-        aliases: &'static [&'static str],
-    },
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum Role {
-    Chat,
-    Observer,
-    Companion,
-    Member,
-}
-
-pub(crate) const ENGINE_BODY_LIMIT: usize = 2 * 1024 * 1024;
-
-pub(crate) trait Command: 'static {
-    const NAME: &'static str;
-    const METHOD: Method;
-    const PATH: &'static str;
-    const AGENT: Agent = Agent::No;
-    const STATUS: StatusCode = StatusCode::OK;
-    const SOURCE: Option<Source> = None;
-    const BODY_LIMIT: Option<usize> = None;
-    type Path: DeserializeOwned + Send;
-    type Input: DeserializeOwned + JsonSchema + Send + 'static;
-    type Output: Serialize + JsonSchema + Send;
-    type Error: IntoErrorBody;
-    fn handle(
-        cx: Cx,
-        path: Self::Path,
-        input: Self::Input,
-    ) -> impl Future<Output = std::result::Result<Self::Output, Self::Error>> + Send;
-    fn tool(_harness: &str, _role: Role) -> Value {
-        Value::Null
-    }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Source {
-    None,
-    Query,
-    Body,
-}
-
-pub(crate) fn source<C: Command>() -> Source {
-    if let Some(source) = C::SOURCE {
-        source
-    } else if TypeId::of::<C::Input>() == TypeId::of::<()>() {
-        Source::None
-    } else if matches!(C::METHOD, Method::Get | Method::Delete) {
-        Source::Query
-    } else {
-        Source::Body
-    }
-}
-
-pub(crate) fn params(path: &str) -> Vec<&str> {
-    path.split('/')
-        .filter_map(|segment| segment.strip_prefix('{')?.strip_suffix('}'))
-        .collect()
 }
 
 #[derive(Clone)]
@@ -175,8 +76,14 @@ impl Cx {
     }
 }
 
-pub(crate) trait IntoErrorBody: Send {
-    fn into_error_body(self) -> (StatusCode, ErrorBody);
+pub(crate) trait Provide<T> {
+    fn provide(&self) -> T;
+}
+
+impl Provide<Cx> for AppState {
+    fn provide(&self) -> Cx {
+        Cx(self.clone())
+    }
 }
 
 pub(crate) fn respond(error: impl IntoErrorBody) -> Response {
@@ -184,71 +91,17 @@ pub(crate) fn respond(error: impl IntoErrorBody) -> Response {
     (status, Json(body)).into_response()
 }
 
-impl IntoErrorBody for (StatusCode, ErrorBody) {
-    fn into_error_body(self) -> (StatusCode, ErrorBody) {
-        self
+pub(crate) trait ApiErrorResponse {
+    fn into_response(self) -> Response;
+}
+
+impl ApiErrorResponse for ApiError {
+    fn into_response(self) -> Response {
+        respond(self)
     }
 }
 
-impl IntoErrorBody for ApiError {
-    fn into_error_body(self) -> (StatusCode, ErrorBody) {
-        (self.0, ErrorBody::Message(Message { error: self.1 }))
-    }
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(untagged)]
-pub(crate) enum ErrorBody {
-    FileChanged(FileChanged),
-    Unlisted(Unlisted),
-    Fields(FieldErrors),
-    TooSoon(TooSoon),
-    Unavailable(PageUnavailable),
-    Message(Message),
-}
-
-#[derive(Serialize, JsonSchema)]
-pub(crate) struct Message {
-    pub(crate) error: String,
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct FileChanged {
-    pub(crate) error: String,
-    pub(crate) code: &'static str,
-    pub(crate) current_version: Option<String>,
-    pub(crate) exists: bool,
-}
-
-#[derive(Serialize, JsonSchema)]
-pub(crate) struct Unlisted {
-    pub(crate) error: String,
-    pub(crate) code: &'static str,
-}
-
-#[derive(Serialize, JsonSchema)]
-pub(crate) struct FieldErrors {
-    pub(crate) error: String,
-    pub(crate) fields: BTreeMap<&'static str, Vec<String>>,
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TooSoon {
-    pub(crate) error: String,
-    pub(crate) not_before: i64,
-}
-
-#[derive(Serialize, JsonSchema)]
-pub(crate) struct PageUnavailable {
-    pub(crate) error: &'static str,
-    pub(crate) host: Option<String>,
-    pub(crate) since: i64,
-    pub(crate) contact: &'static str,
-}
-
-async fn dispatch<C: Command>(cx: Cx, request: Request) -> Response {
+async fn dispatch<C: Command>(cx: C::Cx, request: Request) -> Response {
     let (mut parts, body) = request.into_parts();
     let path = if params(C::PATH).is_empty() {
         match serde_json::from_value(Value::Null) {
@@ -295,17 +148,24 @@ async fn dispatch<C: Command>(cx: Cx, request: Request) -> Response {
 }
 
 pub(super) trait Visit {
-    fn visit<C: Command>(&mut self);
+    fn visit<C: Command>(&mut self)
+    where
+        AppState: Provide<C::Cx>;
 }
 
 struct Routes(Router<AppState>);
 
 impl Visit for Routes {
-    fn visit<C: Command>(&mut self) {
+    fn visit<C: Command>(&mut self)
+    where
+        AppState: Provide<C::Cx>,
+    {
         let router = std::mem::take(&mut self.0);
         let route = on(
-            C::METHOD.filter(),
-            |State(state): State<AppState>, request: Request| dispatch::<C>(Cx(state), request),
+            filter(C::METHOD),
+            |State(state): State<AppState>, request: Request| {
+                dispatch::<C>(state.provide(), request)
+            },
         );
         self.0 = match C::BODY_LIMIT {
             Some(limit) => router.route(C::PATH, route.layer(DefaultBodyLimit::max(limit))),
@@ -327,7 +187,10 @@ struct Tools<'a> {
 }
 
 impl Visit for Tools<'_> {
-    fn visit<C: Command>(&mut self) {
+    fn visit<C: Command>(&mut self)
+    where
+        AppState: Provide<C::Cx>,
+    {
         let Agent::Tool { name, roles, .. } = C::AGENT else {
             return;
         };
@@ -357,22 +220,26 @@ type ToolCall = Pin<Box<dyn Future<Output = std::result::Result<String, String>>
 
 struct FindTool<'a> {
     name: &'a str,
-    found: Option<fn(Cx, String, Value) -> ToolCall>,
+    found: Option<fn(&AppState, String, Value) -> ToolCall>,
 }
 
 impl Visit for FindTool<'_> {
-    fn visit<C: Command>(&mut self) {
+    fn visit<C: Command>(&mut self)
+    where
+        AppState: Provide<C::Cx>,
+    {
         let Agent::Tool { name, aliases, .. } = C::AGENT else {
             return;
         };
         if self.found.is_none() && (name == self.name || aliases.contains(&self.name)) {
-            self.found = Some(|cx, caller, args| Box::pin(call_tool::<C>(cx, caller, args)));
+            self.found =
+                Some(|state, caller, args| Box::pin(call_tool::<C>(state.provide(), caller, args)));
         }
     }
 }
 
 async fn call_tool<C: Command>(
-    cx: Cx,
+    cx: C::Cx,
     caller: String,
     args: Value,
 ) -> std::result::Result<String, String> {
@@ -407,7 +274,7 @@ pub(super) async fn call(
     let mut find = FindTool { name, found: None };
     visit_all(&mut find);
     let call = find.found?;
-    Some(call(Cx(state.clone()), caller.to_owned(), args).await)
+    Some(call(state, caller.to_owned(), args).await)
 }
 
 struct Describe {
@@ -418,7 +285,10 @@ struct Describe {
 }
 
 impl Visit for Describe {
-    fn visit<C: Command>(&mut self) {
+    fn visit<C: Command>(&mut self)
+    where
+        AppState: Provide<C::Cx>,
+    {
         let params = params(C::PATH);
         if params.is_empty() && serde_json::from_value::<C::Path>(Value::Null).is_err() {
             self.problems.push(format!(

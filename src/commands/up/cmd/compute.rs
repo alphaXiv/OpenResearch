@@ -61,6 +61,7 @@ impl Command for Ssh {
     const NAME: &'static str = "compute.ssh";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/ssh";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = SshSettings;
@@ -77,6 +78,7 @@ impl Command for SaveSsh {
     const NAME: &'static str = "compute.saveSsh";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/ssh";
+    type Cx = Cx;
     type Path = ();
     type Input = SaveSshSettingsReq;
     type Output = OkReply;
@@ -93,6 +95,7 @@ impl Command for SshDefault {
     const NAME: &'static str = "compute.sshDefault";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/ssh/default";
+    type Cx = Cx;
     type Path = ();
     type Input = SaveSshDefaultReq;
     type Output = OkReply;
@@ -109,6 +112,7 @@ impl Command for SshConfig {
     const NAME: &'static str = "compute.sshConfig";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/ssh/config";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = SshConfigFile;
@@ -125,6 +129,7 @@ impl Command for SaveSshConfig {
     const NAME: &'static str = "compute.saveSshConfig";
     const METHOD: Method = Method::Put;
     const PATH: &'static str = "/api/settings/ssh/config";
+    type Cx = Cx;
     type Path = ();
     type Input = SaveSshConfigReq;
     type Output = OkReply;
@@ -141,6 +146,7 @@ impl Command for SshMaster {
     const NAME: &'static str = "compute.sshMaster";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/ssh/master";
+    type Cx = Cx;
     type Path = ();
     type Input = SshPreflightReq;
     type Output = SshMasterStatus;
@@ -157,6 +163,7 @@ impl Command for SshPreflight {
     const NAME: &'static str = "compute.sshPreflight";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/ssh/preflight";
+    type Cx = Cx;
     type Path = ();
     type Input = SshPreflightReq;
     type Output = SshExecutionPreflight;
@@ -177,6 +184,7 @@ impl Command for AddSshHost {
     const NAME: &'static str = "compute.addSshHost";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/ssh/hosts";
+    type Cx = Cx;
     type Path = ();
     type Input = AddSshHostReq;
     type Output = AddedHost;
@@ -193,6 +201,7 @@ impl Command for RemoveSshHost {
     const NAME: &'static str = "compute.removeSshHost";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/settings/ssh/hosts/{host}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = OkReply;
@@ -209,6 +218,7 @@ impl Command for Slurm {
     const NAME: &'static str = "compute.slurm";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/slurm";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = SlurmSettings;
@@ -225,6 +235,7 @@ impl Command for SaveSlurm {
     const NAME: &'static str = "compute.saveSlurm";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/slurm";
+    type Cx = Cx;
     type Path = ();
     type Input = SetSlurmSettingsReq;
     type Output = SlurmSettings;
@@ -245,6 +256,7 @@ impl Command for SlurmCheck {
     const NAME: &'static str = "compute.slurmPreflight";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/slurm/preflight";
+    type Cx = Cx;
     type Path = ();
     type Input = SlurmPreflightReq;
     type Output = SlurmPreflight;
@@ -261,6 +273,7 @@ impl Command for Ray {
     const NAME: &'static str = "compute.ray";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/ray";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = RaySettings;
@@ -277,6 +290,7 @@ impl Command for SaveRay {
     const NAME: &'static str = "compute.saveRay";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/ray";
+    type Cx = Cx;
     type Path = ();
     type Input = SetRaySettingsReq;
     type Output = RaySettings;
@@ -293,6 +307,7 @@ impl Command for RayCheck {
     const NAME: &'static str = "compute.rayPreflight";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/ray/preflight";
+    type Cx = Cx;
     type Path = ();
     type Input = RayPreflightReq;
     type Output = RayPreflight;
@@ -309,6 +324,7 @@ impl Command for K8s {
     const NAME: &'static str = "compute.k8s";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/k8s";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = K8sSettings;
@@ -325,6 +341,7 @@ impl Command for SaveK8s {
     const NAME: &'static str = "compute.saveK8s";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/k8s";
+    type Cx = Cx;
     type Path = ();
     type Input = SetK8sSettingsReq;
     type Output = K8sSettings;
@@ -341,6 +358,7 @@ impl Command for Modal {
     const NAME: &'static str = "compute.modal";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/modal";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = ModalSettings;
@@ -357,6 +375,7 @@ impl Command for SaveModal {
     const NAME: &'static str = "compute.saveModal";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/modal";
+    type Cx = Cx;
     type Path = ();
     type Input = SetModalTokenReq;
     type Output = SavedModalToken;
@@ -373,6 +392,7 @@ impl Command for Vercel {
     const NAME: &'static str = "compute.vercel";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/vercel";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = VercelSettings;
@@ -389,6 +409,7 @@ impl Command for SaveVercel {
     const NAME: &'static str = "compute.saveVercel";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/vercel";
+    type Cx = Cx;
     type Path = ();
     type Input = SetVercelReq;
     type Output = VercelSettings;
@@ -405,6 +426,7 @@ impl Command for VercelScopesCmd {
     const NAME: &'static str = "compute.vercelScopes";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/vercel/scopes";
+    type Cx = Cx;
     type Path = ();
     type Input = VercelScopesReq;
     type Output = VercelScopes;
@@ -421,6 +443,7 @@ impl Command for Hf {
     const NAME: &'static str = "compute.hf";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/hf";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = HfSettings;
@@ -437,6 +460,7 @@ impl Command for SaveHf {
     const NAME: &'static str = "compute.saveHf";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/hf";
+    type Cx = Cx;
     type Path = ();
     type Input = SetHfTokenReq;
     type Output = HfSettings;
@@ -453,6 +477,7 @@ impl Command for SaveHfNamespace {
     const NAME: &'static str = "compute.saveHfNamespace";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/hf/namespace";
+    type Cx = Cx;
     type Path = ();
     type Input = SetHfNamespaceReq;
     type Output = HfSettings;
@@ -469,6 +494,7 @@ impl Command for Tinker {
     const NAME: &'static str = "compute.tinker";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/tinker";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = TinkerSettings;
@@ -485,6 +511,7 @@ impl Command for SaveTinker {
     const NAME: &'static str = "compute.saveTinker";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/tinker";
+    type Cx = Cx;
     type Path = ();
     type Input = SetTinkerKeyReq;
     type Output = TinkerSettings;
@@ -501,6 +528,7 @@ impl Command for Local {
     const NAME: &'static str = "compute.local";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/local";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = LocalHardware;
@@ -517,6 +545,7 @@ impl Command for Configure {
     const NAME: &'static str = "compute.configure";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/compute/configure/{backend}";
+    type Cx = Cx;
     type Path = String;
     type Input = Value;
     type Output = Value;
@@ -533,6 +562,7 @@ impl Command for SshServiceRuns {
     const NAME: &'static str = "compute.sshServiceActiveRuns";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/ssh-service/active-runs";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = ActiveRuns;
@@ -549,6 +579,7 @@ impl Command for Metrics {
     const NAME: &'static str = "compute.systemMetrics";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/system/metrics";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = SystemMetrics;
@@ -565,6 +596,7 @@ impl Command for Gpus {
     const NAME: &'static str = "compute.gpus";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/compute/gpus";
+    type Cx = Cx;
     type Path = ();
     type Input = GpusQuery;
     type Output = GpuReport;

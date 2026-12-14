@@ -62,6 +62,7 @@ impl Command for RunEngine {
     const NAME: &'static str = "settings.runEngine";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/run-engine";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = RunEngineSettings;
@@ -81,6 +82,7 @@ impl Command for SetRunEngine {
     const NAME: &'static str = "settings.setRunEngine";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/run-engine";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = RunEngineSettings;
@@ -153,6 +155,7 @@ impl Command for Env {
     const NAME: &'static str = "settings.env";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/env";
+    type Cx = Cx;
     type Path = ();
     type Input = EnvQuery;
     type Output = EnvSettings;
@@ -180,6 +183,7 @@ impl Command for SetEnv {
     const NAME: &'static str = "settings.setEnv";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/env";
+    type Cx = Cx;
     type Path = ();
     type Input = SetEnvVarReq;
     type Output = EnvSettings;
@@ -238,6 +242,7 @@ impl Command for DeleteEnv {
     const NAME: &'static str = "settings.deleteEnv";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/settings/env/{key}";
+    type Cx = Cx;
     type Path = String;
     type Input = EnvQuery;
     type Output = EnvSettings;
@@ -297,6 +302,7 @@ impl Command for DataDir {
     const NAME: &'static str = "settings.dataDir";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/data-dir";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = DataDirSettings;
@@ -335,6 +341,7 @@ impl Command for ValidateDataDir {
     const NAME: &'static str = "settings.validateDataDir";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/data-dir/validate";
+    type Cx = Cx;
     type Path = ();
     type Input = DataDirReq;
     type Output = DataDirValidation;
@@ -378,6 +385,7 @@ impl Command for SetDataDir {
     const NAME: &'static str = "settings.setDataDir";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/data-dir";
+    type Cx = Cx;
     type Path = ();
     type Input = DataDirReq;
     type Output = DataDirSettings;
@@ -433,6 +441,7 @@ impl Command for MoveDataDir {
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/data-dir/move";
     const STATUS: StatusCode = StatusCode::ACCEPTED;
+    type Cx = Cx;
     type Path = ();
     type Input = DataDirReq;
     type Output = Started;
@@ -686,6 +695,7 @@ impl Command for Git {
     const NAME: &'static str = "settings.git";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/git";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = GitSettings;
@@ -712,6 +722,7 @@ impl Command for SetGit {
     const NAME: &'static str = "settings.setGit";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/git";
+    type Cx = Cx;
     type Path = ();
     type Input = SetGitSettingsReq;
     type Output = GitSettings;
@@ -771,6 +782,7 @@ impl Command for Projects {
     const NAME: &'static str = "settings.projects";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/projects";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = ProjectDefaultsSettings;
@@ -795,6 +807,7 @@ impl Command for SetProjects {
     const NAME: &'static str = "settings.setProjects";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/projects";
+    type Cx = Cx;
     type Path = ();
     type Input = SetProjectDefaultsReq;
     type Output = ProjectDefaultsSettings;
@@ -852,6 +865,7 @@ impl Command for Telemetry {
     const NAME: &'static str = "settings.telemetry";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/telemetry";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = TelemetrySettings;
@@ -875,6 +889,7 @@ impl Command for SetTelemetry {
     const NAME: &'static str = "settings.setTelemetry";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/telemetry";
+    type Cx = Cx;
     type Path = ();
     type Input = SetTelemetryReq;
     type Output = TelemetrySettings;
@@ -904,6 +919,7 @@ impl Command for BugReports {
     const NAME: &'static str = "settings.bugReports";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/bug-reports";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = BugReportSettings;
@@ -925,6 +941,7 @@ impl Command for SetBugReports {
     const NAME: &'static str = "settings.setBugReports";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/bug-reports";
+    type Cx = Cx;
     type Path = ();
     type Input = BugReportSettings;
     type Output = BugReportSettings;
@@ -946,6 +963,7 @@ impl Command for Profile {
     const NAME: &'static str = "settings.profile";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/profile";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = crate::telemetry::ResearchProfile;
@@ -998,6 +1016,7 @@ impl Command for SetProfile {
     const NAME: &'static str = "settings.setProfile";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/profile";
+    type Cx = Cx;
     type Path = ();
     type Input = SetProfileReq;
     type Output = crate::telemetry::ResearchProfile;
@@ -1025,6 +1044,7 @@ impl Command for UiState {
     const NAME: &'static str = "settings.uiState";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/ui-state";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = StoredUiState<GlobalWorkspaceState>;
@@ -1085,6 +1105,7 @@ impl Command for SetUiState {
     const NAME: &'static str = "settings.setUiState";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/ui-state";
+    type Cx = Cx;
     type Path = ();
     type Input = SetUiStateReq;
     type Output = StoredUiState<GlobalWorkspaceState>;
@@ -1221,6 +1242,7 @@ impl Command for Network {
     const NAME: &'static str = "settings.network";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/network";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = PublicNetwork;
@@ -1256,6 +1278,7 @@ impl Command for LitSources {
     const NAME: &'static str = "settings.litSources";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/lit-sources";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = LitSourcesSettings;
@@ -1274,6 +1297,7 @@ impl Command for SetLitSources {
     const NAME: &'static str = "settings.setLitSources";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/lit-sources";
+    type Cx = Cx;
     type Path = ();
     type Input = LitSourcesSettings;
     type Output = LitSourcesSettings;

@@ -78,6 +78,7 @@ impl Command for Harnesses {
     const NAME: &'static str = "harnesses.list";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/harnesses";
+    type Cx = Cx;
     type Path = ();
     type Input = HarnessQuery;
     type Output = Value;
@@ -116,6 +117,7 @@ impl Command for HarnessSnapshot {
     const NAME: &'static str = "harnesses.snapshot";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/harnesses/{id}/snapshot";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Value;
@@ -135,6 +137,7 @@ impl Command for AllowClaudeRootFullAccess {
     const NAME: &'static str = "harnesses.allowClaudeRootFullAccess";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/harnesses/claude-code/root-full-access";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = Done;
@@ -155,6 +158,7 @@ impl Command for RemoveHarnessInstall {
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/harnesses/{id}/install";
     const STATUS: StatusCode = StatusCode::NO_CONTENT;
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ();
@@ -195,6 +199,7 @@ impl Command for SetupCommands {
     const NAME: &'static str = "harnesses.setupCommands";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/harnesses/setup/commands";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = harness_setup::SetupCommandsByAgent;
@@ -232,6 +237,7 @@ impl Command for AcpHarnesses {
     const NAME: &'static str = "harnesses.acp";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/harnesses/acp";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = Vec<local::acp::Definition>;
@@ -248,6 +254,7 @@ impl Command for CreateAcpHarness {
     const NAME: &'static str = "harnesses.createAcp";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/harnesses/acp";
+    type Cx = Cx;
     type Path = ();
     type Input = AcpHarnessInput;
     type Output = local::acp::Definition;
@@ -271,6 +278,7 @@ impl Command for TestAcpHarness {
     const NAME: &'static str = "harnesses.testAcp";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/harnesses/acp/test";
+    type Cx = Cx;
     type Path = ();
     type Input = AcpHarnessInput;
     type Output = local::acp::TestResult;
@@ -299,6 +307,7 @@ impl Command for AcpPresets {
     const NAME: &'static str = "harnesses.acpPresets";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/harnesses/acp/presets";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = Vec<local::acp::Preset>;
@@ -315,6 +324,7 @@ impl Command for UpdateAcpHarness {
     const NAME: &'static str = "harnesses.updateAcp";
     const METHOD: Method = Method::Put;
     const PATH: &'static str = "/api/harnesses/acp/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = AcpHarnessInput;
     type Output = local::acp::Definition;
@@ -338,6 +348,7 @@ impl Command for DeleteAcpHarness {
     const NAME: &'static str = "harnesses.deleteAcp";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/harnesses/acp/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Acknowledged;
@@ -356,6 +367,7 @@ impl Command for EditAgent {
     const NAME: &'static str = "agents.edit";
     const METHOD: Method = Method::Patch;
     const PATH: &'static str = "/api/agents/{key}";
+    type Cx = Cx;
     type Path = String;
     type Input = local::agent_profiles::Edit;
     type Output = Done;
@@ -402,6 +414,7 @@ impl Command for CreateAgentProfile {
     const NAME: &'static str = "agents.createProfile";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/agent-profiles";
+    type Cx = Cx;
     type Path = ();
     type Input = NewAgentProfile;
     type Output = CreatedId;
@@ -427,6 +440,7 @@ impl Command for DeleteAgentProfile {
     const NAME: &'static str = "agents.deleteProfile";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/agent-profiles/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Acknowledged;
@@ -482,6 +496,7 @@ impl Command for AgentStatus {
     const NAME: &'static str = "agents.status";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/agent/status";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = RunningAgents;
@@ -506,6 +521,7 @@ impl Command for LocalModels {
     const NAME: &'static str = "localModels.list";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/local-models";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = Vec<local::local_models::Listed>;
@@ -529,6 +545,7 @@ impl Command for ConnectLocalModel {
     const NAME: &'static str = "localModels.connect";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/local-models";
+    type Cx = Cx;
     type Path = ();
     type Input = local::local_models::Connect;
     type Output = ConnectedModel;
@@ -560,6 +577,7 @@ impl Command for DiscoverLocalModels {
     const NAME: &'static str = "localModels.discover";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/local-models/discover";
+    type Cx = Cx;
     type Path = ();
     type Input = local::local_models::Probe;
     type Output = DiscoveredModels;
@@ -599,6 +617,7 @@ impl Command for CheckLocalModel {
     const NAME: &'static str = "localModels.check";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/local-models/{id}/check";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = CheckedModels;
@@ -629,6 +648,7 @@ impl Command for RemoveLocalModel {
     const NAME: &'static str = "localModels.remove";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/local-models/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = RemoveLocalModelQuery;
     type Output = Acknowledged;
@@ -651,6 +671,7 @@ impl Command for OpenCodeProviders {
     const NAME: &'static str = "opencode.providers";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/opencode/providers";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = Vec<local::local_models::ListedProvider>;
@@ -671,6 +692,7 @@ impl Command for AddOpenCodeProvider {
     const NAME: &'static str = "opencode.addProvider";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/opencode/providers";
+    type Cx = Cx;
     type Path = ();
     type Input = local::local_models::AddProvider;
     type Output = CreatedId;
@@ -696,6 +718,7 @@ impl Command for RemoveOpenCodeProvider {
     const NAME: &'static str = "opencode.removeProvider";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/opencode/providers/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Acknowledged;
@@ -724,6 +747,7 @@ impl Command for RemoveFoundProvider {
     const NAME: &'static str = "opencode.removeFoundProvider";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/opencode/found-providers/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Acknowledged;
@@ -804,6 +828,7 @@ impl Command for ReplaceOpenCodeKey {
     const NAME: &'static str = "opencode.replaceKey";
     const METHOD: Method = Method::Put;
     const PATH: &'static str = "/api/opencode/providers/{id}/key";
+    type Cx = Cx;
     type Path = String;
     type Input = OpenCodeKey;
     type Output = Acknowledged;
@@ -826,6 +851,7 @@ impl Command for OpenCodeIntegrations {
     const NAME: &'static str = "opencode.integrations";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/opencode/integrations";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = Value;
@@ -843,6 +869,7 @@ impl Command for StartOpenCodeSignIn {
     const NAME: &'static str = "opencode.signIn";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/opencode/sign-in";
+    type Cx = Cx;
     type Path = ();
     type Input = local::opencode_signin::SignIn;
     type Output = local::opencode_signin::Started;
@@ -869,6 +896,7 @@ impl Command for OpenCodeSignInStatus {
     const NAME: &'static str = "opencode.signInStatus";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/opencode/sign-in/{attempt}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = local::opencode_signin::Status;
@@ -897,6 +925,7 @@ impl Command for CancelOpenCodeSignIn {
     const NAME: &'static str = "opencode.cancelSignIn";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/opencode/sign-in/{attempt}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Acknowledged;
@@ -919,6 +948,7 @@ impl Command for OpenCodeSignInCode {
     const NAME: &'static str = "opencode.signInCode";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/opencode/sign-in/{attempt}/code";
+    type Cx = Cx;
     type Path = String;
     type Input = SignInCode;
     type Output = Acknowledged;
@@ -948,6 +978,7 @@ impl Command for Usage {
     const NAME: &'static str = "usage.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/usage";
+    type Cx = Cx;
     type Path = ();
     type Input = usage::UsageQuery;
     type Output = crate::local::usage::UsageReport;
@@ -969,6 +1000,7 @@ impl Command for RefreshUsage {
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/usage/refresh";
     const SOURCE: Option<Source> = Some(Source::Query);
+    type Cx = Cx;
     type Path = ();
     type Input = usage::UsageQuery;
     type Output = crate::local::usage::UsageReport;
@@ -989,6 +1021,7 @@ impl Command for ResetUsage {
     const NAME: &'static str = "usage.reset";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/usage/reset";
+    type Cx = Cx;
     type Path = ();
     type Input = usage::ResetRequest;
     type Output = usage::Reset;
@@ -1005,6 +1038,7 @@ impl Command for ClearUsageLimit {
     const NAME: &'static str = "usage.clearLimit";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/usage/limit/clear";
+    type Cx = Cx;
     type Path = ();
     type Input = usage::ClearLimitRequest;
     type Output = Acknowledged;
@@ -1033,6 +1067,7 @@ impl Command for RecordAntigravityInvocation {
     const NAME: &'static str = "usage.recordAntigravityInvocation";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/usage/antigravity-invocations";
+    type Cx = Cx;
     type Path = ();
     type Input = AntigravityInvocation;
     type Output = Done;
@@ -1094,6 +1129,7 @@ impl Command for Skills {
     const NAME: &'static str = "skills.list";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/skills";
+    type Cx = Cx;
     type Path = ();
     type Input = SkillsQuery;
     type Output = SkillList;
@@ -1177,6 +1213,7 @@ impl Command for Skill {
     const NAME: &'static str = "skills.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/skills/{name}";
+    type Cx = Cx;
     type Path = String;
     type Input = SkillsQuery;
     type Output = SkillContent;
@@ -1262,6 +1299,7 @@ impl Command for UserSkills {
     const NAME: &'static str = "userSkills.list";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/user-skills";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = UserSkillList;
@@ -1306,6 +1344,7 @@ impl Command for UploadUserSkill {
     const NAME: &'static str = "userSkills.upload";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/user-skills";
+    type Cx = Cx;
     type Path = ();
     type Input = FileUpload;
     type Output = SavedUserSkill;
@@ -1334,6 +1373,7 @@ impl Command for DeleteUserSkill {
     const NAME: &'static str = "userSkills.delete";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/user-skills";
+    type Cx = Cx;
     type Path = ();
     type Input = ByName;
     type Output = Acknowledged;
@@ -1354,6 +1394,7 @@ impl Command for UserSkill {
     const NAME: &'static str = "userSkills.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/user-skills/{name}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = SkillContent;
@@ -1382,6 +1423,7 @@ impl Command for UpdateUserSkill {
     const NAME: &'static str = "userSkills.update";
     const METHOD: Method = Method::Put;
     const PATH: &'static str = "/api/user-skills/{name}";
+    type Cx = Cx;
     type Path = String;
     type Input = SkillMarkdown;
     type Output = SavedUserSkill;
@@ -1427,6 +1469,7 @@ impl Command for Instructions {
     const NAME: &'static str = "instructions.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/instructions";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = InstructionsFile;
@@ -1459,6 +1502,7 @@ impl Command for SaveInstructions {
     const NAME: &'static str = "instructions.save";
     const METHOD: Method = Method::Put;
     const PATH: &'static str = "/api/settings/instructions";
+    type Cx = Cx;
     type Path = ();
     type Input = InstructionsEdit;
     type Output = InstructionsFile;
@@ -1528,6 +1572,7 @@ impl Command for LatexTemplates {
     const NAME: &'static str = "latexTemplates.list";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/latex-templates";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = LatexTemplateList;
@@ -1554,6 +1599,7 @@ impl Command for UploadLatexTemplate {
     const NAME: &'static str = "latexTemplates.upload";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/latex-templates";
+    type Cx = Cx;
     type Path = ();
     type Input = FileUpload;
     type Output = SavedLatexTemplate;
@@ -1575,6 +1621,7 @@ impl Command for DeleteLatexTemplate {
     const NAME: &'static str = "latexTemplates.delete";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/latex-templates";
+    type Cx = Cx;
     type Path = ();
     type Input = ByName;
     type Output = Acknowledged;

@@ -71,6 +71,7 @@ impl Command for List {
     const NAME: &'static str = "projects.list";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = ProjectList;
@@ -107,6 +108,7 @@ impl Command for Activity {
     const NAME: &'static str = "projects.activity";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/activity";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = ProjectActivityList;
@@ -181,6 +183,7 @@ impl Command for Create {
     const NAME: &'static str = "projects.create";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects";
+    type Cx = Cx;
     type Path = ();
     type Input = NewProject;
     type Output = CreatedProject;
@@ -274,6 +277,7 @@ impl Command for Scratch {
     const NAME: &'static str = "projects.scratch";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/scratch";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = ProjectReply;
@@ -299,6 +303,7 @@ impl Command for Get {
     const NAME: &'static str = "projects.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ProjectReply;
@@ -336,6 +341,7 @@ impl Command for Update {
     const NAME: &'static str = "projects.update";
     const METHOD: Method = Method::Patch;
     const PATH: &'static str = "/api/projects/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ProjectEdit;
     type Output = ProjectReply;
@@ -387,6 +393,7 @@ impl Command for Delete {
     const NAME: &'static str = "projects.delete";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/projects/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = DeleteProjectQuery;
     type Output = DeletedProject;
@@ -409,6 +416,7 @@ impl Command for Open {
     const NAME: &'static str = "projects.open";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/projects/{id}/open";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ProjectReply;

@@ -1,3 +1,4 @@
+use crate::commands::up::cmd::ApiErrorResponse as _;
 use crate::store::StoreExt;
 use std::path::{Path, PathBuf};
 
@@ -5,7 +6,7 @@ use axum::extract::{FromRequestParts, Request};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, Uri};
 use axum::middleware::Next;
-use axum::response::{IntoResponse, Response};
+use axum::response::Response;
 
 use super::{bad_request, blocking_api, ApiError};
 use crate::error::{anyhow, Result};
@@ -61,7 +62,7 @@ impl Caller {
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Caller {
-    type Rejection = ApiError;
+    type Rejection = super::RawError;
 
     async fn from_request_parts(
         parts: &mut Parts,
@@ -142,7 +143,9 @@ pub(crate) async fn resolve_current_project(request: Request, next: Next) -> Res
 }
 
 async fn current_project_uri(parts: &mut Parts, rest: &str) -> std::result::Result<Uri, ApiError> {
-    let caller = Caller::from_request_parts(parts, &()).await?;
+    let caller = Caller::from_request_parts(parts, &())
+        .await
+        .map_err(|super::RawError(error)| error)?;
     let id = blocking_api(move || {
         crate::local::resolve::current_project(&Store::open()?, &caller)?
             .map(|project| project.id)

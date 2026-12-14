@@ -1,3 +1,4 @@
+use crate::commands::up::cmd::ApiErrorResponse as _;
 use crate::store::{HostStore, StoreExt};
 use std::collections::HashSet;
 use std::convert::Infallible;
@@ -272,7 +273,7 @@ struct RunImageQuery {
 async fn run_image(
     Path(id): Path<String>,
     Query(query): Query<RunImageQuery>,
-) -> std::result::Result<Response, ApiError> {
+) -> std::result::Result<Response, RawError> {
     let preview = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
         let Some(run) = store.get_run(&id)? else {
@@ -368,31 +369,19 @@ pub(crate) fn event_client() -> Result<impl Send> {
     Ok(subscription)
 }
 
-async fn older_cli() -> ApiError {
+async fn older_cli() -> RawError {
     ApiError(
         StatusCode::CONFLICT,
         format!(
             "This orx is older than OpenResearch {}, and they must match. Update this orx: run `orx update`, then try again.",
             env!("CARGO_PKG_VERSION")
         ),
-    )
+    ).into()
 }
 
 type ApiResult<T> = std::result::Result<T, ApiError>;
-
-impl super::cmd::IntoErrorBody for Unavailable {
-    fn into_error_body(self) -> (StatusCode, super::cmd::ErrorBody) {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            super::cmd::ErrorBody::Unavailable(super::cmd::PageUnavailable {
-                error: "Page not on this computer",
-                host: self.host,
-                since: self.since,
-                contact: self.contact,
-            }),
-        )
-    }
-}
+type RawResult<T> = std::result::Result<T, super::RawError>;
+use super::RawError;
 
 #[derive(Deserialize)]
 struct HelloQuery {
@@ -401,9 +390,9 @@ struct HelloQuery {
 async fn hello(
     State(api): State<Arc<Api>>,
     Query(query): Query<HelloQuery>,
-) -> ApiResult<Json<Value>> {
+) -> RawResult<Json<Value>> {
     if query.nonce.len() > 256 || query.nonce.is_empty() {
-        return Err(super::bad_request("Supply a discovery nonce"));
+        return Err(super::bad_request("Supply a discovery nonce").into());
     }
     let proof = crate::commands::remote_host::hello_proof(&api.token, &api.instance, &query.nonce);
     Ok(Json(
@@ -460,7 +449,7 @@ async fn create_run(
     State(api): State<Arc<Api>>,
     caller: super::caller::Caller,
     Json(mut args): Json<crate::ExpRunArgs>,
-) -> ApiResult<Json<Value>> {
+) -> RawResult<Json<Value>> {
     let experiment = crate::local::resolve::resolve_experiment(&api.store(), &args.exp_id)?;
     args.chat_session_id = caller.chat_session_id;
     let (id, backend, warnings) = api
@@ -488,14 +477,14 @@ async fn wake(
     State(api): State<Arc<Api>>,
     caller: super::caller::Caller,
     Path(id): Path<String>,
-) -> ApiResult<Json<Value>> {
+) -> RawResult<Json<Value>> {
     let session_id = caller.chat_session_id.ok_or_else(|| {
         ApiError(
             StatusCode::BAD_REQUEST,
             "`orx exp wake` is only available inside a local `orx up` agent session.".into(),
         )
     })?;
-    super::blocking_api(move || {
+    Ok(super::blocking_api(move || {
         let session_id = session_id.as_str();
         let store = Store::open_at(api.data_dir.clone())?;
         if store.get_chat_session(session_id)?.is_none() {
@@ -531,7 +520,7 @@ async fn wake(
         };
         Ok(Json(json!({ "runId": run.id, "outcome": outcome })))
     })
-    .await
+    .await?)
 }
 
 #[derive(Deserialize)]
@@ -545,14 +534,14 @@ async fn revise(
     caller: super::caller::Caller,
     Path(id): Path<String>,
     Json(request): Json<ReviseRequest>,
-) -> ApiResult<Json<Value>> {
+) -> RawResult<Json<Value>> {
     let run = api.run(&id)?;
     let experiment = &request.experiment_id;
     let Some(chat) = caller.chat_session_id.as_deref() else {
         return Err(ApiError(
             StatusCode::BAD_REQUEST,
             format!("`orx exp revise` marks run {id} for the agent repairing its experiment; run it from that agent's chat."),
-        ));
+        ).into());
     };
     if run.experiment_id != *experiment {
         return Err(ApiError(
@@ -561,7 +550,8 @@ async fn revise(
                 "Run {id} belongs to experiment {}, not {experiment}.",
                 run.experiment_id
             ),
-        ));
+        )
+        .into());
     }
     match Phase::parse(&run.status) {
         Some(Phase::Cancelled) => {}
@@ -569,13 +559,13 @@ async fn revise(
             return Err(ApiError(
                 StatusCode::CONFLICT,
                 format!("Run {id} is still {}; stop it first with `orx exp cancel --run {id} --reason '…'`, then mark it.", run.status),
-            ))
+            ).into())
         }
         _ => {
             return Err(ApiError(
                 StatusCode::CONFLICT,
                 format!("Run {id} ended {}, not stopped, so there is nothing to revise; launch the next run with `orx exp run {experiment}`.", run.status),
-            ))
+            ).into())
         }
     }
     let store = api.store();
@@ -589,13 +579,15 @@ async fn revise(
                 "Run {id} is not experiment {experiment}'s newest run; {} is.",
                 newest.id
             ),
-        ));
+        )
+        .into());
     }
     let Some(turn) = store.active_chat_turn(chat)? else {
         return Err(ApiError(
             StatusCode::CONFLICT,
             format!("Chat {chat} has no turn going, so nothing would be revising run {id}."),
-        ));
+        )
+        .into());
     };
     store.record_revision(&id, &turn)?;
     crate::engine::monitor::advance(&store, &run, crate::store::now_ms())?;
@@ -832,7 +824,7 @@ async fn choose_flag(
     caller: super::caller::Caller,
     Path(id): Path<String>,
     Json(request): Json<FlagRequest>,
-) -> ApiResult<Json<Value>> {
+) -> RawResult<Json<Value>> {
     let (flag, run) = choose(&api, &id, caller.chat_session_id.as_deref(), request).await?;
     Ok(Json(json!({"flag": flag, "run": api.view(&run)?})))
 }
@@ -1314,8 +1306,8 @@ async fn read_log_summary(
     State(api): State<Arc<Api>>,
     caller: super::caller::Caller,
     Path(id): Path<String>,
-) -> ApiResult<Json<Value>> {
-    super::blocking_api(move || {
+) -> RawResult<Json<Value>> {
+    Ok(super::blocking_api(move || {
         let store = Store::open_at(api.data_dir.clone())?;
         let run = crate::local::resolve::resolve_run(&store, &id)?;
         if let Some(chat) = &caller.chat_session_id {
@@ -1327,7 +1319,7 @@ async fn read_log_summary(
         }
         Ok(Json(json!({"ok": true})))
     })
-    .await
+    .await?)
 }
 
 pub(crate) async fn read_log(
@@ -1366,7 +1358,7 @@ impl Drop for Subscription {
 async fn events(
     State(api): State<Arc<Api>>,
     Query(filter): Query<Filter>,
-) -> ApiResult<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
+) -> RawResult<Sse<impl Stream<Item = std::result::Result<Event, Infallible>>>> {
     // Subscribe before taking the snapshot so a concurrent commit cannot be lost.
     let receiver = api.engine.bus.subscribe();
     let rows = filter.rows(&api)?;

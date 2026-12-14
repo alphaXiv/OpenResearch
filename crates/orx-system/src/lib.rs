@@ -3,6 +3,7 @@ pub mod arxiv;
 pub mod bash;
 pub mod browser;
 pub mod clock;
+pub mod command;
 pub mod config;
 pub mod data_dir;
 pub mod editors;

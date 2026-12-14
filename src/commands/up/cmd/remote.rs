@@ -28,6 +28,7 @@ impl Command for Hosts {
     const NAME: &'static str = "remote.hosts";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/remote/hosts";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = RemoteHosts;
@@ -44,6 +45,7 @@ impl Command for AddHost {
     const NAME: &'static str = "remote.addHost";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/remote/hosts";
+    type Cx = Cx;
     type Path = ();
     type Input = AddRemoteHostReq;
     type Output = AddedHost;
@@ -60,6 +62,7 @@ impl Command for UpdateHost {
     const NAME: &'static str = "remote.updateHost";
     const METHOD: Method = Method::Put;
     const PATH: &'static str = "/api/remote/hosts/{host}";
+    type Cx = Cx;
     type Path = String;
     type Input = AddSshHostReq;
     type Output = UpdatedHost;
@@ -76,6 +79,7 @@ impl Command for RemoveHost {
     const NAME: &'static str = "remote.removeHost";
     const METHOD: Method = Method::Delete;
     const PATH: &'static str = "/api/remote/hosts/{host}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = OkReply;
@@ -97,6 +101,7 @@ impl Command for Sessions {
     const NAME: &'static str = "remote.sessions";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/remote/sessions";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = RemoteSessions;
@@ -115,6 +120,7 @@ impl Command for Session {
     const NAME: &'static str = "remote.session";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/remote/sessions/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = RemoteSessionInfo;
@@ -135,6 +141,7 @@ impl Command for Reconnect {
     const NAME: &'static str = "remote.reconnect";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/remote/sessions/{id}/reconnect";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = RemoteSessionInfo;
@@ -151,6 +158,7 @@ impl Command for UpdateSession {
     const NAME: &'static str = "remote.update";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/remote/sessions/{id}/update";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = RemoteSessionInfo;
@@ -171,6 +179,7 @@ impl Command for Disconnect {
     const NAME: &'static str = "remote.disconnect";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/remote/sessions/{id}/disconnect";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = RemoteSessionInfo;

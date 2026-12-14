@@ -65,6 +65,7 @@ impl Command for ProjectRuns {
     const NAME: &'static str = "runs.listProject";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/projects/{id}/runs";
+    type Cx = Cx;
     type Path = String;
     type Input = ProjectRunsQuery;
     type Output = ProjectRunList;
@@ -121,6 +122,7 @@ impl Command for List {
     const NAME: &'static str = "runs.list";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/runs";
+    type Cx = Cx;
     type Path = ();
     type Input = Filter;
     type Output = StoredRunList;
@@ -148,6 +150,7 @@ impl Command for Get {
     const NAME: &'static str = "runs.get";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/runs/{id}";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = RunReply;
@@ -175,6 +178,7 @@ impl Command for Tensorboard {
     const NAME: &'static str = "runs.tensorboard";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/runs/{id}/tensorboard";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = crate::commands::tensorboard::RunDir;
@@ -227,6 +231,7 @@ impl Command for Instances {
     const NAME: &'static str = "runs.instances";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/instances";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = InstanceList;
@@ -273,6 +278,7 @@ impl Command for Logs {
     const NAME: &'static str = "runs.logs";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/runs/{id}/logs";
+    type Cx = Cx;
     type Path = String;
     type Input = LogsQuery;
     type Output = LogChunk;
@@ -306,6 +312,7 @@ impl Command for Diff {
     const NAME: &'static str = "runs.diff";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/runs/{id}/diff";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = DiffReply;
@@ -375,6 +382,7 @@ impl Command for Log {
     const NAME: &'static str = "runs.log";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/runs/{id}/log";
+    type Cx = Cx;
     type Path = String;
     type Input = LogQuery;
     type Output = Value;
@@ -414,6 +422,7 @@ impl Command for Look {
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/runs/{id}/look";
     const STATUS: StatusCode = StatusCode::ACCEPTED;
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Value;
@@ -461,6 +470,7 @@ impl Command for Abandon {
     const NAME: &'static str = "runs.abandon";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/runs/{id}/abandon";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = ApiRun;
@@ -507,6 +517,7 @@ impl Command for Cleanup {
     const NAME: &'static str = "runs.cleanup";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/runs/{id}/cleanup";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = Value;
@@ -553,6 +564,7 @@ impl Command for Backends {
     const NAME: &'static str = "compute.backends";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/compute/backends";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = BackendList;
@@ -572,6 +584,7 @@ impl Command for Compute {
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/compute/{action}";
     const BODY_LIMIT: Option<usize> = Some(ENGINE_BODY_LIMIT);
+    type Cx = Cx;
     type Path = String;
     type Input = Value;
     type Output = Value;
@@ -641,6 +654,7 @@ impl Command for Hosts {
     const NAME: &'static str = "compute.hosts";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/compute/hosts";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = Vec<api_v2::EngineHost>;
@@ -664,6 +678,7 @@ impl Command for RetryHost {
     const NAME: &'static str = "compute.retryHost";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/compute/hosts/{alias}/retry";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = api_v2::EngineHost;
@@ -702,6 +717,7 @@ impl Command for TrackioRuns {
     const NAME: &'static str = "trackio.projectRuns";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/trackio/projects/{id}/runs";
+    type Cx = Cx;
     type Path = String;
     type Input = ();
     type Output = local::trackio::ProjectRuns;
@@ -739,6 +755,7 @@ impl Command for TrackioRunMetrics {
     const NAME: &'static str = "trackio.runMetrics";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/trackio/projects/{id}/runs/{run}/metrics";
+    type Cx = Cx;
     type Path = (String, String);
     type Input = ();
     type Output = local::trackio::RunMetrics;
@@ -772,6 +789,7 @@ impl Command for TrackioMetrics {
     const NAME: &'static str = "trackio.metrics";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/trackio/metrics";
+    type Cx = Cx;
     type Path = ();
     type Input = MetricsRequest;
     type Output = crate::commands::metrics::Answer;
@@ -818,6 +836,7 @@ impl Command for TrackioPreflight {
     const NAME: &'static str = "trackio.preflight";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/trackio/preflight";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = local::trackio::Preflight;

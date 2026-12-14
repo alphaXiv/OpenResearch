@@ -48,6 +48,7 @@ macro_rules! tools {
                     roles: &[$(Role::$role),*],
                     aliases: &[$($alias),*],
                 };
+                type Cx = Cx;
                 type Path = String;
                 type Input = Value;
                 type Output = String;

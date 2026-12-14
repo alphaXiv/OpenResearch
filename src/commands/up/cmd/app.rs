@@ -13,7 +13,7 @@ use crate::commands::up::compute_settings::{
 };
 use crate::commands::up::model_feed::{self, ModelFeed};
 use crate::commands::up::{
-    alphaxiv_error, alphaxiv_folders, alphaxiv_papers, bad_request, normalize_research_profile,
+    alphaxiv_error, alphaxiv_folders, RawError, alphaxiv_papers, bad_request, normalize_research_profile,
     preferred_permission_mode, reject_if_moving, selected_chat_model, AlphaXivPapersQuery,
     ApiError,
 };
@@ -57,6 +57,7 @@ impl Command for Search {
     const NAME: &'static str = "app.search";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/search";
+    type Cx = Cx;
     type Path = ();
     type Input = SearchRequest;
     type Output = SearchPage;
@@ -85,6 +86,7 @@ impl Command for FileManager {
     const NAME: &'static str = "app.fileManager";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/file-manager";
+    type Cx = Cx;
     type Path = ();
     type Input = HashMap<String, String>;
     type Output = FileManagerInfo;
@@ -134,6 +136,7 @@ impl Command for CompleteOnboarding {
     const NAME: &'static str = "app.completeOnboarding";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/onboarding/complete";
+    type Cx = Cx;
     type Path = ();
     type Input = CompleteOnboardingReq;
     type Output = OnboardingCompleted;
@@ -262,6 +265,7 @@ impl Command for TelemetryEvent {
     const NAME: &'static str = "app.telemetryEvent";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/telemetry/event";
+    type Cx = Cx;
     type Path = ();
     type Input = UiEventReq;
     type Output = OkReply;
@@ -341,6 +345,7 @@ impl Command for TelemetryLocale {
     const NAME: &'static str = "app.telemetryLocale";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/telemetry/locale";
+    type Cx = Cx;
     type Path = ();
     type Input = SetLocaleReq;
     type Output = LocaleReply;
@@ -372,6 +377,7 @@ impl Command for Update {
     const NAME: &'static str = "app.update";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/update";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = UpdateStatus;
@@ -390,6 +396,7 @@ impl Command for UpdateNotes {
     const NAME: &'static str = "app.updateNotes";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/update/notes";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = Option<BuildNotes>;
@@ -406,6 +413,7 @@ impl Command for ApplyUpdate {
     const NAME: &'static str = "app.applyUpdate";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/update/apply";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = UpdateStatus;
@@ -428,6 +436,7 @@ impl Command for AutoUpdate {
     const NAME: &'static str = "app.autoUpdate";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/update/auto";
+    type Cx = Cx;
     type Path = ();
     type Input = SetAutoUpdateReq;
     type Output = UpdateStatus;
@@ -457,6 +466,7 @@ impl Command for UpdateChannel {
     const NAME: &'static str = "app.updateChannel";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/update/channel";
+    type Cx = Cx;
     type Path = ();
     type Input = SetUpdateChannelReq;
     type Output = UpdateStatus;
@@ -530,6 +540,7 @@ impl Command for InstallCli {
     const NAME: &'static str = "app.installCli";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/update/install-cli";
+    type Cx = Cx;
     type Path = ();
     type Input = InstallCliReq;
     type Output = InstalledCli;
@@ -561,6 +572,7 @@ impl Command for Announcement {
     const NAME: &'static str = "app.announcement";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/announcement";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = AnnouncementReply;
@@ -577,6 +589,7 @@ impl Command for DismissAnnouncement {
     const NAME: &'static str = "app.dismissAnnouncement";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/announcement/dismiss";
+    type Cx = Cx;
     type Path = ();
     type Input = DismissReq;
     type Output = OkReply;
@@ -593,6 +606,7 @@ impl Command for ModelFeedCmd {
     const NAME: &'static str = "app.modelFeed";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/model-feed";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = ModelFeed;
@@ -609,6 +623,7 @@ impl Command for Account {
     const NAME: &'static str = "account.openresearch";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/account/openresearch";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = OpenResearchAccount;
@@ -625,6 +640,7 @@ impl Command for AccountSettings {
     const NAME: &'static str = "account.settings";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/settings/openresearch";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = OpenResearchSettings;
@@ -641,6 +657,7 @@ impl Command for Logout {
     const NAME: &'static str = "account.logout";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/openresearch/logout";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = OkReply;
@@ -657,6 +674,7 @@ impl Command for AddSshKey {
     const NAME: &'static str = "account.addSshKey";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/settings/openresearch/ssh-key";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = OkReply;
@@ -673,6 +691,7 @@ impl Command for AlphaXivMe {
     const NAME: &'static str = "alphaxiv.me";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/alphaxiv/me";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = Value;
@@ -689,13 +708,17 @@ impl Command for AlphaXivFolders {
     const NAME: &'static str = "alphaxiv.folders";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/alphaxiv/folders";
+    type Cx = Cx;
     type Path = ();
     type Input = ();
     type Output = Value;
     type Error = ApiError;
 
     async fn handle(_: Cx, (): (), (): ()) -> Result<Value, ApiError> {
-        alphaxiv_folders().await.map(|Json(folders)| folders)
+        alphaxiv_folders()
+            .await
+            .map(|Json(folders)| folders)
+            .map_err(|RawError(error)| error)
     }
 }
 
@@ -705,12 +728,16 @@ impl Command for AlphaXivPapers {
     const NAME: &'static str = "alphaxiv.papers";
     const METHOD: Method = Method::Get;
     const PATH: &'static str = "/api/alphaxiv/papers";
+    type Cx = Cx;
     type Path = ();
     type Input = AlphaXivPapersQuery;
     type Output = Value;
     type Error = ApiError;
 
     async fn handle(_: Cx, (): (), query: AlphaXivPapersQuery) -> Result<Value, ApiError> {
-        alphaxiv_papers(Query(query)).await.map(|Json(papers)| papers)
+        alphaxiv_papers(Query(query))
+            .await
+            .map(|Json(papers)| papers)
+            .map_err(|RawError(error)| error)
     }
 }
