@@ -2864,7 +2864,6 @@ dependencies = [
  "clap",
  "diesel",
  "diesel_migrations",
- "dirs 5.0.1",
  "embed-resource",
  "fd-lock",
  "flate2",

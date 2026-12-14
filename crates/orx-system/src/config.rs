@@ -51,49 +51,42 @@ pub fn set_linear_bug_reports(enabled: bool) -> Result<()> {
 
 pub use user_dirs::*;
 
-#[cfg(not(feature = "test-hooks"))]
 #[allow(clippy::disallowed_methods)]
-mod user_dirs {
-    use std::path::PathBuf;
-
-    pub fn home_dir() -> Option<PathBuf> {
-        dirs::home_dir()
-    }
-
-    pub fn cache_dir() -> Option<PathBuf> {
-        dirs::cache_dir()
-    }
-
-    pub fn data_local_dir() -> Option<PathBuf> {
-        dirs::data_local_dir()
-    }
-
-    #[cfg(windows)]
-    pub fn roaming_config_dir() -> Option<PathBuf> {
-        dirs::config_dir()
-    }
-}
-
-#[cfg(feature = "test-hooks")]
 mod user_dirs {
     use super::test_home;
     use std::path::PathBuf;
 
     pub fn home_dir() -> Option<PathBuf> {
-        Some(test_home())
+        if cfg!(feature = "test-hooks") {
+            Some(test_home())
+        } else {
+            dirs::home_dir()
+        }
     }
 
     pub fn cache_dir() -> Option<PathBuf> {
-        Some(test_home().join(".cache"))
+        if cfg!(feature = "test-hooks") {
+            Some(test_home().join(".cache"))
+        } else {
+            dirs::cache_dir()
+        }
     }
 
     pub fn data_local_dir() -> Option<PathBuf> {
-        Some(test_home().join(".local/share"))
+        if cfg!(feature = "test-hooks") {
+            Some(test_home().join(".local/share"))
+        } else {
+            dirs::data_local_dir()
+        }
     }
 
     #[cfg(windows)]
     pub fn roaming_config_dir() -> Option<PathBuf> {
-        Some(test_home().join("AppData/Roaming"))
+        if cfg!(feature = "test-hooks") {
+            Some(test_home().join("AppData/Roaming"))
+        } else {
+            dirs::config_dir()
+        }
     }
 }
 
@@ -268,10 +261,8 @@ pub fn paced(wait: std::time::Duration) -> std::time::Duration {
 /// Stands in for `$HOME` and the XDG dirs under test: one fresh, existing
 /// directory per process, so no test reads or writes the user's config or data.
 /// Its name stays short: fixtures nest git objects under it, within Windows' 260-character paths.
-#[cfg(feature = "test-hooks")]
 static TEST_HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-#[cfg(feature = "test-hooks")]
 pub fn test_home() -> PathBuf {
     TEST_HOME
         .get_or_init(|| {
