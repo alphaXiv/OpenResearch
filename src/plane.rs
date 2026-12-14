@@ -1,5 +1,5 @@
 use crate::error::Result;
-use crate::store::{Store, StoredRun};
+use crate::store::{Store, StoreExt, StoredRun};
 
 pub(crate) use orx_system::labels::LABELS;
 

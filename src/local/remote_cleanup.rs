@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use crate::error::Result;
 use crate::jobs::ssh::cleanup::{self, Outcome, RemoteRun, SourceCache};
 use crate::jobs::BackendDescriptor;
-use crate::store::Store;
+use crate::store::{Store, StoreExt};
 
 const BATCH: usize = 50;
 

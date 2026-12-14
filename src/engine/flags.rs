@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use crate::error::Result;
 use crate::store::{
-    flag_ask_dedupe, FlagEvent, FlagWake, NewFlag, Store, StoredChatSession, StoredRun,
+    flag_ask_dedupe, FlagEvent, FlagWake, NewFlag, Store, StoreExt, StoredChatSession, StoredRun,
 };
 
 pub(crate) const UNTRUSTED: &str =

@@ -8,8 +8,8 @@ use crate::error::Result;
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 pub(crate) use orx_account::reports::Reports;
 use orx_store::{
-    AcpSessionState, Cost, OrphanPass, OverleafLink, RunFiles, Store, StoredChatSession,
-    StoredChatTurn, StoredUiState, TokenUsage, ORPHAN_PASS_BUDGET,
+    AcpSessionState, Cost, EngineRunState, OrphanPass, OverleafLink, RunFiles, Store,
+    StoredChatSession, StoredChatTurn, StoredUiState, TokenUsage, ORPHAN_PASS_BUDGET,
 };
 
 const NATIVE_SESSION_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -62,6 +62,7 @@ pub(crate) trait StoreExt: Sized {
     fn project_workspace_state(&self, id: &str) -> Result<Option<WorkspaceState>>;
     fn set_project_workspace_state(&self, id: &str, workspace: &WorkspaceState) -> Result<bool>;
     fn count_active_runs(&self) -> Result<usize>;
+    fn engine_run_state(&self, run_id: &str) -> Result<Option<EngineRunState>>;
     fn admit_flag_wakes(&self, chat: &str, turn: &str, now: i64) -> Result<Vec<String>>;
     fn update_chat_turn_progress(
         &self,
@@ -174,6 +175,13 @@ impl StoreExt for Store {
 
     fn count_active_runs(&self) -> Result<usize> {
         self.count_active_runs_with(&LocalRunFiles)
+    }
+
+    fn engine_run_state(&self, run_id: &str) -> Result<Option<EngineRunState>> {
+        self.engine_run_state_with(run_id, |launch| {
+            serde_json::from_value::<orx_compute::api::LaunchSpec>(launch.clone())?;
+            Ok(())
+        })
     }
 
     fn admit_flag_wakes(&self, chat: &str, turn: &str, now: i64) -> Result<Vec<String>> {

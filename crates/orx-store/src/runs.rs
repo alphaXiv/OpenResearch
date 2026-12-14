@@ -463,7 +463,11 @@ impl Store {
         Ok(config.flatten())
     }
 
-    pub fn engine_run_state(&self, run_id: &str) -> Result<Option<EngineRunState>> {
+    pub fn engine_run_state_with(
+        &self,
+        run_id: &str,
+        check_launch: impl FnOnce(&serde_json::Value) -> Result<()>,
+    ) -> Result<Option<EngineRunState>> {
         use schema::runs as r;
         type Row = (
             Option<serde_json::Value>,
@@ -531,7 +535,9 @@ impl Store {
             submission_attempt,
             submission_fence: json(fence)?,
             cancel_accepted_at,
-            launch: json(launch)?,
+            launch: json(launch)?
+                .map(|launch| check_launch(&launch).map(|()| launch))
+                .transpose()?,
             notify_cursor: json(notify)?,
         }))
     }

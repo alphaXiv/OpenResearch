@@ -25,7 +25,7 @@ use async_trait::async_trait;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::error::{anyhow, Result};
-use crate::store::{Contact, EngineRunState, Store, StoredRun, SubmissionFence};
+use crate::store::{Contact, EngineRunState, Store, StoreExt, StoredRun, SubmissionFence};
 use bus::Bus;
 use clock::Clock;
 use handle::Handle;
