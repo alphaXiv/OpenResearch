@@ -50,16 +50,9 @@ pub struct SubmittingRun<'a> {
     pub commit_sha: Option<&'a str>,
     pub chat_session_id: Option<&'a str>,
     pub spec_digest: &'a str,
-    pub launch: &'a LaunchSpec,
+    pub launch: &'a serde_json::Value,
     pub monitor_config: Option<&'a serde_json::Value>,
     pub telemetry_report: Option<&'a serde_json::Value>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct LaunchSpec {
-    pub kind: String,
-    pub target: Option<String>,
-    pub options: serde_json::Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -134,7 +127,7 @@ pub struct EngineRunState {
     pub submission_attempt: u32,
     pub submission_fence: Option<SubmissionFence>,
     pub cancel_accepted_at: Option<i64>,
-    pub launch: Option<LaunchSpec>,
+    pub launch: Option<serde_json::Value>,
     pub notify_cursor: Option<NotifyCursor>,
 }
 
@@ -453,7 +446,7 @@ impl Store {
                 schema::runs::commit_sha.eq(run.commit_sha),
                 schema::runs::chat_session_id.eq(run.chat_session_id),
                 schema::runs::spec_digest.eq(run.spec_digest),
-                schema::runs::launch_spec.eq(serde_json::to_value(run.launch)?),
+                schema::runs::launch_spec.eq(run.launch),
                 schema::runs::monitor_config_json.eq(run.monitor_config),
                 schema::runs::telemetry_report.eq(run.telemetry_report),
             ))
@@ -815,7 +808,10 @@ impl Store {
     }
 }
 
-pub fn public_backend(value: &serde_json::Value, launch: Option<&LaunchSpec>) -> serde_json::Value {
+pub fn public_backend(
+    value: &serde_json::Value,
+    launch: Option<&serde_json::Value>,
+) -> serde_json::Value {
     let mut backend = value.clone();
     let Some(fields) = backend.as_object_mut() else {
         return backend;
@@ -834,14 +830,14 @@ pub fn public_backend(value: &serde_json::Value, launch: Option<&LaunchSpec>) ->
             }
         }
         if let Some(launch) = launch {
-            let options = &launch.options;
+            let options = &launch["options"];
             let directives = &options["directives"];
             let cpus = directives["cpus-per-task"]
                 .as_str()
                 .and_then(|cpus| cpus.parse::<u64>().ok());
             let derived = [
-                ("kind", serde_json::json!(launch.kind)),
-                ("namespace", serde_json::json!(launch.target)),
+                ("kind", launch["kind"].clone()),
+                ("namespace", launch["target"].clone()),
                 ("flavor", options["flavor"].clone()),
                 ("sshContainer", options["container"].clone()),
                 ("context", options["context"].clone()),

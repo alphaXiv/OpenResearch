@@ -5,7 +5,7 @@ mod config;
 mod engine;
 mod error;
 mod folder_picker;
-mod jobs;
+use orx_compute::jobs;
 #[allow(dead_code)]
 mod local;
 mod plane;
@@ -1379,7 +1379,7 @@ async fn run_cli() {
         let result = if std::env::args().nth(2).as_deref() == Some("stop") {
             jobs::ssh::service::shutdown_idle().await
         } else {
-            jobs::ssh::service::run().await
+            jobs::ssh::service::run(commands::remote_host::ask_active_runs).await
         };
         if let Err(error) = result {
             eprintln!("{error}");

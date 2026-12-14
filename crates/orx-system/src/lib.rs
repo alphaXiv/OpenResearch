@@ -12,6 +12,7 @@ pub mod ids;
 pub mod invocation;
 pub mod keep;
 pub mod keychain;
+pub mod labels;
 pub mod locks;
 pub mod net;
 pub mod output;

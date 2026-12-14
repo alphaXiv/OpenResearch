@@ -895,14 +895,6 @@ async fn wait(exp_id: Option<String>, project: Option<String>, timeout: Option<u
     client.wait(filter, deadline).await
 }
 
-pub(crate) fn default_hf_image(flavor: &str) -> String {
-    if flavor.starts_with("cpu") {
-        "python:3.12".to_string()
-    } else {
-        "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime".to_string()
-    }
-}
-
 const MAX_REASON: usize = 2048;
 
 pub(crate) fn exp_cancel_stop(

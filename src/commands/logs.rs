@@ -91,7 +91,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
         }
         Ok::<_, crate::error::Error>(())
     };
-    let ranges = crate::commands::up::api_v2::kept_ranges(&crate::store::data_dir(), &run.id)?;
+    let ranges = orx_compute::kept::kept_ranges(&crate::store::data_dir(), &run.id)?;
     if let Some(tail) = ranges.iter().max_by_key(|range| range.offset) {
         let total = ranges
             .iter()

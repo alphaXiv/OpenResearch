@@ -84,9 +84,9 @@ pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Resul
         if start >= to || end <= from {
             continue;
         }
-        let (currency, micros) = match (&run.billed, running, &run.quote) {
+        let (currency, micros) = match (&run.billed, running, quote(&run)) {
             (Some(billed), ..) => (billed.currency.clone(), billed.micros),
-            (None, Some(_), Some(quote)) => (quote.currency.clone(), cost(quote, end - start)),
+            (None, Some(_), Some(quote)) => (quote.currency.clone(), cost(&quote, end - start)),
             _ => {
                 *unpriced.entry(run.backend).or_default() += 1;
                 continue;
@@ -163,17 +163,21 @@ pub(crate) fn compute_cost_usd(store: &Store, chat_id: &str, since: i64, now: i6
 }
 
 fn run_cost(run: &BilledRun, now: i64) -> Option<Cost> {
-    match (&run.billed, running_time(run, now), &run.quote) {
+    match (&run.billed, running_time(run, now), quote(run)) {
         (Some(billed), ..) => Some(Cost {
             currency: billed.currency.clone(),
             micros: billed.micros,
         }),
         (None, Some((start, end)), Some(quote)) => Some(Cost {
             currency: quote.currency.clone(),
-            micros: cost(quote, end - start),
+            micros: cost(&quote, end - start),
         }),
         _ => None,
     }
+}
+
+fn quote(run: &BilledRun) -> Option<orx_compute::api::Quote> {
+    serde_json::from_value(run.quote.clone()?).ok()
 }
 
 fn running_time(run: &BilledRun, now: i64) -> Option<(i64, i64)> {
@@ -233,7 +237,7 @@ pub(crate) async fn keep_modal_bills(data_dir: std::path::PathBuf) {
     }
 }
 
-pub(crate) fn cost(quote: &crate::store::Quote, millis: i64) -> u64 {
+pub(crate) fn cost(quote: &orx_compute::api::Quote, millis: i64) -> u64 {
     let micros = u128::from(quote.amount_micros) * millis.max(0) as u128;
     let per = u128::from(quote.per.millis());
     ((micros + per / 2) / per) as u64

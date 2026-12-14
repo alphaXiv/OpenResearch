@@ -583,6 +583,6 @@ pub fn exhausted_until(harness: &str, profile: Option<&str>) -> Option<i64> {
     plan.windows
         .iter()
         .filter(|window| window.model.is_none() && window.remaining_percent <= 0.0)
-        .filter_map(|window| crate::local::native_chats::parse_iso_ms(window.resets_at.as_deref()?))
+        .filter_map(|window| orx_system::clock::parse_iso_ms(window.resets_at.as_deref()?))
         .max()
 }

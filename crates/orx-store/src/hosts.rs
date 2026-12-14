@@ -5,7 +5,7 @@ use serde::Serialize;
 use super::{now_ms, schema, Store};
 use crate::error::{Context, Result};
 
-pub const SOURCE_IDLE_MINUTES: i64 = 60;
+pub use orx_system::clock::SOURCE_IDLE_MINUTES;
 
 const SOURCE_SWEEP_DELAY_MS: i64 = (SOURCE_IDLE_MINUTES + 1) * 60 * 1000;
 

@@ -1,0 +1,40 @@
+[package]
+name = "orx-compute"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+fd-lock = "4"
+futures = "0.3"
+orx-account = { path = "../orx-account" }
+orx-host-proto = { path = "../orx-host-proto" }
+orx-remote = { path = "../orx-remote" }
+orx-signals = { path = "../orx-signals" }
+orx-system = { path = "../orx-system" }
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "http2", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "stream"] }
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
+tokio-util = { version = "0.7", features = ["io", "compat"] }
+toml = "0.8"
+uuid = { version = "1", features = ["v4", "v5"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+orx-host = { path = "../orx-host" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Console", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[lints]
+workspace = true

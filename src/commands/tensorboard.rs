@@ -2,7 +2,8 @@ use crate::engine::handle::Handle;
 use crate::error::Result;
 use crate::jobs::ssh::sh_quote;
 use crate::jobs::BackendDescriptor;
-use crate::store::{LaunchSpec, StoredRun};
+use crate::store::StoredRun;
+use orx_compute::api::LaunchSpec;
 
 const PORT: u16 = 6006;
 

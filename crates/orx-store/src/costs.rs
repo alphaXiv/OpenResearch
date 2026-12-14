@@ -2,39 +2,13 @@ use diesel::dsl::sql;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
 use diesel::OptionalExtension;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
 use super::rows::Lossy;
 use super::schema::runs;
-use super::{Cost, LaunchSpec, Store, TokenUsage};
+use super::{Cost, Store, TokenUsage};
 use crate::error::Result;
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Quote {
-    pub amount_micros: u64,
-    pub per: Per,
-    pub currency: String,
-    pub source: String,
-    pub quoted_at: i64,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Per {
-    Minute,
-    Hour,
-}
-
-impl Per {
-    pub fn millis(self) -> u64 {
-        match self {
-            Self::Minute => 60_000,
-            Self::Hour => 3_600_000,
-        }
-    }
-}
 
 pub struct BilledRun {
     pub id: String,
@@ -43,7 +17,7 @@ pub struct BilledRun {
     pub finished: bool,
     pub started_at: Option<i64>,
     pub ended_at: Option<i64>,
-    pub quote: Option<Quote>,
+    pub quote: Option<Value>,
     pub billed: Option<Cost>,
 }
 
@@ -91,7 +65,7 @@ struct BilledRow {
     #[diesel(sql_type = Nullable<BigInt>)]
     ended_at: Option<i64>,
     #[diesel(sql_type = Nullable<Jsonb>)]
-    price_json: Lossy<Option<Quote>>,
+    price_json: Option<Value>,
     #[diesel(sql_type = Nullable<Jsonb>)]
     billed_json: Lossy<Option<Cost>>,
 }
@@ -121,7 +95,7 @@ struct LocalDay {
 }
 
 impl Store {
-    pub fn record_run_price(&self, run_id: &str, quote: &Quote) -> Result<bool> {
+    pub fn record_run_price(&self, run_id: &str, quote: &impl Serialize) -> Result<bool> {
         Ok(
             diesel::update(runs::table.find(run_id).filter(runs::price_json.is_null()))
                 .set(runs::price_json.eq(serde_json::to_value(quote)?))
@@ -179,15 +153,14 @@ impl Store {
             .collect())
     }
 
-    pub fn unpriced_launch(&self, run_id: &str) -> Result<Option<LaunchSpec>> {
-        let launch: Option<Value> = runs::table
+    pub fn unpriced_launch(&self, run_id: &str) -> Result<Option<Value>> {
+        Ok(runs::table
             .find(run_id)
             .filter(runs::price_json.is_null())
             .select(runs::launch_spec)
             .first::<Option<Value>>(&mut *self.conn())
             .optional()?
-            .flatten();
-        Ok(launch.map(serde_json::from_value).transpose()?)
+            .flatten())
     }
 
     pub fn billed_runs(
@@ -223,7 +196,7 @@ impl Store {
                     finished,
                     started_at: row.started_at,
                     ended_at: row.ended_at.filter(|_| finished),
-                    quote: row.price_json.0,
+                    quote: row.price_json,
                     billed: row.billed_json.0,
                 }
             })

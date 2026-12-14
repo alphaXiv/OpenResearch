@@ -539,7 +539,7 @@ impl Command for SshServiceRuns {
     type Error = ApiError;
 
     async fn handle(_: Cx, (): (), (): ()) -> Result<ActiveRuns, ApiError> {
-        blocking_api(|| Ok(crate::jobs::ssh::service::active_runs(&Store::open()?)?)).await
+        blocking_api(|| Ok(crate::commands::remote_host::active_runs(&Store::open()?)?)).await
     }
 }
 

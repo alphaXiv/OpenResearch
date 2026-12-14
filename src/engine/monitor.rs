@@ -33,21 +33,7 @@ struct Fold {
     status: Value,
 }
 
-type FileStamp = (u64, i128, u64);
-
-fn stamp_of(path: &Path) -> Option<FileStamp> {
-    let meta = std::fs::metadata(path).ok()?;
-    let modified = meta
-        .modified()
-        .ok()?
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos() as i128);
-    #[cfg(unix)]
-    let inode = std::os::unix::fs::MetadataExt::ino(&meta);
-    #[cfg(not(unix))]
-    let inode = 0;
-    Some((meta.len(), modified, inode))
-}
+use orx_compute::kept::{received, stamp_of, FileStamp};
 
 fn signal_paths(data: &Path, run: &str) -> [PathBuf; 2] {
     let directory = data.join("run-signals");
@@ -55,26 +41,6 @@ fn signal_paths(data: &Path, run: &str) -> [PathBuf; 2] {
         directory.join(format!("{run}.json")),
         directory.join(format!("{run}.status.json")),
     ]
-}
-
-type Received = HashMap<String, (Option<FileStamp>, Arc<Snapshot>)>;
-
-fn received() -> &'static Mutex<Received> {
-    static RECEIVED: OnceLock<Mutex<Received>> = OnceLock::new();
-    RECEIVED.get_or_init(Mutex::default)
-}
-
-pub(crate) fn hand_over(path: &Path, snapshot: &Snapshot) {
-    let Some(run) = path.file_stem().and_then(|stem| stem.to_str()) else {
-        return;
-    };
-    let stamp = stamp_of(path);
-    if let Ok(mut received) = received().lock() {
-        if received.len() >= 256 && !received.contains_key(run) {
-            received.clear();
-        }
-        received.insert(run.to_owned(), (stamp, Arc::new(snapshot.clone())));
-    }
 }
 
 fn log(line: std::fmt::Arguments) {

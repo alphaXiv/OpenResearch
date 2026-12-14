@@ -1,11 +1,7 @@
 use crate::error::Result;
 use crate::store::{Store, StoredRun};
 
-pub(crate) static LABELS: std::sync::LazyLock<std::collections::HashMap<String, String>> =
-    std::sync::LazyLock::new(|| {
-        serde_json::from_str(include_str!("../ui/messages/en.json"))
-            .expect("English message catalog")
-    });
+pub(crate) use orx_system::labels::LABELS;
 
 #[derive(serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]

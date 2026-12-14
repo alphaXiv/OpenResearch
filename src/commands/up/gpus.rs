@@ -106,6 +106,8 @@ fn live_runs(backend: &str) -> Result<Vec<LiveRun>> {
         let launch = store
             .engine_run_state(&run.id)?
             .and_then(|state| state.launch)
+            .map(serde_json::from_value::<orx_compute::api::LaunchSpec>)
+            .transpose()?
             .filter(|launch| launch.kind == backend);
         let Some(launch) = launch else {
             continue;

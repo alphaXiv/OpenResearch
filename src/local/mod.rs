@@ -3,7 +3,6 @@ pub mod agent_lifecycle;
 pub mod agent_profiles;
 pub mod agent_skills;
 pub(crate) mod agent_surface;
-use crate::store::StoreExt;
 pub use orx_system::bash;
 pub mod browser_cookies;
 pub mod chat;
@@ -16,43 +15,35 @@ pub mod files;
 pub mod git;
 pub mod github;
 pub mod harness;
-pub mod hf;
-pub mod k8s;
 pub(crate) use orx_system::keychain;
 pub mod latex;
 pub mod latex_templates;
 pub mod local_models;
-pub mod localrun;
-pub mod modal;
 pub use orx_store::model;
 pub mod model_routes;
 pub mod native_chats;
 pub mod native_store;
 pub mod opencode;
 pub mod opencode_signin;
-pub mod openresearch;
 pub mod overleaf;
 pub mod overleaf_live;
 pub mod portable_git;
 pub use orx_account::prices;
 pub mod projects;
-pub mod ray;
 pub mod remote_cleanup;
 pub mod resolve;
 pub mod share;
 pub use orx_system::shell_env;
 pub mod skills;
-pub mod slurm;
+pub use orx_compute::specs::slurm;
 pub mod spend;
-pub mod ssh;
 pub use orx_remote::ssh_identity;
 pub mod starter;
 pub mod storage;
 pub mod swarm;
-pub mod trackio;
+pub use orx_compute::trackio;
 pub mod usage;
 pub mod user_skills;
-pub mod vercel;
 
 use crate::error::{anyhow, Result};
 use crate::store::{now_ms, Store, StoredRun};
@@ -82,25 +73,7 @@ pub fn slugify(text: &str) -> String {
     }
 }
 
-pub use orx_system::ids::BACKENDS;
-
-pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
-
-pub const FLAVOR_REQUIRED_BACKENDS: &[&str] = &["hf", "modal", "openresearch"];
-
-pub fn run_labels(
-    experiment_id: &str,
-    run_id: &str,
-) -> Result<std::collections::HashMap<String, String>> {
-    let experiment = crate::store::Store::open()?
-        .get_local_experiment(experiment_id)?
-        .ok_or_else(|| anyhow!("Local experiment {experiment_id} not found."))?;
-    Ok(std::collections::HashMap::from([
-        ("or_run".to_string(), run_id.to_string()),
-        ("or_experiment".to_string(), experiment.id),
-        ("or_project".to_string(), experiment.project_id),
-    ]))
-}
+pub use orx_compute::source::{BACKENDS, FLAVORED_BACKENDS};
 
 pub fn apply_compute_default(
     store: &Store,
@@ -135,14 +108,6 @@ pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<Compute
             project: false,
         }),
     })
-}
-
-pub fn experiment_project_settings(exp_id: &str) -> Result<crate::store::ProjectSettings> {
-    let store = Store::open()?;
-    match store.get_local_experiment(exp_id)? {
-        Some(experiment) => store.project_settings(&experiment.project_id),
-        None => Ok(Default::default()),
-    }
 }
 
 pub fn disabled_lit_sources(

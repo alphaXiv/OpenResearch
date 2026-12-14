@@ -433,7 +433,7 @@ fn timer_due(transcript: &str, reported: &std::collections::HashSet<String>) -> 
             .and_then(|(_, rest)| rest.split_whitespace().next());
         let started = row["created_at"]
             .as_str()
-            .and_then(crate::local::native_chats::parse_iso_ms);
+            .and_then(orx_system::clock::parse_iso_ms);
         if let (Some(seconds), Some(task), Some(started)) = (seconds, task, started) {
             if !reported.contains(task) {
                 let at = started + seconds * 1000;

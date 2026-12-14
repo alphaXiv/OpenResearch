@@ -1326,6 +1326,8 @@ pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>>
         _ => store
             .engine_run_state(&run.id)?
             .and_then(|state| state.launch)
+            .map(serde_json::from_value::<orx_compute::api::LaunchSpec>)
+            .transpose()?
             .filter(|launch| matches!(launch.kind.as_str(), "ssh_job" | "slurm_job"))
             .and_then(|launch| launch.target),
     })

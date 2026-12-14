@@ -368,7 +368,7 @@ pub(crate) fn recent_log(data_dir: &std::path::Path, run_id: &str, bytes: u64) -
     use std::io::{Read, Seek, SeekFrom};
 
     let mut read = Vec::new();
-    let ranges = crate::commands::up::api_v2::kept_ranges(data_dir, run_id)?;
+    let ranges = orx_compute::kept::kept_ranges(data_dir, run_id)?;
     let logs = data_dir.join("run-logs");
     let tail = logs.join(format!("{run_id}.tail.log"));
     let current = if let Some(range) = ranges.iter().max_by_key(|range| range.offset) {

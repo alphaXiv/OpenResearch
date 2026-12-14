@@ -19,9 +19,9 @@ use crate::local::chat::{
     ContextUsage, DeliveryState, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt,
     WireQuestionOption, WireToolState,
 };
-use crate::local::local_models::is_loopback_url;
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::find_opencode;
+use orx_system::net::is_loopback_url;
 
 #[path = "opencode_v2.rs"]
 mod v2;

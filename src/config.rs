@@ -6,23 +6,10 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Context, Result};
 
 pub use orx_account::config::*;
+pub use orx_compute::config::{
+    set_ssh_default, set_ssh_host, ssh_config, ssh_settings, SshHostSettings, RUN_ID_ENV,
+};
 pub use orx_system::clock::now_ms;
-pub use orx_system::settings::{SshHostSettings, SshSettings};
-
-pub(crate) fn ssh_config() -> PathBuf {
-    if let Some(config) = env_path("ORX_SSH_CONFIG") {
-        return config;
-    }
-    static GENERATED: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    GENERATED
-        .get_or_init(|| {
-            crate::jobs::ssh::hosts::config_file(!cfg!(test)).unwrap_or_else(|error| {
-                eprintln!("orx: {error:#}");
-                config_dir().join("ssh").join("config")
-            })
-        })
-        .clone()
-}
 
 /// Where the Overleaf Git authentication token and session cookie live. Deliberately *not*
 /// `~/.openresearch/env`: `list_synced_env` fans that file out to every compute
@@ -168,8 +155,6 @@ pub fn set_github_default_prompt_seen(seen: bool) -> Result<()> {
     Ok(())
 }
 
-pub const RUN_ID_ENV: &str = "ORX_RUN_ID";
-
 pub fn saved_project_env(
     store: &crate::store::Store,
     project_id: &str,
@@ -180,9 +165,7 @@ pub fn saved_project_env(
 pub fn merge_saved_env(
     project_vars: Vec<crate::store::ProjectEnvVar>,
 ) -> std::collections::HashMap<String, String> {
-    let mut env: std::collections::HashMap<_, _> = list_synced_env().into_iter().collect();
-    env.extend(project_vars.into_iter().map(|var| (var.key, var.value)));
-    env
+    orx_compute::config::merge_saved_env(project_vars.into_iter().map(|var| (var.key, var.value)))
 }
 
 pub fn saved_run_env(
@@ -198,16 +181,10 @@ pub fn saved_run_env(
         })
 }
 
-pub fn launch_env(
-    run: &crate::store::StoredRun,
-) -> Result<std::collections::HashMap<String, String>> {
-    let mut env = saved_run_env(run)?;
-    let context = run_context_env(run, &env);
-    env.extend(context);
-    if let Ok(token) = crate::jobs::huggingface::resolve_token() {
-        env.entry("HF_TOKEN".to_string()).or_insert(token);
-    }
-    Ok(env)
+pub fn run_env(run: &crate::store::StoredRun) -> Result<orx_compute::api::RunEnv> {
+    let saved = saved_run_env(run)?;
+    let context = run_context_env(run, &saved);
+    Ok(orx_compute::api::RunEnv { saved, context })
 }
 
 const EXPERIMENT_ENV: &str = "ORX_EXPERIMENT";
@@ -219,7 +196,7 @@ pub fn run_context_env(
     run: &crate::store::StoredRun,
     saved: &std::collections::HashMap<String, String>,
 ) -> Vec<(String, String)> {
-    use crate::local::trackio::PROJECT;
+    use orx_compute::trackio::PROJECT;
 
     let mut env = vec![(RUN_ID_ENV.to_string(), run.id.clone())];
     let trackio_project = saved.get(PROJECT);
@@ -260,33 +237,8 @@ fn stored_run_context(
     }
     if needs_trackio_project {
         if let Some(project) = store.get_local_project(&run.project_id)? {
-            env.push((crate::local::trackio::PROJECT.to_string(), project.slug));
+            env.push((orx_compute::trackio::PROJECT.to_string(), project.slug));
         }
     }
     Ok(env)
-}
-
-pub fn ssh_settings() -> Result<SshSettings> {
-    let raw = match std::fs::read_to_string(crate::telemetry::settings_path()) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
-        Err(error) => return Err(error.into()),
-    };
-    let settings: crate::telemetry::Settings = serde_json::from_str(&raw)
-        .map_err(|error| crate::error::anyhow!("Cannot read SSH settings: {error}"))?;
-    for options in settings.ssh.hosts.values() {
-        crate::jobs::ssh::validate_host_options(options)?;
-    }
-    Ok(settings.ssh)
-}
-
-pub fn set_ssh_host(host: String, options: SshHostSettings) -> Result<()> {
-    crate::jobs::ssh::validate_host_options(&options)?;
-    crate::telemetry::set_ssh_host(host, options)?;
-    Ok(())
-}
-
-pub fn set_ssh_default(host: Option<String>) -> Result<()> {
-    crate::telemetry::set_ssh_default(host)?;
-    Ok(())
 }

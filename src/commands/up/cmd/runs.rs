@@ -156,7 +156,7 @@ impl Command for Get {
         let store = Store::open()?;
         let run = local::resolve::resolve_run(&store, &id)?;
         if is_terminal_status(&run.status) {
-            if let Err(error) = crate::compute::remove_hf_staging(&run) {
+            if let Err(error) = crate::compute::remove_hf_staging(&run.backend_json) {
                 eprintln!(
                     "orx up: could not remove run {id}'s Hugging Face staging folder: {error:#}"
                 );
@@ -189,7 +189,10 @@ impl Command for Tensorboard {
             let run = local::resolve::resolve_run(&store, &id)?;
             let launch = store
                 .engine_run_state(&run.id)?
-                .and_then(|state| state.launch);
+                .and_then(|state| state.launch)
+                .map(serde_json::from_value::<orx_compute::api::LaunchSpec>)
+                .transpose()
+                .map_err(crate::error::Error::from)?;
             crate::commands::tensorboard::run_dir(&run, launch.as_ref())?.ok_or_else(|| {
                 bad_request(
                     "TensorBoard logs are kept only for local, Slurm, and SSH runs outside a container",
@@ -392,7 +395,7 @@ impl Command for Log {
             .map_err(LogError::Unavailable)?;
         let mut value = serde_json::to_value(&page).map_err(crate::error::Error::from)?;
         if let LogPage::Data { ident, .. } = &page {
-            let kept: Vec<_> = api_v2::kept_log(&api.data_dir, &id)?
+            let kept: Vec<_> = orx_compute::kept::kept_log(&api.data_dir, &id)?
                 .iter()
                 .filter(|range| range.ident == *ident)
                 .map(|range| [range.offset, range.offset + range.len])
@@ -713,7 +716,7 @@ impl Command for TrackioRuns {
         let project = {
             let store = Store::open()?;
             let project = local::resolve::resolve_project(&store, &id)?;
-            local::trackio::project_for(&store, project)?
+            crate::commands::up::compute_settings::tracker(&store, project)?
         };
         let mut runs = local::trackio::project_runs(&state.trackio, project)
             .await
@@ -749,7 +752,7 @@ impl Command for TrackioRunMetrics {
         let project = {
             let store = Store::open()?;
             let project = local::resolve::resolve_project(&store, &id)?;
-            local::trackio::project_for(&store, project)?
+            crate::commands::up::compute_settings::tracker(&store, project)?
         };
         Ok(local::trackio::run_metrics(&cx.app().trackio, &project, run, &[], 48).await)
     }
@@ -790,7 +793,7 @@ impl Command for TrackioMetrics {
             for id in &ids {
                 let run = local::resolve::resolve_run(&store, id)?;
                 let project = local::resolve::resolve_project(&store, &run.project_id)?;
-                trackers.push((run.id, local::trackio::project_for(&store, project)?));
+                trackers.push((run.id, crate::commands::up::compute_settings::tracker(&store, project)?));
             }
             Ok(trackers)
         })

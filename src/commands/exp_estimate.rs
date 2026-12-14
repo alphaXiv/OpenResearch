@@ -6,7 +6,8 @@ use crate::client::SandboxTarget;
 use crate::engine::{estimate, monitor, view};
 use crate::error::{anyhow, Result};
 use crate::local::spend::cost;
-use crate::store::{Per, Quote, Store};
+use crate::store::Store;
+use orx_compute::api::{Per, Quote};
 
 pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
     use crate::commands::up::cmd::experiments::{Estimate, EstimateReply};
@@ -43,7 +44,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
         &mut args.flavor,
     )?;
     let backend = args.backend.get_or_insert_with(|| "local".into()).clone();
-    crate::compute::validate_run_args(&args)?;
+    crate::compute::validate_run_args(&crate::compute::run_spec(&args)?)?;
     let mut parent = None;
     if let Some(id) = &experiment.parent_experiment_id {
         let experiment = store.get_local_experiment(id)?.ok_or_else(|| {
@@ -91,7 +92,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
                 }
             };
             let ran = crate::store::public_backend(&run.backend_json, launch.as_ref());
-            let gpu = launch.as_ref().and_then(|launch| launch.options["gpu"].as_str());
+            let gpu = launch.as_ref().and_then(|launch| launch["options"]["gpu"].as_str());
             let ran_on = match ran["kind"].as_str() {
                 Some(kind) => flags(
                     kind.trim_end_matches("_job"),

@@ -1,120 +1,51 @@
 use crate::store::StoreExt;
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Stdio;
 
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
-use async_trait::async_trait;
-use serde::Serialize;
-
 use crate::error::{anyhow, Result};
-use crate::jobs::BackendDescriptor;
 use crate::local::model::{LocalExperiment, LocalProject};
-use crate::store::{LaunchSpec, Store, StoredRun};
-pub(crate) use orx_system::paths::digest_file;
+use crate::store::Store;
+pub use orx_compute::source::*;
 
-#[derive(Debug, Clone)]
-pub struct SourceSnapshot {
-    pub revision: String,
-    pub digest: String,
-    pub size: u64,
-    pub path: PathBuf,
-    pub ray_package: Option<(String, PathBuf)>,
-}
+pub fn create_snapshot(
+    project: &LocalProject,
+    experiment: &LocalExperiment,
+    include_ray_package: bool,
+) -> Result<SourceSnapshot> {
+    let repo = Path::new(&project.repo_path);
+    let revision = crate::local::git::local_head_sha(repo, &experiment.branch_name)?;
+    let dir = crate::store::data_dir().join("source-snapshots");
+    prepare_snapshot_dir(&dir)?;
 
-impl SourceSnapshot {
-    pub fn create(
-        project: &LocalProject,
-        experiment: &LocalExperiment,
-        include_ray_package: bool,
-    ) -> Result<Self> {
-        let repo = Path::new(&project.repo_path);
-        let revision = crate::local::git::local_head_sha(repo, &experiment.branch_name)?;
-        let dir = crate::store::data_dir().join("source-snapshots");
-        prepare_snapshot_dir(&dir)?;
+    let nonce = uuid::Uuid::new_v4();
+    let tar_tmp = dir.join(format!(".{nonce}.tar"));
+    archive(repo, &revision, "tar", &tar_tmp)?;
+    let (digest, size) = digest_file(&tar_tmp)?;
+    let path = dir.join(format!("{digest}.tar"));
+    install_content_addressed(&tar_tmp, &path, &digest, size)?;
 
-        let nonce = uuid::Uuid::new_v4();
-        let tar_tmp = dir.join(format!(".{nonce}.tar"));
-        archive(repo, &revision, "tar", &tar_tmp)?;
-        let (digest, size) = digest_file(&tar_tmp)?;
-        let path = dir.join(format!("{digest}.tar"));
-        install_content_addressed(&tar_tmp, &path, &digest, size)?;
+    let ray_package = if include_ray_package {
+        let zip_tmp = dir.join(format!(".{nonce}.zip"));
+        archive(repo, &revision, "zip", &zip_tmp)?;
+        let (zip_digest, zip_size) = digest_file(&zip_tmp)?;
+        let zip_path = dir.join(format!("{zip_digest}.zip"));
+        install_content_addressed(&zip_tmp, &zip_path, &zip_digest, zip_size)?;
+        Some((zip_digest, zip_path))
+    } else {
+        None
+    };
 
-        let ray_package = if include_ray_package {
-            let zip_tmp = dir.join(format!(".{nonce}.zip"));
-            archive(repo, &revision, "zip", &zip_tmp)?;
-            let (zip_digest, zip_size) = digest_file(&zip_tmp)?;
-            let zip_path = dir.join(format!("{zip_digest}.zip"));
-            install_content_addressed(&zip_tmp, &zip_path, &zip_digest, zip_size)?;
-            Some((zip_digest, zip_path))
-        } else {
-            None
-        };
-
-        Ok(Self {
-            revision,
-            digest,
-            size,
-            path,
-            ray_package,
-        })
-    }
-
-    pub fn apply_to_descriptor(&self, descriptor: &mut BackendDescriptor) {
-        descriptor.source_digest = Some(self.digest.clone());
-        descriptor.source_path = Some(self.path.to_string_lossy().into_owned());
-        descriptor.source_size = Some(self.size);
-    }
-
-    pub fn from_run(run: &StoredRun, descriptor: &BackendDescriptor) -> Result<Self> {
-        let revision = run
-            .commit_sha
-            .clone()
-            .ok_or_else(|| anyhow!("Run {} has no recorded source revision.", run.id))?;
-        let digest = descriptor
-            .source_digest
-            .clone()
-            .ok_or_else(|| anyhow!("Run {} has no recorded source digest.", run.id))?;
-        let recorded_path = descriptor
-            .source_path
-            .as_deref()
-            .map(PathBuf::from)
-            .ok_or_else(|| anyhow!("Run {} has no recorded source archive.", run.id))?;
-        let path = if recorded_path.is_file() {
-            recorded_path
-        } else {
-            crate::store::data_dir()
-                .join("source-snapshots")
-                .join(format!("{digest}.tar"))
-        };
-        if !path.is_file() {
-            return Err(anyhow!(
-                "Run {} source archive is missing at {}.",
-                run.id,
-                path.display()
-            ));
-        }
-        let size = descriptor
-            .source_size
-            .or_else(|| std::fs::metadata(&path).ok().map(|m| m.len()))
-            .unwrap_or(0);
-        let (actual_digest, actual_size) = digest_file(&path)?;
-        if actual_digest != digest || (size != 0 && actual_size != size) {
-            return Err(anyhow!(
-                "Run {} source archive failed its digest check.",
-                run.id
-            ));
-        }
-        Ok(Self {
-            revision,
-            digest,
-            size,
-            path,
-            ray_package: None,
-        })
-    }
+    Ok(SourceSnapshot {
+        revision,
+        digest,
+        size,
+        path,
+        ray_package,
+    })
 }
 
 fn archive(repo: &Path, revision: &str, format: &str, destination: &Path) -> Result<()> {
@@ -203,541 +134,69 @@ fn restrict_snapshot_file(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn snapshot_script(archive_path: &str, command: &str) -> String {
-    format!(
-        "set -eo pipefail; mkdir -p repo; tar -xf {} -C repo; cd repo; {}",
-        shell_quote(archive_path),
-        command
-    )
-}
-
-pub const TENSORBOARD_LOGDIR: &str = "TENSORBOARD_LOGDIR";
-
-pub const TENSORBOARD_LOGDIR_EXPORT: &str = "export TENSORBOARD_LOGDIR=\"$PWD/tensorboard\";";
-
-pub fn staged_script(command: &str) -> String {
-    format!("set -eo pipefail; cd repo; {command}")
-}
-
-/// Bash runs each line once it has read it, so a command that does not parse fails only after
-/// the source arrived, and the provider's copy still finds the container running.
-pub fn gated_script(archive_path: &str, command: &str) -> String {
-    format!(
-        "set -eo pipefail; mkdir -p \"$(dirname -- {archive})\"; while [ ! -f {ready} ]; do sleep 0.1; done; mkdir -p repo; tar -xf {archive} -C repo; cd repo\n{command}",
-        archive = shell_quote(archive_path),
-        ready = shell_quote(&format!("{archive_path}.ready")),
-    )
-}
-
-fn shell_quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\"'\"'"))
-}
-
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-#[schemars(rename = "BackendCapabilities")]
-pub struct Capabilities {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub remote: bool,
-    pub flavors: bool,
-    pub requires_flavor: bool,
-    pub source_transport: &'static str,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Preflight {
-    pub ready: bool,
-    pub detail: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct StagedSource(pub SourceSnapshot);
-
-#[async_trait]
-// async-trait marks its boxed futures `#[must_use]`; clippy 1.99 flags that generated code.
-#[allow(clippy::double_must_use)]
-pub trait ComputeBackend: Send + Sync {
-    fn capabilities(&self) -> Capabilities;
-    async fn preflight(&self, args: &crate::ExpRunArgs) -> Result<Preflight>;
-    async fn stage_source(
-        &self,
-        project: &LocalProject,
-        experiment: &LocalExperiment,
-    ) -> Result<StagedSource>;
-    async fn prepare(
-        &self,
-        args: &crate::ExpRunArgs,
-        source: &SourceSnapshot,
-        run_id: &str,
-        command: &str,
-    ) -> Result<LaunchSpec>;
-}
-
-pub fn remove_hf_staging(run: &StoredRun) -> Result<()> {
-    let descriptor = BackendDescriptor::from_value(&run.backend_json)?;
-    if !matches!(descriptor.kind.as_str(), "hf_job" | "engine") {
-        return Ok(());
-    }
-    if let (Some(path), Some(digest)) = (descriptor.source_path, descriptor.source_digest) {
-        let staging = Path::new(&path)
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .join(format!("{digest}.hf"));
-        if staging.is_dir() {
-            std::fs::remove_dir_all(staging)?;
-        }
-    }
-    Ok(())
-}
-
 async fn stage_snapshot(
     project: &LocalProject,
     experiment: &LocalExperiment,
     include_ray_package: bool,
-) -> Result<StagedSource> {
+) -> Result<SourceSnapshot> {
     let project = project.clone();
     let experiment = experiment.clone();
-    tokio::task::spawn_blocking(move || {
-        SourceSnapshot::create(&project, &experiment, include_ray_package)
-    })
-    .await
-    .map_err(|error| anyhow!("source snapshot task failed: {error}"))?
-    .map(StagedSource)
+    tokio::task::spawn_blocking(move || create_snapshot(&project, &experiment, include_ray_package))
+        .await
+        .map_err(|error| anyhow!("source snapshot task failed: {error}"))?
 }
 
-fn ready() -> Result<Preflight> {
-    Ok(Preflight {
-        ready: true,
-        detail: None,
-    })
+struct ProjectRepo(std::path::PathBuf);
+
+impl orx_compute::api::Repo for ProjectRepo {
+    fn file_at(&self, revision: &str, path: &str) -> Result<String> {
+        crate::local::git::file_at(&self.0, revision, path)
+    }
 }
 
-macro_rules! backend_adapter {
-    (
-        $name:ident, $id:literal, $label:literal, $remote:literal, $flavors:literal,
-        $requires_flavor:literal, $transport:literal, $ray_package:literal,
-        preflight |$preflight_args:ident| $preflight:expr,
-        prepare |$prepare_args:ident, $source:ident, $run_id:ident, $command:ident| $prepare:expr
-    ) => {
-        pub struct $name;
-
-        #[async_trait]
-        impl ComputeBackend for $name {
-            fn capabilities(&self) -> Capabilities {
-                Capabilities {
-                    id: $id,
-                    label: $label,
-                    remote: $remote,
-                    flavors: $flavors,
-                    requires_flavor: $requires_flavor,
-                    source_transport: $transport,
-                }
-            }
-
-            async fn preflight(&self, args: &crate::ExpRunArgs) -> Result<Preflight> {
-                let $preflight_args = args;
-                $preflight
-            }
-
-            async fn stage_source(
-                &self,
-                project: &LocalProject,
-                experiment: &LocalExperiment,
-            ) -> Result<StagedSource> {
-                stage_snapshot(project, experiment, $ray_package).await
-            }
-
-            async fn prepare(
-                &self,
-                args: &crate::ExpRunArgs,
-                source: &SourceSnapshot,
-                run_id: &str,
-                command: &str,
-            ) -> Result<LaunchSpec> {
-                let $prepare_args = args;
-                let $source = source;
-                let $run_id = run_id;
-                let $command = command;
-                $prepare
-            }
-        }
+pub fn run_spec(args: &crate::ExpRunArgs) -> Result<orx_compute::api::RunSpec> {
+    let store = Store::open()?;
+    let experiment = store.get_local_experiment(&args.exp_id)?;
+    let settings = match &experiment {
+        Some(experiment) => store.project_settings(&experiment.project_id)?,
+        None => Default::default(),
     };
-}
-
-backend_adapter!(
-    LocalCompute,
-    "local",
-    "This machine",
-    false,
-    false,
-    false,
-    "local archive",
-    false,
-    preflight | _args | ready(),
-    prepare | args,
-    _source,
-    _run_id,
-    _command | crate::local::localrun::launch_spec(args, "local_job")
-);
-
-backend_adapter!(
-    TinkerCompute,
-    "tinker",
-    "Tinker",
-    false,
-    false,
-    false,
-    "local controller, remote model compute",
-    false,
-    preflight | _args | {
-        crate::jobs::tinker::resolve_api_key()?;
-        ready()
-    },
-    prepare | args,
-    _source,
-    _run_id,
-    _command | crate::local::localrun::launch_spec(args, "tinker_job")
-);
-
-backend_adapter!(
-    HuggingFaceCompute,
-    "hf",
-    "Hugging Face Jobs",
-    true,
-    true,
-    true,
-    "private job volume",
-    false,
-    preflight | args | {
-        if args.flavor.is_none() {
-            return Ok(not_ready("Hugging Face Jobs requires --flavor."));
-        }
-        let token = crate::jobs::huggingface::resolve_token()?;
-        crate::jobs::huggingface::jobs_namespace(&token).await?;
-        ready()
-    },
-    prepare | args,
-    source,
-    run_id,
-    command | crate::local::hf::launch_spec(args, source, run_id, command).await
-);
-
-backend_adapter!(
-    ModalCompute,
-    "modal",
-    "Modal",
-    true,
-    true,
-    true,
-    "sandbox filesystem",
-    false,
-    preflight | args | {
-        if args.flavor.is_none() {
-            return Ok(not_ready("Modal requires --flavor."));
-        }
-        crate::jobs::modal::preflight(&args.caller_python_overrides).await?;
-        ready()
-    },
-    prepare | args,
-    source,
-    run_id,
-    command | crate::local::modal::launch_spec(args, source, run_id, command)
-);
-
-backend_adapter!(
-    VercelCompute,
-    "vercel",
-    "Vercel Sandbox",
-    true,
-    true,
-    false,
-    "sandbox filesystem",
-    false,
-    preflight | args | {
-        if let Err(error) = crate::jobs::vercel::resolve_flavor(args.flavor.as_deref()) {
-            return Ok(not_ready(error.to_string()));
-        }
-        crate::jobs::vercel::preflight(&args.caller_python_overrides).await?;
-        ready()
-    },
-    prepare | args,
-    source,
-    run_id,
-    command | crate::local::vercel::launch_spec(args, source, run_id, command).await
-);
-
-backend_adapter!(
-    KubernetesCompute,
-    "k8s",
-    "Kubernetes",
-    true,
-    false,
-    false,
-    "kubectl cp",
-    false,
-    preflight | args | {
-        let settings = crate::local::k8s::settings_for(args)?;
-        let check =
-            crate::jobs::kubernetes::preflight(settings.context.as_deref(), &settings.namespace)
-                .await;
-        if !check.kubectl_found || !check.reachable || !check.can_create_jobs {
-            return Ok(not_ready(check.error.as_deref().unwrap_or(
-                "kubectl cannot reach the cluster or create Jobs in the namespace.",
-            )));
-        }
-        if !check.can_patch_jobs {
-            return Ok(not_ready(format!(
-                "kubectl can create Jobs in namespace {} but not patch them, and orx patches a \
-                 run's Job to start its timeout. Allow patching Jobs there, then run again.",
-                settings.namespace
-            )));
-        }
-        ready()
-    },
-    prepare | args,
-    source,
-    run_id,
-    command | crate::local::k8s::launch_spec(args, source, run_id, command).await
-);
-
-backend_adapter!(
-    SshCompute,
-    "ssh",
-    "SSH",
-    true,
-    false,
-    false,
-    "SSH tar stream",
-    false,
-    preflight | _args | ready(),
-    prepare | args,
-    _source,
-    _run_id,
-    command | crate::local::ssh::launch_spec(args, command)
-);
-
-backend_adapter!(
-    SlurmCompute,
-    "slurm",
-    "Slurm",
-    true,
-    false,
-    false,
-    "SSH tar stream",
-    false,
-    preflight | _args | ready(),
-    prepare | args,
-    _source,
-    _run_id,
-    command | crate::local::slurm::launch_spec(args, command)
-);
-
-backend_adapter!(
-    RayCompute,
-    "ray",
-    "Ray Jobs",
-    true,
-    false,
-    false,
-    "working_dir package",
-    true,
-    preflight | _args | {
-        let address = crate::jobs::ray::resolve_address(None);
-        crate::jobs::ray::preflight(&address).await?;
-        ready()
-    },
-    prepare | args,
-    source,
-    run_id,
-    command | crate::local::ray::launch_spec(args, source, run_id, command).await
-);
-
-backend_adapter!(
-    OpenResearchCompute,
-    "openresearch",
-    "OpenResearch",
-    true,
-    true,
-    true,
-    "SSH tar stream",
-    false,
-    preflight | args | {
-        let Some(flavor) = args.flavor.as_deref() else {
-            return Ok(not_ready("OpenResearch requires --flavor."));
-        };
-        let Some(creds) = crate::config::load_credentials().await? else {
-            return Ok(not_ready("OpenResearch requires `orx login`."));
-        };
-        if let crate::client::SandboxTarget::New { gpu, .. } =
-            crate::jobs::openresearch::parse_flavor(flavor, 0, None)?
-        {
-            if let Ok(Ok(catalog)) = tokio::time::timeout(
-                std::time::Duration::from_secs(10),
-                crate::client::list_catalog(&creds),
-            )
-            .await
-            {
-                let mut ids: Vec<_> = catalog.offers.into_iter().map(|o| o.gpu).collect();
-                ids.sort();
-                ids.dedup();
-                if !ids.is_empty() && !ids.contains(&gpu) {
-                    return Ok(not_ready(format!(
-                        "No OpenResearch offers for GPU '{gpu}'. Available now: {}. \
-                         See `orx compute`.",
-                        ids.join(", ")
-                    )));
-                }
-            }
-        }
-        ready()
-    },
-    prepare | args,
-    _source,
-    _run_id,
-    _command | crate::local::openresearch::launch_spec(args).await
-);
-
-pub fn backend(id: &str) -> Result<Box<dyn ComputeBackend>> {
-    match id {
-        "local" => Ok(Box::new(LocalCompute)),
-        "tinker" => Ok(Box::new(TinkerCompute)),
-        "hf" => Ok(Box::new(HuggingFaceCompute)),
-        "modal" => Ok(Box::new(ModalCompute)),
-        "k8s" => Ok(Box::new(KubernetesCompute)),
-        "ssh" => Ok(Box::new(SshCompute)),
-        "slurm" => Ok(Box::new(SlurmCompute)),
-        "ray" => Ok(Box::new(RayCompute)),
-        "vercel" => Ok(Box::new(VercelCompute)),
-        "openresearch" => Ok(Box::new(OpenResearchCompute)),
-        _ => Err(anyhow!("Unknown compute backend '{id}'.")),
-    }
-}
-
-pub fn capabilities() -> Vec<Capabilities> {
-    crate::local::BACKENDS
-        .iter()
-        .filter_map(|id| backend(id).ok())
-        .map(|backend| backend.capabilities())
-        .collect()
-}
-
-pub fn validate_run_args(args: &crate::ExpRunArgs) -> Result<()> {
-    if let Some(timeout) = &args.timeout {
-        match args.backend.as_deref().unwrap_or("local") {
-            "local" | "ssh" => {
-                return Err(anyhow!("--timeout does not apply to this backend."));
-            }
-            "ray" => {
-                return Err(anyhow!("--timeout isn't supported on --backend ray."));
-            }
-            "tinker" => {}
-            _ => {
-                crate::jobs::huggingface::parse_timeout(timeout)?;
-            }
-        }
-    }
-    if (args.container.is_some() || args.no_container) && args.backend.as_deref() != Some("ssh") {
-        return Err(anyhow!(
-            "--container and --no-container only apply with --backend ssh."
-        ));
-    }
-    if args.container.is_some() && args.no_container {
-        return Err(anyhow!("--container conflicts with --no-container."));
-    }
-    if let Some(reference) = &args.container {
-        crate::jobs::ssh::validate_container_reference(reference)?;
-    }
-    if args.backend.as_deref() == Some("ssh") && (args.image.is_some() || args.flavor.is_some()) {
-        return Err(anyhow!("SSH does not support --flavor or --image."));
-    }
-    if args.manifest.is_some() && args.backend.as_deref() != Some("k8s") {
-        return Err(anyhow!("--manifest only applies with --backend k8s."));
-    }
-    if args.host.is_some() && !matches!(args.backend.as_deref(), Some("ssh") | Some("slurm")) {
-        return Err(anyhow!("--host only applies with --backend ssh or slurm."));
-    }
-    if (args.cpus.is_some() || args.mem.is_some()) && args.backend.as_deref() != Some("slurm") {
-        return Err(anyhow!(
-            "--cpus/--mem only apply with --backend slurm. Size other backends with --flavor."
-        ));
-    }
-    if let Some(partition) = &args.partition {
-        if args.backend.as_deref() != Some("slurm") {
-            return Err(anyhow!("--partition only applies with --backend slurm."));
-        }
-        if !partition.split(',').all(|name| {
-            !name.is_empty()
-                && name
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-.".contains(&byte))
-        }) {
-            return Err(anyhow!(
-                "--partition expects names separated by commas (letters, digits, _, - or .)."
-            ));
-        }
-    }
-    let slurm_values = [
-        ("--qos", &args.qos),
-        ("--nodelist", &args.nodelist),
-        ("--constraint", &args.constraint),
-        ("--exclude", &args.exclude),
-    ];
-    for (flag, value) in slurm_values {
-        let Some(value) = value else { continue };
-        if args.backend.as_deref() != Some("slurm") {
-            return Err(anyhow!("{flag} only applies with --backend slurm."));
-        }
-        crate::jobs::slurm::parse_value(flag, value)?;
-    }
-    if !args.sbatch_args.is_empty() && args.backend.as_deref() != Some("slurm") {
-        return Err(anyhow!("--sbatch-arg only applies with --backend slurm."));
-    }
-    for arg in &args.sbatch_args {
-        crate::jobs::slurm::parse_sbatch_arg(arg)?;
-    }
-    if args.cpus == Some(0) {
-        return Err(anyhow!("--cpus must be at least 1."));
-    }
-    if let Some(mem) = &args.mem {
-        crate::jobs::slurm::parse_mem(mem)?;
-    }
-    if args.org.is_some() && args.backend.as_deref() != Some("openresearch") {
-        return Err(anyhow!("--org only applies with --backend openresearch."));
-    }
-    if args.disk.is_some() && args.backend.as_deref() != Some("openresearch") {
-        return Err(anyhow!("--disk only applies with --backend openresearch."));
-    }
-    if args.provider.is_some() && args.backend.as_deref() != Some("openresearch") {
-        return Err(anyhow!(
-            "--provider only applies with --backend openresearch."
-        ));
-    }
-    if args.backend.as_deref() == Some("tinker") {
-        if args.flavor.is_some() {
-            return Err(anyhow!("--backend tinker does not take --flavor."));
-        }
-        if args.image.is_some() {
-            return Err(anyhow!("--image does not apply to --backend tinker."));
-        }
-        if args.timeout.is_some() {
-            return Err(anyhow!("--timeout does not apply to --backend tinker."));
-        }
-    }
-    if let Some(backend) = args.backend.as_deref() {
-        if !crate::local::BACKENDS.contains(&backend) {
-            return Err(anyhow!(
-                "Unknown --backend '{backend}'. Local experiments support: hf (Hugging Face Jobs), \
-                 modal (Modal serverless GPUs), k8s (your Kubernetes cluster), ssh (your own box), \
-                 slurm (your Slurm cluster), ray (a Ray Jobs cluster), \
-                 vercel (Vercel Sandbox microVMs), \
-                 openresearch (an ephemeral OpenResearch box), tinker (local controller with remote model compute), \
-                 local (this machine)."
-            ));
-        }
-    }
-    Ok(())
+    let project = match &experiment {
+        Some(experiment) => store.get_local_project(&experiment.project_id)?,
+        None => None,
+    };
+    Ok(orx_compute::api::RunSpec {
+        experiment_id: args.exp_id.clone(),
+        project_id: experiment.map(|experiment| experiment.project_id),
+        repo: project.map(|project| {
+            std::sync::Arc::new(ProjectRepo(project.repo_path.into()))
+                as std::sync::Arc<dyn orx_compute::api::Repo>
+        }),
+        slurm_account: settings.slurm.account,
+        slurm_partition: settings.slurm.partition,
+        slurm_qos: settings.slurm.qos,
+        k8s_namespace: settings.k8s_namespace,
+        backend: args.backend.clone(),
+        flavor: args.flavor.clone(),
+        org: args.org.clone(),
+        host: args.host.clone(),
+        container: args.container.clone(),
+        no_container: args.no_container,
+        manifest: args.manifest.clone(),
+        image: args.image.clone(),
+        timeout: args.timeout.clone(),
+        cpus: args.cpus,
+        mem: args.mem.clone(),
+        partition: args.partition.clone(),
+        qos: args.qos.clone(),
+        nodelist: args.nodelist.clone(),
+        constraint: args.constraint.clone(),
+        exclude: args.exclude.clone(),
+        sbatch_args: args.sbatch_args.clone(),
+        disk: args.disk,
+        provider: args.provider.clone(),
+        caller_python_overrides: args.caller_python_overrides.clone(),
+    })
 }
 
 pub struct Submission {
@@ -745,7 +204,7 @@ pub struct Submission {
     pub experiment: LocalExperiment,
     pub source: SourceSnapshot,
     pub command: String,
-    pub launch: LaunchSpec,
+    pub launch: orx_compute::api::LaunchSpec,
     pub monitor_config: Option<serde_json::Value>,
     pub telemetry_report: Option<serde_json::Value>,
 }
@@ -755,11 +214,12 @@ where
     F: FnOnce(Submission) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
 {
-    validate_run_args(args)?;
+    let spec = run_spec(args)?;
+    validate_run_args(&spec)?;
     let backend_id = args.backend.as_deref().unwrap_or("local");
     let backend = backend(backend_id)?;
     let store = Store::open()?;
-    let preflight = backend.preflight(args).await?;
+    let preflight = backend.preflight(&spec).await?;
     if !preflight.ready {
         return Err(anyhow!(
             "{}",
@@ -798,9 +258,9 @@ where
     )
     .ok_or_else(|| anyhow!("{}", crate::invocation::no_run_command(&project.id)))?
     .to_string();
-    let source = backend.stage_source(&project, &experiment).await?.0;
+    let source = stage_snapshot(&project, &experiment, backend.ray_package()).await?;
     let run_id = uuid::Uuid::new_v4().to_string();
-    let launch = backend.prepare(args, &source, &run_id, &command).await?;
+    let launch = backend.prepare(&spec, &source, &run_id, &command).await?;
 
     let chat_session = args.chat_session_id.clone();
     let chat_harness = match &chat_session {
@@ -927,11 +387,4 @@ fn run_attribution(
         "attributionReason": reason,
         "status": "failed",
     })
-}
-
-fn not_ready(detail: impl Into<String>) -> Preflight {
-    Preflight {
-        ready: false,
-        detail: Some(detail.into()),
-    }
 }

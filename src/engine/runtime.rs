@@ -1,6 +1,5 @@
 use crate::store::{HostStore, StoreExt};
 use std::collections::HashMap;
-use std::io::{Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
@@ -15,32 +14,19 @@ use super::adapters::openresearch::LegacyTransport;
 use super::adapters::signals::{Host as SignalHost, Next as SignalNext};
 use super::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
 use super::clock::Clock;
-use super::handle::ApiAccount;
 use super::transport::{Auth, Config, HostConn, Prompt, Status};
-use super::{
-    handle_of, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage, Observation, Phase,
-    WatchedRun,
-};
-use crate::commands::up::api_v2::{Commands, KeptRange};
+use super::{handle_of, Backend, Engine, Handle, Observation, Phase, WatchedRun};
+use crate::commands::up::api_v2::Commands;
 use crate::error::{anyhow, bail, Result};
 use crate::jobs::ssh::SshTarget;
 use crate::store::{
-    CollectionKind, LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun,
-    INCOMPLETE_SIGNAL_NOTICE,
+    CollectionKind, RunNotice, Store, StoredRun, SubmittingRun, INCOMPLETE_SIGNAL_NOTICE,
 };
-use orx_host_proto::LogInfo;
+use orx_compute::api::LaunchSpec;
+pub use orx_compute::api::{engine_root, Key, DEFAULT_ROOT, PREPARATION_BUDGET};
 
-const DEFAULT_ROOT: &str = "~/.orx/engine";
-const KEEP_WHOLE: u64 = 1 << 30;
-const KEEP_HEAD: u64 = 64 << 20;
-const KEEP_TAIL: u64 = 256 << 20;
 const COLLECTION_BUDGET: Duration = Duration::from_secs(120);
 const EARLY_COLLECTION_BUDGET: Duration = Duration::from_secs(3);
-pub(super) const PREPARATION_BUDGET: Duration = Duration::from_secs(10 * 60);
-
-pub fn engine_root(remote_root: Option<&str>) -> String {
-    remote_root.map_or_else(|| DEFAULT_ROOT.into(), |root| format!("{root}/engine"))
-}
 
 fn box_alias(target: &SshTarget) -> Result<String> {
     let identity =
@@ -56,109 +42,6 @@ fn box_of(run: &StoredRun) -> Option<String> {
             box_alias(&descriptor.openresearch_ssh_target()?).ok()
         }
         _ => None,
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) enum Key {
-    Ssh {
-        host: String,
-        root: String,
-    },
-    Slurm {
-        host: String,
-        root: String,
-    },
-    Local,
-    Api {
-        provider: String,
-        account: ApiAccount,
-    },
-    OpenResearch {
-        rental: Option<String>,
-    },
-}
-
-impl Key {
-    fn of_kind(
-        kind: &str,
-        target: Option<String>,
-        root: String,
-        context: Option<String>,
-    ) -> Result<Self> {
-        let required_target = || {
-            target
-                .clone()
-                .ok_or_else(|| anyhow!("The {kind} run has no target"))
-        };
-        Ok(match kind {
-            "ssh_job" => Self::Ssh {
-                host: required_target()?,
-                root,
-            },
-            "slurm_job" => Self::Slurm {
-                host: required_target()?,
-                root,
-            },
-            "local_job" | "tinker_job" => Self::Local,
-            "openresearch_job" => Self::OpenResearch { rental: None },
-            kind => {
-                api::provider(kind)?;
-                Self::Api {
-                    provider: kind.into(),
-                    account: ApiAccount { target, context },
-                }
-            }
-        })
-    }
-
-    fn of_launch(launch: &LaunchSpec) -> Result<Self> {
-        let root = launch.options["root"].as_str().unwrap_or(DEFAULT_ROOT);
-        let context = launch.options["context"].as_str().map(str::to_owned);
-        Self::of_kind(&launch.kind, launch.target.clone(), root.into(), context)
-    }
-
-    pub(super) fn of_handle(handle: &Handle) -> Result<Self> {
-        Ok(match handle {
-            Handle::OpenResearch { descriptor } => Self::OpenResearch {
-                rental: descriptor.job_id.clone(),
-            },
-            Handle::Ssh { host, root } => Self::Ssh {
-                host: host.clone(),
-                root: root.clone(),
-            },
-            Handle::Slurm { host, root, .. } => Self::Slurm {
-                host: host.clone(),
-                root: root.clone(),
-            },
-            Handle::Local { .. } | Handle::Tinker { .. } => Self::Local,
-            Handle::Api {
-                provider, account, ..
-            } => Self::Api {
-                provider: provider.clone(),
-                account: account.clone(),
-            },
-            Handle::Legacy { descriptor } if descriptor.kind == "openresearch_job" => {
-                Self::OpenResearch {
-                    rental: descriptor.job_id.clone(),
-                }
-            }
-            Handle::Legacy { descriptor } => Self::of_kind(
-                &descriptor.kind,
-                descriptor.namespace.clone(),
-                engine_root(descriptor.remote_root.as_deref()),
-                descriptor.context.clone(),
-            )?,
-        })
-    }
-
-    fn budget(&self) -> Duration {
-        match self {
-            Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
-            Self::Api { provider, .. } if provider == "k8s_job" => Duration::from_secs(25),
-            Self::Local => crate::config::paced(Duration::from_secs(1)),
-            _ => Duration::from_secs(10),
-        }
     }
 }
 
@@ -329,12 +212,12 @@ impl Runtime {
             Key::Slurm { .. } => Arc::new(Slurm::new(self.ssh(key)?, clock)),
             Key::Local => Arc::new(Local::new(self.data_dir.join("local-runs"))),
             Key::Api { provider, account } => {
-                (api::provider(provider)?.build)(account, clock, spools)?
+                (api::provider(provider)?.build)(account, clock, spools, self.engine.clone())?
             }
             Key::OpenResearch { .. } => {
                 let me = self.me.clone();
                 Arc::new(openresearch::OpenResearch::new(
-                    self.engine.clone(),
+                    self.engine.clone() as Arc<dyn orx_compute::api::RunBook>,
                     Arc::new(move |target: &SshTarget| {
                         me.upgrade()
                             .ok_or_else(|| anyhow!("The run engine stopped"))?
@@ -357,6 +240,8 @@ impl Runtime {
             .store()?
             .engine_run_state(&run.id)?
             .and_then(|state| state.launch)
+            .map(serde_json::from_value::<LaunchSpec>)
+            .transpose()?
             .ok_or_else(|| anyhow!("Run {} has neither a handle nor a launch intent", run.id))?;
         Key::of_launch(&launch)
     }
@@ -636,7 +521,11 @@ impl Runtime {
             let launch = match self
                 .store()
                 .and_then(|store| store.unpriced_launch(&run.id))
-            {
+                .and_then(|launch| {
+                    Ok(launch
+                        .map(serde_json::from_value::<LaunchSpec>)
+                        .transpose()?)
+                }) {
                 Ok(Some(launch)) => launch,
                 Ok(None) => continue,
                 Err(error) => {
@@ -700,7 +589,13 @@ impl Runtime {
             let priced = async {
                 let (run, launch) = {
                     let store = self.store()?;
-                    (store.get_run(&run_id)?, store.unpriced_launch(&run_id)?)
+                    let launch = store.unpriced_launch(&run_id)?;
+                    (
+                        store.get_run(&run_id)?,
+                        launch
+                            .map(serde_json::from_value::<LaunchSpec>)
+                            .transpose()?,
+                    )
                 };
                 let (Some(run), Some(launch)) = (run, launch) else {
                     return Ok(());
@@ -1017,7 +912,7 @@ impl Runtime {
         let desired = || self.store()?.run_patterns(&run.id);
         let config = desired()?;
         let pass = async {
-            if crate::commands::up::api_v2::kept_log(&self.data_dir, &run.id)?
+            if orx_compute::kept::kept_log(&self.data_dir, &run.id)?
                 .iter()
                 .all(|range| range.len == 0)
             {
@@ -1093,7 +988,7 @@ impl Runtime {
         let mut contended = 0;
         loop {
             let held = self.held_signals(&run.id);
-            let kept = crate::commands::up::api_v2::kept_log(&self.data_dir, &run.id)?;
+            let kept = orx_compute::kept::kept_log(&self.data_dir, &run.id)?;
             let now = self.engine.clock.wall_ms();
             let next = super::adapters::signals::decide(
                 released,
@@ -1175,7 +1070,11 @@ impl Runtime {
         ) {
             SignalHost::Gone(format!("The machine that ran {} was released", run.id))
         } else {
-            match tokio::time::timeout(EARLY_COLLECTION_BUDGET, Self::log_info(backend, run)).await
+            match tokio::time::timeout(
+                EARLY_COLLECTION_BUDGET,
+                orx_compute::kept::log_info(backend, run),
+            )
+            .await
             {
                 Ok(Ok(Some(_))) => SignalHost::Has,
                 Ok(Ok(None)) => {
@@ -1333,7 +1232,7 @@ impl Runtime {
         let mut progressed = false;
         let collected = async {
             backend.drain_log(run).await?;
-            Self::collect_log(&self.data_dir, backend, run, &mut progressed).await
+            orx_compute::kept::collect_log(&self.data_dir, backend, run, &mut progressed).await
         };
         match tokio::time::timeout(budget, collected).await {
             Ok(result) => result?,
@@ -1341,151 +1240,6 @@ impl Runtime {
             Err(_) => bail!("timed out without keeping more log bytes"),
         }
         Ok(true)
-    }
-
-    pub(crate) async fn collect_log(
-        data_dir: &Path,
-        backend: &dyn Backend,
-        run: &WatchedRun,
-        progressed: &mut bool,
-    ) -> Result<()> {
-        let Some(info) = Self::log_info(backend, run).await? else {
-            return Ok(());
-        };
-        let ident = info.ident;
-        let directory = data_dir.join("run-logs");
-        for suffix in ["log", "tail.log"] {
-            let part = directory.join(format!("{}.{suffix}.part", run.id));
-            let marker = directory.join(format!("{}.{suffix}.part.json", run.id));
-            let obsolete = std::fs::read(&marker)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<(FileIdent, u64, u64)>(&bytes).ok())
-                .is_some_and(|(generation, _, _)| generation != ident);
-            if obsolete {
-                for path in [part, marker] {
-                    match std::fs::remove_file(path) {
-                        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                            return Err(error.into());
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        }
-        let kept = crate::commands::up::api_v2::kept_ranges(data_dir, &run.id)?;
-        if kept.last().is_some_and(|last| {
-            last.eof && last.ident == ident && last.offset + last.len == info.len
-        }) {
-            return Ok(());
-        }
-        let ranges = if info.len > KEEP_WHOLE {
-            vec![
-                (0, KEEP_HEAD, "log"),
-                (info.len - KEEP_TAIL, info.len, "tail.log"),
-            ]
-        } else {
-            vec![(0, info.len, "log")]
-        };
-        let last = ranges.len() - 1;
-        std::fs::create_dir_all(&directory)?;
-        for (index, (start, end, suffix)) in ranges.into_iter().enumerate() {
-            let path = directory.join(format!("{}.{suffix}", run.id));
-            let part = directory.join(format!("{}.{suffix}.part", run.id));
-            let marker = directory.join(format!("{}.{suffix}.part.json", run.id));
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .truncate(false)
-                .write(true)
-                .open(&part)?;
-            let recorded = std::fs::read(&marker)
-                .ok()
-                .and_then(|bytes| serde_json::from_slice::<(FileIdent, u64, u64)>(&bytes).ok())
-                .filter(|(kept, at, synced)| {
-                    *kept == ident && *at == start && *synced <= end - start
-                });
-            let synced = recorded.map_or(0, |(_, _, synced)| synced);
-            let synced = synced.min(file.metadata()?.len());
-            file.set_len(synced)?;
-            file.seek(SeekFrom::Start(synced))?;
-            let mut cursor = start + synced;
-            let mut eof;
-            loop {
-                let range = ByteRange {
-                    start: cursor,
-                    end: end.min(cursor + orx_host_proto::MAX_PAGE_LEN),
-                };
-                match backend
-                    .read_log(run, LogFile::Log, range, Some(&ident))
-                    .await?
-                {
-                    LogPage::Data {
-                        start: at,
-                        bytes,
-                        eof: at_end,
-                        ..
-                    } if at == cursor => {
-                        if !bytes.is_empty() {
-                            std::io::Write::write_all(&mut file, &bytes)?;
-                            file.sync_data()?;
-                            cursor += bytes.len() as u64;
-                            let progress = serde_json::to_vec(&(&ident, start, cursor - start))?;
-                            crate::local::git::atomic_write_with_mode(
-                                &marker,
-                                &progress,
-                                Some(0o600),
-                            )?;
-                            *progressed = true;
-                        }
-                        eof = at_end;
-                    }
-                    page => bail!("The log changed during collection: {page:?}"),
-                }
-                if cursor >= end || eof {
-                    break;
-                }
-            }
-            if cursor < end {
-                bail!("The log ended at byte {cursor} of {end}");
-            }
-            drop(file);
-            std::fs::rename(&part, &path)?;
-            let mut kept = crate::commands::up::api_v2::kept_ranges(data_dir, &run.id)?;
-            kept.retain(|range| {
-                range.ident == ident
-                    && range.file != path
-                    && (index != last || range.offset < start)
-            });
-            for range in &mut kept {
-                range.eof = false;
-            }
-            kept.push(KeptRange {
-                offset: start,
-                len: cursor - start,
-                file: path,
-                ident: ident.clone(),
-                eof: index == last && eof,
-            });
-            kept.sort_by_key(|range| range.offset);
-            crate::commands::up::api_v2::keep_ranges(data_dir, &run.id, kept)?;
-            match std::fs::remove_file(&marker) {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(error.into())
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
-    async fn log_info(backend: &dyn Backend, run: &WatchedRun) -> Result<Option<LogInfo>> {
-        let probe = ByteRange {
-            start: u64::MAX - 1,
-            end: u64::MAX,
-        };
-        match backend.read_log(run, LogFile::Log, probe, None).await? {
-            LogPage::Reset { info } => Ok(info),
-            LogPage::Data { .. } => bail!("The host answered a length probe with data"),
-        }
     }
 
     fn host_key(host: &str, slurm: bool) -> Result<Key> {
@@ -1544,6 +1298,7 @@ impl Commands for Runtime {
                 ]))?
                 .as_slice(),
             ));
+            let launch = serde_json::to_value(&submission.launch)?;
             self.engine.insert(SubmittingRun {
                 id: &submission.run_id,
                 experiment_id: &submission.experiment.id,
@@ -1559,7 +1314,7 @@ impl Commands for Runtime {
                 chat_session_id: chat_session.as_deref(),
                 spec_digest: &digest,
                 monitor_config: submission.monitor_config.as_ref(),
-                launch: &submission.launch,
+                launch: &launch,
                 telemetry_report: submission.telemetry_report.as_ref(),
             })?;
             drop(admission);

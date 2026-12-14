@@ -29,18 +29,20 @@ mod ui_state;
 mod usage_limits;
 mod watch;
 pub use acp::AcpSessionState;
-pub use artifacts::{log_path, OrphanPass, RunFiles, ORPHAN_PASS_BUDGET};
+pub use artifacts::{OrphanPass, RunFiles, ORPHAN_PASS_BUDGET};
 pub use artifacts::{RUN_ARTIFACTS_POLL, RUN_ARTIFACTS_WAIT};
 pub use chat_runs::RunDismissal;
 pub use chat_subscriptions::{ReadyChatSubscription, ToldEvent};
 pub use chats::{ChatProjectMove, StoredChatSession};
 pub use collections::CollectionKind;
-pub use costs::{BilledRun, Per, Quote};
+pub use costs::BilledRun;
 pub use data_dir::{
     acquire_data_dir_move_lock, acquire_data_dir_read_lock, claim_owner, is_owner,
     lifecycle_lock_path_in, open_lifecycle_lock, open_lifecycle_lock_at, open_lifecycle_lock_in,
 };
-pub use data_dir::{data_dir, data_dir_source, default_data_dir, human_bytes, DataDirSource};
+pub use data_dir::{
+    data_dir, data_dir_source, default_data_dir, human_bytes, log_path, DataDirSource,
+};
 pub use env::ProjectEnvVar;
 pub use experiments::{etag, stored_patterns};
 pub use flags::{
@@ -56,8 +58,8 @@ pub use open::{is_db_locked, IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE
 pub use projects::{ComputeDefault, OverleafLink, ProjectSettings, SlurmDefaults};
 pub use report::{ChatReport, ReportOutcome, ReportTaken};
 pub use runs::{
-    is_terminal_status, public_backend, Contact, EngineRunState, LaunchSpec, NotifyCursor, Phase,
-    StopBy, StopContext, StoredRun, SubmissionFence, SubmitterIdentity, SubmittingRun,
+    is_terminal_status, public_backend, Contact, EngineRunState, NotifyCursor, Phase, StopBy,
+    StopContext, StoredRun, SubmissionFence, SubmitterIdentity, SubmittingRun,
 };
 pub use runs::{AfterQuit, PendingWork};
 pub use swarm::{

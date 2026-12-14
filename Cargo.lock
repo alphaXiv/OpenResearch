@@ -2885,6 +2885,7 @@ dependencies = [
  "objc2-web-kit",
  "once_cell",
  "orx-account",
+ "orx-compute",
  "orx-host",
  "orx-host-proto",
  "orx-keep",
@@ -2976,6 +2977,35 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "zip",
+]
+
+[[package]]
+name = "orx-compute"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "fd-lock",
+ "futures",
+ "libc",
+ "orx-account",
+ "orx-host",
+ "orx-host-proto",
+ "orx-remote",
+ "orx-signals",
+ "orx-system",
+ "reqwest",
+ "rusqlite",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.2",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

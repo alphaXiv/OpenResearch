@@ -1,8 +1,8 @@
 use super::clock::backoff;
 use super::reconcile::{is_tombstone, Change, ABANDONED};
 use super::{
-    handle_of, phase_of, process, Backend, Engine, Fence, Handle, LaunchError, Phase, Recovery,
-    RunIntent,
+    contact, handle_of, intent, phase_of, process, Backend, Engine, Fence, Handle, LaunchError,
+    Phase, Recovery,
 };
 use crate::error::Result;
 use crate::store::{Contact, EngineRunState, SubmissionFence, SubmittingRun};
@@ -66,10 +66,10 @@ impl Engine {
             return Ok(None);
         }
         let (run, state) = self.load(run_id)?;
-        let intent = RunIntent::new(run, &state)?;
+        let intent = intent(&run, &state)?;
         let fence = Fence {
             store: &self.store,
-            run_id,
+            run: &run,
             attempt,
             taken_at,
         };
@@ -82,7 +82,8 @@ impl Engine {
                     end_attempt(attempt, phase, state, Some(reason.clone()))
                 })?;
             }
-            Err(LaunchError::Blocked { contact }) => {
+            Err(LaunchError::Blocked { contact: blocked }) => {
+                let contact = contact(blocked);
                 let cleared = self.store().clear_submission_fence(run_id, attempt)?;
                 self.commit(run_id, |phase, state| {
                     if cleared
@@ -163,17 +164,14 @@ impl Engine {
                     return self.unknown(run_id, "The previous submitter could not be stopped.");
                 }
             }
-            let intent = RunIntent::new(run, &state)?;
+            let intent = intent(&run, &state)?;
             let recovery_fence = Fence {
                 store: &self.store,
-                run_id,
+                run: &run,
                 attempt,
                 taken_at: fence.taken_at,
             };
-            match backend
-                .recover_with_cancel(&intent, &|| recovery_fence.cancelled())
-                .await
-            {
+            match backend.recover(&intent, &recovery_fence).await {
                 Recovery::Found(handle) => {
                     return self.found(backend, run_id, attempt, handle).await
                 }
@@ -191,14 +189,15 @@ impl Engine {
                         None => Ok(()),
                     };
                 }
-                Recovery::Blocked { contact } => {
+                Recovery::Blocked { contact: blocked } => {
+                    let contact = contact(blocked);
                     return self.commit(run_id, |phase, state| {
                         if is_tombstone(phase, &state.contact) {
                             Change::default()
                         } else {
                             Change::contact(contact.clone())
                         }
-                    })
+                    });
                 }
                 Recovery::Unknown { detail } => {
                     let detail = match launch_error {

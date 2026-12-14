@@ -1,5 +1,7 @@
 use std::time::{Duration, Instant};
 
+pub const SOURCE_IDLE_MINUTES: i64 = 60;
+
 pub const CLOCK_JUMP: Duration = Duration::from_secs(30);
 
 const BACKOFF: [Duration; 5] = [
@@ -98,4 +100,45 @@ pub fn iso8601_utc(ms: i64) -> String {
     let year = if m <= 2 { y + 1 } else { y };
 
     format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}.{millis:03}Z")
+}
+
+pub fn parse_iso_ms(stamp: &str) -> Option<i64> {
+    let (date, rest) = stamp.split_once('T')?;
+    let mut date = date.split('-');
+    let (year, month, day) = (
+        date.next()?.parse::<i64>().ok()?,
+        date.next()?.parse::<i64>().ok()?,
+        date.next()?.parse::<i64>().ok()?,
+    );
+    let time = rest.strip_suffix('Z').unwrap_or(rest);
+    let (time, millis) = match time.split_once('.') {
+        Some((time, fraction)) => {
+            let digits: String = fraction.chars().take(3).collect();
+            if !fraction.chars().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            (time, format!("{digits:0<3}").parse::<i64>().ok()?)
+        }
+        None => (time, 0),
+    };
+    if !time.chars().all(|c| c.is_ascii_digit() || c == ':') {
+        return None;
+    }
+    let mut time = time.split(':');
+    let (hour, minute, second) = (
+        time.next()?.parse::<i64>().ok()?,
+        time.next()?.parse::<i64>().ok()?,
+        time.next()?.parse::<i64>().ok()?,
+    );
+    let days = days_from_civil(year, month, day);
+    Some(((days * 24 + hour) * 60 + minute) * 60_000 + second * 1000 + millis)
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = year - i64::from(month <= 2);
+    let era = year.div_euclid(400);
+    let year_of_era = year - era * 400;
+    let day_of_year = (153 * (month + if month > 2 { -3 } else { 9 }) + 2) / 5 + day - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }

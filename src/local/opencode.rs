@@ -68,12 +68,6 @@ pub fn find_opencode() -> Result<PathBuf> {
         .ok_or_else(not_found)
 }
 
-pub(crate) fn free_port() -> Result<u16> {
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
-        .map_err(|e| anyhow!("Could not pick a free port: {e}"))?;
-    Ok(listener.local_addr()?.port())
-}
-
 pub fn agent_log_path() -> PathBuf {
     store::data_dir().join("agent-opencode.log")
 }

@@ -2346,3 +2346,17 @@ pub(crate) async fn check(
     value["ready"] = json!(ready);
     Ok(value)
 }
+
+pub(crate) fn tracker(
+    store: &Store,
+    project: crate::local::model::LocalProject,
+) -> Result<crate::local::trackio::ProjectTracker> {
+    let variables = store.project_env(&project.id)?;
+    Ok(crate::local::trackio::project_for(
+        project.slug,
+        variables
+            .into_iter()
+            .map(|var| (var.key, var.value))
+            .collect(),
+    ))
+}

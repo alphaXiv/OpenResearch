@@ -1450,7 +1450,7 @@ pub(crate) fn write_settings(repo: &std::path::Path, plan: bool) -> Result<PathB
         "type": "command",
         "command": format!(
             "{} plan-gate",
-            crate::jobs::ssh::sh_quote(&orx.to_string_lossy())
+            crate::local::shell_env::sh_quote(&orx.to_string_lossy())
         ),
     }]);
     let mut hooks = Vec::new();
