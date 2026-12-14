@@ -6,4 +6,3 @@ mod legacy_upgrade;
 
 pub(crate) use ext::{Reports, StoreExt};
 pub(crate) use import::{not_a_database, remove_with_sidecars};
-pub(crate) use orx_remote::transport::HostStore;

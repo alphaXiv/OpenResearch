@@ -1,7 +1,7 @@
 use crate::commands::up::cmd::ApiErrorResponse as _;
-use crate::store::{HostStore, StoreExt};
+use crate::store::StoreExt;
 use crate::telemetry::UpLaunchModeExt as _;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::convert::Infallible;
 use std::io::IsTerminal as _;
 use std::net::SocketAddr;
@@ -16,7 +16,6 @@ use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
@@ -347,11 +346,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.data_dir_gate.clone(),
     ));
     runtime.start();
-    tokio::spawn(reclaim_orphaned_run_artifacts(
+    tokio::spawn(orx_runs::reclaim::reclaim_orphaned_run_artifacts(
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
-    tokio::spawn(reclaim_remote_run_dirs(
+    tokio::spawn(orx_runs::reclaim::reclaim_remote_run_dirs(
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
@@ -2179,135 +2178,6 @@ impl axum::body::HttpBody for ActiveBody {
     }
 }
 
-const ORPHANED_RUN_SCAN_INTERVAL: Duration = Duration::from_secs(60);
-const REMOTE_CLEANUP_INTERVAL: Duration = Duration::from_secs(60);
-
-async fn reclaim_orphaned_run_artifacts(
-    moving: Arc<AtomicBool>,
-    gate: Arc<tokio::sync::Mutex<()>>,
-) {
-    tokio::time::sleep(Duration::from_secs(5)).await;
-    let mut reported = HashSet::new();
-    loop {
-        let mut more = false;
-        if !moving.load(Ordering::SeqCst) {
-            let _gate = gate.lock().await;
-            if !moving.load(Ordering::SeqCst) {
-                match tokio::task::spawn_blocking(|| {
-                    Store::open()?.cleanup_orphaned_run_artifacts()
-                })
-                .await
-                {
-                    Ok(Ok(pass)) => {
-                        more = pass.more;
-                        for (run_id, error) in pass.kept {
-                            if reported.insert(run_id.clone()) {
-                                eprintln!("orx up: keeping run artifacts for {run_id}: {error}");
-                            }
-                        }
-                    }
-                    Ok(Err(error)) => {
-                        eprintln!("orx up: could not clean orphaned run artifacts: {error}")
-                    }
-                    Err(error) => {
-                        eprintln!("orx up: orphaned run artifact cleanup failed: {error}")
-                    }
-                }
-                let sweeps = [
-                    (
-                        "chat attachments",
-                        Store::cleanup_orphaned_chat_attachments as fn(&Store) -> Result<bool>,
-                    ),
-                    (
-                        "native chat history",
-                        Store::cleanup_orphaned_native_sessions,
-                    ),
-                ];
-                for (label, sweep) in sweeps {
-                    match tokio::task::spawn_blocking(move || sweep(&Store::open()?)).await {
-                        Ok(Ok(left)) => more |= left,
-                        Ok(Err(error)) => {
-                            if reported.insert(format!("{label}: {error}")) {
-                                eprintln!("orx up: could not clean orphaned {label}: {error}");
-                            }
-                        }
-                        Err(error) => eprintln!("orx up: orphaned {label} cleanup failed: {error}"),
-                    }
-                }
-            }
-        }
-        let pause = if more {
-            Duration::from_secs(1)
-        } else {
-            ORPHANED_RUN_SCAN_INTERVAL
-        };
-        tokio::time::sleep(pause).await;
-    }
-}
-
-pub(crate) async fn with_gated_store<T: Send + 'static>(
-    moving: &AtomicBool,
-    gate: &tokio::sync::Mutex<()>,
-    f: impl FnOnce(&Store) -> Result<T> + Send + 'static,
-) -> Option<Result<T>> {
-    if moving.load(Ordering::SeqCst) {
-        return None;
-    }
-    let _gate = gate.lock().await;
-    if moving.load(Ordering::SeqCst) {
-        return None;
-    }
-    Some(
-        tokio::task::spawn_blocking(move || f(&Store::open()?))
-            .await
-            .unwrap_or_else(|error| Err(anyhow!("store task failed: {error}"))),
-    )
-}
-
-async fn reclaim_remote_run_dirs(moving: Arc<AtomicBool>, gate: Arc<tokio::sync::Mutex<()>>) {
-    tokio::time::sleep(Duration::from_secs(30)).await;
-    let mut reported = HashSet::new();
-    let mut plan_error = None;
-    let mut report = |failures: Vec<(String, String)>| {
-        for (run_id, error) in failures {
-            if reported.insert(run_id.clone()) {
-                eprintln!("orx up: remote cleanup for run {run_id}: {error}");
-            }
-        }
-    };
-    loop {
-        match with_gated_store(&moving, &gate, local::remote_cleanup::plan).await {
-            Some(Ok((batches, rejected))) => {
-                plan_error = None;
-                report(rejected);
-                if !batches.is_empty() {
-                    let results = local::remote_cleanup::clean(batches, &moving, &gate).await;
-                    match with_gated_store(&moving, &gate, move |store| {
-                        local::remote_cleanup::record(store, results)
-                    })
-                    .await
-                    {
-                        Some(Ok(failures)) => report(failures),
-                        Some(Err(error)) => {
-                            eprintln!("orx up: could not record remote cleanup: {error}")
-                        }
-                        None => {}
-                    }
-                }
-            }
-            Some(Err(error)) => {
-                let error = error.to_string();
-                if plan_error.as_ref() != Some(&error) {
-                    eprintln!("orx up: could not plan remote cleanup: {error}");
-                    plan_error = Some(error);
-                }
-            }
-            None => {}
-        }
-        tokio::time::sleep(REMOTE_CLEANUP_INTERVAL).await;
-    }
-}
-
 fn spawn_restart_when_idle(state: AppState) {
     tokio::spawn(async move {
         loop {
@@ -2844,11 +2714,7 @@ struct EventCursor {
     projects: HashMap<String, i64>,
     experiments: HashMap<String, i64>,
     files: HashMap<String, u64>,
-    runs: HashMap<String, String>,
-    tailed: HashSet<String>,
-    followed: HashMap<String, Box<dyn Send>>,
-    log_offsets: HashMap<String, u64>,
-    log_generations: HashMap<String, String>,
+    runs: orx_runs::feed::RunFeed,
     chat_shown_runs: Option<Value>,
     update: Option<updates::UpdateStatus>,
     update_sampled_at: Option<std::time::Instant>,
@@ -2963,7 +2829,7 @@ fn ui_event(event: UiEvent) -> Event {
 }
 
 fn page_event(event: PageEvent) -> Event {
-    let (name, data) = event.into_parts();
+    let (name, data) = orx_turns::event::parts(&event);
     Event::default().event(name).data(data.to_string())
 }
 
@@ -3001,18 +2867,9 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
         }
     }
 
-    let mut log_budget: u64 = 2_000_000;
-    let tailed: Vec<String> = cursor.tailed.iter().cloned().collect();
-    for run_id in tailed {
-        let delta = push_log_delta(&run_id, cursor, &mut out, &mut log_budget);
-        let live = cursor
-            .runs
-            .get(&run_id)
-            .is_some_and(|status| !is_terminal_status(status));
-        if !live && !delta {
-            cursor.tailed.remove(&run_id);
-        }
-    }
+    let mut logs = Vec::new();
+    cursor.runs.tail(&mut logs);
+    out.extend(logs.into_iter().map(page_event));
     push_chat_run_events(store, cursor, &mut out)?;
     if let Some(update) = sampled_update {
         cursor.update = Some(update);
@@ -3038,63 +2895,11 @@ fn run_events(
     cursor: &mut EventCursor,
     event: Option<crate::engine::bus::RunEvent>,
 ) -> Result<Vec<Event>> {
-    use crate::engine::bus::RunEvent;
-    let first = event.is_none() && cursor.runs.is_empty();
-    let runs = match &event {
-        None => store.list_runs(200)?,
-        Some(RunEvent::Changed { run_id, .. } | RunEvent::LogCollection { run_id }) => {
-            store.get_run(run_id)?.into_iter().collect()
-        }
-        Some(RunEvent::Host { alias, root, state }) => {
-            return Ok(vec![page_event(PageEvent::HostUpdated(api_v2::host_view(
-                store, alias, root, state,
-            )?))])
-        }
-        Some(RunEvent::Monitor { run_id, .. }) => {
-            let Some(run) = store.get_run(run_id)? else {
-                return Ok(Vec::new());
-            };
-            return Ok(vec![page_event(PageEvent::RunUpdated {
-                run: json!(ApiRun::new(store, &run)?),
-            })]);
-        }
-        Some(RunEvent::Grew { .. } | RunEvent::Notices { .. } | RunEvent::FlagReview { .. }) => {
-            return Ok(Vec::new())
-        }
-    };
-    let mut out = Vec::new();
-    if event.is_none() {
-        for (alias, root, state) in store.host_roots()? {
-            out.push(page_event(PageEvent::HostUpdated(api_v2::host_view(
-                store, &alias, &root, &state,
-            )?)));
-        }
+    let (events, listed) = cursor.runs.changed(store, event)?;
+    let mut out: Vec<Event> = events.into_iter().map(page_event).collect();
+    if listed {
+        push_chat_run_events(store, cursor, &mut out)?;
     }
-    for run in runs {
-        if !cursor.runs.contains_key(&run.id) {
-            let start = if first && is_terminal_status(&run.status) {
-                log_size(&run.id)
-            } else {
-                0
-            };
-            cursor.log_offsets.insert(run.id.clone(), start);
-        }
-        cursor.runs.insert(run.id.clone(), run.status.clone());
-        cursor.tailed.insert(run.id.clone());
-        if crate::engine::is_engine_row(&run) && !is_terminal_status(&run.status) {
-            if !cursor.followed.contains_key(&run.id) {
-                if let Ok(follow) = api_v2::follow_log(&run.id) {
-                    cursor.followed.insert(run.id.clone(), follow);
-                }
-            }
-        } else {
-            cursor.followed.remove(&run.id);
-        }
-        out.push(page_event(PageEvent::RunUpdated {
-            run: json!(ApiRun::new(store, &run)?),
-        }));
-    }
-    push_chat_run_events(store, cursor, &mut out)?;
     Ok(out)
 }
 
@@ -3111,44 +2916,6 @@ fn push_experiment_events(
         }
     }
     Ok(())
-}
-
-fn push_log_delta(
-    run_id: &str,
-    cursor: &mut EventCursor,
-    out: &mut Vec<Event>,
-    budget: &mut u64,
-) -> bool {
-    let offset = *cursor.log_offsets.entry(run_id.to_owned()).or_insert(0);
-    let expected = cursor.log_generations.get(run_id).map(String::as_str);
-    let Ok(snapshot) = crate::jobs::ssh::service::logs::read(run_id, offset, *budget, expected)
-    else {
-        return false;
-    };
-    let reset = expected.is_some_and(|generation| generation != snapshot.generation)
-        || snapshot.offset != offset;
-    if snapshot.bytes.is_empty() && !reset {
-        return false;
-    }
-    *budget -= snapshot.bytes.len() as u64;
-    cursor.log_offsets.insert(
-        run_id.to_owned(),
-        snapshot.offset + snapshot.bytes.len() as u64,
-    );
-    cursor
-        .log_generations
-        .insert(run_id.to_owned(), snapshot.generation.clone());
-    out.push(page_event(PageEvent::RunLog {
-        run_id: run_id.to_owned(),
-        data_base64: base64::engine::general_purpose::STANDARD.encode(&snapshot.bytes),
-        offset: snapshot.offset,
-        generation: Some(snapshot.generation),
-    }));
-    true
-}
-
-fn log_size(run_id: &str) -> u64 {
-    crate::jobs::ssh::service::logs::read(run_id, 0, 0, None).map_or(0, |snapshot| snapshot.size)
 }
 
 #[derive(rust_embed::RustEmbed)]

@@ -1,7 +1,7 @@
 use crate::error::Result;
 
 pub use orx_account::config::*;
-pub use orx_compute::config::{ssh_config, ssh_settings};
+pub use orx_compute::config::ssh_config;
 
 #[cfg(desktop_app)]
 pub fn desktop_zoom_percent() -> i32 {

@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use crate::error::Result;
 use crate::jobs::ssh::cleanup::{self, Outcome, RemoteRun, SourceCache};
 use crate::jobs::BackendDescriptor;
-use crate::store::{Store, StoreExt};
+use crate::store::{RunStoreExt as _, Store};
 
 const BATCH: usize = 50;
 
@@ -23,7 +23,7 @@ pub struct HostResult {
 }
 
 pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
-    let ssh = crate::config::ssh_settings()?;
+    let ssh = orx_compute::config::ssh_settings()?;
     let slurm_keeps = crate::jobs::slurm::load_settings()?
         .unwrap_or_default()
         .keep_remote_runs;
@@ -99,7 +99,7 @@ pub async fn clean(
         let had_runs = !batch.runs.is_empty();
         let candidates = std::mem::take(&mut batch.runs);
         let host = batch.host.clone();
-        let eligible = crate::commands::up::with_gated_store(moving, gate, move |store| {
+        let eligible = crate::reclaim::with_gated_store(moving, gate, move |store| {
             let mut runs = Vec::new();
             for run in candidates {
                 if store.remote_cleanup_eligible(&run.run_id, run.deleted())? {
@@ -122,7 +122,7 @@ pub async fn clean(
         }
         batch.runs = runs;
         let slurm = batch.runs.iter().any(|run| run.slurm);
-        let (outcomes, roots) = match crate::commands::up::api_v2::host_target(&batch.host, slurm) {
+        let (outcomes, roots) = match crate::server::host_target(&batch.host, slurm) {
             Ok(target) => (
                 cleanup::clean_host(&target, &batch.runs, &batch.roots, &keep_digests).await,
                 batch.roots,
