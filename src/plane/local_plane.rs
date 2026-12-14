@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 use super::Run;
 use crate::commands::remote_host::RELAUNCH_WAIT;
+use crate::commands::up::cmd::{self, Command, Method, Source};
 use crate::error::{anyhow, Result};
 
 fn experiment_wait_progress(run: Option<(&str, &str)>, last_status: &mut Option<String>) {
@@ -26,6 +27,22 @@ fn project_wait_progress(total: usize, in_flight: usize) {
     }
 }
 
+async fn decoded<T: serde::de::DeserializeOwned>(response: reqwest::Response) -> Result<T> {
+    if !response.status().is_success() {
+        return Err(refused(response).await);
+    }
+    let path = response.url().path().to_owned();
+    let text = response.text().await?;
+    let json = if text.trim().is_empty() {
+        "null"
+    } else {
+        &text
+    };
+    serde_json::from_str(json).map_err(|error| {
+        anyhow!("OpenResearch answered {path} with something this orx can't read ({error}): {text}")
+    })
+}
+
 #[derive(Clone)]
 pub(crate) struct ApiClient {
     caller: crate::commands::up::caller::Caller,
@@ -39,6 +56,17 @@ pub(crate) async fn api<T: serde::de::DeserializeOwned>(
     body: Option<&serde_json::Value>,
 ) -> Result<T> {
     ApiClient::discover().await?.call(method, path, body).await
+}
+
+pub(crate) async fn invoke<C: Command>(params: &[&str], input: &C::Input) -> Result<C::Output>
+where
+    C::Input: serde::Serialize + Sync,
+    C::Output: serde::de::DeserializeOwned,
+{
+    ApiClient::discover()
+        .await?
+        .invoke::<C>(params, input)
+        .await
 }
 
 pub(crate) async fn connect(
@@ -210,21 +238,43 @@ impl ApiClient {
                 request
             })
             .await?;
-        if !response.status().is_success() {
-            return Err(refused(response).await);
+        decoded(response).await
+    }
+
+    pub(crate) async fn invoke<C: Command>(
+        &self,
+        params: &[&str],
+        input: &C::Input,
+    ) -> Result<C::Output>
+    where
+        C::Input: serde::Serialize + Sync,
+        C::Output: serde::de::DeserializeOwned,
+    {
+        let names = cmd::params(C::PATH);
+        if names.len() != params.len() {
+            return Err(anyhow!(
+                "{} takes {} path parameter(s), not {}",
+                C::NAME,
+                names.len(),
+                params.len()
+            ));
         }
-        let path = response.url().path().to_owned();
-        let text = response.text().await?;
-        let json = if text.trim().is_empty() {
-            "null"
-        } else {
-            &text
-        };
-        serde_json::from_str(json).map_err(|error| {
-            anyhow!(
-                "OpenResearch answered {path} with something this orx can't read ({error}): {text}"
-            )
-        })
+        let mut path = C::PATH.trim_start_matches("/api/").to_owned();
+        for (name, value) in names.iter().zip(params) {
+            path = path.replacen(&format!("{{{name}}}"), &urlencoding::encode(value), 1);
+        }
+        let source = cmd::source::<C>();
+        let response = self
+            .send_waiting(C::METHOD == Method::Get, None, |client| {
+                let request = client.request(C::METHOD.reqwest(), &path);
+                match source {
+                    Source::None => request,
+                    Source::Query => request.query(input),
+                    Source::Body => request.json(input),
+                }
+            })
+            .await?;
+        decoded(response).await
     }
 
     pub async fn wait(

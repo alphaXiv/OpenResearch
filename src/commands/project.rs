@@ -4,17 +4,13 @@ use serde_json::json;
 
 use crate::client::PublishedProject;
 use crate::commands::up::caller::Caller;
+use crate::commands::up::cmd::projects;
 use crate::config::Credentials;
 use crate::error::{anyhow, Result};
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::local::resolve::CURRENT_PROJECT;
-use crate::plane::local_plane::api;
+use crate::plane::local_plane::{api, invoke};
 use crate::ProjectCommand;
-
-#[derive(Deserialize)]
-struct Found {
-    project: LocalProject,
-}
 
 #[derive(Deserialize)]
 struct Counts {
@@ -95,15 +91,15 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             if name.is_some_and(str::is_empty) {
                 return Err(anyhow!("--name cannot be empty."));
             }
-            let mut change = json!({});
-            if let Some(name) = name {
-                change["name"] = json!(name);
-            }
-            if let Some(run_command) = run_command {
-                change["runCommand"] = json!(run_command);
-            }
-            let Found { project } =
-                api(Method::PATCH, &route(project_id, ""), Some(&change)).await?;
+            let change = projects::ProjectEdit {
+                name: name.map(str::to_owned),
+                run_command: run_command.map(Some),
+                icon: None,
+            };
+            let project_id = project_id.as_deref().unwrap_or(CURRENT_PROJECT);
+            let projects::ProjectReply {
+                project: projects::Project { project, .. },
+            } = invoke::<projects::Update>(&[project_id], &change).await?;
             println!("\u{2713} Project updated.");
             println!("  id:      {}", project.id);
             println!("  name:    {}", project.name);
@@ -175,7 +171,10 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             Ok(())
         }
         ProjectCommand::Unpublish { project_id } => {
-            let Found { project } = api(Method::GET, &route(project_id, ""), None).await?;
+            let projects::ProjectReply {
+                project: projects::Project { project, .. },
+            } = invoke::<projects::Get>(&[project_id.as_deref().unwrap_or(CURRENT_PROJECT)], &())
+                .await?;
             let creds = signed_in().await?;
             let link = crate::client::find_published_project(&creds, &project.id)
                 .await?

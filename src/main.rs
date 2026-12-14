@@ -196,6 +196,20 @@ enum Command {
     /// Internal: writes what orx gives agents as JSON, for `scripts/agent-surface.mjs`.
     #[command(name = "agent-surface", hide = true)]
     AgentSurface { out: std::path::PathBuf },
+
+    /// Internal: prints the JSON schema of every `orx up` command, for `ui/scripts/api-gen.mjs`.
+    #[command(name = "schema", hide = true)]
+    Schema(SchemaArgs),
+}
+
+#[derive(Args, Debug)]
+pub struct SchemaArgs {
+    /// Print the frozen routes that older clients call instead, as `src/commands/up/cmd/frozen.json` records them.
+    #[arg(long, conflicts_with = "check_frozen")]
+    pub frozen: bool,
+    /// Fail if a frozen route differs from `src/commands/up/cmd/frozen.json`.
+    #[arg(long)]
+    pub check_frozen: bool,
 }
 
 #[derive(Args, Debug)]
@@ -1542,7 +1556,11 @@ async fn run_cli() {
 
     let warning = (!matches!(
         command,
-        Command::Version(_) | Command::Update(_) | Command::Delete(_) | Command::Feedback(_)
+        Command::Version(_)
+            | Command::Update(_)
+            | Command::Delete(_)
+            | Command::Feedback(_)
+            | Command::Schema(_)
     ))
     .then(|| updates::UpdateWarning::start(!matches!(command, Command::Up(_))));
 
@@ -1708,7 +1726,7 @@ fn should_capture_command(command: &Command) -> bool {
         }) | Command::Up(UpArgs {
             app_window: true,
             ..
-        })
+        }) | Command::Schema(_)
     )
 }
 
@@ -1757,6 +1775,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::PublishBranch(_) => "publish-branch",
         Command::RemoteHost(_) => "remote-host",
         Command::AgentSurface { .. } => "agent-surface",
+        Command::Schema(_) => "schema",
     }
 }
 
@@ -1832,6 +1851,7 @@ async fn dispatch(command: Command) -> error::Result<()> {
         Command::PublishBranch(_) => unreachable!("handled before dispatch"),
         Command::RemoteHost(_) => unreachable!("handled before dispatch"),
         Command::AgentSurface { out } => local::agent_surface::write(&out),
+        Command::Schema(args) => commands::schema::run(&args),
     }
 }
 

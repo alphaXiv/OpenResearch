@@ -1,0 +1,97 @@
+{
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/health"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v2/hello"
+    },
+    {
+      "method": "ANY",
+      "path": "/api/v2/{*rest}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/pending-work"
+    },
+    {
+      "method": "POST",
+      "path": "/api/internal/permissions"
+    },
+    {
+      "method": "POST",
+      "path": "/api/internal/mcp"
+    },
+    {
+      "method": "GET",
+      "path": "/api/app-window"
+    },
+    {
+      "method": "POST",
+      "path": "/api/app-window/quit"
+    },
+    {
+      "method": "GET",
+      "path": "/_orx/runtime"
+    },
+    {
+      "method": "ANY",
+      "path": "/_orx/workspaces/{id}/{*path}"
+    },
+    {
+      "method": "PUT",
+      "path": "/_orx/alphaxiv"
+    },
+    {
+      "method": "DELETE",
+      "path": "/_orx/alphaxiv"
+    },
+    {
+      "method": "GET",
+      "path": "/_orx/ssh/connect"
+    },
+    {
+      "method": "GET",
+      "path": "/_orx/ssh/repair"
+    },
+    {
+      "method": "POST",
+      "path": "/_orx/install"
+    },
+    {
+      "method": "POST",
+      "path": "/_orx/update"
+    },
+    {
+      "method": "POST",
+      "path": "/_orx/reconnect"
+    },
+    {
+      "method": "POST",
+      "path": "/_orx/start-host"
+    },
+    {
+      "method": "POST",
+      "path": "/_orx/disconnect"
+    }
+  ],
+  "commands": [],
+  "refusal": {
+    "status": 409,
+    "body": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "title": "Message",
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ]
+    }
+  }
+}

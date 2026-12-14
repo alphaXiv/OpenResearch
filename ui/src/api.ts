@@ -9,7 +9,9 @@ import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
 import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
+import { commands, type AgentIcon, type CreatedProject, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
 export type { LitSource };
+export type { AgentIcon, AgentIconColor, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
 
 export { fmtNumber } from "./i18n";
 
@@ -47,28 +49,6 @@ export class FileChangedError extends Error {
     this.currentVersion = currentVersion;
     this.exists = exists;
   }
-}
-
-export interface Project {
-  id: string;
-  name: string;
-  slug: string;
-  githubOwner: string;
-  githubRepo: string;
-  baselineBranch: string;
-  repoPath: string;
-  path: string;
-  githubEnabled: boolean;
-  githubUrl?: string | null;
-  scratch?: boolean;
-  unnamed?: boolean;
-  artifactsDir: string;
-  filesDir?: string;
-  runCommand?: string | null;
-  paperId?: string | null;
-  icon?: ProjectIcon;
-  createdAt: number;
-  updatedAt: number;
 }
 
 export interface Experiment {
@@ -147,16 +127,6 @@ export class FieldErrors extends RejectedResponseError {
   constructor(message: string, readonly fields: Record<string, string[]>) {
     super(message);
   }
-}
-
-export interface ProjectActivity {
-  projectId: string;
-  activeAgents: number;
-  totalAgents: number;
-  runningExperiments: number;
-  totalExperiments: number;
-  lastMessageAt: number | null;
-  lastActivityAt: number;
 }
 
 export interface OnboardingSelection {
@@ -247,26 +217,6 @@ export interface ProjectPathStatus {
   gitState?: "notRepository" | "unborn" | "ready" | "detached" | "invalid" | null;
   githubOwner?: string | null;
   githubRepo?: string | null;
-}
-
-export interface NewProject {
-  name: string;
-  path: string;
-  runCommand?: string;
-  paperId?: string;
-  cloneUrl?: string;
-  creationMode?: "blank" | "folder" | "paper";
-  createFolder?: boolean;
-  requireNewFolder?: boolean;
-  initializeGit?: boolean;
-  githubSyncEnabled?: boolean;
-  locale?: string;
-  starterAgent?: Pick<AgentSelection, "harness" | "model" | "profile">;
-}
-
-export interface CreateProjectResult {
-  project: Project;
-  githubPublicationError: string | null;
 }
 
 export interface PaperHit {
@@ -1158,17 +1108,6 @@ export function reconcileReasoning(
   if (choices.length === 0) return REASONING_DEFAULT_ID;
   return current && choices.some((c) => c.id === current) ? current : defaultId;
 }
-
-export type AgentIconColor = "gray" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "indigo" | "purple" | "pink";
-
-export type AgentIcon = { color?: AgentIconColor } & (
-  | { brand: true }
-  | { glyph: string }
-  | { emoji: string }
-  | { image: { type: "image/webp" | "image/png"; data: string } }
-);
-
-export type ProjectIcon = AgentIcon | { color?: AgentIconColor; file: string };
 
 export interface AgentProfile {
   id: string;
@@ -2131,6 +2070,14 @@ export function createApi(
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     }).then((r) => json<T>(r));
+  const send = <T>(method: Method, url: string, body: unknown, signal?: AbortSignal): Promise<T> => {
+    if (method === "GET") return get<T>(url, signal);
+    if (method === "POST") return post<T>(url, body);
+    if (method === "PATCH") return patch<T>(url, body);
+    if (method === "PUT") return put<T>(url, body);
+    return writeResponse(url, { method }).then((r) => json<T>(r));
+  };
+  const cmd = commands(send);
 
   const projectFileUrl = (
     projectId: string,
@@ -2176,11 +2123,11 @@ export function createApi(
   const chatAttachmentUrl = (name: string) =>
     url(`/api/chat/attachments/${name.split("/").map(encodeURIComponent).join("/")}`);
 
-  const listProjects = (signal?: AbortSignal) =>
-    get<{ projects: Project[] }>("/api/projects", signal).then((r) => r.projects);
+  const listProjects = (signal?: AbortSignal): Promise<Project[]> =>
+    cmd.projects.list(signal).then((r) => r.projects);
 
-  const listProjectActivity = (signal?: AbortSignal) =>
-    get<{ activity: ProjectActivity[] }>("/api/projects/activity", signal).then((r) => r.activity);
+  const listProjectActivity = (signal?: AbortSignal): Promise<ProjectActivity[]> =>
+    cmd.projects.activity(signal).then((r) => r.activity);
 
   const getUiState = (signal?: AbortSignal) => get<UiState>("/api/settings/ui-state", signal);
 
@@ -2232,8 +2179,7 @@ export function createApi(
   const pickProjectFolder = () =>
     post<{ path: string | null }>("/api/project-path/pick").then((result) => result.path);
 
-  const createProject = (body: NewProject) =>
-    post<CreateProjectResult>("/api/projects", body);
+  const createProject = (body: NewProject): Promise<CreatedProject> => cmd.projects.create(body);
 
   const searchPapers = (q: string, signal?: AbortSignal) =>
     get<{ papers: PaperHit[] }>(`/api/papers/search?q=${encodeURIComponent(q)}`, signal).then(
@@ -2257,8 +2203,7 @@ export function createApi(
       (r) => r.paper,
     );
 
-  const createScratchProject = () =>
-    post<{ project: Project }>("/api/projects/scratch", {}).then((r) => r.project);
+  const createScratchProject = () => cmd.projects.scratch().then((r) => r.project);
 
   const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean }) =>
     post<{ pending: true } | { pending: false; project: Project }>(`/api/chat/sessions/${sessionId}/project`, body);
@@ -2272,7 +2217,7 @@ export function createApi(
     });
 
   const updateProject = (projectId: string, body: { runCommand?: string; name?: string; icon?: ProjectIcon | null }) =>
-    patch<{ project: Project }>(`/api/projects/${projectId}`, body).then((r) => r.project);
+    cmd.projects.update(projectId, body).then((r) => r.project);
 
   const prewarmStarterPrompts = (body: {
     name: string;
@@ -2296,12 +2241,9 @@ export function createApi(
     );
 
   const deleteProject = (projectId: string, deleteArtifacts = false) =>
-    writeResponse(`/api/projects/${projectId}?deleteArtifacts=${deleteArtifacts}`, { method: "DELETE" }).then(async (r) => {
-      const body: unknown = await r.json().catch(() => null);
-      const fields = typeof body === "object" && body !== null ? body : {};
-      if (!r.ok) throw new Error("error" in fields && typeof fields.error === "string" ? fields.error : `delete failed (${r.status})`);
+    cmd.projects.delete(projectId, { deleteArtifacts }).then((r) => {
       removeProject(projectId);
-      return "artifactsError" in fields && typeof fields.artifactsError === "string" ? fields.artifactsError : undefined;
+      return r.artifactsError ?? undefined;
     });
 
   const listExperiments = (projectId: string, signal?: AbortSignal) =>

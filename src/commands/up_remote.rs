@@ -21,6 +21,7 @@ use tower::ServiceExt as _;
 use crate::commands::remote_host::{
     ControlResponse, HostDescriptor, ATTACHED_MARKER, HOST_MARKER, HOST_NOT_RESPONDING,
 };
+use crate::commands::up::cmd::frozen;
 use crate::error::{anyhow, Context, Result};
 use crate::jobs::ssh::{HostKeyPolicy, SshTarget};
 use crate::{browser, UpArgs};
@@ -1584,7 +1585,7 @@ fn gateway_router(session: Arc<RemoteSession>) -> Router {
 
 fn workspace_router(session: Arc<RemoteSession>) -> Router {
     Router::new()
-        .route("/_orx/runtime", get(gateway_runtime))
+        .route(frozen::RUNTIME, get(gateway_runtime))
         .route(
             "/api/account/openresearch",
             get(super::up::compute_settings::openresearch_account),
@@ -1603,13 +1604,13 @@ fn workspace_router(session: Arc<RemoteSession>) -> Router {
         )
         .route("/api/alphaxiv/folders", get(super::up::alphaxiv_folders))
         .route("/api/alphaxiv/papers", get(super::up::alphaxiv_papers))
-        .route("/_orx/ssh/connect", get(gateway_ssh_connect))
-        .route("/_orx/ssh/repair", get(gateway_ssh_repair))
-        .route("/_orx/install", post(gateway_install))
-        .route("/_orx/update", post(gateway_update))
-        .route("/_orx/reconnect", post(gateway_reconnect))
-        .route("/_orx/start-host", post(gateway_start_new_host))
-        .route("/_orx/disconnect", post(gateway_disconnect))
+        .route(frozen::SSH_CONNECT, get(gateway_ssh_connect))
+        .route(frozen::SSH_REPAIR, get(gateway_ssh_repair))
+        .route(frozen::INSTALL, post(gateway_install))
+        .route(frozen::UPDATE, post(gateway_update))
+        .route(frozen::RECONNECT, post(gateway_reconnect))
+        .route(frozen::START_HOST, post(gateway_start_new_host))
+        .route(frozen::DISCONNECT, post(gateway_disconnect))
         .route(
             "/_orx/stop-host",
             get(gateway_stop_host_preview).post(gateway_stop_host),
@@ -1944,7 +1945,10 @@ async fn remote_stop_context(
 }
 
 fn gateway_error(status: StatusCode, error: String) -> Response {
-    (status, Json(serde_json::json!({ "error": error }))).into_response()
+    crate::commands::up::cmd::respond((
+        status,
+        crate::commands::up::cmd::ErrorBody::Message(crate::commands::up::cmd::Message { error }),
+    ))
 }
 
 async fn gateway_fallback(State(session): State<Arc<RemoteSession>>, request: Request) -> Response {

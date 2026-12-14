@@ -63,7 +63,8 @@ const ENTRYPOINT_PREFIXES: &[&str] = &[
     "eval",
 ];
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "StarterAgent")]
 pub struct Agent {
     pub profile: Option<String>,
     pub harness: String,

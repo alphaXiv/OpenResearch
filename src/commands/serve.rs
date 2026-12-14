@@ -173,7 +173,11 @@ async fn respond(
 }
 
 async fn unavailable(stream: &mut TcpStream, error: &crate::error::Error) -> Result<()> {
-    let body = serde_json::to_vec(&serde_json::json!({ "error": format!("{error:#}") }))?;
+    let body = serde_json::to_vec(&crate::commands::up::cmd::ErrorBody::Message(
+        crate::commands::up::cmd::Message {
+            error: format!("{error:#}"),
+        },
+    ))?;
     respond(stream, 503, "application/json", &body).await
 }
 

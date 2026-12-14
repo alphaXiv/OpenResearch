@@ -10,3 +10,7 @@
 # be treated as text and normalized.
 *.pt binary
 *.pkl binary
+
+# Written by `orx schema` and ui/scripts/api-gen.mjs; regenerate, never edit.
+ui/src/api.schema.json linguist-generated
+ui/src/api.gen.ts linguist-generated

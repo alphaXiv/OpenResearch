@@ -1,14 +1,13 @@
+use crate::commands::up::cmd::projects::{List, ProjectList};
 use crate::error::Result;
-use crate::local::model::LocalProject;
 
 pub async fn run(args: crate::ProjectsArgs) -> Result<()> {
-    #[derive(serde::Deserialize)]
-    struct Listed {
-        projects: Vec<LocalProject>,
-    }
-    let Listed { mut projects } =
-        crate::plane::local_plane::api(reqwest::Method::GET, "projects", None).await?;
-    projects.retain(|project| !project.is_scratch());
+    let ProjectList { projects } = crate::plane::local_plane::invoke::<List>(&[], &()).await?;
+    let projects = projects
+        .into_iter()
+        .map(|project| project.project)
+        .filter(|project| !project.is_scratch())
+        .collect::<Vec<_>>();
 
     if args.json {
         let rows = projects

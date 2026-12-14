@@ -4,7 +4,15 @@ use serde::{Deserialize, Serialize};
 use crate::store::schema::{local_experiments, local_projects};
 
 #[derive(
-    Debug, Clone, Serialize, Deserialize, Queryable, QueryableByName, Selectable, Insertable,
+    Debug,
+    Clone,
+    Serialize,
+    Deserialize,
+    Queryable,
+    QueryableByName,
+    Selectable,
+    Insertable,
+    schemars::JsonSchema,
 )]
 #[diesel(table_name = local_projects, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
@@ -21,6 +29,7 @@ pub struct LocalProject {
     pub paper_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[diesel(column_name = icon_json)]
+    #[schemars(schema_with = "crate::local::agent_profiles::project_icon_schema")]
     pub icon: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     #[diesel(column_name = proposal_id)]

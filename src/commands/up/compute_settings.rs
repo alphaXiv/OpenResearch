@@ -1332,15 +1332,24 @@ impl From<crate::error::Error> for SlurmSaveError {
     }
 }
 
+impl super::cmd::IntoErrorBody for SlurmSaveError {
+    fn into_error_body(self) -> (StatusCode, super::cmd::ErrorBody) {
+        match self {
+            Self::Fields(fields) => (
+                StatusCode::BAD_REQUEST,
+                super::cmd::ErrorBody::Fields(super::cmd::FieldErrors {
+                    error: joined(&fields),
+                    fields,
+                }),
+            ),
+            Self::Api(error) => error.into_error_body(),
+        }
+    }
+}
+
 impl IntoResponse for SlurmSaveError {
     fn into_response(self) -> Response {
-        match self {
-            Self::Fields(fields) => {
-                let body = json!({"error": joined(&fields), "fields": fields});
-                (StatusCode::BAD_REQUEST, Json(body)).into_response()
-            }
-            Self::Api(error) => error.into_response(),
-        }
+        super::cmd::respond(self)
     }
 }
 

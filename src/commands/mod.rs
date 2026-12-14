@@ -27,6 +27,7 @@ pub mod project;
 pub mod projects;
 pub mod remote_host;
 pub mod runs;
+pub mod schema;
 pub mod serve;
 pub mod skill;
 pub mod ssh_key;

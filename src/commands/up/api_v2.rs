@@ -255,8 +255,8 @@ pub(crate) fn routes(api: Arc<Api>) -> Router {
         .route("/api/run-events", get(events))
         .route("/api/compute/{action}", post(compute))
         .route("/api/chat/sessions/{id}/milestone", post(milestone))
-        .route("/api/v2/hello", get(hello))
-        .route("/api/v2/{*rest}", axum::routing::any(older_cli))
+        .route(super::cmd::frozen::V2_HELLO, get(hello))
+        .route(super::cmd::frozen::V2_OLDER, axum::routing::any(older_cli))
         .route("/api/runs/{id}/log", get(log))
         .route("/api/runs/{id}/log/read", post(read_log_summary))
         .route("/api/runs/{id}/monitor", get(monitor))
@@ -273,7 +273,10 @@ pub(crate) fn routes(api: Arc<Api>) -> Router {
         .route("/api/experiments/{id}/status", get(experiment_status))
         .route("/api/experiments/{id}/wake", post(wake))
         .route("/api/experiments/{id}/estimate", post(estimate))
-        .route("/api/pending-work", get(dashboard_pending_work))
+        .route(
+            super::cmd::frozen::PENDING_WORK,
+            get(dashboard_pending_work),
+        )
         .route("/api/compute/hosts", get(hosts))
         .route("/api/compute/hosts/{alias}/retry", post(retry_host))
         .with_state(api)
@@ -342,10 +345,16 @@ async fn look_now(
             .ok_or_else(|| super::not_found(&format!("Run {id}")))?;
         match crate::engine::watch::look_now(&store, &run) {
             Ok(look) => Ok((StatusCode::ACCEPTED, Json(look)).into_response()),
-            Err(LookNow::TooSoon(at)) => Ok((
+            Err(LookNow::TooSoon(at)) => Ok(super::cmd::respond((
                 StatusCode::CONFLICT,
-                Json(json!({"error": format!("The next look can start at {}.", crate::engine::monitor::clock_text(at)), "notBefore": at})),
-            ).into_response()),
+                super::cmd::ErrorBody::TooSoon(super::cmd::TooSoon {
+                    error: format!(
+                        "The next look can start at {}.",
+                        crate::engine::monitor::clock_text(at)
+                    ),
+                    not_before: at,
+                }),
+            ))),
             Err(LookNow::NotWatched(why)) => Err(ApiError(StatusCode::CONFLICT, why)),
             Err(LookNow::Failed(error)) => Err(error.into()),
         }
@@ -456,11 +465,23 @@ struct Unavailable {
     contact: &'static str,
 }
 
+impl super::cmd::IntoErrorBody for Unavailable {
+    fn into_error_body(self) -> (StatusCode, super::cmd::ErrorBody) {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            super::cmd::ErrorBody::Unavailable(super::cmd::PageUnavailable {
+                error: "Page not on this computer",
+                host: self.host,
+                since: self.since,
+                contact: self.contact,
+            }),
+        )
+    }
+}
+
 impl IntoResponse for Unavailable {
     fn into_response(self) -> Response {
-        (StatusCode::SERVICE_UNAVAILABLE, Json(json!({
-            "error": "Page not on this computer", "host": self.host, "since": self.since, "contact": self.contact,
-        }))).into_response()
+        super::cmd::respond(self)
     }
 }
 

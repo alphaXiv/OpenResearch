@@ -1,0 +1,868 @@
+{
+  "commands": [
+    {
+      "name": "projects.activity",
+      "method": "GET",
+      "path": "/api/projects/activity",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectActivityList"
+      }
+    },
+    {
+      "name": "projects.create",
+      "method": "POST",
+      "path": "/api/projects",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/NewProject"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/CreatedProject"
+      }
+    },
+    {
+      "name": "projects.delete",
+      "method": "DELETE",
+      "path": "/api/projects/{id}",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/DeleteProjectQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/DeletedProject"
+      }
+    },
+    {
+      "name": "projects.get",
+      "method": "GET",
+      "path": "/api/projects/{id}",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectReply"
+      }
+    },
+    {
+      "name": "projects.list",
+      "method": "GET",
+      "path": "/api/projects",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectList"
+      }
+    },
+    {
+      "name": "projects.open",
+      "method": "POST",
+      "path": "/api/projects/{id}/open",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectReply"
+      }
+    },
+    {
+      "name": "projects.scratch",
+      "method": "POST",
+      "path": "/api/projects/scratch",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectReply"
+      }
+    },
+    {
+      "name": "projects.update",
+      "method": "PATCH",
+      "path": "/api/projects/{id}",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ProjectEdit"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ProjectReply"
+      }
+    }
+  ],
+  "errors": {
+    "$ref": "#/outputs/ErrorBody"
+  },
+  "outputs": {
+    "AgentIcon": {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "color": {
+              "$ref": "#/outputs/AgentIconColor"
+            }
+          }
+        },
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "brand": {
+                  "const": true
+                }
+              },
+              "required": [
+                "brand"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "glyph": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "glyph"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "emoji": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "emoji"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "image/webp",
+                        "image/png"
+                      ]
+                    },
+                    "data": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "data"
+                  ]
+                }
+              },
+              "required": [
+                "image"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "AgentIconColor": {
+      "type": "string",
+      "enum": [
+        "gray",
+        "red",
+        "orange",
+        "amber",
+        "green",
+        "teal",
+        "blue",
+        "indigo",
+        "purple",
+        "pink"
+      ]
+    },
+    "CreatedProject": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/outputs/Project"
+        },
+        "githubPublicationError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "githubPublicationError"
+      ]
+    },
+    "DeletedProject": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "artifactsError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
+    "ErrorBody": {
+      "anyOf": [
+        {
+          "$ref": "#/outputs/FileChanged"
+        },
+        {
+          "$ref": "#/outputs/Unlisted"
+        },
+        {
+          "$ref": "#/outputs/FieldErrors"
+        },
+        {
+          "$ref": "#/outputs/TooSoon"
+        },
+        {
+          "$ref": "#/outputs/PageUnavailable"
+        },
+        {
+          "$ref": "#/outputs/Message"
+        }
+      ]
+    },
+    "FieldErrors": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "required": [
+        "error",
+        "fields"
+      ]
+    },
+    "FileChanged": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        },
+        "currentVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exists": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "error",
+        "code",
+        "currentVersion",
+        "exists"
+      ]
+    },
+    "Message": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error"
+      ]
+    },
+    "PageUnavailable": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "since": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "contact": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error",
+        "host",
+        "since",
+        "contact"
+      ]
+    },
+    "Project": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "slug": {
+          "type": "string"
+        },
+        "githubOwner": {
+          "type": "string"
+        },
+        "githubRepo": {
+          "type": "string"
+        },
+        "githubSyncEnabled": {
+          "type": "boolean"
+        },
+        "baselineBranch": {
+          "type": "string"
+        },
+        "repoPath": {
+          "type": "string"
+        },
+        "runCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paperId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "$ref": "#/outputs/ProjectIcon"
+        },
+        "proposal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "artifactsDir": {
+          "type": "string"
+        },
+        "filesDir": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "githubEnabled": {
+          "type": "boolean"
+        },
+        "scratch": {
+          "type": "boolean"
+        },
+        "unnamed": {
+          "type": "boolean"
+        },
+        "githubUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "slug",
+        "githubOwner",
+        "githubRepo",
+        "githubSyncEnabled",
+        "baselineBranch",
+        "repoPath",
+        "runCommand",
+        "paperId",
+        "createdAt",
+        "updatedAt",
+        "artifactsDir",
+        "filesDir",
+        "path",
+        "githubEnabled",
+        "scratch",
+        "unnamed",
+        "githubUrl"
+      ]
+    },
+    "ProjectActivity": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "activeAgents": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "totalAgents": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "runningExperiments": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "totalExperiments": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "lastMessageAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "lastActivityAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "projectId",
+        "activeAgents",
+        "totalAgents",
+        "runningExperiments",
+        "totalExperiments",
+        "lastMessageAt",
+        "lastActivityAt"
+      ]
+    },
+    "ProjectActivityList": {
+      "type": "object",
+      "properties": {
+        "activity": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/ProjectActivity"
+          }
+        }
+      },
+      "required": [
+        "activity"
+      ]
+    },
+    "ProjectIcon": {
+      "anyOf": [
+        {
+          "$ref": "#/outputs/AgentIcon"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "color": {
+              "$ref": "#/outputs/AgentIconColor"
+            },
+            "file": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "file"
+          ]
+        }
+      ]
+    },
+    "ProjectList": {
+      "type": "object",
+      "properties": {
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/Project"
+          }
+        }
+      },
+      "required": [
+        "projects"
+      ]
+    },
+    "ProjectReply": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/outputs/Project"
+        }
+      },
+      "required": [
+        "project"
+      ]
+    },
+    "TooSoon": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "notBefore": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "error",
+        "notBefore"
+      ]
+    },
+    "Unlisted": {
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "string"
+        },
+        "code": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "error",
+        "code"
+      ]
+    }
+  },
+  "inputs": {
+    "AgentIcon": {
+      "allOf": [
+        {
+          "type": "object",
+          "properties": {
+            "color": {
+              "$ref": "#/inputs/AgentIconColor"
+            }
+          }
+        },
+        {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "brand": {
+                  "const": true
+                }
+              },
+              "required": [
+                "brand"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "glyph": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "glyph"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "emoji": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "emoji"
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "image": {
+                  "type": "object",
+                  "properties": {
+                    "type": {
+                      "type": "string",
+                      "enum": [
+                        "image/webp",
+                        "image/png"
+                      ]
+                    },
+                    "data": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "type",
+                    "data"
+                  ]
+                }
+              },
+              "required": [
+                "image"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "AgentIconColor": {
+      "type": "string",
+      "enum": [
+        "gray",
+        "red",
+        "orange",
+        "amber",
+        "green",
+        "teal",
+        "blue",
+        "indigo",
+        "purple",
+        "pink"
+      ]
+    },
+    "DeleteProjectQuery": {
+      "type": "object",
+      "properties": {
+        "deleteArtifacts": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "NewProject": {
+      "type": "object",
+      "properties": {
+        "creationMode": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/ProjectCreationMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "runCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paperId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cloneUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createFolder": {
+          "type": "boolean",
+          "default": false
+        },
+        "requireNewFolder": {
+          "type": "boolean",
+          "default": false
+        },
+        "initializeGit": {
+          "type": "boolean",
+          "default": false
+        },
+        "githubSyncEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "starterAgent": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/StarterAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "path"
+      ]
+    },
+    "ProjectCreationMode": {
+      "type": "string",
+      "enum": [
+        "blank",
+        "folder",
+        "paper"
+      ]
+    },
+    "ProjectEdit": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/ProjectIcon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "ProjectIcon": {
+      "anyOf": [
+        {
+          "$ref": "#/inputs/AgentIcon"
+        },
+        {
+          "type": "object",
+          "properties": {
+            "color": {
+              "$ref": "#/inputs/AgentIconColor"
+            },
+            "file": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "file"
+          ]
+        }
+      ]
+    },
+    "StarterAgent": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "harness"
+      ]
+    }
+  }
+}
