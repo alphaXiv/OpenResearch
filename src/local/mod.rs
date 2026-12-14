@@ -37,24 +37,9 @@ use crate::error::{anyhow, Result};
 use crate::store::{now_ms, Store};
 
 pub use orx_projects::projects::{compute_default, slugify};
+pub use orx_runs::compute::apply_compute_default;
 
 pub use orx_compute::source::{BACKENDS, FLAVORED_BACKENDS};
-
-pub fn apply_compute_default(
-    store: &Store,
-    project_id: &str,
-    backend: &mut Option<String>,
-    flavor: &mut Option<String>,
-) -> Result<()> {
-    let (b, f) = resolve_compute_default(
-        backend.take(),
-        flavor.take(),
-        compute_default(store, project_id)?.map(|target| target.value),
-    );
-    *backend = b;
-    *flavor = f;
-    Ok(())
-}
 
 pub fn disabled_lit_sources(
     store: &Store,
@@ -88,25 +73,6 @@ pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {
     )
     .await?;
     Ok(effective.disabled_lit_sources)
-}
-
-fn resolve_compute_default(
-    explicit_backend: Option<String>,
-    explicit_flavor: Option<String>,
-    default: Option<(String, Option<String>)>,
-) -> (Option<String>, Option<String>) {
-    let Some((default_backend, default_flavor)) = default else {
-        return (explicit_backend, explicit_flavor);
-    };
-    let backend = explicit_backend.unwrap_or_else(|| default_backend.clone());
-    let flavor = explicit_flavor.or_else(|| {
-        if backend == default_backend {
-            default_flavor
-        } else {
-            None
-        }
-    });
-    (Some(backend), flavor)
 }
 
 pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<()> {

@@ -3157,6 +3157,7 @@ version = "0.2.32"
 dependencies = [
  "anyhow",
  "async-trait",
+ "clap",
  "diesel",
  "fd-lock",
  "futures",

@@ -10,6 +10,7 @@ dist = false
 [dependencies]
 anyhow = "1"
 async-trait = "0.1"
+clap = { version = "4", features = ["derive"] }
 diesel = { version = "2.4", default-features = false, features = ["sqlite", "serde_json", "64-column-tables", "returning_clauses_for_sqlite_3_35"] }
 fd-lock = "4"
 futures = "0.3"

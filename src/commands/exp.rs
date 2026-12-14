@@ -894,35 +894,3 @@ async fn wait(exp_id: Option<String>, project: Option<String>, timeout: Option<u
     .map_err(|_| anyhow!("Timed out waiting for the OpenResearch server to start."))??;
     client.wait(filter, deadline).await
 }
-
-const MAX_REASON: usize = 2048;
-
-pub(crate) fn exp_cancel_stop(
-    chat_session_id: Option<&str>,
-    reason: Option<&str>,
-) -> std::result::Result<(String, crate::store::StopContext), String> {
-    let reason = reason.map(str::trim);
-    if let Some(reason) = reason.filter(|r| r.is_empty() || r.len() > MAX_REASON) {
-        return Err(format!(
-            "--reason must be 1 to {MAX_REASON} bytes of text (got {} bytes).",
-            reason.len()
-        ));
-    }
-    let asked = match chat_session_id {
-        Some(id) => format!("Cancel requested by agent session {id} with `orx exp cancel`"),
-        None => "Cancel requested with `orx exp cancel`".into(),
-    };
-    let words = match reason {
-        Some(reason) => format!("{asked}: {reason}"),
-        None => format!("{asked}."),
-    };
-    let by = match chat_session_id {
-        Some(_) => crate::store::StopBy::Agent,
-        None => crate::store::StopBy::User,
-    };
-    let stop = crate::store::StopContext {
-        reason: reason.map(str::to_owned),
-        ..crate::store::StopContext::by(by)
-    };
-    Ok((words, stop))
-}

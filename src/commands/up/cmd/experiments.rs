@@ -529,7 +529,7 @@ impl Command for Estimate {
     ) -> Result<EstimateReply, ApiError> {
         args.exp_id = id;
         blocking_api(move || {
-            let text = crate::commands::exp_estimate::estimate(args).map_err(refused)?;
+            let text = orx_runs::estimate::estimate(args).map_err(refused)?;
             Ok(EstimateReply { text })
         })
         .await

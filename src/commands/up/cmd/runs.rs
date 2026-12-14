@@ -181,14 +181,14 @@ impl Command for Tensorboard {
     type Cx = Cx;
     type Path = String;
     type Input = ();
-    type Output = crate::commands::tensorboard::RunDir;
+    type Output = orx_runs::tensorboard::RunDir;
     type Error = ApiError;
 
     async fn handle(
         _: Cx,
         id: String,
         (): (),
-    ) -> Result<crate::commands::tensorboard::RunDir, ApiError> {
+    ) -> Result<orx_runs::tensorboard::RunDir, ApiError> {
         blocking_api(move || {
             let store = Store::open()?;
             let run = local::resolve::resolve_run(&store, &id)?;
@@ -198,7 +198,7 @@ impl Command for Tensorboard {
                 .map(serde_json::from_value::<orx_compute::api::LaunchSpec>)
                 .transpose()
                 .map_err(crate::error::Error::from)?;
-            crate::commands::tensorboard::run_dir(&run, launch.as_ref())?.ok_or_else(|| {
+            orx_runs::tensorboard::run_dir(&run, launch.as_ref())?.ok_or_else(|| {
                 bad_request(
                     "TensorBoard logs are kept only for local, Slurm, and SSH runs outside a container",
                 )
@@ -732,7 +732,7 @@ impl Command for TrackioRuns {
         let project = {
             let store = Store::open()?;
             let project = local::resolve::resolve_project(&store, &id)?;
-            crate::commands::up::compute_settings::tracker(&store, project)?
+            orx_runs::metrics::tracker(&store, project)?
         };
         let mut runs = local::trackio::project_runs(&state.trackio, project)
             .await
@@ -769,7 +769,7 @@ impl Command for TrackioRunMetrics {
         let project = {
             let store = Store::open()?;
             let project = local::resolve::resolve_project(&store, &id)?;
-            crate::commands::up::compute_settings::tracker(&store, project)?
+            orx_runs::metrics::tracker(&store, project)?
         };
         Ok(local::trackio::run_metrics(&cx.app().trackio, &project, run, &[], 48).await)
     }
@@ -792,14 +792,14 @@ impl Command for TrackioMetrics {
     type Cx = Cx;
     type Path = ();
     type Input = MetricsRequest;
-    type Output = crate::commands::metrics::Answer;
+    type Output = orx_runs::metrics::Answer;
     type Error = ApiError;
 
     async fn handle(
         cx: Cx,
         (): (),
         request: MetricsRequest,
-    ) -> Result<crate::commands::metrics::Answer, ApiError> {
+    ) -> Result<orx_runs::metrics::Answer, ApiError> {
         let MetricsRequest {
             runs: ids,
             metrics,
@@ -811,7 +811,7 @@ impl Command for TrackioMetrics {
             for id in &ids {
                 let run = local::resolve::resolve_run(&store, id)?;
                 let project = local::resolve::resolve_project(&store, &run.project_id)?;
-                trackers.push((run.id, crate::commands::up::compute_settings::tracker(&store, project)?));
+                trackers.push((run.id, orx_runs::metrics::tracker(&store, project)?));
             }
             Ok(trackers)
         })
@@ -821,12 +821,12 @@ impl Command for TrackioMetrics {
             let report =
                 local::trackio::run_metrics(&cx.app().trackio, &tracker, run, &metrics, points)
                     .await;
-            runs.push(crate::commands::metrics::RunReport {
+            runs.push(orx_runs::metrics::RunReport {
                 report,
                 target: tracker.target,
             });
         }
-        Ok(crate::commands::metrics::Answer { runs })
+        Ok(orx_runs::metrics::Answer { runs })
     }
 }
 

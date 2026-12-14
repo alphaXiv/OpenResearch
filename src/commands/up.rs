@@ -1956,133 +1956,7 @@ async fn create_experiment(
     .await?)
 }
 
-pub(crate) fn absolute_config_dir() -> std::path::PathBuf {
-    let dir = crate::config::config_dir();
-    std::path::absolute(&dir).unwrap_or(dir)
-}
-
-pub(crate) type LaunchSettings = std::collections::BTreeMap<String, Option<String>>;
-
-pub(crate) async fn launch_settings(
-    args: &crate::ExpRunArgs,
-) -> Result<Option<(LaunchSettings, bool)>> {
-    use crate::jobs::{kubernetes, ray, slurm};
-
-    Ok(Some(match args.backend.as_deref().unwrap_or("local") {
-        "k8s" => {
-            let file = kubernetes::load_settings()?;
-            let set = file.is_some();
-            let file = file.unwrap_or_default();
-            let settings = LaunchSettings::from([
-                ("context".into(), file.context),
-                ("namespace".into(), Some(file.namespace)),
-            ]);
-            (settings, set)
-        }
-        "slurm" => {
-            let file = slurm::load_settings()?;
-            let set = file.is_some();
-            let file = file.unwrap_or_default();
-            let sbatch_args: Vec<_> = file.sbatch_args.iter().chain(&args.sbatch_args).collect();
-            let sbatch_args = serde_json::to_string(&sbatch_args)?;
-            let settings = LaunchSettings::from([
-                ("host".into(), args.host.clone().or(file.host)),
-                (
-                    "partition".into(),
-                    args.partition.clone().or(file.partition),
-                ),
-                ("account".into(), file.account),
-                ("remoteRoot".into(), file.remote_root),
-                ("timeLimit".into(), args.timeout.clone().or(file.time_limit)),
-                (
-                    "cpusPerTask".into(),
-                    args.cpus.or(file.cpus_per_task).map(|n| n.to_string()),
-                ),
-                ("mem".into(), args.mem.clone().or(file.mem)),
-                ("qos".into(), args.qos.clone().or(file.qos)),
-                ("sbatchArgs".into(), Some(sbatch_args)),
-                (
-                    "requestOneTask".into(),
-                    Some((file.request_one_task != Some(false)).to_string()),
-                ),
-            ]);
-            (settings, set)
-        }
-        "ray" => {
-            let set = ray::load_settings()?
-                .and_then(|file| file.address)
-                .is_some_and(|address| !address.trim().is_empty());
-            let address = Some(ray::resolve_address(None));
-            (LaunchSettings::from([("address".into(), address)]), set)
-        }
-        "openresearch" => {
-            let credentials = crate::config::load_credentials().await?;
-            let set = credentials.is_some();
-            let (url, token) = credentials
-                .map(|credentials| {
-                    let digest = format!("{:x}", Sha256::digest(credentials.token.as_bytes()));
-                    (credentials.api_url, format!("sha256:{}", &digest[..12]))
-                })
-                .unzip();
-            let settings = LaunchSettings::from([("apiUrl".into(), url), ("token".into(), token)]);
-            (settings, set)
-        }
-        _ => return Ok(None),
-    }))
-}
-
-pub(crate) async fn require_caller_settings(
-    args: &crate::ExpRunArgs,
-    own_dir: &std::path::Path,
-) -> Result<()> {
-    let Some(caller_dir) = args.caller_config_dir.as_deref() else {
-        return Ok(());
-    };
-    let same_dir = caller_dir == own_dir
-        || crate::paths::canonicalize(caller_dir)
-            .ok()
-            .zip(crate::paths::canonicalize(own_dir).ok())
-            .is_some_and(|(a, b)| a == b);
-    if same_dir {
-        return Ok(());
-    }
-    let Some((own, _)) = launch_settings(args).await? else {
-        return Ok(());
-    };
-
-    let base = own_dir.parent().unwrap_or(own_dir);
-    let fix = format!(
-        "Set XDG_CONFIG_HOME to {} and re-run, or restart orx up from this environment.",
-        base.display()
-    );
-    let Some(caller) = &args.caller_compute_settings else {
-        return Err(anyhow!(
-            "This command uses the compute settings in {}, but orx up launches runs with \
-             the settings in {}. {fix}",
-            caller_dir.display(),
-            own_dir.display(),
-        ));
-    };
-    let shown = |value: &Option<String>| value.as_deref().unwrap_or("unset").to_string();
-    let differences: Vec<String> = caller
-        .iter()
-        .filter_map(|(name, value)| {
-            let theirs = own.get(name).filter(|theirs| *theirs != value)?;
-            Some(format!("{name} {} vs {}", shown(value), shown(theirs)))
-        })
-        .collect();
-    if differences.is_empty() {
-        return Ok(());
-    }
-    Err(anyhow!(
-        "This command's {} settings in {} differ from those orx up launches runs with, in {}: \
-         {}. {fix}",
-        args.backend.as_deref().unwrap_or("local"),
-        caller_dir.display(),
-        own_dir.display(),
-        differences.join("; "),
-    ))
-}
+pub(crate) use orx_runs::launch::{absolute_config_dir, launch_settings, LaunchSettings};
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -2103,7 +1977,7 @@ async fn cancel_run(
         return Ok(Json(json!({ "ok": true, "alreadyTerminal": true })));
     }
     let (reason, stop) = match req {
-        Some(Json(req)) => crate::commands::exp::exp_cancel_stop(
+        Some(Json(req)) => crate::engine::serve::exp_cancel_stop(
             caller.chat_session_id.as_deref(),
             req.reason.as_deref(),
         )

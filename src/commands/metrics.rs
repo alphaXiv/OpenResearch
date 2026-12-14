@@ -2,19 +2,7 @@ use std::fmt::Write as _;
 
 use crate::error::{anyhow, Result};
 use crate::local::trackio::{self, MetricSummary, Point, RunMetrics};
-
-#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-#[schemars(rename = "TrackioAnswer")]
-pub(crate) struct Answer {
-    pub runs: Vec<RunReport>,
-}
-
-#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
-#[schemars(rename = "TrackioRunReport")]
-pub(crate) struct RunReport {
-    pub report: RunMetrics,
-    pub target: trackio::Target,
-}
+use orx_runs::metrics::RunReport;
 
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
     let request = crate::commands::up::cmd::runs::MetricsRequest {

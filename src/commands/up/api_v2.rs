@@ -125,7 +125,7 @@ impl Api {
                 error.context(warnings.join("\n"))
             }
         };
-        super::require_caller_settings(&args, &super::absolute_config_dir())
+        orx_runs::launch::require_caller_settings(&args, &super::absolute_config_dir())
             .await
             .map_err(warned)?;
         let chat = args.chat_session_id.clone();
@@ -631,7 +631,7 @@ async fn choose(
             format!("A flag's choice is keep, stop or ask (got \"{choice}\")."),
         ));
     }
-    let (stop_words, stop) = crate::commands::exp::exp_cancel_stop(chat, request.reason.as_deref())
+    let (stop_words, stop) = crate::engine::serve::exp_cancel_stop(chat, request.reason.as_deref())
         .map_err(super::bad_request)?;
     let stop_words = match (chat, request.reason.as_deref().map(str::trim)) {
         (Some(_), _) => stop_words,
