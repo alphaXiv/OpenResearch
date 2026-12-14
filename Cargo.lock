@@ -214,6 +214,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
 
 [[package]]
+name = "api"
+version = "0.2.32"
+dependencies = [
+ "axum",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "store",
+ "system",
+ "tokio",
+]
+
+[[package]]
 name = "arbitrary"
 version = "1.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2970,6 +2983,7 @@ dependencies = [
  "agent-client-protocol",
  "agents",
  "anyhow",
+ "api",
  "async-trait",
  "axum",
  "base64 0.22.1",
@@ -3830,6 +3844,7 @@ dependencies = [
  "account",
  "agents",
  "anyhow",
+ "api",
  "async-trait",
  "base64 0.22.1",
  "clap",

@@ -5,15 +5,15 @@ use axum::routing::{on, MethodFilter};
 use axum::{Json, Router};
 use futures::future::BoxFuture;
 use schemars::generate::SchemaSettings;
-use schemars::{JsonSchema, Schema, SchemaGenerator};
+use schemars::{Schema, SchemaGenerator};
 use serde::de::value::{Error as ValueError, UnitDeserializer};
-use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
-use std::future::Future;
 
-use super::agent_tools::SwarmToolAccess;
 use super::AppState;
+pub(crate) use api::{
+    error_response, Agent, Command, ErrorBody, ErrorDetail, FileChangedCode, SwarmToolAccess,
+    UnlistedCode,
+};
 use store::StoredChatSession;
 
 pub(crate) struct Cx {
@@ -40,72 +40,6 @@ impl Cx {
             .as_ref()
             .ok_or_else(|| super::ApiError(StatusCode::UNAUTHORIZED, "unknown agent token".into()))
     }
-}
-
-#[derive(Clone, Copy, Serialize)]
-pub(crate) struct Agent {
-    pub(super) tool: Option<Tool>,
-    pub(super) cli: bool,
-}
-
-#[derive(Clone, Copy, Serialize)]
-pub(crate) struct Tool {
-    name: &'static str,
-    #[serde(skip_serializing_if = "<[_]>::is_empty")]
-    aliases: &'static [&'static str],
-    access: &'static [SwarmToolAccess],
-}
-
-impl Tool {
-    fn answers(&self, name: &str) -> bool {
-        self.name == name || self.aliases.contains(&name)
-    }
-}
-
-impl Agent {
-    pub(super) const NO: Self = Self {
-        tool: None,
-        cli: false,
-    };
-    pub(super) const CLI: Self = Self {
-        tool: None,
-        cli: true,
-    };
-
-    pub(super) const fn tool(
-        name: &'static str,
-        aliases: &'static [&'static str],
-        access: &'static [SwarmToolAccess],
-    ) -> Self {
-        Self {
-            tool: Some(Tool {
-                name,
-                aliases,
-                access,
-            }),
-            cli: false,
-        }
-    }
-}
-
-pub(crate) trait Command: 'static {
-    const NAME: &'static str;
-    const METHOD: Option<Method>;
-    const PATH: &'static str;
-    const AGENT: Agent = Agent::NO;
-    const QUERY: bool = false;
-    type Path: DeserializeOwned + JsonSchema + Send;
-    type Input: DeserializeOwned + JsonSchema + Send;
-    type Output: Serialize + JsonSchema;
-    type Error: ErrorBody + JsonSchema;
-    fn status(_: &Self::Output) -> StatusCode {
-        StatusCode::OK
-    }
-    fn handle(
-        cx: Cx,
-        path: Self::Path,
-        input: Self::Input,
-    ) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send;
 }
 
 #[derive(Serialize)]
@@ -138,7 +72,10 @@ impl Descriptor {
     }
 }
 
-fn route<C: Command>(router: Router<AppState>) -> Router<AppState> {
+fn route<C: Command>(router: Router<AppState>) -> Router<AppState>
+where
+    C::Cx: From<Cx>,
+{
     let Some(filter) = C::METHOD.and_then(|method| MethodFilter::try_from(method).ok()) else {
         return router;
     };
@@ -159,7 +96,10 @@ fn route<C: Command>(router: Router<AppState>) -> Router<AppState> {
     )
 }
 
-async fn serve<C: Command>(cx: Cx, path: C::Path, request: Request) -> Response {
+async fn serve<C: Command>(cx: Cx, path: C::Path, request: Request) -> Response
+where
+    C::Cx: From<Cx>,
+{
     let unit = || C::Input::deserialize(UnitDeserializer::<ValueError>::new());
     let input = if C::QUERY || matches!(C::METHOD, Some(Method::GET | Method::DELETE)) {
         match Query::<C::Input>::try_from_uri(request.uri()) {
@@ -180,83 +120,13 @@ async fn serve<C: Command>(cx: Cx, path: C::Path, request: Request) -> Response 
             },
         }
     };
-    match C::handle(cx, path, input).await {
+    match C::handle(cx.into(), path, input).await {
         Ok(output) => match C::status(&output) {
             StatusCode::NO_CONTENT => StatusCode::NO_CONTENT.into_response(),
             status => (status, Json(output)).into_response(),
         },
         Err(error) => error_response(error.status(), error.detail()),
     }
-}
-
-pub(crate) trait ErrorBody {
-    fn status(&self) -> StatusCode;
-    fn detail(self) -> ErrorDetail;
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(untagged)]
-pub(crate) enum ErrorDetail {
-    FileChanged {
-        error: String,
-        code: FileChangedCode,
-        #[serde(rename = "currentVersion")]
-        current_version: Option<String>,
-        exists: bool,
-    },
-    Unlisted {
-        error: String,
-        code: UnlistedCode,
-    },
-    Unavailable {
-        error: String,
-        host: Option<String>,
-        since: i64,
-        contact: &'static str,
-    },
-    Fields {
-        error: String,
-        fields: BTreeMap<&'static str, Vec<String>>,
-    },
-    TooSoon {
-        error: String,
-        #[serde(rename = "notBefore")]
-        not_before: i64,
-    },
-    Message {
-        error: String,
-    },
-}
-
-#[derive(Serialize, JsonSchema)]
-pub(crate) enum FileChangedCode {
-    #[serde(rename = "fileChanged")]
-    FileChanged,
-}
-
-#[derive(Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) enum UnlistedCode {
-    Unreachable,
-    NeedsKey,
-    NoModels,
-}
-
-impl ErrorDetail {
-    fn message(self) -> String {
-        match self {
-            Self::FileChanged { error, .. }
-            | Self::Unlisted { error, .. }
-            | Self::Unavailable { error, .. }
-            | Self::Fields { error, .. }
-            | Self::TooSoon { error, .. }
-            | Self::Message { error } => error,
-        }
-    }
-}
-
-pub(super) fn error_response(status: StatusCode, detail: ErrorDetail) -> Response {
-    (status, Json(detail)).into_response()
 }
 
 fn tool_entry<C: Command>(access: SwarmToolAccess) -> Option<serde_json::Value> {
@@ -333,15 +203,21 @@ fn agent_schema(schema: &mut serde_json::Value) {
 
 type ToolCall = fn(Cx, serde_json::Value) -> BoxFuture<'static, Result<String, String>>;
 
-fn call<C: Command>(cx: Cx, args: serde_json::Value) -> BoxFuture<'static, Result<String, String>> {
+fn call<C: Command>(cx: Cx, args: serde_json::Value) -> BoxFuture<'static, Result<String, String>>
+where
+    C::Cx: From<Cx>,
+{
     Box::pin(answer::<C>(cx, args))
 }
 
-async fn answer<C: Command>(cx: Cx, args: serde_json::Value) -> Result<String, String> {
+async fn answer<C: Command>(cx: Cx, args: serde_json::Value) -> Result<String, String>
+where
+    C::Cx: From<Cx>,
+{
     let path = C::Path::deserialize(UnitDeserializer::<ValueError>::new())
         .map_err(|error| error.to_string())?;
     let input = serde_json::from_value::<C::Input>(args).map_err(|error| error.to_string())?;
-    match C::handle(cx, path, input).await {
+    match C::handle(cx.into(), path, input).await {
         Ok(output) => match serde_json::to_value(output) {
             Ok(serde_json::Value::String(text)) => Ok(text),
             Ok(other) => Ok(other.to_string()),

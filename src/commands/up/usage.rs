@@ -22,6 +22,7 @@ impl command::Command for GetUsage {
     type Input = UsageQuery;
     type Output = UsageReport;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -43,6 +44,7 @@ impl command::Command for RefreshUsage {
     type Input = UsageQuery;
     type Output = UsageReport;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -155,6 +157,7 @@ impl command::Command for ClearUsageLimit {
     type Input = ClearLimitRequest;
     type Output = Acknowledged;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -201,6 +204,7 @@ impl command::Command for ResetUsage {
     type Input = ResetRequest;
     type Output = UsageReset;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -283,6 +287,7 @@ impl command::Command for RecordAntigravityInvocation {
     type Input = AntigravityInvocation;
     type Output = InvocationRecorded;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: command::Cx,

@@ -94,6 +94,7 @@ impl command::Command for SetupCommands {
     type Input = ();
     type Output = SetupCommandMap;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> Result<SetupCommandMap, ApiError> {
         let mut result: Vec<(String, SetupCommand)> = Vec::new();

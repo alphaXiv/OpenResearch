@@ -7,7 +7,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::command::{self, Agent, Command, Cx};
+use super::command::{self, Agent, Command, Cx, SwarmToolAccess};
 use super::{harnesses_payload, reject_if_moving, ApiError, ApiResult, AppState, HarnessQuery};
 use agents::api::ORX_MESSAGE_PREFIX;
 use agents::api::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
@@ -43,7 +43,7 @@ pub(super) async fn agent_tools(
         .ok_or_else(|| ApiError(StatusCode::UNAUTHORIZED, "unknown agent token".into()))?;
     match request.method.as_str() {
         "tools/list" => {
-            let access = SwarmToolAccess::of(&caller)?;
+            let access = access(&caller)?;
             Ok(Json(json!({ "tools": tools_for(&caller.harness, access) })))
         }
         "tools/call" => {
@@ -58,7 +58,7 @@ pub(super) async fn agent_tools(
                 Some(args) => args.clone(),
             };
             reject_if_moving(&state)?;
-            let access = SwarmToolAccess::of(&caller)?;
+            let access = access(&caller)?;
             let cx = Cx::for_agent(state, caller);
             let answer = command::call_tool(cx, &name, access, args)
                 .await
@@ -104,36 +104,25 @@ fn tools_for(harness: &str, access: SwarmToolAccess) -> Value {
     Value::Array(list)
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) enum SwarmToolAccess {
-    None,
-    Observer,
-    Companion,
-    Member,
-}
-
-impl SwarmToolAccess {
-    fn of(caller: &StoredChatSession) -> Result<Self> {
-        let store = Store::open()?;
-        Ok(
-            if store.get_swarm_member_by_session(&caller.id)?.is_some() {
-                Self::Member
-            } else if store.get_swarm_by_companion_session(&caller.id)?.is_some() {
-                Self::Companion
-            } else if caller
-                .side_parent_session_id
-                .as_deref()
-                .and_then(|parent| store.get_swarm_by_session(parent).ok().flatten())
-                .is_some()
-                || !store.list_project_swarms(&caller.project_id)?.is_empty()
-            {
-                Self::Observer
-            } else {
-                Self::None
-            },
-        )
-    }
+fn access(caller: &StoredChatSession) -> Result<SwarmToolAccess> {
+    let store = Store::open()?;
+    Ok(
+        if store.get_swarm_member_by_session(&caller.id)?.is_some() {
+            SwarmToolAccess::Member
+        } else if store.get_swarm_by_companion_session(&caller.id)?.is_some() {
+            SwarmToolAccess::Companion
+        } else if caller
+            .side_parent_session_id
+            .as_deref()
+            .and_then(|parent| store.get_swarm_by_session(parent).ok().flatten())
+            .is_some()
+            || !store.list_project_swarms(&caller.project_id)?.is_empty()
+        {
+            SwarmToolAccess::Observer
+        } else {
+            SwarmToolAccess::None
+        },
+    )
 }
 
 const EVERYONE: &[SwarmToolAccess] = &[
@@ -201,6 +190,7 @@ macro_rules! tool {
             type Input = $input;
             type Output = String;
             type Error = ToolError;
+            type Cx = super::command::Cx;
 
             async fn handle($cx: Cx, (): (), $args: $input) -> std::result::Result<String, ToolError> {
                 Ok($body)

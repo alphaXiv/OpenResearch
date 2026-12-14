@@ -74,6 +74,7 @@ impl Command for GetSystemMetrics {
     type Input = ();
     type Output = SystemMetrics;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<SystemMetrics, ApiError> {
         blocking_api(|| {

@@ -116,6 +116,7 @@ impl command::Command for GetAnnouncement {
     type Input = ();
     type Output = AnnouncementView;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -147,6 +148,7 @@ impl command::Command for DismissAnnouncement {
     type Input = DismissReq;
     type Output = Acknowledged;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: command::Cx,

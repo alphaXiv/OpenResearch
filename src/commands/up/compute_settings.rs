@@ -33,6 +33,7 @@ macro_rules! command {
             type Input = $input;
             type Output = $output;
             type Error = ApiError;
+            type Cx = super::command::Cx;
 
             async fn handle($cx: Cx, $p: $params, $i: $input) -> Answer<$output> {
                 $body
@@ -1694,6 +1695,7 @@ impl Command for CreateRemoteSession {
     type Input = CreateRemoteSessionReq;
     type Output = OpenedSession;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     fn status(output: &OpenedSession) -> StatusCode {
         if output.created {
@@ -1977,6 +1979,7 @@ impl Command for SetSlurmSettings {
     type Input = SetSlurmSettingsReq;
     type Output = SlurmSettings;
     type Error = SlurmSaveError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: Cx,
@@ -2382,6 +2385,7 @@ impl command::Command for TrackioProjectRuns {
     type Input = ();
     type Output = crate::local::trackio::ProjectRuns;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -2422,6 +2426,7 @@ impl command::Command for TrackioRunMetrics {
     type Input = ();
     type Output = crate::local::trackio::RunMetrics;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -2453,6 +2458,7 @@ impl command::Command for TrackioMetrics {
     type Input = MetricsRequest;
     type Output = crate::commands::metrics::Answer;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -2498,6 +2504,7 @@ impl command::Command for TrackioPreflight {
     type Input = ();
     type Output = crate::local::trackio::Preflight;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -3067,6 +3074,7 @@ impl command::Command for GetOpenResearchAccount {
     type Input = ();
     type Output = OpenResearchAccount;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -3093,6 +3101,7 @@ impl command::Command for LogoutOpenResearch {
     type Input = ();
     type Output = Acknowledged;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Acknowledged, ApiError> {
         openresearch_logout().await

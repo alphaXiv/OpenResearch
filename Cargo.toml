@@ -10,9 +10,9 @@ repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents", "crates/runs", "crates/turns", "crates/chats"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/api", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents", "crates/runs", "crates/turns", "crates/chats"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents", "crates/runs", "crates/turns", "crates/chats"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/api", "crates/account", "crates/remote", "crates/compute", "crates/projects", "crates/agents", "crates/runs", "crates/turns", "crates/chats"]
 
 [workspace.dependencies]
 agent-client-protocol = "2.2"
@@ -160,6 +160,7 @@ orx-keep = { path = "crates/orx-keep" }
 orx-signals = { path = "crates/orx-signals" }
 system = { path = "crates/system" }
 store = { path = "crates/store" }
+api = { path = "crates/api" }
 account = { path = "crates/account" }
 remote = { path = "crates/remote" }
 compute = { path = "crates/compute" }

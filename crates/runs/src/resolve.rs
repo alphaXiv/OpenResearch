@@ -1,16 +1,6 @@
+use api::NotFound;
 use store::{LocalExperiment, Store, StoredRun};
 use system::error::Result;
-
-#[derive(Debug)]
-pub struct NotFound(String);
-
-impl std::fmt::Display for NotFound {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for NotFound {}
 
 pub fn not_found(message: String) -> system::error::Error {
     NotFound(message).into()

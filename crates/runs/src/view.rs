@@ -1413,7 +1413,7 @@ pub fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<String,
 
 impl From<system::error::Error> for Refusal {
     fn from(error: system::error::Error) -> Self {
-        if error.is::<crate::resolve::NotFound>() {
+        if error.is::<api::NotFound>() {
             return Self::Missing(error.to_string());
         }
         Self::Failed(format!("{error:#}"))

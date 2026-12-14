@@ -97,6 +97,7 @@ impl command::Command for ListProjectSwarms {
     type Input = ();
     type Output = SwarmList;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -119,6 +120,7 @@ impl command::Command for CreateSwarm {
     type Input = CreateSwarmBody;
     type Output = SwarmDetail;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -156,6 +158,7 @@ impl command::Command for GetSwarm {
     type Input = ();
     type Output = SwarmDetail;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -187,6 +190,7 @@ impl command::Command for GetSessionSwarm {
     type Input = ();
     type Output = SessionSwarm;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -218,6 +222,7 @@ impl command::Command for PostSwarmMessage {
     type Input = CreatePostBody;
     type Output = PostReply;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -249,6 +254,7 @@ impl command::Command for MarkSwarmRead {
     type Input = MarkReadBody;
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -275,6 +281,7 @@ impl command::Command for ControlSwarm {
     type Input = ControlSwarmBody;
     type Output = SwarmDetail;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -308,6 +315,7 @@ impl command::Command for ControlSwarmCheckin {
     type Input = CheckinControlBody;
     type Output = SwarmDetail;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -359,6 +367,7 @@ impl command::Command for SwitchMemberAgent {
     type Input = SwitchMemberAgentBody;
     type Output = SwarmDetail;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -418,6 +427,7 @@ impl command::Command for AnswerSwarmQuestion {
     type Input = AnswerQuestionBody;
     type Output = AnsweredQuestion;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,

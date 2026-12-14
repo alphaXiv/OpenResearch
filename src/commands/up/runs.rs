@@ -37,6 +37,7 @@ impl Command for ListExperiments {
     type Input = ();
     type Output = ExperimentList;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, ProjectIdPath { id }: ProjectIdPath, (): ()) -> Answer<ExperimentList> {
         let store = Store::open()?;
@@ -80,6 +81,7 @@ impl Command for CreateExperiment {
     type Input = CreateExperimentReq;
     type Output = CreatedExperiment;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: Cx,
@@ -157,6 +159,7 @@ impl Command for GetExperiment {
     type Input = ();
     type Output = ExperimentDetail;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: Cx,
@@ -204,6 +207,7 @@ impl Command for UpdateExperiment {
     type Input = UpdateExperimentReq;
     type Output = UpdatedExperiment;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: Cx,
@@ -262,6 +266,7 @@ impl Command for ArchiveExperiment {
     type Input = ArchiveExperimentRequest;
     type Output = ArchivedExperiments;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: Cx,
@@ -308,6 +313,7 @@ impl Command for DeleteExperiment {
     type Input = ();
     type Output = DeletedExperiment;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: Cx,
@@ -378,6 +384,7 @@ impl Command for ListProjectRuns {
     type Input = ProjectRunsQuery;
     type Output = ProjectRunList;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: Cx,
@@ -430,6 +437,7 @@ impl Command for RunTensorboard {
     type Input = ();
     type Output = crate::commands::tensorboard::RunDir;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: Cx,
@@ -467,6 +475,7 @@ impl Command for ComputeBackends {
     type Input = ();
     type Output = BackendList;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<BackendList> {
         Ok(BackendList {
@@ -490,6 +499,7 @@ impl Command for GetRun {
     type Input = ();
     type Output = RunView;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> Answer<RunView> {
         let store = Store::open()?;
@@ -533,6 +543,7 @@ impl Command for ListInstances {
     type Input = ();
     type Output = InstanceList;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<InstanceList> {
         let store = Store::open()?;
@@ -566,6 +577,7 @@ impl Command for SshServiceActiveRuns {
     type Input = ();
     type Output = remote::ssh::service::ActiveRuns;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<remote::ssh::service::ActiveRuns> {
         blocking_api(|| Ok(remote::ssh::service::active_runs(&Store::open()?)?)).await
@@ -596,6 +608,7 @@ impl Command for CancelRun {
     type Input = Option<CancelRunReq>;
     type Output = CancelledRun;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: Cx,
@@ -658,6 +671,7 @@ impl Command for RunLogs {
     type Input = LogsQuery;
     type Output = LogChunk;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, RunPath { id }: RunPath, q: LogsQuery) -> Answer<LogChunk> {
         let store = Store::open()?;
@@ -709,6 +723,7 @@ impl Command for RunDiff {
     type Input = ();
     type Output = DiffView;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> Answer<DiffView> {
         blocking_api(move || {
@@ -743,6 +758,7 @@ impl Command for ExperimentDiff {
     type Input = ();
     type Output = DiffView;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, ExperimentPath { id }: ExperimentPath, (): ()) -> Answer<DiffView> {
         blocking_api(move || {
@@ -789,6 +805,7 @@ impl Command for ExperimentCommits {
     type Input = ();
     type Output = CommitList;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, ExperimentPath { id }: ExperimentPath, (): ()) -> Answer<CommitList> {
         blocking_api(move || {
@@ -841,6 +858,7 @@ impl Command for ExperimentCommitDiff {
     type Input = ();
     type Output = DiffView;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, CommitPath { id, sha }: CommitPath, (): ()) -> Answer<DiffView> {
         if !sha.chars().all(|c| c.is_ascii_hexdigit()) || sha.len() < 7 || sha.len() > 64 {
@@ -874,6 +892,7 @@ impl Command for RunEngineSettings {
     type Input = ();
     type Output = RunEngine;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<RunEngine> {
         Ok(RunEngine {
@@ -893,6 +912,7 @@ impl Command for SetRunEngine {
     type Input = ();
     type Output = RunEngine;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<RunEngine> {
         Err(bad_request(

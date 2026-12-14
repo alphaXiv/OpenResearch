@@ -32,6 +32,7 @@ impl command::Command for GetProjectSettings {
     type Input = ();
     type Output = ProjectSettings;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -54,6 +55,7 @@ impl command::Command for UpdateProjectSettings {
     type Input = ProjectSettingsEdit;
     type Output = ProjectSettings;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -141,6 +143,7 @@ impl command::Command for GetChatLitSources {
     type Input = ();
     type Output = ChatLitSources;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -167,6 +170,7 @@ impl command::Command for SetChatLitSources {
     type Input = ChatLitSources;
     type Output = ChatLitSources;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: command::Cx,

@@ -33,6 +33,7 @@ impl command::Command for GetPublicNetwork {
     type Input = ();
     type Output = PublicNetwork;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: command::Cx,

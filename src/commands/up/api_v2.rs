@@ -309,6 +309,7 @@ impl Command for Look {
     type Input = ();
     type Output = ::runs::watch::LookStarted;
     type Error = RunError;
+    type Cx = super::command::Cx;
 
     fn status(_: &Self::Output) -> StatusCode {
         StatusCode::ACCEPTED
@@ -576,6 +577,7 @@ impl Command for CreateRun {
     type Input = crate::ExpRunArgs;
     type Output = LaunchedRun;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(cx: Cx, (): (), mut args: crate::ExpRunArgs) -> ApiResult<LaunchedRun> {
         let caller = cx.caller()?;
@@ -632,6 +634,7 @@ impl Command for ListRuns {
     type Input = RunsQuery;
     type Output = RunRows;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, (): (), query: RunsQuery) -> ApiResult<RunRows> {
         let api = installed()?.clone();
@@ -683,6 +686,7 @@ impl Command for ExperimentStatus {
     type Input = StatusQuery;
     type Output = StatusView;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: Cx,
@@ -807,6 +811,7 @@ impl Command for Wake {
     type Input = ();
     type Output = Woken;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(cx: Cx, ExperimentPath { id }: ExperimentPath, (): ()) -> ApiResult<Woken> {
         let caller = cx.caller()?;
@@ -878,6 +883,7 @@ impl Command for Estimate {
     type Input = crate::ExpRunArgs;
     type Output = Estimated;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: Cx,
@@ -916,6 +922,7 @@ impl Command for Milestone {
     type Input = MilestoneRequest;
     type Output = MilestoneNoted;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: Cx,
@@ -976,6 +983,7 @@ impl Command for Revise {
     type Input = ReviseRequest;
     type Output = Revised;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(cx: Cx, RunPath { id }: RunPath, request: ReviseRequest) -> ApiResult<Revised> {
         let caller = cx.caller()?;
@@ -1278,6 +1286,7 @@ impl Command for ChooseFlag {
     type Input = FlagRequest;
     type Output = FlagChosen;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         cx: Cx,
@@ -1337,6 +1346,7 @@ impl Command for Abandon {
     type Input = ();
     type Output = super::ApiRun;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<super::ApiRun> {
         let api = installed()?;
@@ -1415,6 +1425,7 @@ impl Command for PendingWork {
     type Input = ();
     type Output = store::PendingWork;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> ApiResult<store::PendingWork> {
         Ok(installed()?.pending_work().await?)
@@ -1431,6 +1442,7 @@ impl Command for Hosts {
     type Input = ();
     type Output = Vec<HostView>;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, (): (), (): ()) -> ApiResult<Vec<HostView>> {
         let api = installed()?;
@@ -1453,6 +1465,7 @@ impl Command for RetryHost {
     type Input = ();
     type Output = HostView;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, HostAliasPath { alias }: HostAliasPath, (): ()) -> ApiResult<HostView> {
         use remote::transport::{HostClass, Status};
@@ -1491,6 +1504,7 @@ impl Command for Cleanup {
     type Input = ();
     type Output = CleanedUp;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<CleanedUp> {
         let api = installed()?;
@@ -1559,6 +1573,7 @@ impl Command for Compute {
     type Input = ComputeArgs;
     type Output = ComputeCheck;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: Cx,
@@ -2056,6 +2071,7 @@ impl Command for RunLog {
     type Input = LogQuery;
     type Output = RunLogPage;
     type Error = RunError;
+    type Cx = super::command::Cx;
 
     async fn handle(
         _: Cx,
@@ -2161,6 +2177,7 @@ impl Command for ReadLog {
     type Input = ();
     type Output = super::OkReply;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(cx: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<super::OkReply> {
         let caller = cx.caller()?;

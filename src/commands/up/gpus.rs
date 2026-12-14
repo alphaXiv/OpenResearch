@@ -102,6 +102,7 @@ impl Command for ComputeGpus {
     type Input = GpusQuery;
     type Output = GpuReport;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: Cx, (): (), query: GpusQuery) -> std::result::Result<GpuReport, ApiError> {
         static CACHE: OnceLock<tokio::sync::Mutex<HashMap<String, (Instant, GpuReport)>>> =

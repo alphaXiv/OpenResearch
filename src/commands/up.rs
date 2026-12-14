@@ -59,7 +59,8 @@ mod swarm;
 mod system_metrics;
 mod terminals;
 pub(crate) mod usage;
-use command::ErrorBody as _;
+use api::ErrorBody as _;
+use api::{bad_request, blocking_api, not_found, ApiError, OkReply, OK};
 use compute_settings::*;
 
 pub async fn run(args: UpArgs) -> Result<()> {
@@ -1240,78 +1241,11 @@ fn remote_route_forbidden(path: &str) -> bool {
                 || path.ends_with("/files/reveal")))
 }
 
-#[derive(Debug)]
-pub(crate) struct ApiError(StatusCode, String);
-
-impl IntoResponse for ApiError {
-    fn into_response(self) -> Response {
-        command::error_response(self.status(), self.detail())
-    }
-}
-
-impl command::ErrorBody for ApiError {
-    fn status(&self) -> StatusCode {
-        self.0
-    }
-
-    fn detail(self) -> command::ErrorDetail {
-        command::ErrorDetail::Message { error: self.1 }
-    }
-}
-
-impl std::fmt::Display for ApiError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.1)
-    }
-}
-
-impl std::error::Error for ApiError {}
-
-impl schemars::JsonSchema for ApiError {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "ApiError".into()
-    }
-
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "object",
-            "properties": { "error": { "type": "string" } },
-            "required": ["error"],
-        })
-    }
-}
-
-const DB_BUSY: &str = "OpenResearch's database is busy. Try again in a moment.";
-
-impl From<system::error::Error> for ApiError {
-    fn from(err: system::error::Error) -> Self {
-        let err = match err.downcast::<ApiError>() {
-            Ok(error) => return error,
-            Err(err) => err,
-        };
-        if store::is_db_locked(&err) {
-            return Self(StatusCode::SERVICE_UNAVAILABLE, DB_BUSY.into());
-        }
-        if err.is::<::runs::resolve::NotFound>() {
-            return Self(StatusCode::NOT_FOUND, format!("{err:#}"));
-        }
-        Self(StatusCode::INTERNAL_SERVER_ERROR, format!("{err:#}"))
-    }
-}
-
-fn bad_request(err: impl std::fmt::Display) -> ApiError {
-    ApiError(StatusCode::BAD_REQUEST, err.to_string())
-}
-
 fn refused(err: system::error::Error) -> ApiError {
     match ApiError::from(err) {
         ApiError(StatusCode::INTERNAL_SERVER_ERROR, message) => bad_request(message),
         error => error,
     }
-}
-
-fn not_found(what: &str) -> ApiError {
-    ApiError(StatusCode::NOT_FOUND, format!("{what} not found"))
 }
 
 type ApiResult = std::result::Result<Json<Value>, ApiError>;
@@ -1436,6 +1370,7 @@ impl command::Command for Health {
     type Input = ();
     type Output = HealthOutput;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -1472,6 +1407,7 @@ impl command::Command for FileManager {
     type Input = FileManagerInput;
     type Output = FileManagerOutput;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -1570,6 +1506,7 @@ impl command::Command for CompleteOnboarding {
     type Input = CompleteOnboardingReq;
     type Output = OnboardingCompletion;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -1720,6 +1657,7 @@ impl command::Command for ListSkills {
     type Input = SkillsQ;
     type Output = SkillList;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -1793,6 +1731,7 @@ impl command::Command for GetSkill {
     type Input = SkillsQ;
     type Output = SkillContent;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -1883,6 +1822,7 @@ impl command::Command for ListUserSkills {
     type Input = ();
     type Output = UserSkillList;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -1916,6 +1856,7 @@ impl command::Command for UploadUserSkill {
     type Input = UploadSkillReq;
     type Output = SavedUserSkill;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -1948,6 +1889,7 @@ impl command::Command for DeleteUserSkill {
     type Input = DeleteByNameQ;
     type Output = Done;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -1970,6 +1912,7 @@ impl command::Command for GetUserSkill {
     type Input = ();
     type Output = SkillContent;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -2000,6 +1943,7 @@ impl command::Command for UpdateUserSkill {
     type Input = UpdateSkillReq;
     type Output = SavedUserSkill;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -2045,6 +1989,7 @@ impl command::Command for GetInstructions {
     type Input = ();
     type Output = Instructions;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Instructions, ApiError> {
         use chats::instructions;
@@ -2077,6 +2022,7 @@ impl command::Command for SaveInstructions {
     type Input = SaveInstructionsReq;
     type Output = Instructions;
     type Error = SaveFileError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -2125,6 +2071,7 @@ impl command::Command for ListLatexTemplates {
     type Input = ();
     type Output = LatexTemplateList;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -2145,6 +2092,7 @@ impl command::Command for UploadLatexTemplate {
     type Input = UploadSkillReq;
     type Output = SavedLatexTemplate;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -2168,6 +2116,7 @@ impl command::Command for DeleteLatexTemplate {
     type Input = DeleteByNameQ;
     type Output = Done;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -2229,6 +2178,7 @@ impl command::Command for ListProjects {
     type Input = ();
     type Output = ProjectList;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<ProjectList, ApiError> {
         let projects = Store::open()?
@@ -2267,6 +2217,7 @@ impl command::Command for ListProjectActivity {
     type Input = ();
     type Output = ProjectActivityList;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -2330,6 +2281,7 @@ impl command::Command for InstallGit {
     type Input = ();
     type Output = Empty;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Empty, ApiError> {
         tokio::spawn(projects::portable_git::install())
@@ -2371,6 +2323,7 @@ impl command::Command for ProjectPathStatus {
     type Input = ProjectPathStatusQ;
     type Output = PathStatus;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -2442,6 +2395,7 @@ impl command::Command for PickProjectFolder {
     type Input = ();
     type Output = PickedFolder;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<PickedFolder, ApiError> {
         let path = tokio::task::spawn_blocking(crate::folder_picker::pick_folder)
@@ -2474,6 +2428,7 @@ impl command::Command for SearchPapers {
     type Input = PaperSearchQ;
     type Output = PaperHits;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -2511,6 +2466,7 @@ impl command::Command for ResolvePaper {
     type Input = PaperResolveQ;
     type Output = ResolvedPaperOutput;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -2565,6 +2521,7 @@ impl command::Command for CreateProject {
     type Input = CreateProjectReq;
     type Output = CreatedProject;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -2673,6 +2630,7 @@ impl command::Command for GetProject {
     type Input = ();
     type Output = ProjectOutput;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -2696,6 +2654,7 @@ impl command::Command for CreateScratchProject {
     type Input = ();
     type Output = ProjectOutput;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -2748,6 +2707,7 @@ impl command::Command for MoveChatToProject {
     type Input = ChatProjectReq;
     type Output = ChatProjectMove;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -2793,6 +2753,7 @@ impl command::Command for CancelChatProjectMove {
     type Input = CancelChatProjectMoveQ;
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -2920,6 +2881,7 @@ impl command::Command for ProjectGitStatus {
     type Input = ();
     type Output = ProjectGit;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -2946,6 +2908,7 @@ impl command::Command for InitializeProjectGit {
     type Input = ();
     type Output = ProjectGit;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -3117,6 +3080,7 @@ impl command::Command for EnableProjectGithub {
     type Input = EnableProjectGithubReq;
     type Output = ProjectWithGit;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -3152,6 +3116,7 @@ impl command::Command for DisableProjectGithub {
     type Input = ();
     type Output = ProjectWithGit;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -3182,6 +3147,7 @@ impl command::Command for PushProjectGithub {
     type Input = ();
     type Output = ProjectWithGit;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -3390,6 +3356,7 @@ impl command::Command for GetProjectLink {
     type Input = ();
     type Output = ProjectLink;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -3440,6 +3407,7 @@ impl command::Command for GetPublishedProject {
     type Input = ();
     type Output = PublishedProjectOutput;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -3582,6 +3550,7 @@ impl command::Command for GetOperation {
     type Input = ();
     type Output = Operation;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -3733,6 +3702,7 @@ impl command::Command for GithubAccount {
     type Input = ();
     type Output = GithubLogin;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<GithubLogin, ApiError> {
         Ok(GithubLogin {
@@ -3749,6 +3719,7 @@ impl command::Command for GithubOrganizations {
     type Input = ();
     type Output = GithubOrganizationList;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -3775,6 +3746,7 @@ impl command::Command for GithubProjectRepoPreview {
     type Input = ProjectRepoPreviewQuery;
     type Output = GithubRepoName;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -3803,6 +3775,7 @@ impl command::Command for GithubRepoAccess {
     type Input = RepoAccessQuery;
     type Output = GithubAccess;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -3833,6 +3806,7 @@ impl command::Command for OpenProject {
     type Input = ();
     type Output = ProjectOutput;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -3912,6 +3886,7 @@ impl command::Command for UpdateProject {
     type Input = UpdateProjectReq;
     type Output = ProjectOutput;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -3977,6 +3952,7 @@ impl command::Command for DeleteProject {
     type Input = DeleteProjectQuery;
     type Output = ProjectDeleted;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -4240,14 +4216,6 @@ pub(crate) async fn require_caller_settings(
     ))
 }
 
-async fn blocking_api<T: Send + 'static>(
-    f: impl FnOnce() -> std::result::Result<T, ApiError> + Send + 'static,
-) -> std::result::Result<T, ApiError> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
-}
-
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct PrewarmStarterPromptsReq {
@@ -4268,6 +4236,7 @@ impl command::Command for PrewarmStarterPrompts {
     type Input = PrewarmStarterPromptsReq;
     type Output = Done;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -4322,6 +4291,7 @@ impl command::Command for ProjectStarterPrompts {
     type Input = StarterPromptsQuery;
     type Output = StarterPrompts;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -4384,6 +4354,7 @@ impl command::Command for ProjectWorkingTree {
     type Input = ();
     type Output = WorkingTree;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -4446,6 +4417,7 @@ impl command::Command for ChatWorktree {
     type Input = ();
     type Output = SessionWorktree;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -4542,6 +4514,7 @@ impl command::Command for ProjectCodeTree {
     type Input = CodeTreeQuery;
     type Output = CodeTree;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -4730,6 +4703,7 @@ impl command::Command for GetProjectFile {
     type Input = ProjectFileQuery;
     type Output = ProjectFileResponse;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5089,6 +5063,7 @@ impl command::Command for ManageProjectFile {
     type Input = ManageFileReq;
     type Output = ManagedFile;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -5124,6 +5099,7 @@ impl command::Command for WriteProjectFile {
     type Input = WriteProjectFileReq;
     type Output = SavedProjectFile;
     type Error = SaveFileError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -5242,6 +5218,7 @@ impl command::Command for OpenProjectFile {
     type Input = OpenProjectFileReq;
     type Output = Done;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5269,6 +5246,7 @@ impl command::Command for RevealProjectFile {
     type Input = OpenProjectFileReq;
     type Output = Done;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5309,6 +5287,7 @@ impl command::Command for LatexEngine {
     type Input = ();
     type Output = LatexEngineOutput;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5444,6 +5423,7 @@ impl command::Command for GetOverleafSettings {
     type Input = ();
     type Output = OverleafSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5473,6 +5453,7 @@ impl command::Command for SetOverleafToken {
     type Input = SetOverleafTokenReq;
     type Output = OverleafToken;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5509,6 +5490,7 @@ impl command::Command for DeleteOverleafToken {
     type Input = ();
     type Output = OverleafToken;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5538,6 +5520,7 @@ impl command::Command for SetOverleafSession {
     type Input = SetOverleafSessionReq;
     type Output = OverleafSession;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5564,6 +5547,7 @@ impl command::Command for DeleteOverleafSession {
     type Input = ();
     type Output = OverleafSession;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5592,6 +5576,7 @@ impl command::Command for ImportOverleafSession {
     type Input = ImportOverleafSessionReq;
     type Output = ImportedOverleafSession;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5678,6 +5663,7 @@ impl command::Command for StartOverleafLive {
     type Input = OverleafFileReq;
     type Output = OverleafLive;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5718,6 +5704,7 @@ impl command::Command for StopOverleafLive {
     type Input = OverleafFileQ;
     type Output = OverleafLive;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5741,6 +5728,7 @@ impl command::Command for GetOverleafLink {
     type Input = OverleafFileQ;
     type Output = OverleafState;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5765,6 +5753,7 @@ impl command::Command for LinkOverleaf {
     type Input = OverleafFileReq;
     type Output = OverleafState;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5802,6 +5791,7 @@ impl command::Command for UnlinkOverleaf {
     type Input = OverleafFileQ;
     type Output = OverleafState;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5829,6 +5819,7 @@ impl command::Command for SyncOverleaf {
     type Input = OverleafFileReq;
     type Output = OverleafSynced;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -5897,6 +5888,7 @@ impl command::Command for OverleafRemoteStatus {
     type Input = OverleafFileQ;
     type Output = OverleafRemote;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -6013,6 +6005,7 @@ impl command::Command for CompileProjectLatex {
     type Input = CompileLatexReq;
     type Output = LatexCompiled;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -6171,6 +6164,7 @@ impl command::Command for GetAbsoluteFile {
     type Input = AbsoluteFileQuery;
     type Output = ProjectFileResponse;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -6283,6 +6277,7 @@ impl command::Command for ListArtifacts {
     type Input = ();
     type Output = projects::files::ArtifactsListing;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -6307,6 +6302,7 @@ impl command::Command for ManageArtifactFile {
     type Input = ManageFileReq;
     type Output = ManagedFile;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -6344,6 +6340,7 @@ impl command::Command for RevealArtifactFile {
     type Input = ArtifactRevealReq;
     type Output = Done;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -6372,6 +6369,7 @@ impl command::Command for DeleteArtifact {
     type Input = ArtifactPathQuery;
     type Output = Done;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -6943,6 +6941,7 @@ impl command::Command for GetEnvSettings {
     type Input = EnvQuery;
     type Output = EnvSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -6991,6 +6990,7 @@ impl command::Command for SetEnvVar {
     type Input = SetEnvVarReq;
     type Output = EnvSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -7060,6 +7060,7 @@ impl command::Command for DeleteEnvVar {
     type Input = EnvQuery;
     type Output = EnvSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -7126,6 +7127,7 @@ impl command::Command for GetDataDir {
     type Input = ();
     type Output = DataDirSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -7180,6 +7182,7 @@ impl command::Command for ValidateDataDir {
     type Input = DataDirReq;
     type Output = DataDirValidation;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -7223,6 +7226,7 @@ impl command::Command for SetDataDir {
     type Input = DataDirReq;
     type Output = DataDirSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -7281,6 +7285,7 @@ impl command::Command for MoveDataDir {
     type Input = DataDirReq;
     type Output = MoveStarted;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     fn status(_: &MoveStarted) -> StatusCode {
         StatusCode::ACCEPTED
@@ -7612,6 +7617,7 @@ impl command::Command for GetProjectDefaults {
     type Input = ();
     type Output = ProjectDefaultsSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -7640,6 +7646,7 @@ impl command::Command for SetProjectDefaults {
     type Input = SetProjectDefaultsReq;
     type Output = ProjectDefaultsSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -7670,6 +7677,7 @@ impl command::Command for GetGitSettings {
     type Input = ();
     type Output = GitSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<GitSettings, ApiError> {
         let github_status = projects::github::status().await;
@@ -7696,6 +7704,7 @@ impl command::Command for SetGitSettings {
     type Input = SetGitSettingsReq;
     type Output = GitSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -7772,6 +7781,7 @@ impl command::Command for GetTelemetrySettings {
     type Input = ();
     type Output = TelemetrySettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -7828,6 +7838,7 @@ impl command::Command for RecordUiEvent {
     type Input = UiEventReq;
     type Output = Acknowledged;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -7909,6 +7920,7 @@ impl command::Command for SetTelemetrySettings {
     type Input = SetTelemetryReq;
     type Output = TelemetrySettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -7942,6 +7954,7 @@ impl command::Command for GetBugReportSettings {
     type Input = ();
     type Output = BugReportSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -7967,6 +7980,7 @@ impl command::Command for SetBugReportSettings {
     type Input = BugReportSettings;
     type Output = BugReportSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -7997,6 +8011,7 @@ impl command::Command for SetDashboardLocale {
     type Input = DashboardLocale;
     type Output = DashboardLocale;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8032,6 +8047,7 @@ impl command::Command for GetUpdateStatus {
     type Input = ();
     type Output = updates::UpdateStatus;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8054,6 +8070,7 @@ impl command::Command for GetBuildNotes {
     type Input = ();
     type Output = Option<account::updates::BuildNotes>;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8079,6 +8096,7 @@ impl command::Command for SetAutoUpdate {
     type Input = SetAutoUpdateReq;
     type Output = updates::UpdateStatus;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8112,6 +8130,7 @@ impl command::Command for SetUpdateChannel {
     type Input = SetUpdateChannelReq;
     type Output = updates::UpdateStatus;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8173,6 +8192,7 @@ impl command::Command for ApplyUpdate {
     type Input = ();
     type Output = updates::UpdateStatus;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8206,6 +8226,7 @@ impl command::Command for AppWindowState {
     type Input = ();
     type Output = AppWindowBusy;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -8229,6 +8250,7 @@ impl command::Command for QuitAppWindow {
     type Input = ();
     type Output = ();
     type Error = ApiError;
+    type Cx = command::Cx;
 
     fn status(_: &()) -> StatusCode {
         StatusCode::NO_CONTENT
@@ -8254,6 +8276,7 @@ impl command::Command for StopHeadlessIfIdle {
     type Input = ();
     type Output = HeadlessStopping;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -8294,6 +8317,7 @@ impl command::Command for RestartAfterUpdate {
     type Input = Option<RestartReq>;
     type Output = Restarting;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -8363,6 +8387,7 @@ impl command::Command for InstallCli {
     type Input = InstallCliReq;
     type Output = InstalledCli;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8398,6 +8423,7 @@ impl command::Command for GetProfile {
     type Input = ();
     type Output = system::settings::ResearchProfile;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8454,6 +8480,7 @@ impl command::Command for SetProfile {
     type Input = SetProfileReq;
     type Output = system::settings::ResearchProfile;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8482,6 +8509,7 @@ impl command::Command for GetUiState {
     type Input = ();
     type Output = crate::workspace_state::UiState;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -8524,6 +8552,7 @@ impl command::Command for GetProjectUiState {
     type Input = ();
     type Output = Option<WorkspaceState>;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8552,6 +8581,7 @@ impl command::Command for SetProjectUiState {
     type Input = WorkspaceState;
     type Output = WorkspaceState;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8651,6 +8681,7 @@ impl command::Command for SetUiState {
     type Input = SetUiStateReq;
     type Output = crate::workspace_state::UiState;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -8808,6 +8839,7 @@ impl command::Command for GetLitSources {
     type Input = ();
     type Output = LitSourcesSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -8837,6 +8869,7 @@ impl command::Command for EffectiveLitSources {
     type Input = ();
     type Output = DisabledLitSources;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -8870,6 +8903,7 @@ impl command::Command for SetLitSources {
     type Input = LitSourcesSettings;
     type Output = LitSourcesSettings;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -9553,6 +9587,7 @@ impl command::Command for CloseProjectTerminal {
     type Input = ();
     type Output = Acknowledged;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -9687,6 +9722,7 @@ impl command::Command for AlphaXivMe {
     type Input = ();
     type Output = account::alphaxiv::Me;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -9774,6 +9810,7 @@ impl command::Command for AlphaXivFolders {
     type Input = ();
     type Output = AlphaXivFolderList;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -9814,6 +9851,7 @@ impl command::Command for AlphaXivPapers {
     type Input = AlphaXivPapersQuery;
     type Output = AlphaXivPage;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -10140,13 +10178,6 @@ impl schemars::JsonSchema for OpenCodeError {
     }
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
-pub(crate) struct OkReply {
-    ok: bool,
-}
-
-const OK: OkReply = OkReply { ok: true };
-
 #[derive(Deserialize, schemars::JsonSchema)]
 struct EntryPath {
     id: String,
@@ -10173,6 +10204,7 @@ impl command::Command for ListLocalModels {
     type Input = ();
     type Output = Vec<agents::local_models::ConnectionView>;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -10200,6 +10232,7 @@ impl command::Command for DiscoverLocalModels {
     type Input = agents::local_models::Probe;
     type Output = DiscoveredModels;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -10243,6 +10276,7 @@ impl command::Command for CheckLocalModel {
     type Input = ();
     type Output = CheckedModels;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -10279,6 +10313,7 @@ impl command::Command for ConnectLocalModel {
     type Input = agents::local_models::Connect;
     type Output = ConnectedModel;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -10308,6 +10343,7 @@ impl command::Command for RemoveLocalModel {
     type Input = RemoveLocalModelQuery;
     type Output = OkReply;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -10351,6 +10387,7 @@ impl command::Command for ListOpenCodeProviders {
     type Input = ();
     type Output = Vec<agents::local_models::ProviderView>;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -10371,6 +10408,7 @@ impl command::Command for AddOpenCodeProvider {
     type Input = agents::local_models::AddProvider;
     type Output = CreatedId;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -10402,6 +10440,7 @@ impl command::Command for ReplaceOpenCodeKey {
     type Input = SaveOpenCodeKeyReq;
     type Output = OkReply;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -10428,6 +10467,7 @@ impl command::Command for RemoveFoundProvider {
     type Input = ();
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -10506,6 +10546,7 @@ impl command::Command for RemoveOpenCodeProvider {
     type Input = ();
     type Output = OkReply;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -10537,6 +10578,7 @@ impl command::Command for ListOpenCodeIntegrations {
     type Input = ();
     type Output = Vec<agents::opencode::signin::Integration>;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -10558,6 +10600,7 @@ impl command::Command for StartOpenCodeSignIn {
     type Input = agents::opencode::signin::SignIn;
     type Output = agents::opencode::signin::SignInStarted;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -10589,6 +10632,7 @@ impl command::Command for OpenCodeSignInStatus {
     type Input = ();
     type Output = agents::opencode::signin::SignInStatus;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -10622,6 +10666,7 @@ impl command::Command for SendOpenCodeSignInCode {
     type Input = OpenCodeSignInCode;
     type Output = OkReply;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -10650,6 +10695,7 @@ impl command::Command for CancelOpenCodeSignIn {
     type Input = ();
     type Output = OkReply;
     type Error = OpenCodeError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -11016,6 +11062,7 @@ impl command::Command for HarnessSnapshot {
     type Input = ();
     type Output = HarnessEntry;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -11040,6 +11087,7 @@ impl command::Command for ListHarnesses {
     type Input = HarnessQuery;
     type Output = HarnessList;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -11084,6 +11132,7 @@ impl command::Command for AllowClaudeRootFullAccess {
     type Input = ();
     type Output = Empty;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(cx: command::Cx, (): (), (): ()) -> std::result::Result<Empty, ApiError> {
         system::settings::set_claude_root_full_access(true)
@@ -11110,6 +11159,7 @@ impl command::Command for CreateAgentProfile {
     type Input = CreateAgentProfileReq;
     type Output = CreatedId;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -11138,6 +11188,7 @@ impl command::Command for RemoveHarnessInstall {
     type Input = ();
     type Output = ();
     type Error = ApiError;
+    type Cx = command::Cx;
 
     fn status(_: &()) -> StatusCode {
         StatusCode::NO_CONTENT
@@ -11195,6 +11246,7 @@ impl command::Command for EditAgent {
     type Input = agents::profiles::Edit;
     type Output = Empty;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -11226,6 +11278,7 @@ impl command::Command for DeleteAgentProfile {
     type Input = ();
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -11299,6 +11352,7 @@ impl command::Command for ListAcpHarnesses {
     type Input = ();
     type Output = Vec<agents::acp::runtime::Definition>;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -11319,6 +11373,7 @@ impl command::Command for ListAcpPresets {
     type Input = ();
     type Output = Vec<agents::acp::runtime::Preset>;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -11339,6 +11394,7 @@ impl command::Command for CreateAcpHarness {
     type Input = AcpHarnessInput;
     type Output = agents::acp::runtime::Definition;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -11362,6 +11418,7 @@ impl command::Command for UpdateAcpHarness {
     type Input = AcpHarnessInput;
     type Output = agents::acp::runtime::Definition;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -11385,6 +11442,7 @@ impl command::Command for DeleteAcpHarness {
     type Input = ();
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -11407,6 +11465,7 @@ impl command::Command for TestAcpHarness {
     type Input = AcpHarnessInput;
     type Output = agents::acp::runtime::TestResult;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -12090,6 +12149,7 @@ impl command::Command for ChatActiveRuns {
     type Input = ();
     type Output = Vec<ChatActiveRun>;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -12189,6 +12249,7 @@ impl command::Command for ChatShownRuns {
     type Input = ChatShownRunsQuery;
     type Output = ShownRuns;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -12228,6 +12289,7 @@ impl command::Command for DismissShownRun {
     type Input = ();
     type Output = Dismissed;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -12297,6 +12359,7 @@ impl command::Command for ListChatSessions {
     type Input = SessionsQuery;
     type Output = ChatSessionList;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -12528,6 +12591,7 @@ impl command::Command for GetChatSession {
     type Input = ();
     type Output = ChatSessionDetail;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -12563,6 +12627,7 @@ impl command::Command for ChatReport {
     type Input = ();
     type Output = Option<chats::report::ReportView>;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -12590,6 +12655,7 @@ impl command::Command for RefreshChatReport {
     type Input = ();
     type Output = Option<chats::report::ReportView>;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -12624,6 +12690,7 @@ impl command::Command for MarkChatReportRead {
     type Input = ReportReadReq;
     type Output = Option<chats::report::ReportView>;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -12658,6 +12725,7 @@ impl command::Command for SetChatReportEnabled {
     type Input = ReportEnabledReq;
     type Output = Option<chats::report::ReportView>;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -12700,6 +12768,7 @@ impl command::Command for ChatReportModels {
     type Input = ();
     type Output = ReportRoutes;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -12757,6 +12826,7 @@ impl command::Command for SetChatReportModel {
     type Input = ReportModelReq;
     type Output = Option<chats::report::ReportView>;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -12828,6 +12898,7 @@ impl command::Command for ChatSessionExperiments {
     type Input = ();
     type Output = SessionExperiments;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -12875,6 +12946,7 @@ impl command::Command for CreateChatSession {
     type Input = CreateChatSessionReq;
     type Output = SessionReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -13025,6 +13097,7 @@ impl command::Command for ListNativeChats {
     type Input = ();
     type Output = NativeChats;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<NativeChats, ApiError> {
         let chats = tokio::task::spawn_blocking(|| {
@@ -13069,6 +13142,7 @@ impl command::Command for ImportNativeChat {
     type Input = ImportNativeChatReq;
     type Output = SessionReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -13124,6 +13198,7 @@ impl command::Command for OpenSideChat {
     type Input = OpenSideChatReq;
     type Output = SessionReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -13170,6 +13245,7 @@ impl command::Command for DeleteChatSession {
     type Input = ();
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -13261,6 +13337,7 @@ impl command::Command for SetChatConfiguration {
     type Input = NativeConfigurationInput;
     type Output = chats::ChatSessionView;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -13325,6 +13402,7 @@ impl command::Command for UpdateChatSession {
     type Input = UpdateChatSessionReq;
     type Output = SessionReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -13504,6 +13582,7 @@ impl command::Command for ChatSubagent {
     type Input = SubagentQuery;
     type Output = Option<agents::api::WirePart>;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -13548,6 +13627,7 @@ impl command::Command for CitedChatMessage {
     type Input = ();
     type Output = CitedMessage;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -13607,6 +13687,7 @@ impl command::Command for ChatMessagesList {
     type Input = ();
     type Output = ChatMessages;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -13651,6 +13732,7 @@ impl command::Command for ChatSubmission {
     type Input = ();
     type Output = Submission;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         _: command::Cx,
@@ -13719,6 +13801,7 @@ impl command::Command for RunShellCommand {
     type Input = ShellCommandReq;
     type Output = MessageReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -13765,6 +13848,7 @@ impl command::Command for CompactChatSession {
     type Input = ();
     type Output = MessageReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -13805,6 +13889,7 @@ impl command::Command for SendChatMessage {
     type Input = SendChatReq;
     type Output = Submitted;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -13825,6 +13910,7 @@ impl command::Command for TakeOverChat {
     type Input = TakeOverChatReq;
     type Output = Submitted;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14031,6 +14117,7 @@ impl command::Command for RecoverChatTurn {
     type Input = RecoverChatReq;
     type Output = Submitted;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14089,6 +14176,7 @@ impl command::Command for ForkChatTurn {
     type Input = ForkChatReq;
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14150,6 +14238,7 @@ impl command::Command for SelectChatBranch {
     type Input = SelectBranchReq;
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14210,6 +14299,7 @@ impl command::Command for InterruptChat {
     type Input = ();
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14237,6 +14327,7 @@ impl command::Command for SetChatLimitTimer {
     type Input = LimitTimerReq;
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14263,6 +14354,7 @@ impl command::Command for StopAndArchiveChat {
     type Input = ();
     type Output = chats::ChatSessionView;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14370,6 +14462,7 @@ impl command::Command for StopBackgroundTask {
     type Input = ();
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14411,6 +14504,7 @@ impl command::Command for CancelQueuedChat {
     type Input = ();
     type Output = QueueRemoved;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14439,6 +14533,7 @@ impl command::Command for RetryQueuedChat {
     type Input = ();
     type Output = QueueRetried;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14475,6 +14570,7 @@ impl command::Command for SteerQueuedChat {
     type Input = ();
     type Output = QueueSteered;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14528,6 +14624,7 @@ impl command::Command for RespondChat {
     type Input = RespondReq;
     type Output = OkReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,
@@ -14606,6 +14703,7 @@ impl command::Command for AgentStatus {
     type Input = ();
     type Output = AgentStatusReply;
     type Error = ApiError;
+    type Cx = command::Cx;
 
     async fn handle(
         cx: command::Cx,

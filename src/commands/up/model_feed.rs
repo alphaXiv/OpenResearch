@@ -339,6 +339,7 @@ impl command::Command for GetModelFeed {
     type Input = ();
     type Output = ModelFeed;
     type Error = ApiError;
+    type Cx = super::command::Cx;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<ModelFeed, ApiError> {
         Ok(FEED.read::<ModelFeed>()?)
