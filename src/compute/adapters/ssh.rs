@@ -9,11 +9,11 @@ use orx_host_proto::{self as proto, *};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-use super::super::{
+use super::api::interrupted;
+use crate::compute::api::{
     Backend, CancelOutcome, Fence, Handle, LaunchError, Observation, Recovery, RunIntent,
     WatchedRun,
 };
-use super::api::interrupted;
 use crate::jobs::BackendDescriptor;
 use remote::ssh::sh_quote;
 use remote::transport::{HostConn, Status, Unavailable, Unsupported};

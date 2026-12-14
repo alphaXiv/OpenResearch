@@ -269,8 +269,8 @@ fn stage(
                 let source = data_root
                     .join("run-signals")
                     .join(format!("{}.json", run.id));
-                crate::engine::adapters::local::signals::validate_run(&run.id)?;
-                match crate::engine::adapters::local::signals::load(&source) {
+                crate::compute::adapters::local::signals::validate_run(&run.id)?;
+                match crate::compute::adapters::local::signals::load(&source) {
                     Ok(Some(_)) => {
                         copy_capped(&source, out, &relative, &mut skipped)?;
                     }
@@ -1061,12 +1061,12 @@ fn move_shared_files(
             continue;
         };
         let from = staging.join(format!("signals/{name}.json"));
-        match crate::engine::adapters::local::signals::load(&from) {
+        match crate::compute::adapters::local::signals::load(&from) {
             Ok(Some(mut snapshot)) => {
                 snapshot.run_id = id.clone();
                 let to = data_root.join("run-signals").join(format!("{id}.json"));
                 std::fs::create_dir_all(to.parent().unwrap())?;
-                crate::engine::adapters::local::signals::publish(&to, &snapshot)?;
+                crate::compute::adapters::local::signals::publish(&to, &snapshot)?;
                 placed.push(to);
             }
             Ok(None) => {}

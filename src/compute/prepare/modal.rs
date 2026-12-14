@@ -36,7 +36,7 @@ pub fn launch_spec(
         env: HashMap::new(),
         timeout_seconds,
         app: modal::run_app(run_id),
-        tags: super::run_labels(&args.exp_id, run_id)?,
+        tags: crate::local::run_labels(&args.exp_id, run_id)?,
         source_archive: Some(source.path.clone()),
     };
     Ok(LaunchSpec {

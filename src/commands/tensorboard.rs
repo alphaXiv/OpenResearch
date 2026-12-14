@@ -1,4 +1,4 @@
-use crate::engine::handle::Handle;
+use crate::compute::handle::Handle;
 use crate::jobs::BackendDescriptor;
 use remote::ssh::sh_quote;
 use store::{LaunchSpec, StoredRun};
@@ -28,7 +28,7 @@ pub(crate) fn run_dir(run: &StoredRun, launch: Option<&LaunchSpec>) -> Result<Op
         let root = root.strip_prefix("~/").unwrap_or(root);
         format!("{root}/runs/{}", run.id)
     };
-    Ok(match crate::engine::handle_of(run) {
+    Ok(match crate::compute::handle::handle_of(run) {
         Some(Handle::Local { dir } | Handle::Tinker { dir }) => Some(RunDir { host: None, dir }),
         Some(Handle::Ssh { host, root }) if !containerized => Some(RunDir {
             host: Some(host),
@@ -39,7 +39,7 @@ pub(crate) fn run_dir(run: &StoredRun, launch: Option<&LaunchSpec>) -> Result<Op
             dir: engine_dir(&root),
         }),
         Some(Handle::Legacy { descriptor }) => legacy_run_dir(&run.id, &descriptor)?,
-        None if !crate::engine::is_engine_row(run) => {
+        None if !crate::compute::handle::is_engine_row(run) => {
             legacy_run_dir(&run.id, &BackendDescriptor::from_value(&run.backend_json)?)?
         }
         _ => None,

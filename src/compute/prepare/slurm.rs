@@ -63,7 +63,7 @@ pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec
             )
         })?;
 
-    let launch = crate::engine::adapters::ssh::LaunchOptions {
+    let launch = crate::compute::adapters::ssh::LaunchOptions {
         run_sh: Some(format!(
             "{} {}",
             crate::compute::TENSORBOARD_LOGDIR_EXPORT,

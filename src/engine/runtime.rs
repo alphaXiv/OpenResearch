@@ -10,15 +10,15 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::{watch, Notify};
 
-use super::adapters::openresearch::LegacyTransport;
-use super::adapters::signals::{Host as SignalHost, Next as SignalNext};
-use super::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
-use super::handle::ApiAccount;
+use super::signals::{Host as SignalHost, Next as SignalNext};
 use super::{
     handle_of, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage, Observation, Phase,
     WatchedRun,
 };
 use crate::commands::up::api_v2::{Commands, ComputeAction, ComputeArgs, KeptRange};
+use crate::compute::adapters::openresearch::LegacyTransport;
+use crate::compute::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
+use crate::compute::handle::ApiAccount;
 use orx_host_proto::LogInfo;
 use remote::ssh::SshTarget;
 use remote::transport::{Auth, Config, HostConn, Prompt, Status};
@@ -35,7 +35,7 @@ const KEEP_HEAD: u64 = 64 << 20;
 const KEEP_TAIL: u64 = 256 << 20;
 const COLLECTION_BUDGET: Duration = Duration::from_secs(120);
 const EARLY_COLLECTION_BUDGET: Duration = Duration::from_secs(3);
-pub(super) const PREPARATION_BUDGET: Duration = Duration::from_secs(10 * 60);
+pub(crate) const PREPARATION_BUDGET: Duration = Duration::from_secs(10 * 60);
 
 pub fn engine_root(remote_root: Option<&str>) -> String {
     remote_root.map_or_else(|| DEFAULT_ROOT.into(), |root| format!("{root}/engine"))
@@ -468,7 +468,7 @@ impl Runtime {
                 *awake = None;
             } else {
                 // Renewed every tick: Windows ends power requests on lid close or Start → Sleep.
-                let held = super::adapters::local::keep_awake();
+                let held = crate::compute::adapters::local::keep_awake();
                 if let Err(error) = &held {
                     if !matches!(*awake, Some(Err(_))) {
                         eprintln!(
@@ -741,7 +741,7 @@ impl Runtime {
             .enumerate()
         {
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-            let collect = super::adapters::signals::collect(
+            let collect = super::signals::collect(
                 &self.data_dir,
                 backend,
                 run,
@@ -759,7 +759,7 @@ impl Runtime {
                 return true;
             };
             if let Err(error) = collected {
-                if let Err(error) = super::adapters::signals::availability(
+                if let Err(error) = super::signals::availability(
                     &self.data_dir,
                     &run.id,
                     "stale",
@@ -939,11 +939,11 @@ impl Runtime {
                     let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, deadline);
                     let recorded = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, attempt).await {
                         Ok(Ok(_)) => Ok(()),
-                        Ok(Err(error)) => match error.downcast_ref::<super::adapters::signals::HostGone>() {
-                            Some(gone) => super::adapters::signals::host_gone(&self.data_dir, run_id, &gone.0),
-                            None => super::adapters::signals::delayed(&self.data_dir, run_id, &format!("{error:#}")),
+                        Ok(Err(error)) => match error.downcast_ref::<super::signals::HostGone>() {
+                            Some(gone) => super::signals::host_gone(&self.data_dir, run_id, &gone.0),
+                            None => super::signals::delayed(&self.data_dir, run_id, &format!("{error:#}")),
                         },
-                        Err(_) => super::adapters::signals::delayed(&self.data_dir, run_id, "Final signal collection did not reach the end of the log within its time bound"),
+                        Err(_) => super::signals::delayed(&self.data_dir, run_id, "Final signal collection did not reach the end of the log within its time bound"),
                     };
                     if let Err(error) = recorded {
                         eprintln!("orx up: run {run_id} signals: {error:#}");
@@ -999,7 +999,7 @@ impl Runtime {
     }
 
     async fn refold_signals(&self, row: &StoredRun, handle: Handle) -> Result<()> {
-        use super::adapters::signals::{availability, collect_kept, REFOLD_FAILED};
+        use super::signals::{availability, collect_kept, REFOLD_FAILED};
 
         let as_of = row.ended_at.unwrap_or(row.updated_at);
         let started = self
@@ -1097,7 +1097,7 @@ impl Runtime {
             let held = self.held_signals(&run.id);
             let kept = crate::commands::up::api_v2::kept_log(&self.data_dir, &run.id)?;
             let now = self.engine.clock.wall_ms();
-            let next = super::adapters::signals::decide(
+            let next = super::signals::decide(
                 released,
                 host,
                 held.as_ref().map(Option::as_ref).map_err(String::as_str),
@@ -1107,18 +1107,10 @@ impl Runtime {
             let desired = || super::view::run_patterns(&*self.store()?, &run.id);
             let read = match next {
                 SignalNext::AskHost => {
-                    super::adapters::signals::collect(
-                        &self.data_dir,
-                        backend,
-                        run,
-                        true,
-                        now,
-                        desired,
-                    )
-                    .await
+                    super::signals::collect(&self.data_dir, backend, run, true, now, desired).await
                 }
                 SignalNext::FoldKept => {
-                    let pass = super::adapters::signals::collect_kept(
+                    let pass = super::signals::collect_kept(
                         &self.data_dir,
                         run,
                         now,
@@ -1210,8 +1202,8 @@ impl Runtime {
         };
         if let Some(cause) = cause {
             let cause = cause.trim_end_matches(['.', ' ']);
-            super::adapters::signals::settle_incomplete(&self.data_dir, &run.id, cause)?;
-            let status = super::adapters::signals::read_availability(&self.data_dir, &run.id)?;
+            super::signals::settle_incomplete(&self.data_dir, &run.id, cause)?;
+            let status = super::signals::read_availability(&self.data_dir, &run.id)?;
             let cause = status
                 .as_ref()
                 .filter(|value| value["state"] == "incomplete")
@@ -1224,7 +1216,7 @@ impl Runtime {
                 &RunNotice::signal_collection_failed(&run.id, cause, kept),
             )?;
         } else {
-            super::adapters::signals::availability(&self.data_dir, &run.id, "cached", None)?;
+            super::signals::availability(&self.data_dir, &run.id, "cached", None)?;
         }
         let store = self.store()?;
         let tx = store.begin_immediate()?;
@@ -1255,7 +1247,7 @@ impl Runtime {
                 ),
             )?;
         }
-        super::adapters::signals::availability(&self.data_dir, &run.id, "stale", Some(cause))
+        super::signals::availability(&self.data_dir, &run.id, "stale", Some(cause))
     }
 
     fn signals_path(&self, run: &str) -> PathBuf {
@@ -1266,7 +1258,7 @@ impl Runtime {
 
     fn held_signals(&self, run: &str) -> Result<Option<orx_signals::Snapshot>, String> {
         let path = self.signals_path(run);
-        let held = super::adapters::local::signals::load(&path)
+        let held = crate::compute::adapters::local::signals::load(&path)
             .map_err(|error| format!("Run {run}'s signal checkpoint cannot be read: {error}"))?;
         if held.is_some() {
             return Ok(held);
@@ -1289,7 +1281,7 @@ impl Runtime {
     fn signal_progress(&self, run: &str) -> [Option<(String, u64)>; 2] {
         let path = self.signals_path(run);
         [path.with_extension("replay"), path].map(|path| {
-            super::adapters::local::signals::load(&path)
+            crate::compute::adapters::local::signals::load(&path)
                 .ok()
                 .flatten()
                 .map(|s| (s.generation, s.rev))
@@ -1520,7 +1512,7 @@ impl Commands for Runtime {
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
         let submitted = crate::compute::submit(&args, |mut submission| async move {
             if submission.launch.kind == "ssh_job" {
-                let mut options: super::adapters::ssh::LaunchOptions =
+                let mut options: crate::compute::adapters::ssh::LaunchOptions =
                     serde_json::from_value(submission.launch.options.clone())?;
                 if let Some(reference) = options.container_reference.take() {
                     let target = self.target(&Key::of_launch(&submission.launch)?)?;
@@ -1545,7 +1537,11 @@ impl Commands for Runtime {
                 id: &submission.run_id,
                 experiment_id: &submission.experiment.id,
                 project_id: &submission.experiment.project_id,
-                backend_json: super::handle::backend_json(&submission.run_id, None, &metadata)?,
+                backend_json: crate::compute::handle::backend_json(
+                    &submission.run_id,
+                    None,
+                    &metadata,
+                )?,
                 command: &submission.command,
                 created_at: system::now_ms(),
                 commit_sha: Some(&submission.source.revision),

@@ -6,7 +6,9 @@ use async_trait::async_trait;
 use orx_host_proto::{LogTarget, Request, Response};
 
 use super::ssh::Ssh;
-use crate::engine::*;
+use crate::compute::api::*;
+use crate::compute::handle::{self, handle_of};
+use crate::engine::{phase_of, Engine};
 use crate::jobs::{ssh, BackendDescriptor};
 use remote::ssh::Exec as _;
 use store::StoredRun;
@@ -652,7 +654,9 @@ impl Backend for OpenResearch {
                 .downcast_ref::<account::openresearch::ApiResponseError>()
                 .is_some_and(|response| super::api::refuses(response.0));
             if refused {
-                super::api::rejected(crate::local::openresearch::billing_friendly(error))
+                super::api::rejected(crate::compute::prepare::openresearch::billing_friendly(
+                    error,
+                ))
             } else {
                 super::api::interrupted(error)
             }
@@ -733,7 +737,8 @@ impl Backend for OpenResearch {
                                 .and_then(|target| (self.transport)(&target).ok())
                                 .and_then(|t| t.log_dir.parent().map(Path::to_path_buf))
                                 .unwrap_or_else(system::data_dir::data_dir);
-                            if let Err(error) = super::signals::host_gone(&data, &watched.id, &gone)
+                            if let Err(error) =
+                                crate::engine::signals::host_gone(&data, &watched.id, &gone)
                             {
                                 eprintln!("run {} signals: {error}", watched.id);
                             }
@@ -792,7 +797,7 @@ impl Backend for OpenResearch {
                     .await;
                 }
                 let data = transport.log_dir.parent().unwrap();
-                let signals = super::signals::collect(
+                let signals = crate::engine::signals::collect(
                     data,
                     self,
                     run,
@@ -807,7 +812,8 @@ impl Backend for OpenResearch {
                             "Signal collection before rental release did not finish: {outcome:?}"
                         );
                         eprintln!("run {}: {detail}", run.id);
-                        if let Err(error) = super::signals::delayed(data, &run.id, &detail) {
+                        if let Err(error) = crate::engine::signals::delayed(data, &run.id, &detail)
+                        {
                             eprintln!("run {} signals: {error}", run.id);
                         }
                     }
@@ -906,7 +912,7 @@ impl Backend for OpenResearch {
             && state.contact == store::Contact::Live;
         if released {
             let gone = "The rental was released before final signal collection finished";
-            return Err(super::signals::HostGone(gone.into()).into());
+            return Err(crate::engine::signals::HostGone(gone.into()).into());
         }
         let transport = (self.transport)(&target)?;
         let native = WatchedRun {
@@ -918,7 +924,7 @@ impl Backend for OpenResearch {
             Err(error) => {
                 if rental_deleted(descriptor).await {
                     let gone = "The rental was deleted before final signal collection finished";
-                    return Err(super::signals::HostGone(gone.into()).into());
+                    return Err(crate::engine::signals::HostGone(gone.into()).into());
                 }
                 Err(error)
             }

@@ -1,5 +1,5 @@
-use super::adapters::signals::{cached_status, REFOLD_FAILED};
 use super::estimate;
+use super::signals::{cached_status, REFOLD_FAILED};
 use super::Phase;
 use crate::local::share::find_secret;
 use orx_signals::Snapshot;
@@ -96,8 +96,8 @@ fn fold_at(data: &Path, run: &str, stamp: Option<FileStamp>, held: Option<&Entry
             Some(snapshot) => (Some(snapshot), None),
             None => {
                 let [path, _] = signal_paths(data, run);
-                match super::adapters::local::signals::validate_run(run)
-                    .and_then(|_| super::adapters::local::signals::load(&path))
+                match crate::compute::adapters::local::signals::validate_run(run)
+                    .and_then(|_| crate::compute::adapters::local::signals::load(&path))
                 {
                     Ok(snapshot) => (snapshot.map(Arc::new), None),
                     Err(error) => (None, Some(format!("Read {}: {error}", path.display()))),
@@ -341,7 +341,7 @@ fn availability(fold: &Fold, life: &Lifecycle, now: i64) -> (&'static str, Optio
 }
 
 pub(crate) fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<String>> {
-    let status = super::adapters::signals::read_availability(store.data_dir(), run)?;
+    let status = super::signals::read_availability(store.data_dir(), run)?;
     if let Some(reason) = status.as_ref().and_then(|value| value["reason"].as_str()) {
         return Ok(Some(store::RunNotice::terminal_signal_details(run, reason)));
     }
@@ -1803,8 +1803,8 @@ pub(crate) fn checkpoint(store: &Store, run: &str) -> Result<Option<Arc<Snapshot
             return Ok(Some(snapshot.clone()));
         }
     }
-    let snapshot = super::adapters::local::signals::validate_run(run)
-        .and_then(|_| super::adapters::local::signals::load(&path))
+    let snapshot = crate::compute::adapters::local::signals::validate_run(run)
+        .and_then(|_| crate::compute::adapters::local::signals::load(&path))
         .with_context(|| format!("read run {run}'s signals from {}", path.display()))?;
     let Some(snapshot) = snapshot.map(Arc::new) else {
         return Ok(None);
@@ -2486,7 +2486,7 @@ pub(crate) fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>
             return Ok((projection, monitor));
         }
         let path = &signal_paths(store.data_dir(), &run.id)[0];
-        let snapshot = super::adapters::local::signals::load(path)
+        let snapshot = crate::compute::adapters::local::signals::load(path)
             .with_context(|| format!("read run {}'s series from {}", run.id, path.display()))
             .context(SIGNALS_UNREADABLE)?;
         if let Some(snapshot) = snapshot.filter(|s| {

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use super::{remote_run_dir, remote_source_dir, shell_path, HOST_PROCESS_HELPERS};
-use crate::engine::handle::Handle;
+use crate::compute::handle::Handle;
 use crate::jobs::BackendDescriptor;
 use remote::ssh::{sh_quote, ssh_run, SshTarget};
 use store::SOURCE_IDLE_MINUTES;

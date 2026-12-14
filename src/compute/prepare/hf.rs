@@ -28,7 +28,7 @@ pub async fn launch_spec(
         .image
         .clone()
         .unwrap_or_else(|| default_hf_image(&flavor));
-    let labels = super::run_labels(&args.exp_id, run_id)?;
+    let labels = crate::local::run_labels(&args.exp_id, run_id)?;
     let submission = hf::JobSubmission {
         command: vec![
             "bash".to_string(),

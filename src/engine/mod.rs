@@ -1,8 +1,6 @@
-pub mod adapters;
 pub mod bus;
 pub(crate) mod estimate;
 pub(crate) mod flags;
-pub mod handle;
 pub mod locks;
 pub(crate) mod media;
 pub(crate) mod monitor;
@@ -11,6 +9,7 @@ pub mod process;
 pub mod reconcile;
 pub(crate) mod rules;
 pub mod runtime;
+pub(crate) mod signals;
 pub mod submit;
 pub(crate) mod view;
 pub(crate) mod watch;
@@ -19,154 +18,18 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
-use async_trait::async_trait;
-use serde::Deserialize;
 use tokio::sync::OwnedMutexGuard;
 
-use crate::jobs::BackendDescriptor;
+use crate::compute::api::{
+    Backend, ByteRange, CancelOutcome, FileIdent, LaunchError, LogFile, LogPage, Observation,
+    Recovery, RunIntent, WatchedRun,
+};
+use crate::compute::handle::{handle_of, is_engine_row, Handle};
 use bus::Bus;
-use handle::Handle;
-pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 pub use store::Phase;
-use store::{Contact, EngineRunState, LaunchSpec, Quote, Store, StoredRun, SubmissionFence};
+use store::{Contact, EngineRunState, Store, StoredRun, SubmissionFence};
 use system::clock::Clock;
 use system::error::{anyhow, Result};
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Observation {
-    NotFound,
-    Gone {
-        reason: String,
-    },
-    Queued {
-        detail: Option<String>,
-    },
-    Running {
-        started_at: Option<i64>,
-    },
-    Exited {
-        started_at: Option<i64>,
-        finished_at: Option<i64>,
-        code: Option<i32>,
-        signal: Option<i32>,
-    },
-    Cancelled {
-        started_at: Option<i64>,
-        finished_at: Option<i64>,
-        code: Option<i32>,
-        signal: Option<i32>,
-    },
-    CancelReceipt {
-        finished_at: Option<i64>,
-        code: Option<i32>,
-        remaining: usize,
-        note: Option<Vec<u32>>,
-    },
-    Failed {
-        started_at: Option<i64>,
-        finished_at: Option<i64>,
-        reason: String,
-    },
-    Lost {
-        reason: String,
-    },
-    Unreachable {
-        cause: String,
-    },
-    NeedsAuth {
-        cause: String,
-    },
-    Unreconciled {
-        detail: String,
-    },
-    Notify {
-        len: u64,
-    },
-    Log {
-        len: u64,
-    },
-    Lingering {
-        pids: Vec<u32>,
-    },
-}
-
-impl Observation {
-    pub fn ends_run(&self) -> bool {
-        matches!(
-            self,
-            Self::Exited { .. }
-                | Self::Cancelled { .. }
-                | Self::CancelReceipt { .. }
-                | Self::Failed { .. }
-                | Self::Lost { .. }
-                | Self::Gone { .. }
-        )
-    }
-}
-
-#[derive(Debug)]
-pub enum Recovery {
-    Found(Handle),
-    Absent,
-    Unknown { detail: String },
-    Blocked { contact: Contact },
-}
-
-#[derive(Debug)]
-pub enum CancelOutcome {
-    Verified,
-    Pending,
-    Undelivered { detail: String },
-}
-
-#[derive(Debug)]
-pub enum LaunchError {
-    Rejected { reason: String },
-    Blocked { contact: store::Contact },
-    Interrupted { detail: String },
-}
-
-impl std::fmt::Display for LaunchError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use store::Contact;
-        match self {
-            Self::Rejected { reason: text } | Self::Interrupted { detail: text } => {
-                f.write_str(text)
-            }
-            Self::Blocked {
-                contact: Contact::Unreachable { cause, .. } | Contact::NeedsAuth { cause, .. },
-            } => f.write_str(cause),
-            Self::Blocked { .. } => f.write_str("The launch was not sent; it is retried."),
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct RunIntent {
-    pub run: StoredRun,
-    pub launch: LaunchSpec,
-    pub spec_digest: String,
-}
-
-impl RunIntent {
-    fn new(run: StoredRun, state: &EngineRunState) -> Result<Self> {
-        let launch = state
-            .launch
-            .clone()
-            .ok_or_else(|| anyhow!("Run {} has no launch intent", run.id))?;
-        Ok(Self {
-            run,
-            launch,
-            spec_digest: state.spec_digest.clone().unwrap_or_default(),
-        })
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct WatchedRun {
-    pub id: String,
-    pub handle: Handle,
-}
 
 pub struct Fence<'a> {
     store: &'a Mutex<Store>,
@@ -217,58 +80,6 @@ impl Fence<'_> {
     }
 }
 
-#[async_trait]
-pub trait Backend: Send + Sync {
-    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError>;
-    async fn recover(&self, intent: &RunIntent) -> Recovery;
-    async fn recover_with_cancel(
-        &self,
-        intent: &RunIntent,
-        _cancelled: &(dyn Fn() -> bool + Sync),
-    ) -> Recovery {
-        self.recover(intent).await
-    }
-
-    async fn observe(&self, runs: &[WatchedRun], budget: Duration) -> Vec<(String, Observation)>;
-    async fn cancel(&self, run: &WatchedRun) -> CancelOutcome;
-    async fn cleanup(&self, run: &WatchedRun) -> CancelOutcome {
-        self.cancel(run).await
-    }
-    async fn finish(&self, _run: &WatchedRun) -> Result<()> {
-        Ok(())
-    }
-    async fn quote(&self, _run: &WatchedRun, _launch: &LaunchSpec) -> Result<Option<Quote>> {
-        Ok(None)
-    }
-    async fn unwatch(&self, _run: &WatchedRun) {}
-    fn forget_logs(&self, _forgotten: &dyn Fn(&str) -> bool) {}
-    async fn drain_log(&self, _run: &WatchedRun) -> Result<()> {
-        Ok(())
-    }
-    async fn signals(
-        &self,
-        _run: &WatchedRun,
-        _terminal: bool,
-        _previous: Option<&orx_signals::Snapshot>,
-    ) -> Result<Option<(orx_signals::Snapshot, Option<(i64, i64)>)>> {
-        Ok(None)
-    }
-    async fn configure_signals(
-        &self,
-        _run: &WatchedRun,
-        _config: &orx_signals::Config,
-    ) -> Result<()> {
-        Ok(())
-    }
-    async fn read_log(
-        &self,
-        run: &WatchedRun,
-        file: LogFile,
-        range: ByteRange,
-        ident: Option<&FileIdent>,
-    ) -> Result<LogPage>;
-}
-
 #[derive(Default)]
 struct Memory {
     gates: HashMap<String, Arc<tokio::sync::Mutex<()>>>,
@@ -283,7 +94,7 @@ struct Memory {
 
 pub struct Engine {
     store: Mutex<Store>,
-    clock: Arc<dyn Clock>,
+    pub(crate) clock: Arc<dyn Clock>,
     pub bus: Bus,
     memory: Mutex<Memory>,
 }
@@ -304,7 +115,7 @@ impl Engine {
         }
     }
 
-    fn store(&self) -> MutexGuard<'_, Store> {
+    pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
         lock(&self.store)
     }
 
@@ -320,7 +131,7 @@ impl Engine {
             .clone()
     }
 
-    fn try_gate(&self, run_id: &str) -> Option<OwnedMutexGuard<()>> {
+    pub(crate) fn try_gate(&self, run_id: &str) -> Option<OwnedMutexGuard<()>> {
         self.gate(run_id).try_lock_owned().ok()
     }
 
@@ -429,7 +240,7 @@ impl Engine {
         self.memory().cancel_errors.get(run_id).cloned()
     }
 
-    fn load(&self, run_id: &str) -> Result<(StoredRun, EngineRunState)> {
+    pub(crate) fn load(&self, run_id: &str) -> Result<(StoredRun, EngineRunState)> {
         load(&self.store(), run_id)
     }
 }
@@ -441,20 +252,6 @@ fn load(store: &Store, run_id: &str) -> Result<(StoredRun, EngineRunState)> {
     Ok((run, state))
 }
 
-fn phase_of(run: &StoredRun) -> Result<Phase> {
+pub(crate) fn phase_of(run: &StoredRun) -> Result<Phase> {
     Phase::parse(&run.status).ok_or_else(|| anyhow!("Unknown run status: {}", run.status))
-}
-
-pub fn is_engine_row(run: &StoredRun) -> bool {
-    run.backend_json["kind"] == "engine"
-}
-
-pub fn handle_of(run: &StoredRun) -> Option<Handle> {
-    if is_engine_row(run) {
-        return Handle::deserialize(run.backend_json.get("handle")?).ok();
-    }
-    let descriptor = BackendDescriptor::from_value(&run.backend_json).ok()?;
-    descriptor.job_id.is_some().then(|| Handle::Legacy {
-        descriptor: Box::new(descriptor),
-    })
 }

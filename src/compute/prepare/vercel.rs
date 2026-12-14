@@ -35,7 +35,7 @@ pub async fn launch_spec(
         region: std::env::var("ORX_VERCEL_REGION")
             .ok()
             .filter(|region| !region.trim().is_empty()),
-        tags: super::run_labels(&args.exp_id, run_id)?,
+        tags: crate::local::run_labels(&args.exp_id, run_id)?,
         source_archive: Some(source.path.clone()),
     };
     Ok(LaunchSpec {

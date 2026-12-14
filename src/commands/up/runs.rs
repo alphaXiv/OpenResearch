@@ -456,7 +456,7 @@ pub(super) struct ComputeBackends;
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct BackendList {
-    backends: Vec<crate::compute::Capabilities>,
+    backends: Vec<crate::compute::api::Capabilities>,
 }
 
 impl Command for ComputeBackends {

@@ -42,7 +42,7 @@ impl Run {
     pub(crate) fn new(store: &Store, run: &StoredRun) -> Result<Self> {
         let state = store
             .engine_run_state(&run.id)?
-            .filter(|_| crate::engine::is_engine_row(run));
+            .filter(|_| crate::compute::handle::is_engine_row(run));
         let started_at = state.as_ref().and_then(|state| state.started_at);
         let accepted = state
             .as_ref()

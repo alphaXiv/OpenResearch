@@ -45,7 +45,7 @@ pub async fn launch_spec(
         submission_id: run_id.to_string(),
         resources,
         env: HashMap::new(),
-        metadata: super::run_labels(&args.exp_id, run_id)?,
+        metadata: crate::local::run_labels(&args.exp_id, run_id)?,
         working_dir: Some(working_dir),
     };
     Ok(LaunchSpec {

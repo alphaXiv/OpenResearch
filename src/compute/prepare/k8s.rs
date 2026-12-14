@@ -76,7 +76,7 @@ pub async fn launch_spec(
         run_token,
         env: HashMap::new(),
         timeout_seconds,
-        labels: super::run_labels(&args.exp_id, run_id)?,
+        labels: crate::local::run_labels(&args.exp_id, run_id)?,
         pod_env: Vec::new(),
         source_archive: source.path.clone(),
     };

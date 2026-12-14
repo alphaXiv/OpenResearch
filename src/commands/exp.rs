@@ -335,7 +335,10 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
                             .unwrap_or_else(|| "unknown (older run or cluster default)".into())
                     );
                     if backend.job_id.is_some() {
-                        println!("  {}", crate::local::slurm::status_resources(&backend));
+                        println!(
+                            "  {}",
+                            crate::compute::prepare::slurm::status_resources(&backend)
+                        );
                     }
                     let scheduler = status.scheduler.as_ref().unwrap_or(&Value::Null);
                     if let Some(details) = scheduler.get("details") {

@@ -4,7 +4,7 @@ use system::error::Result;
 pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec> {
     let settings = crate::config::ssh_settings()?;
     let (host, options) = crate::jobs::ssh::resolve_options(args, &settings)?;
-    let launch = crate::engine::adapters::ssh::LaunchOptions {
+    let launch = crate::compute::adapters::ssh::LaunchOptions {
         run_sh: Some(format!(
             "{} {}",
             crate::compute::TENSORBOARD_LOGDIR_EXPORT,

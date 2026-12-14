@@ -67,7 +67,7 @@ fn active_source_digests(store: &Store, host: &str) -> Result<BTreeSet<String>> 
         let Ok(descriptor) = BackendDescriptor::from_value(&run.backend_json) else {
             continue;
         };
-        let target = match crate::engine::is_engine_row(&run) {
+        let target = match crate::compute::handle::is_engine_row(&run) {
             true => store
                 .engine_run_state(&run.id)?
                 .and_then(|state| state.launch)

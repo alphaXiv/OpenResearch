@@ -1,0 +1,242 @@
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde::Serialize;
+
+pub use super::handle::Handle;
+use super::SourceSnapshot;
+pub use crate::engine::Fence;
+pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
+pub use store::{
+    Contact, EngineRunState, LaunchSpec, LocalExperiment, LocalProject, Quote, StoredRun,
+};
+use system::error::{anyhow, Result};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Observation {
+    NotFound,
+    Gone {
+        reason: String,
+    },
+    Queued {
+        detail: Option<String>,
+    },
+    Running {
+        started_at: Option<i64>,
+    },
+    Exited {
+        started_at: Option<i64>,
+        finished_at: Option<i64>,
+        code: Option<i32>,
+        signal: Option<i32>,
+    },
+    Cancelled {
+        started_at: Option<i64>,
+        finished_at: Option<i64>,
+        code: Option<i32>,
+        signal: Option<i32>,
+    },
+    CancelReceipt {
+        finished_at: Option<i64>,
+        code: Option<i32>,
+        remaining: usize,
+        note: Option<Vec<u32>>,
+    },
+    Failed {
+        started_at: Option<i64>,
+        finished_at: Option<i64>,
+        reason: String,
+    },
+    Lost {
+        reason: String,
+    },
+    Unreachable {
+        cause: String,
+    },
+    NeedsAuth {
+        cause: String,
+    },
+    Unreconciled {
+        detail: String,
+    },
+    Notify {
+        len: u64,
+    },
+    Log {
+        len: u64,
+    },
+    Lingering {
+        pids: Vec<u32>,
+    },
+}
+
+impl Observation {
+    pub fn ends_run(&self) -> bool {
+        matches!(
+            self,
+            Self::Exited { .. }
+                | Self::Cancelled { .. }
+                | Self::CancelReceipt { .. }
+                | Self::Failed { .. }
+                | Self::Lost { .. }
+                | Self::Gone { .. }
+        )
+    }
+}
+
+#[derive(Debug)]
+pub enum Recovery {
+    Found(Handle),
+    Absent,
+    Unknown { detail: String },
+    Blocked { contact: Contact },
+}
+
+#[derive(Debug)]
+pub enum CancelOutcome {
+    Verified,
+    Pending,
+    Undelivered { detail: String },
+}
+
+#[derive(Debug)]
+pub enum LaunchError {
+    Rejected { reason: String },
+    Blocked { contact: store::Contact },
+    Interrupted { detail: String },
+}
+
+impl std::fmt::Display for LaunchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use store::Contact;
+        match self {
+            Self::Rejected { reason: text } | Self::Interrupted { detail: text } => {
+                f.write_str(text)
+            }
+            Self::Blocked {
+                contact: Contact::Unreachable { cause, .. } | Contact::NeedsAuth { cause, .. },
+            } => f.write_str(cause),
+            Self::Blocked { .. } => f.write_str("The launch was not sent; it is retried."),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct RunIntent {
+    pub run: StoredRun,
+    pub launch: LaunchSpec,
+    pub spec_digest: String,
+}
+
+impl RunIntent {
+    pub fn new(run: StoredRun, state: &EngineRunState) -> Result<Self> {
+        let launch = state
+            .launch
+            .clone()
+            .ok_or_else(|| anyhow!("Run {} has no launch intent", run.id))?;
+        Ok(Self {
+            run,
+            launch,
+            spec_digest: state.spec_digest.clone().unwrap_or_default(),
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct WatchedRun {
+    pub id: String,
+    pub handle: Handle,
+}
+
+#[async_trait]
+pub trait Backend: Send + Sync {
+    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError>;
+    async fn recover(&self, intent: &RunIntent) -> Recovery;
+    async fn recover_with_cancel(
+        &self,
+        intent: &RunIntent,
+        _cancelled: &(dyn Fn() -> bool + Sync),
+    ) -> Recovery {
+        self.recover(intent).await
+    }
+
+    async fn observe(&self, runs: &[WatchedRun], budget: Duration) -> Vec<(String, Observation)>;
+    async fn cancel(&self, run: &WatchedRun) -> CancelOutcome;
+    async fn cleanup(&self, run: &WatchedRun) -> CancelOutcome {
+        self.cancel(run).await
+    }
+    async fn finish(&self, _run: &WatchedRun) -> Result<()> {
+        Ok(())
+    }
+    async fn quote(&self, _run: &WatchedRun, _launch: &LaunchSpec) -> Result<Option<Quote>> {
+        Ok(None)
+    }
+    async fn unwatch(&self, _run: &WatchedRun) {}
+    fn forget_logs(&self, _forgotten: &dyn Fn(&str) -> bool) {}
+    async fn drain_log(&self, _run: &WatchedRun) -> Result<()> {
+        Ok(())
+    }
+    async fn signals(
+        &self,
+        _run: &WatchedRun,
+        _terminal: bool,
+        _previous: Option<&orx_signals::Snapshot>,
+    ) -> Result<Option<(orx_signals::Snapshot, Option<(i64, i64)>)>> {
+        Ok(None)
+    }
+    async fn configure_signals(
+        &self,
+        _run: &WatchedRun,
+        _config: &orx_signals::Config,
+    ) -> Result<()> {
+        Ok(())
+    }
+    async fn read_log(
+        &self,
+        run: &WatchedRun,
+        file: LogFile,
+        range: ByteRange,
+        ident: Option<&FileIdent>,
+    ) -> Result<LogPage>;
+}
+
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Capabilities {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub remote: bool,
+    pub flavors: bool,
+    pub requires_flavor: bool,
+    pub source_transport: &'static str,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Preflight {
+    pub ready: bool,
+    pub detail: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct StagedSource(pub SourceSnapshot);
+
+#[async_trait]
+// async-trait marks its boxed futures `#[must_use]`; clippy 1.99 flags that generated code.
+#[allow(clippy::double_must_use)]
+pub trait ComputeBackend: Send + Sync {
+    fn capabilities(&self) -> Capabilities;
+    async fn preflight(&self, args: &crate::ExpRunArgs) -> Result<Preflight>;
+    async fn stage_source(
+        &self,
+        project: &LocalProject,
+        experiment: &LocalExperiment,
+    ) -> Result<StagedSource>;
+    async fn prepare(
+        &self,
+        args: &crate::ExpRunArgs,
+        source: &SourceSnapshot,
+        run_id: &str,
+        command: &str,
+    ) -> Result<LaunchSpec>;
+}

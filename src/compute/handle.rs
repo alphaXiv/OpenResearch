@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::jobs::BackendDescriptor;
+use store::StoredRun;
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -98,4 +99,18 @@ pub fn backend_json(
     }
 
     Ok(value)
+}
+
+pub fn is_engine_row(run: &StoredRun) -> bool {
+    run.backend_json["kind"] == "engine"
+}
+
+pub fn handle_of(run: &StoredRun) -> Option<Handle> {
+    if is_engine_row(run) {
+        return Handle::deserialize(run.backend_json.get("handle")?).ok();
+    }
+    let descriptor = BackendDescriptor::from_value(&run.backend_json).ok()?;
+    descriptor.job_id.is_some().then(|| Handle::Legacy {
+        descriptor: Box::new(descriptor),
+    })
 }

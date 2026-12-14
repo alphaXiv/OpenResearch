@@ -7,11 +7,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 
-use super::super::{
+use super::ssh::LaunchOptions;
+use crate::compute::api::{
     Backend, ByteRange, CancelOutcome, Fence, FileIdent, Handle, LaunchError, LogFile, LogPage,
     Observation, Recovery, RunIntent, WatchedRun,
 };
-use super::ssh::LaunchOptions;
 #[cfg(windows)]
 use crate::jobs::localbox;
 use system::error::{anyhow, bail, Result};

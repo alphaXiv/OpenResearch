@@ -1,4 +1,4 @@
-use super::local::signals::{
+use crate::compute::adapters::local::signals::{
     configure, load, note_replaced, publish as publish_snapshot, validate_run,
 };
 use crate::engine::runtime::Key;

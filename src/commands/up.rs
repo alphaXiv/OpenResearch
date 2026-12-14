@@ -1315,8 +1315,8 @@ pub(crate) struct ApiRun {
 }
 
 pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>> {
-    use crate::engine::handle::Handle;
-    Ok(match crate::engine::handle_of(run) {
+    use crate::compute::handle::Handle;
+    Ok(match crate::compute::handle::handle_of(run) {
         Some(Handle::Ssh { host, .. } | Handle::Slurm { host, .. }) => Some(host),
         Some(Handle::Legacy { descriptor })
             if matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job") =>
@@ -1335,7 +1335,7 @@ impl ApiRun {
     fn new(store: &Store, run: &StoredRun) -> Result<Self> {
         let launch = store
             .engine_run_state(&run.id)?
-            .filter(|_| crate::engine::is_engine_row(run))
+            .filter(|_| crate::compute::handle::is_engine_row(run))
             .and_then(|state| state.launch);
         let collection = store.log_collection(&run.id)?;
         Ok(Self {
@@ -14619,7 +14619,7 @@ fn run_events(
         }
         cursor.runs.insert(run.id.clone(), run.status.clone());
         cursor.tailed.insert(run.id.clone());
-        if crate::engine::is_engine_row(&run) && !is_terminal_status(&run.status) {
+        if crate::compute::handle::is_engine_row(&run) && !is_terminal_status(&run.status) {
             if !cursor.followed.contains_key(&run.id) {
                 if let Ok(follow) = api_v2::follow_log(&run.id) {
                     cursor.followed.insert(run.id.clone(), follow);

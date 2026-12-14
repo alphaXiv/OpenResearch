@@ -1,3 +1,8 @@
+pub mod adapters;
+pub mod api;
+pub mod handle;
+pub mod prepare;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -5,9 +10,9 @@ use std::process::Stdio;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 use async_trait::async_trait;
-use serde::Serialize;
 
 use crate::jobs::BackendDescriptor;
+use api::{Capabilities, ComputeBackend, Preflight, StagedSource};
 use store::{LaunchSpec, Store, StoredRun};
 use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Result};
@@ -230,47 +235,6 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct Capabilities {
-    pub id: &'static str,
-    pub label: &'static str,
-    pub remote: bool,
-    pub flavors: bool,
-    pub requires_flavor: bool,
-    pub source_transport: &'static str,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Preflight {
-    pub ready: bool,
-    pub detail: Option<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct StagedSource(pub SourceSnapshot);
-
-#[async_trait]
-// async-trait marks its boxed futures `#[must_use]`; clippy 1.99 flags that generated code.
-#[allow(clippy::double_must_use)]
-pub trait ComputeBackend: Send + Sync {
-    fn capabilities(&self) -> Capabilities;
-    async fn preflight(&self, args: &crate::ExpRunArgs) -> Result<Preflight>;
-    async fn stage_source(
-        &self,
-        project: &LocalProject,
-        experiment: &LocalExperiment,
-    ) -> Result<StagedSource>;
-    async fn prepare(
-        &self,
-        args: &crate::ExpRunArgs,
-        source: &SourceSnapshot,
-        run_id: &str,
-        command: &str,
-    ) -> Result<LaunchSpec>;
-}
-
 pub fn remove_hf_staging(run: &StoredRun) -> Result<()> {
     let descriptor = BackendDescriptor::from_value(&run.backend_json)?;
     if !matches!(descriptor.kind.as_str(), "hf_job" | "engine") {
@@ -375,7 +339,7 @@ backend_adapter!(
     prepare | args,
     _source,
     _run_id,
-    _command | crate::local::localrun::launch_spec(args, "local_job")
+    _command | crate::compute::prepare::localrun::launch_spec(args, "local_job")
 );
 
 backend_adapter!(
@@ -394,7 +358,7 @@ backend_adapter!(
     prepare | args,
     _source,
     _run_id,
-    _command | crate::local::localrun::launch_spec(args, "tinker_job")
+    _command | crate::compute::prepare::localrun::launch_spec(args, "tinker_job")
 );
 
 backend_adapter!(
@@ -417,7 +381,7 @@ backend_adapter!(
     prepare | args,
     source,
     run_id,
-    command | crate::local::hf::launch_spec(args, source, run_id, command).await
+    command | crate::compute::prepare::hf::launch_spec(args, source, run_id, command).await
 );
 
 backend_adapter!(
@@ -439,7 +403,7 @@ backend_adapter!(
     prepare | args,
     source,
     run_id,
-    command | crate::local::modal::launch_spec(args, source, run_id, command)
+    command | crate::compute::prepare::modal::launch_spec(args, source, run_id, command)
 );
 
 backend_adapter!(
@@ -461,7 +425,7 @@ backend_adapter!(
     prepare | args,
     source,
     run_id,
-    command | crate::local::vercel::launch_spec(args, source, run_id, command).await
+    command | crate::compute::prepare::vercel::launch_spec(args, source, run_id, command).await
 );
 
 backend_adapter!(
@@ -474,7 +438,7 @@ backend_adapter!(
     "kubectl cp",
     false,
     preflight | args | {
-        let settings = crate::local::k8s::settings_for(args)?;
+        let settings = crate::compute::prepare::k8s::settings_for(args)?;
         let check =
             crate::jobs::kubernetes::preflight(settings.context.as_deref(), &settings.namespace)
                 .await;
@@ -495,7 +459,7 @@ backend_adapter!(
     prepare | args,
     source,
     run_id,
-    command | crate::local::k8s::launch_spec(args, source, run_id, command).await
+    command | crate::compute::prepare::k8s::launch_spec(args, source, run_id, command).await
 );
 
 backend_adapter!(
@@ -511,7 +475,7 @@ backend_adapter!(
     prepare | args,
     _source,
     _run_id,
-    command | crate::local::ssh::launch_spec(args, command)
+    command | crate::compute::prepare::ssh::launch_spec(args, command)
 );
 
 backend_adapter!(
@@ -527,7 +491,7 @@ backend_adapter!(
     prepare | args,
     _source,
     _run_id,
-    command | crate::local::slurm::launch_spec(args, command)
+    command | crate::compute::prepare::slurm::launch_spec(args, command)
 );
 
 backend_adapter!(
@@ -547,7 +511,7 @@ backend_adapter!(
     prepare | args,
     source,
     run_id,
-    command | crate::local::ray::launch_spec(args, source, run_id, command).await
+    command | crate::compute::prepare::ray::launch_spec(args, source, run_id, command).await
 );
 
 backend_adapter!(
@@ -592,7 +556,7 @@ backend_adapter!(
     prepare | args,
     _source,
     _run_id,
-    _command | crate::local::openresearch::launch_spec(args).await
+    _command | crate::compute::prepare::openresearch::launch_spec(args).await
 );
 
 pub fn backend(id: &str) -> Result<Box<dyn ComputeBackend>> {
