@@ -718,6 +718,14 @@ impl ClaudeCode {
                 compaction: true,
                 one_shot_honours_model: false,
                 runs_without_tools: true,
+                acp: false,
+                forks_native_session: true,
+                plan_by_permission: true,
+                plan_exit_resets: false,
+                clear_model_resets_thread: false,
+                model_catalog: false,
+                bypass_needs_consent: true,
+                compaction_needs_model: false,
             },
             options: HarnessOptions::none()
                 .with_permission_choices(

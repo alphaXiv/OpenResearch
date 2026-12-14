@@ -315,7 +315,7 @@ fn swarm_permission_mode(harness_id: &str) -> Option<String> {
     if choices.is_empty() {
         return None;
     }
-    let bypass_unconfirmed = harness_id == "claude-code"
+    let bypass_unconfirmed = harness::caps(harness_id).bypass_needs_consent
         && harness::claude::full_access() == harness::claude::FullAccess::NeedsRootConsent;
     let rank = |mode: PermissionMode| match mode {
         PermissionMode::Plan | PermissionMode::Ask => 0,

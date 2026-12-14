@@ -53,6 +53,14 @@ impl Cursor {
                 compaction: true,
                 one_shot_honours_model: true,
                 runs_without_tools: false,
+                acp: false,
+                forks_native_session: false,
+                plan_by_permission: false,
+                plan_exit_resets: false,
+                clear_model_resets_thread: false,
+                model_catalog: false,
+                bypass_needs_consent: false,
+                compaction_needs_model: false,
             },
             options: HarnessOptions::none().with_permission_choices(
                 vec![

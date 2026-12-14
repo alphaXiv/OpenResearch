@@ -69,6 +69,19 @@ impl Builtin {
     }
 }
 
+pub fn caps(id: &str) -> api::Caps {
+    Builtin::ALL
+        .into_iter()
+        .map(Builtin::spec)
+        .find(|spec| spec.id == id)
+        .map(|spec| spec.caps)
+        .unwrap_or(if id.starts_with("acp:") {
+            acp::CAPS
+        } else {
+            api::Caps::default()
+        })
+}
+
 pub fn chat_agent(id: &str) -> Option<ChatAgent> {
     let builtin = Builtin::ALL
         .into_iter()

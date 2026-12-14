@@ -365,7 +365,7 @@ async fn pass(host: &Arc<ChatHost>) -> Result<()> {
     }
     let codex = ready
         .iter()
-        .filter(|chat| chat.harness == "codex")
+        .filter(|chat| crate::local::harness::caps(&chat.harness).model_catalog)
         .map(|chat| chat.profile_id.clone())
         .collect();
     refresh_catalogs(codex).await;

@@ -720,9 +720,8 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
             })
         })
         .unwrap_or_default();
-    let acp = s
-        .harness
-        .starts_with("acp:")
+    let acp = crate::harness::caps(&s.harness)
+        .acp
         .then(|| store?.acp_session_state(&s.id).ok().flatten())
         .flatten();
     let pending_handoff = acp.is_some()
@@ -907,7 +906,7 @@ impl TurnHost {
         if !harness.supports_compaction() {
             return Err(anyhow!("Compaction is not supported by {}", harness.name()));
         }
-        if session.harness == "opencode"
+        if crate::harness::caps(&session.harness).compaction_needs_model
             && session
                 .model
                 .as_deref()
@@ -1219,7 +1218,7 @@ impl TurnHost {
         harness: &dyn crate::harness::Harness,
         snapshot: &str,
     ) -> Result<String> {
-        if harness.id() == "opencode"
+        if crate::harness::caps(harness.id()).compaction_needs_model
             && session
                 .model
                 .as_deref()
@@ -3758,7 +3757,7 @@ impl TurnHost {
                 .as_deref()
                 .and_then(|id| permission_mode_for(&session.harness, id))
                 .unwrap_or(PermissionMode::Auto);
-            if session.harness != "claude-code" || selected != previous {
+            if !crate::harness::caps(&session.harness).plan_by_permission || selected != previous {
                 return Ok(());
             }
             let id = permission_id_for_mode("claude-code", mode)

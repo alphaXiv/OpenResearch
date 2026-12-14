@@ -21,6 +21,14 @@ pub const CAPS: crate::api::Caps = crate::api::Caps {
     compaction: false,
     one_shot_honours_model: true,
     runs_without_tools: false,
+    acp: true,
+    forks_native_session: false,
+    plan_by_permission: false,
+    plan_exit_resets: false,
+    clear_model_resets_thread: false,
+    model_catalog: false,
+    bypass_needs_consent: false,
+    compaction_needs_model: false,
 };
 
 pub static DISCOVERY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);

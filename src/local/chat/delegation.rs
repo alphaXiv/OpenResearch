@@ -46,7 +46,7 @@ pub fn delegate_permission(parent: &StoredChatSession, harness_id: &str) -> Resu
             ))
         };
     }
-    let bypass_unconfirmed = harness_id == "claude-code"
+    let bypass_unconfirmed = harness::caps(harness_id).bypass_needs_consent
         && harness::claude::full_access() == harness::claude::FullAccess::NeedsRootConsent;
     choices
         .iter()

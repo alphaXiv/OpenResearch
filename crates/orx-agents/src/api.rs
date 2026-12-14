@@ -722,6 +722,14 @@ pub struct Caps {
     pub compaction: bool,
     pub one_shot_honours_model: bool,
     pub runs_without_tools: bool,
+    pub acp: bool,
+    pub forks_native_session: bool,
+    pub plan_by_permission: bool,
+    pub plan_exit_resets: bool,
+    pub clear_model_resets_thread: bool,
+    pub model_catalog: bool,
+    pub bypass_needs_consent: bool,
+    pub compaction_needs_model: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default)]

@@ -502,7 +502,7 @@ const BASH_HINT: &str = " — install Git for Windows to run shell commands.";
 const BASH_HINT: &str = "";
 
 pub(crate) fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
-    if harness.starts_with("acp:")
+    if crate::local::harness::caps(harness).acp
         && store
             .acp_session_state(session_id)?
             .is_some_and(|state| state.launch.id != harness)
@@ -587,11 +587,12 @@ impl ChatHost {
                     crate::local::harness::permission_mode_for(&session.harness, mode)
                 }) == Some(crate::local::harness::PermissionMode::Plan)
             };
-        if plan_mode && agent.harness == "claude-code" {
+        if plan_mode && crate::local::harness::caps(&agent.harness).plan_by_permission {
             agent.permission_mode = Some("plan".into());
         }
         let messages = store.list_chat_messages(session_id)?;
-        let (resume, fork_at) = if agent.harness == "claude-code" {
+        let (resume, fork_at) = if crate::local::harness::caps(&agent.harness).forks_native_session
+        {
             claude_resume_point(&messages, session.active_leaf_id.as_deref()).unzip()
         } else {
             let path = session
@@ -906,7 +907,7 @@ impl ChatHost {
         let summarized = match crate::local::harness::session_harness(&session.harness, &session.id)
         {
             Some(harness)
-                if !(harness.id() == "opencode"
+                if !(crate::local::harness::caps(harness.id()).compaction_needs_model
                     && session
                         .model
                         .as_deref()
@@ -2812,7 +2813,7 @@ impl ChatHost {
                 if let Ok(store) = Store::open() {
                     if let Ok(Some(current)) = store.get_chat_session(session_id) {
                         let reset_pending = !plan_mode
-                            && current.harness == "codex"
+                            && crate::local::harness::caps(&current.harness).plan_exit_resets
                             && (current.plan_mode || current.plan_reset_pending);
                         if store
                             .set_chat_session_plan_state(session_id, plan_mode, reset_pending)
@@ -3402,7 +3403,7 @@ impl ChatHost {
                 }
                 let plan_state = settings.plan_mode.map(|plan_mode| {
                     let reset_pending = !plan_mode
-                        && session.harness == "codex"
+                        && crate::local::harness::caps(&session.harness).plan_exit_resets
                         && (session.plan_mode || session.plan_reset_pending);
                     (plan_mode, reset_pending)
                 });
@@ -3670,8 +3671,9 @@ impl ChatHost {
         let session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let claude = session.harness == "claude-code";
-        let acp = session.harness.starts_with("acp:");
+        let caps = crate::local::harness::caps(&session.harness);
+        let claude = caps.forks_native_session;
+        let acp = caps.acp;
         let foreign = anchor
             .native_harness
             .as_deref()
@@ -3746,9 +3748,10 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("chat session not found"))?;
         self.leave_branch(&session).await?;
         store.set_chat_session_active_leaf(session_id, Some(&tip.id))?;
-        if session.harness == "claude-code" {
+        let caps = crate::local::harness::caps(&session.harness);
+        if caps.forks_native_session {
             fork_claude_branch(&store, session_id, &messages, Some(&tip.id))?;
-        } else if session.harness.starts_with("acp:") {
+        } else if caps.acp {
             store.set_chat_session_native_id(session_id, None)?;
         } else {
             let resume = active_path(&messages, Some(tip.id.as_str()))
@@ -3776,9 +3779,10 @@ impl ChatHost {
     }
 
     async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
-        if session.harness == "claude-code" {
+        let caps = crate::local::harness::caps(&session.harness);
+        if caps.forks_native_session {
             self.claude.stop_idle(&session.id).await?;
-        } else if session.harness.starts_with("acp:") {
+        } else if caps.acp {
             self.acp.stop(&session.id).await;
         }
         Ok(())
@@ -4009,7 +4013,7 @@ impl ChatHost {
                             .get_chat_session(session_id)?
                             .ok_or_else(|| anyhow!("chat session not found"))?;
                         let reset_pending = !plan_mode
-                            && current.harness == "codex"
+                            && crate::local::harness::caps(&current.harness).plan_exit_resets
                             && (current.plan_mode || current.plan_reset_pending);
                         if current.plan_mode != plan_mode
                             || current.plan_reset_pending != reset_pending
@@ -4105,7 +4109,9 @@ impl ChatHost {
         session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let reset_codex_model = if overrides.clear_model && session.harness == "codex" {
+        let reset_codex_model = if overrides.clear_model
+            && crate::local::harness::caps(&session.harness).clear_model_resets_thread
+        {
             match session.native_session_id.as_deref() {
                 Some(native_id) => {
                     session.model.is_some()
@@ -4119,7 +4125,7 @@ impl ChatHost {
         if replace_settings {
             let plan_state = overrides.plan_mode.map(|plan_mode| {
                 let reset_pending = !plan_mode
-                    && session.harness == "codex"
+                    && crate::local::harness::caps(&session.harness).plan_exit_resets
                     && (session.plan_mode || session.plan_reset_pending);
                 (plan_mode, reset_pending)
             });
@@ -4235,7 +4241,7 @@ impl ChatHost {
                 overrides.plan_revision,
             );
             let reset_pending = !plan_mode
-                && current.harness == "codex"
+                && crate::local::harness::caps(&current.harness).plan_exit_resets
                 && (current.plan_mode || current.plan_reset_pending);
             if current.plan_mode != plan_mode || current.plan_reset_pending != reset_pending {
                 store.set_chat_session_plan_state(&session.id, plan_mode, reset_pending)?;
@@ -4591,7 +4597,7 @@ impl ChatHost {
             .get_chat_session(&req.session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let Some(prompt) = unresolved_prompt(&req.session_id, &req.prompt_id)? else {
-            if session.harness.starts_with("acp:") {
+            if crate::local::harness::caps(&session.harness).acp {
                 return Err(anyhow!(
                     "This agent permission request is no longer pending"
                 ));
@@ -4839,7 +4845,7 @@ impl ChatHost {
                 .get(session_id)
                 .map_or(1, |(revision, _)| revision + 1);
             let reset_pending = !plan_mode
-                && session.harness == "codex"
+                && crate::local::harness::caps(&session.harness).plan_exit_resets
                 && (session.plan_mode || session.plan_reset_pending);
             store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
             changes.insert(session_id.to_string(), (revision, plan_mode));
@@ -5367,7 +5373,7 @@ async fn send_run_notice_batch(
             .get_chat_session(session_id)?
             .ok_or_else(|| PermanentRunNoticeError("Chat was deleted".into()))?;
         let harness: Box<dyn crate::local::harness::Harness> =
-            if session.harness.starts_with("acp:") {
+            if crate::local::harness::caps(&session.harness).acp {
                 let state = match store.acp_session_state(session_id)? {
                     Some(state) => Some(state),
                     None if session.native_session_id.is_some()
