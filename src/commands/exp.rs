@@ -121,7 +121,7 @@ async fn launch(mut args: crate::ExpRunArgs) -> Result<()> {
     let in_chat = system::session::launching_chat_session().is_some();
     args.agent_origin = crate::agent_origin();
     args.caller_config_dir = Some(crate::commands::up::absolute_config_dir());
-    args.caller_python_overrides = crate::jobs::caller_python_overrides();
+    args.caller_python_overrides = compute::jobs::caller_python_overrides();
     args.caller_compute_settings = Some(if args.backend.is_some() {
         set_settings(&args).await?.unwrap_or_default()
     } else {
@@ -286,7 +286,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
         ),
     }
     let backend = |row: &crate::commands::up::ApiRun| {
-        serde_json::from_value::<crate::jobs::BackendDescriptor>(row.backend.clone())
+        serde_json::from_value::<compute::jobs::BackendDescriptor>(row.backend.clone())
     };
     match rows.first() {
         Some(row) => {
@@ -335,10 +335,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
                             .unwrap_or_else(|| "unknown (older run or cluster default)".into())
                     );
                     if backend.job_id.is_some() {
-                        println!(
-                            "  {}",
-                            crate::compute::prepare::slurm::status_resources(&backend)
-                        );
+                        println!("  {}", compute::prepare::slurm::status_resources(&backend));
                     }
                     let scheduler = status.scheduler.as_ref().unwrap_or(&Value::Null);
                     if let Some(details) = scheduler.get("details") {

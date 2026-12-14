@@ -1,10 +1,10 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use crate::compute::api::{Per, Quote};
 use crate::engine::{estimate, monitor, view};
 use crate::local::spend::cost;
 use account::openresearch::SandboxTarget;
+use compute::api::{Per, Quote};
 use store::Store;
 use system::error::{anyhow, Result};
 
@@ -45,7 +45,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
         &mut args.flavor,
     )?;
     let backend = args.backend.get_or_insert_with(|| "local".into()).clone();
-    crate::compute::validate_run_args(&args.run_spec())?;
+    compute::validate_run_args(&args.run_spec())?;
     let mut parent = None;
     if let Some(id) = &experiment.parent_experiment_id {
         let experiment = store.get_local_experiment(id)?.ok_or_else(|| {
@@ -124,7 +124,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
 }
 
 async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>> {
-    use crate::jobs::{huggingface as hf, modal, openresearch};
+    use compute::jobs::{huggingface as hf, modal, openresearch};
 
     let flavor = || {
         args.flavor

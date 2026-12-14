@@ -15,13 +15,13 @@ Agents are taught that a run's command and environment are a fixed contract inhe
 **A backend never sees the project's history.** It gets one archive of the recorded commit, extracted into the run's own directory, and never clones the repository or touches an agent's worktree. Uncommitted edits do not ship.
 
 1. `orx exp run` calls `POST /api/runs` on this data directory's `orx up`, found through an owner-only descriptor and an HMAC hello, or started headless (`src/commands/remote_host.rs`). The CLI never launches a run itself.
-2. `orx up` archives the experiment branch's commit and stores it once under its SHA-256 (`src/compute/mod.rs`).
+2. `orx up` archives the experiment branch's commit and stores it once under its SHA-256 (`crates/compute/src/lib.rs`).
 3. It records the pending run, its snapshot identity and which chat asked.
 4. The backend launches, and the handle it returns is saved on the run.
 
 ## Backends
 
-Every backend implements one lifecycle: launch, recover a launch whose outcome is unknown, observe, cancel and serve logs (`Backend` in `src/compute/api.rs`, adapters in `src/compute/adapters/`, provider clients in `src/jobs/`). `ComputeBackend` in `src/compute/api.rs` is the half before a run exists: preflight, staging and the launch spec.
+Every backend implements one lifecycle: launch, recover a launch whose outcome is unknown, observe, cancel and serve logs (`Backend` in `crates/compute/src/api.rs`, adapters in `crates/compute/src/adapters/`, provider clients in `crates/compute/src/jobs/`). `ComputeBackend` in `crates/compute/src/api.rs` is the half before a run exists: preflight, staging and the launch spec.
 
 Launching returns a **handle**, stored on the run with everything a later process needs to find the job again. Handles only ever grow; unknown stored data is preserved on rewrite or rejected, never dropped.
 
@@ -120,7 +120,7 @@ A run on an OpenResearch box rents a machine through openresearch.sh for that ru
 3. `orx-host wrap` activates the rental, starting billing, before it starts the payload, then heartbeats on its own; the service expires a rental whose heartbeats stop.
 4. After the payload exits, the wrapper waits a bounded grace for the laptop to keep the log and final notices, then releases the rental. The lease reserves that grace beyond the run's time limit, up to the service's maximum, so a run near the maximum has less time to be collected.
 
-The rules around it (`crates/orx-host/src/rental.rs`, `src/compute/adapters/openresearch.rs`, `crates/account/src/rental.rs`):
+The rules around it (`crates/orx-host/src/rental.rs`, `crates/compute/src/adapters/openresearch.rs`, `crates/account/src/rental.rs`):
 
 - **An uncertain start is never repeated;** the engine inspects the run's intent on the box instead.
 - **Cancel and Abandon release the rental** from the laptop too, so stopping billing never waits on the box. A successful release is stop proof.

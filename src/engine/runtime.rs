@@ -16,11 +16,11 @@ use super::{
     WatchedRun,
 };
 use crate::commands::up::api_v2::{Commands, ComputeAction, ComputeArgs, KeptRange};
-use crate::compute::adapters::openresearch::LegacyTransport;
-use crate::compute::adapters::ssh::{engine_root, DEFAULT_ROOT};
-use crate::compute::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
-use crate::compute::api::PREPARATION_BUDGET;
-use crate::compute::handle::ApiAccount;
+use compute::adapters::openresearch::LegacyTransport;
+use compute::adapters::ssh::{engine_root, DEFAULT_ROOT};
+use compute::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
+use compute::api::PREPARATION_BUDGET;
+use compute::handle::ApiAccount;
 use orx_host_proto::LogInfo;
 use remote::ssh::SshTarget;
 use remote::transport::{Auth, Config, HostConn, Prompt, Status};
@@ -464,7 +464,7 @@ impl Runtime {
                 *awake = None;
             } else {
                 // Renewed every tick: Windows ends power requests on lid close or Start → Sleep.
-                let held = crate::compute::adapters::local::keep_awake();
+                let held = compute::adapters::local::keep_awake();
                 if let Err(error) = &held {
                     if !matches!(*awake, Some(Err(_))) {
                         eprintln!(
@@ -935,7 +935,7 @@ impl Runtime {
                     let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, deadline);
                     let recorded = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, attempt).await {
                         Ok(Ok(_)) => Ok(()),
-                        Ok(Err(error)) => match error.downcast_ref::<crate::compute::api::HostGone>() {
+                        Ok(Err(error)) => match error.downcast_ref::<compute::api::HostGone>() {
                             Some(gone) => super::signals::host_gone(&self.data_dir, run_id, &gone.0),
                             None => super::signals::delayed(&self.data_dir, run_id, &format!("{error:#}")),
                         },
@@ -1254,7 +1254,7 @@ impl Runtime {
 
     fn held_signals(&self, run: &str) -> Result<Option<orx_signals::Snapshot>, String> {
         let path = self.signals_path(run);
-        let held = crate::compute::adapters::local::signals::load(&path)
+        let held = compute::adapters::local::signals::load(&path)
             .map_err(|error| format!("Run {run}'s signal checkpoint cannot be read: {error}"))?;
         if held.is_some() {
             return Ok(held);
@@ -1277,7 +1277,7 @@ impl Runtime {
     fn signal_progress(&self, run: &str) -> [Option<(String, u64)>; 2] {
         let path = self.signals_path(run);
         [path.with_extension("replay"), path].map(|path| {
-            crate::compute::adapters::local::signals::load(&path)
+            compute::adapters::local::signals::load(&path)
                 .ok()
                 .flatten()
                 .map(|s| (s.generation, s.rev))
@@ -1476,7 +1476,7 @@ impl Runtime {
 
     fn host_key(host: &str, slurm: bool) -> Result<Key> {
         Ok(if slurm {
-            let settings = crate::jobs::slurm::load_settings()?.unwrap_or_default();
+            let settings = compute::jobs::slurm::load_settings()?.unwrap_or_default();
             Key::Slurm {
                 host: host.into(),
                 root: engine_root(settings.remote_root.as_deref()),
@@ -1508,7 +1508,7 @@ impl Commands for Runtime {
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
         let submitted = super::submit::submit(&args, |mut submission| async move {
             if submission.launch.kind == "ssh_job" {
-                let mut options: crate::compute::adapters::ssh::LaunchOptions =
+                let mut options: compute::adapters::ssh::LaunchOptions =
                     serde_json::from_value(submission.launch.options.clone())?;
                 if let Some(reference) = options.container_reference.take() {
                     let target = self.target(&Key::of_launch(&submission.launch)?)?;
@@ -1519,7 +1519,7 @@ impl Commands for Runtime {
             }
             let backend = self.backend_for(&Key::of_launch(&submission.launch)?)?;
             let mut metadata =
-                crate::jobs::BackendDescriptor::from_value(&json!({ "kind": "engine" }))?;
+                compute::jobs::BackendDescriptor::from_value(&json!({ "kind": "engine" }))?;
             submission.source.apply_to_descriptor(&mut metadata);
             let digest = hex(&Sha256::digest(
                 serde_json::to_vec(&json!([
@@ -1533,11 +1533,7 @@ impl Commands for Runtime {
                 id: &submission.run_id,
                 experiment_id: &submission.experiment.id,
                 project_id: &submission.experiment.project_id,
-                backend_json: crate::compute::handle::backend_json(
-                    &submission.run_id,
-                    None,
-                    &metadata,
-                )?,
+                backend_json: compute::handle::backend_json(&submission.run_id, None, &metadata)?,
                 command: &submission.command,
                 created_at: system::now_ms(),
                 commit_sha: Some(&submission.source.revision),
@@ -1631,7 +1627,7 @@ impl Commands for Runtime {
             let slurm = backend == "slurm";
             let host = match &host {
                 Some(host) => host.clone(),
-                None if slurm => crate::jobs::slurm::load_settings()?
+                None if slurm => compute::jobs::slurm::load_settings()?
                     .unwrap_or_default()
                     .host
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,

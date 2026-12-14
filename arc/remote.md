@@ -81,7 +81,7 @@ Their rules:
 
 ## Slurm authority
 
-**The login node never judges liveness,** because `serve` runs there and the payload runs on a compute node it cannot see. The batch script execs `orx-host wrap`, and receipts cross the shared filesystem. Evidence, strongest first (`crates/orx-host/src/server.rs`, `src/compute/adapters/slurm.rs`):
+**The login node never judges liveness,** because `serve` runs there and the payload runs on a compute node it cannot see. The batch script execs `orx-host wrap`, and receipts cross the shared filesystem. Evidence, strongest first (`crates/orx-host/src/server.rs`, `crates/compute/src/adapters/slurm.rs`):
 
 1. `exit.json` on the shared filesystem: the outcome.
 2. `squeue --states=all`: starting, running, or terminal until `MinJobAge`.

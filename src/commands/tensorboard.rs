@@ -1,5 +1,5 @@
-use crate::compute::handle::Handle;
-use crate::jobs::BackendDescriptor;
+use compute::handle::Handle;
+use compute::jobs::BackendDescriptor;
 use remote::ssh::sh_quote;
 use store::{LaunchSpec, StoredRun};
 use system::error::Result;
@@ -28,7 +28,7 @@ pub(crate) fn run_dir(run: &StoredRun, launch: Option<&LaunchSpec>) -> Result<Op
         let root = root.strip_prefix("~/").unwrap_or(root);
         format!("{root}/runs/{}", run.id)
     };
-    Ok(match crate::compute::handle::handle_of(run) {
+    Ok(match compute::handle::handle_of(run) {
         Some(Handle::Local { dir } | Handle::Tinker { dir }) => Some(RunDir { host: None, dir }),
         Some(Handle::Ssh { host, root }) if !containerized => Some(RunDir {
             host: Some(host),
@@ -39,7 +39,7 @@ pub(crate) fn run_dir(run: &StoredRun, launch: Option<&LaunchSpec>) -> Result<Op
             dir: engine_dir(&root),
         }),
         Some(Handle::Legacy { descriptor }) => legacy_run_dir(&run.id, &descriptor)?,
-        None if !crate::compute::handle::is_engine_row(run) => {
+        None if !compute::handle::is_engine_row(run) => {
             legacy_run_dir(&run.id, &BackendDescriptor::from_value(&run.backend_json)?)?
         }
         _ => None,
@@ -50,7 +50,7 @@ fn legacy_run_dir(run_id: &str, backend: &BackendDescriptor) -> Result<Option<Ru
     Ok(Some(match backend.kind.as_str() {
         "local_job" | "tinker_job" => RunDir {
             host: None,
-            dir: crate::jobs::localbox::run_dir(run_id)
+            dir: compute::jobs::localbox::run_dir(run_id)
                 .to_string_lossy()
                 .into_owned(),
         },
@@ -63,7 +63,7 @@ fn legacy_run_dir(run_id: &str, backend: &BackendDescriptor) -> Result<Option<Ru
         }
         "slurm_job" => RunDir {
             host: Some(backend.slurm_ref()?.0.into()),
-            dir: crate::jobs::slurm::run_dir(backend.remote_root.as_deref(), run_id),
+            dir: compute::jobs::slurm::run_dir(backend.remote_root.as_deref(), run_id),
         },
         _ => return Ok(None),
     }))
@@ -76,7 +76,7 @@ fn viewer_command(RunDir { host, dir }: RunDir) -> String {
     };
     let remote = format!(
         "tensorboard --logdir {}/tensorboard --port {PORT}",
-        crate::jobs::ssh::shell_path(&dir)
+        compute::jobs::ssh::shell_path(&dir)
     );
     format!(
         "ssh -L {PORT}:localhost:{PORT} {} {}\nThen open http://localhost:{PORT}",

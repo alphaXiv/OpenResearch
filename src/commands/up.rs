@@ -1332,8 +1332,8 @@ pub(crate) struct ApiRun {
 }
 
 pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>> {
-    use crate::compute::handle::Handle;
-    Ok(match crate::compute::handle::handle_of(run) {
+    use compute::handle::Handle;
+    Ok(match compute::handle::handle_of(run) {
         Some(Handle::Ssh { host, .. } | Handle::Slurm { host, .. }) => Some(host),
         Some(Handle::Legacy { descriptor })
             if matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job") =>
@@ -1352,7 +1352,7 @@ impl ApiRun {
     fn new(store: &Store, run: &StoredRun) -> Result<Self> {
         let launch = store
             .engine_run_state(&run.id)?
-            .filter(|_| crate::compute::handle::is_engine_row(run))
+            .filter(|_| compute::handle::is_engine_row(run))
             .and_then(|state| state.launch);
         let collection = store.log_collection(&run.id)?;
         Ok(Self {
@@ -4123,7 +4123,7 @@ pub(crate) type LaunchSettings = std::collections::BTreeMap<String, Option<Strin
 pub(crate) async fn launch_settings(
     args: &crate::ExpRunArgs,
 ) -> Result<Option<(LaunchSettings, bool)>> {
-    use crate::jobs::{kubernetes, ray, slurm};
+    use compute::jobs::{kubernetes, ray, slurm};
 
     Ok(Some(match args.backend.as_deref().unwrap_or("local") {
         "k8s" => {
@@ -14668,7 +14668,7 @@ fn run_events(
         }
         cursor.runs.insert(run.id.clone(), run.status.clone());
         cursor.tailed.insert(run.id.clone());
-        if crate::compute::handle::is_engine_row(&run) && !is_terminal_status(&run.status) {
+        if compute::handle::is_engine_row(&run) && !is_terminal_status(&run.status) {
             if !cursor.followed.contains_key(&run.id) {
                 if let Ok(follow) = api_v2::follow_log(&run.id) {
                     cursor.followed.insert(run.id.clone(), follow);

@@ -19,7 +19,7 @@ impl store::Hooks for Orx {
     }
 
     fn run_processes_alive(&self, dir: &Path) -> Result<bool> {
-        crate::jobs::localbox::orphaned_job_is_running(dir)
+        compute::jobs::localbox::orphaned_job_is_running(dir)
     }
 
     fn run_held(&self, run_id: &str) -> bool {
@@ -27,7 +27,7 @@ impl store::Hooks for Orx {
     }
 
     fn run_source_digest(&self, backend: &Value) -> Result<Option<String>> {
-        Ok(crate::jobs::BackendDescriptor::from_value(backend)?.source_digest)
+        Ok(compute::jobs::BackendDescriptor::from_value(backend)?.source_digest)
     }
 
     fn chat_attachment_path(&self, dir: &Path, name: &str) -> Option<PathBuf> {

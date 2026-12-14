@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use crate::config::synced_env_var;
 
-pub use crate::compute::trackio::{PROJECT, SERVER_URL, SPACE_ID, WRITE_TOKEN};
+pub use compute::trackio::{PROJECT, SERVER_URL, SPACE_ID, WRITE_TOKEN};
 const DIR: &str = "TRACKIO_DIR";
 const LOCAL_REQUIREMENT: &str = "trackio>=0.43,<1";
 
@@ -144,7 +144,7 @@ fn has_local_project(project: &str) -> bool {
 }
 
 fn hf_api() -> String {
-    format!("{}/api", crate::jobs::huggingface::endpoint())
+    format!("{}/api", compute::jobs::huggingface::endpoint())
 }
 
 /// No redirects: tokens must only ever reach the host they were sent to.
@@ -290,7 +290,7 @@ async fn space_repo(id: &str, token: Option<&str>) -> Result<String, String> {
             let token = token.ok_or_else(|| {
                 format!("{SPACE_ID} has no owner and no Hugging Face token is set; use owner/name")
             })?;
-            let owner = crate::jobs::huggingface::whoami(token)
+            let owner = compute::jobs::huggingface::whoami(token)
                 .await
                 .map_err(|error| error.to_string())?;
             Ok(format!("{owner}/{id}"))
@@ -425,7 +425,7 @@ async fn space_sign(repo: &str, token: &str) -> Result<String, String> {
 }
 
 async fn space_preflight(id: &str) -> Preflight {
-    let token = crate::jobs::huggingface::resolve_token().ok();
+    let token = compute::jobs::huggingface::resolve_token().ok();
     let space = match space(id, token.as_deref()).await {
         Ok(Some(space)) => space,
         Ok(None) => {
@@ -530,7 +530,7 @@ async fn dashboard(
             let token = project
                 .hf_token
                 .clone()
-                .or_else(|| crate::jobs::huggingface::resolve_token().ok());
+                .or_else(|| compute::jobs::huggingface::resolve_token().ok());
             let Some(space) = cached_space(id, token.as_deref()).await? else {
                 return Ok(None);
             };
@@ -920,7 +920,7 @@ pub(crate) fn launch_warnings(
     backend: &str,
 ) -> system::error::Result<Vec<String>> {
     use system::error::Context as _;
-    if !crate::compute::backend(backend).is_ok_and(|b| b.capabilities().remote) {
+    if !compute::backend(backend).is_ok_and(|b| b.capabilities().remote) {
         return Ok(Vec::new());
     }
     let saved = crate::config::saved_project_env(store, project_id)

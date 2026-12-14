@@ -206,7 +206,7 @@ fn slurm_defaults(defaults: SlurmDefaults) -> Result<SlurmDefaults> {
         let Some(value) = value.and_then(nonempty) else {
             return Ok(None);
         };
-        crate::jobs::slurm::parse_value(flag, &value)?;
+        compute::jobs::slurm::parse_value(flag, &value)?;
         Ok(Some(value))
     };
     Ok(SlurmDefaults {

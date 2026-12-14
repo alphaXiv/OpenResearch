@@ -5,10 +5,8 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::runtime::Runtime;
 use super::{locks, signals, view, Engine};
-use crate::compute::api::Quote;
-use crate::compute::api::{
-    Backend, ByteRange, FileIdent, Ledger, LogPage, Observation, WatchedRun,
-};
+use compute::api::Quote;
+use compute::api::{Backend, ByteRange, FileIdent, Ledger, LogPage, Observation, WatchedRun};
 use store::{EngineRunState, LaunchSpec, StoredRun};
 use system::error::{anyhow, Result};
 

@@ -152,17 +152,15 @@ async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
                 },
             )
             .await?;
-        Ok::<_, system::error::Error>(serde_json::from_value::<crate::compute::api::LogPage>(
-            page,
-        )?)
+        Ok::<_, system::error::Error>(serde_json::from_value::<compute::api::LogPage>(page)?)
     };
     let total = match page(u64::MAX - 1, u64::MAX).await? {
-        crate::compute::api::LogPage::Reset { info: Some(info) } => info.len,
+        compute::api::LogPage::Reset { info: Some(info) } => info.len,
         _ => 0,
     };
     let bytes = match page(total.saturating_sub(PREVIEW_SUFFIX_BYTES as u64), total).await? {
-        crate::compute::api::LogPage::Data { bytes, .. } => bytes,
-        crate::compute::api::LogPage::Reset { .. } => Vec::new(),
+        compute::api::LogPage::Data { bytes, .. } => bytes,
+        compute::api::LogPage::Reset { .. } => Vec::new(),
     };
     let preview = trailing_char_preview(&bytes);
     println!(

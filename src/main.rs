@@ -1,12 +1,10 @@
 mod browser;
 mod commands;
-mod compute;
 mod compute_hooks;
 mod config;
 mod editors;
 mod engine;
 mod folder_picker;
-mod jobs;
 mod keep;
 #[allow(dead_code)]
 mod local;

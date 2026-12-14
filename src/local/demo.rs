@@ -753,7 +753,7 @@ fn draw_run(checkpoint: &Path, ended_at: i64) -> Result<()> {
         }
     }
 
-    crate::compute::adapters::local::signals::publish(checkpoint, &snapshot)?;
+    compute::adapters::local::signals::publish(checkpoint, &snapshot)?;
     Ok(())
 }
 
@@ -762,7 +762,7 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
 
     let signals = data_root.join("run-signals");
     let checkpoint = signals.join(format!("{RUN_ID}.json"));
-    if crate::compute::adapters::local::signals::load(&checkpoint)?.is_none() {
+    if compute::adapters::local::signals::load(&checkpoint)?.is_none() {
         store.with_run_artifacts_shared(|| {
             let run = store
                 .get_run(RUN_ID)?

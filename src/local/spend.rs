@@ -2,9 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::compute::api::Quote;
-use crate::jobs::modal;
 use crate::local::usage::{AgentSpend, BackendSpend, ChatCompute, PlanUsage, UsageReport};
+use compute::api::Quote;
+use compute::jobs::modal;
 use store::{BilledRun, Cost, Store};
 use system::error::Result;
 

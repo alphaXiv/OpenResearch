@@ -27,7 +27,7 @@ pub mod trackio;
 pub mod turns;
 pub mod usage;
 
-use crate::compute::BACKENDS;
+use compute::BACKENDS;
 use store::{Store, StoredRun};
 use system::error::{anyhow, Result};
 use system::now_ms;

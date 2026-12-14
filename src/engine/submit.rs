@@ -5,7 +5,7 @@ use super::{
     handle_of, phase_of, process, Backend, Engine, Fence, Handle, LaunchError, Phase, Recovery,
     RunIntent, StoreFence,
 };
-use crate::compute::SourceSnapshot;
+use compute::SourceSnapshot;
 use store::{
     Contact, EngineRunState, LaunchSpec, LocalExperiment, Store, SubmissionFence, SubmittingRun,
 };
@@ -328,9 +328,9 @@ where
     Fut: std::future::Future<Output = Result<()>>,
 {
     let mut spec = args.run_spec();
-    crate::compute::validate_run_args(&spec)?;
+    compute::validate_run_args(&spec)?;
     let backend_id = spec.backend.as_deref().unwrap_or("local");
-    let backend = crate::compute::backend(backend_id)?;
+    let backend = compute::backend(backend_id)?;
     let store = Store::open()?;
     let own = crate::local::experiment_project_settings(&args.exp_id)?;
     spec.project.k8s_namespace = own.k8s_namespace;

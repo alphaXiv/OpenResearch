@@ -456,7 +456,7 @@ pub(super) struct ComputeBackends;
 
 #[derive(Serialize, JsonSchema)]
 pub(super) struct BackendList {
-    backends: Vec<crate::compute::api::Capabilities>,
+    backends: Vec<compute::api::Capabilities>,
 }
 
 impl Command for ComputeBackends {
@@ -470,7 +470,7 @@ impl Command for ComputeBackends {
 
     async fn handle(_: Cx, (): (), (): ()) -> Answer<BackendList> {
         Ok(BackendList {
-            backends: crate::compute::capabilities(),
+            backends: compute::capabilities(),
         })
     }
 }
@@ -495,7 +495,7 @@ impl Command for GetRun {
         let store = Store::open()?;
         let run = local::resolve::resolve_run(&store, &id)?;
         if is_terminal_status(&run.status) {
-            if let Err(error) = crate::compute::remove_hf_staging(&run) {
+            if let Err(error) = compute::remove_hf_staging(&run) {
                 eprintln!(
                     "orx up: could not remove run {id}'s Hugging Face staging folder: {error:#}"
                 );

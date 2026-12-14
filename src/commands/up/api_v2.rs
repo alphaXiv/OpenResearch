@@ -21,12 +21,12 @@ use super::command::{Agent, Command, Cx, ErrorBody, ErrorDetail};
 use super::runs::{ExperimentPath, RunPath};
 use super::ApiError;
 use super::SessionPath;
-use crate::compute::api::{Backend, ByteRange, LogFile, LogPage, WatchedRun};
-use crate::compute::handle::handle_of;
-use crate::compute::handle::Handle;
 use crate::engine::bus::RunEvent;
 use crate::engine::{Engine, Phase};
 use axum::http::Method;
+use compute::api::{Backend, ByteRange, LogFile, LogPage, WatchedRun};
+use compute::handle::handle_of;
+use compute::handle::Handle;
 use schemars::JsonSchema;
 use store::{Contact, Store, StoredRun};
 use system::error::{anyhow, Context, Result};
@@ -134,7 +134,7 @@ impl Api {
                 return Err(anyhow::anyhow!(error));
             }
         }
-        crate::compute::validate_run_args(&args.run_spec())?;
+        compute::validate_run_args(&args.run_spec())?;
         let warnings = {
             let store = self.store();
             let mut warnings = crate::local::trackio::launch_warnings(&store, &project, &backend)?;
@@ -201,7 +201,7 @@ impl Api {
                             continue;
                         }
                     };
-                    let launched = crate::compute::handle::handle_of(&stored).is_some();
+                    let launched = compute::handle::handle_of(&stored).is_some();
                     unsettled |= !launched || self.engine.delivering_cancel(&stored.id);
                     if !asked.insert((run.run_id, launched)) {
                         continue;
@@ -305,7 +305,7 @@ async fn run_image(
 pub(crate) async fn run_log(
     id: &str,
     range: ByteRange,
-    expected: Option<crate::compute::api::FileIdent>,
+    expected: Option<compute::api::FileIdent>,
 ) -> Result<LogPage> {
     let Ok(api) = installed() else {
         let data_dir = system::data_dir::data_dir();
@@ -782,7 +782,7 @@ impl Command for ExperimentStatus {
 }
 
 async fn slurm_scheduler(backend: &Value) -> Value {
-    let Some(backend) = serde_json::from_value::<crate::jobs::BackendDescriptor>(backend.clone())
+    let Some(backend) = serde_json::from_value::<compute::jobs::BackendDescriptor>(backend.clone())
         .ok()
         .filter(|backend| backend.kind == "slurm_job")
     else {
@@ -793,7 +793,7 @@ async fn slurm_scheduler(backend: &Value) -> Value {
     };
     match tokio::time::timeout(
         Duration::from_secs(15),
-        crate::jobs::slurm::diagnostics(host, job_id),
+        compute::jobs::slurm::diagnostics(host, job_id),
     )
     .await
     {
@@ -1665,7 +1665,7 @@ pub(crate) struct KeptRange {
     pub offset: u64,
     pub len: u64,
     pub file: PathBuf,
-    pub ident: crate::compute::api::FileIdent,
+    pub ident: compute::api::FileIdent,
     pub eof: bool,
 }
 
@@ -1711,7 +1711,7 @@ pub(crate) fn kept_log(data_dir: &std::path::Path, run: &str) -> Result<Vec<Kept
                     .with_context(|| format!("Read partial log range in {}", marker.display()))
             }
         };
-        let (ident, offset, synced): (crate::compute::api::FileIdent, u64, u64) =
+        let (ident, offset, synced): (compute::api::FileIdent, u64, u64) =
             serde_json::from_slice(&bytes)
                 .with_context(|| format!("Read the partial log range in {}", marker.display()))?;
         let part = directory.join(format!("{run}.{suffix}.part"));
@@ -1761,7 +1761,7 @@ pub(crate) fn kept_log(data_dir: &std::path::Path, run: &str) -> Result<Vec<Kept
 pub(crate) fn kept_page(
     kept: &[KeptRange],
     range: &ByteRange,
-    expected: Option<&crate::compute::api::FileIdent>,
+    expected: Option<&compute::api::FileIdent>,
 ) -> Result<Option<LogPage>> {
     use std::io::{Read, Seek, SeekFrom};
     let known_len = kept
@@ -2248,7 +2248,7 @@ impl Command for RunLog {
         let api = installed()?;
         let expected = query
             .ident
-            .map(crate::compute::api::FileIdent::try_from)
+            .map(compute::api::FileIdent::try_from)
             .transpose()
             .map_err(super::bad_request)?;
         let range = ByteRange {
@@ -2306,7 +2306,7 @@ async fn read_log(
     api: &Api,
     id: &str,
     range: ByteRange,
-    expected: Option<crate::compute::api::FileIdent>,
+    expected: Option<compute::api::FileIdent>,
 ) -> ApiResult<std::result::Result<LogPage, Unavailable>> {
     if range.end < range.start || range.end - range.start > orx_host_proto::MAX_PAGE_LEN {
         return Err(ApiError(
@@ -2344,7 +2344,7 @@ async fn read_log(
     }
 
     let legacy_log = api.data_dir.join("run-logs").join(format!("{id}.log"));
-    if !crate::compute::handle::is_engine_row(&run)
+    if !compute::handle::is_engine_row(&run)
         && (legacy_log.is_file() || legacy_log.with_extension("cursor.json").is_file())
     {
         let snapshot = remote::ssh::service::logs::read_from(
@@ -2356,7 +2356,7 @@ async fn read_log(
         )?;
         use sha2::{Digest, Sha256};
         let digest = Sha256::digest(snapshot.generation.as_bytes());
-        let ident = crate::compute::api::FileIdent {
+        let ident = compute::api::FileIdent {
             dev: 0,
             ino: u64::from_be_bytes(digest[..8].try_into().unwrap()),
         };

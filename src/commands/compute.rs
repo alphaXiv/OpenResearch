@@ -632,7 +632,7 @@ async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
         container: args.container.clone(),
         no_container: args.no_container,
         address: args.address.clone(),
-        caller_python_overrides: Some(crate::jobs::caller_python_overrides()),
+        caller_python_overrides: Some(compute::jobs::caller_python_overrides()),
         prompt: None,
     };
     if action == "connect" && matches!(args.backend, Backend::Ssh | Backend::Slurm) {
@@ -728,7 +728,7 @@ async fn connect(args: &CheckArgs) -> Result<()> {
     match args.backend {
         Backend::Hf => {
             interactive_command("hf", &["auth".into(), "login".into()]).await?;
-            use crate::jobs::huggingface::{resolve_token_with_source, TokenSource};
+            use compute::jobs::huggingface::{resolve_token_with_source, TokenSource};
             if let Ok((_, TokenSource::Env | TokenSource::OpenresearchEnv)) =
                 resolve_token_with_source()
             {

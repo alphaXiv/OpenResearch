@@ -518,7 +518,7 @@ impl ApiClient {
         let mut client = self.clone();
         let mut events = client.events(&filter, None).await?;
         let mut cursor = 0;
-        let mut identity: Option<crate::compute::api::FileIdent> = None;
+        let mut identity: Option<compute::api::FileIdent> = None;
         let mut finished = false;
         let mut backoff = Duration::from_millis(250);
         'follow: loop {
@@ -565,9 +565,9 @@ impl ApiClient {
                     Err(error) => return Err(error.into()),
                 };
                 backoff = Duration::from_millis(250);
-                let page: crate::compute::api::LogPage = serde_json::from_slice(&bytes)?;
+                let page: compute::api::LogPage = serde_json::from_slice(&bytes)?;
                 match page {
-                    crate::compute::api::LogPage::Data {
+                    compute::api::LogPage::Data {
                         len: _,
                         ident,
                         start,
@@ -588,7 +588,7 @@ impl ApiClient {
                             break;
                         }
                     }
-                    crate::compute::api::LogPage::Reset { info } => {
+                    compute::api::LogPage::Reset { info } => {
                         if reset {
                             return Err(anyhow!("Log keeps changing; try again"));
                         }

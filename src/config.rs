@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use crate::compute::RUN_ID_ENV;
+use compute::RUN_ID_ENV;
 use system::config::config_dir;
 use system::error::{Context, Result};
 use system::settings::{SshHostSettings, SshSettings};

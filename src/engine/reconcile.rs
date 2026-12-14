@@ -453,8 +453,8 @@ impl Engine {
 
             let recorded = match &change.handle {
                 Some((attempt, handle)) => store.record_run_handle(run_id, *attempt, |run| {
-                    let metadata = crate::jobs::BackendDescriptor::from_value(&run.backend_json)?;
-                    crate::compute::handle::backend_json(run_id, Some(handle), &metadata)
+                    let metadata = compute::jobs::BackendDescriptor::from_value(&run.backend_json)?;
+                    compute::handle::backend_json(run_id, Some(handle), &metadata)
                 })?,
                 None => false,
             };

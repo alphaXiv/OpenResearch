@@ -21,12 +21,12 @@ use std::time::Duration;
 
 use tokio::sync::OwnedMutexGuard;
 
-use crate::compute::api::{
+use bus::Bus;
+use compute::api::{
     phase_of, Backend, ByteRange, CancelOutcome, Fence, FileIdent, LaunchError, LogFile, LogPage,
     Observation, Recovery, RunIntent, WatchedRun,
 };
-use crate::compute::handle::{handle_of, is_engine_row, Handle};
-use bus::Bus;
+use compute::handle::{handle_of, is_engine_row, Handle};
 pub use store::Phase;
 use store::{Contact, EngineRunState, Store, StoredRun, SubmissionFence};
 use system::clock::Clock;

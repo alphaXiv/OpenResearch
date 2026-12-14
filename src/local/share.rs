@@ -269,8 +269,8 @@ fn stage(
                 let source = data_root
                     .join("run-signals")
                     .join(format!("{}.json", run.id));
-                crate::compute::adapters::local::signals::validate_run(&run.id)?;
-                match crate::compute::adapters::local::signals::load(&source) {
+                compute::adapters::local::signals::validate_run(&run.id)?;
+                match compute::adapters::local::signals::load(&source) {
                     Ok(Some(_)) => {
                         copy_capped(&source, out, &relative, &mut skipped)?;
                     }
@@ -283,7 +283,7 @@ fn stage(
                     }
                 }
             }
-            let backend = crate::jobs::BackendDescriptor::from_value(&run.backend_json).ok();
+            let backend = compute::jobs::BackendDescriptor::from_value(&run.backend_json).ok();
             Ok(SharedRun {
                 backend: backend.as_ref().map(|b| b.kind.clone()),
                 flavor: backend.and_then(|b| b.flavor),
@@ -1061,12 +1061,12 @@ fn move_shared_files(
             continue;
         };
         let from = staging.join(format!("signals/{name}.json"));
-        match crate::compute::adapters::local::signals::load(&from) {
+        match compute::adapters::local::signals::load(&from) {
             Ok(Some(mut snapshot)) => {
                 snapshot.run_id = id.clone();
                 let to = data_root.join("run-signals").join(format!("{id}.json"));
                 std::fs::create_dir_all(to.parent().unwrap())?;
-                crate::compute::adapters::local::signals::publish(&to, &snapshot)?;
+                compute::adapters::local::signals::publish(&to, &snapshot)?;
                 placed.push(to);
             }
             Ok(None) => {}

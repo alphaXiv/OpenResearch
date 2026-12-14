@@ -56,7 +56,7 @@ pub(crate) struct HfSettings {
     namespace: Option<String>,
     namespace_source: Option<&'static str>,
     namespace_error: Option<String>,
-    orgs: Vec<crate::jobs::huggingface::OrgSummary>,
+    orgs: Vec<compute::jobs::huggingface::OrgSummary>,
 }
 
 pub(super) fn mask_token(token: &str) -> String {
@@ -72,10 +72,10 @@ pub(super) fn mask_token(token: &str) -> String {
 }
 
 pub(super) async fn hf_token_status() -> HfSettings {
-    let Ok((token, source)) = crate::jobs::huggingface::resolve_token_with_source() else {
+    let Ok((token, source)) = compute::jobs::huggingface::resolve_token_with_source() else {
         return hf_missing();
     };
-    let who = crate::jobs::huggingface::who(&token).await;
+    let who = compute::jobs::huggingface::who(&token).await;
     hf_status(&token, source, who).await
 }
 
@@ -99,10 +99,10 @@ fn hf_missing() -> HfSettings {
 
 async fn hf_status(
     token: &str,
-    source: crate::jobs::huggingface::TokenSource,
-    who: Result<crate::jobs::huggingface::WhoAmI>,
+    source: compute::jobs::huggingface::TokenSource,
+    who: Result<compute::jobs::huggingface::WhoAmI>,
 ) -> HfSettings {
-    use crate::jobs::huggingface::{self, TokenSource};
+    use compute::jobs::huggingface::{self, TokenSource};
     let saved = huggingface::saved_namespace();
     let namespace_source = saved.as_ref().map(|(_, source)| *source);
     let source = match source {
@@ -208,14 +208,14 @@ command!(
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TinkerSettings {
-    validation_status: crate::jobs::tinker::KeyStatus,
+    validation_status: compute::jobs::tinker::KeyStatus,
     process_env: bool,
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     masked_key: Option<String>,
 }
 
 async fn tinker_settings() -> Answer<TinkerSettings> {
-    use crate::jobs::tinker;
+    use compute::jobs::tinker;
     let Ok((key, source)) = tinker::resolve_api_key_with_source() else {
         return Ok(TinkerSettings {
             validation_status: tinker::KeyStatus::Missing,
@@ -261,7 +261,7 @@ pub(crate) struct SetTinkerKeyReq {
 }
 
 async fn set_tinker_key(req: SetTinkerKeyReq) -> Answer<TinkerSettings> {
-    use crate::jobs::tinker;
+    use compute::jobs::tinker;
     let key = req.key.trim().to_string();
     if key.is_empty() {
         return Err(bad_request("API key is required"));
@@ -310,14 +310,14 @@ pub(crate) struct SetHfNamespaceReq {
 }
 
 #[derive(Default)]
-struct HfIdentities(Vec<(String, crate::jobs::huggingface::WhoAmI)>);
+struct HfIdentities(Vec<(String, compute::jobs::huggingface::WhoAmI)>);
 
 impl HfIdentities {
-    async fn get(&mut self, token: &str) -> Result<crate::jobs::huggingface::WhoAmI> {
+    async fn get(&mut self, token: &str) -> Result<compute::jobs::huggingface::WhoAmI> {
         if let Some((_, who)) = self.0.iter().find(|(known, _)| known == token) {
             return Ok(who.clone());
         }
-        let who = crate::jobs::huggingface::who(token).await?;
+        let who = compute::jobs::huggingface::who(token).await?;
         self.0.push((token.to_string(), who.clone()));
         Ok(who)
     }
@@ -327,7 +327,7 @@ async fn configure_hf(
     token: Option<String>,
     namespace: Option<Option<String>>,
 ) -> Answer<HfSettings> {
-    use crate::jobs::huggingface;
+    use compute::jobs::huggingface;
     let token = match token.map(|t| t.trim().to_string()) {
         Some(t) if t.is_empty() => return Err(bad_request("token is required")),
         other => other,
@@ -383,7 +383,7 @@ fn process_hf_token() -> Option<String> {
 }
 
 fn hf_namespace_locked() -> Result<(), ApiError> {
-    use crate::jobs::huggingface;
+    use compute::jobs::huggingface;
     if matches!(huggingface::saved_namespace(), Some((_, "env"))) {
         return Err(bad_request(format!(
             "{} is set in the process environment. Remove it there to choose where Hugging Face \
@@ -400,7 +400,7 @@ fn hf_namespace_choice(namespace: Option<String>) -> Option<String> {
         .filter(|n| !n.is_empty())
 }
 
-use crate::jobs::vercel;
+use compute::jobs::vercel;
 
 fn vercel_process_env() -> bool {
     [
@@ -598,7 +598,7 @@ async fn set_vercel(req: SetVercelReq) -> Answer<VercelSettings> {
     Ok(vercel_settings().await)
 }
 
-use crate::jobs::modal;
+use compute::jobs::modal;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -696,7 +696,7 @@ async fn set_modal_token(req: SetModalTokenReq) -> Answer<SavedModalToken> {
     })
 }
 
-use crate::jobs::kubernetes as k8s;
+use compute::jobs::kubernetes as k8s;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -1835,7 +1835,7 @@ pub(super) async fn record_ssh_host_test(test: &SshHostTest) {
     }
 }
 
-use crate::jobs::slurm;
+use compute::jobs::slurm;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -2025,7 +2025,7 @@ async fn set_slurm_settings(
             let parsed = settings
                 .time_limit
                 .as_deref()
-                .map(crate::jobs::huggingface::parse_timeout);
+                .map(compute::jobs::huggingface::parse_timeout);
             if let Some(Err(error)) = parsed {
                 reject("timeLimit", error);
             }
@@ -2160,7 +2160,7 @@ async fn slurm_preflight(req: SlurmPreflightReq) -> Answer<SlurmPreflight> {
     })
 }
 
-use crate::jobs::ray;
+use compute::jobs::ray;
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -2439,11 +2439,11 @@ pub(crate) enum SshReadiness {
 }
 
 pub(super) async fn openresearch_ssh_readiness() -> SshReadiness {
-    use crate::compute::ssh_identity::KeyStatus;
+    use compute::ssh_identity::KeyStatus;
     let Ok(Some(creds)) = account::credentials::load_credentials().await else {
         return SshReadiness::NoUsableKey;
     };
-    match crate::compute::ssh_identity::check(&creds).await {
+    match compute::ssh_identity::check(&creds).await {
         KeyStatus::Matched { .. } => SshReadiness::Ready,
         KeyStatus::NoLocalMatch { .. } | KeyStatus::NoneRegistered { .. } => {
             SshReadiness::NoUsableKey
@@ -2528,28 +2528,28 @@ fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
         None => (None, None),
     };
 
-    let hf = crate::jobs::huggingface::resolve_token_with_source().ok();
-    let tinker = crate::jobs::tinker::resolve_api_key_with_source().ok();
-    let modal_source = crate::jobs::modal::token_source();
-    let vercel_source = crate::jobs::vercel::token_source();
+    let hf = compute::jobs::huggingface::resolve_token_with_source().ok();
+    let tinker = compute::jobs::tinker::resolve_api_key_with_source().ok();
+    let modal_source = compute::jobs::modal::token_source();
+    let vercel_source = compute::jobs::vercel::token_source();
     let k8s_settings = k8s::load_settings().ok().flatten();
     let ssh_hosts = list_ssh_hosts().len();
-    let slurm_settings = crate::jobs::slurm::load_settings().ok().flatten();
+    let slurm_settings = compute::jobs::slurm::load_settings().ok().flatten();
     let slurm_host = slurm_settings.as_ref().and_then(|s| s.host.clone());
-    let (ray_resolved, ray_source) = crate::jobs::ray::resolve_address_with_source();
-    let ray_configured = !matches!(ray_source, crate::jobs::ray::AddressSource::Default);
+    let (ray_resolved, ray_source) = compute::jobs::ray::resolve_address_with_source();
+    let ray_configured = !matches!(ray_source, compute::jobs::ray::AddressSource::Default);
     let ray_source_label = match ray_source {
-        crate::jobs::ray::AddressSource::Settings => "Saved address",
-        crate::jobs::ray::AddressSource::AstroaiEnv => "ASTROAI_RAY_JOBS_ADDRESS",
-        crate::jobs::ray::AddressSource::RayEnv => "RAY_DASHBOARD_URL",
-        crate::jobs::ray::AddressSource::Default => "Default localhost:8265",
+        compute::jobs::ray::AddressSource::Settings => "Saved address",
+        compute::jobs::ray::AddressSource::AstroaiEnv => "ASTROAI_RAY_JOBS_ADDRESS",
+        compute::jobs::ray::AddressSource::RayEnv => "RAY_DASHBOARD_URL",
+        compute::jobs::ray::AddressSource::Default => "Default localhost:8265",
     };
     let or_logged_in = account::credentials::credentials_present().unwrap_or(false);
 
-    let source_label = |s: &crate::jobs::huggingface::TokenSource| match s {
-        crate::jobs::huggingface::TokenSource::Env => "HF_TOKEN env var",
-        crate::jobs::huggingface::TokenSource::OpenresearchEnv => "Token from Environment tab",
-        crate::jobs::huggingface::TokenSource::HfCache => "Token from ~/.cache/huggingface/token",
+    let source_label = |s: &compute::jobs::huggingface::TokenSource| match s {
+        compute::jobs::huggingface::TokenSource::Env => "HF_TOKEN env var",
+        compute::jobs::huggingface::TokenSource::OpenresearchEnv => "Token from Environment tab",
+        compute::jobs::huggingface::TokenSource::HfCache => "Token from ~/.cache/huggingface/token",
     };
     let ssh_summary = match ssh_hosts {
         0 => "No hosts in ~/.ssh/config".to_string(),
@@ -2557,8 +2557,8 @@ fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
         n => format!("{n} hosts in ~/.ssh/config"),
     };
     let tinker_summary = match tinker.as_ref().map(|(_, source)| source) {
-        Some(crate::jobs::tinker::ApiKeySource::Env) => "TINKER_API_KEY env var",
-        Some(crate::jobs::tinker::ApiKeySource::OpenresearchEnv) => "Key from Environment tab",
+        Some(compute::jobs::tinker::ApiKeySource::Env) => "TINKER_API_KEY env var",
+        Some(compute::jobs::tinker::ApiKeySource::OpenresearchEnv) => "Key from Environment tab",
         None => "No API key",
     };
     let modal_summary = match modal_source {
@@ -2600,14 +2600,14 @@ fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
         ComputeTarget {
             from_environment_tab: Some(matches!(
                 tinker.as_ref().map(|(_, source)| source),
-                Some(crate::jobs::tinker::ApiKeySource::OpenresearchEnv)
+                Some(compute::jobs::tinker::ApiKeySource::OpenresearchEnv)
             )),
             ..target("tinker", tinker.is_some(), tinker_summary)
         },
         ComputeTarget {
             from_environment_tab: Some(matches!(
                 hf.as_ref().map(|(_, source)| source),
-                Some(crate::jobs::huggingface::TokenSource::OpenresearchEnv)
+                Some(compute::jobs::huggingface::TokenSource::OpenresearchEnv)
             )),
             ..target(
                 "hf",
@@ -2759,8 +2759,8 @@ async fn set_compute_default(
     .await
 }
 
-async fn local_machine_settings() -> Answer<crate::jobs::localbox::LocalHardware> {
-    tokio::task::spawn_blocking(crate::jobs::localbox::hardware_info)
+async fn local_machine_settings() -> Answer<compute::jobs::localbox::LocalHardware> {
+    tokio::task::spawn_blocking(compute::jobs::localbox::hardware_info)
         .await
         .map_err(|e| ApiError::from(anyhow!("hardware probe task failed: {e}")))
 }
@@ -2773,7 +2773,7 @@ command!(
     Agent::CLI,
     (),
     (),
-    crate::jobs::localbox::LocalHardware,
+    compute::jobs::localbox::LocalHardware,
     |_, (), ()| local_machine_settings().await
 );
 
@@ -2864,14 +2864,14 @@ async fn openresearch_settings() -> Answer<OpenResearchSettings> {
             None
         }
     };
-    use crate::compute::ssh_identity::{preferred_local, tilde, KeyStatus};
+    use compute::ssh_identity::{preferred_local, tilde, KeyStatus};
     let mut ssh_key_path: Option<String> = None;
-    let mut note_key = |local: &[crate::compute::ssh_identity::LocalKey]| {
+    let mut note_key = |local: &[compute::ssh_identity::LocalKey]| {
         ssh_key_path = preferred_local(local)
             .and_then(|k| k.path.as_deref())
             .map(tilde);
     };
-    let ssh_key_status = match crate::compute::ssh_identity::check(&creds).await {
+    let ssh_key_status = match compute::ssh_identity::check(&creds).await {
         KeyStatus::Matched { .. } => "matched",
         KeyStatus::NoLocalMatch { local, .. } => {
             note_key(&local);

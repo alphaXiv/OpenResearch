@@ -630,6 +630,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "compute"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "async-trait",
+ "base64 0.22.1",
+ "fd-lock",
+ "futures",
+ "libc",
+ "orx-host",
+ "orx-host-proto",
+ "orx-signals",
+ "remote",
+ "reqwest",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "store",
+ "system",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.2",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "concurrent-queue"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2888,6 +2916,7 @@ dependencies = [
  "base64 0.22.1",
  "block2",
  "clap",
+ "compute",
  "diesel",
  "dirs 5.0.1",
  "embed-resource",

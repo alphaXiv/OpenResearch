@@ -96,8 +96,8 @@ fn fold_at(data: &Path, run: &str, stamp: Option<FileStamp>, held: Option<&Entry
             Some(snapshot) => (Some(snapshot), None),
             None => {
                 let [path, _] = signal_paths(data, run);
-                match crate::compute::adapters::local::signals::validate_run(run)
-                    .and_then(|_| crate::compute::adapters::local::signals::load(&path))
+                match compute::adapters::local::signals::validate_run(run)
+                    .and_then(|_| compute::adapters::local::signals::load(&path))
                 {
                     Ok(snapshot) => (snapshot.map(Arc::new), None),
                     Err(error) => (None, Some(format!("Read {}: {error}", path.display()))),
@@ -1803,8 +1803,8 @@ pub(crate) fn checkpoint(store: &Store, run: &str) -> Result<Option<Arc<Snapshot
             return Ok(Some(snapshot.clone()));
         }
     }
-    let snapshot = crate::compute::adapters::local::signals::validate_run(run)
-        .and_then(|_| crate::compute::adapters::local::signals::load(&path))
+    let snapshot = compute::adapters::local::signals::validate_run(run)
+        .and_then(|_| compute::adapters::local::signals::load(&path))
         .with_context(|| format!("read run {run}'s signals from {}", path.display()))?;
     let Some(snapshot) = snapshot.map(Arc::new) else {
         return Ok(None);
@@ -2486,7 +2486,7 @@ pub(crate) fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>
             return Ok((projection, monitor));
         }
         let path = &signal_paths(store.data_dir(), &run.id)[0];
-        let snapshot = crate::compute::adapters::local::signals::load(path)
+        let snapshot = compute::adapters::local::signals::load(path)
             .with_context(|| format!("read run {}'s series from {}", run.id, path.display()))
             .context(SIGNALS_UNREADABLE)?;
         if let Some(snapshot) = snapshot.filter(|s| {

@@ -10,9 +10,9 @@ repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account", "crates/remote", "crates/projects"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account", "crates/remote", "crates/compute", "crates/projects"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account", "crates/remote", "crates/projects"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account", "crates/remote", "crates/compute", "crates/projects"]
 
 [workspace.dependencies]
 anyhow = "1"
@@ -166,6 +166,7 @@ system = { path = "crates/system" }
 store = { path = "crates/store" }
 account = { path = "crates/account" }
 remote = { path = "crates/remote" }
+compute = { path = "crates/compute" }
 projects = { path = "crates/projects" }
 sha2.workspace = true
 hmac = "0.12"

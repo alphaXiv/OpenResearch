@@ -5,7 +5,7 @@ use system::error::Result;
 
 pub(crate) struct Orx;
 
-impl crate::compute::Hooks for Orx {
+impl compute::Hooks for Orx {
     fn saved_run_env(&self, run: &StoredRun) -> Result<HashMap<String, String>> {
         crate::config::saved_run_env(run)
     }

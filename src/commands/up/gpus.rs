@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use super::command::{Command, Cx};
 use super::ApiError;
-use crate::compute::handle::Handle;
+use compute::handle::Handle;
 use remote::ssh::{ssh_run, SshTarget};
 use store::Store;
 use system::error::{anyhow, Result};
@@ -124,7 +124,7 @@ fn live_runs(backend: &str) -> Result<Vec<LiveRun>> {
             continue;
         };
         runs.push(LiveRun {
-            handle: crate::compute::handle::handle_of(&run),
+            handle: compute::handle::handle_of(&run),
             id: run.id,
             flavor: launch.options["flavor"].as_str().map(str::to_owned),
         });
@@ -161,7 +161,7 @@ struct Pod {
 }
 
 async fn kubernetes(runs: &[LiveRun], report: &mut GpuReport) -> Result<()> {
-    let Some(settings) = crate::jobs::kubernetes::load_settings()? else {
+    let Some(settings) = compute::jobs::kubernetes::load_settings()? else {
         report
             .gaps
             .push("Kubernetes isn't set up. Set it up in Settings, Compute.".into());
