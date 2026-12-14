@@ -1,5 +1,6 @@
 pub(crate) mod acp;
 pub(crate) mod antigravity;
+pub(crate) mod api;
 pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod cursor;
@@ -11,7 +12,6 @@ mod plan_gate;
 mod selection;
 pub(crate) mod title;
 
-use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,15 +19,23 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::StreamExt;
 
-use crate::error::{anyhow, Error, Result};
+use crate::error::{anyhow, Result};
 use crate::local::chat::{
-    DeliveryState, PromptAnswer, ResumeCtx, SteerMessage, SteerReceiver, TurnCtx, WirePrompt,
+    PromptAnswer, ResumeCtx, SteerMessage, SteerReceiver, TurnCtx, WirePrompt,
 };
 use crate::store::Store;
 
-pub(crate) use claude::{
-    question_prompt, should_synthesize_plan, synthesize_resume, SKIPPED_QUESTION_MESSAGE,
+use api::Agent;
+pub(crate) use api::{
+    one_line, one_shot_exit_error, one_shot_request_error, orx_retry_delay, should_synthesize_plan,
+    synthesize_resume, OneShotAuthError, SetupFailure, Waited, ORX_MAX_ATTEMPTS, ORX_RETRY_BUDGET,
+    SKIPPED_QUESTION_MESSAGE, TURN_WATCHDOG,
 };
+pub use api::{
+    Adoption, CompactOutcome, OneShot, OneShotQuality, OneShotReply, OneShotUsage, ResumeAction,
+    TurnFailure, TurnOutcome, TurnResult,
+};
+pub(crate) use claude::question_prompt;
 pub(crate) use codex::codex_luna;
 pub(crate) use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
 pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo};
@@ -39,11 +47,6 @@ pub(crate) use selection::{
     selected_model, ModelSelectionError,
 };
 
-pub(crate) const TURN_WATCHDOG: Duration = Duration::from_secs(30 * 60);
-
-pub(crate) const ORX_MAX_RETRIES: u32 = 3;
-pub(crate) const ORX_MAX_ATTEMPTS: u32 = ORX_MAX_RETRIES + 1;
-pub(crate) const ORX_RETRY_BUDGET: Duration = Duration::from_secs(15);
 pub(crate) fn native_recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<String> {
     let store = Store::open()?;
     let session = store
@@ -64,55 +67,6 @@ pub(crate) fn native_recovery_context(ctx: &TurnCtx, harness: &str) -> Result<Op
     Ok((!snapshot.is_empty()).then(|| format!(
         "<orx-recovery-context>\nThe native {harness} session was unavailable. Continue from the saved conversation and inspect completed work before repeating actions.\n{snapshot}\n</orx-recovery-context>"
     )))
-}
-
-pub(crate) fn orx_retry_delay(
-    turn_id: &str,
-    retry_number: u32,
-    explicit: Option<Duration>,
-) -> Option<Duration> {
-    if retry_number == 0 || retry_number > ORX_MAX_RETRIES {
-        return None;
-    }
-    let base = Duration::from_secs(1 << (retry_number - 1));
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    turn_id.hash(&mut hasher);
-    retry_number.hash(&mut hasher);
-    let unit = (hasher.finish() % 10_001) as f64 / 10_000.0;
-    let jittered = base.mul_f64(0.75 + unit * 0.5);
-    let delay = explicit.unwrap_or(jittered);
-    (delay <= ORX_RETRY_BUDGET).then_some(delay)
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TurnOutcome {
-    Completed,
-}
-
-#[derive(Debug)]
-pub(crate) struct SetupFailure {
-    pub reason: &'static str,
-    message: String,
-}
-
-impl SetupFailure {
-    pub(crate) fn tag(reason: &'static str, error: crate::error::Error) -> crate::error::Error {
-        let message = error.to_string();
-        error.context(Self { reason, message })
-    }
-}
-
-impl std::fmt::Display for SetupFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-#[derive(Debug)]
-pub struct TurnFailure {
-    pub kind: &'static str,
-    pub message: String,
-    pub delivery: DeliveryState,
 }
 
 #[derive(Debug)]
@@ -230,47 +184,6 @@ pub(crate) fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
     }
 }
 
-impl TurnFailure {
-    pub fn adapter(error: crate::error::Error, delivery: DeliveryState) -> Self {
-        Self {
-            kind: "adapter_error",
-            message: error.to_string(),
-            delivery,
-        }
-    }
-}
-
-impl std::fmt::Display for TurnFailure {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for TurnFailure {}
-
-pub type TurnResult = std::result::Result<TurnOutcome, TurnFailure>;
-
-pub enum ResumeAction {
-    SendMessage {
-        text: String,
-        mode: Option<PermissionMode>,
-        plan_mode: Option<bool>,
-    },
-    Handled {
-        plan_mode: Option<bool>,
-    },
-    Nothing,
-}
-
-#[derive(Debug, Clone)]
-pub struct Adoption {
-    pub keep_id: String,
-    pub session_id: String,
-    pub state: serde_json::Value,
-    pub resume_at: Option<u64>,
-    pub commands: Vec<(String, String, serde_json::Value)>,
-}
-
 #[async_trait]
 #[allow(clippy::double_must_use)]
 pub trait Harness: Send + Sync {
@@ -294,7 +207,7 @@ pub trait Harness: Send + Sync {
         Err(TurnFailure {
             kind: "unsupported",
             message: format!("{} cannot run chat turns", self.id()),
-            delivery: DeliveryState::Rejected,
+            delivery: api::DeliveryState::Rejected,
         })
     }
 
@@ -416,6 +329,134 @@ pub trait Harness: Send + Sync {
     }
 }
 
+pub(crate) fn agent(id: &str) -> Option<&'static dyn Agent> {
+    match id {
+        "codex" => Some(&codex::Codex),
+        _ => None,
+    }
+}
+
+struct Bridged(&'static dyn Agent);
+
+#[async_trait]
+impl Harness for Bridged {
+    fn id(&self) -> &str {
+        self.0.spec().id
+    }
+
+    fn name(&self) -> &str {
+        self.0.spec().name
+    }
+
+    fn supports_chat(&self) -> bool {
+        self.0.spec().caps.chat
+    }
+
+    async fn detect(&self) -> Option<HarnessInfo> {
+        self.0.detect(false).await
+    }
+
+    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
+        self.0.detect(true).await
+    }
+
+    async fn run_turn(&self, ctx: &mut TurnCtx) -> TurnResult {
+        let input = ctx.agent_input();
+        self.0.run_turn(input, ctx).await
+    }
+
+    fn supports_steering(&self) -> bool {
+        self.0.spec().caps.steering
+    }
+
+    fn supports_resume(&self) -> bool {
+        self.0.spec().caps.resume
+    }
+
+    async fn adopt(
+        &self,
+        chat: &Arc<crate::local::chat::ChatHost>,
+        adoption: Adoption,
+    ) -> Result<()> {
+        self.0
+            .adopt(adoption, crate::local::chat::session_events(chat))
+            .await
+    }
+
+    fn supports_compaction(&self) -> bool {
+        self.0.spec().caps.compaction
+    }
+
+    async fn compact(&self, ctx: &CompactCtx) -> Result<CompactOutcome> {
+        let input = ctx.agent_input(self.0.spec().skills.session_dir);
+        self.0
+            .compact(input, crate::local::chat::session_events(&ctx.host))
+            .await
+    }
+
+    fn options(&self) -> HarnessOptions {
+        self.0.spec().options.clone()
+    }
+
+    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
+        Ok(self.0.one_shot(request, true).await?.text)
+    }
+
+    fn one_shot_honours_model(&self) -> bool {
+        self.0.spec().caps.one_shot_honours_model
+    }
+
+    fn runs_without_tools(&self) -> bool {
+        self.0.spec().caps.runs_without_tools
+    }
+
+    async fn one_shot_without_tools(&self, request: OneShot<'_>) -> Result<OneShotReply> {
+        self.0.one_shot(request, false).await
+    }
+
+    async fn resume_from_prompt(
+        &self,
+        ctx: &ResumeCtx,
+        prompt: &WirePrompt,
+        answer: &PromptAnswer,
+    ) -> Result<ResumeAction> {
+        let session = api::SessionRef {
+            session_id: ctx.session_id.clone(),
+            native_session_id: ctx.native_session_id.clone(),
+            events: crate::local::chat::session_events(&ctx.host),
+        };
+        self.0.answer(&session, prompt, answer).await
+    }
+
+    fn config_home(&self) -> Option<PathBuf> {
+        self.0.config_home()
+    }
+
+    fn skill_target(&self) -> Option<PathBuf> {
+        self.0.skill_target()
+    }
+
+    fn skill_shim(&self) -> Option<&'static str> {
+        self.0.spec().skills.shim
+    }
+
+    fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
+        self.0.extra_skill_targets()
+    }
+
+    fn native_skill_roots(&self) -> Vec<PathBuf> {
+        self.0.native_skill_roots()
+    }
+
+    fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
+        self.0.plugin_skills_dirs()
+    }
+
+    fn session_skills_dir(&self) -> Option<&'static str> {
+        self.0.spec().skills.session_dir
+    }
+}
+
 fn permission_options(harness_id: &str) -> Option<HarnessOptions> {
     if harness_id.starts_with("acp:") {
         Some(acp::approval_options())
@@ -443,12 +484,6 @@ pub fn effective_permission_id(harness_id: &str, stored: Option<&str>) -> Option
 
 pub fn service_tier_for<'a>(harness_id: &str, id: &'a str) -> Option<&'a str> {
     (harness_id == "codex" && matches!(id, "default" | "priority")).then_some(id)
-}
-
-pub(crate) enum Waited<T> {
-    Event(T),
-    Steer(SteerMessage),
-    Flush,
 }
 
 pub(crate) async fn next_steer(steering: &mut Option<SteerReceiver>) -> SteerMessage {
@@ -485,7 +520,7 @@ pub fn registry() -> Vec<Box<dyn Harness>> {
 fn registry_with_acp(definitions: Vec<crate::local::acp::Definition>) -> Vec<Box<dyn Harness>> {
     let mut harnesses: Vec<Box<dyn Harness>> = vec![
         Box::new(claude::ClaudeCode),
-        Box::new(codex::Codex),
+        Box::new(Bridged(&codex::Codex)),
         Box::new(opencode::OpenCode),
         Box::new(cursor::Cursor),
         Box::new(antigravity::Antigravity),
@@ -546,30 +581,6 @@ impl OneShots {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct OneShot<'a> {
-    pub profile: Option<&'a str>,
-    pub system: &'a str,
-    pub prompt: &'a str,
-    pub quality: OneShotQuality,
-    pub model: Option<&'a str>,
-    pub timeout: Duration,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct OneShotReply {
-    pub text: String,
-    pub usage: Option<OneShotUsage>,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OneShotUsage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-    pub cost_usd: Option<f64>,
-}
-
 pub(crate) fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> {
     use crate::local::native_store::{claude_config_file, claude_home, codex_home, NativeStore};
 
@@ -615,53 +626,6 @@ pub(crate) fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<S
     Ok(format!("{:x}", Sha256::digest(revision)))
 }
 
-#[derive(Debug)]
-pub(crate) struct OneShotAuthError;
-
-impl std::fmt::Display for OneShotAuthError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Sign-in was refused")
-    }
-}
-
-impl std::error::Error for OneShotAuthError {}
-
-fn one_shot_request_error(detail: &str) -> Error {
-    let lower = detail.trim().to_ascii_lowercase();
-    if lower.starts_with("not logged in")
-        || lower.starts_with("invalid api key")
-        || lower.starts_with("api error: 401")
-        || lower.contains("unexpected status 401")
-        || lower.contains("refresh token was already used")
-    {
-        OneShotAuthError.into()
-    } else {
-        anyhow!("{detail}")
-    }
-}
-
-pub(crate) fn one_shot_exit_error(status: std::process::ExitStatus, outputs: &[&[u8]]) -> Error {
-    outputs
-        .iter()
-        .map(|bytes| one_line(&String::from_utf8_lossy(bytes), 300))
-        .find(|text| !text.is_empty())
-        .map_or_else(|| anyhow!("{status}"), |text| anyhow!("{text}"))
-}
-
-pub(crate) fn one_line(text: &str, max_chars: usize) -> String {
-    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match flat.char_indices().nth(max_chars) {
-        Some((end, _)) => format!("{}…", &flat[..end]),
-        None => flat,
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OneShotQuality {
-    Cheap,
-    Standard,
-}
-
 pub(crate) fn compaction_snapshot(session_id: &str) -> Result<String> {
     native_recovery_snapshot(session_id, "")
 }
@@ -677,12 +641,6 @@ pub struct CompactCtx {
     pub plan_mode: bool,
     pub service_tier: Option<String>,
     pub reasoning_level: Option<String>,
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum CompactOutcome {
-    Native,
-    Fallback,
 }
 
 pub fn chat_harness(id: &str) -> Option<Box<dyn Harness>> {

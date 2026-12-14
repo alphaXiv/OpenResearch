@@ -5,6 +5,7 @@ mod client;
 mod commands;
 mod compute;
 mod config;
+mod data_dir;
 mod editors;
 mod engine;
 mod error;
@@ -901,10 +902,14 @@ impl ExpRunArgs {
     ) -> crate::error::Result<Option<crate::store::InvocationIdentity>> {
         let identity: Option<crate::store::InvocationIdentity> = match &self.invocation_context {
             Some(json) => Some(serde_json::from_str(json)?),
-            None => self
-                .codex_thread_id
-                .as_deref()
-                .and_then(crate::local::harness::codex::running_turn_identity),
+            None => self.codex_thread_id.as_deref().and_then(|thread| {
+                crate::local::harness::codex::running_turn_identity(thread, |key| {
+                    crate::store::Store::open()
+                        .ok()?
+                        .native_invocation_identity("codex", key)
+                        .ok()?
+                })
+            }),
         };
         if let Some(identity) = &identity {
             identity.validate()?;

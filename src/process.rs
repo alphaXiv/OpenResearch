@@ -212,3 +212,53 @@ fn resolve(program: &OsStr) -> OsString {
     }
     shell_env::find(name).map_or_else(|| program.to_owned(), PathBuf::into_os_string)
 }
+
+#[cfg(unix)]
+pub(crate) fn runs_a_detached_command(pid: u32) -> bool {
+    let Ok(pid) = libc::pid_t::try_from(pid) else {
+        return false;
+    };
+    // SAFETY: getsid only reads the session of a process; one that has exited reads as -1.
+    let session = unsafe { libc::getsid(pid) };
+    if session < 0 {
+        return false;
+    }
+    let snapshot = match crate::process::command("ps")
+        .args(["-axo", "pid=,ppid="])
+        .output()
+    {
+        Ok(output) if output.status.success() => output.stdout,
+        _ => {
+            eprintln!("orx up: could not inspect agent descendants of {pid}; keeping it as busy");
+            return true;
+        }
+    };
+    let snapshot = String::from_utf8_lossy(&snapshot);
+    let mut parents = vec![pid];
+    while let Some(parent) = parents.pop() {
+        for child in snapshot.lines().filter_map(|line| tree_child(line, parent)) {
+            let Ok(child) = libc::pid_t::try_from(child) else {
+                continue;
+            };
+            // SAFETY: as above.
+            match unsafe { libc::getsid(child) } {
+                -1 => {}
+                own if own != session => return true,
+                _ => parents.push(child),
+            }
+        }
+    }
+    false
+}
+
+#[cfg(not(unix))]
+pub(crate) fn runs_a_detached_command(_pid: u32) -> bool {
+    false
+}
+
+#[cfg(unix)]
+pub(crate) fn tree_child(line: &str, parent: libc::pid_t) -> Option<u32> {
+    let mut fields = line.split_whitespace();
+    let pid = fields.next()?.parse().ok()?;
+    (fields.next()?.parse::<libc::pid_t>().ok()? == parent).then_some(pid)
+}

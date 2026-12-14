@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use super::data_dir::data_dir_move_lock_path;
 use super::{open_lifecycle_lock_at, Store};
+use crate::data_dir::data_dir_move_lock_path;
 use crate::error::{anyhow, Result};
 
 pub(crate) const CHAT_TURN_LEASE_TTL: Duration = Duration::from_secs(60);

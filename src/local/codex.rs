@@ -12,8 +12,10 @@ use tokio::sync::{mpsc, oneshot, Mutex};
 
 use crate::error::{anyhow, Result};
 use crate::local::agent_lifecycle::{IdlePolicy, REAPER_INTERVAL};
-use crate::local::harness::codex::{find_codex, find_codex_required};
-use crate::local::harness::SetupFailure;
+use crate::local::harness::api::{Adoption, SessionEvents, SetupFailure};
+use crate::local::harness::codex::{
+    capture_reroute, close_unowned, find_codex, find_codex_required, late_usage,
+};
 use crate::local::native_store::{self, NativeStore};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
@@ -157,6 +159,7 @@ pub struct CodexClient {
     session_id: String,
     turn_models: std::sync::Mutex<HashMap<(String, String), String>>,
     last_active: std::sync::Mutex<Instant>,
+    events: Arc<dyn SessionEvents>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -445,7 +448,7 @@ impl CodexClient {
 
     async fn running_a_command(&self) -> bool {
         let pid = self.child.pid();
-        tokio::task::spawn_blocking(move || crate::local::chat::runs_a_detached_command(pid))
+        tokio::task::spawn_blocking(move || crate::process::runs_a_detached_command(pid))
             .await
             .unwrap_or(true)
     }
@@ -733,11 +736,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                     }
                 }
                 if method == "model/rerouted" {
-                    crate::local::harness::codex::capture_reroute(
-                        None,
-                        &client.turn_models,
-                        &params,
-                    );
+                    capture_reroute(&*client.events, &client.turn_models, &params);
                 }
                 let turn = client.turn.lock().unwrap();
                 static EVENT_LOG: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
@@ -783,24 +782,20 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                     if keep::handing_off() {
                         continue;
                     }
-                    match crate::store::Store::open().and_then(|store| {
-                        for (_, method, params) in &deferred_usage {
-                            crate::local::harness::codex::record_unowned_in(
-                                &store,
+                    let recorded = deferred_usage
+                        .iter()
+                        .map(|(_, method, params)| (method, params))
+                        .chain([(&method, &params)])
+                        .try_for_each(|(method, params)| {
+                            late_usage(
+                                &*client.events,
                                 &client.session_id,
                                 &client.turn_models,
                                 method,
                                 params,
-                            )?;
-                        }
-                        crate::local::harness::codex::record_unowned_in(
-                            &store,
-                            &client.session_id,
-                            &client.turn_models,
-                            &method,
-                            &params,
-                        )
-                    }) {
+                            )
+                        });
+                    match recorded {
                         Ok(()) => {
                             deferred_usage.clear();
                             if let Err(error) = client.saved_through(offset) {
@@ -827,7 +822,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
     if let Some(tx) = client.turn.lock().unwrap().as_ref() {
         let _ = tx.send(TurnEvent::Closed);
     }
-    crate::local::harness::codex::close_unowned(&client.session_id);
+    close_unowned(&*client.events, &client.session_id);
 }
 
 pub(crate) fn alphaxiv_config(servers: &Value) -> Result<Value> {
@@ -859,12 +854,12 @@ pub(crate) fn alphaxiv_config(servers: &Value) -> Result<Value> {
 
 async fn spawn_client(
     session_id: &str,
-    up_port: Option<u16>,
     native_store: NativeStore,
     profile: Option<String>,
     bin: PathBuf,
     codex_home: PathBuf,
     skills: Option<u64>,
+    events: Arc<dyn SessionEvents>,
 ) -> Result<Arc<CodexClient>> {
     let mut cmd = crate::process::tokio_command(&bin);
     cmd.arg("app-server");
@@ -874,9 +869,9 @@ async fn spawn_client(
         cmd.args(["-c", &override_arg]);
     }
 
-    crate::local::chat::prepare_env(&mut cmd);
+    crate::local::shell_env::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
-    crate::local::chat::set_chat_session_env(&mut cmd, session_id, "codex", up_port)?;
+    events.agent_env(&mut cmd, session_id, "codex")?;
     let state = ClientState {
         legacy: native_store == NativeStore::Legacy,
         profile: profile.clone(),
@@ -889,7 +884,7 @@ async fn spawn_client(
     let mut child = keep::spawn(keep::Keep {
         command: cmd.as_std(),
         io: keep::Io::Pipes {
-            stderr: Some(crate::store::data_dir().join("agent-codex.log")),
+            stderr: Some(crate::data_dir::data_dir().join("agent-codex.log")),
         },
         retain: keep::LOSSLESS,
         owner: keep::Owner::Agent {
@@ -903,7 +898,7 @@ async fn spawn_client(
     let stdout = child
         .take_stdout()
         .ok_or_else(|| anyhow!("Codex keeper has no stdout"))?;
-    let client = client_from_kept(child, session_id, state)?;
+    let client = client_from_kept(child, session_id, state, events)?;
     tokio::spawn(read_loop(client.clone(), stdout));
     Ok(client)
 }
@@ -912,6 +907,7 @@ fn client_from_kept(
     mut child: keep::Kept,
     session_id: &str,
     state: ClientState,
+    events: Arc<dyn SessionEvents>,
 ) -> Result<Arc<CodexClient>> {
     let stdin = child
         .take_stdin()
@@ -952,6 +948,7 @@ fn client_from_kept(
         durable: std::sync::Mutex::new(state),
         reader_ready: tokio::sync::Notify::new(),
         terminated: AtomicBool::new(false),
+        events,
     }))
 }
 
@@ -979,7 +976,9 @@ async fn handshake(client: &CodexClient) -> Result<()> {
             return Err(anyhow!(
                 "codex app-server did not answer initialize within {}s; see {}",
                 HANDSHAKE_TIMEOUT.as_secs(),
-                crate::store::data_dir().join("agent-codex.log").display()
+                crate::data_dir::data_dir()
+                    .join("agent-codex.log")
+                    .display()
             ));
         }
     };
@@ -994,7 +993,6 @@ async fn handshake(client: &CodexClient) -> Result<()> {
 pub struct CodexHost {
     spawn_lock: Mutex<()>,
     inner: Mutex<HashMap<String, Arc<CodexClient>>>,
-    up_port: std::sync::OnceLock<u16>,
 }
 
 impl Default for CodexHost {
@@ -1004,15 +1002,20 @@ impl Default for CodexHost {
 }
 
 impl CodexHost {
+    pub fn shared() -> &'static Arc<CodexHost> {
+        static SHARED: std::sync::LazyLock<Arc<CodexHost>> =
+            std::sync::LazyLock::new(|| Arc::new(CodexHost::new()));
+        &SHARED
+    }
+
     pub fn new() -> Self {
         Self {
             spawn_lock: Mutex::new(()),
             inner: Mutex::new(HashMap::new()),
-            up_port: std::sync::OnceLock::new(),
         }
     }
 
-    pub async fn adopt(&self, adoption: crate::local::harness::Adoption) -> Result<()> {
+    pub async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
         let _spawning = self.spawn_lock.lock().await;
         let state: ClientState = serde_json::from_value(adoption.state)?;
         if state.initialize.is_none() {
@@ -1030,7 +1033,7 @@ impl CodexHost {
         let stdout = child
             .take_stdout()
             .ok_or_else(|| anyhow!("Codex keeper has no stdout"))?;
-        let client = client_from_kept(child, &adoption.session_id, state)?;
+        let client = client_from_kept(child, &adoption.session_id, state, events)?;
         let answers: Vec<_> = client
             .durable
             .lock()
@@ -1055,22 +1058,17 @@ impl CodexHost {
         Ok(())
     }
 
-    pub fn set_up_port(&self, port: u16) {
-        let _ = self.up_port.set(port);
-    }
-
     pub async fn ensure(
         self: &Arc<Self>,
         session_id: &str,
         native_store: NativeStore,
         profile: Option<&str>,
+        events: Arc<dyn SessionEvents>,
     ) -> Result<Arc<CodexClient>> {
         let profile = profile.map(str::to_string);
         let preparing_profile = profile.clone();
         let (codex_home, skills) = tokio::task::spawn_blocking(move || {
-            use crate::local::harness::Harness;
-            let skills =
-                crate::local::user_skills::fingerprint(crate::local::harness::codex::Codex.id());
+            let skills = crate::local::user_skills::fingerprint("codex");
             match preparing_profile {
                 Some(id) => crate::local::agent_profiles::prepare(&id, "codex"),
                 None => native_store::prepare_codex(native_store),
@@ -1080,7 +1078,6 @@ impl CodexHost {
         .await
         .map_err(|error| anyhow!("Codex config preparation failed: {error}"))?
         .map_err(|e| SetupFailure::tag("codex_setup_agent_home", e))?;
-        let host = self.clone();
         let session = session_id.to_string();
         let spawn_profile = profile.clone();
         let selected = find_codex();
@@ -1096,12 +1093,12 @@ impl CodexHost {
                 Ok(move || async move {
                     spawn_client(
                         &session,
-                        host.up_port.get().copied(),
                         native_store,
                         spawn_profile,
                         bin,
                         codex_home,
                         skills,
+                        events,
                     )
                     .await
                 })

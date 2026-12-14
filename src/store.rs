@@ -5,7 +5,6 @@ mod chat_subscriptions;
 mod chats;
 mod collections;
 mod costs;
-mod data_dir;
 mod env;
 mod experiments;
 mod flags;
@@ -27,6 +26,13 @@ mod turns;
 mod ui_state;
 mod usage_limits;
 mod watch;
+pub(crate) use crate::data_dir::{
+    acquire_data_dir_move_lock, acquire_data_dir_read_lock, claim_owner, is_owner,
+    open_lifecycle_lock, open_lifecycle_lock_at,
+};
+pub use crate::data_dir::{
+    data_dir, data_dir_source, default_data_dir, human_bytes, DataDirSource,
+};
 pub use artifacts::log_path;
 pub(crate) use artifacts::{RUN_ARTIFACTS_POLL, RUN_ARTIFACTS_WAIT};
 pub use chat_runs::RunDismissal;
@@ -34,11 +40,6 @@ pub use chat_subscriptions::{ReadyChatSubscription, ToldEvent};
 pub use chats::{ChatProjectMove, StoredChatSession};
 pub(crate) use collections::CollectionKind;
 pub(crate) use costs::{BilledRun, Per, Quote};
-pub(crate) use data_dir::{
-    acquire_data_dir_move_lock, acquire_data_dir_read_lock, claim_owner, is_owner,
-    lifecycle_lock_path_in, open_lifecycle_lock, open_lifecycle_lock_at, open_lifecycle_lock_in,
-};
-pub use data_dir::{data_dir, data_dir_source, default_data_dir, human_bytes, DataDirSource};
 pub(crate) use env::ProjectEnvVar;
 pub(crate) use flags::{
     flag_ask_dedupe, Chosen, FlagChoice, FlagEvent, FlagWake, NewFlag, Raise,
@@ -72,9 +73,4 @@ pub use ui_state::{RunBannerLevel, StoredAgentSelection, StoredUiState, UiStateC
 pub(crate) use usage_limits::UsageLimit;
 pub(crate) use watch::{LookResult, WatchCount, WatchLook, WatchLookRun};
 
-pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
+pub use crate::config::now_ms;

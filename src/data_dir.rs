@@ -94,7 +94,7 @@ pub(crate) fn open_lifecycle_lock_at(
     Ok(fd_lock::RwLock::new(file))
 }
 
-pub(super) fn data_dir_move_lock_path() -> PathBuf {
+pub(crate) fn data_dir_move_lock_path() -> PathBuf {
     crate::config::config_dir().join("orx.data-dir-move.lock")
 }
 
@@ -217,7 +217,7 @@ pub(crate) fn is_owner() -> bool {
     OWNERS.load(std::sync::atomic::Ordering::SeqCst) > 0
 }
 
-pub(super) fn require_owner() -> Result<()> {
+pub(crate) fn require_owner() -> Result<()> {
     if is_owner() {
         return Ok(());
     }

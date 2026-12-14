@@ -1,58 +1,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
-    default_true, mark_prompt_resolved, message_json, ChatHost, PermissionDecision, PromptAnswer,
-    WirePrompt,
+    mark_prompt_resolved, message_json, ChatHost, PermissionDecision, PromptAnswer, WirePrompt,
 };
 use crate::error::{anyhow, bail, Context, Result};
+pub use crate::local::harness::api::{EnvAnswer, EnvRequestVar, EnvScope};
 use crate::store::{Store, StoredChatSession};
 use crate::ui_event::UiEvent;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum EnvScope {
-    Global,
-    Project,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EnvRequestVar {
-    pub name: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub description: Option<String>,
-    #[serde(default = "default_true")]
-    pub secret: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pattern: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub example: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub saved_to: Option<EnvScope>,
-}
-
-#[derive(Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct EnvAnswer {
-    pub name: String,
-    pub value: String,
-    pub scope: EnvScope,
-    #[serde(default)]
-    pub mismatched: bool,
-}
-
-impl std::fmt::Debug for EnvAnswer {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("EnvAnswer")
-            .field("name", &self.name)
-            .field("scope", &self.scope)
-            .finish_non_exhaustive()
-    }
-}
 
 pub const MAX_VARIABLES: usize = 10;
 

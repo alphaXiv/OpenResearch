@@ -173,7 +173,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
 
     let agent = Arc::new(AgentHost::new(args.model.clone()));
     agent.start_reaper();
-    let codex = Arc::new(local::codex::CodexHost::new());
+    let codex = local::codex::CodexHost::shared().clone();
     let claude = Arc::new(local::claude::ClaudeHost::new());
     claude.start_reaper();
     codex.start_reaper();
