@@ -35,6 +35,7 @@ use crate::error::{anyhow, Result};
 use crate::event::UiEvent;
 use crate::model::LocalProject;
 use crate::opencode::AgentHost;
+#[cfg(not(windows))]
 use crate::shell_env::orx_bin_dir;
 use crate::store::{
     now_ms, Store, StoredChatMessage, StoredChatSession, StoredChatTurn, UsageReports,
