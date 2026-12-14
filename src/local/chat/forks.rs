@@ -10,12 +10,12 @@ use crate::local::chat::{
     handoff, AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission,
     TurnAttachments, TurnSubmission,
 };
-use crate::local::harness::api::{TextAnnotation, WirePart};
 use crate::local::turns::compaction::{is_reseeded_compaction, COMPACTED_TOOL};
 use crate::local::turns::ctx::TurnOverrides;
 use crate::local::turns::slot::TurnGuard;
 use crate::local::turns::{sink, stored_to_wire};
 use crate::ui_event::UiEvent;
+use agents::api::{TextAnnotation, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -244,7 +244,7 @@ impl ChatHost {
             session.reasoning_level = agent.reasoning_level;
         }
         if let Some((_, payload)) = catalog.as_ref() {
-            session.model = crate::local::harness::selected_model(
+            session.model = agents::selected_model(
                 payload,
                 &session.harness,
                 session.profile_id.as_deref(),
@@ -271,7 +271,7 @@ impl ChatHost {
 }
 
 pub(crate) fn forks_at_message(harness: &str) -> bool {
-    crate::local::harness::chat_harness(harness)
+    agents::chat_harness(harness)
         .as_deref()
         .and_then(|harness| harness.agent())
         .is_some_and(|agent| agent.spec().caps.forks_at_message)
@@ -446,8 +446,7 @@ pub(crate) fn side_chat_session(
         model: parent.model.clone(),
         service_tier: parent.service_tier.clone(),
         permission_mode: parent.permission_mode.clone().filter(|mode| {
-            crate::local::harness::permission_mode_for(&parent.harness, mode)
-                != Some(crate::local::harness::PermissionMode::Plan)
+            agents::permission_mode_for(&parent.harness, mode) != Some(agents::PermissionMode::Plan)
         }),
         plan_mode: false,
         plan_reset_pending: false,

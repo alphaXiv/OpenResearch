@@ -29,8 +29,8 @@ fn fixed_prompts() -> Vec<(String, String)> {
     [
         ("chat-format.md", super::playbook::CHAT_FORMAT),
         ("orx skill", crate::commands::skill::SKILL_MD),
-        ("global orx skill", super::harness::CLAUDE_SKILL),
-        ("Codex /orx prompt", super::harness::CODEX_PROMPT),
+        ("global orx skill", agents::CLAUDE_SKILL),
+        ("Codex /orx prompt", agents::CODEX_PROMPT),
         (
             "alphaXiv MCP instructions",
             crate::commands::alphaxiv_mcp::INSTRUCTIONS,

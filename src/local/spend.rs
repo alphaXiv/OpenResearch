@@ -6,7 +6,7 @@ use compute::api::Quote;
 use compute::jobs::modal;
 use serde::Serialize;
 
-use crate::local::usage::PlanUsage;
+use agents::usage::PlanUsage;
 use store::{BilledRun, Cost, Store};
 use system::error::Result;
 

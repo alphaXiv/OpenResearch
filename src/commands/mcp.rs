@@ -291,7 +291,7 @@ fn chat_asks_before_tools() -> bool {
     let Ok(session) = std::env::var("ORX_SESSION_ID") else {
         return false;
     };
-    let path = crate::local::harness::antigravity::approvals_path(&session);
+    let path = agents::antigravity::approvals_path(&session);
     path.try_exists().unwrap_or_else(|error| {
         eprintln!(
             "orx antigravity-gate: could not read {}: {error}",
@@ -353,7 +353,7 @@ fn save_stop_error(payload: &Value) {
     };
     let saved = json!({"conversationId": payload["conversationId"], "error": error});
     if let Err(failure) = std::fs::write(
-        crate::local::harness::antigravity::stop_error_path(&session),
+        agents::antigravity::stop_error_path(&session),
         saved.to_string(),
     ) {
         eprintln!("orx antigravity-gate: could not save agy's turn error: {failure}");
@@ -431,9 +431,7 @@ fn timer_due(transcript: &str, reported: &std::collections::HashSet<String>) -> 
         let task = content
             .split_once("task id: ")
             .and_then(|(_, rest)| rest.split_whitespace().next());
-        let started = row["created_at"]
-            .as_str()
-            .and_then(crate::local::native_chats::parse_iso_ms);
+        let started = row["created_at"].as_str().and_then(system::parse_iso_ms);
         if let (Some(seconds), Some(task), Some(started)) = (seconds, task, started) {
             if !reported.contains(task) {
                 let at = started + seconds * 1000;
@@ -519,7 +517,5 @@ fn invocation_key(payload: &Value, conversation: &str, step: i64) -> Option<Stri
                 .filter(|row| row["type"] == "PLANNER_RESPONSE")
                 .find_map(|row| row["step_index"].as_i64().filter(|index| *index >= step))
         });
-    planner.map(|planner| {
-        crate::local::harness::antigravity::invocation_sample_id(conversation, planner)
-    })
+    planner.map(|planner| agents::antigravity::invocation_sample_id(conversation, planner))
 }

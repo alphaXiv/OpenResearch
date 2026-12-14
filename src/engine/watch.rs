@@ -10,9 +10,7 @@ use futures::StreamExt;
 use serde_json::{json, Map, Value};
 
 use super::{lock, ByteRange, LogPage, Phase};
-use crate::local::harness::{
-    sign_in_revision, OneShot, OneShotAuthError, OneShotQuality, OneShotUsage,
-};
+use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality, OneShotUsage};
 use store::{
     LookResult, Store, StoredChatSession, StoredRun, StoredUiState, WatchCount, WatchLook,
     WatchLookRun,
@@ -121,7 +119,7 @@ impl WatchRoute {
 }
 
 fn cheap_name(model: &str) -> Option<&'static str> {
-    let canonical = crate::local::model_routes::canonical(model);
+    let canonical = agents::model_routes::canonical(model);
     if canonical.starts_with("claude-") {
         Some("haiku")
     } else if canonical.starts_with("gpt-") {
@@ -132,7 +130,7 @@ fn cheap_name(model: &str) -> Option<&'static str> {
 }
 
 fn cheap_kind(model: &str) -> Option<&'static str> {
-    let canonical = crate::local::model_routes::canonical(model);
+    let canonical = agents::model_routes::canonical(model);
     if canonical == "haiku" {
         return Some("haiku");
     }
@@ -140,7 +138,7 @@ fn cheap_kind(model: &str) -> Option<&'static str> {
 }
 
 pub(crate) fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<WatchRoute>>> {
-    use crate::local::model_routes;
+    use agents::model_routes;
 
     let mut catalog = catalog.clone();
     model_routes::filter_agents(&mut catalog, &ui.hidden_agents, None).map_err(|e| anyhow!(e))?;
@@ -149,9 +147,7 @@ pub(crate) fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option
         let Some(harness) = entry["id"].as_str() else {
             continue;
         };
-        if !crate::local::harness::chat_harness(harness)
-            .is_some_and(|agent| agent.runs_without_tools())
-        {
+        if !agents::chat_harness(harness).is_some_and(|agent| agent.runs_without_tools()) {
             continue;
         }
         if entry["catalogPending"] == true {
@@ -165,10 +161,7 @@ pub(crate) fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option
             .and_then(Value::as_str)
             .map(str::to_owned);
         for model in entry["models"].as_array().into_iter().flatten() {
-            let Some(id) = model["id"]
-                .as_str()
-                .filter(|id| crate::local::harness::concrete_model(id))
-            else {
+            let Some(id) = model["id"].as_str().filter(|id| agents::concrete_model(id)) else {
                 continue;
             };
             // Claude Code's one-shot runs Haiku whatever model it is given.
@@ -224,12 +217,12 @@ fn own_route(
     chat: &StoredChatSession,
     routes: Option<&[WatchRoute]>,
 ) -> std::result::Result<WatchRoute, String> {
-    let agent = crate::local::harness::chat_harness(&chat.harness)
+    let agent = agents::chat_harness(&chat.harness)
         .ok_or_else(|| format!("{} is not an agent this orx knows", chat.harness))?;
     let model = chat
         .model
         .as_deref()
-        .filter(|model| crate::local::harness::concrete_model(model));
+        .filter(|model| agents::concrete_model(model));
     let (Some(model), true) = (
         model,
         agent.runs_without_tools() && agent.one_shot_honours_model(),
@@ -246,7 +239,7 @@ fn own_route(
         harness: chat.harness.clone(),
         profile: chat.profile_id.clone(),
         model: model.into(),
-        label: crate::local::model_routes::parse(&chat.harness, model, None, None).label,
+        label: agents::model_routes::parse(&chat.harness, model, None, None).label,
     }))
 }
 
@@ -295,7 +288,7 @@ fn unpicked(chat: &StoredChatSession, routes: Option<&[WatchRoute]>) -> Watching
         return own_cheap(&agent, None);
     }
     let model = chat.model.as_deref().unwrap_or_default();
-    if chat.harness == "opencode" && crate::local::model_routes::free(model) {
+    if chat.harness == "opencode" && agents::model_routes::free(model) {
         return own_route(chat, routes)
             .map_or_else(Watching::Unavailable, |route| route.watching());
     }
@@ -321,7 +314,7 @@ fn unpicked(chat: &StoredChatSession, routes: Option<&[WatchRoute]>) -> Watching
         .filter(|route| cheap_kind(&route.model) == Some(cheap))
         .filter(|route| same_provider(route) || route.harness == own_agent)
         .min_by_key(|route| {
-            let newest = std::cmp::Reverse(crate::local::model_routes::canonical(&route.model));
+            let newest = std::cmp::Reverse(agents::model_routes::canonical(&route.model));
             (!same_provider(route), route.profile.is_some(), newest)
         })
         .map_or(Watching::NeedsPick, WatchRoute::watching)
@@ -362,7 +355,7 @@ pub(crate) fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<
     else {
         return Ok(watching);
     };
-    let Some(agent) = crate::local::harness::chat_harness(harness) else {
+    let Some(agent) = agents::chat_harness(harness) else {
         return Ok(Watching::Unavailable(format!(
             "{harness} is not an agent this orx knows"
         )));
@@ -427,7 +420,7 @@ async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
                 None => 0,
             }
         };
-        let read = match crate::local::harness::codex_luna(profile.as_deref()).await {
+        let read = match agents::codex_luna(profile.as_deref()).await {
             Ok(model) => CatalogRead {
                 at: std::time::Instant::now(),
                 luna: Ok(model),
@@ -2500,7 +2493,7 @@ async fn take(id: i64) -> Result<()> {
         notes: kept_notes.as_deref(),
         summary: summary_wanted.then_some(&summary_previous[..]),
     };
-    let agent = crate::local::harness::chat_harness(harness)
+    let agent = agents::chat_harness(harness)
         .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
     let versus: BTreeMap<&str, BTreeSet<String>> = keyed
         .iter()

@@ -27,7 +27,7 @@ impl ChatHost {
         let Some(session) = store.get_chat_session(session_id)? else {
             return Ok(None);
         };
-        if !crate::local::harness::supports_command_plan(&session.harness) {
+        if !agents::supports_command_plan(&session.harness) {
             return Err(anyhow!("this agent activates Plan through permissions"));
         }
         {
@@ -64,10 +64,10 @@ impl ChatHost {
         &self,
         session_id: &str,
         harness: &str,
-        previous: crate::local::harness::PermissionMode,
-        mode: crate::local::harness::PermissionMode,
+        previous: agents::PermissionMode,
+        mode: agents::PermissionMode,
     ) -> Result<()> {
-        use crate::local::harness::{permission_id_for_mode, permission_mode_for, PermissionMode};
+        use agents::{permission_id_for_mode, permission_mode_for, PermissionMode};
         let updated = {
             let store = Store::open()?;
             let mut changes = self.permission_changes.lock().unwrap();
@@ -109,7 +109,7 @@ impl ChatHost {
         let Some(session) = store.get_chat_session(session_id)? else {
             return Ok(None);
         };
-        if crate::local::harness::permission_mode_for(&session.harness, permission_mode).is_none() {
+        if agents::permission_mode_for(&session.harness, permission_mode).is_none() {
             return Err(anyhow!("invalid permission mode for the selected agent"));
         }
         {
@@ -139,12 +139,12 @@ impl ChatHost {
     ) {
         let host = self.clone();
         tokio::spawn(async move {
-            let Some(harness) = crate::local::harness::chat_harness(&harness_id) else {
+            let Some(harness) = agents::chat_harness(&harness_id) else {
                 return;
             };
             let Some(title) = harness
                 .generate_name(
-                    &crate::local::harness::title::title_prompt(&first_message),
+                    &agents::title::title_prompt(&first_message),
                     model.as_deref(),
                     profile.as_deref(),
                 )
@@ -172,10 +172,10 @@ impl ChatHost {
             else {
                 return;
             };
-            let Some(harness) = crate::local::harness::chat_harness(&harness_id) else {
+            let Some(harness) = agents::chat_harness(&harness_id) else {
                 return;
             };
-            let prompt = crate::local::harness::title::project_name_prompt(&conversation);
+            let prompt = agents::title::project_name_prompt(&conversation);
             let Some(name) = harness
                 .generate_name(&prompt, model.as_deref(), profile.as_deref())
                 .await

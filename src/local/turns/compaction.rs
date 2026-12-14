@@ -5,10 +5,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
-use crate::local::harness::api::{ContextUsage, WireMessage, WirePart};
 use crate::local::turns::slot::{ActiveTurn, TurnGuard, TurnState};
 use crate::local::turns::{message_event, sink, stored_to_wire, Turns};
 use crate::ui_event::UiEvent;
+use agents::api::{ContextUsage, WireMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -350,11 +350,11 @@ impl Turns {
                     "Swarm title: {swarm_title}\nSwarm goal: {swarm_goal}\n\n<orx-transcript>\n{snapshot}\n</orx-transcript>"
                 );
                 harness
-                    .one_shot(crate::local::harness::OneShot {
+                    .one_shot(agents::OneShot {
                         profile: session.profile_id.as_deref(),
                         system: DIRECTOR_COMPACT_SYSTEM_PROMPT,
                         prompt: &prompt,
-                        quality: crate::local::harness::OneShotQuality::Standard,
+                        quality: agents::OneShotQuality::Standard,
                         model: session.model.as_deref(),
                         timeout: COMPACT_SUMMARY_TIMEOUT,
                     })
@@ -423,7 +423,7 @@ impl Turns {
         let harness = sink::session_harness(&session.harness, session_id)
             .ok_or_else(|| anyhow!("unknown agent `{}`", session.harness))?;
         if let Some(profile) = &session.profile_id {
-            crate::local::agent_profiles::home(profile, &session.harness)?;
+            agents::profiles::home(profile, &session.harness)?;
         }
         let ctx = CompactCtx {
             profile: session.profile_id.clone(),
@@ -437,16 +437,17 @@ impl Turns {
             project: Store::open()?
                 .get_local_project(&session.project_id)?
                 .ok_or_else(|| anyhow!("project is gone"))?,
-            permission_mode: session.permission_mode.as_deref().and_then(|mode| {
-                crate::local::harness::permission_mode_for(&session.harness, mode)
-            }),
+            permission_mode: session
+                .permission_mode
+                .as_deref()
+                .and_then(|mode| agents::permission_mode_for(&session.harness, mode)),
             plan_mode: session.plan_mode,
             service_tier: session.service_tier.clone(),
             reasoning_level: session.reasoning_level.clone(),
         };
         match sink::compact(harness.as_ref(), &ctx, &session.harness).await? {
-            crate::local::harness::CompactOutcome::Native => Ok(None),
-            crate::local::harness::CompactOutcome::Fallback => Ok(Some(
+            agents::CompactOutcome::Native => Ok(None),
+            agents::CompactOutcome::Fallback => Ok(Some(
                 self.compaction_summary(session, harness.as_ref(), snapshot)
                     .await?,
             )),
@@ -637,7 +638,7 @@ impl Turns {
     pub(crate) async fn compaction_summary(
         &self,
         session: &StoredChatSession,
-        harness: &dyn crate::local::harness::Harness,
+        harness: &dyn agents::Harness,
         snapshot: &str,
     ) -> Result<String> {
         if harness.requires_model()
@@ -653,11 +654,11 @@ impl Turns {
         }
         let prompt = format!("<orx-transcript>\n{snapshot}\n</orx-transcript>");
         let summary = harness
-            .one_shot(crate::local::harness::OneShot {
+            .one_shot(agents::OneShot {
                 profile: session.profile_id.as_deref(),
                 system: COMPACT_SYSTEM_PROMPT,
                 prompt: &prompt,
-                quality: crate::local::harness::OneShotQuality::Standard,
+                quality: agents::OneShotQuality::Standard,
                 model: session.model.as_deref(),
                 timeout: COMPACT_SUMMARY_TIMEOUT,
             })
@@ -753,7 +754,7 @@ pub(crate) struct CompactCtx {
     pub native_session_id: Option<String>,
     pub model: Option<String>,
     pub project: store::LocalProject,
-    pub permission_mode: Option<crate::local::harness::PermissionMode>,
+    pub permission_mode: Option<agents::PermissionMode>,
     pub plan_mode: bool,
     pub service_tier: Option<String>,
     pub reasoning_level: Option<String>,

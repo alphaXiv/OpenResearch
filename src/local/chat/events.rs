@@ -5,12 +5,12 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use crate::local::chat::ChatHost;
-use crate::local::harness::api::{
-    NativeConfiguration, OrxDisplay, PermissionDecision, SessionEvents, UsageEvent, WirePart,
-};
-use crate::local::harness::{HarnessAuthState, PermissionMode};
 use crate::local::turns::sink::record_unowned;
 use crate::ui_event::UiEvent;
+use agents::api::{
+    NativeConfiguration, OrxDisplay, PermissionDecision, SessionEvents, UsageEvent, WirePart,
+};
+use agents::{HarnessAuthState, PermissionMode};
 use remote::keep::KeptHandle;
 use store::{InvocationIdentity, LocalProject, Store};
 use system::error::{anyhow, Result};
@@ -126,7 +126,7 @@ impl SessionEvents for ChatEvents {
         let host = self.host.upgrade()?;
         let catalog = host.harnesses.lock().await;
         let (_, payload) = catalog.as_ref()?;
-        crate::local::harness::catalog_entry(payload, &self.harness, profile)?["models"]
+        agents::catalog_entry(payload, &self.harness, profile)?["models"]
             .as_array()?
             .iter()
             .find(|entry| entry["id"].as_str() == Some(model))?["resolvedModel"]

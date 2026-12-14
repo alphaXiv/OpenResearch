@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 
 use super::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use crate::local::chat::ChatHost;
-use crate::local::harness::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
 use crate::ui_event::UiEvent;
+use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
 use store::LocalExperiment;
 use store::{ChatReport, ReportOutcome, ReportTaken, Store, StoredChatSession};
 use system::error::{anyhow, Result};
@@ -536,7 +536,7 @@ async fn update(
     previous: Option<&str>,
     (harness, profile, model, label): (&str, Option<&str>, Option<&str>, &str),
 ) -> Result<Ended> {
-    let agent = crate::local::harness::chat_harness(harness)
+    let agent = agents::chat_harness(harness)
         .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
     let known = Known::of(&given);
     let prompt = format!("{PREAMBLE}{given}");

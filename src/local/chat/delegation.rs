@@ -2,10 +2,10 @@ use sha2::{Digest as _, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
 use crate::local::chat::attachments::{attachment_path, attachments_dir};
-use crate::local::harness::api::{MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt};
-use crate::local::harness::{self, PermissionMode};
-use crate::local::model_routes::Route;
 use crate::local::turns::stored_to_wire;
+use agents::api::{MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt};
+use agents::model_routes::Route;
+use agents::PermissionMode;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -16,8 +16,8 @@ const ANSWER_PREVIEW_CHARS: usize = 200;
 
 fn permission_rank(session: &StoredChatSession) -> Option<u8> {
     let mode =
-        harness::effective_permission_id(&session.harness, session.permission_mode.as_deref())
-            .and_then(|id| harness::permission_mode_for(&session.harness, &id))?;
+        agents::effective_permission_id(&session.harness, session.permission_mode.as_deref())
+            .and_then(|id| agents::permission_mode_for(&session.harness, &id))?;
     Some(if session.plan_mode {
         0
     } else {
@@ -37,7 +37,7 @@ fn mode_rank(mode: PermissionMode) -> u8 {
 pub fn delegate_permission(parent: &StoredChatSession, harness_id: &str) -> Result<Option<String>> {
     let ceiling = permission_rank(parent).unwrap_or(0);
     let child =
-        harness::chat_harness(harness_id).ok_or_else(|| anyhow!("unknown agent {harness_id}"))?;
+        agents::chat_harness(harness_id).ok_or_else(|| anyhow!("unknown agent {harness_id}"))?;
     let choices = child.options().permission_modes;
     if choices.is_empty() {
         return if ceiling == mode_rank(PermissionMode::Bypass) {

@@ -6,7 +6,7 @@ pub(crate) const IDS: [&str; 5] = ["claude-code", "codex", "opencode", "cursor",
 
 pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
     if id.starts_with("acp:") {
-        return Some(crate::local::acp::telemetry_id(id).unwrap_or("acp:custom"));
+        return Some(agents::acp::runtime::telemetry_id(id).unwrap_or("acp:custom"));
     }
     IDS.into_iter().find(|known| *known == id)
 }
@@ -460,8 +460,7 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
         .iter()
         .copied()
         .chain(
-            crate::local::harness::cursor::CursorStatusError::ALL
-                .map(super::super::local::harness::cursor::CursorStatusError::excerpt),
+            agents::cursor::CursorStatusError::ALL.map(agents::cursor::CursorStatusError::excerpt),
         )
         .filter(|phrase| output.contains(&phrase.to_ascii_lowercase()))
     {
@@ -478,7 +477,7 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
 #[cfg(test)]
 pub(super) async fn assert_production_contract() {
     let mut settings = Settings::default();
-    let preset = &crate::local::acp::presets()[0].launch;
+    let preset = &agents::acp::runtime::presets()[0].launch;
     ensure_initial(
         &mut settings,
         "cli-release-contract-test",

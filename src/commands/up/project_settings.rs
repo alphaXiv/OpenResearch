@@ -1,5 +1,5 @@
 use super::*;
-use crate::local::agent_profiles::present;
+use agents::profiles::present;
 use store::{ComputeDefault, ProjectSettings, SlurmDefaults};
 
 #[derive(Deserialize, schemars::JsonSchema)]

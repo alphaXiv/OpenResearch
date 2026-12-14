@@ -8,7 +8,7 @@ use store::{Store, StoredChatMessage, StoredChatSession, StoredRun};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
 
-use super::harness::api::{WirePart, WireToolState};
+use agents::api::{WirePart, WireToolState};
 use store::{LocalExperiment, LocalProject};
 
 pub const PROJECT_ID: &str = "demo_nanochat_v1";

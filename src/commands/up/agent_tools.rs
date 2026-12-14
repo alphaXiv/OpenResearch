@@ -10,10 +10,10 @@ use serde_json::{json, Value};
 use super::command::{self, Agent, Command, Cx};
 use super::{harnesses_payload, reject_if_moving, ApiError, ApiResult, AppState, HarnessQuery};
 use crate::local::chat::{delegation, env_request, news};
-use crate::local::harness::api::ORX_MESSAGE_PREFIX;
-use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
-use crate::local::model_routes;
 use crate::local::turns::ctx::TurnOverrides;
+use agents::api::ORX_MESSAGE_PREFIX;
+use agents::api::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
+use agents::model_routes;
 use store::search::SearchRequest;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Result};
@@ -1408,9 +1408,7 @@ async fn send(state: &AppState, caller: &StoredChatSession, args: &SendArgs) -> 
         .await?;
     Ok(match sent {
         None => format!("Sent into chat `{}`'s running turn.", target.id),
-        Some(result)
-            if result.queued && !crate::local::harness::supports_steering(&target.harness) =>
-        {
+        Some(result) if result.queued && !agents::supports_steering(&target.harness) => {
             format!(
                 "Queued for chat `{}`'s next turn: its agent takes no messages mid-turn.",
                 target.id

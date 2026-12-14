@@ -8,8 +8,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{bad_request, command, ApiError, AppState};
-use crate::local::harness::managed;
 use crate::telemetry::harness::{InstallStep, SetupAttempt, MANAGED_INSTALL, MANAGED_LOOKUP};
+use agents::managed;
 use system::data_dir::human_bytes;
 
 mod sign_in;
@@ -120,7 +120,7 @@ impl command::Command for SetupCommands {
                 SetupCommand::managed(host.to_string(), login, update),
             );
         }
-        for preset in crate::local::acp::presets() {
+        for preset in agents::acp::runtime::presets() {
             let id = preset.launch.id;
             if let Some(host) = managed::source(&id).filter(|_| managed::supported(&id)) {
                 insert(id, SetupCommand::managed(host.to_string(), "", ""));
@@ -174,14 +174,14 @@ fn provider_allowed(request: &SetupRequest) -> bool {
     request.provider.as_deref().is_none_or(|provider| {
         request.harness == "opencode"
             && matches!(request.action, Action::Login)
-            && crate::local::local_models::is_provider_id(provider)
+            && agents::local_models::is_provider_id(provider)
     })
 }
 
 fn profile_allowed(request: &SetupRequest) -> bool {
     request.profile.as_deref().is_none_or(|profile| {
         matches!(request.action, Action::Login)
-            && crate::local::agent_profiles::harness_of(profile) == Some(request.harness.as_str())
+            && agents::profiles::harness_of(profile) == Some(request.harness.as_str())
     })
 }
 
@@ -237,7 +237,7 @@ pub(super) async fn connect(
         let message = match result {
             Ok(harness) => {
                 if request.harness == "claude-code" && request.profile.is_none() {
-                    crate::local::harness::claude::host().clear_runtime_rejection();
+                    agents::claude::host().clear_runtime_rejection();
                 }
                 super::publish_harness(&state, &harness).await;
                 json!({ "type": "complete" })
@@ -270,7 +270,7 @@ async fn run(
     attempt: &SetupAttempt,
     size: &mut PtySize,
     follow_up: &mut FollowUp,
-) -> Result<crate::local::harness::HarnessInfo, String> {
+) -> Result<agents::HarnessInfo, String> {
     let mut run_command = true;
     let mut command_failure: Option<CommandFailure> = None;
     let installed_before = match request.action {
@@ -308,16 +308,14 @@ async fn run(
         let (program, mut args) = match request.action {
             Action::Install => return Err("Agent installation requires a managed release".into()),
             Action::Login | Action::Update => {
-                let harness = crate::local::harness::detect_harness(&request.harness).await;
+                let harness = agents::detect_harness(&request.harness).await;
                 let harness =
                     harness.ok_or_else(|| SetupBlock::NoDetection.record(attempt, "detect"))?;
                 if request.harness == "claude-code"
                     && matches!(request.action, Action::Login)
                     && request.profile.is_none()
                     && (!harness.login_eligible
-                        || crate::local::harness::claude::host()
-                            .auth_snapshot()
-                            .runtime_rejected)
+                        || agents::claude::host().auth_snapshot().runtime_rejected)
                 {
                     attempt.record("interrupted", "detect", Some("not_eligible"), None, None);
                     return Err("Claude Code account login is not applicable to the reported provider or auth state. Check its provider configuration and re-check the harness.".into());
@@ -343,11 +341,11 @@ async fn run(
         };
         let lease = if request.harness == "opencode" && matches!(request.action, Action::Login) {
             let prepared = async {
-                let binary = crate::local::opencode::resolve_binary().await?;
-                let db = crate::local::native_store::prepare_opencode(
-                    crate::local::native_store::NativeStore::Isolated,
+                let binary = agents::opencode::host::resolve_binary().await?;
+                let db = agents::native_store::prepare_opencode(
+                    agents::native_store::NativeStore::Isolated,
                 )?;
-                crate::local::opencode::prepare_database(&binary, &db)
+                agents::opencode::host::prepare_database(&binary, &db)
                     .await
                     .map(Some)
             }
@@ -388,7 +386,7 @@ async fn run(
         }
         if let Some(profile) = &request.profile {
             env.extend(
-                crate::local::agent_profiles::login_env(profile)
+                agents::profiles::login_env(profile)
                     .map_err(|error| SetupBlock::Profile(error).record(attempt, "detect"))?,
             );
         }
@@ -419,7 +417,7 @@ async fn run(
             None => completed_or_failure(attempt, status, output),
         };
     }
-    let mut harness = crate::local::harness::detect_harness(&request.harness).await;
+    let mut harness = agents::detect_harness(&request.harness).await;
     if request.profile.is_some() {
         if let Some(failure) = command_failure {
             attempt.record(
@@ -568,7 +566,7 @@ async fn managed_setup(
     attempt: &SetupAttempt,
     size: &mut PtySize,
     follow_up: &mut FollowUp,
-    opencode_host: &crate::local::opencode::AgentHost,
+    opencode_host: &agents::opencode::host::AgentHost,
 ) -> Result<Option<CommandFailure>, String> {
     let _setup = wait_for_installations(socket, attempt).await?;
     let harness = request.harness.as_str();
@@ -648,10 +646,10 @@ async fn install_with_progress(
     socket: &mut WebSocket,
     harness: &str,
     release: &managed::Release,
-    opencode_host: Option<&crate::local::opencode::AgentHost>,
+    opencode_host: Option<&agents::opencode::host::AgentHost>,
 ) -> Option<system::error::Result<std::path::PathBuf>> {
-    let name = crate::local::harness::chat_harness(harness)
-        .map_or_else(|| harness.to_string(), |h| h.name().to_string());
+    let name =
+        agents::chat_harness(harness).map_or_else(|| harness.to_string(), |h| h.name().to_string());
     let source = managed::source(harness).unwrap_or_default();
     let version = &release.version;
     write_terminal(
@@ -777,7 +775,7 @@ const UPDATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 
 
 pub(super) async fn keep_current(
     harness: &'static str,
-    opencode_host: &crate::local::opencode::AgentHost,
+    opencode_host: &agents::opencode::host::AgentHost,
 ) -> system::error::Result<bool> {
     let _setup = managed::lock_installations()?;
     if !matches!(harness, "claude-code" | "codex" | "opencode")
@@ -820,7 +818,7 @@ pub(super) async fn keep_current(
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .kill_on_drop(true);
-            crate::local::harness::prepare_env(&mut command);
+            agents::prepare_env(&mut command);
             // This is the user's own updater, which that variable would switch off.
             command.env_remove("DISABLE_AUTOUPDATER");
             let _ = tokio::time::timeout(UPDATE_TIMEOUT, command.status()).await;
@@ -870,7 +868,7 @@ fn current_copy(copy: &semver::Version, release: &managed::Release) -> bool {
 fn fresh_install(
     action: Action,
     installed_before: bool,
-    harness: Option<&crate::local::harness::HarnessInfo>,
+    harness: Option<&agents::HarnessInfo>,
 ) -> bool {
     matches!(action, Action::Install)
         && !installed_before
@@ -880,7 +878,7 @@ fn fresh_install(
 }
 
 async fn was_installed(harness: &str) -> bool {
-    crate::local::harness::detect_harness(harness)
+    agents::detect_harness(harness)
         .await
         .is_some_and(|h| h.installed && h.bin_path.is_some())
 }
@@ -915,7 +913,7 @@ impl SetupBlock {
     }
 }
 
-fn setup_program(harness: &crate::local::harness::HarnessInfo) -> Result<&str, SetupBlock> {
+fn setup_program(harness: &agents::HarnessInfo) -> Result<&str, SetupBlock> {
     harness.bin_path.as_deref().ok_or(if harness.installed {
         SetupBlock::NoPath
     } else {
@@ -925,9 +923,9 @@ fn setup_program(harness: &crate::local::harness::HarnessInfo) -> Result<&str, S
 
 fn verify_reason(
     action: Action,
-    harness: Option<&crate::local::harness::HarnessInfo>,
+    harness: Option<&agents::HarnessInfo>,
 ) -> (&'static str, &'static str) {
-    use crate::local::harness::HarnessAuthState;
+    use agents::HarnessAuthState;
     let Some(h) = harness else {
         return SetupBlock::NoDetection.diagnostic();
     };
@@ -974,10 +972,7 @@ fn automatic_install_needed(payload: &Value) -> Option<bool> {
     Some(opencode["installed"] != true || opencode["installBroken"] == true)
 }
 
-fn setup_verified(
-    request: &SetupRequest,
-    harness: Option<&crate::local::harness::HarnessInfo>,
-) -> bool {
+fn setup_verified(request: &SetupRequest, harness: Option<&agents::HarnessInfo>) -> bool {
     let Some(h) = harness else { return false };
     if !h.installed || h.install_broken || h.adapter_missing {
         return false;
@@ -987,12 +982,9 @@ fn setup_verified(
     }
     match request.action {
         Action::Install => true,
-        Action::Login => {
-            h.authenticated && h.auth_state == crate::local::harness::HarnessAuthState::Ready
-        }
+        Action::Login => h.authenticated && h.auth_state == agents::HarnessAuthState::Ready,
         Action::Update => {
-            h.version.is_some()
-                && h.auth_state != crate::local::harness::HarnessAuthState::Unsupported
+            h.version.is_some() && h.auth_state != agents::HarnessAuthState::Unsupported
         }
     }
 }

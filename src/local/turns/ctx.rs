@@ -7,10 +7,6 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::local::harness::api::{
-    find_part_mut, upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase, Resume,
-    SteerMessage, WireMessage, WirePart,
-};
 use crate::local::turns::steer::SteerReceiver;
 use crate::local::turns::targets::{
     attach_target_event, cap_tool_parts, tool_state_signature, TOOL_TARGET_INSPECTION_CAP,
@@ -18,6 +14,10 @@ use crate::local::turns::targets::{
 };
 use crate::local::turns::{classify_turn_failure, message_event, stored_parts, Turns};
 use crate::ui_event::UiEvent;
+use agents::api::{
+    find_part_mut, upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase, Resume,
+    SteerMessage, WireMessage, WirePart,
+};
 use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
 use system::error::{anyhow, Result};
 
@@ -93,7 +93,7 @@ pub struct TurnCtx {
     pub model: Option<String>,
     pub reset_codex_model: bool,
     pub service_tier: Option<String>,
-    pub permission_mode: Option<crate::local::harness::PermissionMode>,
+    pub permission_mode: Option<agents::PermissionMode>,
     pub plan_mode: bool,
     pub plan_reset_pending: bool,
     pub reasoning_level: Option<String>,
@@ -190,7 +190,7 @@ pub(crate) fn turn_ctx_from_stored(
         permission_mode: session
             .permission_mode
             .as_deref()
-            .and_then(|mode| crate::local::harness::permission_mode_for(&session.harness, mode)),
+            .and_then(|mode| agents::permission_mode_for(&session.harness, mode)),
         plan_mode: session.plan_mode,
         plan_reset_pending: session.plan_reset_pending,
         reasoning_level: session.reasoning_level.clone(),
@@ -367,7 +367,7 @@ impl TurnCtx {
 
     pub(crate) fn mark_setup_failure(&mut self, kind: &'static str, error: &system::error::Error) {
         self.setup_failure_reason = error
-            .downcast_ref::<crate::local::harness::SetupFailure>()
+            .downcast_ref::<agents::SetupFailure>()
             .map(|failure| failure.reason);
         self.mark_delivery(DeliveryState::NotSent);
         self.mark_terminal_failure(kind, error.to_string());
@@ -391,13 +391,11 @@ impl TurnCtx {
     pub fn schedule_orx_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
         let started = *self.orx_retry_started.get_or_insert_with(Instant::now);
         let retry_number = self.orx_retry_count + 1;
-        let Some(delay) =
-            crate::local::harness::orx_retry_delay(&self.turn_id, retry_number, explicit)
-        else {
+        let Some(delay) = agents::orx_retry_delay(&self.turn_id, retry_number, explicit) else {
             self.retry_exhausted = self.orx_retry_count > 0;
             return None;
         };
-        if started.elapsed() + delay > crate::local::harness::ORX_RETRY_BUDGET {
+        if started.elapsed() + delay > agents::ORX_RETRY_BUDGET {
             self.retry_exhausted = self.orx_retry_count > 0;
             return None;
         }
@@ -406,9 +404,8 @@ impl TurnCtx {
     }
 
     pub fn orx_retry_remaining(&self) -> Option<Duration> {
-        self.orx_retry_started.map(|started| {
-            crate::local::harness::ORX_RETRY_BUDGET.saturating_sub(started.elapsed())
-        })
+        self.orx_retry_started
+            .map(|started| agents::ORX_RETRY_BUDGET.saturating_sub(started.elapsed()))
     }
 
     pub fn show_retry_status(

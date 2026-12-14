@@ -1,8 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::local::harness::api::ContextUsage;
-use crate::local::harness::{HarnessId, HarnessOptions, ModelView};
+use agents::api::ContextUsage;
+use agents::{HarnessId, HarnessOptions, ModelView};
 use system::schema::nullable;
 
 #[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
@@ -123,7 +123,7 @@ impl schemars::JsonSchema for QueuedItem {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let orx = nullable::<crate::local::harness::api::OrxSource>(generator);
+        let orx = nullable::<agents::api::OrxSource>(generator);
         schemars::json_schema!({
             "type": "object",
             "properties": {

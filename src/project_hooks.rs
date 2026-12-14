@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::local::harness::Harness;
+use agents::Harness;
 use projects::{Hooks, SkillAgent};
 
 pub(crate) struct Orx;
@@ -43,7 +43,7 @@ impl Hooks for Orx {
     }
 
     fn relocate_agent_sessions(&self, from: &Path, to: &Path) {
-        use crate::local::native_store::{opencode_db, opencode_relocation, NativeStore};
+        use agents::native_store::{opencode_db, opencode_relocation, NativeStore};
         for database in [
             opencode_db(NativeStore::Isolated),
             opencode_db(NativeStore::Legacy),
@@ -54,10 +54,7 @@ impl Hooks for Orx {
                     .unwrap_or_else(|_| path.to_path_buf())
             })
             .and_then(|changes| {
-                changes.map_or(
-                    Ok(()),
-                    crate::local::native_store::OpenCodeRelocation::apply,
-                )
+                changes.map_or(Ok(()), agents::native_store::OpenCodeRelocation::apply)
             });
             if let Err(error) = relocated {
                 eprintln!(
@@ -70,14 +67,13 @@ impl Hooks for Orx {
     }
 
     fn skill_agents(&self) -> Vec<Box<dyn SkillAgent>> {
-        crate::local::harness::registry()
+        agents::registry()
             .into_iter()
             .map(|harness| Box::new(Agent(harness)) as Box<dyn SkillAgent>)
             .collect()
     }
 
     fn chat_skill_agent(&self, id: &str) -> Option<Box<dyn SkillAgent>> {
-        crate::local::harness::chat_harness(id)
-            .map(|harness| Box::new(Agent(harness)) as Box<dyn SkillAgent>)
+        agents::chat_harness(id).map(|harness| Box::new(Agent(harness)) as Box<dyn SkillAgent>)
     }
 }

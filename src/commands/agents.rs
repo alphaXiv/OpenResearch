@@ -2,9 +2,9 @@ use clap::Subcommand;
 use serde_json::{json, Value};
 
 use crate::commands::up;
-use crate::local::agent_profiles::Edit;
-use crate::local::local_models::{Connect, Probe};
 use crate::plane::local_plane::ApiClient;
+use agents::local_models::{Connect, Probe};
+use agents::profiles::Edit;
 use system::error::{anyhow, bail, Result};
 use system::output::print_table;
 

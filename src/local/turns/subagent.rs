@@ -3,8 +3,8 @@ use std::io::{BufRead, BufReader};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
-use crate::local::harness::api::{WirePart, WireToolState};
-use crate::local::native_store;
+use agents::api::{WirePart, WireToolState};
+use agents::native_store;
 use store::StoredChatSession;
 use system::error::Result;
 
@@ -110,7 +110,7 @@ pub fn snapshot(session: &StoredChatSession, spawn: &WirePart) -> Result<Option<
             let (id, data) = row?;
             let mut value: Value = serde_json::from_str(&data)?;
             value["id"] = Value::String(format!("{}:{id}", spawn.id));
-            if let Some(part) = crate::local::harness::opencode::to_wire_part(&value) {
+            if let Some(part) = agents::opencode::to_wire_part(&value) {
                 children.push(part);
             }
         }
@@ -212,7 +212,7 @@ fn apply_antigravity_record(
                     Some(serde_json::json!({"message": args["Message"]})),
                 )
             } else {
-                crate::local::harness::antigravity::normalize_tool(name, Some(&args))
+                agents::antigravity::normalize_tool(name, Some(&args))
             };
             let mut part = WirePart::tool(
                 format!("{}:{index}:{offset}", spawn.id),
@@ -237,7 +237,7 @@ fn apply_antigravity_record(
             .into();
             state.output = record["content"]
                 .as_str()
-                .map(crate::local::harness::antigravity::without_hook_notice);
+                .map(agents::antigravity::without_hook_notice);
         }
     }
 }

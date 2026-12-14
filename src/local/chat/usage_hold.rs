@@ -3,8 +3,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::local::chat::{session_json, ChatHost, RecoveryOverrides};
-use crate::local::harness::{failure_cause, FailureCause};
 use crate::ui_event::UiEvent;
+use agents::{failure_cause, FailureCause};
 use store::{Store, UsageLimit};
 use system::error::{anyhow, Result};
 use system::now_ms;

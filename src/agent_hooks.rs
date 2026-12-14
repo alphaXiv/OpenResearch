@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use crate::local::harness::hooks::Hooks;
-use crate::local::local_models::{HostedEndpoint, HostedModel};
+use agents::hooks::Hooks;
+use agents::local_models::{HostedEndpoint, HostedModel};
 use system::error::Result;
 
 pub(crate) struct Orx;

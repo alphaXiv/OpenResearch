@@ -226,7 +226,7 @@ impl Runtime {
         tokio::spawn(self.clone().collect_pending());
         tokio::spawn(self.clone().backfill_prices());
         {
-            tokio::spawn(crate::local::prices::keep_fresh());
+            tokio::spawn(agents::prices::keep_fresh());
             tokio::spawn(crate::local::spend::keep_modal_bills(self.data_dir.clone()));
         }
     }

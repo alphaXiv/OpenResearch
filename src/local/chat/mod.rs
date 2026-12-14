@@ -37,11 +37,6 @@ use crate::local::chat::settings::{
     resolve_permission_change, resolve_plan_change, stamp_turn_revisions,
 };
 use crate::local::chat::shell::{pending_shell_exchanges, shell_context};
-use crate::local::harness::api::{
-    DeliveryState, EndReason, OrxDisplay, OrxKind, OrxSource, PromptAnswer, SteerMessage,
-    TextAnnotation, WireMessage, WirePart, ORX_MESSAGE_PREFIX,
-};
-use crate::local::harness::ResumeAction;
 use crate::local::turns::answer::{
     ensure_annotation_answer_display, first_unresolved_permission_id, unresolved_prompt, ResumeCtx,
 };
@@ -50,9 +45,15 @@ use crate::local::turns::interrupt::StopMode;
 use crate::local::turns::launch::interrupt_background;
 use crate::local::turns::slot::{TurnGuard, TurnState};
 use crate::local::turns::targets::cleanup_session_transcript_artifacts;
-use crate::local::turns::{adoption, with_selected_chat_context, Turns};
+use crate::local::turns::{adoption, Turns};
 use crate::local::turns::{message_event, sink, stored_to_wire};
 use crate::ui_event::UiEvent;
+use agents::api::with_selected_chat_context;
+use agents::api::{
+    DeliveryState, EndReason, OrxDisplay, OrxKind, OrxSource, PromptAnswer, SteerMessage,
+    TextAnnotation, WireMessage, WirePart, ORX_MESSAGE_PREFIX,
+};
+use agents::ResumeAction;
 use store::{
     ChatTurnAdmission, LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn,
     StoredQueuedChatMessage,
@@ -65,7 +66,7 @@ const IMPORTED_TOOL: &str = "imported";
 fn imported_rows(
     session_id: &str,
     native_id: &str,
-    messages: Vec<crate::local::native_chats::NativeMessage>,
+    messages: Vec<agents::native_chats::NativeMessage>,
 ) -> Result<Vec<StoredChatMessage>> {
     let mut rows: Vec<StoredChatMessage> = Vec::with_capacity(messages.len() + 1);
     let mut parent_id = None;
@@ -123,7 +124,7 @@ pub fn import_native_chat(
     let project = store
         .get_local_project(project_id)?
         .ok_or_else(|| anyhow!("project is gone"))?;
-    let messages = crate::local::native_chats::transcript(harness, native_id)?;
+    let messages = agents::native_chats::transcript(harness, native_id)?;
     let title = title
         .map(|title| title.trim().to_string())
         .filter(|title| !title.is_empty());
@@ -211,7 +212,7 @@ pub fn session_json_with(
         .as_ref()
         .map(|options| {
             let mut models = json!(options.models);
-            crate::local::model_routes::name_models(&s.harness, &mut models);
+            agents::model_routes::name_models(&s.harness, &mut models);
             models
         })
         .filter(|models| models.as_array().is_some_and(|models| !models.is_empty()));
@@ -250,16 +251,10 @@ pub fn session_json_with(
         suggested_project_name: store
             .and_then(|store| store.suggested_project_name(&s.id).ok().flatten()),
         model: native_model
-            .or(s
-                .model
-                .as_deref()
-                .filter(|m| crate::local::harness::concrete_model(m)))
+            .or(s.model.as_deref().filter(|m| agents::concrete_model(m)))
             .map(str::to_owned),
         service_tier: s.service_tier.clone(),
-        permission_mode: crate::local::harness::effective_permission_id(
-            &s.harness,
-            s.permission_mode.as_deref(),
-        ),
+        permission_mode: agents::effective_permission_id(&s.harness, s.permission_mode.as_deref()),
         plan_mode: s.plan_mode,
         reasoning_level: s.reasoning_level.clone(),
         archived: s.archived,
@@ -279,17 +274,15 @@ pub fn session_json_with(
 fn native_harness(
     store: &Store,
     session: &StoredChatSession,
-) -> Result<Option<(Box<dyn crate::local::harness::Harness>, Value)>> {
+) -> Result<Option<(Box<dyn agents::Harness>, Value)>> {
     let Some(state) = store
         .acp_session_state(&session.id)?
         .filter(|state| state.launch.id == session.harness)
     else {
         return Ok(None);
     };
-    Ok(
-        crate::local::harness::resolve(&session.harness, Some(state.launch))
-            .map(|harness| (harness, state.configuration)),
-    )
+    Ok(agents::resolve(&session.harness, Some(state.launch))
+        .map(|harness| (harness, state.configuration)))
 }
 
 pub(crate) fn project_model(
@@ -297,18 +290,10 @@ pub(crate) fn project_model(
     session: &StoredChatSession,
     catalog: &Value,
 ) {
-    if view
-        .model
-        .as_deref()
-        .is_some_and(crate::local::harness::concrete_model)
-    {
+    if view.model.as_deref().is_some_and(agents::concrete_model) {
         return;
     }
-    view.model = crate::local::harness::catalog_default(
-        catalog,
-        &session.harness,
-        session.profile_id.as_deref(),
-    );
+    view.model = agents::catalog_default(catalog, &session.harness, session.profile_id.as_deref());
 }
 
 fn is_initial_chat_message(transcript_text: Option<&str>, has_messages: bool) -> bool {
@@ -669,7 +654,7 @@ impl Drop for SessionDeletionLease {
 
 impl ChatHost {
     pub fn new() -> Arc<Self> {
-        crate::local::native_store::opencode_database::provide_chat_sessions(|| {
+        agents::native_store::opencode_database::provide_chat_sessions(|| {
             sink::native_sessions("opencode")
         });
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
@@ -737,7 +722,7 @@ impl ChatHost {
     }
 
     pub async fn shutdown_harnesses(&self) {
-        crate::local::harness::shutdown().await;
+        agents::shutdown().await;
     }
 
     pub async fn remove_harness_install(
@@ -746,7 +731,7 @@ impl ChatHost {
         harness: &str,
         removal: impl std::future::Future<Output = Result<()>>,
     ) -> Result<bool> {
-        let key = crate::local::harness::managed::removable_key(harness)?;
+        let key = agents::managed::removable_key(harness)?;
         let turns = self.turns.slots.lock().await;
         let sessions = store.chat_session_ids_for_agent(harness, &key)?;
         for session in &sessions {
@@ -755,7 +740,7 @@ impl ChatHost {
             }
         }
         for session in &sessions {
-            crate::local::harness::end_session(session, EndReason::Ended).await;
+            agents::end_session(session, EndReason::Ended).await;
         }
         removal.await?;
         Ok(true)
@@ -763,7 +748,7 @@ impl ChatHost {
 
     pub async fn waiting_on(&self) -> Result<HashMap<String, Value>> {
         let mut background: HashMap<String, (Vec<(String, String)>, i64)> = HashMap::new();
-        for agent in crate::local::harness::builtin_agents() {
+        for agent in agents::builtin_agents() {
             for tasks in agent.background_tasks().await {
                 background.insert(tasks.session_id, (tasks.tasks, tasks.since));
             }
@@ -835,7 +820,7 @@ impl ChatHost {
         if store.delegation(task_id)?.parent.as_deref() != Some(chat_id) {
             let Some(harness) = store
                 .get_chat_session(chat_id)?
-                .and_then(|session| crate::local::harness::chat_harness(&session.harness))
+                .and_then(|session| agents::chat_harness(&session.harness))
             else {
                 return Ok(false);
             };
@@ -1197,7 +1182,7 @@ impl ChatHost {
             ));
         }
 
-        let supports_command_plan = crate::local::harness::supports_command_plan(&session.harness);
+        let supports_command_plan = agents::supports_command_plan(&session.harness);
         let anchor = turn
             .user_message_id
             .as_deref()
@@ -1239,12 +1224,12 @@ impl ChatHost {
         }
         explicit_overrides.apply_to(&mut settings);
         if let Some(mode) = settings.permission_mode.as_deref() {
-            if crate::local::harness::permission_mode_for(&session.harness, mode).is_none() {
+            if agents::permission_mode_for(&session.harness, mode).is_none() {
                 return Err(anyhow!("invalid permission mode for the selected agent"));
             }
         }
         if let Some(tier) = settings.service_tier.as_deref() {
-            if crate::local::harness::service_tier_for(&session.harness, tier).is_none() {
+            if agents::service_tier_for(&session.harness, tier).is_none() {
                 return Err(anyhow!("invalid speed for the selected agent"));
             }
         }
@@ -1596,7 +1581,7 @@ impl ChatHost {
             .as_deref()
             .filter(|m| !m.is_empty())
         {
-            if crate::local::harness::permission_mode_for(&session.harness, mode).is_none() {
+            if agents::permission_mode_for(&session.harness, mode).is_none() {
                 return Err(anyhow!("invalid permission mode for the selected agent"));
             }
         }
@@ -1605,13 +1590,11 @@ impl ChatHost {
             .as_deref()
             .filter(|tier| !tier.is_empty())
         {
-            if crate::local::harness::service_tier_for(&session.harness, tier).is_none() {
+            if agents::service_tier_for(&session.harness, tier).is_none() {
                 return Err(anyhow!("invalid speed for the selected agent"));
             }
         }
-        if overrides.plan_mode.is_some()
-            && !crate::local::harness::supports_command_plan(&session.harness)
-        {
+        if overrides.plan_mode.is_some() && !agents::supports_command_plan(&session.harness) {
             return Err(anyhow!("this agent activates Plan through permissions"));
         }
         let (mut guard, mut pending_client_turn) = match admission {
@@ -1860,7 +1843,7 @@ impl ChatHost {
         if session
             .model
             .as_deref()
-            .is_none_or(|model| !crate::local::harness::concrete_model(model))
+            .is_none_or(|model| !agents::concrete_model(model))
             && !overrides.clear_model
         {
             let catalog = self.harnesses.lock().await.clone();
@@ -1869,10 +1852,10 @@ impl ChatHost {
                 .and_then(|(harness, configuration)| {
                     harness.agent()?.native_options(&configuration)?.model
                 })
-                .filter(|model| crate::local::harness::concrete_model(model));
+                .filter(|model| agents::concrete_model(model));
             let recovered = match (payload, session.native_session_id.as_deref()) {
                 (Some(payload), Some(id)) if native.is_none() => {
-                    crate::local::native_chats::selection_model(
+                    agents::native_chats::selection_model(
                         payload,
                         &session.harness,
                         session.profile_id.as_deref(),
@@ -1883,7 +1866,7 @@ impl ChatHost {
             };
             let model = native.or(recovered).or_else(|| {
                 payload.and_then(|payload| {
-                    crate::local::harness::catalog_default(
+                    agents::catalog_default(
                         payload,
                         &session.harness,
                         session.profile_id.as_deref(),
@@ -1916,10 +1899,8 @@ impl ChatHost {
             session.permission_mode = Some(mode.clone());
             changes.insert(session_id.to_string(), (revision, mode));
         }
-        let effective_permission = crate::local::harness::effective_permission_id(
-            &session.harness,
-            session.permission_mode.as_deref(),
-        );
+        let effective_permission =
+            agents::effective_permission_id(&session.harness, session.permission_mode.as_deref());
         if session.permission_mode != effective_permission {
             if let Some(mode) = effective_permission.as_deref() {
                 store.set_chat_session_permission_mode(&session.id, mode)?;
@@ -2114,7 +2095,7 @@ impl ChatHost {
                 service_tier: session.service_tier.clone(),
                 permission_mode: session.permission_mode.clone(),
                 permission_revision: None,
-                plan_mode: crate::local::harness::supports_command_plan(&session.harness)
+                plan_mode: agents::supports_command_plan(&session.harness)
                     .then_some(session.plan_mode),
                 plan_revision: None,
                 reasoning_level: session.reasoning_level.clone(),
@@ -2344,7 +2325,7 @@ impl ChatHost {
             return Err(anyhow!("another approval must be answered before this one"));
         }
         if let Some(mode) = req.resume_mode.as_deref() {
-            if crate::local::harness::permission_mode_for(&session.harness, mode).is_none() {
+            if agents::permission_mode_for(&session.harness, mode).is_none() {
                 return Err(anyhow!("invalid resume mode for the selected agent"));
             }
         }
@@ -2381,9 +2362,8 @@ impl ChatHost {
                     model: None,
                     clear_model: false,
                     service_tier: None,
-                    permission_mode: mode.and_then(|mode| {
-                        crate::local::harness::permission_id_for_mode(&session.harness, mode)
-                    }),
+                    permission_mode: mode
+                        .and_then(|mode| agents::permission_id_for_mode(&session.harness, mode)),
                     permission_revision: None,
                     plan_mode,
                     plan_revision: None,
@@ -2438,7 +2418,7 @@ impl ChatHost {
                 self.turns.resolve_prompt_card(&req);
                 if prompt.native_id.is_some()
                     && req.from.is_some()
-                    && crate::local::harness::supports_steering(&session.harness)
+                    && agents::supports_steering(&session.harness)
                 {
                     let (text, shown) = req.as_written(req.plain_answer_text());
                     self.steer_message(
@@ -2568,7 +2548,7 @@ impl ChatHost {
         Self::purge_native_history(&[session_id.to_string()]).await?;
         store.delete_chat_session(session_id)?;
         drop(native_deletion);
-        crate::local::harness::end_session(session_id, EndReason::Deleted).await;
+        agents::end_session(session_id, EndReason::Deleted).await;
         self.emit(UiEvent::ChatSessionDeleted {
             session_id: session_id.to_string(),
         });
@@ -2598,11 +2578,10 @@ impl ChatHost {
 
     pub fn purge_native_history_blocking(store: &Store, session_ids: &[String]) -> Result<()> {
         let (ids, retained) = store.native_sessions_for_deletion(session_ids, &["opencode"])?;
-        crate::local::native_store::delete_opencode_sessions(&ids, &retained)?;
-        let harnesses =
-            crate::local::harness::builtin_agents().map(|agent| agent.spec().id.as_ref());
+        agents::native_store::delete_opencode_sessions(&ids, &retained)?;
+        let harnesses = agents::builtin_agents().map(|agent| agent.spec().id.as_ref());
         let (ids, _) = store.native_sessions_for_deletion(session_ids, &harnesses)?;
-        crate::local::native_store::delete_isolated_sessions(
+        agents::native_store::delete_isolated_sessions(
             &ids,
             &store.native_ids_outside(session_ids)?,
         )

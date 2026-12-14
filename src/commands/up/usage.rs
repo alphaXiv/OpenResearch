@@ -1,9 +1,9 @@
 use tokio::sync::broadcast::error::RecvError;
 
 use super::*;
-use crate::local::harness::codex::{AccountError, ResetOutcome};
 use crate::local::spend::{ChatSpend, UsageReport};
-use crate::local::usage::{Reader, Sweep, PLANS};
+use agents::codex::{AccountError, ResetOutcome};
+use agents::usage::{Reader, Sweep, PLANS};
 
 const SIGN_IN_CHECK: Duration = Duration::from_secs(120);
 
@@ -93,7 +93,7 @@ async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
     PLANS
         .read(
             PLANS.claim(None, std::time::Instant::now(), force),
-            crate::local::codex::host(),
+            agents::codex::host::host(),
         )
         .await;
     drop(sweep);
@@ -132,7 +132,7 @@ async fn readers(state: &AppState) -> Vec<Reader> {
     let entries = payload["harnesses"].as_array_mut().into_iter().flatten();
     entries
         .filter_map(|entry| {
-            entry["off"] = json!(local::model_routes::turned_off(entry, &hidden));
+            entry["off"] = json!(agents::model_routes::turned_off(entry, &hidden));
             Reader::from_entry(entry)
         })
         .collect()
@@ -219,8 +219,8 @@ impl command::Command for ResetUsage {
             ));
         };
         let home = reader.home()?;
-        let consumed = local::harness::codex::consume_reset(
-            crate::local::codex::host(),
+        let consumed = agents::codex::consume_reset(
+            agents::codex::host::host(),
             profile,
             &reader.bin,
             home.as_deref(),
@@ -230,7 +230,7 @@ impl command::Command for ResetUsage {
         .await;
 
         let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
-        PLANS.read(claimed, crate::local::codex::host()).await;
+        PLANS.read(claimed, agents::codex::host::host()).await;
         state.chat.emit(UiEvent::UsageChanged {});
 
         let outcome = consumed.map_err(|error| match error {

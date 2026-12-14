@@ -37,7 +37,7 @@ struct Cli {
 }
 
 #[derive(Subcommand, Debug)]
-// NOTE: `local::harness::plan_gate` keeps a hand-maintained allowlist of the
+// NOTE: `agents::plan_gate` keeps a hand-maintained allowlist of the
 // read-only verbs here (what Claude plan mode may run without approval). When
 // you add a *read-only* subcommand, add it there too, or it stays gated in plan
 // mode. `readonly_verbs_are_real_commands` catches renames but not additions.
@@ -883,8 +883,8 @@ pub(crate) fn agent_origin() -> Option<String> {
 }
 
 fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity> {
-    let (turn, model) = crate::local::harness::codex::running_turn_model(thread)?;
-    let key = crate::local::harness::codex::reroute_key(thread, &turn);
+    let (turn, model) = agents::codex::running_turn_model(thread)?;
+    let key = agents::codex::reroute_key(thread, &turn);
     let rerouted = store::Store::open()
         .ok()?
         .native_invocation_identity("codex", &key)
@@ -1415,7 +1415,7 @@ fn main() {
         std::process::exit(1);
     }
     store::install_hooks(&store_hooks::Orx);
-    local::harness::hooks::install_hooks(&agent_hooks::Orx);
+    agents::hooks::install_hooks(&agent_hooks::Orx);
     account::telemetry::install_hooks(&telemetry::Orx);
     remote::gateway::install_hooks(&commands::up_remote::Orx);
     projects::install_hooks(&project_hooks::Orx);

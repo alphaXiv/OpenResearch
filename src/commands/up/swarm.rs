@@ -8,8 +8,8 @@ use super::{
     bad_request, check_agent, command, harnesses_payload, not_found, reject_if_moving, ApiError,
     ApiRun, AppState, HarnessQuery, OkReply, SessionPath, OK,
 };
-use crate::local::harness::{self, FailureCause};
 use crate::local::swarm::{self, StartSwarmRequest, SwapBy};
+use agents::FailureCause;
 use store::{
     is_terminal_status, Store, StoredAgentSelection, StoredSwarm, StoredSwarmMember,
     StoredSwarmPost, StoredSwarmQuestion, SwarmConfig,
@@ -373,7 +373,7 @@ impl command::Command for SwitchMemberAgent {
         let mut agent = body.agent;
         check_agent(&agent)?;
         let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
-        agent.model = harness::selected_model(
+        agent.model = agents::selected_model(
             &catalog,
             &agent.harness,
             agent.profile.as_deref(),

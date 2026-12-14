@@ -14,7 +14,6 @@ use crate::local::chat::{
     AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments,
     TurnSubmission,
 };
-use crate::local::harness::api::{OrxDisplay, SteerMessage, TextAnnotation};
 use crate::local::turns::ctx::TurnOverrides;
 use crate::local::turns::launch::held_reply;
 use crate::local::turns::slot::SlotHolder;
@@ -22,6 +21,7 @@ use crate::local::turns::slot::{TurnGuard, TurnState};
 use crate::local::turns::steer::TurnSettings;
 use crate::local::turns::targets::cap_tool_text;
 use crate::ui_event::UiEvent;
+use agents::api::{OrxDisplay, SteerMessage, TextAnnotation};
 use store::StoredQueuedChatMessage;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
@@ -1055,11 +1055,8 @@ impl ChatHost {
                             }),
                         );
                     }
-                    let retry_delay = crate::local::harness::orx_retry_delay(
-                        &item.client_turn_id,
-                        item.dispatch_attempts,
-                        None,
-                    );
+                    let retry_delay =
+                        agents::orx_retry_delay(&item.client_turn_id, item.dispatch_attempts, None);
                     item.next_retry_at =
                         retry_delay.map(|delay| now_ms() + delay.as_millis() as i64);
                     if retry_delay.is_none() {

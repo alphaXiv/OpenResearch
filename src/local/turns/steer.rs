@@ -3,9 +3,9 @@ use std::sync::Arc;
 use serde_json::json;
 use tokio::sync::mpsc;
 
-use crate::local::harness::api::{SteerMessage, WirePart};
 use crate::local::turns::ctx::{TurnCtx, TurnOverrides};
 use crate::local::turns::{message_event, stored_to_wire, Turns};
+use agents::api::{SteerMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::now_ms;
 
@@ -54,7 +54,7 @@ impl TurnSettings {
             service_tier: ctx.service_tier.clone(),
             permission_mode: ctx
                 .permission_mode
-                .and_then(|mode| crate::local::harness::permission_id_for_mode(&ctx.harness, mode)),
+                .and_then(|mode| agents::permission_id_for_mode(&ctx.harness, mode)),
             plan_mode: ctx.plan_mode,
             reasoning_level: ctx.reasoning_level.clone(),
         }
@@ -80,7 +80,7 @@ impl TurnSettings {
                 Some(
                     self.reasoning_level
                         .as_deref()
-                        .unwrap_or(crate::local::harness::REASONING_DEFAULT_ID),
+                        .unwrap_or(agents::REASONING_DEFAULT_ID),
                 ),
             )
             && overrides

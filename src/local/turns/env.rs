@@ -182,7 +182,7 @@ pub fn set_chat_session_env(
     #[cfg(windows)]
     cmd.env_remove(BIN_DIR_ENV);
     #[cfg(not(windows))]
-    match crate::local::harness::orx_bin_dir() {
+    match agents::orx_bin_dir() {
         Some(dir) => {
             cmd.env(BIN_DIR_ENV, dir);
         }

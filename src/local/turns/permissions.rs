@@ -3,9 +3,9 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::local::harness::api::{PermissionDecision, WirePrompt};
 use crate::local::turns::answer::mark_prompt_resolved;
 use crate::local::turns::{message_event, Turns};
+use agents::api::{PermissionDecision, WirePrompt};
 use store::Store;
 use system::error::{anyhow, Result};
 
@@ -33,10 +33,7 @@ pub(crate) fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<Pe
             .get("command")
             .and_then(Value::as_str)
             .is_some_and(|command| {
-                crate::local::harness::command_is_readonly(
-                    command,
-                    crate::commands::plan_gate::readonly_orx,
-                )
+                agents::command_is_readonly(command, crate::commands::plan_gate::readonly_orx)
             });
         if readonly {
             return Some(PermissionDecision::Allow {
@@ -245,9 +242,7 @@ impl Turns {
                     }
                 }
                 if answers.is_empty() {
-                    return Ok(PermissionDecision::deny(
-                        crate::local::harness::SKIPPED_QUESTION_MESSAGE,
-                    ));
+                    return Ok(PermissionDecision::deny(agents::SKIPPED_QUESTION_MESSAGE));
                 }
                 let mut input = tool_input.clone();
                 input["answers"] = Value::Object(answers);
@@ -324,8 +319,7 @@ impl Turns {
                 ..Default::default()
             }
         } else if let Some(question) =
-            crate::local::harness::question_prompt(tool_name, Some(&tool_input))
-                .filter(|q| !q.options.is_empty())
+            agents::question_prompt(tool_name, Some(&tool_input)).filter(|q| !q.options.is_empty())
         {
             WirePrompt {
                 native_id: Some(prompt_id.clone()),

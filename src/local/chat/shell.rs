@@ -5,9 +5,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::local::chat::ChatHost;
-use crate::local::harness::api::{WireMessage, WirePart};
 use crate::local::turns::targets::cap_tool_text;
 use crate::local::turns::{message_event, stored_to_wire};
+use agents::api::{WireMessage, WirePart};
 use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -188,9 +188,9 @@ impl ChatHost {
             .kill_on_drop(true);
         #[cfg(unix)]
         spawn.process_group(0);
-        crate::local::harness::prepare_env(&mut spawn);
+        agents::prepare_env(&mut spawn);
         if let Some(path) = system::bash::path_with_toolchain(
-            crate::local::harness::child_path().or_else(system::shell_env::search_path),
+            agents::child_path().or_else(system::shell_env::search_path),
         ) {
             spawn.env("PATH", path);
         }

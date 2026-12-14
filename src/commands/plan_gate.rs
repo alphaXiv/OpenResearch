@@ -1,6 +1,6 @@
 use std::io::Read;
 
-use crate::local::harness::{plan_gate_decide, plan_gate_subcommand as subcommand};
+use agents::{plan_gate_decide, plan_gate_subcommand as subcommand};
 use system::error::Result;
 
 pub async fn run() -> Result<()> {

@@ -4,9 +4,9 @@ use std::path::PathBuf;
 
 use serde_json::{json, Value};
 
-use crate::local::harness::api::{WireMessage, WirePart, WireToolState};
 use crate::local::turns::env::shell_hook_dir;
 use crate::local::turns::stored_to_wire;
+use agents::api::{WireMessage, WirePart, WireToolState};
 use store::{Store, StoredChatMessage};
 
 pub(crate) const TOOL_TEXT_CAP: usize = 16_000;

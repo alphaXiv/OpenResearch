@@ -65,7 +65,7 @@ pub fn install(force: bool) -> Result<Installed> {
         Err(_) => {}
     }
 
-    crate::local::native_store::create_symlink(&target, &link).map_err(|e| {
+    agents::native_store::create_symlink(&target, &link).map_err(|e| {
         anyhow!(
             "Could not link {} -> {}: {}",
             link.display(),

@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use super::ORX_MESSAGE_PREFIX;
 use crate::local::chat::{session_json, ChatHost};
-use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource};
 use crate::local::turns::ctx::TurnOverrides;
 use crate::local::turns::slot::{TurnGuard, TurnState};
 use crate::ui_event::UiEvent;
+use agents::api::{OrxDisplay, OrxKind, OrxSource};
 use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
 
@@ -207,13 +207,12 @@ impl ChatHost {
             reserved.push(reservation.await.ok_or_else(|| anyhow!(BUSY))?);
         }
         for id in &checked {
-            for agent in crate::local::harness::builtin_agents() {
+            for agent in agents::builtin_agents() {
                 if agent.stop_idle(id).await.is_err() {
                     return Err(anyhow!(BUSY));
                 }
             }
-            crate::local::harness::end_session(id, crate::local::harness::api::EndReason::Moved)
-                .await;
+            agents::end_session(id, agents::api::EndReason::Moved).await;
         }
         let moving = {
             let (session_id, checked) = (session_id.to_string(), checked.clone());

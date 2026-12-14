@@ -10,11 +10,11 @@ use crate::local::chat::{
     client_turn_conflict, handoff, message_request_hash, message_transcript, ChatHost,
     SendMessageResult,
 };
-use crate::local::harness::api::{OrxDisplay, TextAnnotation, WirePart};
 use crate::local::turns::ctx::TurnOverrides;
 use crate::local::turns::interrupt::StopMode;
 use crate::local::turns::slot::{TurnGuard, TurnState};
 use crate::local::turns::{message_event, sink, stored_to_wire};
+use agents::api::{OrxDisplay, TextAnnotation, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession, StoredQueuedChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -88,11 +88,7 @@ impl ChatHost {
             .await
             .as_ref()
             .and_then(|(_, catalog)| {
-                crate::local::harness::catalog_entry(
-                    catalog,
-                    &agent.harness,
-                    agent.profile.as_deref(),
-                )?["models"]
+                agents::catalog_entry(catalog, &agent.harness, agent.profile.as_deref())?["models"]
                     .as_array()?
                     .iter()
                     .find(|model| model["id"].as_str() == agent.model.as_deref())?["contextWindow"]
@@ -100,19 +96,18 @@ impl ChatHost {
             });
         let store = Store::open()?;
         refuse_acp_switch(&store, session_id, &agent.harness)?;
-        let target = crate::local::harness::chat_harness(&agent.harness)
+        let target = agents::chat_harness(&agent.harness)
             .ok_or_else(|| anyhow!("unknown harness `{}`", agent.harness))?;
-        let plan_mode =
-            if crate::local::harness::supports_command_plan(&session.harness) {
-                session.plan_mode
-            } else {
-                session.permission_mode.as_deref().and_then(|mode| {
-                    crate::local::harness::permission_mode_for(&session.harness, mode)
-                }) == Some(crate::local::harness::PermissionMode::Plan)
-            };
-        if plan_mode
-            && target.options().plan_activation
-                == Some(crate::local::harness::PlanActivation::Permission)
+        let plan_mode = if agents::supports_command_plan(&session.harness) {
+            session.plan_mode
+        } else {
+            session
+                .permission_mode
+                .as_deref()
+                .and_then(|mode| agents::permission_mode_for(&session.harness, mode))
+                == Some(agents::PermissionMode::Plan)
+        };
+        if plan_mode && target.options().plan_activation == Some(agents::PlanActivation::Permission)
         {
             agent.permission_mode = Some("plan".into());
         }
@@ -164,8 +159,7 @@ impl ChatHost {
             result_native_message_id: None,
             native_harness: Some(session.harness.clone()),
         };
-        let command_plan =
-            plan_mode && crate::local::harness::supports_command_plan(&agent.harness);
+        let command_plan = plan_mode && agents::supports_command_plan(&agent.harness);
         store.switch_chat_agent(
             session_id,
             &agent,

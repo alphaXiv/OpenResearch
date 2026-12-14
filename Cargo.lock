@@ -95,6 +95,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "agents"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agent-client-protocol",
+ "anyhow",
+ "async-trait",
+ "base64 0.22.1",
+ "fd-lock",
+ "flate2",
+ "futures",
+ "libc",
+ "remote",
+ "reqwest",
+ "rusqlite",
+ "ruzstd",
+ "same-file",
+ "schemars 1.2.2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "system",
+ "tar",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.2",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zip",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2910,6 +2943,7 @@ version = "0.2.32"
 dependencies = [
  "account",
  "agent-client-protocol",
+ "agents",
  "anyhow",
  "async-trait",
  "axum",
@@ -2921,7 +2955,6 @@ dependencies = [
  "dirs 5.0.1",
  "embed-resource",
  "fd-lock",
- "flate2",
  "futures",
  "glob",
  "gstreamer",
@@ -2952,8 +2985,6 @@ dependencies = [
  "roxmltree",
  "rusqlite",
  "rust-embed",
- "ruzstd",
- "same-file",
  "schemars 1.2.2",
  "semver",
  "serde",
@@ -2962,7 +2993,6 @@ dependencies = [
  "store",
  "system",
  "tao",
- "tar",
  "tokio",
  "tokio-util",
  "toml 0.8.2",

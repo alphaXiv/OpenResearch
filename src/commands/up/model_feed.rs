@@ -61,8 +61,8 @@ impl TryFrom<EndpointWire> for HostedEndpoint {
         let EndpointAuth::Key { key } = wire.auth;
         let id_ok = wire
             .id
-            .starts_with(crate::local::model_routes::HOSTED_PROVIDER_PREFIX)
-            && crate::local::local_models::is_provider_id(&wire.id);
+            .starts_with(agents::model_routes::HOSTED_PROVIDER_PREFIX)
+            && agents::local_models::is_provider_id(&wire.id);
         if !id_ok {
             return Err(format!("{:?} is not a hosted endpoint id", wire.id));
         }
@@ -137,7 +137,7 @@ fn release_days<S: Serializer>(
 ) -> std::result::Result<S::Ok, S::Error> {
     let mut days = BTreeMap::<String, &Day>::new();
     for release in releases {
-        let key = crate::local::model_routes::parse("opencode", &release.model, None, None).key;
+        let key = agents::model_routes::parse("opencode", &release.model, None, None).key;
         let day = days.entry(key).or_insert(&release.date);
         *day = (*day).min(&release.date);
     }
@@ -205,7 +205,7 @@ pub(crate) fn hosted_endpoints() -> Vec<HostedEndpoint> {
 pub(crate) fn ensure_offered(model: &str) -> Result<()> {
     let Some((provider, id)) = model
         .split_once('/')
-        .filter(|_| crate::local::model_routes::hosted(model))
+        .filter(|_| agents::model_routes::hosted(model))
     else {
         return Ok(());
     };
@@ -270,7 +270,7 @@ fn hosted_icon<'a>(endpoints: &'a [HostedEndpoint], id: &str) -> Option<&'a Mode
 }
 
 fn unlisted_release(models: &[Value], release: &str) -> Option<(usize, Value)> {
-    use crate::local::model_routes::{canonical, parse};
+    use agents::model_routes::{canonical, parse};
 
     let id = release.strip_prefix("anthropic/")?;
     let released = parse("claude-code", id, None, Some(id));

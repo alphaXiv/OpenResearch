@@ -367,7 +367,7 @@ impl schemars::JsonSchema for UiState {
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let mut schema = <store::StoredUiState as schemars::JsonSchema>::json_schema(generator);
         let workspace = system::schema::nullable::<GlobalWorkspaceState>(generator);
-        let icon = system::schema::nullable::<crate::local::agent_profiles::Icon>(generator);
+        let icon = system::schema::nullable::<agents::profiles::Icon>(generator);
         if let Some(properties) = schema
             .get_mut("properties")
             .and_then(serde_json::Value::as_object_mut)

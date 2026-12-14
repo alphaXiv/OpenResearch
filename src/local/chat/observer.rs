@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use crate::local::chat::settings::stamp_turn_revisions;
 use crate::local::chat::{handoff, session_json_with, ChatHost};
-use crate::local::harness::api::{SessionEvents, SteerMessage};
 use crate::local::turns::ctx::TurnOverrides;
 use crate::local::turns::slot::SlotHolder;
 use crate::local::turns::TurnObserver;
+use agents::api::{SessionEvents, SteerMessage};
 use store::{LocalProject, Store, StoredChatSession, StoredChatTurn};
 use system::error::Result;
 

@@ -15,7 +15,7 @@ impl store::Hooks for Orx {
     }
 
     fn acp_definitions(&self) -> Vec<AcpDefinition> {
-        crate::local::acp::registered_definitions()
+        agents::acp::runtime::registered_definitions()
     }
 
     fn run_processes_alive(&self, dir: &Path) -> Result<bool> {
@@ -42,7 +42,7 @@ impl store::Hooks for Orx {
         settle: Duration,
         budget: Duration,
     ) -> Result<bool> {
-        crate::local::native_store::sweep_isolated_sessions(agents, referenced, settle, budget)
+        agents::native_store::sweep_isolated_sessions(agents, referenced, settle, budget)
     }
 
     fn flag_wake(&self, run: &StoredRun, flag: &Value) -> String {
@@ -89,7 +89,7 @@ impl store::Hooks for Orx {
         usage: &TokenUsage,
         one_request: bool,
     ) -> Option<Cost> {
-        crate::local::prices::current()
+        agents::prices::current()
             .and_then(|list| list.price(harness, model, provider, usage, one_request))
     }
 }

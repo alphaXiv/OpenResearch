@@ -61,7 +61,7 @@ pub(crate) async fn send_run_notice_batch(
                 match store.acp_session_state(session_id)? {
                     Some(state) => Some(state),
                     None if session.native_session_id.is_some()
-                        || !crate::local::acp::registered_definitions()
+                        || !agents::acp::runtime::registered_definitions()
                             .iter()
                             .any(|definition| definition.id == session.harness) =>
                     {
@@ -78,11 +78,10 @@ pub(crate) async fn send_run_notice_batch(
         } else {
             None
         };
-        let harness =
-            crate::local::harness::resolve(&session.harness, launch).ok_or_else(|| {
-                PermanentRunNoticeError("Chat harness is no longer configured".into())
-            })?;
-        let info = crate::local::harness::detect_one(harness.as_ref(), true)
+        let harness = agents::resolve(&session.harness, launch).ok_or_else(|| {
+            PermanentRunNoticeError("Chat harness is no longer configured".into())
+        })?;
+        let info = agents::detect_one(harness.as_ref(), true)
             .await
             .ok_or_else(|| anyhow!("Could not determine chat harness availability"))?;
         if !info.installed {

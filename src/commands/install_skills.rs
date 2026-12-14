@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use tokio::fs;
 
-use crate::local::harness::{registry, Harness};
+use agents::{registry, Harness};
 use system::error::{anyhow, Result};
 
 fn installable() -> Vec<Box<dyn Harness>> {

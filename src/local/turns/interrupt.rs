@@ -2,13 +2,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::local::harness::api::{EndReason, SteerMessage, WireMessage, WirePart};
 use crate::local::turns::compaction::fail_running_compaction;
 use crate::local::turns::slot::TurnState;
 use crate::local::turns::targets::{
     reconcile_target_file, remove_target_pointer_if_matches, target_event_path,
 };
 use crate::local::turns::{message_event, sink, stored_to_wire, Turns};
+use agents::api::{EndReason, SteerMessage, WireMessage, WirePart};
 use store::{Store, StoredChatMessage};
 use system::error::Result;
 use system::now_ms;
@@ -34,7 +34,7 @@ impl Turns {
         let Some(session) = Store::open()?.get_chat_session(session_id)? else {
             return Ok(());
         };
-        if let Some(agent) = crate::local::harness::chat_harness(&session.harness)
+        if let Some(agent) = agents::chat_harness(&session.harness)
             .as_deref()
             .and_then(|harness| harness.agent())
         {
@@ -46,7 +46,7 @@ impl Turns {
     }
 
     pub(crate) async fn end_agents(&self, session_id: &str) {
-        crate::local::harness::end_session(session_id, EndReason::Ended).await;
+        agents::end_session(session_id, EndReason::Ended).await;
     }
 
     pub async fn interrupt(self: &Arc<Self>, session_id: &str) -> Result<bool> {

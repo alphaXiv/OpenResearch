@@ -3,8 +3,8 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::local::datadir::{MoveOutcome, MoveProgress};
-use crate::local::harness::api::{ContextUsage, WireMessage};
-use crate::local::harness::HarnessAuthState;
+use agents::api::{ContextUsage, WireMessage};
+use agents::HarnessAuthState;
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
 #[serde(tag = "event", content = "data")]

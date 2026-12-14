@@ -157,7 +157,7 @@ fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         let brief_recorded = match parts.as_slice() {
             [] => false,
             [(role, parts)] if role == "user" => {
-                let parts: Vec<crate::local::harness::api::WirePart> = serde_json::from_str(parts)?;
+                let parts: Vec<agents::api::WirePart> = serde_json::from_str(parts)?;
                 let text = parts
                     .iter()
                     .filter(|part| part.kind == "text")

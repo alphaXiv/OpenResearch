@@ -4,11 +4,9 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::local::chat::ChatHost;
-use crate::local::harness::api::{
-    EnvRequestVar, EnvScope, PermissionDecision, PromptAnswer, WirePrompt,
-};
 use crate::local::turns::answer::mark_prompt_resolved;
 use crate::local::turns::message_event;
+use agents::api::{EnvRequestVar, EnvScope, PermissionDecision, PromptAnswer, WirePrompt};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Context, Result};
 

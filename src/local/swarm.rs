@@ -8,11 +8,11 @@ use serde_json::Value;
 use tokio::sync::{broadcast, Mutex, Notify};
 
 use crate::local::chat::ChatHost;
-use crate::local::harness::api::ORX_MESSAGE_PREFIX;
-use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
-use crate::local::harness::{self, FailureCause, PermissionMode};
 use crate::local::turns::ctx::TurnOverrides;
 use crate::ui_event::UiEvent;
+use agents::api::ORX_MESSAGE_PREFIX;
+use agents::api::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
+use agents::{FailureCause, PermissionMode};
 use store::{
     is_terminal_status, Store, StoredAgentSelection, StoredChatSession, StoredRun, StoredSwarm,
     StoredSwarmMember, StoredSwarmPost, StoredSwarmQuestion, SwarmAgentConfig, SwarmConfig,
@@ -324,7 +324,7 @@ pub fn default_swarm_effort(model: &str) -> Option<String> {
 }
 
 fn swarm_permission_mode(harness_id: &str) -> Option<String> {
-    let child = harness::chat_harness(harness_id)?;
+    let child = agents::chat_harness(harness_id)?;
     let choices = child.options().permission_modes;
     if choices.is_empty() {
         return None;
@@ -1602,7 +1602,7 @@ pub(crate) fn provider_of(member: &StoredSwarmMember) -> SwarmProvider {
 }
 
 fn provider_name(harness_id: &str) -> String {
-    harness::chat_harness(harness_id)
+    agents::chat_harness(harness_id)
         .map(|harness| harness.name().to_string())
         .unwrap_or_else(|| harness_id.to_string())
 }
@@ -1653,7 +1653,7 @@ pub(crate) fn member_failure(
     }
     let latest = &turns[0];
     let message = latest.error_message.clone().unwrap_or_default();
-    let cause = harness::failure_cause(latest.error_kind.as_deref().unwrap_or_default(), &message);
+    let cause = agents::failure_cause(latest.error_kind.as_deref().unwrap_or_default(), &message);
     let resets_at = usage_reset(store, &provider_of(member), now)?;
     let streak_at = if failed(1) {
         turns[1].created_at

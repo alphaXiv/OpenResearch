@@ -3,14 +3,10 @@ use std::sync::Arc;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use crate::local::harness::api::{
-    PermissionDecision, PromptAnswer, WireMessage, WirePart, WirePrompt,
-};
 use crate::local::turns::permissions::Posted;
-use crate::local::turns::{
-    message_event, stored_parts, stored_to_wire, with_selected_chat_context, Turns,
-};
+use crate::local::turns::{message_event, stored_parts, stored_to_wire, Turns};
 use crate::ui_event::UiEvent;
+use agents::api::{PermissionDecision, PromptAnswer, WireMessage, WirePart, WirePrompt};
 use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -180,12 +176,6 @@ impl Turns {
                     .session_json(Store::open().ok().as_ref(), &session, true),
             });
         }
-    }
-}
-
-impl PromptAnswer {
-    pub(crate) fn contextualized_answer(&self, text: String) -> String {
-        with_selected_chat_context(text, &self.annotations)
     }
 }
 

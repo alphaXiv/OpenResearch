@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::local::opencode::PLAYBOOK_REL;
+use agents::opencode::host::PLAYBOOK_REL;
 use projects::git;
 use store::LocalProject;
 use system::error::{anyhow, Result};

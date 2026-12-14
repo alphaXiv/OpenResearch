@@ -25,11 +25,11 @@ use crate::commands::remote_host::{DashboardLock, RemoteAuth};
 use crate::commands::up_remote;
 use crate::local;
 use crate::local::chat::ChatHost;
-use crate::local::opencode::AgentHost;
 use crate::ui_event::UiEvent;
 use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, ProjectWorkspace, WorkspaceState};
 use crate::{browser, UpArgs};
+use agents::opencode::host::AgentHost;
 use projects::overleaf::LinkedProject;
 use remote::gateway::RemoteSessionStatus;
 use remote::host::HostDescriptor;
@@ -177,16 +177,16 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let data_dir_move_in_progress = Arc::new(AtomicBool::new(false));
     let stopping = Arc::new(AtomicBool::new(false));
 
-    let agent = local::opencode::host().clone();
+    let agent = agents::opencode::host::host().clone();
     agent.set_model_override(args.model.clone());
     agent.start_reaper();
     let chat = ChatHost::new();
     let harness_fill_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let host_events: Arc<dyn local::harness::api::HostEvents> = Arc::new(AgentHostEvents {
+    let host_events: Arc<dyn agents::api::HostEvents> = Arc::new(AgentHostEvents {
         chat: chat.clone(),
         fill_in_flight: harness_fill_in_flight.clone(),
     });
-    for harness in local::harness::builtin_agents() {
+    for harness in agents::builtin_agents() {
         harness.start(host_events.clone());
     }
 
@@ -517,7 +517,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         }
     }
     if hand_off {
-        local::harness::ONE_SHOTS.finish().await;
+        agents::ONE_SHOTS.finish().await;
         state.chat.turns.hand_off().await;
     } else if explicit_stop {
         state.chat.turns.interrupt_all().await;
@@ -528,7 +528,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     state.remote_sessions.shutdown().await;
     state.terminals.shutdown().await;
     if !hand_off {
-        crate::local::harness::shutdown().await;
+        agents::shutdown().await;
         local::turns::adoption::stop_kept(|_| true, "orx up stopped").await;
     }
     state.chat.turns.release_turn_leases();
@@ -928,7 +928,7 @@ struct AppState {
     headless: bool,
     reopen: Arc<AtomicBool>,
     trackio: Arc<crate::local::trackio::LocalServer>,
-    opencode_signins: Arc<local::opencode_signin::SignIns>,
+    opencode_signins: Arc<agents::opencode::signin::SignIns>,
     terminals: Arc<terminals::Terminals>,
     swarm_coordinator: local::swarm::SwarmCoordinatorHandle,
 }
@@ -1523,7 +1523,7 @@ const RESEARCH_AREAS: [&str; 4] = ["AI/ML", "Biology", "Physics", "Other"];
 
 fn preferred_permission_mode(harness: &str, mode: Option<String>) -> Option<String> {
     match mode.as_deref() {
-        Some("plan") => local::harness::effective_permission_id(harness, None),
+        Some("plan") => agents::effective_permission_id(harness, None),
         _ => mode,
     }
 }
@@ -1589,21 +1589,21 @@ impl command::Command for CompleteOnboarding {
     ) -> std::result::Result<OnboardingCompletion, ApiError> {
         let state = cx.state;
         reject_if_moving(&state)?;
-        if !local::harness::is_chat_harness(&req.harness) {
+        if !agents::is_chat_harness(&req.harness) {
             return Err(bad_request(format!("unknown agent: {}", req.harness)));
         }
         let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
         let permission_mode = nonempty(req.permission_mode);
         if permission_mode
             .as_deref()
-            .is_some_and(|mode| local::harness::permission_mode_for(&req.harness, mode).is_none())
+            .is_some_and(|mode| agents::permission_mode_for(&req.harness, mode).is_none())
         {
             return Err(bad_request(
                 "invalid permission mode for the selected agent",
             ));
         }
         if let Some(profile) = &req.profile {
-            local::agent_profiles::home(profile, &req.harness).map_err(bad_request)?;
+            agents::profiles::home(profile, &req.harness).map_err(bad_request)?;
         }
         let model = selected_chat_model(
             &state,
@@ -3890,7 +3890,7 @@ pub(crate) struct UpdateProjectReq {
 
 fn validate_project_icon(icon: &Value) -> std::result::Result<(), ApiError> {
     let Some(file) = icon.get("file") else {
-        return local::agent_profiles::validate_icon(icon).map_err(bad_request);
+        return agents::profiles::validate_icon(icon).map_err(bad_request);
     };
     let path = file
         .as_str()
@@ -4068,11 +4068,7 @@ async fn delete_project_inner(
     for session in &sessions {
         state.chat.clear_queue(&session.id)?;
         let _ = state.chat.turns.interrupt(&session.id).await;
-        crate::local::harness::end_session(
-            &session.id,
-            crate::local::harness::api::EndReason::Deleted,
-        )
-        .await;
+        agents::end_session(&session.id, agents::api::EndReason::Deleted).await;
     }
     let projects = store.list_local_projects()?;
     let artifacts = projects::files::plan_project_artifact_cleanup(
@@ -4110,11 +4106,7 @@ async fn delete_project_inner(
         );
     }
     for session in &sessions {
-        crate::local::harness::end_session(
-            &session.id,
-            crate::local::harness::api::EndReason::Deleted,
-        )
-        .await;
+        agents::end_session(&session.id, agents::api::EndReason::Deleted).await;
         local::turns::targets::cleanup_session_transcript_artifacts(&session.id);
         local::chat::cleanup_session_worktree(&project, &session.id);
     }
@@ -4361,7 +4353,7 @@ impl command::Command for ProjectStarterPrompts {
             .harness
             .as_deref()
             .map(str::trim)
-            .filter(|h| local::harness::is_chat_harness(h));
+            .filter(|h| agents::is_chat_harness(h));
         let Some(harness) = harness.filter(|_| experiment_count == 0) else {
             return Ok(StarterPrompts {
                 prompts: Some(Vec::new()),
@@ -6798,13 +6790,13 @@ where
         .map(Vec::as_slice)
         .unwrap_or_default();
 
-    for harness in local::harness::managed::harnesses() {
+    for harness in agents::managed::harnesses() {
         let auth_states: Vec<&Value> = entries
             .iter()
             .filter(|entry| {
                 entry["id"].as_str().is_some_and(|id| {
-                    let agent = local::harness::managed::key(id);
-                    agent == harness || local::harness::managed::runtime(&agent) == Some(harness)
+                    let agent = agents::managed::key(id);
+                    agent == harness || agents::managed::runtime(&agent) == Some(harness)
                 })
             })
             .map(|entry| &entry["authState"])
@@ -6819,7 +6811,7 @@ where
         match keep_current(harness).await {
             Ok(false) => {}
             Ok(true) => {
-                if let Some(info) = local::harness::detect_harness(harness).await {
+                if let Some(info) = agents::detect_harness(harness).await {
                     publish_harness(state, &info).await;
                 }
             }
@@ -6881,8 +6873,8 @@ struct AgentHostEvents {
     fill_in_flight: Arc<std::sync::atomic::AtomicBool>,
 }
 
-impl local::harness::api::HostEvents for AgentHostEvents {
-    fn auth_changed(&self, harness: &str, auth_state: local::harness::HarnessAuthState) {
+impl agents::api::HostEvents for AgentHostEvents {
+    fn auth_changed(&self, harness: &str, auth_state: agents::HarnessAuthState) {
         self.chat.emit(UiEvent::HarnessAuth {
             harness: harness.to_string(),
             auth_state,
@@ -8513,10 +8505,10 @@ impl command::Command for GetUiState {
             if selection
                 .model
                 .as_deref()
-                .is_none_or(|model| !local::harness::concrete_model(model))
+                .is_none_or(|model| !agents::concrete_model(model))
             {
                 if let Some((_, catalog)) = state.harnesses.lock().await.as_ref() {
-                    selection.model = local::harness::catalog_default(
+                    selection.model = agents::catalog_default(
                         catalog,
                         &selection.harness,
                         selection.profile.as_deref(),
@@ -8629,7 +8621,7 @@ struct StoredAgentSelectionReq {
 }
 
 fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAgentSelection> {
-    if !local::harness::is_chat_harness(&selection.harness) {
+    if !agents::is_chat_harness(&selection.harness) {
         return Err(anyhow!("unknown agent: {}", selection.harness));
     }
     let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
@@ -8637,18 +8629,18 @@ fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAg
     let service_tier = nonempty(selection.service_tier);
     if permission_mode
         .as_deref()
-        .is_some_and(|mode| local::harness::permission_mode_for(&selection.harness, mode).is_none())
+        .is_some_and(|mode| agents::permission_mode_for(&selection.harness, mode).is_none())
     {
         return Err(anyhow!("invalid permission mode for the selected agent"));
     }
     if service_tier
         .as_deref()
-        .is_some_and(|tier| local::harness::service_tier_for(&selection.harness, tier).is_none())
+        .is_some_and(|tier| agents::service_tier_for(&selection.harness, tier).is_none())
     {
         return Err(anyhow!("invalid speed for the selected agent"));
     }
     if let Some(id) = &selection.profile {
-        local::agent_profiles::home(id, &selection.harness)?;
+        agents::profiles::home(id, &selection.harness)?;
     }
     Ok(StoredAgentSelection {
         profile: selection.profile,
@@ -8699,7 +8691,7 @@ impl command::Command for SetUiState {
             workspace.validate().map_err(bad_request)?;
         }
         if let Some(Some(icon)) = &req.machine_icon {
-            local::agent_profiles::validate_icon(icon).map_err(bad_request)?;
+            agents::profiles::validate_icon(icon).map_err(bad_request)?;
         }
         if req.machine_names.as_ref().is_some_and(|names| {
             names.len() > 500
@@ -9888,7 +9880,8 @@ async fn run_settings_command(
         .map(std::string::ToString::to_string)
         .collect();
     let mut env = Vec::new();
-    let program = if argv[0] == "zcode" && local::acp::executable_path("zcode").is_none() {
+    let program = if argv[0] == "zcode" && agents::acp::runtime::executable_path("zcode").is_none()
+    {
         let mut candidates = Vec::new();
         if let Some(home) = system::config::home_dir() {
             candidates.push(home.join("Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"));
@@ -9900,7 +9893,7 @@ async fn run_settings_command(
             candidates.push(data.join("Programs/ZCode/resources/glm/zcode.cjs"));
         }
         match (
-            local::acp::executable_path("node"),
+            agents::acp::runtime::executable_path("node"),
             candidates.into_iter().find(|path| path.is_file()),
         ) {
             (Some(node), Some(cli)) => {
@@ -9925,7 +9918,7 @@ async fn run_settings_command(
             )),
         }
     } else {
-        local::acp::executable_path(argv[0])
+        agents::acp::runtime::executable_path(argv[0])
             .map(|path| path.to_string_lossy().into_owned())
             .ok_or_else(|| anyhow!("{} is not installed", argv[0]))
     };
@@ -10175,8 +10168,9 @@ struct CreatedId {
     id: String,
 }
 
-async fn require_opencode() -> std::result::Result<local::opencode::ResolvedBinary, OpenCodeError> {
-    Ok(local::opencode::resolve_binary().await?)
+async fn require_opencode(
+) -> std::result::Result<agents::opencode::host::ResolvedBinary, OpenCodeError> {
+    Ok(agents::opencode::host::resolve_binary().await?)
 }
 
 pub(crate) struct ListLocalModels;
@@ -10188,15 +10182,15 @@ impl command::Command for ListLocalModels {
     const AGENT: command::Agent = command::Agent::CLI;
     type Path = ();
     type Input = ();
-    type Output = Vec<local::local_models::ConnectionView>;
+    type Output = Vec<agents::local_models::ConnectionView>;
     type Error = OpenCodeError;
 
     async fn handle(
         _: command::Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<Vec<local::local_models::ConnectionView>, OpenCodeError> {
-        Ok(local::local_models::list()?)
+    ) -> std::result::Result<Vec<agents::local_models::ConnectionView>, OpenCodeError> {
+        Ok(agents::local_models::list()?)
     }
 }
 
@@ -10214,24 +10208,24 @@ impl command::Command for DiscoverLocalModels {
     const METHOD: Option<Method> = Some(Method::POST);
     const PATH: &'static str = "/api/local-models/discover";
     type Path = ();
-    type Input = local::local_models::Probe;
+    type Input = agents::local_models::Probe;
     type Output = DiscoveredModels;
     type Error = OpenCodeError;
 
     async fn handle(
         _: command::Cx,
         (): (),
-        req: local::local_models::Probe,
+        req: agents::local_models::Probe,
     ) -> std::result::Result<DiscoveredModels, OpenCodeError> {
-        let listing = local::local_models::listing(&req).await.map_err(|e| {
-            match e.downcast_ref::<local::local_models::Unlisted>() {
+        let listing = agents::local_models::listing(&req).await.map_err(|e| {
+            match e.downcast_ref::<agents::local_models::Unlisted>() {
                 Some(unlisted) => OpenCodeError::Unlisted(
                     match unlisted {
-                        local::local_models::Unlisted::Unreachable { .. } => {
+                        agents::local_models::Unlisted::Unreachable { .. } => {
                             command::UnlistedCode::Unreachable
                         }
-                        local::local_models::Unlisted::NeedsKey => command::UnlistedCode::NeedsKey,
-                        local::local_models::Unlisted::NoModels => command::UnlistedCode::NoModels,
+                        agents::local_models::Unlisted::NeedsKey => command::UnlistedCode::NeedsKey,
+                        agents::local_models::Unlisted::NoModels => command::UnlistedCode::NoModels,
                     },
                     unlisted.to_string(),
                 ),
@@ -10266,10 +10260,10 @@ impl command::Command for CheckLocalModel {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<CheckedModels, OpenCodeError> {
-        let connection = local::local_models::read()?
+        let connection = agents::local_models::read()?
             .remove(&id)
             .ok_or_else(|| not_found("model connection"))?;
-        let models = local::local_models::discover(&local::local_models::Probe {
+        let models = agents::local_models::discover(&agents::local_models::Probe {
             base_url: connection.base_url,
             api_key: connection.api_key,
         })
@@ -10293,16 +10287,16 @@ impl command::Command for ConnectLocalModel {
     const PATH: &'static str = "/api/local-models";
     const AGENT: command::Agent = command::Agent::CLI;
     type Path = ();
-    type Input = local::local_models::Connect;
+    type Input = agents::local_models::Connect;
     type Output = ConnectedModel;
     type Error = OpenCodeError;
 
     async fn handle(
         cx: command::Cx,
         (): (),
-        req: local::local_models::Connect,
+        req: agents::local_models::Connect,
     ) -> std::result::Result<ConnectedModel, OpenCodeError> {
-        let (model, created) = local::local_models::connect(req)
+        let (model, created) = agents::local_models::connect(req)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
         recheck_opencode(&cx.state).await;
@@ -10331,7 +10325,7 @@ impl command::Command for RemoveLocalModel {
         EntryPath { id }: EntryPath,
         query: RemoveLocalModelQuery,
     ) -> std::result::Result<OkReply, OpenCodeError> {
-        local::local_models::remove(&id, query.model.as_deref())?;
+        agents::local_models::remove(&id, query.model.as_deref())?;
         recheck_opencode(&cx.state).await;
         Ok(OK)
     }
@@ -10350,7 +10344,7 @@ async fn recheck_opencode(state: &AppState) {
     }
     let state = state.clone();
     tokio::spawn(async move {
-        if let Some(info) = local::harness::detect_harness("opencode").await {
+        if let Some(info) = agents::detect_harness("opencode").await {
             publish_harness(&state, &info).await;
         }
         state.chat.emit(UiEvent::HarnessCatalog {});
@@ -10366,15 +10360,15 @@ impl command::Command for ListOpenCodeProviders {
     const AGENT: command::Agent = command::Agent::CLI;
     type Path = ();
     type Input = ();
-    type Output = Vec<local::local_models::ProviderView>;
+    type Output = Vec<agents::local_models::ProviderView>;
     type Error = OpenCodeError;
 
     async fn handle(
         _: command::Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<Vec<local::local_models::ProviderView>, OpenCodeError> {
-        Ok(local::local_models::provider_list()?)
+    ) -> std::result::Result<Vec<agents::local_models::ProviderView>, OpenCodeError> {
+        Ok(agents::local_models::provider_list()?)
     }
 }
 
@@ -10385,17 +10379,17 @@ impl command::Command for AddOpenCodeProvider {
     const METHOD: Option<Method> = Some(Method::POST);
     const PATH: &'static str = "/api/opencode/providers";
     type Path = ();
-    type Input = local::local_models::AddProvider;
+    type Input = agents::local_models::AddProvider;
     type Output = CreatedId;
     type Error = OpenCodeError;
 
     async fn handle(
         cx: command::Cx,
         (): (),
-        req: local::local_models::AddProvider,
+        req: agents::local_models::AddProvider,
     ) -> std::result::Result<CreatedId, OpenCodeError> {
-        let binary = local::opencode::resolve_binary().await.ok();
-        let id = local::local_models::add_provider(binary.as_ref(), req)
+        let binary = agents::opencode::host::resolve_binary().await.ok();
+        let id = agents::local_models::add_provider(binary.as_ref(), req)
             .await
             .map_err(|e| bad_request(e.to_string()))?;
         recheck_opencode(&cx.state).await;
@@ -10425,10 +10419,10 @@ impl command::Command for ReplaceOpenCodeKey {
         EntryPath { id }: EntryPath,
         req: SaveOpenCodeKeyReq,
     ) -> std::result::Result<OkReply, OpenCodeError> {
-        if !local::local_models::providers()?.contains_key(&id) {
+        if !agents::local_models::providers()?.contains_key(&id) {
             return Err(not_found("provider").into());
         }
-        local::local_models::replace_key(&id, &req.api_key)
+        agents::local_models::replace_key(&id, &req.api_key)
             .map_err(|e| bad_request(e.to_string()))?;
         recheck_opencode(&cx.state).await;
         Ok(OK)
@@ -10453,11 +10447,11 @@ impl command::Command for RemoveFoundProvider {
     ) -> std::result::Result<OkReply, ApiError> {
         let state = cx.state;
         reject_if_moving(&state)?;
-        if !local::harness::opencode::is_found_provider_id(&id) {
+        if !agents::opencode::is_found_provider_id(&id) {
             return Err(bad_request("Choose a provider your OpenCode has."));
         }
-        if local::local_models::providers()?.contains_key(&id)
-            || local::local_models::read()?.contains_key(&id)
+        if agents::local_models::providers()?.contains_key(&id)
+            || agents::local_models::read()?.contains_key(&id)
         {
             return Err(bad_request(
                 "OpenResearch added this provider. Remove it from its own row in Settings → Agents.",
@@ -10492,14 +10486,14 @@ impl command::Command for RemoveFoundProvider {
 
         let key = format!("opencode:{id}");
         tokio::task::spawn_blocking(move || {
-            local::harness::opencode::delete_found_provider(&id)?;
-            local::agent_profiles::forget(&key)
+            agents::opencode::delete_found_provider(&id)?;
+            agents::profiles::forget(&key)
         })
         .await
         .map_err(|e| anyhow!("Provider removal failed: {e}"))?
         .map_err(|error| {
             let status = if error
-                .downcast_ref::<local::harness::opencode::FoundProviderGone>()
+                .downcast_ref::<agents::opencode::FoundProviderGone>()
                 .is_some()
             {
                 StatusCode::NOT_FOUND
@@ -10530,15 +10524,15 @@ impl command::Command for RemoveOpenCodeProvider {
         (): (),
     ) -> std::result::Result<OkReply, OpenCodeError> {
         cx.state.opencode_signins.cancel_integration(&id).await;
-        if let Some(record) = local::local_models::providers()?.get(&id) {
+        if let Some(record) = agents::local_models::providers()?.get(&id) {
             if matches!(
                 record.credential,
-                local::local_models::ProviderCredential::Oauth
+                agents::local_models::ProviderCredential::Oauth
             ) {
-                local::opencode_signin::sign_out(&require_opencode().await?, &id).await?;
+                agents::opencode::signin::sign_out(&require_opencode().await?, &id).await?;
             }
         }
-        local::local_models::remove_provider(&id)?;
+        agents::local_models::remove_provider(&id)?;
         recheck_opencode(&cx.state).await;
         Ok(OK)
     }
@@ -10552,16 +10546,16 @@ impl command::Command for ListOpenCodeIntegrations {
     const PATH: &'static str = "/api/opencode/integrations";
     type Path = ();
     type Input = ();
-    type Output = Vec<local::opencode_signin::Integration>;
+    type Output = Vec<agents::opencode::signin::Integration>;
     type Error = OpenCodeError;
 
     async fn handle(
         _: command::Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<Vec<local::opencode_signin::Integration>, OpenCodeError> {
+    ) -> std::result::Result<Vec<agents::opencode::signin::Integration>, OpenCodeError> {
         let binary = require_opencode().await?;
-        Ok(local::opencode_signin::integrations(&binary).await?)
+        Ok(agents::opencode::signin::integrations(&binary).await?)
     }
 }
 
@@ -10572,15 +10566,15 @@ impl command::Command for StartOpenCodeSignIn {
     const METHOD: Option<Method> = Some(Method::POST);
     const PATH: &'static str = "/api/opencode/sign-in";
     type Path = ();
-    type Input = local::opencode_signin::SignIn;
-    type Output = local::opencode_signin::SignInStarted;
+    type Input = agents::opencode::signin::SignIn;
+    type Output = agents::opencode::signin::SignInStarted;
     type Error = OpenCodeError;
 
     async fn handle(
         cx: command::Cx,
         (): (),
-        req: local::opencode_signin::SignIn,
-    ) -> std::result::Result<local::opencode_signin::SignInStarted, OpenCodeError> {
+        req: agents::opencode::signin::SignIn,
+    ) -> std::result::Result<agents::opencode::signin::SignInStarted, OpenCodeError> {
         let binary = require_opencode().await?;
         Ok(cx
             .state
@@ -10604,20 +10598,20 @@ impl command::Command for OpenCodeSignInStatus {
     const PATH: &'static str = "/api/opencode/sign-in/{attempt}";
     type Path = SignInPath;
     type Input = ();
-    type Output = local::opencode_signin::SignInStatus;
+    type Output = agents::opencode::signin::SignInStatus;
     type Error = OpenCodeError;
 
     async fn handle(
         cx: command::Cx,
         SignInPath { attempt }: SignInPath,
         (): (),
-    ) -> std::result::Result<local::opencode_signin::SignInStatus, OpenCodeError> {
+    ) -> std::result::Result<agents::opencode::signin::SignInStatus, OpenCodeError> {
         let status = cx
             .state
             .opencode_signins
             .status(&attempt)
             .ok_or_else(|| not_found("sign-in"))?;
-        if matches!(status, local::opencode_signin::SignInStatus::Complete) {
+        if matches!(status, agents::opencode::signin::SignInStatus::Complete) {
             recheck_opencode(&cx.state).await;
         }
         Ok(status)
@@ -10689,7 +10683,7 @@ pub(crate) struct HarnessQuery {
     pub(crate) harness: Option<String>,
 }
 
-fn overlay_claude_auth(payload: &mut Value, snapshot: &local::harness::claude::AuthSnapshot) {
+fn overlay_claude_auth(payload: &mut Value, snapshot: &agents::claude::AuthSnapshot) {
     const FAILED_RECHECK_NOTE: &str = "Could not re-check Claude Code. The last verified configuration is still in use; re-check this agent.";
     let Some(harnesses) = payload.get_mut("harnesses").and_then(Value::as_array_mut) else {
         return;
@@ -10714,7 +10708,7 @@ fn overlay_claude_auth(payload: &mut Value, snapshot: &local::harness::claude::A
     claude["loginEligible"] = json!(
         !snapshot.auth_check_failed
             && !snapshot.runtime_rejected
-            && local::harness::claude::login_eligible_state(
+            && agents::claude::login_eligible_state(
                 snapshot.state,
                 snapshot.method,
                 snapshot.provider.as_deref(),
@@ -10738,7 +10732,7 @@ fn overlay_claude_auth(payload: &mut Value, snapshot: &local::harness::claude::A
                 object.remove("authProvider");
             }
         }
-        if snapshot.state != local::harness::HarnessAuthState::Ready
+        if snapshot.state != agents::HarnessAuthState::Ready
             || snapshot.method != Some("oauth")
             || snapshot
                 .provider
@@ -10752,7 +10746,7 @@ fn overlay_claude_auth(payload: &mut Value, snapshot: &local::harness::claude::A
             object.remove("plan");
         }
     }
-    if snapshot.state == local::harness::HarnessAuthState::Ready {
+    if snapshot.state == agents::HarnessAuthState::Ready {
         claude["authenticated"] = json!(true);
         claude["agentReady"] = json!(true);
         if snapshot.auth_check_failed {
@@ -10775,11 +10769,11 @@ fn overlay_claude_auth(payload: &mut Value, snapshot: &local::harness::claude::A
         return;
     }
     claude["agentNote"] = json!(if snapshot.runtime_rejected {
-        local::harness::claude::auth_recovery_note(snapshot.method, snapshot.provider.as_deref())
+        agents::claude::auth_recovery_note(snapshot.method, snapshot.provider.as_deref())
     } else {
         match snapshot.state {
-            local::harness::HarnessAuthState::NeedsLogin => {
-                if local::harness::claude::login_eligible_state(
+            agents::HarnessAuthState::NeedsLogin => {
+                if agents::claude::login_eligible_state(
                     snapshot.state,
                     snapshot.method,
                     snapshot.provider.as_deref(),
@@ -10790,13 +10784,13 @@ fn overlay_claude_auth(payload: &mut Value, snapshot: &local::harness::claude::A
                     "Check the configured Claude Code provider with `claude auth status`, then re-check this agent."
                 }
             }
-            local::harness::HarnessAuthState::Unknown => {
+            agents::HarnessAuthState::Unknown => {
                 "Open a terminal and run `claude auth status`, then re-check this agent."
             }
-            local::harness::HarnessAuthState::Unsupported => {
+            agents::HarnessAuthState::Unsupported => {
                 "Update Claude Code to 2.1.211 or newer, then re-check this agent."
             }
-            local::harness::HarnessAuthState::Ready => unreachable!(),
+            agents::HarnessAuthState::Ready => unreachable!(),
         }
     });
 }
@@ -10814,16 +10808,11 @@ struct ClaudeCatalogQueue {
     latest: Option<(std::time::Instant, ClaudeCatalogRequest)>,
 }
 
-fn claude_catalog_request(
-    harnesses: &[local::harness::HarnessInfo],
-) -> Option<ClaudeCatalogRequest> {
+fn claude_catalog_request(harnesses: &[agents::HarnessInfo]) -> Option<ClaudeCatalogRequest> {
     let claude = harnesses
         .iter()
         .find(|h| h.id == "claude-code" && h.agent_ready)?;
-    if !local::harness::claude::external_provider(
-        claude.auth_method,
-        claude.auth_provider.as_deref(),
-    ) {
+    if !agents::claude::external_provider(claude.auth_method, claude.auth_provider.as_deref()) {
         return None;
     }
     Some(ClaudeCatalogRequest {
@@ -10860,8 +10849,7 @@ fn enqueue_claude_catalog(
             };
             let (cached_at, request) = next;
             let (models, default_model) =
-                local::harness::claude::external_model_catalog(request.bin, request.ultracode)
-                    .await;
+                agents::claude::external_model_catalog(request.bin, request.ultracode).await;
             let empty = models.is_empty();
             let mut cache = state.harnesses.lock().await;
             let Some((at, payload)) = cache.as_mut() else {
@@ -10870,8 +10858,8 @@ fn enqueue_claude_catalog(
             if *at != cached_at {
                 continue;
             }
-            let auth = local::harness::claude::host().auth_snapshot();
-            if auth.state != local::harness::HarnessAuthState::Ready
+            let auth = agents::claude::host().auth_snapshot();
+            if auth.state != agents::HarnessAuthState::Ready
                 || auth.runtime_rejected
                 || auth.method != request.method
                 || auth.provider != request.provider
@@ -10885,8 +10873,7 @@ fn enqueue_claude_catalog(
                 continue;
             };
             claude["models"] = json!(models);
-            local::harness::resolve_entry(claude, default_model.as_deref())
-                .expect("harness models");
+            agents::resolve_entry(claude, default_model.as_deref()).expect("harness models");
             if empty {
                 claude["agentNote"] = json!(
                     "Could not load Claude Code models. Re-check this agent or update Claude Code."
@@ -10934,7 +10921,7 @@ impl schemars::JsonSchema for HarnessEntry {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let label = generator.subschema_for::<local::agent_profiles::LabelView>();
+        let label = generator.subschema_for::<agents::profiles::LabelView>();
         let strings = schemars::json_schema!({ "type": "array", "items": { "type": "string" } });
         let found = schemars::json_schema!({
             "type": "array",
@@ -10958,8 +10945,8 @@ impl schemars::JsonSchema for HarnessEntry {
             },
         });
         let mut properties = serde_json::json!({
-            "id": generator.subschema_for::<local::harness::HarnessId>(),
-            "profile": generator.subschema_for::<local::agent_profiles::ProfileView>(),
+            "id": generator.subschema_for::<agents::HarnessId>(),
+            "profile": generator.subschema_for::<agents::profiles::ProfileView>(),
             "label": label,
             "off": { "type": "boolean" },
             "hasChats": { "type": "boolean" },
@@ -10972,7 +10959,7 @@ impl schemars::JsonSchema for HarnessEntry {
             "managed": { "type": "boolean" },
             "version": { "type": "string" },
             "authenticated": { "type": "boolean" },
-            "authState": generator.subschema_for::<local::harness::HarnessAuthState>(),
+            "authState": generator.subschema_for::<agents::HarnessAuthState>(),
             "authMethod": { "enum": ["oauth", "apiKey", "thirdParty", "local"] },
             "authProvider": { "type": "string" },
             "loginEligible": { "type": "boolean" },
@@ -10998,10 +10985,10 @@ impl schemars::JsonSchema for HarnessEntry {
             "fullAccessNeedsRootConsent": { "type": "boolean" },
             "models": {
                 "type": "array",
-                "items": generator.subschema_for::<local::harness::ModelView>(),
+                "items": generator.subschema_for::<agents::ModelView>(),
             },
             "defaultModel": { "type": "string" },
-            "options": generator.subschema_for::<local::harness::HarnessOptions>(),
+            "options": generator.subschema_for::<agents::HarnessOptions>(),
         });
         if let (Some(properties), Value::Object(rest)) = (properties.as_object_mut(), rest) {
             properties.extend(rest);
@@ -11046,7 +11033,7 @@ impl command::Command for HarnessSnapshot {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<HarnessEntry, ApiError> {
-        let info = local::harness::detect_harness_snapshot(&id)
+        let info = agents::detect_harness_snapshot(&id)
             .await
             .ok_or_else(|| not_found("harness"))?;
         Ok(HarnessEntry(json!(info)))
@@ -11075,20 +11062,19 @@ impl command::Command for ListHarnesses {
         let hidden = store.ui_state()?.hidden_agents;
         let used = store.chat_agents_used()?;
         for entry in payload["harnesses"].as_array_mut().into_iter().flatten() {
-            entry["off"] = json!(local::model_routes::turned_off(entry, &hidden));
+            entry["off"] = json!(agents::model_routes::turned_off(entry, &hidden));
             let profile = entry["profile"]["id"].as_str();
             entry["hasChats"] = json!(used.iter().any(|(harness, used)| entry["id"]
                 == harness.as_str()
                 && used.as_deref() == profile));
             if entry["id"] == "opencode" && entry["profile"].is_null() {
-                entry["offProviders"] = json!(local::model_routes::off_providers(entry, &hidden));
+                entry["offProviders"] = json!(agents::model_routes::off_providers(entry, &hidden));
             }
             let harness = entry["id"].as_str().unwrap_or_default().to_string();
-            local::model_routes::name_models(&harness, &mut entry["models"]);
+            agents::model_routes::name_models(&harness, &mut entry["models"]);
             if harness == "claude-code" {
                 entry["fullAccessNeedsRootConsent"] = json!(
-                    local::harness::claude::full_access()
-                        == local::harness::claude::FullAccess::NeedsRootConsent
+                    agents::claude::full_access() == agents::claude::FullAccess::NeedsRootConsent
                 );
             }
         }
@@ -11143,7 +11129,7 @@ impl command::Command for CreateAgentProfile {
     ) -> std::result::Result<CreatedId, ApiError> {
         reject_if_moving(&cx.state)?;
         let id = tokio::task::spawn_blocking(move || {
-            local::agent_profiles::create(&req.harness, &req.name, req.icon)
+            agents::profiles::create(&req.harness, &req.name, req.icon)
         })
         .await
         .map_err(|e| anyhow!("Agent account creation failed: {e}"))?
@@ -11178,15 +11164,15 @@ impl command::Command for RemoveHarnessInstall {
 }
 
 async fn remove_harness_install(state: AppState, id: String) -> std::result::Result<(), ApiError> {
-    local::harness::managed::removable_key(&id).map_err(bad_request)?;
+    agents::managed::removable_key(&id).map_err(bad_request)?;
     let _data = state.data_dir_gate.lock().await;
     reject_if_moving(&state)?;
-    let _setup = local::harness::managed::lock_installations()
+    let _setup = agents::managed::lock_installations()
         .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
     if !state
         .chat
         .remove_harness_install(Store::open()?, &id, async {
-            let result = local::harness::managed::uninstall(&id).await;
+            let result = agents::managed::uninstall(&id).await;
 
             *state.harnesses.lock().await = None;
             state.chat.emit(UiEvent::HarnessCatalog {});
@@ -11217,22 +11203,21 @@ impl command::Command for EditAgent {
     const PATH: &'static str = "/api/agents/{key}";
     const AGENT: command::Agent = command::Agent::CLI;
     type Path = AgentKeyPath;
-    type Input = local::agent_profiles::Edit;
+    type Input = agents::profiles::Edit;
     type Output = Empty;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         AgentKeyPath { key }: AgentKeyPath,
-        edit: local::agent_profiles::Edit,
+        edit: agents::profiles::Edit,
     ) -> std::result::Result<Empty, ApiError> {
         let state = cx.state;
         reject_if_moving(&state)?;
-        let relabels =
-            tokio::task::spawn_blocking(move || local::agent_profiles::edit(&key, &edit))
-                .await
-                .map_err(|e| anyhow!("Agent update failed: {e}"))?
-                .map_err(bad_request)?;
+        let relabels = tokio::task::spawn_blocking(move || agents::profiles::edit(&key, &edit))
+            .await
+            .map_err(|e| anyhow!("Agent update failed: {e}"))?
+            .map_err(bad_request)?;
         if relabels {
             recheck_opencode(&state).await;
         } else {
@@ -11259,13 +11244,13 @@ impl command::Command for DeleteAgentProfile {
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
         reject_if_moving(&cx.state)?;
-        let harness = local::agent_profiles::harness_of(&id)
+        let harness = agents::profiles::harness_of(&id)
             .ok_or_else(|| bad_request("Choose an existing agent account"))?;
-        if let Ok(env) = local::agent_profiles::login_env(&id) {
+        if let Ok(env) = agents::profiles::login_env(&id) {
             let bin = if harness == "claude-code" {
-                local::harness::claude::find_claude()
+                agents::claude::find_claude()
             } else {
-                local::harness::codex::find_codex()
+                agents::codex::find_codex()
             };
             if let Some(bin) = bin {
                 let mut command = system::process::tokio_command(bin);
@@ -11274,7 +11259,7 @@ impl command::Command for DeleteAgentProfile {
                 } else {
                     command.arg("logout");
                 }
-                local::harness::prepare_env(&mut command);
+                agents::prepare_env(&mut command);
                 command
                     .envs(env)
                     .stdin(std::process::Stdio::null())
@@ -11285,7 +11270,7 @@ impl command::Command for DeleteAgentProfile {
                     .await;
             }
         }
-        tokio::task::spawn_blocking(move || local::agent_profiles::remove(&id))
+        tokio::task::spawn_blocking(move || agents::profiles::remove(&id))
             .await
             .map_err(|e| anyhow!("Agent account removal failed: {e}"))?
             .map_err(bad_request)?;
@@ -11304,8 +11289,8 @@ struct AcpHarnessInput {
 }
 
 impl AcpHarnessInput {
-    fn definition(self, id: String) -> local::acp::Definition {
-        local::acp::Definition {
+    fn definition(self, id: String) -> agents::acp::runtime::Definition {
+        agents::acp::runtime::Definition {
             id,
             name: self.name,
             executable: self.executable,
@@ -11323,15 +11308,15 @@ impl command::Command for ListAcpHarnesses {
     const PATH: &'static str = "/api/harnesses/acp";
     type Path = ();
     type Input = ();
-    type Output = Vec<local::acp::Definition>;
+    type Output = Vec<agents::acp::runtime::Definition>;
     type Error = ApiError;
 
     async fn handle(
         _: command::Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<Vec<local::acp::Definition>, ApiError> {
-        Ok(local::acp::definitions())
+    ) -> std::result::Result<Vec<agents::acp::runtime::Definition>, ApiError> {
+        Ok(agents::acp::runtime::definitions())
     }
 }
 
@@ -11343,15 +11328,15 @@ impl command::Command for ListAcpPresets {
     const PATH: &'static str = "/api/harnesses/acp/presets";
     type Path = ();
     type Input = ();
-    type Output = Vec<local::acp::Preset>;
+    type Output = Vec<agents::acp::runtime::Preset>;
     type Error = ApiError;
 
     async fn handle(
         _: command::Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<Vec<local::acp::Preset>, ApiError> {
-        Ok(local::acp::presets())
+    ) -> std::result::Result<Vec<agents::acp::runtime::Preset>, ApiError> {
+        Ok(agents::acp::runtime::presets())
     }
 }
 
@@ -11363,16 +11348,16 @@ impl command::Command for CreateAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp";
     type Path = ();
     type Input = AcpHarnessInput;
-    type Output = local::acp::Definition;
+    type Output = agents::acp::runtime::Definition;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         (): (),
         input: AcpHarnessInput,
-    ) -> std::result::Result<local::acp::Definition, ApiError> {
+    ) -> std::result::Result<agents::acp::runtime::Definition, ApiError> {
         let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
-        local::acp::save(definition.clone(), true).map_err(bad_request)?;
+        agents::acp::runtime::save(definition.clone(), true).map_err(bad_request)?;
         *cx.state.harnesses.lock().await = None;
         Ok(definition)
     }
@@ -11386,16 +11371,16 @@ impl command::Command for UpdateAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp/{id}";
     type Path = EntryPath;
     type Input = AcpHarnessInput;
-    type Output = local::acp::Definition;
+    type Output = agents::acp::runtime::Definition;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         EntryPath { id }: EntryPath,
         input: AcpHarnessInput,
-    ) -> std::result::Result<local::acp::Definition, ApiError> {
+    ) -> std::result::Result<agents::acp::runtime::Definition, ApiError> {
         let definition = input.definition(id);
-        local::acp::save(definition.clone(), false).map_err(bad_request)?;
+        agents::acp::runtime::save(definition.clone(), false).map_err(bad_request)?;
         *cx.state.harnesses.lock().await = None;
         Ok(definition)
     }
@@ -11417,7 +11402,7 @@ impl command::Command for DeleteAcpHarness {
         EntryPath { id }: EntryPath,
         (): (),
     ) -> std::result::Result<OkReply, ApiError> {
-        local::acp::remove(&id).map_err(bad_request)?;
+        agents::acp::runtime::remove(&id).map_err(bad_request)?;
         *cx.state.harnesses.lock().await = None;
         Ok(OK)
     }
@@ -11431,21 +11416,21 @@ impl command::Command for TestAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp/test";
     type Path = ();
     type Input = AcpHarnessInput;
-    type Output = local::acp::TestResult;
+    type Output = agents::acp::runtime::TestResult;
     type Error = ApiError;
 
     async fn handle(
         _: command::Cx,
         (): (),
         input: AcpHarnessInput,
-    ) -> std::result::Result<local::acp::TestResult, ApiError> {
+    ) -> std::result::Result<agents::acp::runtime::TestResult, ApiError> {
         let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
-        let mut result = local::acp::test_connection(&definition)
+        let mut result = agents::acp::runtime::test_connection(&definition)
             .await
             .map_err(bad_request)?;
-        result.harness_id = local::acp::registered_definitions()
+        result.harness_id = agents::acp::runtime::registered_definitions()
             .into_iter()
-            .find(|registered| local::acp::same_launch(registered, &definition))
+            .find(|registered| agents::acp::runtime::same_launch(registered, &definition))
             .map(|registered| registered.id);
         Ok(result)
     }
@@ -11458,19 +11443,19 @@ async fn harnesses_payload(state: &AppState, q: &HarnessQuery) -> Value {
 }
 
 async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
-    let retried = q.retry == Some(1) && local::harness::claude::host().clear_runtime_rejection();
+    let retried = q.retry == Some(1) && agents::claude::host().clear_runtime_rejection();
     if let (Some(1), Some(id)) = (q.refresh, q.harness.as_deref()) {
         if !state
             .harness_fill_in_flight
             .load(std::sync::atomic::Ordering::Acquire)
         {
-            if let Some(info) = local::harness::detect_harness(id).await {
+            if let Some(info) = agents::detect_harness(id).await {
                 publish_harness(state, &info).await;
             }
         }
     } else if q.refresh == Some(1) || retried {
-        local::harness::claude::host().reserve_auth_check();
-        let harnesses = local::harness::detect_harnesses().await;
+        agents::claude::host().reserve_auth_check();
+        let harnesses = agents::detect_harnesses().await;
         let catalog = claude_catalog_request(&harnesses);
         let (mut payload, announce) = finish_harnesses_payload(state, harnesses, false).await;
         let cached_at = std::time::Instant::now();
@@ -11484,9 +11469,9 @@ async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
     }
     let mut cache = state.harnesses.lock().await;
     if let Some((at, payload)) = cache.as_ref() {
-        let auth = local::harness::claude::host().auth_snapshot();
-        let promotable = auth.state == local::harness::HarnessAuthState::Ready
-            && !payload_has_ready_claude(payload);
+        let auth = agents::claude::host().auth_snapshot();
+        let promotable =
+            auth.state == agents::HarnessAuthState::Ready && !payload_has_ready_claude(payload);
         let wants_fill = payload_is_provisional(payload) || promotable;
         if at.elapsed() >= HARNESS_CACHE_TTL || (wants_fill && at.elapsed() >= FILL_RETRY_FLOOR) {
             spawn_catalog_fill(state.clone(), *at, uuid::Uuid::new_v4());
@@ -11494,7 +11479,7 @@ async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
         let mut out = payload.clone();
         drop(cache);
         overlay_claude_auth(&mut out, &auth);
-        if let Err(error) = local::agent_profiles::reconcile(&mut out) {
+        if let Err(error) = agents::profiles::reconcile(&mut out) {
             eprintln!("orx up: agent profiles: {error}");
         }
         return out;
@@ -11502,12 +11487,12 @@ async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
     seed_harnesses_locked(state, &mut cache).await
 }
 
-async fn publish_harness(state: &AppState, info: &local::harness::HarnessInfo) {
+async fn publish_harness(state: &AppState, info: &agents::HarnessInfo) {
     let mut info = info.clone();
     apply_model_override(state, &mut info);
     if info.id == "claude-code" {
         if let Some(probe) = info.auth_observation.as_ref() {
-            local::harness::claude::host().observe_auth_probe(probe);
+            agents::claude::host().observe_auth_probe(probe);
         }
     }
     let catalog = claude_catalog_request(std::slice::from_ref(&info));
@@ -11546,7 +11531,7 @@ async fn publish_harness(state: &AppState, info: &local::harness::HarnessInfo) {
         .cloned()
         .collect::<Vec<_>>();
     drop(cache);
-    match local::agent_profiles::entries(&base).await {
+    match agents::profiles::entries(&base).await {
         Ok(profiles) => {
             let mut cache = state.harnesses.lock().await;
             if let Some((at, payload)) = cache.as_mut() {
@@ -11571,7 +11556,7 @@ async fn seed_harnesses_locked(
     cache: &mut Option<(std::time::Instant, Value)>,
 ) -> Value {
     let started = std::time::Instant::now();
-    let harnesses = local::harness::detect_harnesses_snapshot().await;
+    let harnesses = agents::detect_harnesses_snapshot().await;
     let installed = harnesses.iter().filter(|h| h.installed).count();
     let fill_id = uuid::Uuid::new_v4();
     let snapshot_ms = started.elapsed().as_millis() as u64;
@@ -11593,26 +11578,26 @@ async fn seed_harnesses_locked(
     payload
 }
 
-fn apply_model_override(state: &AppState, info: &mut local::harness::HarnessInfo) {
+fn apply_model_override(state: &AppState, info: &mut agents::HarnessInfo) {
     if info.id == "opencode" {
         if let Some(model) = state.agent.model_override() {
-            local::harness::resolve_model(info, Some(model));
+            agents::resolve_model(info, Some(model));
         }
     }
 }
 
 async fn finish_harnesses_payload(
     state: &AppState,
-    harnesses: Vec<local::harness::HarnessInfo>,
+    harnesses: Vec<agents::HarnessInfo>,
     provisional: bool,
-) -> (Value, Option<local::harness::claude::AuthSnapshot>) {
+) -> (Value, Option<agents::claude::AuthSnapshot>) {
     if !provisional {
         if let Some(probe) = harnesses
             .iter()
             .find(|h| h.id == "claude-code")
             .and_then(|h| h.auth_observation.as_ref())
         {
-            local::harness::claude::host().observe_auth_probe(probe);
+            agents::claude::host().observe_auth_probe(probe);
         }
     }
     let mut harnesses = harnesses;
@@ -11620,15 +11605,15 @@ async fn finish_harnesses_payload(
         apply_model_override(state, info);
     }
     let mut payload = json!({ "harnesses": harnesses });
-    let mut snapshot = local::harness::claude::host().auth_snapshot();
-    if snapshot.state == local::harness::HarnessAuthState::Ready && claude_unspawnable(&payload) {
-        local::harness::claude::host().defer_auth_verification(snapshot.generation);
-        snapshot = local::harness::claude::host().auth_snapshot();
+    let mut snapshot = agents::claude::host().auth_snapshot();
+    if snapshot.state == agents::HarnessAuthState::Ready && claude_unspawnable(&payload) {
+        agents::claude::host().defer_auth_verification(snapshot.generation);
+        snapshot = agents::claude::host().auth_snapshot();
     }
     let announce = (!provisional).then_some(snapshot.clone());
     overlay_claude_auth(&mut payload, &snapshot);
     if let Some(base) = payload["harnesses"].as_array() {
-        match local::agent_profiles::entries(base).await {
+        match agents::profiles::entries(base).await {
             Ok(profiles) => {
                 let all = payload["harnesses"].as_array_mut().unwrap();
                 all.extend(profiles);
@@ -11638,7 +11623,7 @@ async fn finish_harnesses_payload(
             }
         }
     }
-    if let Err(error) = local::agent_profiles::reconcile(&mut payload) {
+    if let Err(error) = agents::profiles::reconcile(&mut payload) {
         eprintln!("orx up: agent profiles: {error}");
     }
     if !provisional {
@@ -11647,12 +11632,9 @@ async fn finish_harnesses_payload(
     (payload, announce)
 }
 
-fn emit_auth_announcement(
-    state: &AppState,
-    announce: Option<local::harness::claude::AuthSnapshot>,
-) {
+fn emit_auth_announcement(state: &AppState, announce: Option<agents::claude::AuthSnapshot>) {
     if let Some(snap) = announce {
-        if local::harness::claude::host().claim_auth_announcement(snap.generation) {
+        if agents::claude::host().claim_auth_announcement(snap.generation) {
             state.chat.emit(UiEvent::HarnessAuth {
                 harness: "claude-code".to_string(),
                 auth_state: snap.state,
@@ -11685,7 +11667,7 @@ fn spawn_cursor_account_details(
             cursor["accountLoading"] = json!(true);
             let cache = state.harnesses.clone();
             tokio::spawn(async move {
-                let details = local::harness::cursor::account_details(&bin).await;
+                let details = agents::cursor::account_details(&bin).await;
                 let mut cache = cache.lock().await;
                 let Some((at, payload)) = cache.as_mut() else {
                     return;
@@ -11722,18 +11704,18 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
     {
         return;
     }
-    local::harness::claude::host().reserve_auth_check();
+    agents::claude::host().reserve_auth_check();
     tokio::spawn(async move {
         let _fill = FillGuard(state.harness_fill_in_flight.clone());
         let started = std::time::Instant::now();
-        let mut stream = std::pin::pin!(local::harness::detect_harnesses_each());
+        let mut stream = std::pin::pin!(agents::detect_harnesses_each());
         let mut ordered = Vec::new();
         let mut first_ready_ms = None;
         while let Some((index, mut info)) = futures::StreamExt::next(&mut stream).await {
             apply_model_override(&state, &mut info);
             if info.id == "claude-code" {
                 if let Some(probe) = info.auth_observation.as_ref() {
-                    local::harness::claude::host().observe_auth_probe(probe);
+                    agents::claude::host().observe_auth_probe(probe);
                 }
             }
             let mut published = false;
@@ -11761,15 +11743,15 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
             if first_ready_ms.is_none()
                 && info.agent_ready
                 && (info.id != "claude-code"
-                    || local::harness::claude::host().auth_snapshot().state
-                        == local::harness::HarnessAuthState::Ready)
+                    || agents::claude::host().auth_snapshot().state
+                        == agents::HarnessAuthState::Ready)
             {
                 first_ready_ms = Some(started.elapsed().as_millis() as u64);
             }
             ordered.push((index, info));
         }
         ordered.sort_by_key(|(index, _)| *index);
-        let harnesses: Vec<local::harness::HarnessInfo> =
+        let harnesses: Vec<agents::HarnessInfo> =
             ordered.into_iter().map(|(_, info)| info).collect();
         let catalog = claude_catalog_request(&harnesses);
         let (mut payload, announce) = finish_harnesses_payload(&state, harnesses, false).await;
@@ -12436,7 +12418,7 @@ async fn selected_chat_model(
     model: Option<&str>,
 ) -> Result<Option<String>> {
     let payload = harnesses_payload(state, &HarnessQuery::default()).await;
-    local::harness::selected_model(&payload, harness, profile, model)
+    agents::selected_model(&payload, harness, profile, model)
 }
 
 fn new_chat_settings(
@@ -12474,7 +12456,7 @@ fn new_chat_settings(
     let model = saved
         .as_ref()
         .and_then(|s| s.model.clone())
-        .filter(|model| local::harness::concrete_model(model))
+        .filter(|model| agents::concrete_model(model))
         .or_else(|| string(selected.get("defaultModel")));
     let metadata = models.and_then(|models| {
         models
@@ -12571,7 +12553,7 @@ impl command::Command for GetChatSession {
             let reported_model = store.last_reported_chat_model(&id)?;
             (
                 session,
-                reported_model.map(|model| crate::local::model_routes::canonical(&model)),
+                reported_model.map(|model| agents::model_routes::canonical(&model)),
             )
         };
         let busy = cx.state.chat.turns.is_busy(&id).await;
@@ -12932,7 +12914,7 @@ impl command::Command for CreateChatSession {
         if req.harness.is_none() {
             if let Some(profile) = req.profile.as_deref() {
                 req.harness = Some(
-                    local::agent_profiles::harness_of(profile)
+                    agents::profiles::harness_of(profile)
                         .ok_or_else(|| bad_request("Choose an existing agent account"))?
                         .to_string(),
                 );
@@ -12959,7 +12941,7 @@ impl command::Command for CreateChatSession {
         let harness = req
             .harness
             .ok_or_else(|| bad_request("no agent selected"))?;
-        if !local::harness::is_chat_harness(&harness) {
+        if !agents::is_chat_harness(&harness) {
             return Err(bad_request(format!("unknown harness: {harness}")));
         }
         let nonempty = |s: Option<String>| s.filter(|v| !v.trim().is_empty());
@@ -12967,7 +12949,7 @@ impl command::Command for CreateChatSession {
         let service_tier = nonempty(req.service_tier);
         if permission_mode
             .as_deref()
-            .is_some_and(|mode| local::harness::permission_mode_for(&harness, mode).is_none())
+            .is_some_and(|mode| agents::permission_mode_for(&harness, mode).is_none())
         {
             return Err(bad_request(
                 "invalid permission mode for the selected agent",
@@ -12975,17 +12957,17 @@ impl command::Command for CreateChatSession {
         }
         if service_tier
             .as_deref()
-            .is_some_and(|tier| local::harness::service_tier_for(&harness, tier).is_none())
+            .is_some_and(|tier| agents::service_tier_for(&harness, tier).is_none())
         {
             return Err(bad_request("invalid speed for the selected agent"));
         }
-        if req.plan_mode && !local::harness::supports_command_plan(&harness) {
+        if req.plan_mode && !agents::supports_command_plan(&harness) {
             return Err(bad_request("this agent activates Plan through permissions"));
         }
         if let Some(id) = &req.profile {
-            local::agent_profiles::home(id, &harness).map_err(bad_request)?;
+            agents::profiles::home(id, &harness).map_err(bad_request)?;
         }
-        let model = local::harness::selected_model(
+        let model = agents::selected_model(
             &catalog,
             &harness,
             req.profile.as_deref(),
@@ -13063,9 +13045,9 @@ impl command::Command for ListNativeChats {
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<NativeChats, ApiError> {
         let chats = tokio::task::spawn_blocking(|| {
             let owned = Store::open()?.native_ids_outside(&[])?;
-            Ok::<_, system::error::Error>(local::native_chats::list(
+            Ok::<_, system::error::Error>(agents::native_chats::list(
                 &owned,
-                local::native_chats::LISTING_LIMIT,
+                agents::native_chats::LISTING_LIMIT,
             ))
         })
         .await
@@ -13111,15 +13093,14 @@ impl command::Command for ImportNativeChat {
     ) -> std::result::Result<SessionReply, ApiError> {
         let state = cx.state;
         reject_if_moving(&state)?;
-        if !local::native_chats::is_importable(&req.harness) {
+        if !agents::native_chats::is_importable(&req.harness) {
             return Err(bad_request("that agent's chats cannot be adopted"));
         }
         let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
         let native_model =
-            local::native_chats::selection_model(&catalog, &req.harness, None, &req.native_id)?;
-        let model =
-            local::harness::selected_model(&catalog, &req.harness, None, native_model.as_deref())
-                .map_err(bad_request)?;
+            agents::native_chats::selection_model(&catalog, &req.harness, None, &req.native_id)?;
+        let model = agents::selected_model(&catalog, &req.harness, None, native_model.as_deref())
+            .map_err(bad_request)?;
         let _admission = state.admit_project(&req.project_id)?;
         let session = tokio::task::spawn_blocking(move || {
             local::chat::import_native_chat(
@@ -13183,7 +13164,7 @@ impl command::Command for OpenSideChat {
             .open_side_chat(&parent, req.agent)
             .await
             .map_err(|error| {
-                if error.is::<local::harness::ModelSelectionError>() {
+                if error.is::<agents::ModelSelectionError>() {
                     bad_request(error)
                 } else {
                     ApiError::from(error)
@@ -13325,16 +13306,16 @@ impl command::Command for SetChatConfiguration {
 }
 
 fn check_agent(agent: &store::StoredAgentSelection) -> Result<(), ApiError> {
-    if !local::harness::is_chat_harness(&agent.harness) {
+    if !agents::is_chat_harness(&agent.harness) {
         return Err(bad_request("Choose an available agent"));
     }
     if let Some(profile) = &agent.profile {
-        local::agent_profiles::home(profile, &agent.harness).map_err(bad_request)?;
+        agents::profiles::home(profile, &agent.harness).map_err(bad_request)?;
     }
     if agent
         .permission_mode
         .as_deref()
-        .is_some_and(|mode| local::harness::permission_mode_for(&agent.harness, mode).is_none())
+        .is_some_and(|mode| agents::permission_mode_for(&agent.harness, mode).is_none())
     {
         return Err(bad_request(
             "invalid permission mode for the selected agent",
@@ -13343,7 +13324,7 @@ fn check_agent(agent: &store::StoredAgentSelection) -> Result<(), ApiError> {
     if agent
         .service_tier
         .as_deref()
-        .is_some_and(|tier| local::harness::service_tier_for(&agent.harness, tier).is_none())
+        .is_some_and(|tier| agents::service_tier_for(&agent.harness, tier).is_none())
     {
         return Err(bad_request("invalid speed for the selected agent"));
     }
@@ -13420,7 +13401,7 @@ impl command::Command for UpdateChatSession {
             };
             check_agent(&selection)?;
             let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
-            selection.model = local::harness::selected_model(
+            selection.model = agents::selected_model(
                 &catalog,
                 &selection.harness,
                 selection.profile.as_deref(),
@@ -13486,7 +13467,7 @@ impl command::Command for UpdateChatSession {
                 .ok_or_else(|| not_found("chat session"))?
                 .harness;
             if harness == "claude-code" {
-                local::harness::claude::check_full_access(local::harness::permission_mode_for(
+                agents::claude::check_full_access(agents::permission_mode_for(
                     &harness,
                     &permission_mode,
                 ))
@@ -13537,23 +13518,21 @@ impl command::Command for ChatSubagent {
     const PATH: &'static str = "/api/chat/sessions/{id}/subagent";
     type Path = SessionPath;
     type Input = SubagentQuery;
-    type Output = Option<local::harness::api::WirePart>;
+    type Output = Option<agents::api::WirePart>;
     type Error = ApiError;
 
     async fn handle(
         _: command::Cx,
         SessionPath { id }: SessionPath,
         query: SubagentQuery,
-    ) -> std::result::Result<Option<local::harness::api::WirePart>, ApiError> {
+    ) -> std::result::Result<Option<agents::api::WirePart>, ApiError> {
         let session = Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
         let mut messages = local::chat::list_messages(&id)?;
         let spawn = messages
             .iter_mut()
-            .find_map(|message| {
-                local::harness::api::find_part_mut(&mut message.parts, &query.part_id)
-            })
+            .find_map(|message| agents::api::find_part_mut(&mut message.parts, &query.part_id))
             .ok_or_else(|| not_found("subagent"))?;
         Ok(local::turns::subagent::snapshot(&session, spawn)?)
     }
@@ -13629,7 +13608,7 @@ impl command::Command for CitedChatMessage {
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct ChatMessages {
-    messages: Vec<local::harness::api::WireMessage>,
+    messages: Vec<agents::api::WireMessage>,
     #[schemars(with = "Vec<local::chat::QueuedItem>")]
     queued: Vec<Value>,
     active_leaf_id: Option<String>,
@@ -13720,7 +13699,7 @@ struct SendChatReq {
     #[serde(default)]
     images: Vec<local::chat::attachments::ImageAttachment>,
     #[serde(default)]
-    annotations: Vec<local::harness::api::TextAnnotation>,
+    annotations: Vec<agents::api::TextAnnotation>,
     mode: Option<SendMode>,
 }
 
@@ -13744,7 +13723,7 @@ struct ShellCommandReq {
 
 #[derive(Serialize, schemars::JsonSchema)]
 struct MessageReply {
-    message: local::harness::api::WireMessage,
+    message: agents::api::WireMessage,
 }
 
 struct RunShellCommand;
@@ -13935,7 +13914,7 @@ async fn submit_chat_message(
         check_agent(&agent)?;
         local::chat::switch::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
         let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
-        agent.model = local::harness::selected_model(
+        agent.model = agents::selected_model(
             &catalog,
             &agent.harness,
             agent.profile.as_deref(),
@@ -14549,9 +14528,9 @@ struct RespondReq {
     #[serde(default)]
     note: Option<String>,
     #[serde(default)]
-    annotations: Vec<local::harness::api::TextAnnotation>,
+    annotations: Vec<agents::api::TextAnnotation>,
     #[serde(default)]
-    env: Vec<local::harness::api::EnvAnswer>,
+    env: Vec<agents::api::EnvAnswer>,
 }
 
 fn default_true() -> bool {
@@ -14578,7 +14557,7 @@ impl command::Command for RespondChat {
         reject_if_stopping(&state)?;
         state
             .chat
-            .respond(local::harness::api::PromptAnswer {
+            .respond(agents::api::PromptAnswer {
                 session_id: id,
                 prompt_id: req.prompt_id,
                 approve: req.approve,
@@ -14633,7 +14612,7 @@ struct BridgePermissionReq {
 #[derive(Serialize, schemars::JsonSchema)]
 struct AgentStatusReply {
     running: bool,
-    agents: Vec<local::opencode::AgentStatus>,
+    agents: Vec<agents::opencode::host::AgentStatus>,
 }
 
 struct AgentStatus;

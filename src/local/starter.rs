@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::harness::{OneShot, OneShotQuality};
+use agents::{OneShot, OneShotQuality};
 use store::LocalProject;
 
 const PAPER_PDF: &str = "paper.pdf";
@@ -82,7 +82,7 @@ impl Agent {
 
     pub(crate) fn effective_model(&self) -> Option<&str> {
         let honours =
-            super::harness::chat_harness(&self.harness).is_some_and(|h| h.one_shot_honours_model());
+            agents::chat_harness(&self.harness).is_some_and(|h| h.one_shot_honours_model());
         honours.then_some(self.model.as_deref()).flatten()
     }
 }
@@ -221,7 +221,7 @@ async fn generate_uncached(
     agent: &Agent,
     locale: &str,
 ) -> Option<Vec<StarterPrompt>> {
-    let harness = super::harness::chat_harness(&agent.harness)?;
+    let harness = agents::chat_harness(&agent.harness)?;
     if let Some(paper_id) = paper_id {
         if let Some(text) = paper_text(paper_id).await {
             push(&mut brief, "Paper overview", &head(&text, PAPER_CHARS));
@@ -261,16 +261,13 @@ pub(crate) fn preferred_agent() -> Option<Agent> {
             harness: agent.harness,
             model: agent.model,
         })
-        .filter(|agent| super::harness::is_chat_harness(&agent.harness))
+        .filter(|agent| agents::is_chat_harness(&agent.harness))
 }
 
 pub(crate) async fn resolve_agent(selection: Option<Agent>) -> Option<Agent> {
     if let Some(agent) = selection {
-        return (super::harness::is_chat_harness(&agent.harness)
-            && agent
-                .model
-                .as_deref()
-                .is_some_and(super::harness::concrete_model))
+        return (agents::is_chat_harness(&agent.harness)
+            && agent.model.as_deref().is_some_and(agents::concrete_model))
         .then_some(agent);
     }
     let agent = tokio::task::spawn_blocking(preferred_agent)
@@ -278,20 +275,16 @@ pub(crate) async fn resolve_agent(selection: Option<Agent>) -> Option<Agent> {
         .ok()
         .flatten();
     if let Some(mut agent) = agent {
-        if !super::harness::is_chat_harness(&agent.harness) {
+        if !agents::is_chat_harness(&agent.harness) {
             return None;
         }
-        if agent
-            .model
-            .as_deref()
-            .is_some_and(super::harness::concrete_model)
-        {
+        if agent.model.as_deref().is_some_and(agents::concrete_model) {
             return Some(agent);
         }
-        let info = super::harness::detect_harness(&agent.harness).await?;
+        let info = agents::detect_harness(&agent.harness).await?;
         let mut entries = vec![serde_json::to_value(info).ok()?];
-        entries.extend(crate::local::agent_profiles::entries(&entries).await.ok()?);
-        agent.model = super::harness::selected_model(
+        entries.extend(agents::profiles::entries(&entries).await.ok()?);
+        agent.model = agents::selected_model(
             &serde_json::json!({"harnesses":entries}),
             &agent.harness,
             agent.profile.as_deref(),
@@ -300,7 +293,7 @@ pub(crate) async fn resolve_agent(selection: Option<Agent>) -> Option<Agent> {
         .ok()?;
         return agent.model.is_some().then_some(agent);
     }
-    super::harness::detect_harnesses()
+    agents::detect_harnesses()
         .await
         .into_iter()
         .find(|info| info.default_model.is_some())

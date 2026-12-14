@@ -3,7 +3,6 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc;
 
-use crate::local::harness::api::DeliveryState;
 use crate::local::turns::ctx::TurnCtx;
 use crate::local::turns::slot::{ActiveTurn, SlotHolder, TurnGuard, TurnState};
 use crate::local::turns::steer::{SteerReceiver, TurnSettings};
@@ -12,6 +11,7 @@ use crate::local::turns::targets::{
 };
 use crate::local::turns::{sink, Turns};
 use crate::ui_event::UiEvent;
+use agents::api::DeliveryState;
 use store::Store;
 use system::error::Result;
 use system::now_ms;
@@ -64,7 +64,7 @@ impl Turns {
         }
         let message_id = ctx.assistant.id.clone();
         let active_turn_id = turn_id.clone();
-        if crate::local::harness::supports_steering(&ctx.harness) {
+        if agents::supports_steering(&ctx.harness) {
             let (tx, rx) = mpsc::unbounded_channel();
             let route = self.register_steering(&sid, tx, TurnSettings::of(&ctx));
             ctx.steering = Some(SteerReceiver {
@@ -97,17 +97,17 @@ impl Turns {
             let profile = ctx
                 .profile
                 .as_deref()
-                .map(|id| crate::local::agent_profiles::home(id, &ctx.harness))
+                .map(|id| agents::profiles::home(id, &ctx.harness))
                 .transpose();
             let result = match profile {
-                Err(error) => Err(crate::local::harness::TurnFailure {
+                Err(error) => Err(agents::TurnFailure {
                     kind: "profile_removed",
                     message: error.to_string(),
                     delivery: DeliveryState::NotSent,
                 }),
                 Ok(_) => match sink::session_harness(&ctx.harness, &ctx.session_id) {
                     Some(harness) => sink::run_turn(harness.as_ref(), &mut ctx).await,
-                    None => Err(crate::local::harness::TurnFailure {
+                    None => Err(agents::TurnFailure {
                         kind: "unknown_harness",
                         message: format!("unknown agent: {}", ctx.harness),
                         delivery: DeliveryState::Rejected,
@@ -124,7 +124,7 @@ impl Turns {
                             .unwrap_or_else(|| (error.kind.to_string(), error.message)),
                     )
                 }
-                Ok(crate::local::harness::TurnOutcome::Completed) => ctx.terminal_error.take(),
+                Ok(agents::TurnOutcome::Completed) => ctx.terminal_error.take(),
             };
             let usage_outcome = if failure.is_some() { "failed" } else { "done" };
             let mut limited_until = None;
@@ -155,16 +155,13 @@ impl Turns {
                     .unwrap_or(false);
                 if changed {
                     ctx.push_turn_failure(&kind, message.clone(), action);
-                    if crate::local::harness::failure_cause(&kind, &message)
-                        == Some(crate::local::harness::FailureCause::UsageLimit)
+                    if agents::failure_cause(&kind, &message)
+                        == Some(agents::FailureCause::UsageLimit)
                     {
                         limited_until = ctx
                             .usage_reset_at
                             .or_else(|| {
-                                crate::local::usage::exhausted_until(
-                                    &ctx.harness,
-                                    ctx.profile.as_deref(),
-                                )
+                                agents::usage::exhausted_until(&ctx.harness, ctx.profile.as_deref())
                             })
                             .filter(|reset_at| *reset_at > now_ms())
                             .map(|reset_at| (reset_at, failed_at));
@@ -285,13 +282,13 @@ impl Turns {
         turns: &mut HashMap<String, TurnState>,
         session_id: &str,
         drains: bool,
-        held: Option<&dyn crate::local::harness::api::HeldReply>,
+        held: Option<&dyn agents::api::HeldReply>,
     ) -> SlotHolder {
         let admitting = !self.exiting.load(std::sync::atomic::Ordering::SeqCst)
             && !self.deleting_sessions.lock().unwrap().contains(session_id);
         let next = if drains {
             SlotHolder::Queue
-        } else if admitting && held.is_some_and(crate::local::harness::api::HeldReply::claim) {
+        } else if admitting && held.is_some_and(agents::api::HeldReply::claim) {
             SlotHolder::HeldReply
         } else {
             SlotHolder::None
@@ -315,10 +312,8 @@ impl Turns {
     }
 }
 
-pub(crate) async fn held_reply(
-    session_id: &str,
-) -> Option<Arc<dyn crate::local::harness::api::HeldReply>> {
-    for agent in crate::local::harness::builtin_agents() {
+pub(crate) async fn held_reply(session_id: &str) -> Option<Arc<dyn agents::api::HeldReply>> {
+    for agent in agents::builtin_agents() {
         if let Some(held) = agent.held_reply(session_id).await {
             return Some(held);
         }
@@ -327,7 +322,7 @@ pub(crate) async fn held_reply(
 }
 
 pub(crate) async fn interrupt_background(session_id: &str) -> bool {
-    for agent in crate::local::harness::builtin_agents() {
+    for agent in agents::builtin_agents() {
         if agent.interrupt_background(session_id).await {
             return true;
         }

@@ -5,19 +5,17 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::local::harness::api::{
+use crate::local::turns::compaction::CompactCtx;
+use crate::local::turns::ctx::TurnCtx;
+use crate::local::turns::steer::SteerReceiver;
+use crate::local::turns::{stored_to_wire, Turns};
+use agents::api::{
     CompactInput, ContextUsage, DeliveryState, FlushDue, InterruptOutcome, NativeUsage, OrxMcp,
     OrxTools, PromptAnswer, PromptAnswers, Reconcile, SessionRef, SteerMessage, SteerSource,
     Steering, TokenCounts, TurnInput, TurnSink, UsageEvent, UsageSample, WireMessage, WirePart,
     WirePrompt,
 };
-use crate::local::harness::{
-    Adoption, CompactOutcome, Harness, ResumeAction, TurnFailure, TurnResult,
-};
-use crate::local::turns::compaction::CompactCtx;
-use crate::local::turns::ctx::TurnCtx;
-use crate::local::turns::steer::SteerReceiver;
-use crate::local::turns::{stored_to_wire, Turns};
+use agents::{Adoption, CompactOutcome, Harness, ResumeAction, TurnFailure, TurnResult};
 use remote::keep::KeptHandle;
 use store::{Store, StoredChatMessage, TokenUsage};
 use system::error::{anyhow, Error, Result};
@@ -206,7 +204,7 @@ pub(crate) fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harn
     } else {
         None
     };
-    crate::local::harness::resolve(id, launch)
+    agents::resolve(id, launch)
 }
 
 pub(crate) fn reconcile_interrupted(
@@ -455,7 +453,7 @@ impl TurnSink for TurnCtx {
 
     fn plan_limits_changed(&mut self) {
         let host = self.host.clone();
-        crate::local::usage::observed(&self.harness, self.profile.as_deref(), move || {
+        agents::usage::observed(&self.harness, self.profile.as_deref(), move || {
             host.emit(crate::ui_event::UiEvent::UsageChanged {})
         });
     }

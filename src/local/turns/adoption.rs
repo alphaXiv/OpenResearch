@@ -4,14 +4,14 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::local::harness::api::WireMessage;
-use crate::local::harness::{Adoption, Harness};
 use crate::local::turns::ctx::{turn_ctx_from_stored, TurnCtx};
 use crate::local::turns::restart::materialize_unfinished_turns;
 use crate::local::turns::sink::session_harness;
 use crate::local::turns::slot::{TurnGuard, TurnState};
 use crate::local::turns::{message_event, stored_to_wire, Turns};
 use crate::ui_event::UiEvent;
+use agents::api::WireMessage;
+use agents::{Adoption, Harness};
 use remote::keep::{self, Liveness, Owner, Record};
 use store::{Store, StoredChatTurn};
 use system::error::{anyhow, bail, Result};
