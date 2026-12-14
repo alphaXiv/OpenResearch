@@ -310,6 +310,27 @@
       }
     },
     {
+      "name": "chat.milestone",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/milestone",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/SessionPath"
+      },
+      "input": {
+        "$ref": "#/$defs/MilestoneRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/MilestoneNoted"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.activeRuns",
       "method": "GET",
       "path": "/api/chat/active-runs",
@@ -1228,6 +1249,360 @@
       }
     },
     {
+      "name": "compute.backends",
+      "method": "GET",
+      "path": "/api/compute/backends",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/BackendList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "compute.check",
+      "method": "POST",
+      "path": "/api/compute/{action}",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ComputeActionPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ComputeArgs"
+      },
+      "output": true,
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "compute.configure",
+      "method": "POST",
+      "path": "/api/compute/configure/{backend}",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/BackendPath"
+      },
+      "input": true,
+      "output": true,
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "compute.hosts",
+      "method": "GET",
+      "path": "/api/compute/hosts",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "type": "array",
+        "items": {
+          "$ref": "#/$defs/HostView"
+        }
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "compute.retryHost",
+      "method": "POST",
+      "path": "/api/compute/hosts/{alias}/retry",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/HostAliasPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/HostView"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.archive",
+      "method": "PATCH",
+      "path": "/api/experiments/{id}/archive",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ExperimentPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ArchiveExperimentRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/ArchivedExperiments"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.commitDiff",
+      "method": "GET",
+      "path": "/api/experiments/{id}/commits/{sha}/diff",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/CommitPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/DiffView"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.commits",
+      "method": "GET",
+      "path": "/api/experiments/{id}/commits",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ExperimentPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/CommitList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.create",
+      "method": "POST",
+      "path": "/api/projects/{id}/experiments",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/CreateExperimentReq"
+      },
+      "output": {
+        "$ref": "#/$defs/CreatedExperiment"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.delete",
+      "method": "DELETE",
+      "path": "/api/experiments/{id}",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ExperimentPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/DeletedExperiment"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.diff",
+      "method": "GET",
+      "path": "/api/experiments/{id}/diff",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ExperimentPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/DiffView"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.estimate",
+      "method": "POST",
+      "path": "/api/experiments/{id}/estimate",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ExperimentPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ExpRunArgs"
+      },
+      "output": {
+        "$ref": "#/$defs/Estimated"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.get",
+      "method": "GET",
+      "path": "/api/experiments/{id}",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ExperimentPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ExperimentDetail"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.list",
+      "method": "GET",
+      "path": "/api/projects/{id}/experiments",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ExperimentList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.status",
+      "method": "GET",
+      "path": "/api/experiments/{id}/status",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ExperimentPath"
+      },
+      "input": {
+        "$ref": "#/$defs/StatusQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/StatusView"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.update",
+      "method": "PATCH",
+      "path": "/api/experiments/{id}",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ExperimentPath"
+      },
+      "input": {
+        "$ref": "#/$defs/UpdateExperimentReq"
+      },
+      "output": {
+        "$ref": "#/$defs/UpdatedExperiment"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "experiments.wake",
+      "method": "POST",
+      "path": "/api/experiments/{id}/wake",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ExperimentPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/Woken"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "fileManager",
       "method": "GET",
       "path": "/api/file-manager",
@@ -1689,6 +2064,27 @@
       },
       "output": {
         "$ref": "#/$defs/HealthOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "instances.list",
+      "method": "GET",
+      "path": "/api/instances",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/InstanceList"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -2994,6 +3390,532 @@
       }
     },
     {
+      "name": "remote.addHost",
+      "method": "POST",
+      "path": "/api/remote/hosts",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/AddRemoteHostReq"
+      },
+      "output": {
+        "$ref": "#/$defs/HostAdded"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "remote.createSession",
+      "method": "POST",
+      "path": "/api/remote/sessions",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/CreateRemoteSessionReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OpenedSession"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "remote.disconnect",
+      "method": "POST",
+      "path": "/api/remote/sessions/{id}/disconnect",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/RemoteSessionPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "remote.hosts",
+      "method": "GET",
+      "path": "/api/remote/hosts",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RemoteHosts"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "remote.reconnect",
+      "method": "POST",
+      "path": "/api/remote/sessions/{id}/reconnect",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/RemoteSessionPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "remote.removeHost",
+      "method": "DELETE",
+      "path": "/api/remote/hosts/{host}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/HostPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "remote.session",
+      "method": "GET",
+      "path": "/api/remote/sessions/{id}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/RemoteSessionPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "remote.sessions",
+      "method": "GET",
+      "path": "/api/remote/sessions",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RemoteSessions"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "remote.update",
+      "method": "POST",
+      "path": "/api/remote/sessions/{id}/update",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/RemoteSessionPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RemoteSessionInfo"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "remote.updateHost",
+      "method": "PUT",
+      "path": "/api/remote/hosts/{host}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/HostPath"
+      },
+      "input": {
+        "$ref": "#/$defs/AddSshHostReq"
+      },
+      "output": {
+        "$ref": "#/$defs/RemoteHostUpdated"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.abandon",
+      "method": "POST",
+      "path": "/api/runs/{id}/abandon",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ApiRun"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.byProject",
+      "method": "GET",
+      "path": "/api/projects/{id}/runs",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ProjectRunsQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectRunList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.cancel",
+      "method": "POST",
+      "path": "/api/runs/{id}/cancel",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/CancelRunReq"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "output": {
+        "$ref": "#/$defs/CancelledRun"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.cleanup",
+      "method": "POST",
+      "path": "/api/runs/{id}/cleanup",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": true,
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.create",
+      "method": "POST",
+      "path": "/api/runs",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/ExpRunArgs"
+      },
+      "output": {
+        "$ref": "#/$defs/LaunchedRun"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.diff",
+      "method": "GET",
+      "path": "/api/runs/{id}/diff",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/DiffView"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.flag",
+      "method": "POST",
+      "path": "/api/runs/{id}/flag",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "$ref": "#/$defs/FlagRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/FlagChosen"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.get",
+      "method": "GET",
+      "path": "/api/runs/{id}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RunView"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.list",
+      "method": "GET",
+      "path": "/api/runs",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/Filter"
+      },
+      "output": {
+        "$ref": "#/$defs/RunRows"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.log",
+      "method": "GET",
+      "path": "/api/runs/{id}/log",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "$ref": "#/$defs/LogQuery"
+      },
+      "output": true,
+      "error": {
+        "$ref": "#/$defs/RunError"
+      }
+    },
+    {
+      "name": "runs.logs",
+      "method": "GET",
+      "path": "/api/runs/{id}/logs",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "$ref": "#/$defs/LogsQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/LogChunk"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.look",
+      "method": "POST",
+      "path": "/api/runs/{id}/look",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": true,
+      "error": {
+        "$ref": "#/$defs/RunError"
+      }
+    },
+    {
+      "name": "runs.readLog",
+      "method": "POST",
+      "path": "/api/runs/{id}/log/read",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.revise",
+      "method": "POST",
+      "path": "/api/runs/{id}/revise",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ReviseRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/Revised"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "runs.tensorboard",
+      "method": "GET",
+      "path": "/api/runs/{id}/tensorboard",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/RunPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RunDir"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "search",
       "method": "GET",
       "path": "/api/search",
@@ -3009,6 +3931,48 @@
       },
       "output": {
         "$ref": "#/$defs/SearchPage"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.addOpenresearchSshKey",
+      "method": "POST",
+      "path": "/api/settings/openresearch/ssh-key",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.addSshHost",
+      "method": "POST",
+      "path": "/api/settings/ssh/hosts",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/AddSshHostReq"
+      },
+      "output": {
+        "$ref": "#/$defs/HostAdded"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -3051,6 +4015,27 @@
       },
       "output": {
         "$ref": "#/$defs/BugReportSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.compute",
+      "method": "GET",
+      "path": "/api/settings/compute",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/ComputeSettingsQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/ComputeSettings"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -3225,6 +4210,48 @@
       }
     },
     {
+      "name": "settings.hf",
+      "method": "GET",
+      "path": "/api/settings/hf",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/HfSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.k8s",
+      "method": "GET",
+      "path": "/api/settings/k8s",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/K8sSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.litSources.get",
       "method": "GET",
       "path": "/api/settings/lit-sources",
@@ -3267,6 +4294,48 @@
       }
     },
     {
+      "name": "settings.local",
+      "method": "GET",
+      "path": "/api/settings/local",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/LocalHardware"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.modal",
+      "method": "GET",
+      "path": "/api/settings/modal",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ModalSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.network",
       "method": "GET",
       "path": "/api/settings/network",
@@ -3282,6 +4351,27 @@
       },
       "output": {
         "$ref": "#/$defs/PublicNetwork"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.openresearch",
+      "method": "GET",
+      "path": "/api/settings/openresearch",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OpenResearchSettings"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -3372,6 +4462,489 @@
       }
     },
     {
+      "name": "settings.ray",
+      "method": "GET",
+      "path": "/api/settings/ray",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RaySettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.rayPreflight",
+      "method": "POST",
+      "path": "/api/settings/ray/preflight",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/RayPreflightReq"
+      },
+      "output": {
+        "$ref": "#/$defs/RayPreflight"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.removeSshHost",
+      "method": "DELETE",
+      "path": "/api/settings/ssh/hosts/{host}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/HostPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.runEngine",
+      "method": "GET",
+      "path": "/api/settings/run-engine",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RunEngine"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.saveSsh",
+      "method": "POST",
+      "path": "/api/settings/ssh",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SaveSshSettingsReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.saveSshConfig",
+      "method": "PUT",
+      "path": "/api/settings/ssh/config",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SaveSshConfigReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.setComputeDefault",
+      "method": "POST",
+      "path": "/api/settings/compute/default",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetComputeDefaultReq"
+      },
+      "output": {
+        "$ref": "#/$defs/ComputeSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.setHf",
+      "method": "POST",
+      "path": "/api/settings/hf",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetHfTokenReq"
+      },
+      "output": {
+        "$ref": "#/$defs/HfSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.setHfNamespace",
+      "method": "POST",
+      "path": "/api/settings/hf/namespace",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetHfNamespaceReq"
+      },
+      "output": {
+        "$ref": "#/$defs/HfSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.setK8s",
+      "method": "POST",
+      "path": "/api/settings/k8s",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetK8sSettingsReq"
+      },
+      "output": {
+        "$ref": "#/$defs/K8sSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.setModal",
+      "method": "POST",
+      "path": "/api/settings/modal",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetModalTokenReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SavedModalToken"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.setRay",
+      "method": "POST",
+      "path": "/api/settings/ray",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetRaySettingsReq"
+      },
+      "output": {
+        "$ref": "#/$defs/RaySettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.setRunEngine",
+      "method": "POST",
+      "path": "/api/settings/run-engine",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RunEngine"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.setSlurm",
+      "method": "POST",
+      "path": "/api/settings/slurm",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetSlurmSettingsReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SlurmSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/SlurmSaveError"
+      }
+    },
+    {
+      "name": "settings.setTinker",
+      "method": "POST",
+      "path": "/api/settings/tinker",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetTinkerKeyReq"
+      },
+      "output": {
+        "$ref": "#/$defs/TinkerSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.setVercel",
+      "method": "POST",
+      "path": "/api/settings/vercel",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetVercelReq"
+      },
+      "output": {
+        "$ref": "#/$defs/VercelSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.slurm",
+      "method": "GET",
+      "path": "/api/settings/slurm",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/SlurmSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.slurmPreflight",
+      "method": "POST",
+      "path": "/api/settings/slurm/preflight",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SlurmPreflightReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SlurmPreflight"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.ssh",
+      "method": "GET",
+      "path": "/api/settings/ssh",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/SshSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.sshConfig",
+      "method": "GET",
+      "path": "/api/settings/ssh/config",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/SshConfigFile"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.sshDefault",
+      "method": "POST",
+      "path": "/api/settings/ssh/default",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SaveSshDefaultReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.sshMaster",
+      "method": "GET",
+      "path": "/api/settings/ssh/master",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SshPreflightReq"
+      },
+      "output": {
+        "$ref": "#/$defs/MasterStatus"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.sshPreflight",
+      "method": "POST",
+      "path": "/api/settings/ssh/preflight",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SshPreflightReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SshPreflight"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.telemetry.get",
       "method": "GET",
       "path": "/api/settings/telemetry",
@@ -3414,6 +4987,27 @@
       }
     },
     {
+      "name": "settings.tinker",
+      "method": "GET",
+      "path": "/api/settings/tinker",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/TinkerSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.uiState.get",
       "method": "GET",
       "path": "/api/settings/ui-state",
@@ -3450,6 +5044,48 @@
       },
       "output": {
         "$ref": "#/$defs/StoredUiState"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.vercel",
+      "method": "GET",
+      "path": "/api/settings/vercel",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/VercelSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.vercelScopes",
+      "method": "POST",
+      "path": "/api/settings/vercel/scopes",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/VercelScopesReq"
+      },
+      "output": {
+        "$ref": "#/$defs/VercelScopes"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -3513,6 +5149,27 @@
       },
       "output": {
         "$ref": "#/$defs/SkillList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "sshService.activeRuns",
+      "method": "GET",
+      "path": "/api/ssh-service/active-runs",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ActiveRuns"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -4288,6 +5945,24 @@
         "executable"
       ]
     },
+    "ActiveRuns": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "runs": {
+          "type": "array",
+          "items": true,
+          "default": []
+        }
+      },
+      "required": [
+        "count"
+      ]
+    },
     "AddProvider": {
       "type": "object",
       "properties": {
@@ -4306,6 +5981,32 @@
         "provider",
         "apiKey",
         "name"
+      ]
+    },
+    "AddRemoteHostReq": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "keepMatched": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "command",
+        "keepMatched"
+      ]
+    },
+    "AddSshHostReq": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command"
       ]
     },
     "AgentKeyPath": {
@@ -4532,6 +6233,196 @@
         "error"
       ]
     },
+    "ApiRun": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "experimentId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "commitSha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resultMarkdown": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "startedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "exitCode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "contact": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Contact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelling": {
+          "type": "boolean"
+        },
+        "cancelError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cancelUnconfirmed": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "waitingReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cancelReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "endedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "logError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "backend": true,
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lostReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "noticeError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chatSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logCollection": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logCollectionError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "monitor": true,
+        "outcome": true
+      },
+      "required": [
+        "id",
+        "experimentId",
+        "status",
+        "updatedAt",
+        "cancelling",
+        "createdAt",
+        "projectId",
+        "backend"
+      ]
+    },
+    "ArchiveExperimentRequest": {
+      "type": "object",
+      "properties": {
+        "direction": {
+          "type": "string"
+        },
+        "archived": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "direction",
+        "archived"
+      ]
+    },
+    "ArchivedExperiments": {
+      "type": "object",
+      "properties": {
+        "ids": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "ids"
+      ]
+    },
     "ArtifactEntry": {
       "type": "object",
       "properties": {
@@ -4622,6 +6513,31 @@
         "truncated"
       ]
     },
+    "BackendList": {
+      "type": "object",
+      "properties": {
+        "backends": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Capabilities"
+          }
+        }
+      },
+      "required": [
+        "backends"
+      ]
+    },
+    "BackendPath": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "backend"
+      ]
+    },
     "BackendSpend": {
       "type": "object",
       "properties": {
@@ -4707,6 +6623,82 @@
           "format": "int64"
         }
       }
+    },
+    "CancelRunReq": {
+      "type": "object",
+      "properties": {
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "CancelledRun": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "alreadyTerminal": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "ok",
+            "alreadyTerminal"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "run": {
+              "$ref": "#/$defs/ApiRun"
+            }
+          },
+          "required": [
+            "ok",
+            "run"
+          ]
+        }
+      ]
+    },
+    "Capabilities": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "remote": {
+          "type": "boolean"
+        },
+        "flavors": {
+          "type": "boolean"
+        },
+        "requiresFlavor": {
+          "type": "boolean"
+        },
+        "sourceTransport": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "remote",
+        "flavors",
+        "requiresFlavor",
+        "sourceTransport"
+      ]
     },
     "Changes": {
       "type": "object",
@@ -5123,6 +7115,55 @@
         }
       }
     },
+    "Commit": {
+      "type": "object",
+      "properties": {
+        "sha": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "committedAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "sha",
+        "subject",
+        "committedAt"
+      ]
+    },
+    "CommitList": {
+      "type": "object",
+      "properties": {
+        "commits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Commit"
+          }
+        }
+      },
+      "required": [
+        "commits"
+      ]
+    },
+    "CommitPath": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "sha": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "sha"
+      ]
+    },
     "CompileLatexReq": {
       "type": "object",
       "properties": {
@@ -5203,6 +7244,69 @@
         "harness"
       ]
     },
+    "ComputeActionPath": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "action"
+      ]
+    },
+    "ComputeArgs": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "container": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "noContainer": {
+          "type": "boolean",
+          "default": false
+        },
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "callerPythonOverrides": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PromptEndpoint"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "ComputeDefault": {
       "type": "object",
       "properties": {
@@ -5218,6 +7322,122 @@
       },
       "required": [
         "backend"
+      ]
+    },
+    "ComputeSettings": {
+      "type": "object",
+      "properties": {
+        "defaultBackend": {
+          "type": "string"
+        },
+        "defaultFlavor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "configuredDefaultBackend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "configuredDefaultFlavor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ComputeTarget"
+          }
+        },
+        "projectDefault": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComputeDefault"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "projectSlurm": {
+          "$ref": "#/$defs/SlurmDefaults"
+        },
+        "projectK8sNamespace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "$ref": "#/$defs/ProjectRef"
+        }
+      },
+      "required": [
+        "defaultBackend",
+        "targets"
+      ]
+    },
+    "ComputeSettingsQuery": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ComputeTarget": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "configured": {
+          "type": "boolean"
+        },
+        "fromEnvironmentTab": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "unverified": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "signedIn": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "summary": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "disabledReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "configured",
+        "summary",
+        "enabled"
       ]
     },
     "Connect": {
@@ -5263,6 +7483,129 @@
       "required": [
         "model",
         "created"
+      ]
+    },
+    "Contact": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "live"
+            }
+          },
+          "required": [
+            "type"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "since": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "cause": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "unreachable"
+            }
+          },
+          "required": [
+            "type",
+            "since",
+            "cause"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "since": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "cause": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "needs_auth"
+            }
+          },
+          "required": [
+            "type",
+            "since",
+            "cause"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "since": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "detail": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string",
+              "const": "unreconciled"
+            }
+          },
+          "required": [
+            "type",
+            "since",
+            "detail"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "since": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "count": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "type": {
+              "type": "string",
+              "const": "stopping"
+            }
+          },
+          "required": [
+            "type",
+            "since",
+            "count"
+          ]
+        }
+      ]
+    },
+    "ContainerCheck": {
+      "type": "object",
+      "properties": {
+        "reference": {
+          "type": "string"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reference",
+        "ready"
       ]
     },
     "ContextUsage": {
@@ -5457,6 +7800,39 @@
         "projectId"
       ]
     },
+    "CreateExperimentReq": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "baseline": {
+          "type": "boolean",
+          "default": false
+        },
+        "runCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "title"
+      ]
+    },
     "CreatePostBody": {
       "type": "object",
       "properties": {
@@ -5553,6 +7929,24 @@
         "path"
       ]
     },
+    "CreateRemoteSessionReq": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "uiPreferences": {
+          "$ref": "#/$defs/RemoteUiPreferences",
+          "default": {
+            "theme": null,
+            "locale": null
+          }
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
     "CreateSwarmBody": {
       "type": "object",
       "properties": {
@@ -5596,6 +7990,32 @@
       },
       "required": [
         "goal"
+      ]
+    },
+    "CreatedExperiment": {
+      "type": "object",
+      "properties": {
+        "experiment": {
+          "$ref": "#/$defs/LocalExperiment"
+        },
+        "defaultedParent": {
+          "type": "boolean"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "experiment",
+        "defaultedParent",
+        "warnings",
+        "repo"
       ]
     },
     "CreatedId": {
@@ -5781,6 +8201,33 @@
         }
       }
     },
+    "DeletedExperiment": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "branchCommit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "experiment": {
+          "$ref": "#/$defs/LocalExperiment"
+        },
+        "runs": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "ok",
+        "experiment",
+        "runs"
+      ]
+    },
     "DemoSelection": {
       "type": "object",
       "properties": {
@@ -5814,6 +8261,33 @@
       },
       "required": [
         "harness"
+      ]
+    },
+    "DiffView": {
+      "type": "object",
+      "properties": {
+        "diff": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "bytesRead": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "byteLimit": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "diff",
+        "truncated",
+        "bytesRead",
+        "byteLimit"
       ]
     },
     "DiscoveredModels": {
@@ -6183,6 +8657,257 @@
         }
       ]
     },
+    "Estimated": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "ExpRunArgs": {
+      "type": "object",
+      "properties": {
+        "experimentId": {
+          "type": "string"
+        },
+        "disk": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "description": "Disk in GB for a `--backend openresearch` instance (default 100)."
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Provider for a `--backend openresearch` GPU flavor. When omitted, the\ncheapest qualified offer is selected."
+        },
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "orx-supervised executor: `hf` (Hugging Face Jobs,\nbilled to your HF account), `modal` (a Modal Sandbox on your own Modal\naccount, billed per second), `k8s` (a Job on your own Kubernetes\ncluster), `ssh` (a detached process on one of your own boxes), `slurm`\n(a batch job on your Slurm cluster, submitted via its login node),\n`ray` (a job on your Ray cluster, via the Ray Jobs API), `vercel` (a\nCPU-only Vercel Sandbox microVM on your own Vercel project), `openresearch`\n(an ephemeral OpenResearch GPU/CPU box billed to your org; needs\n`orx login`), `tinker` (a local controller using remote Tinker model\ncompute), or `local` (a detached process on this machine). k8s,\nssh, slurm, ray, openresearch, tinker, and local are local\nexperiments only. The run engine in the OpenResearch server submits\nthe job and records its status and logs locally. Omitted on a local experiment: launches on\nthe configured default compute target, if set."
+        },
+        "flavor": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Hardware flavor. With `--backend hf`: t4-small, a10g-small, a100-large,\nh200, … With `--backend modal`: a Modal GPU (t4, l4, a10g, a100,\na100-80gb, l40s, h100, h200, or e.g. h100:2) or cpu/cpu-large. With\n`--backend slurm`: a GPU request as a GRES spec (h100:2 → --gres=gpu:h100:2;\nplain `gpu` → one GPU; `cpu` → none; omitted uses the default flavor, if\nthe default backend is slurm, else none). With `--backend ray`: optional\nentrypoint resources (`cpu:2`, `gpu:1`, `gpu:1,mem:8GiB`; omit to reserve\nnothing). With `--backend vercel`: optional vCPUs (cpu = 2, cpu-<n> or\n<n>: 1 or an even number up to 32; 2 GB memory each; plans cap this at\n4 on Hobby, 8 on Pro, and 32 on Enterprise). With `--backend openresearch`: a GPU id from `orx compute`\n(h100_sxm, or h100_sxm:2 for two) or a CPU flavor (cpu5c/cpu5g/cpu5m, or\ncpu5c:32 for the vCPU tier). Not used by k8s (see --manifest) or ssh\n(see --host)."
+        },
+        "org": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The org to bill the box to (with `--backend openresearch`). Omit when\nyou belong to exactly one org."
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The ~/.ssh/config host alias (SSH defaults to its saved default host), or the\ncluster login node (with `--backend slurm`; defaults to the slurm\nsettings' host)."
+        },
+        "container": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Existing running Docker container on the SSH host (name or ID)."
+        },
+        "noContainer": {
+          "type": "boolean",
+          "description": "Run directly on the SSH host, overriding its saved container.",
+          "default": false
+        },
+        "manifest": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Repo-relative path to the k8s manifest on the experiment branch (with\n`--backend k8s`; default .orx/k8s.yaml). The manifest declares the run's\nresources — image, GPUs, topology — and orx injects the run script, env\nSecret, labels, and a default timeout. See `orx skill` for the contract."
+        },
+        "image": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Docker image for the job (with `--backend hf/modal`). Defaults to\npython:3.12 on CPU flavors, a CUDA pytorch image otherwise. With\n`--backend vercel`, a Vercel Container Registry image (default\nvercel/sandbox/python:3.14). With\n`--backend k8s`, set the image in the manifest instead."
+        },
+        "timeout": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Job timeout (with `--backend hf/modal/vercel/k8s/slurm/openresearch`): 90s,\n30m, 4h, 1d. Default 4h (HF's own default is only 30 minutes; Vercel\ndefaults to 40m on Hobby so a 45-minute session still includes 5 minutes\nto read logs and the exit status, and caps a session at 24h otherwise). With\n`--backend k8s` it counts from the run's start, excluding the wait for a\nnode or image, unless the manifest sets activeDeadlineSeconds. With `--backend slurm` it becomes `#SBATCH --time=` and\nhas no 4h default — unset falls back to the slurm settings, then the\ncluster's own limit. With `--backend openresearch` it bounds the run's\nwall clock on the box (the box itself is deleted when the run ends).\nNot supported with `--backend ray` (Ray Jobs have no time limit)."
+        },
+        "cpus": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "description": "Cores for the job (with `--backend slurm`): `#SBATCH --cpus-per-task=`.\nOmitted falls back to the slurm settings, then the partition default —\nwhich on many clusters is a single core, whatever the GPU request."
+        },
+        "mem": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Host memory for the job (with `--backend slurm`): `#SBATCH --mem=`, in\nSlurm's own syntax (64G, 4000M, or a bare number for megabytes).\nOmitted falls back to the slurm settings, then the partition default,\nwhich is usually `DefMemPerCPU` × the core count — so raising `--cpus`\nraises memory with it."
+        },
+        "partition": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Slurm partition for this run; overrides the saved default. Accepts comma-separated names."
+        },
+        "qos": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Slurm quality of service for this run (`#SBATCH --qos=`); overrides the saved default."
+        },
+        "nodelist": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Slurm nodes to run on (`#SBATCH --nodelist=`), e.g. node[01-04]."
+        },
+        "constraint": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Slurm node features to require (`#SBATCH --constraint=`), e.g. a100&ib."
+        },
+        "exclude": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Slurm nodes to avoid (`#SBATCH --exclude=`), e.g. node07."
+        },
+        "sbatchArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "An extra `#SBATCH` line for this run, such as --sbatch-arg='--rsc g=1'; repeatable,\nwritten after the saved ones. Options orx writes itself are refused.",
+          "default": []
+        },
+        "force": {
+          "type": "boolean",
+          "description": "Launch even when another run is already in flight for this experiment.",
+          "default": false
+        },
+        "invocationContext": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agentOrigin": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The native agent CLI whose shell ran `orx exp run`, read once in that process."
+        },
+        "codexThreadId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The Codex thread whose turn ran `orx exp run`, read once in that process.",
+          "default": null
+        },
+        "callerConfigDir": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The caller's compute settings, which must be the server's.",
+          "default": null
+        },
+        "callerPythonOverrides": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "The caller's interpreter overrides (`ORX_MODAL_PYTHON`, …), which must be the server's.",
+          "default": {}
+        },
+        "callerComputeSettings": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": "What the caller's config dir sets for this backend; absent from an orx that sends only\nthe dir.",
+          "default": null
+        }
+      },
+      "required": [
+        "experimentId"
+      ]
+    },
+    "ExperimentDetail": {
+      "type": "object",
+      "properties": {
+        "experiment": {
+          "$ref": "#/$defs/LocalExperiment"
+        }
+      },
+      "required": [
+        "experiment"
+      ]
+    },
+    "ExperimentList": {
+      "type": "object",
+      "properties": {
+        "experiments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LocalExperiment"
+          }
+        },
+        "project": true
+      },
+      "required": [
+        "experiments",
+        "project"
+      ]
+    },
+    "ExperimentPath": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
     "ExperimentView": {
       "type": "string",
       "enum": [
@@ -6310,6 +9035,77 @@
       "enum": [
         "files",
         "changes"
+      ]
+    },
+    "Filter": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "experiment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "run": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "wait": {
+          "type": "boolean",
+          "default": false
+        },
+        "follow": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "FlagChosen": {
+      "type": "object",
+      "properties": {
+        "flag": true,
+        "run": {
+          "$ref": "#/$defs/ApiRun"
+        }
+      },
+      "required": [
+        "flag",
+        "run"
+      ]
+    },
+    "FlagRequest": {
+      "type": "object",
+      "properties": {
+        "flagId": {
+          "type": "string"
+        },
+        "choice": {
+          "type": "string"
+        },
+        "requestId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "flagId",
+        "choice"
       ]
     },
     "ForkChatReq": {
@@ -6487,6 +9283,25 @@
         "experimentsView"
       ]
     },
+    "Gpu": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "memMib": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
     "HarnessAuthState": {
       "type": "string",
       "enum": [
@@ -6552,6 +9367,88 @@
         "dashboardProtocol"
       ]
     },
+    "HfSettings": {
+      "type": "object",
+      "properties": {
+        "configured": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maskedToken": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "validationStatus": {
+          "type": "string"
+        },
+        "validationError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "username": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "jobsWrite": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sourceStaging": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sourceStagingError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "namespaceSource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "namespaceError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "orgs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OrgSummary"
+          }
+        }
+      },
+      "required": [
+        "configured",
+        "validationStatus",
+        "orgs"
+      ]
+    },
     "HomeView": {
       "type": "string",
       "enum": [
@@ -6559,6 +9456,103 @@
         "files",
         "artifacts",
         "terminal"
+      ]
+    },
+    "HostAdded": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
+    "HostAliasPath": {
+      "type": "object",
+      "properties": {
+        "alias": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "alias"
+      ]
+    },
+    "HostClassName": {
+      "type": "string",
+      "enum": [
+        "key",
+        "interactive"
+      ]
+    },
+    "HostPath": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
+    "HostStatus": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "connecting",
+        "live",
+        "backoff",
+        "needs_auth"
+      ]
+    },
+    "HostView": {
+      "type": "object",
+      "properties": {
+        "alias": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/HostStatus"
+        },
+        "class": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HostClassName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sinceMs": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "nextRetryMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "alias",
+        "root",
+        "status",
+        "sinceMs"
       ]
     },
     "ImageAttachment": {
@@ -6671,8 +9665,253 @@
         "alreadyCurrent"
       ]
     },
+    "Instance": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "experimentId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "commitSha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resultMarkdown": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "startedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "exitCode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "contact": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Contact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "cancelling": {
+          "type": "boolean"
+        },
+        "cancelError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cancelUnconfirmed": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "waitingReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cancelReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "endedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "logError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "backend": true,
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lostReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "noticeError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chatSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logCollection": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "logCollectionError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "monitor": true,
+        "outcome": true,
+        "projectName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "experimentId",
+        "status",
+        "updatedAt",
+        "cancelling",
+        "createdAt",
+        "projectId",
+        "backend"
+      ]
+    },
+    "InstanceList": {
+      "type": "object",
+      "properties": {
+        "instances": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Instance"
+          }
+        }
+      },
+      "required": [
+        "instances"
+      ]
+    },
     "InvocationRecorded": {
       "type": "object"
+    },
+    "K8sSettings": {
+      "type": "object",
+      "properties": {
+        "configured": {
+          "type": "boolean"
+        },
+        "contexts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "currentContext": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "context": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "preflight": {
+          "$ref": "#/$defs/Preflight"
+        }
+      },
+      "required": [
+        "configured",
+        "contexts",
+        "namespace",
+        "preflight"
+      ]
+    },
+    "KeyStatus": {
+      "type": "string",
+      "enum": [
+        "missing",
+        "valid",
+        "invalid",
+        "billingRequired"
+      ]
+    },
+    "KeyToAdd": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
     },
     "LatexCompiled": {
       "type": "object",
@@ -6779,6 +10018,34 @@
         "templates"
       ]
     },
+    "LaunchedRun": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/ApiRun"
+        },
+        "backend": {
+          "type": "string"
+        },
+        "warnings": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "demoRunLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "run",
+        "backend",
+        "warnings"
+      ]
+    },
     "LimitTimerReq": {
       "type": "object",
       "properties": {
@@ -6827,6 +10094,212 @@
         "biorxiv",
         "pubmed"
       ]
+    },
+    "LocalExperiment": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "parentExperimentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "slug": {
+          "type": "string"
+        },
+        "branchName": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runCommand": {
+          "type": "string"
+        },
+        "agentStatus": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "chatSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "archived": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "slug",
+        "branchName",
+        "runCommand",
+        "agentStatus",
+        "createdAt",
+        "updatedAt",
+        "archived"
+      ]
+    },
+    "LocalHardware": {
+      "type": "object",
+      "properties": {
+        "hostname": {
+          "type": "string"
+        },
+        "os": {
+          "type": "string"
+        },
+        "arch": {
+          "type": "string"
+        },
+        "chip": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "osName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "laptop": {
+          "type": "boolean"
+        },
+        "cpuCount": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "memBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "gpus": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Gpu"
+          }
+        }
+      },
+      "required": [
+        "hostname",
+        "os",
+        "arch",
+        "laptop",
+        "cpuCount",
+        "gpus"
+      ]
+    },
+    "LogChunk": {
+      "type": "object",
+      "properties": {
+        "generation": {
+          "type": "string"
+        },
+        "offset": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "dataBase64": {
+          "type": "string"
+        },
+        "nextCursor": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "eof": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "generation",
+        "offset",
+        "dataBase64",
+        "nextCursor",
+        "eof"
+      ]
+    },
+    "LogQuery": {
+      "type": "object",
+      "properties": {
+        "start": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "end": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "ident": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "start",
+        "end"
+      ]
+    },
+    "LogsQuery": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "generation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "ManageFileReq": {
       "type": "object",
@@ -6880,6 +10353,17 @@
       },
       "required": [
         "postId"
+      ]
+    },
+    "MasterStatus": {
+      "type": "object",
+      "properties": {
+        "running": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "running"
       ]
     },
     "MemberFailing": {
@@ -7038,6 +10522,80 @@
       "required": [
         "report",
         "target"
+      ]
+    },
+    "MilestoneNoted": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "noted": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "noted"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "noted": {
+              "type": "boolean"
+            },
+            "why": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "noted",
+            "why"
+          ]
+        }
+      ]
+    },
+    "MilestoneRequest": {
+      "type": "object",
+      "properties": {
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "note"
+      ]
+    },
+    "ModalSettings": {
+      "type": "object",
+      "properties": {
+        "tokenConfigured": {
+          "type": "boolean"
+        },
+        "tokenSource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maskedTokenId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maskedTokenSecret": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "processEnv": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "tokenConfigured",
+        "processEnv"
       ]
     },
     "ModelFeed": {
@@ -7379,6 +10937,16 @@
         }
       ]
     },
+    "OpenResearchSettings": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SignedOut"
+        },
+        {
+          "$ref": "#/$defs/SignedIn"
+        }
+      ]
+    },
     "OpenSideChatReq": {
       "type": "object",
       "properties": {
@@ -7393,6 +10961,77 @@
           ]
         }
       }
+    },
+    "OpenedSession": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "user": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RemoteSessionStatus"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "buildId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gatewayUrl": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repairCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installPaths": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RemoteInstallPathsInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uiPreferences": {
+          "$ref": "#/$defs/RemoteUiPreferences"
+        },
+        "canStartNewHost": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "host",
+        "status",
+        "gatewayUrl",
+        "uiPreferences",
+        "canStartNewHost"
+      ]
     },
     "Operation": {
       "type": "object",
@@ -7424,6 +11063,38 @@
       "required": [
         "phase",
         "bytes"
+      ]
+    },
+    "OrgSummary": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "plan": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "canPay": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name"
       ]
     },
     "OrxKind": {
@@ -8233,6 +11904,35 @@
         "post"
       ]
     },
+    "Preflight": {
+      "type": "object",
+      "properties": {
+        "kubectlFound": {
+          "type": "boolean"
+        },
+        "reachable": {
+          "type": "boolean"
+        },
+        "canCreateJobs": {
+          "type": "boolean"
+        },
+        "canPatchJobs": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "kubectlFound",
+        "reachable",
+        "canCreateJobs",
+        "canPatchJobs"
+      ]
+    },
     "PrewarmStarterPromptsReq": {
       "type": "object",
       "properties": {
@@ -8305,6 +12005,21 @@
         "paperId"
       ],
       "additionalProperties": true
+    },
+    "Project": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
     },
     "ProjectActivity": {
       "type": "object",
@@ -8635,6 +12350,21 @@
         }
       }
     },
+    "ProjectRef": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
     "ProjectRepoPreviewQuery": {
       "type": "object",
       "properties": {
@@ -8644,6 +12374,32 @@
       },
       "required": [
         "name"
+      ]
+    },
+    "ProjectRunList": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApiRun"
+          }
+        },
+        "experimentTitles": {
+          "type": "object",
+          "additionalProperties": true
+        },
+        "stages": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "runs",
+        "experimentTitles"
       ]
     },
     "ProjectRuns": {
@@ -8675,6 +12431,21 @@
         "project",
         "runs"
       ]
+    },
+    "ProjectRunsQuery": {
+      "type": "object",
+      "properties": {
+        "experiment": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "stages": {
+          "type": "boolean",
+          "default": false
+        }
+      }
     },
     "ProjectSettings": {
       "type": "object",
@@ -8887,6 +12658,24 @@
         "git"
       ]
     },
+    "PromptEndpoint": {
+      "type": "object",
+      "properties": {
+        "port": {
+          "type": "integer",
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "port",
+        "token"
+      ]
+    },
     "PublicNetwork": {
       "type": "object",
       "properties": {
@@ -9044,6 +12833,65 @@
         "steered"
       ]
     },
+    "RayPreflight": {
+      "type": "object",
+      "properties": {
+        "reachable": {
+          "type": "boolean"
+        },
+        "address": {
+          "type": "string"
+        },
+        "rayVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reachable",
+        "address"
+      ]
+    },
+    "RayPreflightReq": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "RaySettings": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resolvedAddress": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "resolvedAddress",
+        "source"
+      ]
+    },
     "RecoverChatReq": {
       "type": "object",
       "properties": {
@@ -9095,6 +12943,179 @@
         "stable",
         "canary"
       ]
+    },
+    "RemoteHostUpdated": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "host",
+        "changed"
+      ]
+    },
+    "RemoteHosts": {
+      "type": "object",
+      "properties": {
+        "hosts": {
+          "type": "array",
+          "items": true
+        }
+      },
+      "required": [
+        "hosts"
+      ]
+    },
+    "RemoteInstallPathsInfo": {
+      "type": "object",
+      "properties": {
+        "binary": {
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "cache": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "binary",
+        "database",
+        "cache"
+      ]
+    },
+    "RemoteSessionInfo": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "user": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/$defs/RemoteSessionStatus"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "buildId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gatewayUrl": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repairCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installPaths": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RemoteInstallPathsInfo"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uiPreferences": {
+          "$ref": "#/$defs/RemoteUiPreferences"
+        },
+        "canStartNewHost": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "host",
+        "status",
+        "gatewayUrl",
+        "uiPreferences",
+        "canStartNewHost"
+      ]
+    },
+    "RemoteSessionPath": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "RemoteSessionStatus": {
+      "type": "string",
+      "enum": [
+        "connecting",
+        "needsInstall",
+        "needsUpdate",
+        "needsLocalUpdate",
+        "applying",
+        "connected",
+        "reconnecting",
+        "restarting",
+        "disconnected"
+      ]
+    },
+    "RemoteSessions": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RemoteSessionInfo"
+          }
+        }
+      },
+      "required": [
+        "sessions"
+      ]
+    },
+    "RemoteUiPreferences": {
+      "type": "object",
+      "properties": {
+        "theme": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "RemoveLocalModelQuery": {
       "type": "object",
@@ -9440,12 +13461,75 @@
         "version"
       ]
     },
+    "ReviseRequest": {
+      "type": "object",
+      "properties": {
+        "experimentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "experimentId"
+      ]
+    },
+    "Revised": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/ApiRun"
+        },
+        "revising": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "run",
+        "revising"
+      ]
+    },
     "RunBannerLevel": {
       "type": "string",
       "enum": [
         "line",
         "strip"
       ]
+    },
+    "RunDir": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dir": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "dir"
+      ]
+    },
+    "RunEngine": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "forcedBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "RunError": {
+      "$ref": "#/$defs/ErrorDetail"
     },
     "RunMetrics": {
       "type": "object",
@@ -9522,6 +13606,42 @@
         "errors"
       ]
     },
+    "RunPath": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "RunRows": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/StoredRun"
+          }
+        }
+      },
+      "required": [
+        "runs"
+      ]
+    },
+    "RunView": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "$ref": "#/$defs/ApiRun"
+        }
+      },
+      "required": [
+        "run"
+      ]
+    },
     "SaveFileError": {
       "$ref": "#/$defs/ErrorDetail"
     },
@@ -9536,6 +13656,62 @@
         "apiKey"
       ]
     },
+    "SaveSshConfigReq": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "previousContent": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "previousContent"
+      ]
+    },
+    "SaveSshDefaultReq": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SaveSshSettingsReq": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "container": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remoteRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keepRemoteRuns": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
     "SavedLatexTemplate": {
       "type": "object",
       "properties": {
@@ -9545,6 +13721,33 @@
       },
       "required": [
         "template"
+      ]
+    },
+    "SavedModalToken": {
+      "type": "object",
+      "properties": {
+        "tokenConfigured": {
+          "type": "boolean"
+        },
+        "tokenSource": {
+          "type": "string"
+        },
+        "processEnv": {
+          "type": "boolean"
+        },
+        "maskedTokenId": {
+          "type": "string"
+        },
+        "maskedTokenSecret": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tokenConfigured",
+        "tokenSource",
+        "processEnv",
+        "maskedTokenId",
+        "maskedTokenSecret"
       ]
     },
     "SavedProjectFile": {
@@ -9978,6 +14181,29 @@
         "enabled"
       ]
     },
+    "SetComputeDefaultReq": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flavor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "SetEnvVarReq": {
       "type": "object",
       "properties": {
@@ -10023,6 +14249,60 @@
           ]
         }
       }
+    },
+    "SetHfNamespaceReq": {
+      "type": "object",
+      "properties": {
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SetHfTokenReq": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ]
+    },
+    "SetK8sSettingsReq": {
+      "type": "object",
+      "properties": {
+        "context": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "namespace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SetModalTokenReq": {
+      "type": "object",
+      "properties": {
+        "tokenId": {
+          "type": "string"
+        },
+        "tokenSecret": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tokenId",
+        "tokenSecret"
+      ]
     },
     "SetOverleafSessionReq": {
       "type": "object",
@@ -10104,6 +14384,93 @@
         "githubForNewProjects"
       ]
     },
+    "SetRaySettingsReq": {
+      "type": "object",
+      "properties": {
+        "address": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SetSlurmSettingsReq": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "partition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "qos": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeLimit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cpusPerTask": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "mem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remoteRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keepRemoteRuns": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "sbatchArgs": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "requestOneTask": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
     "SetTelemetryReq": {
       "type": "object",
       "properties": {
@@ -10113,6 +14480,17 @@
       },
       "required": [
         "enabled"
+      ]
+    },
+    "SetTinkerKeyReq": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
       ]
     },
     "SetUiStateReq": {
@@ -10261,6 +14639,35 @@
         "channel"
       ]
     },
+    "SetVercelReq": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "newProject": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "teamId"
+      ]
+    },
     "ShellCommandReq": {
       "type": "object",
       "properties": {
@@ -10372,6 +14779,102 @@
       },
       "required": [
         "attempt"
+      ]
+    },
+    "SignedIn": {
+      "type": "object",
+      "properties": {
+        "loggedIn": {
+          "type": "boolean"
+        },
+        "apiUrl": {
+          "type": "string"
+        },
+        "orgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "organizations": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": true
+        },
+        "sshKeyStatus": {
+          "type": "string"
+        },
+        "sshKeyPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sshKeyToAdd": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KeyToAdd"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "loggedIn",
+        "apiUrl",
+        "orgs",
+        "sshKeyStatus"
+      ]
+    },
+    "SignedOut": {
+      "type": "object",
+      "properties": {
+        "loggedIn": {
+          "type": "boolean"
+        },
+        "apiUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "orgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "organizations": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": true
+        },
+        "sshKeyStatus": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "loggedIn",
+        "orgs",
+        "sshKeyStatus"
       ]
     },
     "SkillContent": {
@@ -10563,6 +15066,222 @@
         }
       }
     },
+    "SlurmPreflight": {
+      "type": "object",
+      "properties": {
+        "reachable": {
+          "type": "boolean"
+        },
+        "slurmFound": {
+          "type": "boolean"
+        },
+        "toolsFound": {
+          "type": "boolean"
+        },
+        "partitions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reachable",
+        "slurmFound",
+        "toolsFound",
+        "partitions"
+      ]
+    },
+    "SlurmPreflightReq": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
+    "SlurmSaveError": {
+      "$ref": "#/$defs/ErrorDetail"
+    },
+    "SlurmSettings": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "partition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "qos": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeLimit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cpusPerTask": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "mem": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remoteRoot": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "keepRemoteRuns": {
+          "type": "boolean"
+        },
+        "sbatchArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "requestOneTask": {
+          "type": "boolean"
+        },
+        "hosts": {
+          "type": "array",
+          "items": true
+        }
+      },
+      "required": [
+        "keepRemoteRuns",
+        "sbatchArgs",
+        "requestOneTask",
+        "hosts"
+      ]
+    },
+    "SshConfigFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "content"
+      ]
+    },
+    "SshPreflight": {
+      "type": "object",
+      "properties": {
+        "reachable": {
+          "type": "boolean"
+        },
+        "toolsFound": {
+          "type": "boolean"
+        },
+        "missingTools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "testedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "container": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ContainerCheck"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "reachable",
+        "toolsFound",
+        "missingTools",
+        "testedAt"
+      ]
+    },
+    "SshPreflightReq": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "container": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "host"
+      ]
+    },
+    "SshSettings": {
+      "type": "object",
+      "properties": {
+        "hosts": {
+          "type": "array",
+          "items": true
+        },
+        "defaultHost": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "hosts"
+      ]
+    },
     "StarterAgent": {
       "type": "object",
       "properties": {
@@ -10650,6 +15369,66 @@
         }
       }
     },
+    "StatusQuery": {
+      "type": "object",
+      "properties": {
+        "scheduler": {
+          "type": "boolean",
+          "default": false
+        },
+        "run": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "StatusView": {
+      "type": "object",
+      "properties": {
+        "experiment": {
+          "$ref": "#/$defs/LocalExperiment"
+        },
+        "parentBranch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectRunCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ApiRun"
+          }
+        },
+        "selected": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "monitor": true,
+        "monitorError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scheduler": true
+      },
+      "required": [
+        "experiment",
+        "runs",
+        "monitor"
+      ]
+    },
     "StoredAgentSelection": {
       "type": "object",
       "properties": {
@@ -10730,6 +15509,87 @@
       },
       "required": [
         "harness"
+      ]
+    },
+    "StoredRun": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "experimentId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "backendJson": true,
+        "command": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "endedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "exitCode": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "commitSha": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resultMarkdown": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        },
+        "cancelReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "chatSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "experimentId",
+        "projectId",
+        "status",
+        "backendJson",
+        "command",
+        "createdAt",
+        "updatedAt",
+        "cancelRequested"
       ]
     },
     "StoredSwarm": {
@@ -11912,6 +16772,39 @@
         "panelMax"
       ]
     },
+    "Team": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "plan": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamPlan"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
+    "TeamPlan": {
+      "type": "string",
+      "enum": [
+        "hobby",
+        "pro",
+        "enterprise"
+      ]
+    },
     "TelemetrySettings": {
       "type": "object",
       "properties": {
@@ -11946,6 +16839,27 @@
       },
       "required": [
         "text"
+      ]
+    },
+    "TinkerSettings": {
+      "type": "object",
+      "properties": {
+        "validationStatus": {
+          "$ref": "#/$defs/KeyStatus"
+        },
+        "processEnv": {
+          "type": "boolean"
+        },
+        "maskedKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "validationStatus",
+        "processEnv"
       ]
     },
     "TrackioPreflight": {
@@ -12241,7 +17155,9 @@
               "type": "string",
               "const": "host.updated"
             },
-            "data": true
+            "data": {
+              "$ref": "#/$defs/HostView"
+            }
           },
           "required": [
             "event",
@@ -12995,6 +17911,24 @@
         }
       }
     },
+    "UpdateExperimentReq": {
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
     "UpdateProjectReq": {
       "type": "object",
       "properties": {
@@ -13132,6 +18066,23 @@
         "canRestart",
         "instance",
         "build"
+      ]
+    },
+    "UpdatedExperiment": {
+      "type": "object",
+      "properties": {
+        "experiment": {
+          "$ref": "#/$defs/LocalExperiment"
+        },
+        "previousParentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "experiment"
       ]
     },
     "UploadSkillReq": {
@@ -13294,6 +18245,104 @@
         "name",
         "bytes",
         "updatedAt"
+      ]
+    },
+    "VercelScopes": {
+      "type": "object",
+      "properties": {
+        "teams": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Team"
+          }
+        },
+        "teamId": {
+          "type": "string"
+        },
+        "projects": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Project"
+          }
+        }
+      },
+      "required": [
+        "teams",
+        "teamId",
+        "projects"
+      ]
+    },
+    "VercelScopesReq": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "teamId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "VercelSettings": {
+      "type": "object",
+      "properties": {
+        "configured": {
+          "type": "boolean"
+        },
+        "processEnv": {
+          "type": "boolean"
+        },
+        "oidc": {
+          "type": "boolean"
+        },
+        "maskedToken": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scopes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VercelScopes"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "configured",
+        "processEnv",
+        "oidc"
+      ]
+    },
+    "WakeOutcome": {
+      "type": "string",
+      "enum": [
+        "cancelled",
+        "scheduled",
+        "queued",
+        "delivered"
       ]
     },
     "WireMessage": {
@@ -13582,6 +18631,21 @@
         "status"
       ]
     },
+    "Woken": {
+      "type": "object",
+      "properties": {
+        "runId": {
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/$defs/WakeOutcome"
+        }
+      },
+      "required": [
+        "runId",
+        "outcome"
+      ]
+    },
     "WorkingTree": {
       "type": "object",
       "properties": {
@@ -13661,7 +18725,9 @@
           "type": "string"
         },
         "files": true,
-        "diff": true
+        "diff": {
+          "$ref": "#/$defs/DiffView"
+        }
       },
       "required": [
         "exists",

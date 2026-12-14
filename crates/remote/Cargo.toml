@@ -24,6 +24,7 @@ hyper-util.workspace = true
 orx-host-proto = { path = "../orx-host-proto" }
 reqwest.workspace = true
 rusqlite.workspace = true
+schemars.workspace = true
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -8,7 +8,13 @@ export type Acknowledged = { ok: boolean };
 
 export type AcpHarnessInput = { name: string; executable: string; arguments?: string[] };
 
+export type ActiveRuns = { count: number; runs?: unknown[] };
+
 export type AddProvider = { provider: string; apiKey: string; name: string; icon?: unknown };
+
+export type AddRemoteHostReq = { command: string; keepMatched: boolean };
+
+export type AddSshHostReq = { command: string };
 
 export type AgentKeyPath = { key: string };
 
@@ -32,6 +38,12 @@ export type AntigravityInvocation = { payload: unknown; executionId?: string | n
 
 export type ApiError = { error: string };
 
+export type ApiRun = { id: string; experimentId: string; status: string; commitSha?: string | null; resultMarkdown?: string | null; updatedAt: number; startedAt?: number | null; exitCode?: number | null; contact?: Contact | null; cancelling: boolean; cancelError?: string | null; cancelUnconfirmed?: number[] | null; waitingReason?: string | null; host?: string | null; cancelReason?: string | null; createdAt: number; endedAt?: number | null; logError?: string | null; projectId: string; backend: unknown; command?: string | null; lostReason?: string | null; noticeError?: string | null; chatSessionId?: string | null; logCollection?: string | null; logCollectionError?: string | null; monitor?: unknown; outcome?: unknown };
+
+export type ArchiveExperimentRequest = { direction: string; archived: boolean };
+
+export type ArchivedExperiments = { ids: string[] };
+
 export type ArtifactEntry = { name: string; path: string; isDir: boolean; size: number; modifiedAt: number; presentation?: FilePresentation | null; children?: ArtifactEntry[] };
 
 export type ArtifactPathQuery = { path: string };
@@ -39,6 +51,10 @@ export type ArtifactPathQuery = { path: string };
 export type ArtifactRevealReq = { path: string };
 
 export type ArtifactsListing = { dir: string; entries: ArtifactEntry[]; truncated: boolean };
+
+export type BackendList = { backends: Capabilities[] };
+
+export type BackendPath = { backend: string };
 
 export type BackendSpend = { backend: string; currency: string; dayMicros: number[]; unpriced: number };
 
@@ -49,6 +65,12 @@ export type BugReportSettings = { linear: boolean };
 export type BuildNotes = { base: string; commits: string[] };
 
 export type CancelChatProjectMoveQ = { requestedAt?: number | null };
+
+export type CancelRunReq = { reason?: string | null };
+
+export type CancelledRun = { ok: boolean; alreadyTerminal: boolean } | { ok: boolean; run: ApiRun };
+
+export type Capabilities = { id: string; label: string; remote: boolean; flavors: boolean; requiresFlavor: boolean; sourceTransport: string };
 
 export type Changes = { features: number; fixes: number; other: number };
 
@@ -86,15 +108,35 @@ export type CodeTree = { root: string; path?: string | null; branch?: string | n
 
 export type CodeTreeQuery = { ref?: string | null; sessionId?: string | null };
 
+export type Commit = { sha: string; subject: string; committedAt: number };
+
+export type CommitList = { commits: Commit[] };
+
+export type CommitPath = { id: string; sha: string };
+
 export type CompileLatexReq = { path: string; sessionId?: string | null };
 
 export type CompleteOnboardingReq = { profile?: string | null; harness: string; model?: string | null; permissionMode?: string | null; reasoningLevel?: string | null; researchAreas?: string[]; otherArea?: string | null; background?: string | null; papers?: ProfilePaper[] };
 
+export type ComputeActionPath = { action: string };
+
+export type ComputeArgs = { backend?: string | null; host?: string | null; container?: string | null; noContainer?: boolean; address?: string | null; callerPythonOverrides?: Record<string, string> | null; prompt?: PromptEndpoint | null };
+
 export type ComputeDefault = { backend: string; flavor?: string | null };
+
+export type ComputeSettings = { defaultBackend: string; defaultFlavor?: string | null; configuredDefaultBackend?: string | null; configuredDefaultFlavor?: string | null; targets: ComputeTarget[]; projectDefault?: ComputeDefault | null; projectSlurm?: SlurmDefaults; projectK8sNamespace?: string | null; project?: ProjectRef };
+
+export type ComputeSettingsQuery = { projectId?: string | null };
+
+export type ComputeTarget = { id: string; configured: boolean; fromEnvironmentTab?: boolean | null; unverified?: boolean | null; signedIn?: boolean | null; summary: string; enabled: boolean; disabledReason?: string | null };
 
 export type Connect = { name: string; icon?: unknown; baseUrl: string; apiKey?: string; model: string; contextWindow: number };
 
 export type ConnectedModel = { model: string; created: boolean };
+
+export type Contact = { type: "live" } | { since: number; cause: string; type: "unreachable" } | { since: number; cause: string; type: "needs_auth" } | { since: number; detail: string; type: "unreconciled" } | { since: number; count: number; type: "stopping" };
+
+export type ContainerCheck = { reference: string; ready: boolean; error?: string | null };
 
 export type ContextUsage = { usedTokens: number; contextWindow?: number | null; compactAt?: number | null; cacheTtlSecs?: number | null; cacheWarmedAt?: number | null };
 
@@ -106,11 +148,17 @@ export type CreateAgentProfileReq = { harness: string; name: string; icon?: unkn
 
 export type CreateChatSessionReq = { profile?: string | null; projectId: string; harness?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean; reasoningLevel?: string | null; disabledLitSources?: string[] | null };
 
+export type CreateExperimentReq = { title: string; description?: string | null; parent?: string | null; baseline?: boolean; runCommand?: string | null };
+
 export type CreatePostBody = { body: string; replyTo?: number | null };
 
 export type CreateProjectReq = { creationMode?: ProjectCreationMode | null; name: string; path: string; runCommand?: string | null; paperId?: string | null; cloneUrl?: string | null; createFolder?: boolean; requireNewFolder?: boolean; initializeGit?: boolean; githubSyncEnabled?: boolean | null; locale?: string | null; starterAgent?: StarterAgent | null };
 
+export type CreateRemoteSessionReq = { host: string; uiPreferences?: RemoteUiPreferences };
+
 export type CreateSwarmBody = { sessionId?: string | null; sourceSessionId?: string | null; title?: string | null; goal: string; config?: SwarmConfig; launchTurns?: boolean };
+
+export type CreatedExperiment = { experiment: LocalExperiment; defaultedParent: boolean; warnings: string[]; repo: string };
 
 export type CreatedId = { id: string };
 
@@ -132,7 +180,11 @@ export type DeleteByNameQ = { name: string };
 
 export type DeleteProjectQuery = { deleteArtifacts?: boolean };
 
+export type DeletedExperiment = { ok: boolean; branchCommit?: string | null; experiment: LocalExperiment; runs: number };
+
 export type DemoSelection = { profile?: string | null; harness: string; model?: string | null; permissionMode?: string | null; reasoningLevel?: string | null };
+
+export type DiffView = { diff: string; truncated: boolean; bytesRead: number; byteLimit: number };
 
 export type DiscoveredModels = { models: string[]; ownedBy?: string | null };
 
@@ -166,6 +218,16 @@ export type EnvVarView = { key: string; maskedValue: string; value?: string | nu
 
 export type ErrorDetail = { error: string; code: FileChangedCode; currentVersion?: string | null; exists: boolean } | { error: string; code: UnlistedCode } | { error: string; host?: string | null; since: number; contact: string } | { error: string; fields: Record<string, string[]> } | { error: string; notBefore: number } | { error: string };
 
+export type Estimated = { text: string };
+
+export type ExpRunArgs = { experimentId: string; disk?: number | null; provider?: string | null; backend?: string | null; flavor?: string | null; org?: string | null; host?: string | null; container?: string | null; noContainer?: boolean; manifest?: string | null; image?: string | null; timeout?: string | null; cpus?: number | null; mem?: string | null; partition?: string | null; qos?: string | null; nodelist?: string | null; constraint?: string | null; exclude?: string | null; sbatchArgs?: string[]; force?: boolean; invocationContext?: string | null; agentOrigin?: string | null; codexThreadId?: string | null; callerConfigDir?: string | null; callerPythonOverrides?: Record<string, string>; callerComputeSettings?: Record<string, string | null> | null };
+
+export type ExperimentDetail = { experiment: LocalExperiment };
+
+export type ExperimentList = { experiments: LocalExperiment[]; project: unknown };
+
+export type ExperimentPath = { id: string };
+
 export type ExperimentView = "overview" | "terminal" | "trackio";
 
 export type ExperimentsView = "tree" | "table";
@@ -190,6 +252,12 @@ export type FileSource = "repo" | "artifacts" | "abs";
 
 export type FilesView = "files" | "changes";
 
+export type Filter = { project?: string | null; experiment?: string | null; run?: string | null; wait?: boolean; follow?: boolean };
+
+export type FlagChosen = { flag: unknown; run: ApiRun };
+
+export type FlagRequest = { flagId: string; choice: string; requestId?: string | null; reason?: string | null };
+
 export type ForkChatReq = { messageId: string; text?: string | null };
 
 export type GitIdentity = { name?: string | null; email?: string | null; nameSource?: string | null; emailSource?: string | null };
@@ -208,13 +276,29 @@ export type GithubRepoName = { repo: string };
 
 export type GlobalWorkspaceState = { lastLocation?: string | null; railOpen: boolean; panelWidth: number; railWidth?: number | null; experimentsView: ExperimentsView };
 
+export type Gpu = { name: string; memMib?: number | null };
+
 export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
 
 export type HarnessQuery = { refresh?: number | null; retry?: number | null; harness?: string | null };
 
 export type HealthOutput = { ok: boolean; version: string; dashboardProtocol: number; instanceId?: string | null };
 
+export type HfSettings = { configured: boolean; source?: string | null; maskedToken?: string | null; validationStatus: string; validationError?: string | null; username?: string | null; jobsWrite?: boolean | null; sourceStaging?: boolean | null; sourceStagingError?: string | null; namespace?: string | null; namespaceSource?: string | null; namespaceError?: string | null; orgs: OrgSummary[] };
+
 export type HomeView = "experiments" | "files" | "artifacts" | "terminal";
+
+export type HostAdded = { host: string };
+
+export type HostAliasPath = { alias: string };
+
+export type HostClassName = "key" | "interactive";
+
+export type HostPath = { host: string };
+
+export type HostStatus = "idle" | "connecting" | "live" | "backoff" | "needs_auth";
+
+export type HostView = { alias: string; root: string; status: HostStatus; class?: HostClassName | null; sinceMs: number; nextRetryMs?: number | null; cause?: string | null };
 
 export type ImageAttachment = { mediaType: string; dataBase64: string; name?: string | null };
 
@@ -228,7 +312,17 @@ export type InstallCliReq = { force?: boolean };
 
 export type InstalledCli = { link: string; dir: string; target: string; onPath: boolean; alreadyCurrent: boolean };
 
+export type Instance = { id: string; experimentId: string; status: string; commitSha?: string | null; resultMarkdown?: string | null; updatedAt: number; startedAt?: number | null; exitCode?: number | null; contact?: Contact | null; cancelling: boolean; cancelError?: string | null; cancelUnconfirmed?: number[] | null; waitingReason?: string | null; host?: string | null; cancelReason?: string | null; createdAt: number; endedAt?: number | null; logError?: string | null; projectId: string; backend: unknown; command?: string | null; lostReason?: string | null; noticeError?: string | null; chatSessionId?: string | null; logCollection?: string | null; logCollectionError?: string | null; monitor?: unknown; outcome?: unknown; projectName?: string | null };
+
+export type InstanceList = { instances: Instance[] };
+
 export type InvocationRecorded = Record<string, unknown>;
+
+export type K8sSettings = { configured: boolean; contexts: string[]; currentContext?: string | null; context?: string | null; namespace: string; preflight: Preflight };
+
+export type KeyStatus = "missing" | "valid" | "invalid" | "billingRequired";
+
+export type KeyToAdd = { path: string; fingerprint?: string | null };
 
 export type LatexCompiled = { ok: boolean; pdfPath?: string | null; engine: string; note?: string | null; hadErrors: boolean; log: string };
 
@@ -238,17 +332,31 @@ export type LatexTemplate = { name: string; entry: string; supportFiles: string[
 
 export type LatexTemplateList = { templates: LatexTemplate[] };
 
+export type LaunchedRun = { run: ApiRun; backend: string; warnings: string[]; demoRunLabel?: string | null };
+
 export type LimitTimerReq = { stopped: boolean };
 
 export type Link = { label: string; url: string };
 
 export type LitSourcesSettings = { alphaxiv: boolean; openalex: boolean; biorxiv: boolean; pubmed: boolean };
 
+export type LocalExperiment = { id: string; projectId: string; parentExperimentId?: string | null; slug: string; branchName: string; title?: string | null; description?: string | null; runCommand: string; agentStatus: string; createdAt: number; updatedAt: number; chatSessionId?: string | null; archived: boolean };
+
+export type LocalHardware = { hostname: string; os: string; arch: string; chip?: string | null; osName?: string | null; model?: string | null; laptop: boolean; cpuCount: number; memBytes?: number | null; gpus: Gpu[] };
+
+export type LogChunk = { generation: string; offset: number; dataBase64: string; nextCursor: number; eof: boolean };
+
+export type LogQuery = { start: number; end: number; ident?: string | null };
+
+export type LogsQuery = { cursor?: number | null; generation?: string | null };
+
 export type ManageFileReq = { path: string; action: FileAction; newName?: string | null; sessionId?: string | null };
 
 export type ManagedFile = { ok: boolean; path: string };
 
 export type MarkReadBody = { postId: number };
+
+export type MasterStatus = { running: boolean };
 
 export type MemberFailing = { cause?: FailureCause | null; resetsAt?: number | null };
 
@@ -265,6 +373,12 @@ export type MetricsAnswer = { runs: MetricsRunReport[] };
 export type MetricsRequest = { runs: string[]; metrics: string[]; points: number };
 
 export type MetricsRunReport = { report: RunMetrics; target: TrackioTarget };
+
+export type MilestoneNoted = { noted: boolean } | { noted: boolean; why: string };
+
+export type MilestoneRequest = { note: string };
+
+export type ModalSettings = { tokenConfigured: boolean; tokenSource?: string | null; maskedTokenId?: string | null; maskedTokenSecret?: string | null; processEnv: boolean };
 
 export type ModelFeed = { featured: FeaturedModel[]; nudge?: ModelNudge | null; releases?: Record<string, string> };
 
@@ -300,9 +414,15 @@ export type OpenProjectFileReq = { path: string; sessionId?: string | null };
 
 export type OpenResearchAccount = { loggedIn: boolean; apiUrl?: string | null; user?: CurrentUser | null } | { failure: AccountFailure };
 
+export type OpenResearchSettings = SignedOut | SignedIn;
+
 export type OpenSideChatReq = { agent?: StoredAgentSelection | null };
 
+export type OpenedSession = { id: string; host: string; user?: string | null; status: RemoteSessionStatus; version?: string | null; buildId?: string | null; gatewayUrl: string; error?: string | null; repairCommand?: string | null; installPaths?: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean };
+
 export type Operation = { phase: string; bytes: number; totalBytes?: number | null; result?: unknown; error?: string | null };
+
+export type OrgSummary = { name: string; plan?: string | null; canPay?: boolean | null; role?: string | null };
 
 export type OrxKind = "task" | "message" | "answer" | "question" | "run" | "other";
 
@@ -358,11 +478,15 @@ export type PlanWindow = { minutes?: number | null; model?: string | null; remai
 
 export type PostReply = { post: StoredSwarmPost };
 
+export type Preflight = { kubectlFound: boolean; reachable: boolean; canCreateJobs: boolean; canPatchJobs: boolean; error?: string | null };
+
 export type PrewarmStarterPromptsReq = { name: string; paperId?: string | null; path?: string | null; locale?: string | null; starterAgent?: StarterAgent | null };
 
 export type Probe = { baseUrl: string; apiKey?: string };
 
 export type ProfilePaper = { paperId: string; title?: string | null };
+
+export type Project = { id: string; name: string };
 
 export type ProjectActivity = { projectId: string; activeAgents: number; totalAgents: number; runningExperiments: number; totalExperiments: number; lastMessageAt?: number | null; lastActivityAt: number };
 
@@ -392,9 +516,15 @@ export type ProjectOutput = { project: ProjectView };
 
 export type ProjectPathStatusQ = { path?: string | null };
 
+export type ProjectRef = { id: string; name: string };
+
 export type ProjectRepoPreviewQuery = { name: string };
 
+export type ProjectRunList = { runs: ApiRun[]; experimentTitles: Record<string, unknown>; stages?: Record<string, unknown> | null };
+
 export type ProjectRuns = { dashboardUrl?: string | null; project: string; runs: string[]; dashboardSign?: string | null };
+
+export type ProjectRunsQuery = { experiment?: string | null; stages?: boolean };
 
 export type ProjectSettings = { compute?: ComputeDefault | null; agent?: StoredAgentSelection | null; disabledLitSources?: string[] | null; slurm?: SlurmDefaults; k8sNamespace?: string | null };
 
@@ -403,6 +533,8 @@ export type ProjectSettingsEdit = { compute?: ComputeDefault | null; agent?: Sto
 export type ProjectView = { id: string; name: string; slug: string; githubOwner: string; githubRepo: string; githubSyncEnabled: boolean; baselineBranch: string; repoPath: string; runCommand?: string | null; paperId?: string | null; icon?: unknown; proposal?: string | null; createdAt: number; updatedAt: number; artifactsDir: string; filesDir: string; path: string; githubEnabled: boolean; scratch: boolean; unnamed: boolean; githubUrl?: string | null };
 
 export type ProjectWithGit = { project: ProjectView; git: ProjectGit };
+
+export type PromptEndpoint = { port: number; token: string };
 
 export type PublicNetwork = { ip: string; isDatacenter?: boolean | null };
 
@@ -420,9 +552,31 @@ export type QueueRetried = { ok: boolean; retried: boolean };
 
 export type QueueSteered = { ok: boolean; steered: boolean };
 
+export type RayPreflight = { reachable: boolean; address: string; rayVersion?: string | null; error?: string | null };
+
+export type RayPreflightReq = { address?: string | null };
+
+export type RaySettings = { address?: string | null; resolvedAddress: string; source: string };
+
 export type RecoverChatReq = { action: string; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null };
 
 export type ReleaseChannel = "stable" | "canary";
+
+export type RemoteHostUpdated = { host: string; changed: boolean };
+
+export type RemoteHosts = { hosts: unknown[] };
+
+export type RemoteInstallPathsInfo = { binary: string; database: string; cache: string };
+
+export type RemoteSessionInfo = { id: string; host: string; user?: string | null; status: RemoteSessionStatus; version?: string | null; buildId?: string | null; gatewayUrl: string; error?: string | null; repairCommand?: string | null; installPaths?: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean };
+
+export type RemoteSessionPath = { id: string };
+
+export type RemoteSessionStatus = "connecting" | "needsInstall" | "needsUpdate" | "needsLocalUpdate" | "applying" | "connected" | "reconnecting" | "restarting" | "disconnected";
+
+export type RemoteSessions = { sessions: RemoteSessionInfo[] };
+
+export type RemoteUiPreferences = { theme?: string | null; locale?: string | null };
 
 export type RemoveLocalModelQuery = { model?: string | null };
 
@@ -458,15 +612,39 @@ export type RestartReq = { stopAgents: boolean };
 
 export type Restarting = { restarting: boolean; version: string };
 
+export type ReviseRequest = { experimentId: string };
+
+export type Revised = { run: ApiRun; revising: boolean };
+
 export type RunBannerLevel = "line" | "strip";
 
+export type RunDir = { host?: string | null; dir: string };
+
+export type RunEngine = { enabled: boolean; forcedBy?: string | null };
+
+export type RunError = ErrorDetail;
+
 export type RunMetrics = { run: string; project: string; dashboardUrl?: string | null; loggedSteps?: number | null; lastStep?: number | null; group?: string | null; config?: Record<string, unknown> | null; alerts: unknown[]; metrics: MetricSummary[]; otherMetrics: string[]; errors: string[] };
+
+export type RunPath = { id: string };
+
+export type RunRows = { runs: StoredRun[] };
+
+export type RunView = { run: ApiRun };
 
 export type SaveFileError = ErrorDetail;
 
 export type SaveOpenCodeKeyReq = { apiKey: string };
 
+export type SaveSshConfigReq = { content: string; previousContent: string };
+
+export type SaveSshDefaultReq = { host?: string | null };
+
+export type SaveSshSettingsReq = { host: string; container?: string | null; remoteRoot?: string | null; keepRemoteRuns?: boolean | null };
+
 export type SavedLatexTemplate = { template: LatexTemplate };
+
+export type SavedModalToken = { tokenConfigured: boolean; tokenSource: string; processEnv: boolean; maskedTokenId: string; maskedTokenSecret: string };
 
 export type SavedProjectFile = { ok: boolean; root: string; bytesWritten: number; version: string };
 
@@ -508,9 +686,19 @@ export type SessionsQuery = { projectId?: string | null; scope?: string | null; 
 
 export type SetAutoUpdateReq = { enabled: boolean };
 
+export type SetComputeDefaultReq = { backend?: string | null; flavor?: string | null; projectId?: string | null };
+
 export type SetEnvVarReq = { key: string; value?: string | null; description?: string | null; projectId?: string | null };
 
 export type SetGitSettingsReq = { userName?: string | null; userEmail?: string | null };
+
+export type SetHfNamespaceReq = { namespace?: string | null };
+
+export type SetHfTokenReq = { token: string };
+
+export type SetK8sSettingsReq = { context?: string | null; namespace?: string | null };
+
+export type SetModalTokenReq = { tokenId: string; tokenSecret: string };
 
 export type SetOverleafSessionReq = { session: string; host?: string | null };
 
@@ -520,11 +708,19 @@ export type SetProfileReq = { researchAreas?: string[]; otherArea?: string | nul
 
 export type SetProjectDefaultsReq = { githubForNewProjects: boolean; githubDefaultPromptSeen?: boolean | null };
 
+export type SetRaySettingsReq = { address?: string | null };
+
+export type SetSlurmSettingsReq = { host?: string | null; partition?: string | null; account?: string | null; qos?: string | null; timeLimit?: string | null; cpusPerTask?: number | null; mem?: string | null; remoteRoot?: string | null; keepRemoteRuns?: boolean | null; sbatchArgs?: string[] | null; requestOneTask?: boolean | null };
+
 export type SetTelemetryReq = { enabled: boolean };
+
+export type SetTinkerKeyReq = { key: string };
 
 export type SetUiStateReq = { tourCompleted?: boolean | null; preferredAgent?: StoredAgentSelectionReq | null; workspace?: GlobalWorkspaceState | null; nestedDelegation?: boolean | null; opencodeFreeModels?: boolean | null; opencodeReviewModel?: string | null; favoriteModels?: string[] | null; hiddenModels?: string[] | null; hiddenAgents?: string[] | null; modelSectionOrder?: string[] | null; collapsedModelSections?: string[] | null; modelSightings?: unknown; runBanner?: string | null; runWatching?: boolean | null; statusForNewChats?: boolean | null; seenNudges?: string[] | null; machineIcon?: unknown; machineNames?: Record<string, string> | null };
 
 export type SetUpdateChannelReq = { channel: ReleaseChannel };
+
+export type SetVercelReq = { token?: string | null; teamId: string; projectId?: string | null; newProject?: string | null };
 
 export type ShellCommandReq = { command: string };
 
@@ -539,6 +735,10 @@ export type SidebarTotals = { active: number; archived: number };
 export type SignIn = { integration: string; method: string; name: string; icon?: unknown; answer?: Record<string, unknown> | null };
 
 export type SignInPath = { attempt: string };
+
+export type SignedIn = { loggedIn: boolean; apiUrl: string; orgs: string[]; organizations?: unknown[] | null; sshKeyStatus: string; sshKeyPath?: string | null; sshKeyToAdd?: KeyToAdd | null; error?: string | null };
+
+export type SignedOut = { loggedIn: boolean; apiUrl?: string | null; orgs: string[]; organizations?: unknown[] | null; sshKeyStatus: string; error?: string | null };
 
 export type SkillContent = { name: string; content: string };
 
@@ -562,6 +762,22 @@ export type SlugPath = { slug: string };
 
 export type SlurmDefaults = { account?: string | null; partition?: string | null; qos?: string | null };
 
+export type SlurmPreflight = { reachable: boolean; slurmFound: boolean; toolsFound: boolean; partitions: string[]; error?: string | null };
+
+export type SlurmPreflightReq = { host: string };
+
+export type SlurmSaveError = ErrorDetail;
+
+export type SlurmSettings = { host?: string | null; partition?: string | null; account?: string | null; qos?: string | null; timeLimit?: string | null; cpusPerTask?: number | null; mem?: string | null; remoteRoot?: string | null; keepRemoteRuns: boolean; sbatchArgs: string[]; requestOneTask: boolean; hosts: unknown[] };
+
+export type SshConfigFile = { path: string; content: string };
+
+export type SshPreflight = { reachable: boolean; toolsFound: boolean; missingTools: string[]; error?: string | null; testedAt: number; container?: ContainerCheck | null };
+
+export type SshPreflightReq = { host: string; container?: string | null };
+
+export type SshSettings = { hosts: unknown[]; defaultHost?: string | null };
+
 export type StarterAgent = { profile?: string | null; harness: string; model?: string | null };
 
 export type StarterPrompt = { title: string; prompt: string };
@@ -570,9 +786,15 @@ export type StarterPrompts = { prompts?: StarterPrompt[] | null; blank: boolean 
 
 export type StarterPromptsQuery = { profile?: string | null; harness?: string | null; model?: string | null; locale?: string | null };
 
+export type StatusQuery = { scheduler?: boolean; run?: string | null };
+
+export type StatusView = { experiment: LocalExperiment; parentBranch?: string | null; projectRunCommand?: string | null; runs: ApiRun[]; selected?: string | null; monitor: unknown; monitorError?: string | null; scheduler?: unknown };
+
 export type StoredAgentSelection = { profile?: string | null; harness: string; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; reasoningLevel?: string | null };
 
 export type StoredAgentSelectionReq = { profile?: string | null; harness: string; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; reasoningLevel?: string | null };
+
+export type StoredRun = { id: string; experimentId: string; projectId: string; status: string; backendJson: unknown; command: string; createdAt: number; updatedAt: number; endedAt?: number | null; exitCode?: number | null; commitSha?: string | null; resultMarkdown?: string | null; cancelRequested: boolean; cancelReason?: string | null; chatSessionId?: string | null };
 
 export type StoredSwarm = { id: string; projectId: string; sessionId: string; title: string; goal: string; status: string; config: SwarmConfig; userLastReadPostId: number; startedAt: number; endsAt?: number | null; endedAt?: number | null; stopReason?: string | null; createdAt: number; updatedAt: number; companionSessionId?: string | null; companionLastReadPostId?: number; checkinIntervalMs?: number | null; checkinPaused?: boolean; nextCheckinAt?: number | null; lastCheckinAt?: number | null; openOperatorQuestions?: number };
 
@@ -622,9 +844,15 @@ export type TakeOverChatReq = { agent: StoredAgentSelection; text: string; clien
 
 export type TaskWorkspace = { tabs: Pane[]; active?: Pane | null; previewKey?: string | null; history: string[]; expanded: Record<string, string[]>; scroll: Record<string, ScrollPosition>; sourceModes: Record<string, boolean>; filesView: FilesView; scope: Scope; panelMax: boolean; treeViewport?: TreeViewport | null; terminalId?: string | null };
 
+export type Team = { id: string; name: string; plan?: TeamPlan | null };
+
+export type TeamPlan = "hobby" | "pro" | "enterprise";
+
 export type TelemetrySettings = { enabled: boolean; preferenceEnabled: boolean; locked: boolean; reason?: string | null };
 
 export type TextAnnotation = { text: string };
+
+export type TinkerSettings = { validationStatus: KeyStatus; processEnv: boolean; maskedKey?: string | null };
 
 export type TrackioPreflight = { reachable: boolean; version?: string | null; writeAccess?: boolean | null; error?: string | null; spaceStage?: string | null };
 
@@ -636,7 +864,7 @@ export type TreeViewport = { x: number; y: number; zoom: number };
 
 export type TurnPath = { id: string; turnId: string };
 
-export type UiEvent = { event: "resync.required"; data: Record<string, unknown> } | { event: "run.updated"; data: { run: unknown } } | { event: "run.monitor"; data: unknown } | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string | null } } | { event: "experiment.updated"; data: { experiment: unknown } } | { event: "project.updated"; data: { project: ProjectView } } | { event: "files.updated"; data: { projectId: string } } | { event: "host.updated"; data: unknown } | { event: "chat.runs"; data: Record<string, unknown> } | { event: "chat.session"; data: { session: unknown } } | { event: "chat.session.deleted"; data: { sessionId: string } } | { event: "chat.message"; data: { sessionId: string; message: WireMessage } } | { event: "chat.busy"; data: { sessionId: string; busy: boolean } } | { event: "chat.background"; data: { sessionId: string } } | { event: "chat.usage"; data: { sessionId: string; usage?: ContextUsage | null } } | { event: "chat.queued"; data: { sessionId: string; items: unknown[] } } | { event: "chat.branch"; data: { sessionId: string; activeLeafId?: string | null } } | { event: "chat.report"; data: { sessionId: string; report: unknown } } | { event: "chat.sidebar"; data: { cards: SidebarCard[]; totals: SidebarTotals } } | { event: "swarm.updated"; data: { swarmId: string; sessionId: string; projectId: string; status: string } } | { event: "harness.auth"; data: { harness: string; authState: HarnessAuthState } } | { event: "harness.catalog"; data: Record<string, unknown> } | { event: "usage.changed"; data: Record<string, unknown> } | { event: "datadir.move.progress"; data: MoveProgress } | { event: "datadir.move.done"; data: MoveOutcome } | { event: "datadir.move.error"; data: { error: string } } | { event: "update.status"; data: UpdateStatus } | { event: "overleaf.live"; data: { key: string; status: OverleafLiveStatus } } | { event: "overleaf.pulled"; data: { key: string; projectId: string; sessionId?: string | null; paths: string[] } };
+export type UiEvent = { event: "resync.required"; data: Record<string, unknown> } | { event: "run.updated"; data: { run: unknown } } | { event: "run.monitor"; data: unknown } | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string | null } } | { event: "experiment.updated"; data: { experiment: unknown } } | { event: "project.updated"; data: { project: ProjectView } } | { event: "files.updated"; data: { projectId: string } } | { event: "host.updated"; data: HostView } | { event: "chat.runs"; data: Record<string, unknown> } | { event: "chat.session"; data: { session: unknown } } | { event: "chat.session.deleted"; data: { sessionId: string } } | { event: "chat.message"; data: { sessionId: string; message: WireMessage } } | { event: "chat.busy"; data: { sessionId: string; busy: boolean } } | { event: "chat.background"; data: { sessionId: string } } | { event: "chat.usage"; data: { sessionId: string; usage?: ContextUsage | null } } | { event: "chat.queued"; data: { sessionId: string; items: unknown[] } } | { event: "chat.branch"; data: { sessionId: string; activeLeafId?: string | null } } | { event: "chat.report"; data: { sessionId: string; report: unknown } } | { event: "chat.sidebar"; data: { cards: SidebarCard[]; totals: SidebarTotals } } | { event: "swarm.updated"; data: { swarmId: string; sessionId: string; projectId: string; status: string } } | { event: "harness.auth"; data: { harness: string; authState: HarnessAuthState } } | { event: "harness.catalog"; data: Record<string, unknown> } | { event: "usage.changed"; data: Record<string, unknown> } | { event: "datadir.move.progress"; data: MoveProgress } | { event: "datadir.move.done"; data: MoveOutcome } | { event: "datadir.move.error"; data: { error: string } } | { event: "update.status"; data: UpdateStatus } | { event: "overleaf.live"; data: { key: string; status: OverleafLiveStatus } } | { event: "overleaf.pulled"; data: { key: string; projectId: string; sessionId?: string | null; paths: string[] } };
 
 export type UiEventReq = { name: string; choice?: string | null; step?: string | null; kind?: string | null; experiment?: string | null; slot?: number | null; surface?: string | null; action?: string | null; model?: string | null; harness?: string | null; section?: string | null; new?: boolean | null; free?: boolean | null; pane?: string | null; announcement?: string | null };
 
@@ -646,11 +874,15 @@ export type UnlistedCode = "unreachable" | "needsKey" | "noModels";
 
 export type UpdateChatSessionReq = { agent?: StoredAgentSelection | null; harness?: string | null; profile?: string | null; model?: string | null; serviceTier?: string | null; reasoningLevel?: string | null; archived?: boolean | null; title?: string | null; planMode?: boolean | null; permissionMode?: string | null; goal?: string | null; autonomy?: unknown; notifyParent?: boolean | null };
 
+export type UpdateExperimentReq = { description?: string | null; parent?: string | null };
+
 export type UpdateProjectReq = { name?: string | null; runCommand?: string | null; icon?: unknown };
 
 export type UpdateSkillReq = { content: string };
 
 export type UpdateStatus = { current: string; latest?: string | null; latestTag?: string | null; channel: "installer" | "app-bundle" | "appimage" | "portable" | "cargo" | "homebrew" | "nix" | "unknown"; releaseChannel: ReleaseChannel; releaseChannelsAvailable: boolean; waitingForStable: boolean; waitingForCanary: boolean; selfUpdates: boolean; autoUpdate: boolean; envDisabled: boolean; updateAvailable: boolean; changes?: Changes | null; installedVersion?: string | null; installedTag?: string | null; restartRequired: boolean; canRestart: boolean; instance: string; build: string };
+
+export type UpdatedExperiment = { experiment: LocalExperiment; previousParentId?: string | null };
 
 export type UploadSkillReq = { filename: string; contentBase64: string };
 
@@ -666,6 +898,14 @@ export type UserSkillList = { skills: UserSkillView[]; discovery: SkillDiscovery
 
 export type UserSkillView = { name: string; origin?: string | null; bytes: number; updatedAt: number };
 
+export type VercelScopes = { teams: Team[]; teamId: string; projects: Project[] };
+
+export type VercelScopesReq = { token?: string | null; teamId?: string | null };
+
+export type VercelSettings = { configured: boolean; processEnv: boolean; oidc: boolean; maskedToken?: string | null; projectId?: string | null; scopes?: VercelScopes | null; error?: string | null };
+
+export type WakeOutcome = "cancelled" | "scheduled" | "queued" | "delivered";
+
 export type WireMessage = { id: string; role: string; parts: WirePart[]; createdAt: number; completedAt?: number | null; parentId?: string | null };
 
 export type WirePart = { id: string; type: string; text?: string | null; phase?: MessagePhase | null; tool?: string | null; state?: WireToolState | null; prompt?: WirePrompt | null; children?: WirePart[]; orx?: OrxSource | null };
@@ -676,11 +916,13 @@ export type WireQuestionOption = { label: string; description?: string | null };
 
 export type WireToolState = { status: string; input?: unknown; output?: string | null; error?: string | null; title?: string | null };
 
+export type Woken = { runId: string; outcome: WakeOutcome };
+
 export type WorkingTree = { branch?: string | null; experimentId?: string | null; diff: string; truncated: boolean };
 
 export type WorkspaceState = { version: number; lastTaskId?: string | null; lastLocation?: string | null; tasks: Record<string, TaskWorkspace> };
 
-export type WorktreeChanges = { exists: boolean; branch?: string | null; baselineBranch: string; baseSha: string; files: unknown; diff: unknown };
+export type WorktreeChanges = { exists: boolean; branch?: string | null; baselineBranch: string; baseSha: string; files: unknown; diff: DiffView };
 
 export type WriteProjectFileReq = { path: string; content: string; sessionId?: string | null; expectedVersion?: string | null };
 
@@ -773,6 +1015,12 @@ export interface Commands {
     params: ProjectIdPath;
     input: ArtifactRevealReq;
     output: Done;
+    error: ApiError;
+  };
+  "chat.milestone": {
+    params: SessionPath;
+    input: MilestoneRequest;
+    output: MilestoneNoted;
     error: ApiError;
   };
   "chats.activeRuns": {
@@ -1039,6 +1287,108 @@ export interface Commands {
     output: SessionWorktree;
     error: ApiError;
   };
+  "compute.backends": {
+    params: null;
+    input: null;
+    output: BackendList;
+    error: ApiError;
+  };
+  "compute.check": {
+    params: ComputeActionPath;
+    input: ComputeArgs;
+    output: unknown;
+    error: ApiError;
+  };
+  "compute.configure": {
+    params: BackendPath;
+    input: unknown;
+    output: unknown;
+    error: ApiError;
+  };
+  "compute.hosts": {
+    params: null;
+    input: null;
+    output: HostView[];
+    error: ApiError;
+  };
+  "compute.retryHost": {
+    params: HostAliasPath;
+    input: null;
+    output: HostView;
+    error: ApiError;
+  };
+  "experiments.archive": {
+    params: ExperimentPath;
+    input: ArchiveExperimentRequest;
+    output: ArchivedExperiments;
+    error: ApiError;
+  };
+  "experiments.commitDiff": {
+    params: CommitPath;
+    input: null;
+    output: DiffView;
+    error: ApiError;
+  };
+  "experiments.commits": {
+    params: ExperimentPath;
+    input: null;
+    output: CommitList;
+    error: ApiError;
+  };
+  "experiments.create": {
+    params: ProjectIdPath;
+    input: CreateExperimentReq;
+    output: CreatedExperiment;
+    error: ApiError;
+  };
+  "experiments.delete": {
+    params: ExperimentPath;
+    input: null;
+    output: DeletedExperiment;
+    error: ApiError;
+  };
+  "experiments.diff": {
+    params: ExperimentPath;
+    input: null;
+    output: DiffView;
+    error: ApiError;
+  };
+  "experiments.estimate": {
+    params: ExperimentPath;
+    input: ExpRunArgs;
+    output: Estimated;
+    error: ApiError;
+  };
+  "experiments.get": {
+    params: ExperimentPath;
+    input: null;
+    output: ExperimentDetail;
+    error: ApiError;
+  };
+  "experiments.list": {
+    params: ProjectIdPath;
+    input: null;
+    output: ExperimentList;
+    error: ApiError;
+  };
+  "experiments.status": {
+    params: ExperimentPath;
+    input: StatusQuery;
+    output: StatusView;
+    error: ApiError;
+  };
+  "experiments.update": {
+    params: ExperimentPath;
+    input: UpdateExperimentReq;
+    output: UpdatedExperiment;
+    error: ApiError;
+  };
+  "experiments.wake": {
+    params: ExperimentPath;
+    input: null;
+    output: Woken;
+    error: ApiError;
+  };
   "fileManager": {
     params: null;
     input: FileManagerInput;
@@ -1175,6 +1525,12 @@ export interface Commands {
     params: null;
     input: null;
     output: HealthOutput;
+    error: ApiError;
+  };
+  "instances.list": {
+    params: null;
+    input: null;
+    output: InstanceList;
     error: ApiError;
   };
   "latex.compile": {
@@ -1549,10 +1905,172 @@ export interface Commands {
     output: WorkingTree;
     error: ApiError;
   };
+  "remote.addHost": {
+    params: null;
+    input: AddRemoteHostReq;
+    output: HostAdded;
+    error: ApiError;
+  };
+  "remote.createSession": {
+    params: null;
+    input: CreateRemoteSessionReq;
+    output: OpenedSession;
+    error: ApiError;
+  };
+  "remote.disconnect": {
+    params: RemoteSessionPath;
+    input: null;
+    output: RemoteSessionInfo;
+    error: ApiError;
+  };
+  "remote.hosts": {
+    params: null;
+    input: null;
+    output: RemoteHosts;
+    error: ApiError;
+  };
+  "remote.reconnect": {
+    params: RemoteSessionPath;
+    input: null;
+    output: RemoteSessionInfo;
+    error: ApiError;
+  };
+  "remote.removeHost": {
+    params: HostPath;
+    input: null;
+    output: OkReply;
+    error: ApiError;
+  };
+  "remote.session": {
+    params: RemoteSessionPath;
+    input: null;
+    output: RemoteSessionInfo;
+    error: ApiError;
+  };
+  "remote.sessions": {
+    params: null;
+    input: null;
+    output: RemoteSessions;
+    error: ApiError;
+  };
+  "remote.update": {
+    params: RemoteSessionPath;
+    input: null;
+    output: RemoteSessionInfo;
+    error: ApiError;
+  };
+  "remote.updateHost": {
+    params: HostPath;
+    input: AddSshHostReq;
+    output: RemoteHostUpdated;
+    error: ApiError;
+  };
+  "runs.abandon": {
+    params: RunPath;
+    input: null;
+    output: ApiRun;
+    error: ApiError;
+  };
+  "runs.byProject": {
+    params: ProjectIdPath;
+    input: ProjectRunsQuery;
+    output: ProjectRunList;
+    error: ApiError;
+  };
+  "runs.cancel": {
+    params: RunPath;
+    input: CancelRunReq | null;
+    output: CancelledRun;
+    error: ApiError;
+  };
+  "runs.cleanup": {
+    params: RunPath;
+    input: null;
+    output: unknown;
+    error: ApiError;
+  };
+  "runs.create": {
+    params: null;
+    input: ExpRunArgs;
+    output: LaunchedRun;
+    error: ApiError;
+  };
+  "runs.diff": {
+    params: RunPath;
+    input: null;
+    output: DiffView;
+    error: ApiError;
+  };
+  "runs.flag": {
+    params: RunPath;
+    input: FlagRequest;
+    output: FlagChosen;
+    error: ApiError;
+  };
+  "runs.get": {
+    params: RunPath;
+    input: null;
+    output: RunView;
+    error: ApiError;
+  };
+  "runs.list": {
+    params: null;
+    input: Filter;
+    output: RunRows;
+    error: ApiError;
+  };
+  "runs.log": {
+    params: RunPath;
+    input: LogQuery;
+    output: unknown;
+    error: RunError;
+  };
+  "runs.logs": {
+    params: RunPath;
+    input: LogsQuery;
+    output: LogChunk;
+    error: ApiError;
+  };
+  "runs.look": {
+    params: RunPath;
+    input: null;
+    output: unknown;
+    error: RunError;
+  };
+  "runs.readLog": {
+    params: RunPath;
+    input: null;
+    output: OkReply;
+    error: ApiError;
+  };
+  "runs.revise": {
+    params: RunPath;
+    input: ReviseRequest;
+    output: Revised;
+    error: ApiError;
+  };
+  "runs.tensorboard": {
+    params: RunPath;
+    input: null;
+    output: RunDir;
+    error: ApiError;
+  };
   "search": {
     params: null;
     input: SearchRequest;
     output: SearchPage;
+    error: ApiError;
+  };
+  "settings.addOpenresearchSshKey": {
+    params: null;
+    input: null;
+    output: OkReply;
+    error: ApiError;
+  };
+  "settings.addSshHost": {
+    params: null;
+    input: AddSshHostReq;
+    output: HostAdded;
     error: ApiError;
   };
   "settings.bugReports.get": {
@@ -1565,6 +2083,12 @@ export interface Commands {
     params: null;
     input: BugReportSettings;
     output: BugReportSettings;
+    error: ApiError;
+  };
+  "settings.compute": {
+    params: null;
+    input: ComputeSettingsQuery;
+    output: ComputeSettings;
     error: ApiError;
   };
   "settings.dataDir.get": {
@@ -1615,6 +2139,18 @@ export interface Commands {
     output: GitSettings;
     error: ApiError;
   };
+  "settings.hf": {
+    params: null;
+    input: null;
+    output: HfSettings;
+    error: ApiError;
+  };
+  "settings.k8s": {
+    params: null;
+    input: null;
+    output: K8sSettings;
+    error: ApiError;
+  };
   "settings.litSources.get": {
     params: null;
     input: null;
@@ -1627,10 +2163,28 @@ export interface Commands {
     output: LitSourcesSettings;
     error: ApiError;
   };
+  "settings.local": {
+    params: null;
+    input: null;
+    output: LocalHardware;
+    error: ApiError;
+  };
+  "settings.modal": {
+    params: null;
+    input: null;
+    output: ModalSettings;
+    error: ApiError;
+  };
   "settings.network": {
     params: null;
     input: null;
     output: PublicNetwork;
+    error: ApiError;
+  };
+  "settings.openresearch": {
+    params: null;
+    input: null;
+    output: OpenResearchSettings;
     error: ApiError;
   };
   "settings.profile.get": {
@@ -1657,6 +2211,144 @@ export interface Commands {
     output: ProjectDefaultsSettings;
     error: ApiError;
   };
+  "settings.ray": {
+    params: null;
+    input: null;
+    output: RaySettings;
+    error: ApiError;
+  };
+  "settings.rayPreflight": {
+    params: null;
+    input: RayPreflightReq;
+    output: RayPreflight;
+    error: ApiError;
+  };
+  "settings.removeSshHost": {
+    params: HostPath;
+    input: null;
+    output: OkReply;
+    error: ApiError;
+  };
+  "settings.runEngine": {
+    params: null;
+    input: null;
+    output: RunEngine;
+    error: ApiError;
+  };
+  "settings.saveSsh": {
+    params: null;
+    input: SaveSshSettingsReq;
+    output: OkReply;
+    error: ApiError;
+  };
+  "settings.saveSshConfig": {
+    params: null;
+    input: SaveSshConfigReq;
+    output: OkReply;
+    error: ApiError;
+  };
+  "settings.setComputeDefault": {
+    params: null;
+    input: SetComputeDefaultReq;
+    output: ComputeSettings;
+    error: ApiError;
+  };
+  "settings.setHf": {
+    params: null;
+    input: SetHfTokenReq;
+    output: HfSettings;
+    error: ApiError;
+  };
+  "settings.setHfNamespace": {
+    params: null;
+    input: SetHfNamespaceReq;
+    output: HfSettings;
+    error: ApiError;
+  };
+  "settings.setK8s": {
+    params: null;
+    input: SetK8sSettingsReq;
+    output: K8sSettings;
+    error: ApiError;
+  };
+  "settings.setModal": {
+    params: null;
+    input: SetModalTokenReq;
+    output: SavedModalToken;
+    error: ApiError;
+  };
+  "settings.setRay": {
+    params: null;
+    input: SetRaySettingsReq;
+    output: RaySettings;
+    error: ApiError;
+  };
+  "settings.setRunEngine": {
+    params: null;
+    input: null;
+    output: RunEngine;
+    error: ApiError;
+  };
+  "settings.setSlurm": {
+    params: null;
+    input: SetSlurmSettingsReq;
+    output: SlurmSettings;
+    error: SlurmSaveError;
+  };
+  "settings.setTinker": {
+    params: null;
+    input: SetTinkerKeyReq;
+    output: TinkerSettings;
+    error: ApiError;
+  };
+  "settings.setVercel": {
+    params: null;
+    input: SetVercelReq;
+    output: VercelSettings;
+    error: ApiError;
+  };
+  "settings.slurm": {
+    params: null;
+    input: null;
+    output: SlurmSettings;
+    error: ApiError;
+  };
+  "settings.slurmPreflight": {
+    params: null;
+    input: SlurmPreflightReq;
+    output: SlurmPreflight;
+    error: ApiError;
+  };
+  "settings.ssh": {
+    params: null;
+    input: null;
+    output: SshSettings;
+    error: ApiError;
+  };
+  "settings.sshConfig": {
+    params: null;
+    input: null;
+    output: SshConfigFile;
+    error: ApiError;
+  };
+  "settings.sshDefault": {
+    params: null;
+    input: SaveSshDefaultReq;
+    output: OkReply;
+    error: ApiError;
+  };
+  "settings.sshMaster": {
+    params: null;
+    input: SshPreflightReq;
+    output: MasterStatus;
+    error: ApiError;
+  };
+  "settings.sshPreflight": {
+    params: null;
+    input: SshPreflightReq;
+    output: SshPreflight;
+    error: ApiError;
+  };
   "settings.telemetry.get": {
     params: null;
     input: null;
@@ -1669,6 +2361,12 @@ export interface Commands {
     output: TelemetrySettings;
     error: ApiError;
   };
+  "settings.tinker": {
+    params: null;
+    input: null;
+    output: TinkerSettings;
+    error: ApiError;
+  };
   "settings.uiState.get": {
     params: null;
     input: null;
@@ -1679,6 +2377,18 @@ export interface Commands {
     params: null;
     input: SetUiStateReq;
     output: StoredUiState;
+    error: ApiError;
+  };
+  "settings.vercel": {
+    params: null;
+    input: null;
+    output: VercelSettings;
+    error: ApiError;
+  };
+  "settings.vercelScopes": {
+    params: null;
+    input: VercelScopesReq;
+    output: VercelScopes;
     error: ApiError;
   };
   "sharedProjects.get": {
@@ -1697,6 +2407,12 @@ export interface Commands {
     params: null;
     input: SkillsQ;
     output: SkillList;
+    error: ApiError;
+  };
+  "sshService.activeRuns": {
+    params: null;
+    input: null;
+    output: ActiveRuns;
     error: ApiError;
   };
   "swarms.answerQuestion": {
@@ -1909,6 +2625,7 @@ export const commands = {
   "artifacts.list": { method: "GET", path: "/api/projects/{id}/files" },
   "artifacts.manage": { method: "PATCH", path: "/api/projects/{id}/files" },
   "artifacts.reveal": { method: "POST", path: "/api/projects/{id}/files/reveal" },
+  "chat.milestone": { method: "POST", path: "/api/chat/sessions/{id}/milestone" },
   "chats.activeRuns": { method: "GET", path: "/api/chat/active-runs" },
   "chats.cancelProjectMove": { method: "DELETE", path: "/api/chat/sessions/{id}/project" },
   "chats.citedMessage": { method: "GET", path: "/api/chat/messages/{cited}" },
@@ -1953,6 +2670,23 @@ export const commands = {
   "chats.takeOver": { method: "POST", path: "/api/chat/sessions/{id}/takeover" },
   "chats.update": { method: "PATCH", path: "/api/chat/sessions/{id}" },
   "chats.worktree": { method: "GET", path: "/api/chat/sessions/{id}/worktree" },
+  "compute.backends": { method: "GET", path: "/api/compute/backends" },
+  "compute.check": { method: "POST", path: "/api/compute/{action}" },
+  "compute.configure": { method: "POST", path: "/api/compute/configure/{backend}" },
+  "compute.hosts": { method: "GET", path: "/api/compute/hosts" },
+  "compute.retryHost": { method: "POST", path: "/api/compute/hosts/{alias}/retry" },
+  "experiments.archive": { method: "PATCH", path: "/api/experiments/{id}/archive" },
+  "experiments.commitDiff": { method: "GET", path: "/api/experiments/{id}/commits/{sha}/diff" },
+  "experiments.commits": { method: "GET", path: "/api/experiments/{id}/commits" },
+  "experiments.create": { method: "POST", path: "/api/projects/{id}/experiments" },
+  "experiments.delete": { method: "DELETE", path: "/api/experiments/{id}" },
+  "experiments.diff": { method: "GET", path: "/api/experiments/{id}/diff" },
+  "experiments.estimate": { method: "POST", path: "/api/experiments/{id}/estimate" },
+  "experiments.get": { method: "GET", path: "/api/experiments/{id}" },
+  "experiments.list": { method: "GET", path: "/api/projects/{id}/experiments" },
+  "experiments.status": { method: "GET", path: "/api/experiments/{id}/status" },
+  "experiments.update": { method: "PATCH", path: "/api/experiments/{id}" },
+  "experiments.wake": { method: "POST", path: "/api/experiments/{id}/wake" },
   "fileManager": { method: "GET", path: "/api/file-manager" },
   "files.absolute": { method: "GET", path: "/api/files/abs" },
   "files.get": { method: "GET", path: "/api/projects/{id}/file" },
@@ -1976,6 +2710,7 @@ export const commands = {
   "harnesses.setup.commands": { method: "GET", path: "/api/harnesses/setup/commands" },
   "harnesses.snapshot": { method: "GET", path: "/api/harnesses/{id}/snapshot" },
   "health": { method: "GET", path: "/api/health" },
+  "instances.list": { method: "GET", path: "/api/instances" },
   "latex.compile": { method: "POST", path: "/api/projects/{id}/file/latex" },
   "latex.engine": { method: "GET", path: "/api/latex/engine" },
   "latexTemplates.delete": { method: "DELETE", path: "/api/latex-templates" },
@@ -2038,9 +2773,37 @@ export const commands = {
   "projects.update": { method: "PATCH", path: "/api/projects/{id}" },
   "projects.updateSettings": { method: "PATCH", path: "/api/projects/{id}/settings" },
   "projects.workingTree": { method: "GET", path: "/api/projects/{id}/working-tree" },
+  "remote.addHost": { method: "POST", path: "/api/remote/hosts" },
+  "remote.createSession": { method: "POST", path: "/api/remote/sessions" },
+  "remote.disconnect": { method: "POST", path: "/api/remote/sessions/{id}/disconnect" },
+  "remote.hosts": { method: "GET", path: "/api/remote/hosts" },
+  "remote.reconnect": { method: "POST", path: "/api/remote/sessions/{id}/reconnect" },
+  "remote.removeHost": { method: "DELETE", path: "/api/remote/hosts/{host}" },
+  "remote.session": { method: "GET", path: "/api/remote/sessions/{id}" },
+  "remote.sessions": { method: "GET", path: "/api/remote/sessions" },
+  "remote.update": { method: "POST", path: "/api/remote/sessions/{id}/update" },
+  "remote.updateHost": { method: "PUT", path: "/api/remote/hosts/{host}" },
+  "runs.abandon": { method: "POST", path: "/api/runs/{id}/abandon" },
+  "runs.byProject": { method: "GET", path: "/api/projects/{id}/runs" },
+  "runs.cancel": { method: "POST", path: "/api/runs/{id}/cancel" },
+  "runs.cleanup": { method: "POST", path: "/api/runs/{id}/cleanup" },
+  "runs.create": { method: "POST", path: "/api/runs" },
+  "runs.diff": { method: "GET", path: "/api/runs/{id}/diff" },
+  "runs.flag": { method: "POST", path: "/api/runs/{id}/flag" },
+  "runs.get": { method: "GET", path: "/api/runs/{id}" },
+  "runs.list": { method: "GET", path: "/api/runs" },
+  "runs.log": { method: "GET", path: "/api/runs/{id}/log" },
+  "runs.logs": { method: "GET", path: "/api/runs/{id}/logs" },
+  "runs.look": { method: "POST", path: "/api/runs/{id}/look" },
+  "runs.readLog": { method: "POST", path: "/api/runs/{id}/log/read" },
+  "runs.revise": { method: "POST", path: "/api/runs/{id}/revise" },
+  "runs.tensorboard": { method: "GET", path: "/api/runs/{id}/tensorboard" },
   "search": { method: "GET", path: "/api/search" },
+  "settings.addOpenresearchSshKey": { method: "POST", path: "/api/settings/openresearch/ssh-key" },
+  "settings.addSshHost": { method: "POST", path: "/api/settings/ssh/hosts" },
   "settings.bugReports.get": { method: "GET", path: "/api/settings/bug-reports" },
   "settings.bugReports.set": { method: "POST", path: "/api/settings/bug-reports" },
+  "settings.compute": { method: "GET", path: "/api/settings/compute" },
   "settings.dataDir.get": { method: "GET", path: "/api/settings/data-dir" },
   "settings.dataDir.set": { method: "POST", path: "/api/settings/data-dir" },
   "settings.dataDir.validate": { method: "POST", path: "/api/settings/data-dir/validate" },
@@ -2049,20 +2812,52 @@ export const commands = {
   "settings.env.set": { method: "POST", path: "/api/settings/env" },
   "settings.git.get": { method: "GET", path: "/api/settings/git" },
   "settings.git.set": { method: "POST", path: "/api/settings/git" },
+  "settings.hf": { method: "GET", path: "/api/settings/hf" },
+  "settings.k8s": { method: "GET", path: "/api/settings/k8s" },
   "settings.litSources.get": { method: "GET", path: "/api/settings/lit-sources" },
   "settings.litSources.set": { method: "POST", path: "/api/settings/lit-sources" },
+  "settings.local": { method: "GET", path: "/api/settings/local" },
+  "settings.modal": { method: "GET", path: "/api/settings/modal" },
   "settings.network": { method: "GET", path: "/api/settings/network" },
+  "settings.openresearch": { method: "GET", path: "/api/settings/openresearch" },
   "settings.profile.get": { method: "GET", path: "/api/settings/profile" },
   "settings.profile.set": { method: "POST", path: "/api/settings/profile" },
   "settings.projects.get": { method: "GET", path: "/api/settings/projects" },
   "settings.projects.set": { method: "POST", path: "/api/settings/projects" },
+  "settings.ray": { method: "GET", path: "/api/settings/ray" },
+  "settings.rayPreflight": { method: "POST", path: "/api/settings/ray/preflight" },
+  "settings.removeSshHost": { method: "DELETE", path: "/api/settings/ssh/hosts/{host}" },
+  "settings.runEngine": { method: "GET", path: "/api/settings/run-engine" },
+  "settings.saveSsh": { method: "POST", path: "/api/settings/ssh" },
+  "settings.saveSshConfig": { method: "PUT", path: "/api/settings/ssh/config" },
+  "settings.setComputeDefault": { method: "POST", path: "/api/settings/compute/default" },
+  "settings.setHf": { method: "POST", path: "/api/settings/hf" },
+  "settings.setHfNamespace": { method: "POST", path: "/api/settings/hf/namespace" },
+  "settings.setK8s": { method: "POST", path: "/api/settings/k8s" },
+  "settings.setModal": { method: "POST", path: "/api/settings/modal" },
+  "settings.setRay": { method: "POST", path: "/api/settings/ray" },
+  "settings.setRunEngine": { method: "POST", path: "/api/settings/run-engine" },
+  "settings.setSlurm": { method: "POST", path: "/api/settings/slurm" },
+  "settings.setTinker": { method: "POST", path: "/api/settings/tinker" },
+  "settings.setVercel": { method: "POST", path: "/api/settings/vercel" },
+  "settings.slurm": { method: "GET", path: "/api/settings/slurm" },
+  "settings.slurmPreflight": { method: "POST", path: "/api/settings/slurm/preflight" },
+  "settings.ssh": { method: "GET", path: "/api/settings/ssh" },
+  "settings.sshConfig": { method: "GET", path: "/api/settings/ssh/config" },
+  "settings.sshDefault": { method: "POST", path: "/api/settings/ssh/default" },
+  "settings.sshMaster": { method: "GET", path: "/api/settings/ssh/master" },
+  "settings.sshPreflight": { method: "POST", path: "/api/settings/ssh/preflight" },
   "settings.telemetry.get": { method: "GET", path: "/api/settings/telemetry" },
   "settings.telemetry.set": { method: "POST", path: "/api/settings/telemetry" },
+  "settings.tinker": { method: "GET", path: "/api/settings/tinker" },
   "settings.uiState.get": { method: "GET", path: "/api/settings/ui-state" },
   "settings.uiState.set": { method: "POST", path: "/api/settings/ui-state" },
+  "settings.vercel": { method: "GET", path: "/api/settings/vercel" },
+  "settings.vercelScopes": { method: "POST", path: "/api/settings/vercel/scopes" },
   "sharedProjects.get": { method: "GET", path: "/api/shared-projects/{slug}" },
   "skills.get": { method: "GET", path: "/api/skills/{name}" },
   "skills.list": { method: "GET", path: "/api/skills" },
+  "sshService.activeRuns": { method: "GET", path: "/api/ssh-service/active-runs" },
   "swarms.answerQuestion": { method: "POST", path: "/api/swarms/{id}/questions/{question_id}/answer" },
   "swarms.checkin": { method: "POST", path: "/api/swarms/{id}/checkin" },
   "swarms.control": { method: "POST", path: "/api/swarms/{id}/control" },
@@ -2105,7 +2900,7 @@ export interface UiEventMap {
   "experiment.updated": { experiment: unknown };
   "project.updated": { project: ProjectView };
   "files.updated": { projectId: string };
-  "host.updated": unknown;
+  "host.updated": HostView;
   "chat.runs": Record<string, unknown>;
   "chat.session": { session: unknown };
   "chat.session.deleted": { sessionId: string };

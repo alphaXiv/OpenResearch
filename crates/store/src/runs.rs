@@ -7,7 +7,16 @@ use system::error::{anyhow, Context, Result};
 use system::now_ms;
 
 #[derive(
-    Debug, Clone, PartialEq, Eq, Serialize, Queryable, QueryableByName, Selectable, Insertable,
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    Serialize,
+    Queryable,
+    QueryableByName,
+    Selectable,
+    Insertable,
+    schemars::JsonSchema,
 )]
 #[diesel(table_name = schema::runs, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
@@ -17,6 +26,7 @@ pub struct StoredRun {
     pub project_id: String,
     pub status: String,
     #[serde(serialize_with = "serialize_public_backend")]
+    #[schemars(with = "serde_json::Value")]
     pub backend_json: serde_json::Value,
     pub command: String,
     pub created_at: i64,
@@ -90,7 +100,9 @@ impl StopContext {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, schemars::JsonSchema,
+)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Contact {
     Live,

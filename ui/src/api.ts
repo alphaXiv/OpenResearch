@@ -9,6 +9,7 @@ import {
   type Changes as GeneratedChanges,
   type CodeTree as CodeTreeOutput,
   type Commands,
+  type DiffView,
   type CreatedProject,
   type CreateProjectReq,
   type DataDirSettings as GeneratedDataDirSettings,
@@ -51,6 +52,7 @@ import {
   type SearchHit,
   type SearchPage,
   type SearchScope,
+  type SshConfigFile,
   type SendMessageResult,
   type SidebarTotals,
   type SkillDiscovery,
@@ -324,12 +326,7 @@ export interface EngineHost {
   cause: string | null;
 }
 
-export interface DiffPayload {
-  diff: string;
-  truncated: boolean;
-  bytesRead: number;
-  byteLimit: number;
-}
+export type DiffPayload = DiffView;
 
 export type CheckoutRoot = "worktree" | "clone" | "branch";
 
@@ -549,10 +546,7 @@ export interface SshExecutionPreflight extends SshPreflight {
   container: { reference: string; ready: boolean; error: string | null } | null;
 }
 
-export interface SshConfigFile {
-  path: string;
-  content: string;
-}
+export type { SshConfigFile };
 
 export type RemoteSessionStatus =
   | "connecting"
@@ -2065,31 +2059,29 @@ export function createApi(
     });
 
   const listExperiments = (projectId: string, signal?: AbortSignal) =>
-    get<{ experiments: Experiment[] }>(`/api/projects/${projectId}/experiments`, signal).then(
-      (r) => r.experiments,
-    );
+    call("experiments.list", { id: projectId }, null, signal).then((r) => r.experiments as Experiment[]);
 
   const getSessionExperiments = (sessionId: string, signal?: AbortSignal) =>
     call("chats.experiments", { id: sessionId }, null, signal).then((r) => r.experiments as SessionExperiment[]);
 
   const deleteExperiment = (id: string) =>
-    writeResponse(`/api/experiments/${id}`, { method: "DELETE" }).then((r) => json<{ ok: boolean; branchCommit: string | null }>(r));
+    call("experiments.delete", { id }, null);
   const setExperimentArchived = (id: string, direction: "ancestors" | "descendants" | "only" | "region" | "taskRegion", archived: boolean) =>
-    patch<{ ids: string[] }>(`/api/experiments/${id}/archive`, { direction, archived });
+    call("experiments.archive", { id }, { direction, archived });
 
   const listRuns = (projectId: string, signal?: AbortSignal) =>
-    get<{ runs: Run[] }>(`/api/projects/${projectId}/runs`, signal).then((r) => r.runs);
+    call("runs.byProject", { id: projectId }, {}, signal).then((r) => r.runs as Run[]);
 
   const listInstances = () =>
-    get<{ instances: Instance[] }>("/api/instances").then((r) => r.instances);
+    call("instances.list", null, null).then((r) => r.instances as Instance[]);
 
   const cancelRun = (runId: string) =>
-    post<{ ok: boolean }>(`/api/runs/${runId}/cancel`).then(() => undefined);
+    call("runs.cancel", { id: runId }, null).then(() => undefined);
 
   const cleanupRun = (runId: string) =>
-    post<"accepted" | "nothing_lingering">(`/api/runs/${runId}/cleanup`).then(() => undefined);
+    call("runs.cleanup", { id: runId }, null).then(() => undefined);
 
-  const abandonRun = (runId: string) => post<Run>(`/api/runs/${runId}/abandon`);
+  const abandonRun = (runId: string) => call("runs.abandon", { id: runId }, null) as Promise<Run>;
 
   async function fetchLogPage(runId: string, start: number, end: number, ident: LogIdent | null, signal?: AbortSignal): Promise<LogPage> {
     const query = new URLSearchParams({ start: String(start), end: String(end) });
@@ -2105,14 +2097,14 @@ export function createApi(
     return json<LogPage>(response);
   }
 
-  const listEngineHosts = (signal?: AbortSignal) => get<EngineHost[]>("/api/compute/hosts", signal);
+  const listEngineHosts = (signal?: AbortSignal) => call("compute.hosts", null, null, signal) as Promise<EngineHost[]>;
 
-  const retryEngineHost = (alias: string) => post<EngineHost>(`/api/compute/hosts/${encodeURIComponent(alias)}/retry`);
+  const retryEngineHost = (alias: string) => call("compute.retryHost", { alias }, null) as Promise<EngineHost>;
 
-  const getRunDiff = (runId: string, signal?: AbortSignal) => get<DiffPayload>(`/api/runs/${runId}/diff`, signal);
+  const getRunDiff = (runId: string, signal?: AbortSignal) => call("runs.diff", { id: runId }, null, signal);
 
   const getExperimentDiff = (experimentId: string, signal?: AbortSignal) =>
-    get<DiffPayload>(`/api/experiments/${experimentId}/diff`, signal);
+    call("experiments.diff", { id: experimentId }, null, signal);
 
   const getProjectFile = (projectId: string, path: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
     call("files.get", { id: projectId }, { path, ...checkout(opts) }, signal) as Promise<ProjectFile>;
@@ -2232,13 +2224,13 @@ export function createApi(
   const getSessionWorktree = (sessionId: string, signal?: AbortSignal) =>
     call("chats.worktree", { id: sessionId }, null, signal) as Promise<SessionWorktree>;
 
-  const getHfSettings = (signal?: AbortSignal) => get<HfSettings>("/api/settings/hf", signal);
+  const getHfSettings = (signal?: AbortSignal) => call("settings.hf", null, null, signal) as Promise<HfSettings>;
 
-  const saveHfToken = (token: string) => post<HfSettings>("/api/settings/hf", { token });
-  const saveHfNamespace = (namespace: string | null) => post<HfSettings>("/api/settings/hf/namespace", { namespace });
+  const saveHfToken = (token: string) => call("settings.setHf", null, { token }) as Promise<HfSettings>;
+  const saveHfNamespace = (namespace: string | null) => call("settings.setHfNamespace", null, { namespace }) as Promise<HfSettings>;
 
-  const getTinkerSettings = (signal?: AbortSignal) => get<TinkerSettings>("/api/settings/tinker", signal);
-  const saveTinkerKey = (key: string) => post<TinkerSettings>("/api/settings/tinker", { key });
+  const getTinkerSettings = (signal?: AbortSignal) => call("settings.tinker", null, null, signal) as Promise<TinkerSettings>;
+  const saveTinkerKey = (key: string) => call("settings.setTinker", null, { key }) as Promise<TinkerSettings>;
 
   const getUpdateStatus = (signal?: AbortSignal) => call("update.status", null, null, signal);
 
@@ -2267,20 +2259,20 @@ export function createApi(
 
   const installCli = (force = false) => call("update.installCli", null, { force });
 
-  const getK8sSettings = (signal?: AbortSignal) => get<K8sSettings>("/api/settings/k8s", signal);
+  const getK8sSettings = (signal?: AbortSignal) => call("settings.k8s", null, null, signal) as Promise<K8sSettings>;
 
   const saveK8sSettings = (body: { context?: string; namespace?: string }) =>
-    post<K8sSettings>("/api/settings/k8s", body);
+    call("settings.setK8s", null, body) as Promise<K8sSettings>;
 
-  const getModalSettings = (signal?: AbortSignal) => get<ModalSettings>("/api/settings/modal", signal);
+  const getModalSettings = (signal?: AbortSignal) => call("settings.modal", null, null, signal) as Promise<ModalSettings>;
   const saveModalToken = (tokenId: string, tokenSecret: string) =>
-    post<ModalSettings>("/api/settings/modal", { tokenId, tokenSecret });
+    call("settings.setModal", null, { tokenId, tokenSecret }) as Promise<ModalSettings>;
 
-  const getVercelSettings = (signal?: AbortSignal) => get<VercelSettings>("/api/settings/vercel", signal);
+  const getVercelSettings = (signal?: AbortSignal) => call("settings.vercel", null, null, signal) as Promise<VercelSettings>;
   const getVercelScopes = (token: string | null, teamId: string | null) =>
-    post<VercelScopes>("/api/settings/vercel/scopes", { token, teamId });
+    call("settings.vercelScopes", null, { token, teamId }) as Promise<VercelScopes>;
   const saveVercelSetup = (setup: { token: string | null; teamId: string; projectId: string | null; newProject: string | null }) =>
-    post<VercelSettings>("/api/settings/vercel", setup);
+    call("settings.setVercel", null, setup) as Promise<VercelSettings>;
 
   const getEnvVars = (projectId?: string, signal?: AbortSignal) =>
     call("settings.env.get", null, { projectId }, signal);
@@ -2298,65 +2290,51 @@ export function createApi(
 
   const moveDataDir = (path: string) =>
     post<{ started: boolean }>("/api/settings/data-dir/move", { path });
-  const getSshSettings = (signal?: AbortSignal) => get<SshSettings>("/api/settings/ssh", signal);
+  const getSshSettings = (signal?: AbortSignal) => call("settings.ssh", null, null, signal).then((r) => r as SshSettings);
   const saveSshHost = (body: { host: string; container: string | null }) =>
-    post<{ ok: boolean }>("/api/settings/ssh", body);
-  const saveSshDefault = (host: string | null) => post<{ ok: boolean }>("/api/settings/ssh/default", { host });
+    call("settings.saveSsh", null, body);
+  const saveSshDefault = (host: string | null) => call("settings.sshDefault", null, { host });
   const testSshExecution = (host: string, container: string | null) =>
-    post<SshExecutionPreflight>("/api/settings/ssh/preflight", { host, container });
+    call("settings.sshPreflight", null, { host, container }) as Promise<SshExecutionPreflight>;
 
-  const getSshConfig = (signal?: AbortSignal) => get<SshConfigFile>("/api/settings/ssh/config", signal);
+  const getSshConfig = (signal?: AbortSignal) => call("settings.sshConfig", null, null, signal);
 
   const saveSshConfig = (content: string, previousContent: string) =>
-    put<{ ok: boolean }>("/api/settings/ssh/config", { content, previousContent });
+    call("settings.saveSshConfig", null, { content, previousContent });
 
   const addComputeHost = (command: string) =>
-    post<{ host: string }>("/api/settings/ssh/hosts", { command }).then((r) => r.host);
+    call("settings.addSshHost", null, { command }).then((r) => r.host);
 
-  const removeComputeHost = (host: string) =>
-    writeResponse(`/api/settings/ssh/hosts/${encodeURIComponent(host)}`, { method: "DELETE" }).then((r) =>
-      json<{ ok: boolean }>(r),
-    );
+  const removeComputeHost = (host: string) => call("settings.removeSshHost", { host }, null);
 
   const listRemoteHosts = (signal?: AbortSignal) =>
-    get<{ hosts: SshHost[] }>("/api/remote/hosts", signal).then((r) => r.hosts);
+    call("remote.hosts", null, null, signal).then((r) => r.hosts as SshHost[]);
 
   const addRemoteHost = (command: string, keepMatched: boolean) =>
-    post<{ host: string }>("/api/remote/hosts", { command, keepMatched }).then((r) => r.host);
+    call("remote.addHost", null, { command, keepMatched }).then((r) => r.host);
 
-  const updateRemoteHost = (host: string, command: string) =>
-    writeResponse(`/api/remote/hosts/${encodeURIComponent(host)}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command }),
-    }).then((r) => json<{ host: string; changed: boolean }>(r));
+  const updateRemoteHost = (host: string, command: string) => call("remote.updateHost", { host }, { command });
 
-  const removeRemoteHost = (host: string) =>
-    writeResponse(`/api/remote/hosts/${encodeURIComponent(host)}`, { method: "DELETE" }).then((r) =>
-      json<{ ok: boolean }>(r),
-    );
+  const removeRemoteHost = (host: string) => call("remote.removeHost", { host }, null);
 
   const getSshMasterStatus = (host: string, signal?: AbortSignal) =>
-    get<{ running: boolean | null }>(`/api/settings/ssh/master?host=${encodeURIComponent(host)}`, signal);
+    call("settings.sshMaster", null, { host }, signal);
 
   const getRuntime = (signal?: AbortSignal) => get<RuntimeInfo>("/_orx/runtime", signal);
 
   const listRemoteSessions = (signal?: AbortSignal) =>
-    get<{ sessions: RemoteSessionInfo[] }>("/api/remote/sessions", signal).then((r) => r.sessions);
+    call("remote.sessions", null, null, signal).then((r) => r.sessions as RemoteSessionInfo[]);
 
   const createRemoteSession = (
     host: string,
     uiPreferences: { theme: string | null; locale: string | null },
-  ) => post<RemoteSessionInfo>("/api/remote/sessions", { host, uiPreferences });
+  ) => call("remote.createSession", null, { host, uiPreferences }) as Promise<RemoteSessionInfo>;
 
-  const reconnectRemoteSession = (id: string) =>
-    post<RemoteSessionInfo>(`/api/remote/sessions/${encodeURIComponent(id)}/reconnect`);
+  const reconnectRemoteSession = (id: string) => call("remote.reconnect", { id }, null) as Promise<RemoteSessionInfo>;
 
-  const updateRemoteSession = (id: string) =>
-    post<RemoteSessionInfo>(`/api/remote/sessions/${encodeURIComponent(id)}/update`);
+  const updateRemoteSession = (id: string) => call("remote.update", { id }, null) as Promise<RemoteSessionInfo>;
 
-  const disconnectRemoteSession = (id: string) =>
-    post<RemoteSessionInfo>(`/api/remote/sessions/${encodeURIComponent(id)}/disconnect`);
+  const disconnectRemoteSession = (id: string) => call("remote.disconnect", { id }, null) as Promise<RemoteSessionInfo>;
 
   const installRemoteSession = (paths: RemoteInstallPaths) =>
     post<RemoteSessionInfo>("/_orx/install", paths);
@@ -2383,7 +2361,7 @@ export function createApi(
       },
     });
 
-  const getSlurmSettings = (signal?: AbortSignal) => get<SlurmSettings>("/api/settings/slurm", signal);
+  const getSlurmSettings = (signal?: AbortSignal) => call("settings.slurm", null, null, signal).then((r) => r as SlurmSettings);
 
   const saveSlurmSettings = (body: {
     host?: string;
@@ -2395,15 +2373,15 @@ export function createApi(
     mem?: string;
     sbatchArgs?: string[];
     requestOneTask?: boolean;
-  }) => post<SlurmSettings>("/api/settings/slurm", body);
+  }) => call("settings.setSlurm", null, body).then((r) => r as SlurmSettings);
 
-  const getRaySettings = (signal?: AbortSignal) => get<RaySettings>("/api/settings/ray", signal);
+  const getRaySettings = (signal?: AbortSignal) => call("settings.ray", null, null, signal) as Promise<RaySettings>;
 
   const saveRaySettings = (body: { address?: string }) =>
-    post<RaySettings>("/api/settings/ray", body);
+    call("settings.setRay", null, body) as Promise<RaySettings>;
 
   const rayPreflight = (address?: string) =>
-    post<RayPreflight>("/api/settings/ray/preflight", { address: address ?? null });
+    call("settings.rayPreflight", null, { address: address ?? null }) as Promise<RayPreflight>;
 
   const getTrackioRuns = (projectId: string, signal?: AbortSignal) =>
     call("trackio.projectRuns", { id: projectId }, null, signal);
@@ -2414,15 +2392,12 @@ export function createApi(
   const trackioPreflight = () => call("trackio.preflight", null, null);
 
   const getComputeSettings = (projectId?: string, signal?: AbortSignal) =>
-    get<ComputeSettings>(
-      `/api/settings/compute${projectId ? `?projectId=${encodeURIComponent(projectId)}` : ""}`,
-      signal,
-    );
+    call("settings.compute", null, { projectId }, signal).then((r) => r as ComputeSettings);
 
   const setComputeDefault = (body: {
     backend: ComputeTargetId | null;
     flavor?: string | null;
-  }) => post<ComputeSettings>("/api/settings/compute/default", body);
+  }) => call("settings.setComputeDefault", null, body).then((r) => r as ComputeSettings);
 
   const getProjectSettings = (projectId: string, signal?: AbortSignal) =>
     call("projects.settings", { id: projectId }, null, signal) as Promise<ProjectSettings>;
@@ -2432,7 +2407,7 @@ export function createApi(
 
   const getPublicNetwork = (signal?: AbortSignal) => call("settings.network", null, null, signal);
 
-  const getLocalMachine = (signal?: AbortSignal) => get<LocalMachine>("/api/settings/local", signal);
+  const getLocalMachine = (signal?: AbortSignal) => call("settings.local", null, null, signal) as Promise<LocalMachine>;
 
   const getOpenResearchAccount = async (signal?: AbortSignal) => {
     const result = await call("account.openresearch", null, null, signal);
@@ -2456,10 +2431,10 @@ export function createApi(
   };
 
   const logoutOpenResearch = () => call("account.openresearch.logout", null, null);
-  const addOpenResearchSshKey = () => post<{ ok: boolean }>("/api/settings/openresearch/ssh-key");
+  const addOpenResearchSshKey = () => call("settings.addOpenresearchSshKey", null, null);
 
   const getOpenResearchSettings = (signal?: AbortSignal) =>
-    get<OpenResearchSettings>("/api/settings/openresearch", signal);
+    call("settings.openresearch", null, null, signal).then((r) => r as OpenResearchSettings);
 
   const getArtifacts = (projectId: string, signal?: AbortSignal) =>
     call("artifacts.list", { id: projectId }, null, signal);
@@ -2900,10 +2875,10 @@ export function createApi(
   };
 
   const chooseRunFlag = (runId: string, choice: { flagId: string; choice: "stop" | "keep" | "ask"; requestId: string }) =>
-    post<{ flag: Flag; run: Run }>(`/api/runs/${encodeURIComponent(runId)}/flag`, choice);
+    call("runs.flag", { id: runId }, choice) as Promise<{ flag: Flag; run: Run }>;
 
   const lookNow = (runId: string) =>
-    post<{ lookId: string; state: string }>(`/api/runs/${encodeURIComponent(runId)}/look`);
+    call("runs.look", { id: runId }, null) as Promise<{ lookId: string; state: string }>;
 
   const dismissShownRun = (sessionId: string, runId: string) =>
     call("chats.dismissShownRun", { id: sessionId, run_id: runId }, null);

@@ -71,7 +71,15 @@ impl LocalProject {
 }
 
 #[derive(
-    Debug, Clone, Serialize, Deserialize, Queryable, QueryableByName, Selectable, Insertable,
+    Debug,
+    Clone,
+    Serialize,
+    Deserialize,
+    Queryable,
+    QueryableByName,
+    Selectable,
+    Insertable,
+    schemars::JsonSchema,
 )]
 #[diesel(table_name = local_experiments, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]

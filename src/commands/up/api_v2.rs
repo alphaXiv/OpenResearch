@@ -17,10 +17,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
+use super::command::{Agent, Command, Cx, ErrorBody, ErrorDetail};
+use super::runs::{ExperimentPath, RunPath};
 use super::ApiError;
+use super::SessionPath;
 use crate::engine::bus::RunEvent;
 use crate::engine::handle::Handle;
 use crate::engine::{handle_of, Backend, ByteRange, Engine, LogFile, LogPage, Phase, WatchedRun};
+use axum::http::Method;
+use schemars::JsonSchema;
 use store::{Contact, Store, StoredRun};
 use system::error::{anyhow, Context, Result};
 
@@ -39,8 +44,8 @@ pub(crate) trait Commands: Send + Sync {
     async fn cleanup(&self, run: &WatchedRun) -> Result<Value>;
     async fn compute(
         &self,
-        action: &str,
-        args: Value,
+        action: ComputeAction,
+        args: ComputeArgs,
         prompt: Option<remote::transport::Prompt>,
     ) -> Result<Value>;
     fn follow_log(&self, run: &str) -> Result<Box<dyn Send>>;
@@ -161,10 +166,11 @@ impl Api {
     }
 
     fn view(&self, run: &StoredRun) -> Result<Value> {
-        Ok(serde_json::to_value(super::ApiRun::new(
-            &self.store(),
-            run,
-        )?)?)
+        Ok(serde_json::to_value(self.api_run(run)?)?)
+    }
+
+    fn api_run(&self, run: &StoredRun) -> Result<super::ApiRun> {
+        super::ApiRun::new(&self.store(), run)
     }
 
     pub(crate) async fn force_stop_runs(&self, wait: Duration) {
@@ -251,31 +257,16 @@ pub(crate) fn install(api: Arc<Api>) -> Result<()> {
 
 pub(crate) fn routes(api: Arc<Api>) -> Router {
     Router::new()
-        .route("/api/runs", get(runs).post(create_run))
         .route("/api/run-events", get(events))
-        .route("/api/compute/{action}", post(compute))
-        .route("/api/chat/sessions/{id}/milestone", post(milestone))
         .route("/api/v2/hello", get(hello))
         .route("/api/v2/{*rest}", axum::routing::any(older_cli))
-        .route("/api/runs/{id}/log", get(log))
-        .route("/api/runs/{id}/log/read", post(read_log_summary))
         .route("/api/runs/{id}/monitor", get(monitor))
         .route("/api/runs/{id}/view/chart", patch(edit_chart))
         .route("/api/runs/{id}/media", get(run_image))
-        .route("/api/runs/{id}/look", post(look_now))
-        .route("/api/runs/{id}/flag", post(choose_flag))
-        .route("/api/runs/{id}/abandon", post(abandon))
-        .route("/api/runs/{id}/revise", post(revise))
-        .route("/api/runs/{id}/cleanup", post(cleanup))
         .route("/api/runs/{id}/view/check", post(check_view))
         .route("/api/runs/{id}/view/show", get(show_view))
         .route("/api/experiments/{id}/view", get(view).put(set_view))
-        .route("/api/experiments/{id}/status", get(experiment_status))
-        .route("/api/experiments/{id}/wake", post(wake))
-        .route("/api/experiments/{id}/estimate", post(estimate))
         .route("/api/pending-work", get(dashboard_pending_work))
-        .route("/api/compute/hosts", get(hosts))
-        .route("/api/compute/hosts/{alias}/retry", post(retry_host))
         .with_state(api)
 }
 
@@ -330,34 +321,49 @@ pub(crate) async fn run_log(
     }
 }
 
-async fn look_now(
-    State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-) -> Result<Response, ApiError> {
-    use crate::engine::watch::LookNow;
-    tokio::task::spawn_blocking(move || {
-        let store = Store::open_at(api.data_dir.clone())?;
-        let run = store
-            .get_run(&id)?
-            .ok_or_else(|| super::not_found(&format!("Run {id}")))?;
-        match crate::engine::watch::look_now(&store, &run) {
-            Ok(look) => Ok((StatusCode::ACCEPTED, Json(look)).into_response()),
-            Err(LookNow::TooSoon(at)) => Ok(super::command::error_response(
-                StatusCode::CONFLICT,
-                super::command::ErrorDetail::TooSoon {
+pub(super) struct Look;
+
+impl Command for Look {
+    const NAME: &'static str = "runs.look";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/runs/{id}/look";
+    type Path = RunPath;
+    type Input = ();
+    type Output = Value;
+    type Error = RunError;
+
+    fn status(_: &Value) -> StatusCode {
+        StatusCode::ACCEPTED
+    }
+
+    async fn handle(
+        _: Cx,
+        RunPath { id }: RunPath,
+        (): (),
+    ) -> std::result::Result<Value, RunError> {
+        use crate::engine::watch::LookNow;
+        let api = installed()?.clone();
+        tokio::task::spawn_blocking(move || {
+            let store = Store::open_at(api.data_dir.clone())?;
+            let run = store
+                .get_run(&id)?
+                .ok_or_else(|| super::not_found(&format!("Run {id}")))?;
+            match crate::engine::watch::look_now(&store, &run) {
+                Ok(look) => Ok(look),
+                Err(LookNow::TooSoon(at)) => Err(RunError::TooSoon {
                     error: format!(
                         "The next look can start at {}.",
                         crate::engine::monitor::clock_text(at)
                     ),
                     not_before: at,
-                },
-            )),
-            Err(LookNow::NotWatched(why)) => Err(ApiError(StatusCode::CONFLICT, why)),
-            Err(LookNow::Failed(error)) => Err(error.into()),
-        }
-    })
-    .await
-    .context("Couldn't ask for a look")?
+                }),
+                Err(LookNow::NotWatched(why)) => Err(ApiError(StatusCode::CONFLICT, why).into()),
+                Err(LookNow::Failed(error)) => Err(ApiError::from(error).into()),
+            }
+        })
+        .await
+        .context("Couldn't ask for a look")?
+    }
 }
 
 pub(crate) fn notices_queued(chats: Vec<String>) {
@@ -417,8 +423,8 @@ pub(crate) fn host_states(host: &str) -> Result<Vec<(String, remote::transport::
 }
 
 pub(crate) async fn check_compute(
-    action: &str,
-    args: Value,
+    action: ComputeAction,
+    args: ComputeArgs,
     prompt: Option<remote::transport::Prompt>,
 ) -> Result<Value> {
     installed()?.commands.compute(action, args, prompt).await
@@ -454,23 +460,60 @@ async fn older_cli() -> ApiError {
 
 type ApiResult<T> = std::result::Result<T, ApiError>;
 
-struct Unavailable {
+pub(super) struct Unavailable {
     host: Option<String>,
     since: i64,
     contact: &'static str,
 }
 
-impl IntoResponse for Unavailable {
-    fn into_response(self) -> Response {
-        super::command::error_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            super::command::ErrorDetail::Unavailable {
+pub(super) enum RunError {
+    Api(ApiError),
+    Unavailable(Unavailable),
+    TooSoon { error: String, not_before: i64 },
+}
+
+impl From<ApiError> for RunError {
+    fn from(error: ApiError) -> Self {
+        Self::Api(error)
+    }
+}
+
+impl From<system::error::Error> for RunError {
+    fn from(error: system::error::Error) -> Self {
+        Self::Api(error.into())
+    }
+}
+
+impl ErrorBody for RunError {
+    fn status(&self) -> StatusCode {
+        match self {
+            Self::Api(error) => error.status(),
+            Self::Unavailable(_) => StatusCode::SERVICE_UNAVAILABLE,
+            Self::TooSoon { .. } => StatusCode::CONFLICT,
+        }
+    }
+
+    fn detail(self) -> ErrorDetail {
+        match self {
+            Self::Api(error) => error.detail(),
+            Self::Unavailable(unavailable) => ErrorDetail::Unavailable {
                 error: "Page not on this computer".into(),
-                host: self.host,
-                since: self.since,
-                contact: self.contact,
+                host: unavailable.host,
+                since: unavailable.since,
+                contact: unavailable.contact,
             },
-        )
+            Self::TooSoon { error, not_before } => ErrorDetail::TooSoon { error, not_before },
+        }
+    }
+}
+
+impl JsonSchema for RunError {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "RunError".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        generator.subschema_for::<ErrorDetail>()
     }
 }
 
@@ -491,7 +534,7 @@ async fn hello(
     ))
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize, JsonSchema)]
 pub(crate) struct Filter {
     pub project: Option<String>,
     pub experiment: Option<String>,
@@ -535,107 +578,187 @@ impl Filter {
     }
 }
 
-async fn create_run(
-    State(api): State<Arc<Api>>,
-    caller: super::caller::Caller,
-    Json(mut args): Json<crate::ExpRunArgs>,
-) -> ApiResult<Json<Value>> {
-    let experiment = crate::local::resolve::resolve_experiment(&api.store(), &args.exp_id)?;
-    args.chat_session_id = caller.chat_session_id;
-    let (id, backend, warnings) = api
-        .launch(&experiment, args)
+pub(super) struct CreateRun;
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LaunchedRun {
+    run: super::ApiRun,
+    backend: String,
+    warnings: Vec<String>,
+    demo_run_label: Option<&'static str>,
+}
+
+impl Command for CreateRun {
+    const NAME: &'static str = "runs.create";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/runs";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ();
+    type Input = crate::ExpRunArgs;
+    type Output = LaunchedRun;
+    type Error = ApiError;
+
+    async fn handle(cx: Cx, (): (), mut args: crate::ExpRunArgs) -> ApiResult<LaunchedRun> {
+        let caller = cx.caller()?;
+        let api = installed()?;
+        let experiment = crate::local::resolve::resolve_experiment(&api.store(), &args.exp_id)?;
+        args.chat_session_id = caller.chat_session_id;
+        let (id, backend, warnings) = api
+            .launch(&experiment, args)
+            .await
+            .map_err(super::refused)?;
+        let run = api.run(&id).and_then(|run| api.api_run(&run)).map_err(|error| {
+            ApiError(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!(
+                    "Run {id} launched, but orx could not read it back: {error:#}. See it with `orx exp status {}`.",
+                    experiment.id
+                ),
+            )
+        })?;
+        Ok(LaunchedRun {
+            run,
+            backend,
+            warnings,
+            demo_run_label: crate::local::demo::run_label(&experiment),
+        })
+    }
+}
+
+pub(super) struct ListRuns;
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct RunRows {
+    runs: Vec<StoredRun>,
+}
+
+impl Command for ListRuns {
+    const NAME: &'static str = "runs.list";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/runs";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ();
+    type Input = Filter;
+    type Output = RunRows;
+    type Error = ApiError;
+
+    async fn handle(_: Cx, (): (), filter: Filter) -> ApiResult<RunRows> {
+        let api = installed()?.clone();
+        super::blocking_api(move || {
+            Ok(RunRows {
+                runs: filter.rows(&api)?,
+            })
+        })
         .await
-        .map_err(super::refused)?;
-    let run = api.run(&id).and_then(|run| api.view(&run)).map_err(|error| {
-        ApiError(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!(
-                "Run {id} launched, but orx could not read it back: {error:#}. See it with `orx exp status {}`.",
-                experiment.id
-            ),
-        )
-    })?;
-    Ok(Json(json!({
-        "run": run,
-        "backend": backend,
-        "warnings": warnings,
-        "demoRunLabel": crate::local::demo::run_label(&experiment),
-    })))
+    }
 }
 
-async fn runs(State(api): State<Arc<Api>>, Query(filter): Query<Filter>) -> ApiResult<Json<Value>> {
-    super::blocking_api(move || Ok(Json(json!({ "runs": filter.rows(&api)? })))).await
-}
-
-#[derive(Deserialize)]
-struct StatusQuery {
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct StatusQuery {
     #[serde(default)]
     scheduler: bool,
     run: Option<String>,
 }
 
-async fn experiment_status(
-    State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    Query(query): Query<StatusQuery>,
-) -> ApiResult<Json<Value>> {
-    let Json(mut status) = super::blocking_api(move || {
-        let store = Store::open_at(api.data_dir.clone())?;
-        let experiment = crate::local::resolve::resolve_experiment(&store, &id)?;
-        let parent_branch = match &experiment.parent_experiment_id {
-            Some(parent) => store
-                .get_local_experiment(parent)?
-                .map(|parent| parent.branch_name),
-            None => None,
-        };
-        let project_command = store
-            .get_local_project(&experiment.project_id)?
-            .and_then(|project| project.run_command);
-        let rows = store.list_runs_by_experiment(&experiment.id)?;
-        let selected = match &query.run {
-            Some(run) => Some(rows.iter().find(|row| row.id == *run).ok_or_else(|| {
-                ApiError(
-                    StatusCode::NOT_FOUND,
-                    format!("Run {run} does not belong to experiment {}", experiment.id),
-                )
-            })?),
-            None => rows
+pub(super) struct ExperimentStatus;
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct StatusView {
+    experiment: store::LocalExperiment,
+    parent_branch: Option<String>,
+    project_run_command: Option<String>,
+    runs: Vec<super::ApiRun>,
+    selected: Option<String>,
+    monitor: Value,
+    monitor_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scheduler: Option<Value>,
+}
+
+impl Command for ExperimentStatus {
+    const NAME: &'static str = "experiments.status";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/experiments/{id}/status";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ExperimentPath;
+    type Input = StatusQuery;
+    type Output = StatusView;
+    type Error = ApiError;
+
+    async fn handle(
+        _: Cx,
+        ExperimentPath { id }: ExperimentPath,
+        query: StatusQuery,
+    ) -> ApiResult<StatusView> {
+        let api = installed()?.clone();
+        let scheduler = query.scheduler;
+        let mut status = super::blocking_api(move || {
+            let store = Store::open_at(api.data_dir.clone())?;
+            let experiment = crate::local::resolve::resolve_experiment(&store, &id)?;
+            let parent_branch = match &experiment.parent_experiment_id {
+                Some(parent) => store
+                    .get_local_experiment(parent)?
+                    .map(|parent| parent.branch_name),
+                None => None,
+            };
+            let project_command = store
+                .get_local_project(&experiment.project_id)?
+                .and_then(|project| project.run_command);
+            let rows = store.list_runs_by_experiment(&experiment.id)?;
+            let selected = match &query.run {
+                Some(run) => Some(rows.iter().find(|row| row.id == *run).ok_or_else(|| {
+                    ApiError(
+                        StatusCode::NOT_FOUND,
+                        format!("Run {run} does not belong to experiment {}", experiment.id),
+                    )
+                })?),
+                None => rows
+                    .iter()
+                    .find(|row| {
+                        matches!(row.status.as_str(), "submitting" | "starting" | "running")
+                    })
+                    .or_else(|| rows.first()),
+            };
+            let (monitor, monitor_error) = match selected {
+                Some(run) => match crate::engine::monitor::monitor(&store, run) {
+                    Ok((_, monitor)) => (crate::engine::monitor::bounded(monitor), None),
+                    Err(cause) => (
+                        crate::engine::monitor::offline(&store, run, system::now_ms())?,
+                        Some(format!("{cause:#}")),
+                    ),
+                },
+                None => (Value::Null, None),
+            };
+            let mut runs = rows
                 .iter()
-                .find(|row| matches!(row.status.as_str(), "submitting" | "starting" | "running"))
-                .or_else(|| rows.first()),
-        };
-        let (monitor, monitor_error) = match selected {
-            Some(run) => match crate::engine::monitor::monitor(&store, run) {
-                Ok((_, monitor)) => (crate::engine::monitor::bounded(monitor), None),
-                Err(cause) => (
-                    crate::engine::monitor::offline(&store, run, system::now_ms())?,
-                    Some(format!("{cause:#}")),
-                ),
-            },
-            None => (Value::Null, None),
-        };
-        let mut runs = rows
-            .iter()
-            .map(|row| super::ApiRun::new(&store, row))
-            .collect::<Result<Vec<_>>>()?;
-        if let (Some(run), Some(row)) = (runs.first_mut(), rows.first()) {
-            run.run = crate::plane::Run::from_store(&store, row)?;
+                .map(|row| super::ApiRun::new(&store, row))
+                .collect::<Result<Vec<_>>>()?;
+            if let (Some(run), Some(row)) = (runs.first_mut(), rows.first()) {
+                run.run = crate::plane::Run::from_store(&store, row)?;
+            }
+            Ok(StatusView {
+                experiment,
+                parent_branch,
+                project_run_command: project_command,
+                runs,
+                selected: selected.map(|run| run.id.clone()),
+                monitor,
+                monitor_error,
+                scheduler: None,
+            })
+        })
+        .await?;
+        if scheduler {
+            let backend = status
+                .runs
+                .first()
+                .map_or(Value::Null, |run| run.backend.clone());
+            status.scheduler = Some(slurm_scheduler(&backend).await);
         }
-        Ok(Json(json!({
-            "experiment": experiment,
-            "parentBranch": parent_branch,
-            "projectRunCommand": project_command,
-            "runs": runs,
-            "selected": selected.map(|run| &run.id),
-            "monitor": monitor,
-            "monitorError": monitor_error,
-        })))
-    })
-    .await?;
-    if query.scheduler {
-        status["scheduler"] = slurm_scheduler(&status["runs"][0]["backend"]).await;
+        Ok(status)
     }
-    Ok(Json(status))
 }
 
 async fn slurm_scheduler(backend: &Value) -> Value {
@@ -660,189 +783,281 @@ async fn slurm_scheduler(backend: &Value) -> Value {
     }
 }
 
-async fn wake(
-    State(api): State<Arc<Api>>,
-    caller: super::caller::Caller,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Value>> {
-    let session_id = caller.chat_session_id.ok_or_else(|| {
-        ApiError(
-            StatusCode::BAD_REQUEST,
-            "`orx exp wake` is only available inside a local `orx up` agent session.".into(),
-        )
-    })?;
-    super::blocking_api(move || {
-        let session_id = session_id.as_str();
-        let store = Store::open_at(api.data_dir.clone())?;
-        if store.get_chat_session(session_id)?.is_none() {
-            return Err(ApiError(
-                StatusCode::GONE,
-                format!("The current chat session {session_id} no longer exists."),
-            ));
-        }
-        crate::local::resolve::resolve_experiment(&store, &id)?;
-        let run = store.latest_run_for_experiment(&id)?.ok_or_else(|| {
-            ApiError(
-                StatusCode::CONFLICT,
-                format!("Experiment {id} has no runs to wake for."),
-            )
-        })?;
-        let outcome = if run.status == "cancelled" {
-            "cancelled"
-        } else {
-            let now = system::now_ms();
-            store.subscribe_run(&run.id, session_id, now)?;
-            if !store::is_terminal_status(&run.status) {
-                "scheduled"
-            } else {
-                let body = crate::engine::notify::terminal_notice_body(&store, &run)?;
-                let terminal = store::TERMINAL;
-                if store.insert_run_notice(&run.id, session_id, terminal, terminal, &body, now)? {
-                    notices_queued(vec![session_id.to_owned()]);
-                    "queued"
-                } else {
-                    "delivered"
-                }
-            }
-        };
-        Ok(Json(json!({ "runId": run.id, "outcome": outcome })))
-    })
-    .await
+pub(super) struct Wake;
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Woken {
+    run_id: String,
+    outcome: WakeOutcome,
 }
 
-async fn estimate(
-    Path(id): Path<String>,
-    Json(mut args): Json<crate::ExpRunArgs>,
-) -> ApiResult<Json<Value>> {
-    args.exp_id = id;
-    super::blocking_api(move || {
-        let text = crate::commands::exp_estimate::estimate(args).map_err(super::refused)?;
-        Ok(Json(json!({ "text": text })))
-    })
-    .await
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum WakeOutcome {
+    Cancelled,
+    Scheduled,
+    Queued,
+    Delivered,
 }
-#[derive(Deserialize)]
-struct MilestoneRequest {
+
+impl Command for Wake {
+    const NAME: &'static str = "experiments.wake";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/experiments/{id}/wake";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ExperimentPath;
+    type Input = ();
+    type Output = Woken;
+    type Error = ApiError;
+
+    async fn handle(cx: Cx, ExperimentPath { id }: ExperimentPath, (): ()) -> ApiResult<Woken> {
+        let caller = cx.caller()?;
+        let api = installed()?.clone();
+        let session_id = caller.chat_session_id.ok_or_else(|| {
+            ApiError(
+                StatusCode::BAD_REQUEST,
+                "`orx exp wake` is only available inside a local `orx up` agent session.".into(),
+            )
+        })?;
+        super::blocking_api(move || {
+            let session_id = session_id.as_str();
+            let store = Store::open_at(api.data_dir.clone())?;
+            if store.get_chat_session(session_id)?.is_none() {
+                return Err(ApiError(
+                    StatusCode::GONE,
+                    format!("The current chat session {session_id} no longer exists."),
+                ));
+            }
+            crate::local::resolve::resolve_experiment(&store, &id)?;
+            let run = store.latest_run_for_experiment(&id)?.ok_or_else(|| {
+                ApiError(
+                    StatusCode::CONFLICT,
+                    format!("Experiment {id} has no runs to wake for."),
+                )
+            })?;
+            let outcome = if run.status == "cancelled" {
+                WakeOutcome::Cancelled
+            } else {
+                let now = system::now_ms();
+                store.subscribe_run(&run.id, session_id, now)?;
+                if !store::is_terminal_status(&run.status) {
+                    WakeOutcome::Scheduled
+                } else {
+                    let body = crate::engine::notify::terminal_notice_body(&store, &run)?;
+                    let terminal = store::TERMINAL;
+                    if store
+                        .insert_run_notice(&run.id, session_id, terminal, terminal, &body, now)?
+                    {
+                        notices_queued(vec![session_id.to_owned()]);
+                        WakeOutcome::Queued
+                    } else {
+                        WakeOutcome::Delivered
+                    }
+                }
+            };
+            Ok(Woken {
+                run_id: run.id,
+                outcome,
+            })
+        })
+        .await
+    }
+}
+
+pub(super) struct Estimate;
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct Estimated {
+    text: String,
+}
+
+impl Command for Estimate {
+    const NAME: &'static str = "experiments.estimate";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/experiments/{id}/estimate";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ExperimentPath;
+    type Input = crate::ExpRunArgs;
+    type Output = Estimated;
+    type Error = ApiError;
+
+    async fn handle(
+        _: Cx,
+        ExperimentPath { id }: ExperimentPath,
+        mut args: crate::ExpRunArgs,
+    ) -> ApiResult<Estimated> {
+        args.exp_id = id;
+        super::blocking_api(move || {
+            let text = crate::commands::exp_estimate::estimate(args).map_err(super::refused)?;
+            Ok(Estimated { text })
+        })
+        .await
+    }
+}
+
+pub(super) struct Milestone;
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct MilestoneRequest {
     note: String,
 }
 
-async fn milestone(
-    State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    Json(request): Json<MilestoneRequest>,
-) -> ApiResult<Json<Value>> {
-    use crate::engine::watch::report;
-    let note = request
-        .note
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    if note.is_empty() || note.chars().count() > report::MAX_NOTE {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            format!(
-                "Say what changed in at most {} characters: `orx milestone \"<what changed>\"`.",
-                report::MAX_NOTE
-            ),
-        ));
-    }
-    let store = api.store();
-    // Not 404, which `orx milestone` reads as an `orx up` older than this route.
-    let chat = store.get_chat_session(&id)?.ok_or_else(|| {
-        ApiError(
-            StatusCode::GONE,
-            format!("Chat {id} no longer exists, so it has no status report."),
-        )
-    })?;
-    Ok(Json(match report::milestone(&store, &chat, &note)? {
-        report::Milestone::Noted => json!({"noted": true}),
-        report::Milestone::Skipped(why) => json!({"noted": false, "why": why}),
-    }))
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+pub(super) enum MilestoneNoted {
+    Noted { noted: bool },
+    Skipped { noted: bool, why: String },
 }
 
-#[derive(Deserialize)]
+impl Command for Milestone {
+    const NAME: &'static str = "chat.milestone";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/chat/sessions/{id}/milestone";
+    const AGENT: Agent = Agent::CLI;
+    type Path = SessionPath;
+    type Input = MilestoneRequest;
+    type Output = MilestoneNoted;
+    type Error = ApiError;
+
+    async fn handle(
+        _: Cx,
+        SessionPath { id }: SessionPath,
+        request: MilestoneRequest,
+    ) -> ApiResult<MilestoneNoted> {
+        use crate::engine::watch::report;
+        let api = installed()?;
+        let note = request
+            .note
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if note.is_empty() || note.chars().count() > report::MAX_NOTE {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Say what changed in at most {} characters: `orx milestone \"<what changed>\"`.",
+                    report::MAX_NOTE
+                ),
+            ));
+        }
+        let store = api.store();
+        // Not 404, which `orx milestone` reads as an `orx up` older than this route.
+        let chat = store.get_chat_session(&id)?.ok_or_else(|| {
+            ApiError(
+                StatusCode::GONE,
+                format!("Chat {id} no longer exists, so it has no status report."),
+            )
+        })?;
+        Ok(match report::milestone(&store, &chat, &note)? {
+            report::Milestone::Noted => MilestoneNoted::Noted { noted: true },
+            report::Milestone::Skipped(why) => MilestoneNoted::Skipped { noted: false, why },
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct ReviseRequest {
+pub(super) struct ReviseRequest {
     experiment_id: String,
 }
 
-async fn revise(
-    State(api): State<Arc<Api>>,
-    caller: super::caller::Caller,
-    Path(id): Path<String>,
-    Json(request): Json<ReviseRequest>,
-) -> ApiResult<Json<Value>> {
-    let run = api.run(&id)?;
-    let experiment = &request.experiment_id;
-    let Some(chat) = caller.chat_session_id.as_deref() else {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            format!("`orx exp revise` marks run {id} for the agent repairing its experiment; run it from that agent's chat."),
-        ));
-    };
-    if run.experiment_id != *experiment {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            format!(
-                "Run {id} belongs to experiment {}, not {experiment}.",
-                run.experiment_id
-            ),
-        ));
-    }
-    match Phase::parse(&run.status) {
-        Some(Phase::Cancelled) => {}
-        Some(phase) if !phase.is_terminal() => {
-            return Err(ApiError(
-                StatusCode::CONFLICT,
-                format!("Run {id} is still {}; stop it first with `orx exp cancel --run {id} --reason '…'`, then mark it.", run.status),
-            ))
-        }
-        _ => {
-            return Err(ApiError(
-                StatusCode::CONFLICT,
-                format!("Run {id} ended {}, not stopped, so there is nothing to revise; launch the next run with `orx exp run {experiment}`.", run.status),
-            ))
-        }
-    }
-    let store = api.store();
-    if let Some(newest) = store
-        .latest_run_for_experiment(experiment)?
-        .filter(|newest| newest.id != id)
-    {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            format!(
-                "Run {id} is not experiment {experiment}'s newest run; {} is.",
-                newest.id
-            ),
-        ));
-    }
-    let Some(turn) = store.active_chat_turn(chat)? else {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            format!("Chat {chat} has no turn going, so nothing would be revising run {id}."),
-        ));
-    };
-    store.record_revision(&id, &turn)?;
-    crate::engine::monitor::advance(&store, &run, system::now_ms())?;
-    drop(store);
-    let state = api.store().engine_run_state(&id)?;
-    api.engine
-        .bus
-        .publish(crate::engine::bus::RunEvent::Changed {
-            run_id: id.clone(),
-            phase: Phase::Cancelled,
-            contact: state.map_or(store::Contact::Live, |state| state.contact),
-            cancelling: false,
-        });
-    let run = api.run(&id)?;
-    let revising = api.store().run_revising(&run)?;
-    Ok(Json(json!({"run": api.view(&run)?, "revising": revising})))
+pub(super) struct Revise;
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct Revised {
+    run: super::ApiRun,
+    revising: bool,
 }
 
-#[derive(Deserialize)]
+impl Command for Revise {
+    const NAME: &'static str = "runs.revise";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/runs/{id}/revise";
+    const AGENT: Agent = Agent::CLI;
+    type Path = RunPath;
+    type Input = ReviseRequest;
+    type Output = Revised;
+    type Error = ApiError;
+
+    async fn handle(cx: Cx, RunPath { id }: RunPath, request: ReviseRequest) -> ApiResult<Revised> {
+        let caller = cx.caller()?;
+        let api = installed()?;
+        let run = api.run(&id)?;
+        let experiment = &request.experiment_id;
+        let Some(chat) = caller.chat_session_id.as_deref() else {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!("`orx exp revise` marks run {id} for the agent repairing its experiment; run it from that agent's chat."),
+            ));
+        };
+        if run.experiment_id != *experiment {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Run {id} belongs to experiment {}, not {experiment}.",
+                    run.experiment_id
+                ),
+            ));
+        }
+        match Phase::parse(&run.status) {
+            Some(Phase::Cancelled) => {}
+            Some(phase) if !phase.is_terminal() => {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    format!("Run {id} is still {}; stop it first with `orx exp cancel --run {id} --reason '…'`, then mark it.", run.status),
+                ))
+            }
+            _ => {
+                return Err(ApiError(
+                    StatusCode::CONFLICT,
+                    format!("Run {id} ended {}, not stopped, so there is nothing to revise; launch the next run with `orx exp run {experiment}`.", run.status),
+                ))
+            }
+        }
+        let store = api.store();
+        if let Some(newest) = store
+            .latest_run_for_experiment(experiment)?
+            .filter(|newest| newest.id != id)
+        {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                format!(
+                    "Run {id} is not experiment {experiment}'s newest run; {} is.",
+                    newest.id
+                ),
+            ));
+        }
+        let Some(turn) = store.active_chat_turn(chat)? else {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                format!("Chat {chat} has no turn going, so nothing would be revising run {id}."),
+            ));
+        };
+        store.record_revision(&id, &turn)?;
+        crate::engine::monitor::advance(&store, &run, system::now_ms())?;
+        drop(store);
+        let state = api.store().engine_run_state(&id)?;
+        api.engine
+            .bus
+            .publish(crate::engine::bus::RunEvent::Changed {
+                run_id: id.clone(),
+                phase: Phase::Cancelled,
+                contact: state.map_or(store::Contact::Live, |state| state.contact),
+                cancelling: false,
+            });
+        let run = api.run(&id)?;
+        let revising = api.store().run_revising(&run)?;
+        Ok(Revised {
+            run: api.api_run(&run)?,
+            revising,
+        })
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct FlagRequest {
+pub(super) struct FlagRequest {
     flag_id: String,
     choice: String,
     request_id: Option<String>,
@@ -1053,14 +1268,37 @@ fn plan_choice(
     Ok(Some((choices, touched)))
 }
 
-async fn choose_flag(
-    State(api): State<Arc<Api>>,
-    caller: super::caller::Caller,
-    Path(id): Path<String>,
-    Json(request): Json<FlagRequest>,
-) -> ApiResult<Json<Value>> {
-    let (flag, run) = choose(&api, &id, caller.chat_session_id.as_deref(), request).await?;
-    Ok(Json(json!({"flag": flag, "run": api.view(&run)?})))
+pub(super) struct ChooseFlag;
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct FlagChosen {
+    flag: Value,
+    run: super::ApiRun,
+}
+
+impl Command for ChooseFlag {
+    const NAME: &'static str = "runs.flag";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/runs/{id}/flag";
+    const AGENT: Agent = Agent::CLI;
+    type Path = RunPath;
+    type Input = FlagRequest;
+    type Output = FlagChosen;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: Cx,
+        RunPath { id }: RunPath,
+        request: FlagRequest,
+    ) -> ApiResult<FlagChosen> {
+        let caller = cx.caller()?;
+        let api = installed()?;
+        let (flag, run) = choose(api, &id, caller.chat_session_id.as_deref(), request).await?;
+        Ok(FlagChosen {
+            flag,
+            run: api.api_run(&run)?,
+        })
+    }
 }
 
 fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
@@ -1095,9 +1333,52 @@ fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
     Ok(())
 }
 
-async fn abandon(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    abandon_run(&api, &id)?;
-    Ok(Json(api.view(&api.run(&id)?)?))
+pub(super) struct Abandon;
+
+impl Command for Abandon {
+    const NAME: &'static str = "runs.abandon";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/runs/{id}/abandon";
+    const AGENT: Agent = Agent::CLI;
+    type Path = RunPath;
+    type Input = ();
+    type Output = super::ApiRun;
+    type Error = ApiError;
+
+    async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<super::ApiRun> {
+        let api = installed()?;
+        abandon_run(api, &id)?;
+        Ok(api.api_run(&api.run(&id)?)?)
+    }
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HostView {
+    alias: String,
+    root: String,
+    status: HostStatus,
+    class: Option<HostClassName>,
+    since_ms: i64,
+    next_retry_ms: Option<i64>,
+    cause: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HostStatus {
+    Idle,
+    Connecting,
+    Live,
+    Backoff,
+    NeedsAuth,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum HostClassName {
+    Key,
+    Interactive,
 }
 
 pub(crate) fn host_view(
@@ -1105,153 +1386,239 @@ pub(crate) fn host_view(
     alias: &str,
     root: &str,
     state: &remote::transport::HostState,
-) -> Result<Value> {
+) -> Result<HostView> {
     use remote::transport::{HostClass, Status};
     let class = store.host_auth(alias)?.class;
-    Ok(json!({
-        "alias": alias, "root": root,
-        "status": match state.status { Status::Idle => "idle", Status::Connecting => "connecting", Status::Live => "live", Status::Backoff => "backoff", Status::NeedsAuth => "needs_auth" },
-        "class": class.map(|class| match class { HostClass::Key => "key", HostClass::Interactive => "interactive" }),
-        "sinceMs": state.since_ms, "nextRetryMs": state.next_retry_ms, "cause": state.cause,
-    }))
+    Ok(HostView {
+        alias: alias.to_owned(),
+        root: root.to_owned(),
+        status: match state.status {
+            Status::Idle => HostStatus::Idle,
+            Status::Connecting => HostStatus::Connecting,
+            Status::Live => HostStatus::Live,
+            Status::Backoff => HostStatus::Backoff,
+            Status::NeedsAuth => HostStatus::NeedsAuth,
+        },
+        class: class.map(|class| match class {
+            HostClass::Key => HostClassName::Key,
+            HostClass::Interactive => HostClassName::Interactive,
+        }),
+        since_ms: state.since_ms,
+        next_retry_ms: state.next_retry_ms,
+        cause: state.cause.clone(),
+    })
 }
 
 async fn dashboard_pending_work(State(api): State<Arc<Api>>) -> super::ApiResult {
     Ok(Json(json!(api.pending_work().await?)))
 }
 
-async fn hosts(State(api): State<Arc<Api>>) -> ApiResult<Json<Value>> {
-    let store = api.store();
-    let hosts: Result<Vec<_>> = store
-        .host_roots()?
-        .into_iter()
-        .map(|(alias, root, state)| host_view(&store, &alias, &root, &state))
-        .collect();
-    Ok(Json(json!(hosts?)))
+pub(super) struct Hosts;
+
+impl Command for Hosts {
+    const NAME: &'static str = "compute.hosts";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/compute/hosts";
+    type Path = ();
+    type Input = ();
+    type Output = Vec<HostView>;
+    type Error = ApiError;
+
+    async fn handle(_: Cx, (): (), (): ()) -> ApiResult<Vec<HostView>> {
+        let api = installed()?;
+        let store = api.store();
+        Ok(store
+            .host_roots()?
+            .into_iter()
+            .map(|(alias, root, state)| host_view(&store, &alias, &root, &state))
+            .collect::<Result<_>>()?)
+    }
 }
 
-async fn retry_host(
-    State(api): State<Arc<Api>>,
-    Path(alias): Path<String>,
-) -> ApiResult<Json<Value>> {
-    use remote::transport::{HostClass, Status};
-    let states = api.commands.host_states(&alias);
-    if states.is_empty() {
-        return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
-    }
-    let key = api.store().host_auth(&alias)?.class == Some(HostClass::Key);
-    if states.iter().any(|(_, state)| {
-        !matches!(state.status, Status::Live | Status::Connecting)
-            && (state.status == Status::NeedsAuth || !key)
-    }) {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "Host requires Connect".into(),
-        ));
-    }
-    api.commands.retry_host(&alias).await;
-    let states = api.commands.host_states(&alias);
-    let (root, state) = states
-        .iter()
-        .max_by_key(|(_, state)| state.status.severity())
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Host not in use".into()))?;
-    Ok(Json(host_view(&api.store(), &alias, root, state)?))
-}
+pub(super) struct RetryHost;
 
-async fn cleanup(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let run = api.run(&id)?;
-    if !store::is_terminal_status(&run.status) {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "Cleanup requires a finished run".into(),
-        ));
-    }
-    let handle = handle_of(&run).ok_or_else(|| {
-        ApiError(
-            StatusCode::CONFLICT,
-            "This run never started, so there is nothing to clean up".into(),
-        )
-    })?;
-    if matches!(&handle, Handle::Legacy { descriptor }
-        if !matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job"))
-    {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            format!(
-                "Run {id} was started by orx 0.2.x, and this version of orx cannot clean up \
-                 what 0.2.x left for it. Nothing was removed."
-            ),
-        ));
-    }
-    Ok(Json(
-        api.commands.cleanup(&WatchedRun { id, handle }).await?,
-    ))
-}
-async fn compute(
-    State(api): State<Arc<Api>>,
-    Path(action): Path<String>,
-    Json(mut args): Json<Value>,
-) -> ApiResult<Json<Value>> {
-    if !matches!(action.as_str(), "connect" | "test") {
-        return Err(ApiError(
-            StatusCode::NOT_FOUND,
-            "Unknown compute action".into(),
-        ));
-    }
-    #[derive(Deserialize)]
-    struct Endpoint {
-        port: u16,
-        token: String,
-    }
-    let endpoint: Option<Endpoint> = args
-        .as_object_mut()
-        .and_then(|args| args.remove("prompt"))
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(system::error::Error::from)?;
-    let prompt: Option<remote::transport::Prompt> = if let Some(endpoint) = endpoint {
-        if action != "connect"
-            || endpoint.port == 0
-            || endpoint.token.len() < 32
-            || endpoint.token.len() > 256
-        {
+impl Command for RetryHost {
+    const NAME: &'static str = "compute.retryHost";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/compute/hosts/{alias}/retry";
+    type Path = HostAliasPath;
+    type Input = ();
+    type Output = HostView;
+    type Error = ApiError;
+
+    async fn handle(_: Cx, HostAliasPath { alias }: HostAliasPath, (): ()) -> ApiResult<HostView> {
+        use remote::transport::{HostClass, Status};
+        let api = installed()?;
+        let states = api.commands.host_states(&alias);
+        if states.is_empty() {
+            return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
+        }
+        let key = api.store().host_auth(&alias)?.class == Some(HostClass::Key);
+        if states.iter().any(|(_, state)| {
+            !matches!(state.status, Status::Live | Status::Connecting)
+                && (state.status == Status::NeedsAuth || !key)
+        }) {
             return Err(ApiError(
-                StatusCode::BAD_REQUEST,
-                "Incorrect prompt callback".into(),
+                StatusCode::CONFLICT,
+                "Host requires Connect".into(),
             ));
         }
-        let client = system::net::loopback_client()
-            .build()
-            .map_err(system::error::Error::from)?;
-        Some(Arc::new(move |question| {
-            let client = client.clone();
-            let token = endpoint.token.clone();
-            let port = endpoint.port;
-            Box::pin(async move {
-                Ok(client
-                    .post(format!("http://127.0.0.1:{port}/prompt"))
-                    .bearer_auth(token)
-                    .json(&question)
-                    .send()
-                    .await?
-                    .error_for_status()?
-                    .json::<Option<String>>()
-                    .await?)
-            })
-        }))
-    } else {
-        None
-    };
-    Ok(Json(
-        api.commands
-            .compute(&action, args, prompt)
-            .await
-            .map_err(super::bad_request)?,
-    ))
+        api.commands.retry_host(&alias).await;
+        let states = api.commands.host_states(&alias);
+        let (root, state) = states
+            .iter()
+            .max_by_key(|(_, state)| state.status.severity())
+            .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Host not in use".into()))?;
+        Ok(host_view(&api.store(), &alias, root, state)?)
+    }
 }
 
-#[derive(Deserialize)]
-struct LogQuery {
+pub(super) struct Cleanup;
+
+impl Command for Cleanup {
+    const NAME: &'static str = "runs.cleanup";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/runs/{id}/cleanup";
+    type Path = RunPath;
+    type Input = ();
+    type Output = Value;
+    type Error = ApiError;
+
+    async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<Value> {
+        let api = installed()?;
+        let run = api.run(&id)?;
+        if !store::is_terminal_status(&run.status) {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "Cleanup requires a finished run".into(),
+            ));
+        }
+        let handle = handle_of(&run).ok_or_else(|| {
+            ApiError(
+                StatusCode::CONFLICT,
+                "This run never started, so there is nothing to clean up".into(),
+            )
+        })?;
+        if matches!(&handle, Handle::Legacy { descriptor }
+            if !matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job"))
+        {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                format!(
+                    "Run {id} was started by orx 0.2.x, and this version of orx cannot clean up \
+                     what 0.2.x left for it. Nothing was removed."
+                ),
+            ));
+        }
+        Ok(api.commands.cleanup(&WatchedRun { id, handle }).await?)
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct HostAliasPath {
+    alias: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct ComputeActionPath {
+    action: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ComputeAction {
+    Connect,
+    Test,
+}
+
+#[derive(Default, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ComputeArgs {
+    pub backend: Option<String>,
+    pub host: Option<String>,
+    pub container: Option<String>,
+    #[serde(default)]
+    pub no_container: bool,
+    pub address: Option<String>,
+    pub caller_python_overrides: Option<std::collections::BTreeMap<String, String>>,
+    pub(super) prompt: Option<PromptEndpoint>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct PromptEndpoint {
+    port: u16,
+    token: String,
+}
+
+pub(super) struct Compute;
+
+impl Command for Compute {
+    const NAME: &'static str = "compute.check";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/compute/{action}";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ComputeActionPath;
+    type Input = ComputeArgs;
+    type Output = Value;
+    type Error = ApiError;
+
+    async fn handle(
+        _: Cx,
+        ComputeActionPath { action }: ComputeActionPath,
+        mut args: ComputeArgs,
+    ) -> ApiResult<Value> {
+        let action = match action.as_str() {
+            "connect" => ComputeAction::Connect,
+            "test" => ComputeAction::Test,
+            _ => {
+                return Err(ApiError(
+                    StatusCode::NOT_FOUND,
+                    "Unknown compute action".into(),
+                ))
+            }
+        };
+        let api = installed()?;
+        let prompt: Option<remote::transport::Prompt> = if let Some(endpoint) = args.prompt.take() {
+            if action != ComputeAction::Connect
+                || endpoint.port == 0
+                || endpoint.token.len() < 32
+                || endpoint.token.len() > 256
+            {
+                return Err(ApiError(
+                    StatusCode::BAD_REQUEST,
+                    "Incorrect prompt callback".into(),
+                ));
+            }
+            let client = system::net::loopback_client()
+                .build()
+                .map_err(system::error::Error::from)?;
+            Some(Arc::new(move |question| {
+                let client = client.clone();
+                let token = endpoint.token.clone();
+                let port = endpoint.port;
+                Box::pin(async move {
+                    Ok(client
+                        .post(format!("http://127.0.0.1:{port}/prompt"))
+                        .bearer_auth(token)
+                        .json(&question)
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .json::<Option<String>>()
+                        .await?)
+                })
+            }))
+        } else {
+            None
+        };
+        api.commands
+            .compute(action, args, prompt)
+            .await
+            .map_err(super::bad_request)
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct LogQuery {
     start: u64,
     end: u64,
     ident: Option<String>,
@@ -1825,54 +2192,78 @@ async fn monitor(
     ([(axum::http::header::ETAG, etag)], Json(body)).into_response()
 }
 
-async fn log(
-    State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    Query(query): Query<LogQuery>,
-) -> ApiResult<Response> {
-    let expected = query
-        .ident
-        .map(crate::engine::FileIdent::try_from)
-        .transpose()
-        .map_err(super::bad_request)?;
-    let range = ByteRange {
-        start: query.start,
-        end: query.end,
-    };
-    let page = match read_log(&api, &id, range, expected).await? {
-        Ok(page) => page,
-        Err(unavailable) => return Ok(unavailable.into_response()),
-    };
-    let mut value = serde_json::to_value(&page).map_err(system::error::Error::from)?;
-    if let LogPage::Data { ident, .. } = &page {
-        let kept: Vec<_> = kept_log(&api.data_dir, &id)?
-            .iter()
-            .filter(|range| range.ident == *ident)
-            .map(|range| [range.offset, range.offset + range.len])
-            .collect();
-        value["kept"] = json!(kept);
+pub(super) struct RunLog;
+
+impl Command for RunLog {
+    const NAME: &'static str = "runs.log";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/runs/{id}/log";
+    const AGENT: Agent = Agent::CLI;
+    type Path = RunPath;
+    type Input = LogQuery;
+    type Output = Value;
+    type Error = RunError;
+
+    async fn handle(
+        _: Cx,
+        RunPath { id }: RunPath,
+        query: LogQuery,
+    ) -> std::result::Result<Value, RunError> {
+        let api = installed()?;
+        let expected = query
+            .ident
+            .map(crate::engine::FileIdent::try_from)
+            .transpose()
+            .map_err(super::bad_request)?;
+        let range = ByteRange {
+            start: query.start,
+            end: query.end,
+        };
+        let page = read_log(api, &id, range, expected)
+            .await?
+            .map_err(RunError::Unavailable)?;
+        let mut value = serde_json::to_value(&page).map_err(system::error::Error::from)?;
+        if let LogPage::Data { ident, .. } = &page {
+            let kept: Vec<_> = kept_log(&api.data_dir, &id)?
+                .iter()
+                .filter(|range| range.ident == *ident)
+                .map(|range| [range.offset, range.offset + range.len])
+                .collect();
+            value["kept"] = json!(kept);
+        }
+        Ok(value)
     }
-    Ok(Json(value).into_response())
 }
 
-async fn read_log_summary(
-    State(api): State<Arc<Api>>,
-    caller: super::caller::Caller,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Value>> {
-    super::blocking_api(move || {
-        let store = Store::open_at(api.data_dir.clone())?;
-        let run = crate::local::resolve::resolve_run(&store, &id)?;
-        if let Some(chat) = &caller.chat_session_id {
-            if store::is_terminal_status(&run.status)
-                && !store.collection_pending(&run.id, store::CollectionKind::Log)?
-            {
-                store.result_read_by_agent(&run.id, chat, system::now_ms())?;
+pub(super) struct ReadLog;
+
+impl Command for ReadLog {
+    const NAME: &'static str = "runs.readLog";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/runs/{id}/log/read";
+    const AGENT: Agent = Agent::CLI;
+    type Path = RunPath;
+    type Input = ();
+    type Output = super::OkReply;
+    type Error = ApiError;
+
+    async fn handle(cx: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<super::OkReply> {
+        let caller = cx.caller()?;
+        let api = installed()?.clone();
+        super::blocking_api(move || {
+            let store = Store::open_at(api.data_dir.clone())?;
+            let run = crate::local::resolve::resolve_run(&store, &id)?;
+            if let Some(chat) = &caller.chat_session_id {
+                if store::is_terminal_status(&run.status)
+                    && !store.collection_pending(&run.id, store::CollectionKind::Log)?
+                {
+                    store.result_read_by_agent(&run.id, chat, system::now_ms())?;
+                }
             }
-        }
-        Ok(Json(json!({"ok": true})))
-    })
-    .await
+            Ok(super::OK)
+        })
+        .await
+    }
 }
 
 async fn read_log(

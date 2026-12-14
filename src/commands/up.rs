@@ -52,6 +52,7 @@ pub(crate) mod model_feed;
 mod network;
 mod project_settings;
 mod public_feed;
+mod runs;
 mod search;
 mod swarm;
 mod system_metrics;
@@ -1057,44 +1058,12 @@ fn router(
         .route("/api/projects/{id}/share", post(share_project))
         .route("/api/projects/{id}/publish", post(publish_project_link))
         .route("/api/projects/import", post(import_shared_project))
-        .route(
-            "/api/projects/{id}/experiments",
-            get(list_experiments).post(create_experiment),
-        )
-        .route("/api/projects/{id}/runs", get(list_project_runs))
-        .route("/api/compute/backends", get(compute_backends))
-        .route("/api/runs/{id}", get(get_run))
-        .route("/api/runs/{id}/tensorboard", get(run_tensorboard))
-        .route("/api/instances", get(list_instances))
-        .route("/api/runs/{id}/cancel", post(cancel_run))
-        .route("/api/runs/{id}/logs", get(run_logs))
-        .route("/api/runs/{id}/diff", get(run_diff))
-        .route("/api/experiments/{id}/diff", get(experiment_diff))
-        .route(
-            "/api/experiments/{id}",
-            get(get_experiment)
-                .patch(update_experiment)
-                .delete(delete_experiment),
-        )
-        .route(
-            "/api/experiments/{id}/archive",
-            axum::routing::patch(set_experiment_archive),
-        )
-        .route("/api/experiments/{id}/commits", get(experiment_commits))
-        .route(
-            "/api/experiments/{id}/commits/{sha}/diff",
-            get(experiment_commit_diff),
-        )
         .route("/api/projects/{id}/file/raw", get(project_raw_file))
         .route(
             "/api/projects/{id}/file/overleaf/upload",
             get(overleaf_upload),
         )
         .route("/api/files/abs/raw", get(absolute_raw_file))
-        .route(
-            "/api/settings/ssh/config",
-            get(ssh_config).put(save_ssh_config),
-        )
         .route("/api/projects/{id}/files/file", get(serve_artifact))
         .route("/api/projects/{id}/terminal", get(project_terminal))
         .route(
@@ -1102,96 +1071,16 @@ fn router(
             axum::routing::delete(close_project_terminal),
         )
         .route("/api/events", get(events))
-        .route(
-            "/api/settings/run-engine",
-            get(run_engine_settings).post(set_run_engine),
-        )
-        .route("/api/settings/hf", get(hf_settings).post(set_hf_token))
-        .route("/api/settings/hf/namespace", post(set_hf_namespace))
-        .route(
-            "/api/settings/tinker",
-            get(tinker_settings).post(set_tinker_key),
-        )
-        .route(
-            "/api/settings/k8s",
-            get(k8s_settings).post(set_k8s_settings),
-        )
-        .route(
-            "/api/settings/modal",
-            get(modal_settings).post(set_modal_token),
-        )
-        .route(
-            "/api/settings/vercel",
-            get(vercel_settings).post(set_vercel),
-        )
-        .route("/api/settings/vercel/scopes", post(vercel_scopes_route))
         .route("/api/settings/data-dir/move", post(move_data_dir))
-        .route(
-            "/api/settings/ssh",
-            get(ssh_settings).post(save_ssh_settings),
-        )
-        .route("/api/settings/ssh/default", post(save_ssh_default))
-        .route(
-            "/api/compute/configure/{backend}",
-            post(compute_settings::configure),
-        )
-        .route("/api/ssh-service/active-runs", get(ssh_service_active_runs))
-        .route("/api/settings/ssh/master", get(ssh_master_status))
-        .route("/api/settings/ssh/preflight", post(ssh_preflight))
         .route("/api/settings/ssh/connect", get(ssh_connect))
-        .route("/api/settings/ssh/hosts", post(add_compute_host))
-        .route(
-            "/api/settings/ssh/hosts/{host}",
-            axum::routing::delete(remove_compute_host),
-        )
-        .route("/api/remote/hosts", get(remote_hosts).post(add_remote_host))
-        .route(
-            "/api/remote/hosts/{host}",
-            axum::routing::put(update_remote_host).delete(remove_remote_host),
-        )
-        .route(
-            "/api/remote/sessions",
-            get(remote_sessions).post(create_remote_session),
-        )
-        .route("/api/remote/sessions/{id}", get(remote_session))
-        .route(
-            "/api/remote/sessions/{id}/reconnect",
-            post(reconnect_remote_session),
-        )
-        .route(
-            "/api/remote/sessions/{id}/update",
-            post(update_remote_session),
-        )
-        .route(
-            "/api/remote/sessions/{id}/disconnect",
-            post(disconnect_remote_session),
-        )
         .route("/_orx/runtime", get(local_runtime))
         .route(
             "/_orx/workspaces/{id}/{*path}",
             axum::routing::any(remote_workspace),
         )
-        .route(
-            "/api/settings/slurm",
-            get(slurm_settings).post(set_slurm_settings),
-        )
-        .route("/api/settings/slurm/preflight", post(slurm_preflight))
-        .route(
-            "/api/settings/ray",
-            get(ray_settings).post(set_ray_settings),
-        )
-        .route("/api/settings/ray/preflight", post(ray_preflight))
-        .route("/api/settings/compute", get(compute_settings))
-        .route("/api/settings/compute/default", post(set_compute_default))
-        .route("/api/settings/local", get(local_machine_settings))
-        .route("/api/settings/openresearch", get(openresearch_settings))
         .route("/api/settings/openresearch/login", get(openresearch_login))
         .route("/api/settings/alphaxiv/login", get(alphaxiv_login))
         .route("/api/settings/commands/run", get(run_settings_command))
-        .route(
-            "/api/settings/openresearch/ssh-key",
-            post(add_openresearch_ssh_key),
-        )
         .route(
             "/api/settings/lit-sources/effective",
             get(effective_lit_sources),
@@ -1446,9 +1335,9 @@ fn not_found(what: &str) -> ApiError {
 
 type ApiResult = std::result::Result<Json<Value>, ApiError>;
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct ApiRun {
+pub(super) struct ApiRun {
     #[serde(flatten)]
     run: crate::plane::Run,
     project_id: String,
@@ -3561,7 +3450,7 @@ struct BackgroundQuery {
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct Operation {
+pub(super) struct Operation {
     phase: &'static str,
     bytes: u64,
     total_bytes: Option<u64>,
@@ -4195,268 +4084,6 @@ async fn delete_project_inner(
     })
 }
 
-async fn list_experiments(Path(id): Path<String>) -> ApiResult {
-    let store = Store::open()?;
-    let project = local::resolve::resolve_project(&store, &id)?;
-    let experiments = store.list_experiments_by_project(&project.id)?;
-    Ok(Json(
-        json!({ "experiments": experiments, "project": project_json(&project) }),
-    ))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ArchiveExperimentRequest {
-    direction: String,
-    archived: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateExperimentReq {
-    title: String,
-    description: Option<String>,
-    parent: Option<String>,
-    #[serde(default)]
-    baseline: bool,
-    run_command: Option<String>,
-}
-
-async fn create_experiment(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    caller: caller::Caller,
-    Json(req): Json<CreateExperimentReq>,
-) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let _admission = state.admit_project(&project.id)?;
-        let parent = match &req.parent {
-            Some(parent_id) => Some(store.get_local_experiment(parent_id)?.ok_or_else(|| {
-                local::resolve::not_found(format!(
-                    "Parent experiment {parent_id} was not found. Choose an existing experiment from `orx project view {}`, or omit --parent to branch off the project root.",
-                    project.id
-                ))
-            })?),
-            None if req.baseline => None,
-            None => local::experiments::project_root(&store, &project.id)?,
-        };
-        let experiment = local::experiments::create_experiment(
-            &store,
-            &project,
-            parent.as_ref(),
-            Some(req.title),
-            req.description,
-            req.run_command,
-            caller.chat_session_id.clone(),
-        )
-        .map_err(refused)?;
-        let mut warnings = Vec::new();
-        if project.github_enabled() {
-            if let Err(error) = local::git::spawn_branch_publication(
-                std::path::Path::new(&project.repo_path),
-                &experiment.branch_name,
-                &project.github_owner,
-                &project.github_repo,
-            ) {
-                warnings.push(format!(
-                    "warning: experiment created locally, but GitHub sync could not start: {error}"
-                ));
-            }
-        }
-        warnings.extend(
-            parent
-                .as_ref()
-                .and_then(|p| local::experiments::legacy_root_warning(&project, p)),
-        );
-        Ok(Json(json!({
-            "experiment": experiment,
-            "defaultedParent": req.parent.is_none() && parent.is_some(),
-            "warnings": warnings,
-            "repo": project.repo_path,
-        })))
-    })
-    .await
-}
-
-async fn get_experiment(Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        Ok(Json(
-            json!({ "experiment": local::resolve::resolve_experiment(&store, &id)? }),
-        ))
-    })
-    .await
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateExperimentReq {
-    description: Option<String>,
-    #[serde(default, deserialize_with = "double_option")]
-    parent: Option<Option<String>>,
-}
-
-async fn update_experiment(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<UpdateExperimentReq>,
-) -> ApiResult {
-    if req.description.is_none() && req.parent.is_none() {
-        return Err(bad_request("nothing to update: pass description or parent"));
-    }
-    blocking_api(move || {
-        let store = Store::open()?;
-        let mut experiment = local::resolve::resolve_experiment(&store, &id)?;
-        let _admission = state.admit_project(&experiment.project_id)?;
-        let previous_parent = match &req.parent {
-            Some(parent) => {
-                local::experiments::move_experiment(&store, &experiment.id, parent.as_deref())
-                    .map_err(refused)?
-                    .parent_experiment_id
-            }
-            None => None,
-        };
-        if let Some(description) = req.description {
-            experiment.description = Some(description);
-            store.update_local_experiment(&experiment)?;
-        }
-        Ok(Json(json!({
-            "experiment": local::resolve::resolve_experiment(&store, &experiment.id)?,
-            "previousParentId": previous_parent,
-        })))
-    })
-    .await
-}
-
-async fn set_experiment_archive(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(request): Json<ArchiveExperimentRequest>,
-) -> ApiResult {
-    let direction = match request.direction.as_str() {
-        "ancestors" => local::experiments::ArchiveDirection::Ancestors,
-        "descendants" => local::experiments::ArchiveDirection::Descendants,
-        "only" => local::experiments::ArchiveDirection::Only,
-        "region" => local::experiments::ArchiveDirection::Region,
-        "taskRegion" => local::experiments::ArchiveDirection::TaskRegion,
-        _ => {
-            return Err(bad_request(
-                "direction must be ancestors, descendants, only, region, or taskRegion",
-            ))
-        }
-    };
-    let mut store = Store::open()?;
-    let project_id = local::resolve::resolve_experiment(&store, &id)?.project_id;
-    let _admission = state.admit_project(&project_id)?;
-    let ids = local::experiments::set_archived(&mut store, &id, direction, request.archived)?;
-    Ok(Json(json!({ "ids": ids })))
-}
-
-async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let chat = state.chat.clone();
-    let (response, chats) = blocking_api(move || {
-        let store = Store::open()?;
-        let experiment = local::resolve::resolve_experiment(&store, &id)?;
-        let _admission = state.admit_project(&experiment.project_id)?;
-        let mut chats = HashSet::new();
-        for run in store.list_runs_by_experiment(&experiment.id)? {
-            chats.extend(store.run_followers(&run.id)?);
-        }
-        let deleted =
-            local::experiments::delete_experiment(&store, &experiment.id).map_err(refused)?;
-        Ok((
-            Json(json!({
-                "ok": true,
-                "branchCommit": deleted.branch_commit,
-                "experiment": deleted.experiment,
-                "runs": deleted.runs,
-            })),
-            chats,
-        ))
-    })
-    .await?;
-    for id in chats {
-        match Store::open().and_then(|store| store.get_chat_session(&id)) {
-            Ok(session) => {
-                chat.emit_session(session).await;
-            }
-            Err(error) => eprintln!(
-                "orx up: could not refresh chat {id}'s sidebar card after deleting its runs: {error:#}"
-            ),
-        }
-    }
-    Ok(response)
-}
-
-#[derive(Deserialize)]
-struct ProjectRunsQuery {
-    experiment: Option<String>,
-    #[serde(default)]
-    stages: bool,
-}
-
-async fn list_project_runs(
-    Path(id): Path<String>,
-    Query(query): Query<ProjectRunsQuery>,
-) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let titles: serde_json::Map<String, Value> = store
-            .list_experiments_by_project(&project.id)?
-            .into_iter()
-            .map(|exp| (exp.id.clone(), json!(exp.display_name())))
-            .collect();
-        let mut runs = Vec::new();
-        let mut stages = serde_json::Map::new();
-        for run in store.list_runs_by_project(&project.id)? {
-            if query
-                .experiment
-                .as_deref()
-                .is_some_and(|experiment| run.experiment_id != experiment)
-            {
-                continue;
-            }
-            if query.stages {
-                if let Some(snapshot) = crate::engine::monitor::checkpoint(&store, &run.id)? {
-                    stages.insert(run.id.clone(), json!(snapshot.phases));
-                }
-            }
-            runs.push(ApiRun::new(&store, &run)?);
-        }
-        let mut body = json!({ "runs": runs, "experimentTitles": titles });
-        if query.stages {
-            body["stages"] = Value::Object(stages);
-        }
-        Ok(Json(body))
-    })
-    .await
-}
-
-async fn run_tensorboard(Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let run = local::resolve::resolve_run(&store, &id)?;
-        let launch = store
-            .engine_run_state(&run.id)?
-            .and_then(|state| state.launch);
-        let dir =
-            crate::commands::tensorboard::run_dir(&run, launch.as_ref())?.ok_or_else(|| {
-                bad_request(
-                    "TensorBoard logs are kept only for local, Slurm, and SSH runs outside a container",
-                )
-            })?;
-        Ok(Json(json!(dir)))
-    })
-    .await
-}
-
-async fn compute_backends() -> Json<Value> {
-    Json(json!({ "backends": crate::compute::capabilities() }))
-}
-
 pub(crate) fn absolute_config_dir() -> std::path::PathBuf {
     let dir = system::config::config_dir();
     std::path::absolute(&dir).unwrap_or(dir)
@@ -4585,209 +4212,12 @@ pub(crate) async fn require_caller_settings(
     ))
 }
 
-async fn get_run(Path(id): Path<String>) -> ApiResult {
-    let store = Store::open()?;
-    let run = local::resolve::resolve_run(&store, &id)?;
-    if is_terminal_status(&run.status) {
-        if let Err(error) = crate::compute::remove_hf_staging(&run) {
-            eprintln!("orx up: could not remove run {id}'s Hugging Face staging folder: {error:#}");
-        }
-    }
-    Ok(Json(json!({ "run": ApiRun::new(&store, &run)? })))
-}
-
-const INSTANCES_LIMIT: usize = 500;
-
-async fn list_instances() -> ApiResult {
-    let store = Store::open()?;
-    let names: HashMap<String, String> = store
-        .list_local_projects()?
-        .into_iter()
-        .map(|p| (p.id, p.name))
-        .collect();
-    let mut instances: Vec<Value> = Vec::new();
-    for run in store.list_runs(INSTANCES_LIMIT)? {
-        let mut value = serde_json::to_value(ApiRun::new(&store, &run)?)
-            .map_err(|e| anyhow!("serialize run {}: {e}", run.id))?;
-        if let (Some(obj), Some(name)) = (value.as_object_mut(), names.get(&run.project_id)) {
-            obj.insert("projectName".into(), json!(name));
-        }
-        instances.push(value);
-    }
-    Ok(Json(json!({ "instances": instances })))
-}
-
-async fn ssh_service_active_runs() -> ApiResult {
-    blocking_api(|| {
-        let active = remote::ssh::service::active_runs(&Store::open()?)?;
-        Ok(Json(
-            serde_json::to_value(active).map_err(system::error::Error::from)?,
-        ))
-    })
-    .await
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CancelRunReq {
-    reason: Option<String>,
-}
-
-async fn cancel_run(
-    State(state): State<AppState>,
-    caller: caller::Caller,
-    Path(id): Path<String>,
-    req: Option<Json<CancelRunReq>>,
-) -> ApiResult {
-    reject_if_moving(&state)?;
-    let store = Store::open()?;
-    let run = local::resolve::resolve_run(&store, &id)?;
-    if is_terminal_status(&run.status) {
-        return Ok(Json(json!({ "ok": true, "alreadyTerminal": true })));
-    }
-    let (reason, stop) = match req {
-        Some(Json(req)) => crate::commands::exp::exp_cancel_stop(
-            caller.chat_session_id.as_deref(),
-            req.reason.as_deref(),
-        )
-        .map_err(bad_request)?,
-        None => (
-            "Cancel requested through orx up (dashboard or an older orx CLI).".into(),
-            store::StopContext::by(store::StopBy::User),
-        ),
-    };
-    api_v2::cancel_run(&run, &reason, Some(&stop)).await?;
-    let run = local::resolve::resolve_run(&store, &id)?;
-    Ok(Json(
-        json!({ "ok": true, "run": ApiRun::new(&store, &run)? }),
-    ))
-}
-
-#[derive(Deserialize)]
-struct LogsQuery {
-    cursor: Option<u64>,
-    generation: Option<String>,
-}
-
-async fn run_logs(Path(id): Path<String>, Query(q): Query<LogsQuery>) -> ApiResult {
-    let store = Store::open()?;
-    let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
-    let complete = is_terminal_status(&run.status)
-        && !store.collection_pending(&id, store::CollectionKind::Log)?;
-    let snapshot = remote::ssh::service::logs::read(
-        &run.id,
-        q.cursor.unwrap_or(0),
-        256 * 1024,
-        q.generation.as_deref(),
-    )?;
-    let next = snapshot.offset + snapshot.bytes.len() as u64;
-    Ok(Json(json!({
-        "generation": snapshot.generation,
-        "offset": snapshot.offset,
-        "dataBase64": base64::engine::general_purpose::STANDARD.encode(&snapshot.bytes),
-        "nextCursor": next,
-        "eof": complete && next >= snapshot.size,
-    })))
-}
-
-fn diff_json(d: local::git::DiffPayload) -> Value {
-    json!({
-        "diff": d.diff,
-        "truncated": d.truncated,
-        "bytesRead": d.bytes_read,
-        "byteLimit": local::git::MAX_DIFF_BYTES,
-    })
-}
-
 async fn blocking_api<T: Send + 'static>(
     f: impl FnOnce() -> std::result::Result<T, ApiError> + Send + 'static,
 ) -> std::result::Result<T, ApiError> {
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
-}
-
-async fn run_diff(Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let run = local::resolve::resolve_run(&store, &id)?;
-        let sha = run
-            .commit_sha
-            .clone()
-            .ok_or_else(|| bad_request("run has no commit to diff"))?;
-        let exp = local::resolve::resolve_experiment(&store, &run.experiment_id)?;
-        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
-        let base = match exp.parent_experiment_id {
-            Some(parent_id) => local::resolve::resolve_experiment(&store, &parent_id)?.branch_name,
-            None => project.baseline_branch.clone(),
-        };
-        let repo = std::path::Path::new(&project.repo_path);
-        let payload = local::git::diff_range(repo, &base, &sha)?;
-        Ok(Json(diff_json(payload)))
-    })
-    .await
-}
-
-async fn experiment_diff(Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let exp = local::resolve::resolve_experiment(&store, &id)?;
-        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
-        let base = match &exp.parent_experiment_id {
-            Some(parent_id) => local::resolve::resolve_experiment(&store, parent_id)?.branch_name,
-            None => project.baseline_branch.clone(),
-        };
-        let repo = std::path::Path::new(&project.repo_path);
-        Ok(Json(diff_json(local::git::diff_range(
-            repo,
-            &base,
-            &exp.branch_name,
-        )?)))
-    })
-    .await
-}
-
-async fn experiment_commits(Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let exp = local::resolve::resolve_experiment(&store, &id)?;
-        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
-        let repo = std::path::Path::new(&project.repo_path);
-        let commits = match &exp.parent_experiment_id {
-            Some(pid) => {
-                let parent = local::resolve::resolve_experiment(&store, pid)?;
-                local::git::list_commits_between(repo, &parent.branch_name, &exp.branch_name, 100)?
-            }
-            None if exp.branch_name != project.baseline_branch => local::git::list_commits_between(
-                repo,
-                &project.baseline_branch,
-                &exp.branch_name,
-                100,
-            )?,
-            None => local::git::list_commits(repo, &exp.branch_name, 25)?,
-        };
-        let commits: Vec<Value> = commits
-            .iter()
-            .map(|c| json!({ "sha": c.sha, "subject": c.subject, "committedAt": c.committed_at }))
-            .collect();
-        Ok(Json(json!({ "commits": commits })))
-    })
-    .await
-}
-
-async fn experiment_commit_diff(Path((id, sha)): Path<(String, String)>) -> ApiResult {
-    if !sha.chars().all(|c| c.is_ascii_hexdigit()) || sha.len() < 7 || sha.len() > 64 {
-        return Err(bad_request("invalid commit sha"));
-    }
-    blocking_api(move || {
-        let store = Store::open()?;
-        let exp = local::resolve::resolve_experiment(&store, &id)?;
-        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
-        let repo = std::path::Path::new(&project.repo_path);
-        let payload = local::git::commit_diff(repo, &sha)?;
-        Ok(Json(diff_json(payload)))
-    })
-    .await
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -4964,7 +4394,7 @@ struct WorktreeChanges {
     baseline_branch: String,
     base_sha: String,
     files: Value,
-    diff: Value,
+    diff: runs::DiffView,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -5012,7 +4442,7 @@ impl command::Command for ChatWorktree {
                 baseline_branch: baseline.clone(),
                 base_sha: base,
                 files: json!(files),
-                diff: diff_json(payload),
+                diff: runs::diff_view(payload),
             })))
         })
         .await
@@ -8081,16 +7511,6 @@ fn reject_if_stopping(state: &AppState) -> std::result::Result<(), ApiError> {
     Ok(())
 }
 
-async fn run_engine_settings() -> ApiResult {
-    Ok(Json(json!({"enabled": true, "forcedBy": null})))
-}
-
-async fn set_run_engine() -> ApiResult {
-    Err(bad_request(
-        "Every build now uses the new experiment engine; update this app to remove the switch.",
-    ))
-}
-
 fn git_out(args: &[&str]) -> Option<String> {
     let out = local::git::git_command().args(args).output().ok()?;
     if !out.status.success() {
@@ -9636,8 +9056,12 @@ async fn ssh_connect_socket(
         SshConnectBackend::Slurm => "slurm",
     };
     let connect = api_v2::check_compute(
-        "connect",
-        json!({"backend": backend_name, "host": host}),
+        api_v2::ComputeAction::Connect,
+        api_v2::ComputeArgs {
+            backend: Some(backend_name.to_owned()),
+            host: Some(host.clone()),
+            ..Default::default()
+        },
         Some(prompt),
     );
     tokio::pin!(connect);
@@ -10410,80 +9834,12 @@ async fn send_terminal_error(socket: &mut WebSocket, error: anyhow::Error) {
     close_socket(socket).await;
 }
 
-async fn remote_sessions(State(state): State<AppState>) -> Json<Value> {
-    Json(json!({ "sessions": state.remote_sessions.list().await }))
-}
-
 async fn remote_workspace(
     State(state): State<AppState>,
     Path((id, _)): Path<(String, String)>,
     request: axum::extract::Request,
 ) -> axum::response::Response {
     state.remote_sessions.serve_workspace(&id, request).await
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateRemoteSessionReq {
-    host: String,
-    #[serde(default)]
-    ui_preferences: remote::gateway::RemoteUiPreferences,
-}
-
-async fn create_remote_session(
-    State(state): State<AppState>,
-    Json(req): Json<CreateRemoteSessionReq>,
-) -> std::result::Result<Response, ApiError> {
-    let host = req.host.trim().to_string();
-    if host.is_empty() {
-        return Err(bad_request("host is required"));
-    }
-    require_saved_remote(&host).await?;
-    let (created, session) = state
-        .remote_sessions
-        .create(host, req.ui_preferences, None)
-        .await?;
-    Ok((
-        if created {
-            StatusCode::ACCEPTED
-        } else {
-            StatusCode::OK
-        },
-        Json(json!(session)),
-    )
-        .into_response())
-}
-
-async fn remote_session(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let session = state
-        .remote_sessions
-        .get(&id)
-        .await
-        .ok_or_else(|| not_found("remote session"))?;
-    Ok(Json(json!(session)))
-}
-
-async fn reconnect_remote_session(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult {
-    Ok(Json(json!(state.remote_sessions.reconnect(&id).await?)))
-}
-
-async fn update_remote_session(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let session = state
-        .remote_sessions
-        .update(&id)
-        .await
-        .map_err(bad_request)?;
-    Ok(Json(json!(session)))
-}
-
-async fn disconnect_remote_session(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult {
-    Ok(Json(json!(state.remote_sessions.disconnect(&id).await?)))
 }
 
 async fn local_runtime() -> Json<Value> {

@@ -209,7 +209,7 @@ pub struct WhoAmI {
     auth: serde_json::Value,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OrgSummary {
     pub name: String,

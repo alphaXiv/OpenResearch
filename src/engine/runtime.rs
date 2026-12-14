@@ -18,7 +18,7 @@ use super::{
     handle_of, Backend, ByteRange, Engine, FileIdent, Handle, LogFile, LogPage, Observation, Phase,
     WatchedRun,
 };
-use crate::commands::up::api_v2::{Commands, KeptRange};
+use crate::commands::up::api_v2::{Commands, ComputeAction, ComputeArgs, KeptRange};
 use orx_host_proto::LogInfo;
 use remote::ssh::SshTarget;
 use remote::transport::{Auth, Config, HostConn, Prompt, Status};
@@ -1627,10 +1627,15 @@ impl Commands for Runtime {
         Ok(serde_json::to_value(ssh.cleanup(run).await?)?)
     }
 
-    async fn compute(&self, action: &str, args: Value, prompt: Option<Prompt>) -> Result<Value> {
-        let backend = args["backend"].as_str().unwrap_or_default();
-        let host = args["host"].as_str().map(str::to_owned);
-        if action == "connect" && matches!(backend, "ssh" | "slurm") {
+    async fn compute(
+        &self,
+        action: ComputeAction,
+        args: ComputeArgs,
+        prompt: Option<Prompt>,
+    ) -> Result<Value> {
+        let backend = args.backend.as_deref().unwrap_or_default();
+        let host = args.host.clone();
+        if action == ComputeAction::Connect && matches!(backend, "ssh" | "slurm") {
             let slurm = backend == "slurm";
             let host = match &host {
                 Some(host) => host.clone(),
@@ -1672,11 +1677,10 @@ impl Commands for Runtime {
         crate::commands::up::compute_settings::check(
             backend,
             host,
-            args["container"].as_str().map(str::to_owned),
-            args["noContainer"] == true,
-            args["address"].as_str().map(str::to_owned),
-            &serde_json::from_value::<Option<_>>(args["callerPythonOverrides"].clone())?
-                .unwrap_or_default(),
+            args.container.clone(),
+            args.no_container,
+            args.address.clone(),
+            &args.caller_python_overrides.clone().unwrap_or_default(),
         )
         .await
     }

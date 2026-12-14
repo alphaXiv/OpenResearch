@@ -6,7 +6,7 @@ use system::error::Result;
 
 const PORT: u16 = 6006;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub(crate) struct RunDir {
     host: Option<String>,
     dir: String,

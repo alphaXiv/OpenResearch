@@ -348,7 +348,7 @@ pub const HOBBY_SESSION_SECS: u64 = 45 * 60;
 
 const SESSION_GRACE_SECS: u64 = 5 * 60;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum TeamPlan {
     Hobby,
@@ -453,14 +453,14 @@ fn redact_token(text: &str, token: &str) -> String {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct Team {
     pub id: String,
     pub name: String,
     pub plan: Option<TeamPlan>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 pub struct Project {
     pub id: String,
     pub name: String,

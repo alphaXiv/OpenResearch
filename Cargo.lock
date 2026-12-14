@@ -3595,6 +3595,7 @@ dependencies = [
  "orx-host-proto",
  "reqwest",
  "rusqlite",
+ "schemars 1.2.2",
  "semver",
  "serde",
  "serde_json",

@@ -1,7 +1,47 @@
+use super::command::{Agent, Command, Cx};
 use super::*;
+use schemars::JsonSchema;
 use std::collections::BTreeMap;
 
-#[derive(Serialize)]
+type Answer<T> = std::result::Result<T, ApiError>;
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct HostPath {
+    host: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct RemoteSessionPath {
+    id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub(super) struct BackendPath {
+    backend: String,
+}
+
+macro_rules! command {
+    ($name:ident, $key:literal, $method:ident, $path:literal, $agent:expr, $params:ty, $input:ty, $output:ty, |$cx:pat_param, $p:pat_param, $i:pat_param| $body:expr) => {
+        pub(super) struct $name;
+
+        impl Command for $name {
+            const NAME: &'static str = $key;
+            const METHOD: Option<Method> = Some(Method::$method);
+            const PATH: &'static str = $path;
+            const AGENT: Agent = $agent;
+            type Path = $params;
+            type Input = $input;
+            type Output = $output;
+            type Error = ApiError;
+
+            async fn handle($cx: Cx, $p: $params, $i: $input) -> Answer<$output> {
+                $body
+            }
+        }
+    };
+}
+
+#[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct HfSettings {
     configured: bool,
@@ -129,31 +169,97 @@ async fn hf_status(
     }
 }
 
-pub(super) async fn hf_settings() -> Json<Value> {
-    Json(json!(hf_token_status().await))
+command!(
+    GetHfSettings,
+    "settings.hf",
+    GET,
+    "/api/settings/hf",
+    Agent::CLI,
+    (),
+    (),
+    HfSettings,
+    |_, (), ()| Ok(hf_token_status().await)
+);
+
+command!(
+    SetHfToken,
+    "settings.setHf",
+    POST,
+    "/api/settings/hf",
+    Agent::NO,
+    (),
+    SetHfTokenReq,
+    HfSettings,
+    |_, (), req| configure_hf(Some(req.token), None).await
+);
+
+command!(
+    SetHfNamespace,
+    "settings.setHfNamespace",
+    POST,
+    "/api/settings/hf/namespace",
+    Agent::NO,
+    (),
+    SetHfNamespaceReq,
+    HfSettings,
+    |_, (), req| configure_hf(None, Some(req.namespace)).await
+);
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TinkerSettings {
+    validation_status: crate::jobs::tinker::KeyStatus,
+    process_env: bool,
+    masked_key: Option<String>,
 }
 
-pub(super) async fn tinker_settings() -> ApiResult {
+async fn tinker_settings() -> Answer<TinkerSettings> {
     use crate::jobs::tinker;
     let Ok((key, source)) = tinker::resolve_api_key_with_source() else {
-        return Ok(Json(
-            json!({ "validationStatus": tinker::KeyStatus::Missing, "processEnv": false, "maskedKey": null }),
-        ));
+        return Ok(TinkerSettings {
+            validation_status: tinker::KeyStatus::Missing,
+            process_env: false,
+            masked_key: None,
+        });
     };
     let status = tinker::validate_api_key(&key).await.map_err(bad_request)?;
-    Ok(Json(json!({
-        "validationStatus": status,
-        "processEnv": source == tinker::ApiKeySource::Env,
-        "maskedKey": mask_token(&key),
-    })))
+    Ok(TinkerSettings {
+        validation_status: status,
+        process_env: source == tinker::ApiKeySource::Env,
+        masked_key: Some(mask_token(&key)),
+    })
 }
 
-#[derive(Deserialize)]
+command!(
+    GetTinkerSettings,
+    "settings.tinker",
+    GET,
+    "/api/settings/tinker",
+    Agent::CLI,
+    (),
+    (),
+    TinkerSettings,
+    |_, (), ()| tinker_settings().await
+);
+
+command!(
+    SetTinkerKey,
+    "settings.setTinker",
+    POST,
+    "/api/settings/tinker",
+    Agent::NO,
+    (),
+    SetTinkerKeyReq,
+    TinkerSettings,
+    |_, (), req| set_tinker_key(req).await
+);
+
+#[derive(Deserialize, JsonSchema)]
 pub(super) struct SetTinkerKeyReq {
     key: String,
 }
 
-pub(super) async fn set_tinker_key(Json(req): Json<SetTinkerKeyReq>) -> ApiResult {
+async fn set_tinker_key(req: SetTinkerKeyReq) -> Answer<TinkerSettings> {
     use crate::jobs::tinker;
     let key = req.key.trim().to_string();
     if key.is_empty() {
@@ -185,27 +291,21 @@ pub(super) async fn set_tinker_key(Json(req): Json<SetTinkerKeyReq>) -> ApiResul
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
-    Ok(Json(
-        json!({ "validationStatus": effective_status, "processEnv": process_key.is_some(), "maskedKey": masked_key }),
-    ))
+    Ok(TinkerSettings {
+        validation_status: effective_status,
+        process_env: process_key.is_some(),
+        masked_key: Some(masked_key),
+    })
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 pub(super) struct SetHfTokenReq {
     token: String,
 }
 
-pub(super) async fn set_hf_token(Json(req): Json<SetHfTokenReq>) -> ApiResult {
-    configure_hf(Some(req.token), None).await
-}
-
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 pub(super) struct SetHfNamespaceReq {
     namespace: Option<String>,
-}
-
-pub(super) async fn set_hf_namespace(Json(req): Json<SetHfNamespaceReq>) -> ApiResult {
-    configure_hf(None, Some(req.namespace)).await
 }
 
 #[derive(Default)]
@@ -222,7 +322,10 @@ impl HfIdentities {
     }
 }
 
-async fn configure_hf(token: Option<String>, namespace: Option<Option<String>>) -> ApiResult {
+async fn configure_hf(
+    token: Option<String>,
+    namespace: Option<Option<String>>,
+) -> Answer<HfSettings> {
     use crate::jobs::huggingface;
     let token = match token.map(|t| t.trim().to_string()) {
         Some(t) if t.is_empty() => return Err(bad_request("token is required")),
@@ -265,10 +368,10 @@ async fn configure_hf(token: Option<String>, namespace: Option<Option<String>>) 
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
     let Ok((token, source)) = huggingface::resolve_token_with_source() else {
-        return Ok(Json(json!(hf_missing())));
+        return Ok(hf_missing());
     };
     let who = identities.get(&token).await;
-    Ok(Json(json!(hf_status(&token, source, who).await)))
+    Ok(hf_status(&token, source, who).await)
 }
 
 fn process_hf_token() -> Option<String> {
@@ -309,7 +412,18 @@ fn vercel_process_env() -> bool {
     .any(|key| matches!(vercel::credential(key), Some((_, "env"))))
 }
 
-async fn vercel_scopes(token: &str, team_id: Option<String>) -> system::error::Result<Value> {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct VercelScopes {
+    teams: Vec<vercel::Team>,
+    team_id: String,
+    projects: Vec<vercel::Project>,
+}
+
+async fn vercel_scopes(
+    token: &str,
+    team_id: Option<String>,
+) -> system::error::Result<VercelScopes> {
     let api = vercel::Api::new(token)?;
     let teams = api.teams().await?;
     if teams.is_empty() {
@@ -330,31 +444,89 @@ async fn vercel_scopes(token: &str, team_id: Option<String>) -> system::error::R
             .unwrap_or_else(|| teams[0].id.clone()),
     };
     let projects = api.projects(&team_id).await?;
-    Ok(json!({ "teams": teams, "teamId": team_id, "projects": projects }))
+    Ok(VercelScopes {
+        teams,
+        team_id,
+        projects,
+    })
 }
 
-pub(super) async fn vercel_settings_json() -> Value {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct VercelSettings {
+    configured: bool,
+    process_env: bool,
+    oidc: bool,
+    masked_token: Option<String>,
+    project_id: Option<String>,
+    scopes: Option<VercelScopes>,
+    error: Option<String>,
+}
+
+async fn vercel_settings() -> VercelSettings {
     let token = vercel::credential(vercel::TOKEN);
     let scopes = match &token {
         Some((token, _)) => Some(vercel_scopes(token, None).await),
         None => None,
     };
-    json!({
-        "configured": vercel::token_source().is_some(),
-        "processEnv": vercel_process_env(),
-        "oidc": vercel::credential(vercel::OIDC_TOKEN).is_some(),
-        "maskedToken": token.as_ref().map(|(token, _)| mask_token(token)),
-        "projectId": vercel::credential(vercel::PROJECT_ID).map(|(id, _)| id),
-        "scopes": scopes.as_ref().and_then(|scopes| scopes.as_ref().ok()),
-        "error": scopes.and_then(std::result::Result::err).map(|error| error.to_string()),
-    })
+    let (scopes, error) = match scopes {
+        Some(Ok(scopes)) => (Some(scopes), None),
+        Some(Err(error)) => (None, Some(error.to_string())),
+        None => (None, None),
+    };
+    VercelSettings {
+        configured: vercel::token_source().is_some(),
+        process_env: vercel_process_env(),
+        oidc: vercel::credential(vercel::OIDC_TOKEN).is_some(),
+        masked_token: token.as_ref().map(|(token, _)| mask_token(token)),
+        project_id: vercel::credential(vercel::PROJECT_ID).map(|(id, _)| id),
+        scopes,
+        error,
+    }
 }
 
-pub(super) async fn vercel_settings() -> ApiResult {
-    Ok(Json(vercel_settings_json().await))
-}
+command!(
+    GetVercelSettings,
+    "settings.vercel",
+    GET,
+    "/api/settings/vercel",
+    Agent::CLI,
+    (),
+    (),
+    VercelSettings,
+    |_, (), ()| Ok(vercel_settings().await)
+);
 
-#[derive(Deserialize)]
+command!(
+    GetVercelScopes,
+    "settings.vercelScopes",
+    POST,
+    "/api/settings/vercel/scopes",
+    Agent::NO,
+    (),
+    VercelScopesReq,
+    VercelScopes,
+    |_, (), req| {
+        let token = vercel_request_token(req.token)?;
+        vercel_scopes(&token, req.team_id)
+            .await
+            .map_err(bad_request)
+    }
+);
+
+command!(
+    SetVercel,
+    "settings.setVercel",
+    POST,
+    "/api/settings/vercel",
+    Agent::NO,
+    (),
+    SetVercelReq,
+    VercelSettings,
+    |_, (), req| set_vercel(req).await
+);
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct VercelScopesReq {
     token: Option<String>,
@@ -369,16 +541,7 @@ fn vercel_request_token(token: Option<String>) -> Result<String, ApiError> {
         .ok_or_else(|| bad_request("Enter a Vercel access token."))
 }
 
-pub(super) async fn vercel_scopes_route(Json(req): Json<VercelScopesReq>) -> ApiResult {
-    let token = vercel_request_token(req.token)?;
-    Ok(Json(
-        vercel_scopes(&token, req.team_id)
-            .await
-            .map_err(bad_request)?,
-    ))
-}
-
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SetVercelReq {
     token: Option<String>,
@@ -387,7 +550,7 @@ pub(super) struct SetVercelReq {
     new_project: Option<String>,
 }
 
-pub(super) async fn set_vercel(Json(req): Json<SetVercelReq>) -> ApiResult {
+async fn set_vercel(req: SetVercelReq) -> Answer<VercelSettings> {
     if vercel_process_env() {
         return Err(bad_request(
             "Vercel credentials are set in the process environment. Remove them there to set up \
@@ -427,34 +590,75 @@ pub(super) async fn set_vercel(Json(req): Json<SetVercelReq>) -> ApiResult {
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
-    Ok(Json(vercel_settings_json().await))
+    Ok(vercel_settings().await)
 }
 
 use crate::jobs::modal;
 
-pub(super) fn modal_settings_json() -> system::error::Result<Value> {
-    let token = modal::resolve_token()?;
-    Ok(json!({
-        "tokenConfigured": token.is_some(),
-        "tokenSource": token.as_ref().map(|token| token.source),
-        "maskedTokenId": token.as_ref().map(|token| mask_token(&token.id)),
-        "maskedTokenSecret": token.as_ref().map(|token| mask_token(&token.secret)),
-        "processEnv": std::env::var_os("MODAL_TOKEN_ID").is_some() || std::env::var_os("MODAL_TOKEN_SECRET").is_some(),
-    }))
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ModalSettings {
+    token_configured: bool,
+    token_source: Option<&'static str>,
+    masked_token_id: Option<String>,
+    masked_token_secret: Option<String>,
+    process_env: bool,
 }
 
-pub(super) async fn modal_settings() -> ApiResult {
-    Ok(Json(modal_settings_json().map_err(bad_request)?))
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SavedModalToken {
+    token_configured: bool,
+    token_source: &'static str,
+    process_env: bool,
+    masked_token_id: String,
+    masked_token_secret: String,
 }
 
-#[derive(Deserialize)]
+fn modal_settings() -> Answer<ModalSettings> {
+    let token = modal::resolve_token().map_err(bad_request)?;
+    Ok(ModalSettings {
+        token_configured: token.is_some(),
+        token_source: token.as_ref().map(|token| token.source),
+        masked_token_id: token.as_ref().map(|token| mask_token(&token.id)),
+        masked_token_secret: token.as_ref().map(|token| mask_token(&token.secret)),
+        process_env: std::env::var_os("MODAL_TOKEN_ID").is_some()
+            || std::env::var_os("MODAL_TOKEN_SECRET").is_some(),
+    })
+}
+
+command!(
+    GetModalSettings,
+    "settings.modal",
+    GET,
+    "/api/settings/modal",
+    Agent::CLI,
+    (),
+    (),
+    ModalSettings,
+    |_, (), ()| modal_settings()
+);
+
+command!(
+    SetModalToken,
+    "settings.setModal",
+    POST,
+    "/api/settings/modal",
+    Agent::NO,
+    (),
+    SetModalTokenReq,
+    SavedModalToken,
+    |_, (), req| set_modal_token(req).await
+);
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SetModalTokenReq {
     token_id: String,
     token_secret: String,
 }
 
-pub(super) async fn set_modal_token(Json(req): Json<SetModalTokenReq>) -> ApiResult {
+async fn set_modal_token(req: SetModalTokenReq) -> Answer<SavedModalToken> {
     let id = req.token_id.trim().to_string();
     let secret = req.token_secret.trim().to_string();
     if id.is_empty() || secret.is_empty() {
@@ -478,42 +682,76 @@ pub(super) async fn set_modal_token(Json(req): Json<SetModalTokenReq>) -> ApiRes
     })
     .await
     .map_err(|e| anyhow!("env write task failed: {e}"))??;
-    Ok(Json(json!({
-        "tokenConfigured": true, "tokenSource": "syncedEnv", "processEnv": false,
-        "maskedTokenId": masked_id, "maskedTokenSecret": masked_secret,
-    })))
+    Ok(SavedModalToken {
+        token_configured: true,
+        token_source: "syncedEnv",
+        process_env: false,
+        masked_token_id: masked_id,
+        masked_token_secret: masked_secret,
+    })
 }
 
 use crate::jobs::kubernetes as k8s;
 
-pub(super) async fn k8s_settings_json() -> Value {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct K8sSettings {
+    configured: bool,
+    contexts: Vec<String>,
+    current_context: Option<String>,
+    context: Option<String>,
+    namespace: String,
+    preflight: k8s::Preflight,
+}
+
+async fn k8s_settings() -> K8sSettings {
     let settings = k8s::load_settings().ok().flatten();
     let configured = settings.is_some();
     let settings = settings.unwrap_or_default();
     let (contexts, current) = k8s::list_contexts().await.unwrap_or((Vec::new(), None));
     let preflight = k8s::preflight(settings.context.as_deref(), &settings.namespace).await;
-    json!({
-        "configured": configured,
-        "contexts": contexts,
-        "currentContext": current,
-        "context": settings.context,
-        "namespace": settings.namespace,
-        "preflight": preflight,
-    })
+    K8sSettings {
+        configured,
+        contexts,
+        current_context: current,
+        context: settings.context,
+        namespace: settings.namespace,
+        preflight,
+    }
 }
 
-pub(super) async fn k8s_settings() -> ApiResult {
-    Ok(Json(k8s_settings_json().await))
-}
+command!(
+    GetK8sSettings,
+    "settings.k8s",
+    GET,
+    "/api/settings/k8s",
+    Agent::CLI,
+    (),
+    (),
+    K8sSettings,
+    |_, (), ()| Ok(k8s_settings().await)
+);
 
-#[derive(Deserialize)]
+command!(
+    SetK8sSettings,
+    "settings.setK8s",
+    POST,
+    "/api/settings/k8s",
+    Agent::NO,
+    (),
+    SetK8sSettingsReq,
+    K8sSettings,
+    |_, (), req| set_k8s_settings(req).await
+);
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SetK8sSettingsReq {
     context: Option<String>,
     namespace: Option<String>,
 }
 
-pub(super) async fn set_k8s_settings(Json(req): Json<SetK8sSettingsReq>) -> ApiResult {
+async fn set_k8s_settings(req: SetK8sSettingsReq) -> Answer<K8sSettings> {
     let mut settings = k8s::load_settings()?.unwrap_or_default();
     if let Some(ctx) = req.context {
         settings.context = Some(ctx.trim().to_string()).filter(|c| !c.is_empty());
@@ -527,7 +765,7 @@ pub(super) async fn set_k8s_settings(Json(req): Json<SetK8sSettingsReq>) -> ApiR
         };
     }
     k8s::save_settings(&settings)?;
-    Ok(Json(k8s_settings_json().await))
+    Ok(k8s_settings().await)
 }
 
 pub(super) fn list_ssh_hosts() -> Vec<Value> {
@@ -839,7 +1077,26 @@ fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
     (!path.is_empty()).then(|| path.into())
 }
 
-pub(super) async fn ssh_settings() -> ApiResult {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SshSettings {
+    hosts: Vec<Value>,
+    default_host: Option<String>,
+}
+
+command!(
+    GetSshSettings,
+    "settings.ssh",
+    GET,
+    "/api/settings/ssh",
+    Agent::CLI,
+    (),
+    (),
+    SshSettings,
+    |_, (), ()| ssh_settings().await
+);
+
+async fn ssh_settings() -> Answer<SshSettings> {
     tokio::task::spawn_blocking(|| {
         let mut hosts = list_ssh_hosts();
         let settings = crate::config::ssh_settings()?;
@@ -874,15 +1131,28 @@ pub(super) async fn ssh_settings() -> ApiResult {
             };
             h["lastTest"] = json!(t);
         }
-        Ok(Json(
-            json!({ "hosts": hosts, "defaultHost": settings.default_host }),
-        ))
+        Ok(SshSettings {
+            hosts,
+            default_host: settings.default_host,
+        })
     })
     .await
     .map_err(|e| ApiError::from(anyhow!("ssh task failed: {e}")))?
 }
 
-#[derive(Deserialize)]
+command!(
+    SaveSshSettings,
+    "settings.saveSsh",
+    POST,
+    "/api/settings/ssh",
+    Agent::NO,
+    (),
+    SaveSshSettingsReq,
+    OkReply,
+    |_, (), req| save_ssh_settings(req).await
+);
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct SaveSshSettingsReq {
     host: String,
@@ -891,7 +1161,7 @@ pub(super) struct SaveSshSettingsReq {
     keep_remote_runs: Option<bool>,
 }
 
-pub(super) async fn save_ssh_settings(Json(req): Json<SaveSshSettingsReq>) -> ApiResult {
+async fn save_ssh_settings(req: SaveSshSettingsReq) -> Answer<OkReply> {
     let host = req.host.trim().to_string();
     require_configured_ssh_host(&host).await?;
     blocking_api(move || {
@@ -911,24 +1181,36 @@ pub(super) async fn save_ssh_settings(Json(req): Json<SaveSshSettingsReq>) -> Ap
         };
         system::settings::validate_host_options(&options).map_err(bad_request)?;
         crate::config::set_ssh_host(host, options)?;
-        Ok(Json(json!({"ok": true})))
+        Ok(OK)
     })
     .await
 }
 
-#[derive(Deserialize)]
+command!(
+    SaveSshDefault,
+    "settings.sshDefault",
+    POST,
+    "/api/settings/ssh/default",
+    Agent::NO,
+    (),
+    SaveSshDefaultReq,
+    OkReply,
+    |_, (), req| save_ssh_default(req).await
+);
+
+#[derive(Deserialize, JsonSchema)]
 pub(super) struct SaveSshDefaultReq {
     host: Option<String>,
 }
 
-pub(super) async fn save_ssh_default(Json(req): Json<SaveSshDefaultReq>) -> ApiResult {
+async fn save_ssh_default(req: SaveSshDefaultReq) -> Answer<OkReply> {
     let host = req.host.map(|host| host.trim().to_string());
     if let Some(host) = &host {
         require_configured_ssh_host(host).await?;
     }
     blocking_api(move || {
         crate::config::set_ssh_default(host)?;
-        Ok(Json(json!({"ok": true})))
+        Ok(OK)
     })
     .await
 }
@@ -940,7 +1222,25 @@ pub(super) fn ssh_config_path() -> Result<std::path::PathBuf> {
         .join("config"))
 }
 
-pub(super) async fn ssh_config() -> ApiResult {
+#[derive(Serialize, JsonSchema)]
+pub(super) struct SshConfigFile {
+    path: &'static str,
+    content: String,
+}
+
+command!(
+    GetSshConfig,
+    "settings.sshConfig",
+    GET,
+    "/api/settings/ssh/config",
+    Agent::CLI,
+    (),
+    (),
+    SshConfigFile,
+    |_, (), ()| ssh_config().await
+);
+
+async fn ssh_config() -> Answer<SshConfigFile> {
     blocking_api(move || {
         let path = ssh_config_path()?;
         let content = match std::fs::read_to_string(&path) {
@@ -952,19 +1252,34 @@ pub(super) async fn ssh_config() -> ApiResult {
                 )))
             }
         };
-        Ok(Json(json!({ "path": "~/.ssh/config", "content": content })))
+        Ok(SshConfigFile {
+            path: "~/.ssh/config",
+            content,
+        })
     })
     .await
 }
 
-#[derive(Deserialize)]
+command!(
+    SaveSshConfig,
+    "settings.saveSshConfig",
+    PUT,
+    "/api/settings/ssh/config",
+    Agent::CLI,
+    (),
+    SaveSshConfigReq,
+    OkReply,
+    |_, (), req| save_ssh_config(req).await
+);
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SaveSshConfigReq {
     content: String,
     previous_content: String,
 }
 
-pub(super) async fn save_ssh_config(Json(req): Json<SaveSshConfigReq>) -> ApiResult {
+async fn save_ssh_config(req: SaveSshConfigReq) -> Answer<OkReply> {
     blocking_api(move || {
         if req.content.len() as u64 > FILE_WRITE_LIMIT {
             return Err(bad_request("SSH config is too large to save"));
@@ -1008,24 +1323,41 @@ pub(super) async fn save_ssh_config(Json(req): Json<SaveSshConfigReq>) -> ApiRes
 
         system::atomic_write_with_mode(&path, req.content.as_bytes(), Some(0o600))
             .map_err(|error| ApiError::from(anyhow!("could not save SSH config: {error}")))?;
-        Ok(Json(json!({ "ok": true })))
+        Ok(OK)
     })
     .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 pub(super) struct SshPreflightReq {
     pub(super) host: String,
     pub(super) container: Option<String>,
 }
 
-pub(super) async fn ssh_master_status(Query(req): Query<SshPreflightReq>) -> ApiResult {
-    let host = req.host.trim();
-    if host.is_empty() {
-        return Err(bad_request("host is required"));
-    }
-    Ok(Json(json!({ "running": master_running(host) })))
+#[derive(Serialize, JsonSchema)]
+pub(super) struct MasterStatus {
+    running: bool,
 }
+
+command!(
+    SshMasterStatus,
+    "settings.sshMaster",
+    GET,
+    "/api/settings/ssh/master",
+    Agent::NO,
+    (),
+    SshPreflightReq,
+    MasterStatus,
+    |_, (), req| {
+        let host = req.host.trim();
+        if host.is_empty() {
+            return Err(bad_request("host is required"));
+        }
+        Ok(MasterStatus {
+            running: master_running(host),
+        })
+    }
+);
 
 fn master_running(host: &str) -> bool {
     super::api_v2::host_states(host).is_ok_and(|states| {
@@ -1035,7 +1367,33 @@ fn master_running(host: &str) -> bool {
     })
 }
 
-pub(super) async fn ssh_preflight(Json(req): Json<SshPreflightReq>) -> ApiResult {
+#[derive(Serialize, JsonSchema)]
+pub(super) struct SshPreflight {
+    #[serde(flatten)]
+    test: SshHostTest,
+    container: Option<ContainerCheck>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct ContainerCheck {
+    reference: String,
+    ready: bool,
+    error: Option<String>,
+}
+
+command!(
+    SshPreflightCheck,
+    "settings.sshPreflight",
+    POST,
+    "/api/settings/ssh/preflight",
+    Agent::NO,
+    (),
+    SshPreflightReq,
+    SshPreflight,
+    |_, (), req| ssh_preflight(req).await
+);
+
+async fn ssh_preflight(req: SshPreflightReq) -> Answer<SshPreflight> {
     let host = req.host.trim().to_string();
     if host.is_empty() {
         return Err(bad_request("host is required"));
@@ -1052,31 +1410,35 @@ pub(super) async fn ssh_preflight(Json(req): Json<SshPreflightReq>) -> ApiResult
             Ok(target) => remote::ssh::resolve_container(&target, &reference).await,
             Err(error) => Err(error),
         };
-        Some(
-            json!({"reference": reference, "ready": result.is_ok(), "error": result.err().map(|error| error.to_string())}),
-        )
+        Some(ContainerCheck {
+            reference,
+            ready: result.is_ok(),
+            error: result.err().map(|error| error.to_string()),
+        })
     } else {
         None
     };
-    let mut result =
-        serde_json::to_value(test).map_err(|error| ApiError::from(anyhow!("{error}")))?;
-    result["container"] = json!(container);
-    Ok(Json(result))
+    Ok(SshPreflight { test, container })
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 pub(super) struct AddSshHostReq {
     command: String,
 }
 
-fn add_saved_host(list: remote::ssh::hosts::List, command: &str) -> ApiResult {
+#[derive(Serialize, JsonSchema)]
+pub(super) struct HostAdded {
+    host: String,
+}
+
+fn add_saved_host(list: remote::ssh::hosts::List, command: &str) -> Answer<HostAdded> {
     let block = remote::ssh::hosts::parse(command).map_err(bad_request)?;
     remote::ssh::hosts::add(list, &block)?
         .map_err(|message| ApiError(StatusCode::CONFLICT, message))?;
-    Ok(Json(json!({ "host": block.host })))
+    Ok(HostAdded { host: block.host })
 }
 
-fn remove_saved_host(list: remote::ssh::hosts::List, host: &str) -> ApiResult {
+fn remove_saved_host(list: remote::ssh::hosts::List, host: &str) -> Answer<OkReply> {
     if !remote::ssh::hosts::remove(list, host)? {
         return Err(not_found(host));
     }
@@ -1089,44 +1451,253 @@ fn remove_saved_host(list: remote::ssh::hosts::List, host: &str) -> ApiResult {
             eprintln!("orx up: {error:#}");
         }
     }
-    Ok(Json(json!({ "ok": true })))
+    Ok(OK)
 }
 
-pub(super) async fn add_compute_host(Json(req): Json<AddSshHostReq>) -> ApiResult {
-    blocking_api(move || add_saved_host(remote::ssh::hosts::List::Compute, &req.command)).await
+command!(
+    AddComputeHost,
+    "settings.addSshHost",
+    POST,
+    "/api/settings/ssh/hosts",
+    Agent::NO,
+    (),
+    AddSshHostReq,
+    HostAdded,
+    |_, (), req| {
+        blocking_api(move || add_saved_host(remote::ssh::hosts::List::Compute, &req.command)).await
+    }
+);
+
+command!(
+    RemoveComputeHost,
+    "settings.removeSshHost",
+    DELETE,
+    "/api/settings/ssh/hosts/{host}",
+    Agent::NO,
+    HostPath,
+    (),
+    OkReply,
+    |_, HostPath { host }, ()| {
+        blocking_api(move || remove_saved_host(remote::ssh::hosts::List::Compute, &host)).await
+    }
+);
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct RemoteHosts {
+    hosts: Vec<Value>,
 }
 
-pub(super) async fn remove_compute_host(Path(host): Path<String>) -> ApiResult {
-    blocking_api(move || remove_saved_host(remote::ssh::hosts::List::Compute, &host)).await
-}
+command!(
+    ListRemoteHosts,
+    "remote.hosts",
+    GET,
+    "/api/remote/hosts",
+    Agent::NO,
+    (),
+    (),
+    RemoteHosts,
+    |_, (), ()| {
+        blocking_api(|| {
+            Ok(RemoteHosts {
+                hosts: list_remote_hosts(),
+            })
+        })
+        .await
+    }
+);
 
-pub(super) async fn remote_hosts() -> ApiResult {
-    blocking_api(|| Ok(Json(json!({ "hosts": list_remote_hosts() })))).await
-}
-
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AddRemoteHostReq {
     command: String,
     keep_matched: bool,
 }
 
-pub(super) async fn add_remote_host(Json(req): Json<AddRemoteHostReq>) -> ApiResult {
-    blocking_api(move || {
-        let added = add_saved_host(remote::ssh::hosts::List::Remotes, &req.command)?;
-        if let Some(host) = added.get("host").and_then(Value::as_str) {
-            remote::gateway::set_keeps_matched(host, req.keep_matched)?;
-        }
-        Ok(added)
-    })
-    .await
+command!(
+    AddRemoteHost,
+    "remote.addHost",
+    POST,
+    "/api/remote/hosts",
+    Agent::NO,
+    (),
+    AddRemoteHostReq,
+    HostAdded,
+    |_, (), req| {
+        blocking_api(move || {
+            let added = add_saved_host(remote::ssh::hosts::List::Remotes, &req.command)?;
+            remote::gateway::set_keeps_matched(&added.host, req.keep_matched)?;
+            Ok(added)
+        })
+        .await
+    }
+);
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct RemoteHostUpdated {
+    host: String,
+    changed: bool,
 }
 
-pub(super) async fn update_remote_host(
-    State(state): State<AppState>,
-    Path(host): Path<String>,
-    Json(req): Json<AddSshHostReq>,
-) -> ApiResult {
+command!(
+    UpdateRemoteHost,
+    "remote.updateHost",
+    PUT,
+    "/api/remote/hosts/{host}",
+    Agent::NO,
+    HostPath,
+    AddSshHostReq,
+    RemoteHostUpdated,
+    |cx, HostPath { host }, req| update_remote_host(cx.state, host, req).await
+);
+
+command!(
+    RemoveRemoteHost,
+    "remote.removeHost",
+    DELETE,
+    "/api/remote/hosts/{host}",
+    Agent::NO,
+    HostPath,
+    (),
+    OkReply,
+    |cx, HostPath { host }, ()| remove_remote_host(cx.state, host).await
+);
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct RemoteSessions {
+    sessions: Vec<remote::gateway::RemoteSessionInfo>,
+}
+
+command!(
+    ListRemoteSessions,
+    "remote.sessions",
+    GET,
+    "/api/remote/sessions",
+    Agent::NO,
+    (),
+    (),
+    RemoteSessions,
+    |cx, (), ()| {
+        Ok(RemoteSessions {
+            sessions: cx.state.remote_sessions.list().await,
+        })
+    }
+);
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct CreateRemoteSessionReq {
+    host: String,
+    #[serde(default)]
+    ui_preferences: remote::gateway::RemoteUiPreferences,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct OpenedSession {
+    #[serde(flatten)]
+    session: remote::gateway::RemoteSessionInfo,
+    #[serde(skip)]
+    created: bool,
+}
+
+pub(super) struct CreateRemoteSession;
+
+impl Command for CreateRemoteSession {
+    const NAME: &'static str = "remote.createSession";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/remote/sessions";
+    type Path = ();
+    type Input = CreateRemoteSessionReq;
+    type Output = OpenedSession;
+    type Error = ApiError;
+
+    fn status(output: &OpenedSession) -> StatusCode {
+        if output.created {
+            StatusCode::ACCEPTED
+        } else {
+            StatusCode::OK
+        }
+    }
+
+    async fn handle(cx: Cx, (): (), req: CreateRemoteSessionReq) -> Answer<OpenedSession> {
+        let host = req.host.trim().to_string();
+        if host.is_empty() {
+            return Err(bad_request("host is required"));
+        }
+        require_saved_remote(&host).await?;
+        let (created, session) = cx
+            .state
+            .remote_sessions
+            .create(host, req.ui_preferences, None)
+            .await?;
+        Ok(OpenedSession { session, created })
+    }
+}
+
+command!(
+    GetRemoteSession,
+    "remote.session",
+    GET,
+    "/api/remote/sessions/{id}",
+    Agent::NO,
+    RemoteSessionPath,
+    (),
+    remote::gateway::RemoteSessionInfo,
+    |cx, RemoteSessionPath { id }, ()| {
+        cx.state
+            .remote_sessions
+            .get(&id)
+            .await
+            .ok_or_else(|| not_found("remote session"))
+    }
+);
+
+command!(
+    ReconnectRemoteSession,
+    "remote.reconnect",
+    POST,
+    "/api/remote/sessions/{id}/reconnect",
+    Agent::NO,
+    RemoteSessionPath,
+    (),
+    remote::gateway::RemoteSessionInfo,
+    |cx, RemoteSessionPath { id }, ()| Ok(cx.state.remote_sessions.reconnect(&id).await?)
+);
+
+command!(
+    UpdateRemoteSession,
+    "remote.update",
+    POST,
+    "/api/remote/sessions/{id}/update",
+    Agent::NO,
+    RemoteSessionPath,
+    (),
+    remote::gateway::RemoteSessionInfo,
+    |cx, RemoteSessionPath { id }, ()| {
+        cx.state
+            .remote_sessions
+            .update(&id)
+            .await
+            .map_err(bad_request)
+    }
+);
+
+command!(
+    DisconnectRemoteSession,
+    "remote.disconnect",
+    POST,
+    "/api/remote/sessions/{id}/disconnect",
+    Agent::NO,
+    RemoteSessionPath,
+    (),
+    remote::gateway::RemoteSessionInfo,
+    |cx, RemoteSessionPath { id }, ()| Ok(cx.state.remote_sessions.disconnect(&id).await?)
+);
+
+async fn update_remote_host(
+    state: AppState,
+    host: String,
+    req: AddSshHostReq,
+) -> Answer<RemoteHostUpdated> {
     let existing = host.clone();
     let command = req.command;
     let (next_host, changed) =
@@ -1168,13 +1739,13 @@ pub(super) async fn update_remote_host(
     if changed {
         state.remote_sessions.forget(&host).await?;
     }
-    Ok(Json(json!({ "host": next_host, "changed": changed })))
+    Ok(RemoteHostUpdated {
+        host: next_host,
+        changed,
+    })
 }
 
-pub(super) async fn remove_remote_host(
-    State(state): State<AppState>,
-    Path(host): Path<String>,
-) -> ApiResult {
+async fn remove_remote_host(state: AppState, host: String) -> Answer<OkReply> {
     let saved = host.clone();
     let removed = blocking_api(move || {
         let removed = remove_saved_host(remote::ssh::hosts::List::Remotes, &saved)?;
@@ -1257,31 +1828,80 @@ pub(super) async fn record_ssh_host_test(test: &SshHostTest) {
 
 use crate::jobs::slurm;
 
-pub(super) fn slurm_settings_json() -> Value {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SlurmSettings {
+    host: Option<String>,
+    partition: Option<String>,
+    account: Option<String>,
+    qos: Option<String>,
+    time_limit: Option<String>,
+    cpus_per_task: Option<u32>,
+    mem: Option<String>,
+    remote_root: Option<String>,
+    keep_remote_runs: bool,
+    sbatch_args: Vec<String>,
+    request_one_task: bool,
+    hosts: Vec<Value>,
+}
+
+fn slurm_settings_view() -> SlurmSettings {
     let settings = slurm::load_settings().ok().flatten().unwrap_or_default();
-    json!({
-        "host": settings.host,
-        "partition": settings.partition,
-        "account": settings.account,
-        "qos": settings.qos,
-        "timeLimit": settings.time_limit,
-        "cpusPerTask": settings.cpus_per_task,
-        "mem": settings.mem,
-        "remoteRoot": settings.remote_root,
-        "keepRemoteRuns": settings.keep_remote_runs,
-        "sbatchArgs": settings.sbatch_args,
-        "requestOneTask": settings.request_one_task != Some(false),
-        "hosts": list_ssh_hosts(),
-    })
+    SlurmSettings {
+        host: settings.host,
+        partition: settings.partition,
+        account: settings.account,
+        qos: settings.qos,
+        time_limit: settings.time_limit,
+        cpus_per_task: settings.cpus_per_task,
+        mem: settings.mem,
+        remote_root: settings.remote_root,
+        keep_remote_runs: settings.keep_remote_runs,
+        sbatch_args: settings.sbatch_args,
+        request_one_task: settings.request_one_task != Some(false),
+        hosts: list_ssh_hosts(),
+    }
 }
 
-pub(super) async fn slurm_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| Ok(Json(slurm_settings_json())))
+async fn slurm_settings() -> Answer<SlurmSettings> {
+    tokio::task::spawn_blocking(slurm_settings_view)
         .await
-        .map_err(|e| ApiError::from(anyhow!("slurm task failed: {e}")))?
+        .map_err(|e| ApiError::from(anyhow!("slurm task failed: {e}")))
 }
 
-#[derive(Deserialize)]
+command!(
+    GetSlurmSettings,
+    "settings.slurm",
+    GET,
+    "/api/settings/slurm",
+    Agent::CLI,
+    (),
+    (),
+    SlurmSettings,
+    |_, (), ()| slurm_settings().await
+);
+
+pub(super) struct SetSlurmSettings;
+
+impl Command for SetSlurmSettings {
+    const NAME: &'static str = "settings.setSlurm";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/slurm";
+    type Path = ();
+    type Input = SetSlurmSettingsReq;
+    type Output = SlurmSettings;
+    type Error = SlurmSaveError;
+
+    async fn handle(
+        _: Cx,
+        (): (),
+        req: SetSlurmSettingsReq,
+    ) -> std::result::Result<SlurmSettings, SlurmSaveError> {
+        set_slurm_settings(req).await
+    }
+}
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SetSlurmSettingsReq {
     host: Option<String>,
@@ -1333,6 +1953,16 @@ impl IntoResponse for SlurmSaveError {
     }
 }
 
+impl JsonSchema for SlurmSaveError {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SlurmSaveError".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        generator.subschema_for::<super::command::ErrorDetail>()
+    }
+}
+
 impl super::command::ErrorBody for SlurmSaveError {
     fn status(&self) -> StatusCode {
         match self {
@@ -1352,9 +1982,9 @@ impl super::command::ErrorBody for SlurmSaveError {
     }
 }
 
-pub(super) async fn set_slurm_settings(
-    Json(req): Json<SetSlurmSettingsReq>,
-) -> std::result::Result<Json<Value>, SlurmSaveError> {
+async fn set_slurm_settings(
+    req: SetSlurmSettingsReq,
+) -> std::result::Result<SlurmSettings, SlurmSaveError> {
     tokio::task::spawn_blocking(move || {
         let mut settings = slurm::load_settings()?.unwrap_or_default();
         let mut errors: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
@@ -1471,41 +2101,66 @@ pub(super) async fn set_slurm_settings(
             return Err(SlurmSaveError::Fields(errors));
         }
         slurm::save_settings(&settings)?;
-        Ok(Json(slurm_settings_json()))
+        Ok(slurm_settings_view())
     })
     .await
     .map_err(|e| SlurmSaveError::from(anyhow!("slurm task failed: {e}")))?
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 pub(super) struct SlurmPreflightReq {
     host: String,
 }
 
-pub(super) async fn slurm_preflight(Json(req): Json<SlurmPreflightReq>) -> ApiResult {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SlurmPreflight {
+    reachable: bool,
+    slurm_found: bool,
+    tools_found: bool,
+    partitions: Vec<String>,
+    error: Option<String>,
+}
+
+command!(
+    SlurmPreflightCheck,
+    "settings.slurmPreflight",
+    POST,
+    "/api/settings/slurm/preflight",
+    Agent::NO,
+    (),
+    SlurmPreflightReq,
+    SlurmPreflight,
+    |_, (), req| slurm_preflight(req).await
+);
+
+async fn slurm_preflight(req: SlurmPreflightReq) -> Answer<SlurmPreflight> {
     let host = req.host.trim().to_string();
     if host.is_empty() {
         return Err(bad_request("host is required"));
     }
     let target = super::api_v2::host_target(&host, true).map_err(bad_request)?;
-    Ok(Json(slurm_preflight_value(
-        &slurm::preflight(&target).await,
-    )))
-}
-
-pub(super) fn slurm_preflight_value(p: &slurm::SlurmPreflight) -> Value {
-    json!({
-        "reachable": p.reachable,
-        "slurmFound": p.slurm_found,
-        "toolsFound": p.tools_found,
-        "partitions": p.partitions,
-        "error": p.error,
+    let p = slurm::preflight(&target).await;
+    Ok(SlurmPreflight {
+        reachable: p.reachable,
+        slurm_found: p.slurm_found,
+        tools_found: p.tools_found,
+        partitions: p.partitions,
+        error: p.error,
     })
 }
 
 use crate::jobs::ray;
 
-pub(super) fn ray_settings_json() -> Value {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RaySettings {
+    address: Option<String>,
+    resolved_address: String,
+    source: &'static str,
+}
+
+fn ray_settings_view() -> RaySettings {
     let settings = ray::load_settings().ok().flatten().unwrap_or_default();
     let (resolved, source) = ray::resolve_address_with_source();
     let source_label = match source {
@@ -1514,26 +2169,50 @@ pub(super) fn ray_settings_json() -> Value {
         ray::AddressSource::RayEnv => "RAY_DASHBOARD_URL",
         ray::AddressSource::Default => "default",
     };
-    json!({
-        "address": settings.address,
-        "resolvedAddress": resolved,
-        "source": source_label,
-    })
+    RaySettings {
+        address: settings.address,
+        resolved_address: resolved,
+        source: source_label,
+    }
 }
 
-pub(super) async fn ray_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| Ok(Json(ray_settings_json())))
+async fn ray_settings() -> Answer<RaySettings> {
+    tokio::task::spawn_blocking(ray_settings_view)
         .await
-        .map_err(|e| ApiError::from(anyhow!("ray task failed: {e}")))?
+        .map_err(|e| ApiError::from(anyhow!("ray task failed: {e}")))
 }
 
-#[derive(Deserialize)]
+command!(
+    GetRaySettings,
+    "settings.ray",
+    GET,
+    "/api/settings/ray",
+    Agent::CLI,
+    (),
+    (),
+    RaySettings,
+    |_, (), ()| ray_settings().await
+);
+
+command!(
+    SetRaySettings,
+    "settings.setRay",
+    POST,
+    "/api/settings/ray",
+    Agent::NO,
+    (),
+    SetRaySettingsReq,
+    RaySettings,
+    |_, (), req| set_ray_settings(req).await
+);
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SetRaySettingsReq {
     address: Option<String>,
 }
 
-pub(super) async fn set_ray_settings(Json(req): Json<SetRaySettingsReq>) -> ApiResult {
+async fn set_ray_settings(req: SetRaySettingsReq) -> Answer<RaySettings> {
     tokio::task::spawn_blocking(move || {
         let mut settings = ray::load_settings()?.unwrap_or_default();
         if let Some(a) = req.address {
@@ -1550,32 +2229,53 @@ pub(super) async fn set_ray_settings(Json(req): Json<SetRaySettingsReq>) -> ApiR
             settings.address = a;
         }
         ray::save_settings(&settings)?;
-        Ok(Json(ray_settings_json()))
+        Ok(ray_settings_view())
     })
     .await
     .map_err(|e| ApiError::from(anyhow!("ray task failed: {e}")))?
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 pub(super) struct RayPreflightReq {
     address: Option<String>,
 }
 
-pub(super) async fn ray_preflight(Json(req): Json<RayPreflightReq>) -> ApiResult {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RayPreflight {
+    reachable: bool,
+    address: String,
+    ray_version: Option<String>,
+    error: Option<String>,
+}
+
+command!(
+    RayPreflightCheck,
+    "settings.rayPreflight",
+    POST,
+    "/api/settings/ray/preflight",
+    Agent::NO,
+    (),
+    RayPreflightReq,
+    RayPreflight,
+    |_, (), req| Ok(ray_preflight(req).await)
+);
+
+async fn ray_preflight(req: RayPreflightReq) -> RayPreflight {
     let address = ray::resolve_address(req.address.as_deref());
     match ray::preflight(&address).await {
-        Ok(ray_version) => Ok(Json(json!({
-            "reachable": true,
-            "address": address,
-            "rayVersion": ray_version,
-            "error": null,
-        }))),
-        Err(e) => Ok(Json(json!({
-            "reachable": false,
-            "address": address,
-            "rayVersion": null,
-            "error": e.to_string(),
-        }))),
+        Ok(ray_version) => RayPreflight {
+            reachable: true,
+            address,
+            ray_version,
+            error: None,
+        },
+        Err(e) => RayPreflight {
+            reachable: false,
+            address,
+            ray_version: None,
+            error: Some(e.to_string()),
+        },
     }
 }
 
@@ -1752,7 +2452,63 @@ pub(super) fn openresearch_summary(logged_in: bool, ssh: &SshReadiness) -> Strin
     }
 }
 
-pub(super) fn compute_settings_json(ssh: SshReadiness) -> Value {
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ComputeTarget {
+    id: &'static str,
+    configured: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from_environment_tab: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unverified: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signed_in: Option<bool>,
+    summary: String,
+    enabled: bool,
+    disabled_reason: Option<String>,
+}
+
+fn target(id: &'static str, configured: bool, summary: impl Into<String>) -> ComputeTarget {
+    ComputeTarget {
+        id,
+        configured,
+        from_environment_tab: None,
+        unverified: None,
+        signed_in: None,
+        summary: summary.into(),
+        enabled: true,
+        disabled_reason: None,
+    }
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ComputeSettings {
+    default_backend: String,
+    default_flavor: Option<String>,
+    configured_default_backend: Option<String>,
+    configured_default_flavor: Option<String>,
+    targets: Vec<ComputeTarget>,
+    #[serde(flatten)]
+    project: Option<ProjectCompute>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct ProjectCompute {
+    project_default: Option<store::ComputeDefault>,
+    project_slurm: store::SlurmDefaults,
+    project_k8s_namespace: Option<String>,
+    project: ProjectRef,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct ProjectRef {
+    id: String,
+    name: String,
+}
+
+fn compute_settings_view(ssh: SshReadiness) -> ComputeSettings {
     let default = crate::config::compute_default();
     let (default_backend, default_flavor) = match &default {
         Some((b, f)) => (Some(b.as_str()), f.as_deref()),
@@ -1782,119 +2538,105 @@ pub(super) fn compute_settings_json(ssh: SshReadiness) -> Value {
         crate::jobs::huggingface::TokenSource::OpenresearchEnv => "Token from Environment tab",
         crate::jobs::huggingface::TokenSource::HfCache => "Token from ~/.cache/huggingface/token",
     };
-    let mut targets = json!([
-        {
-            "id": "local",
-            "configured": true,
-            "summary": "Runs as a detached process on this machine",
+    let ssh_summary = match ssh_hosts {
+        0 => "No hosts in ~/.ssh/config".to_string(),
+        1 => "1 host in ~/.ssh/config".to_string(),
+        n => format!("{n} hosts in ~/.ssh/config"),
+    };
+    let tinker_summary = match tinker.as_ref().map(|(_, source)| source) {
+        Some(crate::jobs::tinker::ApiKeySource::Env) => "TINKER_API_KEY env var",
+        Some(crate::jobs::tinker::ApiKeySource::OpenresearchEnv) => "Key from Environment tab",
+        None => "No API key",
+    };
+    let modal_summary = match modal_source {
+        Some("env") => "MODAL_TOKEN_ID + MODAL_TOKEN_SECRET env vars",
+        Some("syncedEnv") => "Token from Environment tab",
+        Some("modalToml") => "Token from ~/.modal.toml",
+        _ => "No token",
+    };
+    let k8s_summary = k8s_settings.as_ref().map_or_else(
+        || "No context selected".to_string(),
+        |s| {
+            format!(
+                "Context {} / namespace {}",
+                s.context.as_deref().unwrap_or("(kubectl default)"),
+                s.namespace,
+            )
         },
-        {
-            "id": "ssh",
-            "configured": ssh_hosts > 0,
-            "summary": match ssh_hosts {
-                0 => "No hosts in ~/.ssh/config".to_string(),
-                1 => "1 host in ~/.ssh/config".to_string(),
-                n => format!("{n} hosts in ~/.ssh/config"),
-            },
+    );
+    let slurm_summary = slurm_host.as_ref().map_or_else(
+        || "No login node configured".to_string(),
+        |h| match slurm_settings.as_ref().and_then(|s| s.partition.as_deref()) {
+            Some(partition) => format!("Login node {h} / partition {partition}"),
+            None => format!("Login node {h}"),
         },
-        {
-            "id": "tinker",
-            "configured": tinker.is_some(),
-            "fromEnvironmentTab": matches!(tinker.as_ref().map(|(_, source)| source), Some(crate::jobs::tinker::ApiKeySource::OpenresearchEnv)),
-            "summary": match tinker.map(|(_, source)| source) {
-                Some(crate::jobs::tinker::ApiKeySource::Env) => "TINKER_API_KEY env var",
-                Some(crate::jobs::tinker::ApiKeySource::OpenresearchEnv) => "Key from Environment tab",
-                None => "No API key",
-            },
+    );
+    let ray_summary = if ray_configured {
+        format!("{ray_source_label} ({ray_resolved})")
+    } else {
+        ray_source_label.to_string()
+    };
+    let vercel_summary = match vercel_source {
+        Some("env") => "VERCEL_* env vars",
+        Some("syncedEnv") => "Token from Environment tab",
+        _ => "No token",
+    };
+    let targets = vec![
+        target("local", true, "Runs as a detached process on this machine"),
+        target("ssh", ssh_hosts > 0, ssh_summary),
+        ComputeTarget {
+            from_environment_tab: Some(matches!(
+                tinker.as_ref().map(|(_, source)| source),
+                Some(crate::jobs::tinker::ApiKeySource::OpenresearchEnv)
+            )),
+            ..target("tinker", tinker.is_some(), tinker_summary)
         },
-        {
-            "id": "hf",
-            "configured": hf.is_some(),
-            "fromEnvironmentTab": matches!(hf.as_ref().map(|(_, source)| source), Some(crate::jobs::huggingface::TokenSource::OpenresearchEnv)),
-            "summary": hf.as_ref().map_or_else(
-                || "No token".to_string(),
-                |(_, s)| source_label(s).to_string(),
-            ),
-        },
-        {
-            "id": "modal",
-            "configured": modal_source.is_some(),
-            "fromEnvironmentTab": modal_source == Some("syncedEnv"),
-            "summary": match modal_source {
-                Some("env") => "MODAL_TOKEN_ID + MODAL_TOKEN_SECRET env vars",
-                Some("syncedEnv") => "Token from Environment tab",
-                Some("modalToml") => "Token from ~/.modal.toml",
-                _ => "No token",
-            },
-        },
-        {
-            "id": "k8s",
-            "configured": k8s_settings.is_some(),
-            "summary": k8s_settings.as_ref().map_or_else(
-                || "No context selected".to_string(),
-                |s| format!(
-                    "Context {} / namespace {}",
-                    s.context.as_deref().unwrap_or("(kubectl default)"),
-                    s.namespace,
+        ComputeTarget {
+            from_environment_tab: Some(matches!(
+                hf.as_ref().map(|(_, source)| source),
+                Some(crate::jobs::huggingface::TokenSource::OpenresearchEnv)
+            )),
+            ..target(
+                "hf",
+                hf.is_some(),
+                hf.as_ref().map_or_else(
+                    || "No token".to_string(),
+                    |(_, s)| source_label(s).to_string(),
                 ),
-            ),
+            )
         },
-        {
-            "id": "slurm",
-            "configured": slurm_host.is_some(),
-            "summary": slurm_host.as_ref().map_or_else(
-                || "No login node configured".to_string(),
-                |h| match slurm_settings.as_ref().and_then(|s| s.partition.as_deref()) {
-                    Some(partition) => format!("Login node {h} / partition {partition}"),
-                    None => format!("Login node {h}"),
-                },
-            ),
+        ComputeTarget {
+            from_environment_tab: Some(modal_source == Some("syncedEnv")),
+            ..target("modal", modal_source.is_some(), modal_summary)
         },
-        {
-            "id": "ray",
-            "configured": ray_configured,
-            "summary": if ray_configured {
-                format!("{ray_source_label} ({ray_resolved})")
-            } else {
-                ray_source_label.to_string()
-            },
+        target("k8s", k8s_settings.is_some(), k8s_summary),
+        target("slurm", slurm_host.is_some(), slurm_summary),
+        target("ray", ray_configured, ray_summary),
+        ComputeTarget {
+            from_environment_tab: Some(vercel_source == Some("syncedEnv")),
+            ..target("vercel", vercel_source.is_some(), vercel_summary)
         },
-        {
-            "id": "vercel",
-            "configured": vercel_source.is_some(),
-            "fromEnvironmentTab": vercel_source == Some("syncedEnv"),
-            "summary": match vercel_source {
-                Some("env") => "VERCEL_* env vars",
-                Some("syncedEnv") => "Token from Environment tab",
-                _ => "No token",
-            },
+        ComputeTarget {
+            unverified: Some(or_logged_in && matches!(ssh, SshReadiness::Unverified { .. })),
+            signed_in: Some(or_logged_in),
+            ..target(
+                "openresearch",
+                or_logged_in && ssh == SshReadiness::Ready,
+                openresearch_summary(or_logged_in, &ssh),
+            )
         },
-        {
-            "id": "openresearch",
-            "configured": or_logged_in && ssh == SshReadiness::Ready,
-            "unverified": or_logged_in && matches!(ssh, SshReadiness::Unverified { .. }),
-            "signedIn": or_logged_in,
-            "summary": openresearch_summary(or_logged_in, &ssh),
-        },
-    ]);
-    if let Some(targets) = targets.as_array_mut() {
-        for target in targets {
-            if let Some(target) = target.as_object_mut() {
-                target.insert("enabled".to_string(), Value::Bool(true));
-                target.insert("disabledReason".to_string(), Value::Null);
-            }
-        }
+    ];
+    ComputeSettings {
+        default_backend: default_backend.unwrap_or("local").to_string(),
+        default_flavor: default_flavor.map(str::to_string),
+        configured_default_backend: default_backend.map(str::to_string),
+        configured_default_flavor: default_flavor.map(str::to_string),
+        targets,
+        project: None,
     }
-    json!({
-        "defaultBackend": default_backend.unwrap_or("local"),
-        "defaultFlavor": default_flavor,
-        "configuredDefaultBackend": default_backend,
-        "configuredDefaultFlavor": default_flavor,
-        "targets": targets,
-    })
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ComputeSettingsQuery {
     project_id: Option<String>,
@@ -1916,31 +2658,56 @@ fn requested_project(
     Ok(project.map(|project| (store, project)))
 }
 
-fn with_project(payload: &mut Value, store: &Store, project: &store::LocalProject) -> Result<()> {
+fn project_compute(store: &Store, project: &store::LocalProject) -> Result<ProjectCompute> {
     let own = store.project_settings(&project.id)?;
-    payload["projectDefault"] = json!(own.compute);
-    payload["projectSlurm"] = json!(own.slurm);
-    payload["projectK8sNamespace"] = json!(own.k8s_namespace);
-    payload["project"] = json!({"id": project.id, "name": project.name});
-    Ok(())
-}
-
-pub(super) async fn compute_settings(
-    caller: caller::Caller,
-    Query(query): Query<ComputeSettingsQuery>,
-) -> ApiResult {
-    let ssh = openresearch_ssh_readiness().await;
-    blocking_api(move || {
-        let mut payload = compute_settings_json(ssh);
-        if let Some((store, project)) = requested_project(&caller, query.project_id.as_deref())? {
-            with_project(&mut payload, &store, &project)?;
-        }
-        Ok(Json(payload))
+    Ok(ProjectCompute {
+        project_default: own.compute,
+        project_slurm: own.slurm,
+        project_k8s_namespace: own.k8s_namespace,
+        project: ProjectRef {
+            id: project.id.clone(),
+            name: project.name.clone(),
+        },
     })
-    .await
 }
 
-#[derive(Deserialize)]
+command!(
+    GetComputeSettings,
+    "settings.compute",
+    GET,
+    "/api/settings/compute",
+    Agent::CLI,
+    (),
+    ComputeSettingsQuery,
+    ComputeSettings,
+    |cx, (), query| {
+        let caller = cx.caller()?;
+        let ssh = openresearch_ssh_readiness().await;
+        blocking_api(move || {
+            let mut payload = compute_settings_view(ssh);
+            if let Some((store, project)) = requested_project(&caller, query.project_id.as_deref())?
+            {
+                payload.project = Some(project_compute(&store, &project)?);
+            }
+            Ok(payload)
+        })
+        .await
+    }
+);
+
+command!(
+    SetComputeDefault,
+    "settings.setComputeDefault",
+    POST,
+    "/api/settings/compute/default",
+    Agent::CLI,
+    (),
+    SetComputeDefaultReq,
+    ComputeSettings,
+    |cx, (), req| set_compute_default(cx.caller()?, req).await
+);
+
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SetComputeDefaultReq {
     backend: Option<String>,
@@ -1948,10 +2715,10 @@ pub(super) struct SetComputeDefaultReq {
     project_id: Option<String>,
 }
 
-pub(super) async fn set_compute_default(
+async fn set_compute_default(
     caller: caller::Caller,
-    Json(req): Json<SetComputeDefaultReq>,
-) -> ApiResult {
+    req: SetComputeDefaultReq,
+) -> Answer<ComputeSettings> {
     let backend = req
         .backend
         .map(|b| b.trim().to_string())
@@ -1967,34 +2734,113 @@ pub(super) async fn set_compute_default(
     blocking_api(move || {
         let Some((store, project)) = requested_project(&caller, req.project_id.as_deref())? else {
             crate::config::set_compute_default(backend, flavor)?;
-            return Ok(Json(compute_settings_json(ssh)));
+            return Ok(compute_settings_view(ssh));
         };
         let target = backend.map(|backend| store::ComputeDefault { backend, flavor });
         store.update_project_settings(&project.id, |settings| settings.compute = target)?;
-        let mut payload = compute_settings_json(ssh);
-        with_project(&mut payload, &store, &project)?;
-        Ok(Json(payload))
+        let mut payload = compute_settings_view(ssh);
+        payload.project = Some(project_compute(&store, &project)?);
+        Ok(payload)
     })
     .await
 }
 
-pub(super) async fn local_machine_settings() -> ApiResult {
-    let hw = tokio::task::spawn_blocking(crate::jobs::localbox::hardware_info)
+async fn local_machine_settings() -> Answer<crate::jobs::localbox::LocalHardware> {
+    tokio::task::spawn_blocking(crate::jobs::localbox::hardware_info)
         .await
-        .map_err(|e| ApiError::from(anyhow!("hardware probe task failed: {e}")))?;
-    Ok(Json(json!(hw)))
+        .map_err(|e| ApiError::from(anyhow!("hardware probe task failed: {e}")))
 }
 
-pub(super) async fn openresearch_settings() -> ApiResult {
+command!(
+    GetLocalSettings,
+    "settings.local",
+    GET,
+    "/api/settings/local",
+    Agent::CLI,
+    (),
+    (),
+    crate::jobs::localbox::LocalHardware,
+    |_, (), ()| local_machine_settings().await
+);
+
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+pub(super) enum OpenResearchSettings {
+    SignedOut(SignedOut),
+    SignedIn(SignedIn),
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SignedOut {
+    logged_in: bool,
+    api_url: Option<String>,
+    orgs: Vec<String>,
+    organizations: Option<Vec<Value>>,
+    ssh_key_status: &'static str,
+    error: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SignedIn {
+    logged_in: bool,
+    api_url: String,
+    orgs: Vec<String>,
+    #[schemars(with = "Option<Vec<Value>>")]
+    organizations: Option<Vec<account::openresearch::Org>>,
+    ssh_key_status: &'static str,
+    ssh_key_path: Option<String>,
+    ssh_key_to_add: Option<KeyToAdd>,
+    error: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) struct KeyToAdd {
+    path: &'static str,
+    fingerprint: Option<String>,
+}
+
+command!(
+    GetOpenResearchSettings,
+    "settings.openresearch",
+    GET,
+    "/api/settings/openresearch",
+    Agent::CLI,
+    (),
+    (),
+    OpenResearchSettings,
+    |_, (), ()| openresearch_settings().await
+);
+
+command!(
+    AddOpenResearchSshKey,
+    "settings.addOpenresearchSshKey",
+    POST,
+    "/api/settings/openresearch/ssh-key",
+    Agent::NO,
+    (),
+    (),
+    OkReply,
+    |_, (), ()| {
+        let creds = account::credentials::load_credentials()
+            .await?
+            .ok_or_else(|| bad_request("Sign in to OpenResearch first."))?;
+        crate::commands::ssh_key::ensure_default_registered(&creds).await?;
+        Ok(OK)
+    }
+);
+
+async fn openresearch_settings() -> Answer<OpenResearchSettings> {
     let Some(creds) = account::credentials::load_credentials().await? else {
-        return Ok(Json(json!({
-            "loggedIn": false,
-            "apiUrl": null,
-            "orgs": [],
-            "organizations": null,
-            "sshKeyStatus": "unknown",
-            "error": null,
-        })));
+        return Ok(OpenResearchSettings::SignedOut(SignedOut {
+            logged_in: false,
+            api_url: None,
+            orgs: Vec::new(),
+            organizations: None,
+            ssh_key_status: "unknown",
+            error: None,
+        }));
     };
     let mut error: Option<String> = None;
     let orgs = match account::openresearch::list_orgs(&creds).await {
@@ -2027,34 +2873,26 @@ pub(super) async fn openresearch_settings() -> ApiResult {
         }
     };
     let ssh_key_to_add = match ssh_key_status {
-        "no_local_match" | "none_registered" => json!({
-            "path": crate::commands::ssh_key::DEFAULT_KEY,
-            "fingerprint": crate::commands::ssh_key::default_key_fingerprint().await,
+        "no_local_match" | "none_registered" => Some(KeyToAdd {
+            path: crate::commands::ssh_key::DEFAULT_KEY,
+            fingerprint: crate::commands::ssh_key::default_key_fingerprint().await,
         }),
-        _ => Value::Null,
+        _ => None,
     };
     let org_names = orgs
         .as_ref()
-        .map(|orgs| orgs.iter().map(|org| &org.name).collect::<Vec<_>>())
+        .map(|orgs| orgs.iter().map(|org| org.name.clone()).collect::<Vec<_>>())
         .unwrap_or_default();
-    Ok(Json(json!({
-        "loggedIn": true,
-        "apiUrl": creds.api_url,
-        "orgs": org_names,
-        "organizations": orgs,
-        "sshKeyStatus": ssh_key_status,
-        "sshKeyPath": ssh_key_path,
-        "sshKeyToAdd": ssh_key_to_add,
-        "error": error,
-    })))
-}
-
-pub(super) async fn add_openresearch_ssh_key() -> ApiResult {
-    let creds = account::credentials::load_credentials()
-        .await?
-        .ok_or_else(|| bad_request("Sign in to OpenResearch first."))?;
-    crate::commands::ssh_key::ensure_default_registered(&creds).await?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(OpenResearchSettings::SignedIn(SignedIn {
+        logged_in: true,
+        api_url: creds.api_url,
+        orgs: org_names,
+        organizations: orgs,
+        ssh_key_status,
+        ssh_key_path,
+        ssh_key_to_add,
+        error,
+    }))
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -2164,29 +3002,43 @@ impl command::Command for LogoutOpenResearch {
     }
 }
 
-fn cli_result(result: ApiResult) -> Result<Value> {
-    result
-        .map(|Json(value)| value)
-        .map_err(|ApiError(_, message)| anyhow!(message))
+fn value<T: Serialize>(answer: Answer<T>) -> Answer<Value> {
+    answer.and_then(|output| serde_json::to_value(output).map_err(|e| ApiError::from(anyhow!(e))))
 }
 
-async fn show(backend: &str) -> ApiResult {
+fn cli_result<T: Serialize>(result: Answer<T>) -> Result<Value> {
+    value(result).map_err(|ApiError(_, message)| anyhow!(message))
+}
+
+async fn show(backend: &str) -> Answer<Value> {
     match backend {
-        "local" => local_machine_settings().await,
-        "ssh" => ssh_settings().await,
-        "slurm" => slurm_settings().await,
-        "ray" => ray_settings().await,
-        "hf" => Ok(hf_settings().await),
-        "modal" => modal_settings().await,
-        "vercel" => vercel_settings().await,
-        "tinker" => tinker_settings().await,
-        "k8s" => k8s_settings().await,
-        "openresearch" => openresearch_settings().await,
+        "local" => value(local_machine_settings().await),
+        "ssh" => value(ssh_settings().await),
+        "slurm" => value(slurm_settings().await),
+        "ray" => value(ray_settings().await),
+        "hf" => value(Ok(hf_token_status().await)),
+        "modal" => value(modal_settings()),
+        "vercel" => value(Ok(vercel_settings().await)),
+        "tinker" => value(tinker_settings().await),
+        "k8s" => value(Ok(k8s_settings().await)),
+        "openresearch" => value(openresearch_settings().await),
         _ => Err(bad_request(format!("Unknown compute backend: {backend}"))),
     }
 }
 
-pub(super) async fn configure(Path(backend): Path<String>, Json(body): Json<Value>) -> ApiResult {
+command!(
+    ConfigureBackend,
+    "compute.configure",
+    POST,
+    "/api/compute/configure/{backend}",
+    Agent::CLI,
+    BackendPath,
+    Value,
+    Value,
+    |_, BackendPath { backend }, body| configure(backend, body).await
+);
+
+async fn configure(backend: String, body: Value) -> Answer<Value> {
     let backend = backend.as_str();
     fn parsed<T: serde::de::DeserializeOwned>(body: Value) -> std::result::Result<T, ApiError> {
         serde_json::from_value(body).map_err(bad_request)
@@ -2201,12 +3053,11 @@ pub(super) async fn configure(Path(backend): Path<String>, Json(body): Json<Valu
         for key in keys {
             crate::config::remove_synced_env_var(key)?;
         }
-        let mut value = show(backend).await.map_or_else(
-            |ApiError(_, error)| json!({"error": error}),
-            |Json(value)| value,
-        );
+        let mut value = show(backend)
+            .await
+            .unwrap_or_else(|ApiError(_, error)| json!({"error": error}));
         value["clearedSavedCredentials"] = json!(true);
-        return Ok(Json(value));
+        return Ok(value);
     }
     match backend {
         "ssh" => {
@@ -2233,28 +3084,28 @@ pub(super) async fn configure(Path(backend): Path<String>, Json(body): Json<Valu
                         req[key] = value.clone();
                     }
                 }
-                let Json(_) = save_ssh_settings(Json(parsed(req)?)).await?;
+                save_ssh_settings(parsed(req)?).await?;
             }
             if let Some(host) = body.get("defaultHost") {
-                let Json(_) = save_ssh_default(Json(SaveSshDefaultReq {
+                save_ssh_default(SaveSshDefaultReq {
                     host: parsed(host.clone())?,
-                }))
+                })
                 .await?;
             }
-            ssh_settings().await
+            value(ssh_settings().await)
         }
-        "slurm" => Ok(set_slurm_settings(Json(parsed(body)?)).await?),
-        "ray" => set_ray_settings(Json(parsed(body)?)).await,
-        "k8s" => set_k8s_settings(Json(parsed(body)?)).await,
+        "slurm" => value(Ok(set_slurm_settings(parsed(body)?).await?)),
+        "ray" => value(set_ray_settings(parsed(body)?).await),
+        "k8s" => value(set_k8s_settings(parsed(body)?).await),
         "hf" => {
             let namespace = body
                 .get("namespace")
                 .map(|namespace| namespace.as_str().map(str::to_string));
             let token = body["token"].as_str().map(str::to_string);
-            configure_hf(token, namespace).await
+            value(configure_hf(token, namespace).await)
         }
-        "modal" => set_modal_token(Json(parsed(body)?)).await,
-        "tinker" => set_tinker_key(Json(parsed(body)?)).await,
+        "modal" => value(set_modal_token(parsed(body)?).await),
+        "tinker" => value(set_tinker_key(parsed(body)?).await),
         _ => Err(bad_request(format!(
             "{backend} has no saved configuration; use compute connect or default set."
         ))),
@@ -2280,15 +3131,15 @@ pub(crate) async fn check(
             } else {
                 container.or_else(|| settings.hosts.get(&host).and_then(|s| s.container.clone()))
             };
-            cli_result(ssh_preflight(Json(SshPreflightReq { host, container })).await)?
+            cli_result(ssh_preflight(SshPreflightReq { host, container }).await)?
         }
         "slurm" => {
             let host = host
                 .or(slurm::load_settings()?.unwrap_or_default().host)
                 .ok_or_else(|| anyhow!("Pass --host or configure a Slurm host."))?;
-            cli_result(slurm_preflight(Json(SlurmPreflightReq { host })).await)?
+            cli_result(slurm_preflight(SlurmPreflightReq { host }).await)?
         }
-        "ray" => cli_result(ray_preflight(Json(RayPreflightReq { address })).await)?,
+        "ray" => cli_result(Ok(ray_preflight(RayPreflightReq { address }).await))?,
         "modal" => match modal::preflight(caller_python_overrides).await {
             Ok(()) => json!({"ready": true}),
             Err(error) => json!({"ready": false, "error": error.to_string()}),
@@ -2299,7 +3150,6 @@ pub(crate) async fn check(
         },
         _ => show(backend)
             .await
-            .map(|Json(value)| value)
             .unwrap_or_else(|ApiError(_, error)| json!({"error": error})),
     };
     let ready = match backend {

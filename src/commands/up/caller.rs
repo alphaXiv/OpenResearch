@@ -59,16 +59,12 @@ impl Caller {
     }
 }
 
-impl<S: Send + Sync> FromRequestParts<S> for Caller {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        _: &S,
-    ) -> std::result::Result<Self, Self::Rejection> {
+impl Caller {
+    pub(crate) fn from_headers(
+        headers: &axum::http::HeaderMap,
+    ) -> std::result::Result<Self, ApiError> {
         let header = |name: &str| {
-            parts
-                .headers
+            headers
                 .get(name)
                 .map(|value| {
                     value
@@ -90,6 +86,17 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
                 .filter(|chat| !chat.is_empty())
                 .map(str::to_owned),
         })
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Caller {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _: &S,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        Self::from_headers(&parts.headers)
     }
 }
 
