@@ -54,6 +54,7 @@ mod swarm;
 mod system_metrics;
 mod terminals;
 mod usage;
+use command::ErrorBody as _;
 use compute_settings::*;
 
 pub async fn run(args: UpArgs) -> Result<()> {
@@ -1761,7 +1762,17 @@ pub(crate) struct ApiError(StatusCode, String);
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (self.0, Json(json!({ "error": self.1 }))).into_response()
+        command::error_response(self.status(), self.detail())
+    }
+}
+
+impl command::ErrorBody for ApiError {
+    fn status(&self) -> StatusCode {
+        self.0
+    }
+
+    fn detail(self) -> command::ErrorDetail {
+        command::ErrorDetail::Message { error: self.1 }
     }
 }
 
@@ -2339,16 +2350,15 @@ async fn save_instructions(
     .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}")))?;
     Ok(match written {
         Ok(saved) => Json(instructions_json(&path, &saved)).into_response(),
-        Err(current) => (
+        Err(current) => command::error_response(
             StatusCode::CONFLICT,
-            Json(json!({
-                "error": "Your OpenResearch instructions changed since you opened them. Your edits are kept; review the saved version before saving again.",
-                "code": "fileChanged",
-                "currentVersion": current.version,
-                "exists": current.exists,
-            })),
-        )
-            .into_response(),
+            command::ErrorDetail::FileChanged {
+                error: "Your OpenResearch instructions changed since you opened them. Your edits are kept; review the saved version before saving again.".into(),
+                code: command::FileChangedCode::FileChanged,
+                current_version: Some(current.version),
+                exists: current.exists,
+            },
+        ),
     })
 }
 
@@ -5075,16 +5085,15 @@ async fn write_project_file(
         WriteProjectFileOutcome::Conflict {
             current_version,
             exists,
-        } => (
+        } => command::error_response(
             StatusCode::CONFLICT,
-            Json(json!({
-                "error": "file changed on disk",
-                "code": "fileChanged",
-                "currentVersion": current_version,
-                "exists": exists,
-            })),
-        )
-            .into_response(),
+            command::ErrorDetail::FileChanged {
+                error: "file changed on disk".into(),
+                code: command::FileChangedCode::FileChanged,
+                current_version,
+                exists,
+            },
+        ),
     })
 }
 
@@ -8832,19 +8841,28 @@ async fn local_runtime() -> Json<Value> {
 }
 
 enum OpenCodeError {
-    Unlisted(&'static str, String),
+    Unlisted(command::UnlistedCode, String),
     Api(ApiError),
 }
 
 impl IntoResponse for OpenCodeError {
     fn into_response(self) -> Response {
+        command::error_response(self.status(), self.detail())
+    }
+}
+
+impl command::ErrorBody for OpenCodeError {
+    fn status(&self) -> StatusCode {
         match self {
-            Self::Unlisted(code, message) => (
-                StatusCode::BAD_REQUEST,
-                Json(json!({"error":message,"code":code})),
-            )
-                .into_response(),
-            Self::Api(error) => error.into_response(),
+            Self::Unlisted(..) => StatusCode::BAD_REQUEST,
+            Self::Api(error) => error.status(),
+        }
+    }
+
+    fn detail(self) -> command::ErrorDetail {
+        match self {
+            Self::Unlisted(code, error) => command::ErrorDetail::Unlisted { error, code },
+            Self::Api(error) => error.detail(),
         }
     }
 }
@@ -8877,9 +8895,20 @@ async fn discover_local_models(Json(req): Json<local::local_models::Probe>) -> O
             .await
             .map_err(
                 |e| match e.downcast_ref::<local::local_models::Unlisted>() {
-                    Some(unlisted) => {
-                        OpenCodeError::Unlisted(unlisted.code(), unlisted.to_string())
-                    }
+                    Some(unlisted) => OpenCodeError::Unlisted(
+                        match unlisted {
+                            local::local_models::Unlisted::Unreachable { .. } => {
+                                command::UnlistedCode::Unreachable
+                            }
+                            local::local_models::Unlisted::NeedsKey => {
+                                command::UnlistedCode::NeedsKey
+                            }
+                            local::local_models::Unlisted::NoModels => {
+                                command::UnlistedCode::NoModels
+                            }
+                        },
+                        unlisted.to_string(),
+                    ),
                     None => bad_request(e.to_string()).into(),
                 },
             )?;

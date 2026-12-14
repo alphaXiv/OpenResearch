@@ -1332,12 +1332,25 @@ impl From<system::error::Error> for SlurmSaveError {
 
 impl IntoResponse for SlurmSaveError {
     fn into_response(self) -> Response {
+        super::command::error_response(self.status(), self.detail())
+    }
+}
+
+impl super::command::ErrorBody for SlurmSaveError {
+    fn status(&self) -> StatusCode {
         match self {
-            Self::Fields(fields) => {
-                let body = json!({"error": joined(&fields), "fields": fields});
-                (StatusCode::BAD_REQUEST, Json(body)).into_response()
-            }
-            Self::Api(error) => error.into_response(),
+            Self::Fields(_) => StatusCode::BAD_REQUEST,
+            Self::Api(error) => error.status(),
+        }
+    }
+
+    fn detail(self) -> super::command::ErrorDetail {
+        match self {
+            Self::Fields(fields) => super::command::ErrorDetail::Fields {
+                error: joined(&fields),
+                fields,
+            },
+            Self::Api(error) => error.detail(),
         }
     }
 }

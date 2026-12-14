@@ -43,6 +43,9 @@
       }
     }
   ],
+  "errors": {
+    "$ref": "#/$defs/ErrorDetail"
+  },
   "$defs": {
     "ApiError": {
       "type": "object",
@@ -53,6 +56,130 @@
       },
       "required": [
         "error"
+      ]
+    },
+    "ErrorDetail": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "code": {
+              "$ref": "#/$defs/FileChangedCode"
+            },
+            "currentVersion": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "exists": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "error",
+            "code",
+            "exists"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "code": {
+              "$ref": "#/$defs/UnlistedCode"
+            }
+          },
+          "required": [
+            "error",
+            "code"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "host": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "since": {
+              "type": "integer",
+              "format": "int64"
+            },
+            "contact": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "error",
+            "since",
+            "contact"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "fields": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "required": [
+            "error",
+            "fields"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "string"
+            },
+            "notBefore": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "required": [
+            "error",
+            "notBefore"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "error"
+          ]
+        }
+      ]
+    },
+    "FileChangedCode": {
+      "type": "string",
+      "enum": [
+        "fileChanged"
       ]
     },
     "HealthOutput": {
@@ -192,6 +319,14 @@
         "githubEnabled",
         "scratch",
         "unnamed"
+      ]
+    },
+    "UnlistedCode": {
+      "type": "string",
+      "enum": [
+        "unreachable",
+        "needsKey",
+        "noModels"
       ]
     }
   }

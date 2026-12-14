@@ -109,7 +109,6 @@ for (const command of schema.commands.filter((command) => command.method)) {
 }
 lines.push("} as const;", "");
 
-if (schema.errors) lines.push(`export type ErrorDetail = ${ts(schema.errors)};`, "");
 if (schema.events) lines.push("export interface UiEventMap {", ...eventMap(schema.events), "}", "");
 
 const generated = `${lines.join("\n").trimEnd()}\n`;

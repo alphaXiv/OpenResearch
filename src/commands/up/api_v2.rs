@@ -342,10 +342,16 @@ async fn look_now(
             .ok_or_else(|| super::not_found(&format!("Run {id}")))?;
         match crate::engine::watch::look_now(&store, &run) {
             Ok(look) => Ok((StatusCode::ACCEPTED, Json(look)).into_response()),
-            Err(LookNow::TooSoon(at)) => Ok((
+            Err(LookNow::TooSoon(at)) => Ok(super::command::error_response(
                 StatusCode::CONFLICT,
-                Json(json!({"error": format!("The next look can start at {}.", crate::engine::monitor::clock_text(at)), "notBefore": at})),
-            ).into_response()),
+                super::command::ErrorDetail::TooSoon {
+                    error: format!(
+                        "The next look can start at {}.",
+                        crate::engine::monitor::clock_text(at)
+                    ),
+                    not_before: at,
+                },
+            )),
             Err(LookNow::NotWatched(why)) => Err(ApiError(StatusCode::CONFLICT, why)),
             Err(LookNow::Failed(error)) => Err(error.into()),
         }
@@ -458,9 +464,15 @@ struct Unavailable {
 
 impl IntoResponse for Unavailable {
     fn into_response(self) -> Response {
-        (StatusCode::SERVICE_UNAVAILABLE, Json(json!({
-            "error": "Page not on this computer", "host": self.host, "since": self.since, "contact": self.contact,
-        }))).into_response()
+        super::command::error_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            super::command::ErrorDetail::Unavailable {
+                error: "Page not on this computer".into(),
+                host: self.host,
+                since: self.since,
+                contact: self.contact,
+            },
+        )
     }
 }
 

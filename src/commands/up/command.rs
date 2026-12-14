@@ -1,5 +1,5 @@
 use axum::extract::{FromRequest, Path, Query, Request, State};
-use axum::http::Method;
+use axum::http::{Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{on, MethodFilter};
 use axum::{Json, Router};
@@ -7,6 +7,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::de::value::{Error as ValueError, UnitDeserializer};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::future::Future;
 
 use super::AppState;
@@ -40,7 +41,7 @@ pub(super) trait Command: 'static {
     type Path: DeserializeOwned + JsonSchema + Send;
     type Input: DeserializeOwned + JsonSchema + Send;
     type Output: Serialize + JsonSchema;
-    type Error: IntoResponse + JsonSchema;
+    type Error: ErrorBody + JsonSchema;
     fn handle(
         cx: Cx,
         path: Self::Path,
@@ -110,8 +111,65 @@ async fn serve<C: Command>(cx: Cx, path: C::Path, request: Request) -> Response 
     };
     match C::handle(cx, path, input).await {
         Ok(output) => Json(output).into_response(),
-        Err(error) => error.into_response(),
+        Err(error) => error_response(error.status(), error.detail()),
     }
+}
+
+pub(super) trait ErrorBody {
+    fn status(&self) -> StatusCode;
+    fn detail(self) -> ErrorDetail;
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(untagged)]
+pub(super) enum ErrorDetail {
+    FileChanged {
+        error: String,
+        code: FileChangedCode,
+        #[serde(rename = "currentVersion")]
+        current_version: Option<String>,
+        exists: bool,
+    },
+    Unlisted {
+        error: String,
+        code: UnlistedCode,
+    },
+    Unavailable {
+        error: String,
+        host: Option<String>,
+        since: i64,
+        contact: &'static str,
+    },
+    Fields {
+        error: String,
+        fields: BTreeMap<&'static str, Vec<String>>,
+    },
+    TooSoon {
+        error: String,
+        #[serde(rename = "notBefore")]
+        not_before: i64,
+    },
+    Message {
+        error: String,
+    },
+}
+
+#[derive(Serialize, JsonSchema)]
+pub(super) enum FileChangedCode {
+    #[serde(rename = "fileChanged")]
+    FileChanged,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) enum UnlistedCode {
+    Unreachable,
+    NeedsKey,
+    NoModels,
+}
+
+pub(super) fn error_response(status: StatusCode, detail: ErrorDetail) -> Response {
+    (status, Json(detail)).into_response()
 }
 
 macro_rules! commands {
@@ -134,10 +192,12 @@ commands![super::Health, super::ListProjects];
 fn schema() -> serde_json::Value {
     let mut generator = SchemaGenerator::default();
     let commands = describe(&mut generator);
+    let errors = generator.subschema_for::<ErrorDetail>();
     let mut definitions = generator.take_definitions(true);
     definitions.sort_keys();
     serde_json::json!({
         "commands": commands,
+        "errors": errors,
         "$defs": definitions,
     })
 }

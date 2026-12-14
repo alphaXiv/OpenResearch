@@ -433,16 +433,6 @@ pub enum Unlisted {
     NoModels,
 }
 
-impl Unlisted {
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::Unreachable { .. } => "unreachable",
-            Self::NeedsKey => "needsKey",
-            Self::NoModels => "noModels",
-        }
-    }
-}
-
 impl std::fmt::Display for Unlisted {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {

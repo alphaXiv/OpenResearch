@@ -1,5 +1,5 @@
 import { LogPageUnavailable } from "./logWindow";
-import { commands, type Commands, type ProjectView } from "./api.gen";
+import { commands, type Commands, type ErrorDetail, type ProjectView, type UnlistedCode } from "./api.gen";
 
 import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
@@ -119,7 +119,7 @@ export class LookTooSoonError extends RejectedResponseError {
 }
 
 export class UnlistedError extends RejectedResponseError {
-  constructor(message: string, readonly code: "unreachable" | "needsKey" | "noModels") {
+  constructor(message: string, readonly code: UnlistedCode) {
     super(message);
   }
 }
@@ -2048,27 +2048,14 @@ export function createApi(
       let message = text;
       try {
         const parsed: unknown = JSON.parse(text);
-        if (typeof parsed === "object" && parsed !== null) {
-          if ("error" in parsed && typeof parsed.error === "string") message = parsed.error;
-          if (
-            res.status === 409 &&
-            "code" in parsed &&
-            parsed.code === "fileChanged" &&
-            "exists" in parsed &&
-            typeof parsed.exists === "boolean"
-          ) {
-            const currentVersion =
-              "currentVersion" in parsed && typeof parsed.currentVersion === "string"
-                ? parsed.currentVersion
-                : null;
-            throw new FileChangedError(message, currentVersion, parsed.exists);
-          }
-          if (res.status === 409 && "notBefore" in parsed && typeof parsed.notBefore === "number")
-            throw new LookTooSoonError(message, parsed.notBefore);
-          if (res.status === 400 && "code" in parsed && (parsed.code === "unreachable" || parsed.code === "needsKey" || parsed.code === "noModels"))
-            throw new UnlistedError(message, parsed.code);
-          if (res.status === 400 && "fields" in parsed && typeof parsed.fields === "object" && parsed.fields !== null)
-            throw new FieldErrors(message, parsed.fields as Record<string, string[]>);
+        if (typeof parsed === "object" && parsed !== null && "error" in parsed && typeof parsed.error === "string") {
+          const detail = parsed as ErrorDetail;
+          message = detail.error;
+          if (res.status === 409 && "code" in detail && detail.code === "fileChanged")
+            throw new FileChangedError(message, detail.currentVersion ?? null, detail.exists);
+          if (res.status === 409 && "notBefore" in detail) throw new LookTooSoonError(message, detail.notBefore);
+          if (res.status === 400 && "code" in detail && detail.code !== "fileChanged") throw new UnlistedError(message, detail.code);
+          if (res.status === 400 && "fields" in detail) throw new FieldErrors(message, detail.fields);
         }
       } catch (error) {
         if (error instanceof FileChangedError || error instanceof RejectedResponseError) throw error;
