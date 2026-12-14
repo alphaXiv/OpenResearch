@@ -86,7 +86,7 @@ Two rules, both load-bearing:
 The digest is published here because the release's own `sha256.sum` is generated
 by cargo-dist before this job runs and does not cover the DMG.
 
-Before swapping the bundle, `src/updates/macos_app.rs` checks the digest, then
+Before swapping the bundle, `crates/orx-account/src/updates/macos_app.rs` checks the digest, then
 requires `codesign` against a Developer ID requirement pinned to team
 `9P69UXUJUK` *and* an `spctl` verdict of `source=Notarized Developer ID`. The
 signature check — not the digest — is what makes an unattended swap safe, so

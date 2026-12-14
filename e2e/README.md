@@ -36,6 +36,8 @@ Import `test`, `expect`, `send` and `composer` from `src/test.ts`.
   onboarding or a restart takes a server of its own from `launchOrx()`.
   `launchOrx({ appWindow: true })` starts it as the desktop window does, `orx up --app-window`
   with the test holding its stdin, so the browser page stands in for the window's.
+  `launchOrx({ codex: true })` puts a fake Codex app-server (`src/fake-codex.ts`) on its `PATH`,
+  scripted by the same `agent.script`; onboard it with `orx.onboard('', { harness: 'codex' })`.
 - **Script the agent before the prompt.** `agent.script(match, steps)` plays `steps` for the
   next prompt containing `match`: `say`, `think`, `run` (a shell command through orx's terminal),
   `hold` and `exit`. A test fails if a script went unused or a prompt matched none.

@@ -1,7 +1,7 @@
 <!--
 This is the system prompt ("playbook") that `orx up` injects into every agent
 session, verbatim except for `{token}` substitution at render time (see
-`playbook_md()` in src/local/opencode.rs). Each harness receives it through its
+`playbook_md()` in crates/orx-turns/src/opencode.rs). Each harness receives it through its
 native channel: Claude Code via --append-system-prompt-file, Codex via
 developerInstructions, OpenCode via the config `instructions` list.
 

@@ -16,7 +16,7 @@ Each platform's package wraps one `orx` binary that is the CLI an agent shells o
 Anything but `app`, `app <openresearch: link>` or `app <file.orx>` is a CLI invocation. A file becomes a `file:` link, so both travel one path, including to a running app.
 
 - **Windows** would flash a window for every console program a GUI process starts, so `windows/launcher/` starts `orx.exe app` in a hidden console shared by orx and everything it runs. **The launcher changes only with a new installer**, so `orx app [link]` is a contract with every installed launcher. `windows/OpenResearch.iss` installs per user, so `orx.exe` can replace itself without elevation.
-- **Linux** ships one AppImage for every distribution: `linux/AppRun` prefers the system's WebKitGTK when the binary loads against it and falls back to the bundled one, and records the session's environment first so programs orx opens get the user's own back (`src/local/shell_env.rs`). Codecs stay on the host, so the app checks media support in a child before loading a page and turns media off when plugins are missing, leaving the rest usable ([Linux runtime dependencies](../linux/README.md)). Each start registers the AppImage's current path for `openresearch:` links and `.orx` files.
+- **Linux** ships one AppImage for every distribution: `linux/AppRun` prefers the system's WebKitGTK when the binary loads against it and falls back to the bundled one, and records the session's environment first so programs orx opens get the user's own back (`crates/orx-system/src/shell_env.rs`). Codecs stay on the host, so the app checks media support in a child before loading a page and turns media off when plugins are missing, leaving the rest usable ([Linux runtime dependencies](../linux/README.md)). Each start registers the AppImage's current path for `openresearch:` links and `.orx` files.
 
 ## App mode
 
@@ -26,7 +26,7 @@ The main thread owns the window's run loop, as every desktop toolkit requires. T
 - **One server per data directory.** If an `orx up` already owns the data directory, the window opens on it instead of starting a second engine.
 - **One app per user.** macOS enforces this itself; on Windows and Linux a second launch signals the first, which comes forward and takes any link.
 - **The lifecycle lock.** The server takes it, as every `orx up` does, so `orx delete` from a terminal cannot remove the store under a running app ([storage](storage.md)).
-- **The user's shell environment.** On macOS and Linux an app started by launchd or a desktop session sees a bare `PATH` and none of the user's exports, so it would miss shell-installed agents and open a different database than a terminal `orx`. Before touching storage it asks the interactive login shell for a short list of variables (`src/local/shell_env.rs`). A late answer supplies `PATH` alone, because switching directories in use would split state. Every child is built in `src/process.rs`, so it gets those values, and "installed" on the dashboard and "found" at spawn cannot disagree.
+- **The user's shell environment.** On macOS and Linux an app started by launchd or a desktop session sees a bare `PATH` and none of the user's exports, so it would miss shell-installed agents and open a different database than a terminal `orx`. Before touching storage it asks the interactive login shell for a short list of variables (`crates/orx-system/src/shell_env.rs`). A late answer supplies `PATH` alone, because switching directories in use would split state. Every child is built in `crates/orx-system/src/process.rs`, so it gets those values, and "installed" on the dashboard and "found" at spawn cannot disagree.
 
 ## Closing and quitting
 
@@ -56,7 +56,7 @@ The sidebar is transparent over the window's material where the system has one, 
 
 Every surface discovers releases through a small manifest at a release download link, a CDN redirect with no API rate limit, because the addresses agents run from exhaust the REST API's. **Manifests serve every client in the wild, so their names and fields only grow.** The macOS and Linux apps read their own, since their packages attach after the release and the CLI's version can run ahead of them. A manifest goes up only after the assets it names; a missing app manifest means nothing to update to yet.
 
-How an update applies depends on the install (`src/updates.rs`, `src/updates/`, `src/commands/update.rs`):
+How an update applies depends on the install (`crates/orx-account/src/updates.rs`, `crates/orx-account/src/updates/`, `src/updates.rs`, `src/commands/update.rs`):
 
 | Installed by | Applies its own updates by |
 | --- | --- |

@@ -4,16 +4,25 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 
 | Path | Owns |
 | --- | --- |
-| `src/commands/` | One module per `orx` command; `up` is the server and its API, `app` the window. |
-| `src/local/` | Projects and Git, chats (`chat/`), agent harnesses (`harness/`), skills, papers. |
-| `src/engine/`, `crates/orx-host*` | The run engine in `orx up` and the `orx-host` binary that runs jobs on hosts. |
-| `src/jobs/`, `src/compute.rs` | Backend clients, SSH config sharing, and the SSH service. |
-| `src/store.rs`, `src/store/`, `migrations/` | The SQLite store, its migrations and the Diesel schema generated from them. |
-| `src/client.rs`, `src/config.rs` | The openresearch.sh client, credentials, settings paths. |
-| `src/updates*` | Self-update for the CLI and the desktop apps. |
+| `src/` | `orx`, the binary over the crates below: one module per command in `commands/` (`up` is the server and its API, `app` the window), sharing, data-directory moves. |
+| `crates/orx-chats` | Chats: messages, the queue, swarms, delegation, forks, run notices. |
+| `crates/orx-turns` | The turn loop: launch, steer, permissions, checkpoints, compaction, restart adoption. |
+| `crates/orx-runs` | Snapshots and the run engine in `orx up`: monitor, watch, run logs, views. |
+| `crates/orx-projects` | Projects and Git, worktrees, files, skills, LaTeX and Overleaf, GitHub. |
+| `crates/orx-agents` | Agent harnesses and the agent API (`api`) they implement; never touches the store. |
+| `crates/orx-compute` | Backend adapters and clients behind the backend contract (`api`), SSH config sharing, the SSH service; never touches the store. |
+| `crates/orx-remote` | SSH transport and its auth breaker, saved hosts, remote sessions. |
+| `crates/orx-account` | The one door to openresearch.sh and alphaXiv: clients, credentials, telemetry, self-update. |
+| `crates/orx-store`, `crates/orx-store/migrations/` | The SQLite store, its migrations and the Diesel schema generated from them. |
+| `crates/orx-system` | Paths, settings, processes, locks, keychain, shell environment, the keeper client, the `Command` trait. |
+| `crates/orx-host*`, `crates/orx-keep`, `crates/orx-signals` | The `orx-host` binary that runs jobs on hosts, the keeper, the log fold. |
 | `ui/` | The dashboard: React, TanStack Router and Query, Paraglide messages. |
 | `agent-skills/`, `agent-playbook/`, `SKILL.md`, `SYSTEM_PROMPT.md` | What orx tells agents, compiled into the binary; `node scripts/agent-surface.mjs` maps it. |
 | `macos/`, `windows/`, `linux/`, `demo/` | Packaging and the onboarding demo. |
+
+Each crate may use only the crates below it in this table, and the compiler enforces that: a lower crate that must call up defines a trait the one above implements.
+
+The JSON API is a table of typed `Command`s (`src/commands/up/cmd.rs`). Its schema (`orx schema`, committed as `ui/src/api.schema.json`) generates the dashboard's client, `ui/src/api.gen.ts`, through `node ui/scripts/api-gen.mjs`. Regenerate both when a command changes; never edit them by hand. `orx schema --check-frozen` fails when a route older clients call changes.
 
 ## Rules that matter most
 
@@ -88,7 +97,7 @@ Lint rules have no exceptions. Never add a comment or attribute that silences on
 - The only test suite is `e2e/`: Playwright journeys against the real `orx up` and dashboard. It runs in the merge queue, not on pull requests; run it locally with `node e2e/run.ts` when a change touches what a journey covers. Don't add unit tests; extend a spec in `e2e/tests/` or add one for a distinct journey.
 - Fake only what orx doesn't own: agent CLIs, ssh, cloud APIs, openresearch.sh, the network. Never replace an orx function with a reimplementation.
 - `e2e/` coordinates turns and local runs through `agent.script` and `runs.script` holds (`reached`/`release`), fails passing tests on uncaught `pageerror`s in pages watched by the shared `page` fixture, and rejects `mkfifo`, fixed sleeps (`waitForTimeout`, `timers/promises`, `new Promise` + `setTimeout`, and `setTimeout(` in source strings), `route.fulfill` and `.shots`/`ORX_E2E_SHOTS` captures in `e2e/lint.ts`. Background poll, retry and lease timers go through `config::paced` so e2e can speed them up.
-- A few release-only checks stay in Rust and run from the release workflows: `tests/packaged_host.rs`, the embedded host digest test in `src/engine/transport/ssh.rs` and the production telemetry contract in `src/telemetry.rs`.
+- A few release-only checks stay in Rust and run from the release workflows: `tests/packaged_host.rs`, the embedded host digest test in `crates/orx-remote/src/transport/ssh.rs` and the production telemetry contract in `src/telemetry.rs`.
 
 ## Code
 
