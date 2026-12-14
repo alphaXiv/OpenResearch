@@ -402,6 +402,777 @@
       }
     },
     {
+      "name": "chats.activeRuns",
+      "method": "GET",
+      "path": "/api/chat/active-runs",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "type": "array",
+        "items": {
+          "$ref": "#/outputs/ActiveRun"
+        }
+      }
+    },
+    {
+      "name": "chats.branch",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/branch",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/BranchPick"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Acknowledged"
+      }
+    },
+    {
+      "name": "chats.cancelMove",
+      "method": "DELETE",
+      "path": "/api/chat/sessions/{id}/project",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/CancelMoveQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Acknowledged"
+      }
+    },
+    {
+      "name": "chats.cancelQueued",
+      "method": "DELETE",
+      "path": "/api/chat/sessions/{id}/queue/{itemId}",
+      "params": [
+        "id",
+        "itemId"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/QueueRemoved"
+      }
+    },
+    {
+      "name": "chats.cited",
+      "method": "GET",
+      "path": "/api/chat/messages/{cited}",
+      "params": [
+        "cited"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/CitedMessage"
+      }
+    },
+    {
+      "name": "chats.compact",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/compact",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/MessageReply"
+      }
+    },
+    {
+      "name": "chats.configure",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/configuration",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/NativeConfiguration"
+        }
+      },
+      "output": true
+    },
+    {
+      "name": "chats.create",
+      "method": "POST",
+      "path": "/api/chat/sessions",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/NewChat"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/SessionReply"
+      }
+    },
+    {
+      "name": "chats.delete",
+      "method": "DELETE",
+      "path": "/api/chat/sessions/{id}",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/Acknowledged"
+      }
+    },
+    {
+      "name": "chats.dismissShownRun",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss",
+      "params": [
+        "id",
+        "run_id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/Dismissed"
+      }
+    },
+    {
+      "name": "chats.experiments",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}/experiments",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ChatExperiments"
+      }
+    },
+    {
+      "name": "chats.fork",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/fork",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ForkRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Acknowledged"
+      }
+    },
+    {
+      "name": "chats.get",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ChatReply"
+      }
+    },
+    {
+      "name": "chats.interrupt",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/interrupt",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/Acknowledged"
+      }
+    },
+    {
+      "name": "chats.limitTimer",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/limit-timer",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/LimitTimerState"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Acknowledged"
+      }
+    },
+    {
+      "name": "chats.list",
+      "method": "GET",
+      "path": "/api/chat/sessions",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/SessionsQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ChatList"
+      }
+    },
+    {
+      "name": "chats.litSources",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}/lit-sources",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ChatLitSourceSettings"
+      }
+    },
+    {
+      "name": "chats.markReportRead",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/report/read",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ReportRead"
+        }
+      },
+      "output": true
+    },
+    {
+      "name": "chats.messages",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}/messages",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ChatMessages"
+      }
+    },
+    {
+      "name": "chats.milestone",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/milestone",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/MilestoneNote"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/MilestoneAnswer"
+      }
+    },
+    {
+      "name": "chats.move",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/project",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ChatProjectMove"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ChatMoved"
+      }
+    },
+    {
+      "name": "chats.nativeImport",
+      "method": "POST",
+      "path": "/api/chat/native-sessions/import",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/NativeImportRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/SessionReply"
+      }
+    },
+    {
+      "name": "chats.nativeList",
+      "method": "GET",
+      "path": "/api/chat/native-sessions",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/NativeChats"
+      }
+    },
+    {
+      "name": "chats.recoverTurn",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/turns/{turnId}/recover",
+      "params": [
+        "id",
+        "turnId"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/RecoverRequest"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/TurnReply"
+      }
+    },
+    {
+      "name": "chats.refreshReport",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/report/refresh",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": true
+    },
+    {
+      "name": "chats.report",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}/report",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": true
+    },
+    {
+      "name": "chats.reportModels",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}/report/models",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ReportModelList"
+      }
+    },
+    {
+      "name": "chats.respond",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/respond",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/PromptResponse"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Acknowledged"
+      }
+    },
+    {
+      "name": "chats.retryQueued",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/queue/{itemId}",
+      "params": [
+        "id",
+        "itemId"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/QueueRetried"
+      }
+    },
+    {
+      "name": "chats.send",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/message",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ChatSend"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Sent"
+      }
+    },
+    {
+      "name": "chats.setLitSources",
+      "method": "PUT",
+      "path": "/api/chat/sessions/{id}/lit-sources",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ChatLitSourceSettings"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ChatLitSourceSettings"
+      }
+    },
+    {
+      "name": "chats.setReportEnabled",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/report/enabled",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ReportEnabled"
+        }
+      },
+      "output": true
+    },
+    {
+      "name": "chats.setReportModel",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/report/model",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ReportModelPick"
+        }
+      },
+      "output": true
+    },
+    {
+      "name": "chats.shell",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/shell",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ShellCommand"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/MessageReply"
+      }
+    },
+    {
+      "name": "chats.shownRuns",
+      "method": "GET",
+      "path": "/api/chat/shown-runs",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/ShownRunsQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ShownRunList"
+      }
+    },
+    {
+      "name": "chats.side",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/side",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/SideChat"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/SessionReply"
+      }
+    },
+    {
+      "name": "chats.steerQueued",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/queue/{itemId}/steer",
+      "params": [
+        "id",
+        "itemId"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/Steered"
+      }
+    },
+    {
+      "name": "chats.stopAndArchive",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/stop-and-archive",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": true
+    },
+    {
+      "name": "chats.stopBackground",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/background/{task}/stop",
+      "params": [
+        "id",
+        "task"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/Acknowledged"
+      }
+    },
+    {
+      "name": "chats.subagent",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}/subagent",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/SubagentQuery"
+        }
+      },
+      "output": true
+    },
+    {
+      "name": "chats.submission",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}/submissions/{client_id}",
+      "params": [
+        "id",
+        "client_id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/SubmissionState"
+      }
+    },
+    {
+      "name": "chats.swarm",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}/swarm",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/MaybeSwarm"
+      }
+    },
+    {
+      "name": "chats.takeOver",
+      "method": "POST",
+      "path": "/api/chat/sessions/{id}/takeover",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ChatTakeOver"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Sent"
+      }
+    },
+    {
+      "name": "chats.update",
+      "method": "PATCH",
+      "path": "/api/chat/sessions/{id}",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ChatEdit"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/SessionReply"
+      }
+    },
+    {
+      "name": "chats.worktree",
+      "method": "GET",
+      "path": "/api/chat/sessions/{id}/worktree",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ChatWorktree"
+      }
+    },
+    {
       "name": "compute.action",
       "method": "POST",
       "path": "/api/compute/{action}",
@@ -2715,6 +3486,163 @@
       }
     },
     {
+      "name": "swarms.answerQuestion",
+      "method": "POST",
+      "path": "/api/swarms/{id}/questions/{question_id}/answer",
+      "params": [
+        "id",
+        "question_id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/AnswerQuestionBody"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/SwarmQuestionReply"
+      }
+    },
+    {
+      "name": "swarms.checkin",
+      "method": "POST",
+      "path": "/api/swarms/{id}/checkin",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/CheckinControlBody"
+        }
+      },
+      "output": true
+    },
+    {
+      "name": "swarms.control",
+      "method": "POST",
+      "path": "/api/swarms/{id}/control",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/ControlSwarmBody"
+        }
+      },
+      "output": true
+    },
+    {
+      "name": "swarms.create",
+      "method": "POST",
+      "path": "/api/projects/{id}/swarms",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/CreateSwarmBody"
+        }
+      },
+      "output": true
+    },
+    {
+      "name": "swarms.get",
+      "method": "GET",
+      "path": "/api/swarms/{id}",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": true
+    },
+    {
+      "name": "swarms.list",
+      "method": "GET",
+      "path": "/api/projects/{id}/swarms",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/SwarmList"
+      }
+    },
+    {
+      "name": "swarms.markRead",
+      "method": "POST",
+      "path": "/api/swarms/{id}/read",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/MarkReadBody"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/Acknowledged"
+      }
+    },
+    {
+      "name": "swarms.post",
+      "method": "POST",
+      "path": "/api/swarms/{id}/posts",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/CreatePostBody"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/SwarmPostReply"
+      }
+    },
+    {
+      "name": "swarms.switchMemberAgent",
+      "method": "POST",
+      "path": "/api/swarms/{id}/members/{member_id}/agent",
+      "params": [
+        "id",
+        "member_id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/SwitchMemberAgentBody"
+        }
+      },
+      "output": true
+    },
+    {
       "name": "terminals.close",
       "method": "DELETE",
       "path": "/api/projects/{id}/terminals/{terminal_id}",
@@ -2868,6 +3796,37 @@
         "kind",
         "apiUrl",
         "status"
+      ]
+    },
+    "Acknowledged": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
+    "ActiveRun": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "run": true,
+        "experimentName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "sessionId",
+        "run",
+        "experimentName"
       ]
     },
     "ActiveRuns": {
@@ -3362,6 +4321,112 @@
         "commits"
       ]
     },
+    "ChatExperiment": {
+      "type": "object",
+      "properties": {
+        "experiment": true,
+        "projectName": {
+          "type": "string"
+        },
+        "currentRun": true
+      },
+      "required": [
+        "experiment",
+        "projectName",
+        "currentRun"
+      ]
+    },
+    "ChatExperiments": {
+      "type": "object",
+      "properties": {
+        "experiments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/ChatExperiment"
+          }
+        }
+      },
+      "required": [
+        "experiments"
+      ]
+    },
+    "ChatList": {
+      "anyOf": [
+        {
+          "$ref": "#/outputs/SidebarPage"
+        },
+        {
+          "$ref": "#/outputs/SessionList"
+        }
+      ]
+    },
+    "ChatLitSourceSettings": {
+      "type": "object",
+      "properties": {
+        "disabledLitSources": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "disabledLitSources"
+      ]
+    },
+    "ChatMessages": {
+      "type": "object",
+      "properties": {
+        "messages": {
+          "type": "array",
+          "items": true
+        },
+        "queued": {
+          "type": "array",
+          "items": true
+        },
+        "activeLeafId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "messages",
+        "queued",
+        "activeLeafId"
+      ]
+    },
+    "ChatMoved": {
+      "anyOf": [
+        {
+          "$ref": "#/outputs/MovedChat"
+        },
+        {
+          "$ref": "#/outputs/PendingMove"
+        }
+      ]
+    },
+    "ChatReply": {
+      "type": "object",
+      "properties": {
+        "session": true,
+        "reportedModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session",
+        "reportedModel"
+      ]
+    },
     "ChatSearchHit": {
       "type": "object",
       "properties": {
@@ -3446,6 +4511,49 @@
         "hits",
         "cursor",
         "requiresLongerQuery"
+      ]
+    },
+    "ChatWorktree": {
+      "anyOf": [
+        {
+          "$ref": "#/outputs/NoWorktree"
+        },
+        {
+          "$ref": "#/outputs/SessionWorktree"
+        }
+      ]
+    },
+    "CitedMessage": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preview": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "sessionId",
+        "messageId",
+        "harness",
+        "preview"
       ]
     },
     "CodeTree": {
@@ -4025,6 +5133,17 @@
         "truncated",
         "bytesRead",
         "byteLimit"
+      ]
+    },
+    "Dismissed": {
+      "type": "object",
+      "properties": {
+        "dismissed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dismissed"
       ]
     },
     "Done": {
@@ -5050,6 +6169,14 @@
         "eof"
       ]
     },
+    "MaybeSwarm": {
+      "anyOf": [
+        true,
+        {
+          "$ref": "#/outputs/NoSwarm"
+        }
+      ]
+    },
     "Message": {
       "type": "object",
       "properties": {
@@ -5059,6 +6186,32 @@
       },
       "required": [
         "error"
+      ]
+    },
+    "MessageReply": {
+      "type": "object",
+      "properties": {
+        "message": true
+      },
+      "required": [
+        "message"
+      ]
+    },
+    "MilestoneAnswer": {
+      "type": "object",
+      "properties": {
+        "noted": {
+          "type": "boolean"
+        },
+        "why": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "noted"
       ]
     },
     "ModalSettings": {
@@ -5163,6 +6316,89 @@
         "model",
         "kind",
         "colors"
+      ]
+    },
+    "MovedChat": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/outputs/Project"
+        },
+        "pending": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project",
+        "pending"
+      ]
+    },
+    "NativeChat": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "type": "string"
+        },
+        "nativeId": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cwd": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "harness",
+        "nativeId",
+        "title",
+        "cwd",
+        "updatedAt"
+      ]
+    },
+    "NativeChats": {
+      "type": "object",
+      "properties": {
+        "chats": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/NativeChat"
+          }
+        }
+      },
+      "required": [
+        "chats"
+      ]
+    },
+    "NoSwarm": {
+      "type": "object",
+      "properties": {
+        "swarm": true
+      },
+      "required": [
+        "swarm"
+      ]
+    },
+    "NoWorktree": {
+      "type": "object",
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "exists"
       ]
     },
     "NudgeColors": {
@@ -5592,6 +6828,17 @@
       },
       "required": [
         "papers"
+      ]
+    },
+    "PendingMove": {
+      "type": "object",
+      "properties": {
+        "pending": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pending"
       ]
     },
     "PickedFolder": {
@@ -6297,6 +7544,36 @@
         "publishedAt"
       ]
     },
+    "QueueRemoved": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "removed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok",
+        "removed"
+      ]
+    },
+    "QueueRetried": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "retried": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok",
+        "retried"
+      ]
+    },
     "RayPreflight": {
       "type": "object",
       "properties": {
@@ -6532,6 +7809,42 @@
       },
       "required": [
         "repo"
+      ]
+    },
+    "ReportModel": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "type": "string"
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "harness",
+        "profile",
+        "model"
+      ]
+    },
+    "ReportModelList": {
+      "type": "object",
+      "properties": {
+        "models": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/ReportModel"
+          }
+        }
+      },
+      "required": [
+        "models"
       ]
     },
     "ResearchProfile": {
@@ -6911,6 +8224,67 @@
         "left"
       ]
     },
+    "Sent": {
+      "anyOf": [
+        {
+          "$ref": "#/outputs/TurnReply"
+        },
+        {
+          "$ref": "#/outputs/Steered"
+        }
+      ]
+    },
+    "SessionList": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": true
+        }
+      },
+      "required": [
+        "sessions"
+      ]
+    },
+    "SessionReply": {
+      "type": "object",
+      "properties": {
+        "session": true
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "SessionWorktree": {
+      "type": "object",
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "baselineBranch": {
+          "type": "string"
+        },
+        "baseSha": {
+          "type": "string"
+        },
+        "files": true,
+        "diff": true
+      },
+      "required": [
+        "exists",
+        "branch",
+        "baselineBranch",
+        "baseSha",
+        "files",
+        "diff"
+      ]
+    },
     "SharedProjectReply": {
       "type": "object",
       "properties": {
@@ -6920,6 +8294,123 @@
       },
       "required": [
         "sharedProject"
+      ]
+    },
+    "ShownRun": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "run": true,
+        "experimentName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "experimentSlug": {
+          "type": "string"
+        },
+        "runNo": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "runCount": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "watch": true
+      },
+      "required": [
+        "sessionId",
+        "run",
+        "experimentName",
+        "experimentSlug",
+        "runNo",
+        "runCount",
+        "watch"
+      ]
+    },
+    "ShownRunList": {
+      "anyOf": [
+        {
+          "$ref": "#/outputs/ShownRunsWithFailures"
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/ShownRun"
+          }
+        }
+      ]
+    },
+    "ShownRunsWithFailures": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/ShownRun"
+          }
+        },
+        "failedSessions": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "runs",
+        "failedSessions"
+      ]
+    },
+    "SidebarCursor": {
+      "type": "object",
+      "properties": {
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "updatedAt",
+        "id"
+      ]
+    },
+    "SidebarPage": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": true
+        },
+        "next": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SidebarCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "totals": true
+      },
+      "required": [
+        "sessions",
+        "next",
+        "total",
+        "totals"
       ]
     },
     "SlurmDefaults": {
@@ -7197,6 +8688,21 @@
         "prompt"
       ]
     },
+    "Steered": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "steered": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok",
+        "steered"
+      ]
+    },
     "StoredAgentSelection": {
       "type": "object",
       "properties": {
@@ -7344,6 +8850,47 @@
       },
       "required": [
         "runs"
+      ]
+    },
+    "SubmissionState": {
+      "type": "object",
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "accepted"
+      ]
+    },
+    "SwarmList": {
+      "type": "object",
+      "properties": {
+        "swarms": {
+          "type": "array",
+          "items": true
+        }
+      },
+      "required": [
+        "swarms"
+      ]
+    },
+    "SwarmPostReply": {
+      "type": "object",
+      "properties": {
+        "post": true
+      },
+      "required": [
+        "post"
+      ]
+    },
+    "SwarmQuestionReply": {
+      "type": "object",
+      "properties": {
+        "question": true
+      },
+      "required": [
+        "question"
       ]
     },
     "SystemMetrics": {
@@ -7964,6 +9511,19 @@
         "x",
         "y",
         "zoom"
+      ]
+    },
+    "TurnReply": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "turn": true
+      },
+      "required": [
+        "ok",
+        "turn"
       ]
     },
     "UiEvent": {
@@ -9482,6 +11042,25 @@
         }
       }
     },
+    "AnswerQuestionBody": {
+      "type": "object",
+      "properties": {
+        "answers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
     "ArchiveRequest": {
       "type": "object",
       "properties": {
@@ -9519,6 +11098,17 @@
         "path"
       ]
     },
+    "BranchPick": {
+      "type": "object",
+      "properties": {
+        "leafId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "leafId"
+      ]
+    },
     "BugReportSettings": {
       "type": "object",
       "properties": {
@@ -9528,6 +11118,141 @@
       },
       "required": [
         "linear"
+      ]
+    },
+    "CancelMoveQuery": {
+      "type": "object",
+      "properties": {
+        "requestedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      }
+    },
+    "ChatEdit": {
+      "type": "object",
+      "properties": {
+        "agent": true,
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "archived": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "planMode": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "goal": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "autonomy": true,
+        "notifyParent": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
+    "ChatLitSourceSettings": {
+      "type": "object",
+      "properties": {
+        "disabledLitSources": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "ChatProjectMove": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scratch": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "proposal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "path"
       ]
     },
     "ChatSearchQuery": {
@@ -9569,6 +11294,163 @@
       "required": [
         "q",
         "scope"
+      ]
+    },
+    "ChatSend": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "clientTurnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "planMode": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "images": {
+          "type": "array",
+          "items": true,
+          "default": []
+        },
+        "annotations": {
+          "type": "array",
+          "items": true,
+          "default": []
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/SendMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
+    "ChatTakeOver": {
+      "type": "object",
+      "properties": {
+        "agent": true,
+        "text": {
+          "type": "string"
+        },
+        "clientTurnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "planMode": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "images": {
+          "type": "array",
+          "items": true,
+          "default": []
+        },
+        "annotations": {
+          "type": "array",
+          "items": true,
+          "default": []
+        },
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/SendMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "text"
+      ]
+    },
+    "CheckinControlBody": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "intervalMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "default": null
+        }
+      },
+      "required": [
+        "action"
       ]
     },
     "CheckoutFile": {
@@ -9700,6 +11582,88 @@
       },
       "required": [
         "backend"
+      ]
+    },
+    "ControlSwarmBody": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": true
+    },
+    "CreatePostBody": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "replyTo": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "default": null
+        }
+      },
+      "required": [
+        "body"
+      ]
+    },
+    "CreateSwarmBody": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "sourceSessionId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "goal": {
+          "type": "string"
+        },
+        "config": {
+          "default": {
+            "agents": [],
+            "autoPostRuns": true,
+            "assignReviewers": true,
+            "allowModelSwap": false
+          }
+        },
+        "launchTurns": {
+          "type": "boolean",
+          "default": true
+        }
+      },
+      "required": [
+        "goal"
       ]
     },
     "DataDirReq": {
@@ -10024,6 +11988,23 @@
         "action"
       ]
     },
+    "ForkRequest": {
+      "type": "object",
+      "properties": {
+        "messageId": {
+          "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "messageId"
+      ]
+    },
     "GpusQuery": {
       "type": "object",
       "properties": {
@@ -10056,6 +12037,17 @@
         }
       }
     },
+    "LimitTimerState": {
+      "type": "object",
+      "properties": {
+        "stopped": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stopped"
+      ]
+    },
     "LitSourcesSettings": {
       "type": "object",
       "properties": {
@@ -10077,6 +12069,130 @@
         "openalex",
         "biorxiv",
         "pubmed"
+      ]
+    },
+    "MarkReadBody": {
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "postId"
+      ]
+    },
+    "MilestoneNote": {
+      "type": "object",
+      "properties": {
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "note"
+      ]
+    },
+    "NativeConfiguration": {
+      "type": "object",
+      "properties": {
+        "optionId": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "optionId",
+        "value"
+      ]
+    },
+    "NativeImportRequest": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "harness": {
+          "type": "string"
+        },
+        "nativeId": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "projectId",
+        "harness",
+        "nativeId"
+      ]
+    },
+    "NewChat": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "planMode": {
+          "type": "boolean",
+          "default": false
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "disabledLitSources": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "default": null
+        }
+      },
+      "required": [
+        "projectId"
       ]
     },
     "NewProject": {
@@ -10476,6 +12592,51 @@
         }
       }
     },
+    "PromptResponse": {
+      "type": "object",
+      "properties": {
+        "promptId": {
+          "type": "string"
+        },
+        "approve": {
+          "type": "boolean",
+          "default": true
+        },
+        "resumeMode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "annotations": {
+          "type": "array",
+          "items": true,
+          "default": []
+        },
+        "env": {
+          "type": "array",
+          "items": true
+        }
+      },
+      "required": [
+        "promptId"
+      ]
+    },
     "RayPreflightReq": {
       "type": "object",
       "properties": {
@@ -10486,6 +12647,51 @@
           ]
         }
       }
+    },
+    "RecoverRequest": {
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "planMode": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "action"
+      ]
     },
     "ReleaseChannel": {
       "type": "string",
@@ -10518,6 +12724,56 @@
       },
       "required": [
         "name"
+      ]
+    },
+    "ReportEnabled": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "ReportModelPick": {
+      "type": "object",
+      "properties": {
+        "same": {
+          "type": "boolean",
+          "default": false
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ReportRead": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "version"
       ]
     },
     "RunFilter": {
@@ -10676,6 +12932,48 @@
         "project",
         "all"
       ]
+    },
+    "SendMode": {
+      "type": "string",
+      "enum": [
+        "steer"
+      ]
+    },
+    "SessionsQuery": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "scope": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "archived": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "beforeUpdatedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "beforeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "SetAutoUpdateReq": {
       "type": "object",
@@ -11133,6 +13431,32 @@
         "teamId"
       ]
     },
+    "ShellCommand": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "command"
+      ]
+    },
+    "ShownRunsQuery": {
+      "type": "object",
+      "properties": {
+        "includeFailures": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "SideChat": {
+      "type": "object",
+      "properties": {
+        "agent": true
+      }
+    },
     "SlurmDefaults": {
       "type": "object",
       "properties": {
@@ -11275,6 +13599,26 @@
       },
       "required": [
         "harness"
+      ]
+    },
+    "SubagentQuery": {
+      "type": "object",
+      "properties": {
+        "partId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "partId"
+      ]
+    },
+    "SwitchMemberAgentBody": {
+      "type": "object",
+      "properties": {
+        "agent": true
+      },
+      "required": [
+        "agent"
       ]
     },
     "TaskWorkspace": {

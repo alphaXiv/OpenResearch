@@ -1,37 +1,6 @@
 use super::*;
 use crate::store::{ComputeDefault, SlurmDefaults};
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct ChatLitSources {
-    disabled_lit_sources: Option<Vec<String>>,
-}
-
-pub(super) async fn chat_lit_sources(Path(id): Path<String>) -> ApiResult {
-    let store = Store::open()?;
-    store
-        .get_chat_session(&id)?
-        .ok_or_else(|| not_found("chat"))?;
-    Ok(Json(
-        json!({ "disabledLitSources": store.chat_lit_sources(&id)? }),
-    ))
-}
-
-pub(super) async fn set_chat_lit_sources(
-    Path(id): Path<String>,
-    Json(req): Json<ChatLitSources>,
-) -> ApiResult {
-    let disabled = req
-        .disabled_lit_sources
-        .map(lit_sources)
-        .transpose()
-        .map_err(bad_request)?;
-    if !Store::open()?.set_chat_lit_sources(&id, disabled.as_deref())? {
-        return Err(not_found("chat"));
-    }
-    Ok(Json(json!({ "disabledLitSources": disabled })))
-}
-
 pub(super) fn compute_default(target: ComputeDefault) -> Result<ComputeDefault> {
     let backend = target.backend.trim().to_string();
     let flavor = target

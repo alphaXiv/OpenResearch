@@ -252,7 +252,6 @@ pub(crate) fn routes(api: Arc<Api>) -> Router {
     Router::new()
         .route("/api/runs", post(create_run))
         .route("/api/run-events", get(events))
-        .route("/api/chat/sessions/{id}/milestone", post(milestone))
         .route(super::cmd::frozen::V2_HELLO, get(hello))
         .route(super::cmd::frozen::V2_OLDER, axum::routing::any(older_cli))
         .route("/api/runs/{id}/log/read", post(read_log_summary))
@@ -583,45 +582,6 @@ async fn wake(
         Ok(Json(json!({ "runId": run.id, "outcome": outcome })))
     })
     .await
-}
-
-#[derive(Deserialize)]
-struct MilestoneRequest {
-    note: String,
-}
-
-async fn milestone(
-    State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    Json(request): Json<MilestoneRequest>,
-) -> ApiResult<Json<Value>> {
-    use crate::engine::watch::report;
-    let note = request
-        .note
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    if note.is_empty() || note.chars().count() > report::MAX_NOTE {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            format!(
-                "Say what changed in at most {} characters: `orx milestone \"<what changed>\"`.",
-                report::MAX_NOTE
-            ),
-        ));
-    }
-    let store = api.store();
-    // Not 404, which `orx milestone` reads as an `orx up` older than this route.
-    let chat = store.get_chat_session(&id)?.ok_or_else(|| {
-        ApiError(
-            StatusCode::GONE,
-            format!("Chat {id} no longer exists, so it has no status report."),
-        )
-    })?;
-    Ok(Json(match report::milestone(&store, &chat, &note)? {
-        report::Milestone::Noted => json!({"noted": true}),
-        report::Milestone::Skipped(why) => json!({"noted": false, "why": why}),
-    }))
 }
 
 #[derive(Deserialize)]

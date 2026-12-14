@@ -45,7 +45,8 @@ areas!(
     experiments,
     runs,
     files,
-    git
+    git,
+    chats
 );
 
 #[derive(Clone, Copy, PartialEq, Eq)]

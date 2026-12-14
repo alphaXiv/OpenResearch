@@ -4,6 +4,16 @@ export interface AccountFailure {
   status: number | null;
 }
 
+export interface Acknowledged {
+  ok: boolean;
+}
+
+export interface ActiveRun {
+  sessionId: string;
+  run: unknown;
+  experimentName: string | null;
+}
+
 export interface ActiveRuns {
   count: number;
   runs: unknown[];
@@ -100,6 +110,39 @@ export interface BuildNotes {
   commits: string[];
 }
 
+export interface ChatExperiment {
+  experiment: unknown;
+  projectName: string;
+  currentRun: unknown;
+}
+
+export interface ChatExperiments {
+  experiments: ChatExperiment[];
+}
+
+export type ChatList =
+  | SidebarPage
+  | SessionList;
+
+export interface ChatLitSourceSettings {
+  disabledLitSources: string[] | null;
+}
+
+export interface ChatMessages {
+  messages: unknown[];
+  queued: unknown[];
+  activeLeafId: string | null;
+}
+
+export type ChatMoved =
+  | MovedChat
+  | PendingMove;
+
+export interface ChatReply {
+  session: unknown;
+  reportedModel: string | null;
+}
+
 export interface ChatSearchHit {
   sessionId: string;
   projectId: string;
@@ -118,6 +161,18 @@ export interface ChatSearchPage {
   hits: ChatSearchHit[];
   cursor: string | null;
   requiresLongerQuery: boolean;
+}
+
+export type ChatWorktree =
+  | NoWorktree
+  | SessionWorktree;
+
+export interface CitedMessage {
+  projectId: string | null;
+  sessionId: string;
+  messageId: string;
+  harness: string | null;
+  preview: string;
 }
 
 export interface CodeTree {
@@ -231,6 +286,10 @@ export interface DiffPayload {
   truncated: boolean;
   bytesRead: number;
   byteLimit: number;
+}
+
+export interface Dismissed {
+  dismissed: boolean;
 }
 
 export interface Done {
@@ -487,8 +546,21 @@ export interface LogChunk {
   eof: boolean;
 }
 
+export type MaybeSwarm =
+  | unknown
+  | NoSwarm;
+
 export interface Message {
   error: string;
+}
+
+export interface MessageReply {
+  message: unknown;
+}
+
+export interface MilestoneAnswer {
+  noted: boolean;
+  why?: string | null;
 }
 
 export interface ModalSettings {
@@ -512,6 +584,31 @@ export interface ModelNudge {
   until?: string | null;
   message?: string | null;
   colors: NudgeColors;
+}
+
+export interface MovedChat {
+  project: Project;
+  pending: boolean;
+}
+
+export interface NativeChat {
+  harness: string;
+  nativeId: string;
+  title: string | null;
+  cwd: string | null;
+  updatedAt: number;
+}
+
+export interface NativeChats {
+  chats: NativeChat[];
+}
+
+export interface NoSwarm {
+  swarm: unknown;
+}
+
+export interface NoWorktree {
+  exists: boolean;
 }
 
 export interface NudgeColors {
@@ -618,6 +715,10 @@ export interface PaperHit {
 
 export interface PaperHits {
   papers: PaperHit[];
+}
+
+export interface PendingMove {
+  pending: boolean;
 }
 
 export interface PickedFolder {
@@ -777,6 +878,16 @@ export interface PublishedProject {
   publishedAt: string;
 }
 
+export interface QueueRemoved {
+  ok: boolean;
+  removed: boolean;
+}
+
+export interface QueueRetried {
+  ok: boolean;
+  retried: boolean;
+}
+
 export interface RayPreflight {
   reachable: boolean;
   address: string;
@@ -834,6 +945,16 @@ export interface RepoAccess {
 
 export interface RepoPreview {
   repo: string;
+}
+
+export interface ReportModel {
+  harness: string;
+  profile: string | null;
+  model: string;
+}
+
+export interface ReportModelList {
+  models: ReportModel[];
 }
 
 export interface ResearchProfile {
@@ -919,8 +1040,60 @@ export interface ScrollPosition {
   left: number;
 }
 
+export type Sent =
+  | TurnReply
+  | Steered;
+
+export interface SessionList {
+  sessions: unknown[];
+}
+
+export interface SessionReply {
+  session: unknown;
+}
+
+export interface SessionWorktree {
+  exists: boolean;
+  branch: string | null;
+  baselineBranch: string;
+  baseSha: string;
+  files: unknown;
+  diff: unknown;
+}
+
 export interface SharedProjectReply {
   sharedProject: PublicProject;
+}
+
+export interface ShownRun {
+  sessionId: string;
+  run: unknown;
+  experimentName: string | null;
+  experimentSlug: string;
+  runNo: number;
+  runCount: number;
+  watch: unknown;
+}
+
+export type ShownRunList =
+  | ShownRunsWithFailures
+  | ShownRun[];
+
+export interface ShownRunsWithFailures {
+  runs: ShownRun[];
+  failedSessions: string[];
+}
+
+export interface SidebarCursor {
+  updatedAt: number;
+  id: string;
+}
+
+export interface SidebarPage {
+  sessions: unknown[];
+  next: SidebarCursor | null;
+  total: number;
+  totals: unknown;
 }
 
 export interface SlurmDefaults {
@@ -989,6 +1162,11 @@ export interface StarterPrompt {
   prompt: string;
 }
 
+export interface Steered {
+  ok: boolean;
+  steered: boolean;
+}
+
 export interface StoredAgentSelection {
   profile: string | null;
   harness: string;
@@ -1018,6 +1196,22 @@ export interface StoredRun {
 
 export interface StoredRunList {
   runs: StoredRun[];
+}
+
+export interface SubmissionState {
+  accepted: boolean;
+}
+
+export interface SwarmList {
+  swarms: unknown[];
+}
+
+export interface SwarmPostReply {
+  post: unknown;
+}
+
+export interface SwarmQuestionReply {
+  question: unknown;
 }
 
 export interface SystemMetrics {
@@ -1144,6 +1338,11 @@ export interface TreeViewport {
   x: number;
   y: number;
   zoom: number;
+}
+
+export interface TurnReply {
+  ok: boolean;
+  turn: unknown;
 }
 
 export type UiEvent =
@@ -1324,6 +1523,11 @@ export interface AlphaXivPapersQuery {
   search?: string | null;
 }
 
+export interface AnswerQuestionBody {
+  answers?: string[];
+  note?: string | null;
+}
+
 export interface ArchiveRequest {
   direction: string;
   archived: boolean;
@@ -1337,6 +1541,42 @@ export interface ArtifactRevealRequest {
   path: string;
 }
 
+export interface BranchPick {
+  leafId: string;
+}
+
+export interface CancelMoveQuery {
+  requestedAt?: number | null;
+}
+
+export interface ChatEdit {
+  agent?: unknown;
+  harness?: string | null;
+  profile?: string | null;
+  model?: string | null;
+  serviceTier?: string | null;
+  reasoningLevel?: string | null;
+  archived?: boolean | null;
+  title?: string | null;
+  planMode?: boolean | null;
+  permissionMode?: string | null;
+  goal?: string | null;
+  autonomy?: unknown;
+  notifyParent?: boolean | null;
+}
+
+export interface ChatLitSourceSettingsInput {
+  disabledLitSources?: string[] | null;
+}
+
+export interface ChatProjectMove {
+  name: string;
+  path: string;
+  project?: string | null;
+  scratch?: boolean | null;
+  proposal?: string | null;
+}
+
 export interface ChatSearchQuery {
   q: string;
   scope: SearchScope;
@@ -1344,6 +1584,38 @@ export interface ChatSearchQuery {
   projectId?: string | null;
   limit?: number | null;
   cursor?: string | null;
+}
+
+export interface ChatSend {
+  text: string;
+  clientTurnId?: string | null;
+  model?: string | null;
+  serviceTier?: string | null;
+  permissionMode?: string | null;
+  planMode?: boolean | null;
+  reasoningLevel?: string | null;
+  images?: unknown[];
+  annotations?: unknown[];
+  mode?: SendMode | null;
+}
+
+export interface ChatTakeOver {
+  agent: unknown;
+  text: string;
+  clientTurnId?: string | null;
+  model?: string | null;
+  serviceTier?: string | null;
+  permissionMode?: string | null;
+  planMode?: boolean | null;
+  reasoningLevel?: string | null;
+  images?: unknown[];
+  annotations?: unknown[];
+  mode?: SendMode | null;
+}
+
+export interface CheckinControlBody {
+  action: string;
+  intervalMs?: number | null;
 }
 
 export interface CheckoutFile {
@@ -1371,6 +1643,22 @@ export interface CompleteOnboardingReq {
   otherArea?: string | null;
   background?: string | null;
   papers?: ProfilePaperInput[];
+}
+
+export type ControlSwarmBody = { action: string; reason?: string | null; };
+
+export interface CreatePostBody {
+  body: string;
+  replyTo?: number | null;
+}
+
+export interface CreateSwarmBody {
+  sessionId?: string | null;
+  sourceSessionId?: string | null;
+  title?: string | null;
+  goal: string;
+  config?: unknown;
+  launchTurns?: boolean;
 }
 
 export interface DataDirReq {
@@ -1442,6 +1730,11 @@ export interface FileActionRequest {
   sessionId?: string | null;
 }
 
+export interface ForkRequest {
+  messageId: string;
+  text?: string | null;
+}
+
 export interface GpusQuery {
   backend: string;
 }
@@ -1452,6 +1745,42 @@ export interface ImportOverleafSessionRequest {
 
 export interface InstallCliReq {
   force?: boolean;
+}
+
+export interface LimitTimerState {
+  stopped: boolean;
+}
+
+export interface MarkReadBody {
+  postId: number;
+}
+
+export interface MilestoneNote {
+  note: string;
+}
+
+export interface NativeConfiguration {
+  optionId: string;
+  value: string;
+}
+
+export interface NativeImportRequest {
+  projectId: string;
+  harness: string;
+  nativeId: string;
+  title?: string | null;
+}
+
+export interface NewChat {
+  profile?: string | null;
+  projectId: string;
+  harness?: string | null;
+  model?: string | null;
+  serviceTier?: string | null;
+  permissionMode?: string | null;
+  planMode?: boolean;
+  reasoningLevel?: string | null;
+  disabledLitSources?: string[] | null;
 }
 
 export interface NewProject {
@@ -1540,8 +1869,27 @@ export interface ProjectSettingsEdit {
   k8sNamespace?: string | null;
 }
 
+export interface PromptResponse {
+  promptId: string;
+  approve?: boolean;
+  resumeMode?: string | null;
+  answers?: string[];
+  note?: string | null;
+  annotations?: unknown[];
+  env?: unknown[];
+}
+
 export interface RayPreflightReq {
   address?: string | null;
+}
+
+export interface RecoverRequest {
+  action: string;
+  model?: string | null;
+  serviceTier?: string | null;
+  permissionMode?: string | null;
+  planMode?: boolean | null;
+  reasoningLevel?: string | null;
 }
 
 export interface RepoAccessQuery {
@@ -1551,6 +1899,21 @@ export interface RepoAccessQuery {
 
 export interface RepoPreviewQuery {
   name: string;
+}
+
+export interface ReportEnabled {
+  enabled: boolean;
+}
+
+export interface ReportModelPick {
+  same?: boolean;
+  harness?: string | null;
+  profile?: string | null;
+  model?: string | null;
+}
+
+export interface ReportRead {
+  version: number;
 }
 
 export interface RunFilter {
@@ -1589,6 +1952,16 @@ export interface SaveSshSettingsReq {
 }
 
 export type SearchScope = "chat" | "project" | "all";
+
+export type SendMode = "steer";
+
+export interface SessionsQuery {
+  projectId?: string | null;
+  scope?: string | null;
+  archived?: boolean | null;
+  beforeUpdatedAt?: number | null;
+  beforeId?: string | null;
+}
 
 export interface SetAutoUpdateReq {
   enabled: boolean;
@@ -1698,6 +2071,18 @@ export interface SetVercelReq {
   newProject?: string | null;
 }
 
+export interface ShellCommand {
+  command: string;
+}
+
+export interface ShownRunsQuery {
+  includeFailures?: boolean;
+}
+
+export interface SideChat {
+  agent?: unknown;
+}
+
 export interface SlurmPreflightReq {
   host: string;
 }
@@ -1727,6 +2112,14 @@ export interface StoredAgentSelectionReq {
   serviceTier?: string | null;
   permissionMode?: string | null;
   reasoningLevel?: string | null;
+}
+
+export interface SubagentQuery {
+  partId: string;
+}
+
+export interface SwitchMemberAgentBody {
+  agent: unknown;
 }
 
 export interface TaskWorkspaceInput {
@@ -1842,6 +2235,53 @@ export function commands(send: Send) {
       list: (id: string, signal?: AbortSignal) => send<ProjectArtifacts>("GET", `/api/projects/${encodeURIComponent(id)}/files`, undefined, signal),
       manage: (id: string, input: FileActionRequest, signal?: AbortSignal) => send<FileActionResult>("PATCH", `/api/projects/${encodeURIComponent(id)}/files`, input, signal),
       reveal: (id: string, input: ArtifactRevealRequest, signal?: AbortSignal) => send<Done>("POST", `/api/projects/${encodeURIComponent(id)}/files/reveal`, input, signal),
+    },
+    chats: {
+      activeRuns: (signal?: AbortSignal) => send<ActiveRun[]>("GET", `/api/chat/active-runs`, undefined, signal),
+      branch: (id: string, input: BranchPick, signal?: AbortSignal) => send<Acknowledged>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/branch`, input, signal),
+      cancelMove: (id: string, input: CancelMoveQuery = {}, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/chat/sessions/${encodeURIComponent(id)}/project${query(input)}`, undefined, signal),
+      cancelQueued: (id: string, itemId: string, signal?: AbortSignal) => send<QueueRemoved>("DELETE", `/api/chat/sessions/${encodeURIComponent(id)}/queue/${encodeURIComponent(itemId)}`, undefined, signal),
+      cited: (cited: string, signal?: AbortSignal) => send<CitedMessage>("GET", `/api/chat/messages/${encodeURIComponent(cited)}`, undefined, signal),
+      compact: (id: string, signal?: AbortSignal) => send<MessageReply>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/compact`, undefined, signal),
+      configure: (id: string, input: NativeConfiguration, signal?: AbortSignal) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/configuration`, input, signal),
+      create: (input: NewChat, signal?: AbortSignal) => send<SessionReply>("POST", `/api/chat/sessions`, input, signal),
+      delete: (id: string, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/chat/sessions/${encodeURIComponent(id)}`, undefined, signal),
+      dismissShownRun: (id: string, runId: string, signal?: AbortSignal) => send<Dismissed>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/shown-runs/${encodeURIComponent(runId)}/dismiss`, undefined, signal),
+      experiments: (id: string, signal?: AbortSignal) => send<ChatExperiments>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/experiments`, undefined, signal),
+      fork: (id: string, input: ForkRequest, signal?: AbortSignal) => send<Acknowledged>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/fork`, input, signal),
+      get: (id: string, signal?: AbortSignal) => send<ChatReply>("GET", `/api/chat/sessions/${encodeURIComponent(id)}`, undefined, signal),
+      interrupt: (id: string, signal?: AbortSignal) => send<Acknowledged>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/interrupt`, undefined, signal),
+      limitTimer: (id: string, input: LimitTimerState, signal?: AbortSignal) => send<Acknowledged>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/limit-timer`, input, signal),
+      list: (input: SessionsQuery = {}, signal?: AbortSignal) => send<ChatList>("GET", `/api/chat/sessions${query(input)}`, undefined, signal),
+      litSources: (id: string, signal?: AbortSignal) => send<ChatLitSourceSettings>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/lit-sources`, undefined, signal),
+      markReportRead: (id: string, input: ReportRead, signal?: AbortSignal) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/read`, input, signal),
+      messages: (id: string, signal?: AbortSignal) => send<ChatMessages>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/messages`, undefined, signal),
+      milestone: (id: string, input: MilestoneNote, signal?: AbortSignal) => send<MilestoneAnswer>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/milestone`, input, signal),
+      move: (id: string, input: ChatProjectMove, signal?: AbortSignal) => send<ChatMoved>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/project`, input, signal),
+      nativeImport: (input: NativeImportRequest, signal?: AbortSignal) => send<SessionReply>("POST", `/api/chat/native-sessions/import`, input, signal),
+      nativeList: (signal?: AbortSignal) => send<NativeChats>("GET", `/api/chat/native-sessions`, undefined, signal),
+      recoverTurn: (id: string, turnId: string, input: RecoverRequest, signal?: AbortSignal) => send<TurnReply>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/recover`, input, signal),
+      refreshReport: (id: string, signal?: AbortSignal) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/refresh`, undefined, signal),
+      report: (id: string, signal?: AbortSignal) => send<unknown>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/report`, undefined, signal),
+      reportModels: (id: string, signal?: AbortSignal) => send<ReportModelList>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/report/models`, undefined, signal),
+      respond: (id: string, input: PromptResponse, signal?: AbortSignal) => send<Acknowledged>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/respond`, input, signal),
+      retryQueued: (id: string, itemId: string, signal?: AbortSignal) => send<QueueRetried>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/queue/${encodeURIComponent(itemId)}`, undefined, signal),
+      send: (id: string, input: ChatSend, signal?: AbortSignal) => send<Sent>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/message`, input, signal),
+      setLitSources: (id: string, input: ChatLitSourceSettingsInput, signal?: AbortSignal) => send<ChatLitSourceSettings>("PUT", `/api/chat/sessions/${encodeURIComponent(id)}/lit-sources`, input, signal),
+      setReportEnabled: (id: string, input: ReportEnabled, signal?: AbortSignal) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/enabled`, input, signal),
+      setReportModel: (id: string, input: ReportModelPick, signal?: AbortSignal) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/model`, input, signal),
+      shell: (id: string, input: ShellCommand, signal?: AbortSignal) => send<MessageReply>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/shell`, input, signal),
+      shownRuns: (input: ShownRunsQuery = {}, signal?: AbortSignal) => send<ShownRunList>("GET", `/api/chat/shown-runs${query(input)}`, undefined, signal),
+      side: (id: string, input: SideChat, signal?: AbortSignal) => send<SessionReply>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/side`, input, signal),
+      steerQueued: (id: string, itemId: string, signal?: AbortSignal) => send<Steered>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/queue/${encodeURIComponent(itemId)}/steer`, undefined, signal),
+      stopAndArchive: (id: string, signal?: AbortSignal) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/stop-and-archive`, undefined, signal),
+      stopBackground: (id: string, task: string, signal?: AbortSignal) => send<Acknowledged>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/background/${encodeURIComponent(task)}/stop`, undefined, signal),
+      subagent: (id: string, input: SubagentQuery, signal?: AbortSignal) => send<unknown>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/subagent${query(input)}`, undefined, signal),
+      submission: (id: string, clientId: string, signal?: AbortSignal) => send<SubmissionState>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/submissions/${encodeURIComponent(clientId)}`, undefined, signal),
+      swarm: (id: string, signal?: AbortSignal) => send<MaybeSwarm>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/swarm`, undefined, signal),
+      takeOver: (id: string, input: ChatTakeOver, signal?: AbortSignal) => send<Sent>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/takeover`, input, signal),
+      update: (id: string, input: ChatEdit, signal?: AbortSignal) => send<SessionReply>("PATCH", `/api/chat/sessions/${encodeURIComponent(id)}`, input, signal),
+      worktree: (id: string, signal?: AbortSignal) => send<ChatWorktree>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/worktree`, undefined, signal),
     },
     compute: {
       action: (action: string, input: unknown, signal?: AbortSignal) => send<unknown>("POST", `/api/compute/${encodeURIComponent(action)}`, input, signal),
@@ -2018,6 +2458,17 @@ export function commands(send: Send) {
     starterPrompts: {
       get: (id: string, input: StarterPromptsQuery = {}, signal?: AbortSignal) => send<ProjectStarterPrompts>("GET", `/api/projects/${encodeURIComponent(id)}/starter-prompts${query(input)}`, undefined, signal),
       prewarm: (input: PrewarmRequest, signal?: AbortSignal) => send<Prewarmed>("POST", `/api/projects/starter-prompts/prewarm`, input, signal),
+    },
+    swarms: {
+      answerQuestion: (id: string, questionId: string, input: AnswerQuestionBody, signal?: AbortSignal) => send<SwarmQuestionReply>("POST", `/api/swarms/${encodeURIComponent(id)}/questions/${encodeURIComponent(questionId)}/answer`, input, signal),
+      checkin: (id: string, input: CheckinControlBody, signal?: AbortSignal) => send<unknown>("POST", `/api/swarms/${encodeURIComponent(id)}/checkin`, input, signal),
+      control: (id: string, input: ControlSwarmBody, signal?: AbortSignal) => send<unknown>("POST", `/api/swarms/${encodeURIComponent(id)}/control`, input, signal),
+      create: (id: string, input: CreateSwarmBody, signal?: AbortSignal) => send<unknown>("POST", `/api/projects/${encodeURIComponent(id)}/swarms`, input, signal),
+      get: (id: string, signal?: AbortSignal) => send<unknown>("GET", `/api/swarms/${encodeURIComponent(id)}`, undefined, signal),
+      list: (id: string, signal?: AbortSignal) => send<SwarmList>("GET", `/api/projects/${encodeURIComponent(id)}/swarms`, undefined, signal),
+      markRead: (id: string, input: MarkReadBody, signal?: AbortSignal) => send<Acknowledged>("POST", `/api/swarms/${encodeURIComponent(id)}/read`, input, signal),
+      post: (id: string, input: CreatePostBody, signal?: AbortSignal) => send<SwarmPostReply>("POST", `/api/swarms/${encodeURIComponent(id)}/posts`, input, signal),
+      switchMemberAgent: (id: string, memberId: string, input: SwitchMemberAgentBody, signal?: AbortSignal) => send<unknown>("POST", `/api/swarms/${encodeURIComponent(id)}/members/${encodeURIComponent(memberId)}/agent`, input, signal),
     },
     terminals: {
       close: (id: string, terminalId: string, signal?: AbortSignal) => send<Done>("DELETE", `/api/projects/${encodeURIComponent(id)}/terminals/${encodeURIComponent(terminalId)}`, undefined, signal),
