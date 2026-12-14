@@ -3015,6 +3015,7 @@ name = "orx-chats"
 version = "0.2.32"
 dependencies = [
  "anyhow",
+ "async-trait",
  "base64 0.22.1",
  "futures",
  "orx-account",
@@ -3157,6 +3158,7 @@ version = "0.2.32"
 dependencies = [
  "anyhow",
  "async-trait",
+ "axum",
  "clap",
  "diesel",
  "fd-lock",
@@ -3180,6 +3182,7 @@ dependencies = [
  "sha2",
  "tokio",
  "unicode-segmentation",
+ "urlencoding",
  "uuid",
  "windows-sys 0.61.2",
 ]

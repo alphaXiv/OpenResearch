@@ -4,7 +4,6 @@ pub use orx_account::config::*;
 pub use orx_compute::config::{
     set_ssh_default, set_ssh_host, ssh_config, ssh_settings, SshHostSettings,
 };
-pub use orx_runs::env::saved_project_env;
 
 #[cfg(desktop_app)]
 pub fn desktop_zoom_percent() -> i32 {

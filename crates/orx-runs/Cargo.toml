@@ -10,6 +10,7 @@ dist = false
 [dependencies]
 anyhow = "1"
 async-trait = "0.1"
+axum = "0.8"
 clap = { version = "4", features = ["derive"] }
 diesel = { version = "2.4", default-features = false, features = ["sqlite", "serde_json", "64-column-tables", "returning_clauses_for_sqlite_3_35"] }
 fd-lock = "4"
@@ -32,6 +33,7 @@ serde_json = "1"
 sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
 unicode-segmentation = "1"
+urlencoding = "2"
 uuid = { version = "1", features = ["v4", "v5"] }
 
 [target.'cfg(unix)'.dependencies]

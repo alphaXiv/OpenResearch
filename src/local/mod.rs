@@ -37,7 +37,6 @@ use crate::error::{anyhow, Result};
 use crate::store::{now_ms, Store};
 
 pub use orx_projects::projects::{compute_default, slugify};
-pub use orx_runs::compute::apply_compute_default;
 
 pub use orx_compute::source::{BACKENDS, FLAVORED_BACKENDS};
 

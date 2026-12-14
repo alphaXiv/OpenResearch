@@ -5736,3 +5736,22 @@ async fn stop_turns_whose_lease_was_lost(chat: &Arc<ChatHost>) {
         eprintln!("orx up: could not reconcile chat turns whose lease was lost: {error}");
     }
 }
+
+#[async_trait::async_trait]
+impl orx_runs::server::Sessions for ChatHost {
+    async fn busy_sessions(&self) -> Vec<String> {
+        self.host.busy_sessions().await
+    }
+
+    async fn stopped_by_restart(&self) -> HashSet<String> {
+        self.host.stopped_by_restart().await
+    }
+
+    fn woken(&self, session: &str) {
+        self.host.stopped.lock().unwrap().remove(session);
+    }
+
+    fn run_launched(&self, store: &Store, session: &str) -> Result<()> {
+        crate::report::after_turn(store, session)
+    }
+}

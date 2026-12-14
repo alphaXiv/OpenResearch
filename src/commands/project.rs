@@ -3,7 +3,6 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::client::PublishedProject;
-use crate::commands::up::caller::Caller;
 use crate::commands::up::cmd::{experiments, projects};
 use crate::config::Credentials;
 use crate::error::{anyhow, Result};
@@ -186,7 +185,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
             Ok(())
         }
         ProjectCommand::Import { file, path } => {
-            let here = Caller::here();
+            let here = crate::commands::up::caller::here();
             let resolve = |path: &str| {
                 let path = path.trim();
                 if here.cwd.is_none()

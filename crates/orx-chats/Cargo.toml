@@ -8,6 +8,7 @@ publish = false
 dist = false
 
 [dependencies]
+async-trait = "0.1"
 anyhow = "1"
 base64 = "0.22"
 futures = "0.3"

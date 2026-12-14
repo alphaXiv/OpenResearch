@@ -130,7 +130,7 @@ impl ApiClient {
         Self::checked(
             crate::commands::remote_host::discover().await?,
             None,
-            crate::commands::up::caller::Caller::here(),
+            crate::commands::up::caller::here(),
         )
     }
 

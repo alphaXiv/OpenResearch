@@ -50,6 +50,7 @@ use orx_projects::commands::files::{
 };
 use orx_projects::commands::gate::{Gates, ProjectAdmissionLease, ProjectLifecycle};
 pub(crate) use orx_runs::commands::ApiRun;
+use orx_runs::server::IDLE_EXIT;
 pub(crate) use orx_turns::commands::harnesses::{
     detected_harnesses, harnesses_payload, payload_is_provisional, preferred_permission_mode,
     publish_harness, recheck_opencode, stored_agent_selection, HarnessQuery, Harnesses,
@@ -207,16 +208,18 @@ pub async fn run(args: UpArgs) -> Result<()> {
     codex.start_reaper();
     let chat = Arc::new(ChatHost::new(agent.clone(), codex.clone(), claude.clone()));
 
+    let data_dir_gate = Arc::new(tokio::sync::Mutex::new(()));
     let api = Arc::new(api_v2::Api::new(
         instance.clone(),
         token.clone(),
         engine.clone(),
         runtime.clone(),
-        launch_admission(
-            project_lifecycle.clone(),
-            data_dir_move_in_progress.clone(),
-            stopping.clone(),
-        ),
+        Gates {
+            lifecycle: project_lifecycle.clone(),
+            moving: data_dir_move_in_progress.clone(),
+            stopping: stopping.clone(),
+            data_dir: data_dir_gate.clone(),
+        },
         chat.clone(),
         crate::store::data_dir(),
     )?);
@@ -237,7 +240,8 @@ pub async fn run(args: UpArgs) -> Result<()> {
             Arc::new(crate::telemetry::harness::Telemetry),
         )),
         data_dir_move_in_progress,
-        data_dir_gate: Arc::new(tokio::sync::Mutex::new(())),
+        data_dir_gate,
+        api: api.clone(),
         remote_sessions: crate::commands::up_remote::RemoteSessionManager::new(),
         remote_instance_id: remote_instance_id.clone(),
         stopping: stopping.clone(),
@@ -942,6 +946,7 @@ struct AppState {
     opencode_signins: Arc<local::opencode_signin::SignIns>,
     terminals: Arc<terminals::Terminals>,
     swarm_coordinator: local::swarm::SwarmCoordinatorHandle,
+    api: Arc<api_v2::Api>,
 }
 
 async fn project_publication_lock(
@@ -958,27 +963,6 @@ async fn project_publication_lock(
     lock.lock_owned().await
 }
 
-fn launch_admission(
-    lifecycle: Arc<ProjectLifecycle>,
-    moving: Arc<AtomicBool>,
-    stopping: Arc<AtomicBool>,
-) -> api_v2::Admit {
-    Box::new(move |project| {
-        if stopping.load(Ordering::SeqCst) {
-            return Err(anyhow!("The persistent OpenResearch host is stopping."));
-        }
-        let admission = lifecycle.admit(project)?;
-        if moving.load(Ordering::SeqCst) {
-            return Err(ApiError(
-                StatusCode::CONFLICT,
-                "A data-directory move is in progress. Try again once it finishes.".into(),
-            )
-            .into());
-        }
-        Ok(Box::new(admission))
-    })
-}
-
 fn router(
     state: AppState,
     api: Arc<api_v2::Api>,
@@ -990,8 +974,11 @@ fn router(
         .route("/api/projects/{id}/share", post(share_project))
         .route("/api/projects/{id}/publish", post(publish_project_link))
         .route("/api/projects/import", post(import_shared_project))
-        .route("/api/projects/{id}/experiments", post(create_experiment))
-        .route("/api/runs/{id}/cancel", post(cancel_run))
+        .route(
+            "/api/projects/{id}/experiments",
+            post(orx_runs::server::create_experiment),
+        )
+        .route("/api/runs/{id}/cancel", post(orx_runs::server::cancel))
         .route("/api/projects/{id}/file/raw", get(project_raw_file))
         .route(
             "/api/projects/{id}/file/overleaf/upload",
@@ -1182,26 +1169,7 @@ fn remote_route_forbidden(path: &str) -> bool {
 pub(crate) use orx_store::api_error::{bad_request, blocking_api, not_found, refused, ApiError};
 pub(crate) use orx_system::command::double_option;
 
-#[derive(Debug)]
-pub(crate) struct RawError(pub(crate) ApiError);
-
-impl From<ApiError> for RawError {
-    fn from(error: ApiError) -> Self {
-        Self(error)
-    }
-}
-
-impl From<crate::error::Error> for RawError {
-    fn from(error: crate::error::Error) -> Self {
-        Self(ApiError::from(error))
-    }
-}
-
-impl IntoResponse for RawError {
-    fn into_response(self) -> Response {
-        cmd::respond(self.0)
-    }
-}
+pub(crate) use orx_runs::http::RawError;
 
 type ApiResult = std::result::Result<Json<Value>, RawError>;
 
@@ -1887,112 +1855,7 @@ async fn delete_project_inner(
     })
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CreateExperimentReq {
-    title: String,
-    description: Option<String>,
-    parent: Option<String>,
-    #[serde(default)]
-    baseline: bool,
-    run_command: Option<String>,
-}
-
-async fn create_experiment(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    caller: caller::Caller,
-    Json(req): Json<CreateExperimentReq>,
-) -> ApiResult {
-    Ok(blocking_api(move || {
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let _admission = state.admit_project(&project.id)?;
-        let parent = match &req.parent {
-            Some(parent_id) => Some(store.get_local_experiment(parent_id)?.ok_or_else(|| {
-                local::resolve::not_found(format!(
-                    "Parent experiment {parent_id} was not found. Choose an existing experiment from `orx project view {}`, or omit --parent to branch off the project root.",
-                    project.id
-                ))
-            })?),
-            None if req.baseline => None,
-            None => local::experiments::project_root(&store, &project.id)?,
-        };
-        let experiment = local::experiments::create_experiment(
-            &store,
-            &project,
-            parent.as_ref(),
-            Some(req.title),
-            req.description,
-            req.run_command,
-            caller.chat_session_id.clone(),
-        )
-        .map_err(refused)?;
-        let mut warnings = Vec::new();
-        if project.github_enabled() {
-            if let Err(error) = local::git::spawn_branch_publication(
-                std::path::Path::new(&project.repo_path),
-                &experiment.branch_name,
-                &project.github_owner,
-                &project.github_repo,
-            ) {
-                warnings.push(format!(
-                    "warning: experiment created locally, but GitHub sync could not start: {error}"
-                ));
-            }
-        }
-        warnings.extend(
-            parent
-                .as_ref()
-                .and_then(|p| local::experiments::legacy_root_warning(&project, p)),
-        );
-        Ok(Json(json!({
-            "experiment": experiment,
-            "defaultedParent": req.parent.is_none() && parent.is_some(),
-            "warnings": warnings,
-            "repo": project.repo_path,
-        })))
-    })
-    .await?)
-}
-
 pub(crate) use orx_runs::launch::{absolute_config_dir, launch_settings, LaunchSettings};
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct CancelRunReq {
-    reason: Option<String>,
-}
-
-async fn cancel_run(
-    State(state): State<AppState>,
-    caller: caller::Caller,
-    Path(id): Path<String>,
-    req: Option<Json<CancelRunReq>>,
-) -> ApiResult {
-    reject_if_moving(&state)?;
-    let store = Store::open()?;
-    let run = local::resolve::resolve_run(&store, &id)?;
-    if is_terminal_status(&run.status) {
-        return Ok(Json(json!({ "ok": true, "alreadyTerminal": true })));
-    }
-    let (reason, stop) = match req {
-        Some(Json(req)) => crate::engine::serve::exp_cancel_stop(
-            caller.chat_session_id.as_deref(),
-            req.reason.as_deref(),
-        )
-        .map_err(bad_request)?,
-        None => (
-            "Cancel requested through orx up (dashboard or an older orx CLI).".into(),
-            crate::store::StopContext::by(crate::store::StopBy::User),
-        ),
-    };
-    api_v2::cancel_run(&run, &reason, Some(&stop)).await?;
-    let run = local::resolve::resolve_run(&store, &id)?;
-    Ok(Json(
-        json!({ "ok": true, "run": ApiRun::new(&store, &run)? }),
-    ))
-}
 
 async fn overleaf_upload(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> Response {
     let built = tokio::task::spawn_blocking(move || {
@@ -2205,7 +2068,6 @@ fn spawn_background_tasks(check_updates: bool) {
 
 static ACTIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static DRAINING: AtomicBool = AtomicBool::new(false);
-static IDLE_EXIT: AtomicBool = AtomicBool::new(false);
 
 async fn stop_admitting_if_idle(api: &api_v2::Api) -> Result<bool> {
     IDLE_EXIT.store(true, Ordering::SeqCst);
@@ -2703,6 +2565,12 @@ fn active_run_count() -> usize {
     Store::open()
         .and_then(|s| s.count_active_runs())
         .unwrap_or(0)
+}
+
+impl axum::extract::FromRef<AppState> for Arc<api_v2::Api> {
+    fn from_ref(state: &AppState) -> Self {
+        state.api.clone()
+    }
 }
 
 impl AppState {

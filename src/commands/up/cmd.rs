@@ -116,20 +116,7 @@ impl Provide<orx_chats::commands::Cx> for AppState {
     }
 }
 
-pub(crate) fn respond(error: impl IntoErrorBody) -> Response {
-    let (status, body) = error.into_error_body();
-    (status, Json(body)).into_response()
-}
-
-pub(crate) trait ApiErrorResponse {
-    fn into_response(self) -> Response;
-}
-
-impl ApiErrorResponse for ApiError {
-    fn into_response(self) -> Response {
-        respond(self)
-    }
-}
+pub(crate) use orx_runs::http::{respond, ApiErrorResponse};
 
 async fn dispatch<C: Command>(cx: C::Cx, request: Request) -> Response {
     let (mut parts, body) = request.into_parts();
