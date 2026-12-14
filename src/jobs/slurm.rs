@@ -257,6 +257,8 @@ pub fn run_dir(root: Option<&str>, run_id: &str) -> String {
     super::ssh::remote_run_dir(root, run_id)
 }
 
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub struct SlurmPreflight {
     pub reachable: bool,
     pub slurm_found: bool,

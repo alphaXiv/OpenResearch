@@ -61,7 +61,7 @@ impl Host {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 pub(crate) struct ActiveRuns {
     count: usize,
     #[serde(default)]

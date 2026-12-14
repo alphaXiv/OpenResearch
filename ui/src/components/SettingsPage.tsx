@@ -3544,7 +3544,7 @@ export function HfSection({ remote }: { remote: boolean }) {
                 {settings.username}
               </dd>
             </div>}
-            {settings.username && settings.orgs && settings.orgs.length > 0 && !(settings.namespaceError && settings.namespaceSource === "env") && (
+            {settings.username && settings.orgs.length > 0 && !(settings.namespaceError && settings.namespaceSource === "env") && (
               <div className="flex items-center justify-between gap-4">
                 <dt id={namespaceLabelId} className="font-medium text-subtext">{m.settings_hf_namespace()}</dt>
                 <dd className="m-0 min-w-0">

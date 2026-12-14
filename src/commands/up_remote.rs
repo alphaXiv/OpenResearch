@@ -1588,11 +1588,19 @@ fn workspace_router(session: Arc<RemoteSession>) -> Router {
         .route(frozen::RUNTIME, get(gateway_runtime))
         .route(
             "/api/account/openresearch",
-            get(super::up::compute_settings::openresearch_account),
+            get(|| async {
+                super::up::compute_settings::openresearch_account()
+                    .await
+                    .map(Json)
+            }),
         )
         .route(
             "/api/settings/openresearch/logout",
-            post(super::up::compute_settings::openresearch_logout),
+            post(|| async {
+                super::up::compute_settings::openresearch_logout()
+                    .await
+                    .map(Json)
+            }),
         )
         .route(
             "/api/settings/openresearch/login",

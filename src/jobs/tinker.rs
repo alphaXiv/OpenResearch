@@ -2,8 +2,9 @@ use crate::error::{anyhow, Result};
 
 pub const API_KEY_ENV: &str = "TINKER_API_KEY";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "TinkerKeyStatus")]
 pub enum KeyStatus {
     Missing,
     Valid,

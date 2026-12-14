@@ -9,9 +9,39 @@ import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
 import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
-import { commands, type AgentIcon, type CreatedProject, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
+import { commands, type AgentIcon, type ComputeGpus, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
 export type { LitSource };
 export type { AgentIcon, AgentIconColor, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
+export type {
+  BugReportSettings,
+  ComputeGpu,
+  ComputeGpus,
+  ComputeMachine,
+  DataDirSettings,
+  DataDirSource,
+  DataDirValidation,
+  EnvSettings,
+  EnvVar,
+  GitSettings,
+  HfSettings,
+  K8sPreflight,
+  K8sSettings,
+  LitSourcesSettings,
+  LocalGpu,
+  LocalHardware as LocalMachine,
+  ModalSettings,
+  ProjectDefaultsSettings,
+  PublicNetwork,
+  RayPreflight,
+  RaySettings,
+  SlurmPreflight,
+  SshConfigFile,
+  SystemMetrics,
+  TelemetrySettings,
+  TinkerSettings,
+  VercelScopes,
+  VercelSettings,
+} from "./api.gen";
 
 export { fmtNumber } from "./i18n";
 
@@ -403,28 +433,6 @@ export const githubBranchUrl = (owner: string, repo: string, branch: string) =>
 export type HfTokenSource = "env" | "openresearchEnv" | "hfCache";
 export type HfValidationStatus = "missing" | "valid" | "invalid" | "unreachable";
 
-export interface HfSettings {
-  configured: boolean;
-  source: HfTokenSource | null;
-  maskedToken: string | null;
-  validationStatus: HfValidationStatus;
-  validationError: string | null;
-  username: string | null;
-  jobsWrite: boolean | null;
-  sourceStaging: boolean | null;
-  sourceStagingError: string | null;
-  namespace?: string | null;
-  namespaceSource?: "env" | "syncedEnv" | null;
-  namespaceError?: string | null;
-  orgs?: { name: string; plan: string | null; canPay: boolean | null; role: string | null }[];
-}
-
-export interface TinkerSettings {
-  maskedKey: string | null;
-  validationStatus: "missing" | "valid" | "invalid" | "billingRequired";
-  processEnv: boolean;
-}
-
 export type InstallChannel =
   | "installer"
   | "app-bundle"
@@ -505,86 +513,15 @@ export interface InstalledCli {
   alreadyCurrent: boolean;
 }
 
-export interface K8sPreflight {
-  kubectlFound: boolean;
-  reachable: boolean;
-  canCreateJobs: boolean;
-  canPatchJobs: boolean;
-  error?: string;
-}
-
-export interface K8sSettings {
-  configured: boolean;
-  contexts: string[];
-  currentContext: string | null;
-  context: string | null;
-  namespace: string;
-  preflight: K8sPreflight;
-}
-
 export type ModalTokenSource = "env" | "syncedEnv" | "modalToml";
 
-export interface ModalSettings {
-  tokenConfigured: boolean;
-  tokenSource: ModalTokenSource | null;
-  maskedTokenId: string | null;
-  maskedTokenSecret: string | null;
-  processEnv: boolean;
-}
-
 export type VercelPlan = "hobby" | "pro" | "enterprise";
-
-export interface VercelScopes {
-  teams: { id: string; name: string; plan: VercelPlan | null }[];
-  teamId: string;
-  projects: { id: string; name: string }[];
-}
-
-export interface VercelSettings {
-  configured: boolean;
-  processEnv: boolean;
-  oidc: boolean;
-  maskedToken: string | null;
-  projectId: string | null;
-  scopes: VercelScopes | null;
-  error: string | null;
-}
-
-export interface EnvVar {
-  key: string;
-  maskedValue: string;
-  value?: string | null;
-  description?: string | null;
-  inProcessEnv: boolean;
-}
-
-export interface EnvSettings {
-  vars: EnvVar[];
-  projectVars?: EnvVar[];
-}
 
 export interface EnvVarChange {
   key: string;
   value?: string;
   description?: string;
   projectId?: string;
-}
-
-export type DataDirSource = "env" | "config" | "xdg" | "default";
-
-export interface DataDirSettings {
-  current: string;
-  defaultPath: string;
-  isDefault: boolean;
-  source: DataDirSource;
-}
-
-export interface DataDirValidation {
-  ok: boolean;
-  error?: string;
-  treeBytes?: number;
-  freeBytes?: number;
-  sameFilesystem?: boolean;
 }
 
 export interface SshHost {
@@ -603,12 +540,6 @@ export interface SshSettings { hosts: SshHost[]; defaultHost: string | null }
 export interface SshExecutionPreflight extends SshPreflight {
   container: { reference: string; ready: boolean; error: string | null } | null;
 }
-
-export interface SshConfigFile {
-  path: string;
-  content: string;
-}
-
 export type RemoteSessionStatus =
   | "connecting"
   | "needsInstall"
@@ -675,27 +606,6 @@ export interface SlurmSettings {
   sbatchArgs?: string[];
   requestOneTask?: boolean;
   hosts: SshHost[];
-}
-
-export interface SlurmPreflight {
-  reachable: boolean;
-  slurmFound: boolean;
-  toolsFound: boolean;
-  partitions: string[];
-  error: string | null;
-}
-
-export interface RaySettings {
-  address: string | null;
-  resolvedAddress: string;
-  source: string;
-}
-
-export interface RayPreflight {
-  reachable: boolean;
-  address: string;
-  rayVersion: string | null;
-  error: string | null;
 }
 
 export interface TrackioRuns {
@@ -783,29 +693,6 @@ export interface SlurmDefaults {
 
 export type ProjectSettingsEdit = { [Key in Exclude<keyof ProjectSettings, "slurm">]?: ProjectSettings[Key] | null } & { slurm?: SlurmDefaults };
 
-export interface LocalGpu {
-  name: string;
-  memMib: number | null;
-}
-
-export interface PublicNetwork {
-  ip: string;
-  isDatacenter: boolean | null;
-}
-
-export interface LocalMachine {
-  hostname: string;
-  os: string;
-  arch: string;
-  chip: string | null;
-  osName: string | null;
-  model: string | null;
-  laptop?: boolean;
-  cpuCount: number;
-  memBytes: number | null;
-  gpus: LocalGpu[];
-}
-
 export interface OpenResearchAccount {
   loggedIn: boolean;
   apiUrl: string | null;
@@ -877,30 +764,8 @@ export interface ArtifactFileMetadata {
   presentation: FilePresentation;
 }
 
-export interface GitSettings {
-  gitVersion: string | null;
-  userName: string | null;
-  userEmail: string | null;
-  ghInstalled: boolean;
-  githubAuthenticated: boolean;
-}
-
 export interface ChatLitSources {
   disabledLitSources: LitSource[] | null;
-}
-
-export interface LitSourcesSettings {
-  alphaxiv: boolean;
-  openalex: boolean;
-  biorxiv: boolean;
-  pubmed: boolean;
-}
-
-export interface ProjectDefaultsSettings {
-  githubForNewProjects: boolean;
-  githubDefaultPromptSeen: boolean;
-  ghInstalled: boolean;
-  githubAuthenticated: boolean;
 }
 
 export interface ProjectGitStatus {
@@ -926,17 +791,6 @@ export interface ProjectGitStatus {
     url: string | null;
     syncStatus: string | null;
   };
-}
-
-export interface BugReportSettings {
-  linear: boolean;
-}
-
-export interface TelemetrySettings {
-  enabled: boolean;
-  preferenceEnabled: boolean;
-  locked: boolean;
-  reason: string | null;
 }
 
 export type OnboardingStep = "welcome" | "environment" | "profile";
@@ -1472,27 +1326,6 @@ export interface SystemProcessSample {
   memBytes: number;
 }
 
-export interface SystemMetrics {
-  cpuPercent: number;
-  cpuCores: number;
-  cpuBrand?: string | null;
-  perCoreCpu?: number[] | null;
-  loadAvg?: [number, number, number] | null;
-  memUsedBytes: number;
-  memTotalBytes: number;
-  memPercent: number;
-  memCachedBytes?: number | null;
-  memAvailableBytes?: number | null;
-  swapUsedBytes?: number | null;
-  swapTotalBytes?: number | null;
-  diskUsedBytes?: number | null;
-  diskTotalBytes?: number | null;
-  diskReadBytesPerSec?: number | null;
-  diskWriteBytesPerSec?: number | null;
-  processes: SystemProcessSample[];
-  sampledAt: number;
-}
-
 export interface SwarmControlOptions {
   reason?: string;
   extendMs?: number;
@@ -1501,34 +1334,6 @@ export interface SwarmControlOptions {
   clearSpendLimit?: boolean;
   computeSpendLimitUsd?: number;
   clearComputeSpendLimit?: boolean;
-}
-
-export interface ComputeGpu {
-  index: number;
-  runId: string | null;
-  busy: boolean | null;
-  utilization: number | null;
-  memoryUsedBytes: number | null;
-  memoryTotalBytes: number | null;
-  powerWatts: number | null;
-  temperatureC: number | null;
-}
-
-export interface ComputeMachine {
-  name: string;
-  model: string | null;
-  memoryBytes: number | null;
-  total: number | null;
-  runs: Record<string, number>;
-  others: number | null;
-  gpus: ComputeGpu[];
-}
-
-export interface ComputeGpus {
-  sampledAt: number;
-  machines: ComputeMachine[];
-  gaps: string[];
-  flavors: Record<string, string>;
 }
 
 export interface SwarmDetail {
@@ -2129,7 +1934,7 @@ export function createApi(
   const listProjectActivity = (signal?: AbortSignal): Promise<ProjectActivity[]> =>
     cmd.projects.activity(signal).then((r) => r.activity);
 
-  const getUiState = (signal?: AbortSignal) => get<UiState>("/api/settings/ui-state", signal);
+  const getUiState = (signal?: AbortSignal) => cmd.settings.uiState(signal) as Promise<UiState>;
 
   const getModelFeed = (signal?: AbortSignal) => get<ModelFeed>("/api/model-feed", signal);
 
@@ -2164,7 +1969,7 @@ export function createApi(
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
     machineNames?: Record<string, string>;
-  }) => post<UiState>("/api/settings/ui-state", body);
+  }) => cmd.settings.setUiState(body) as Promise<UiState>;
 
   const completeOnboarding = (selection: OnboardingSelection) =>
     post<{ project: Project; selection: OnboardingSelection }>("/api/onboarding/complete", selection);
@@ -2460,13 +2265,13 @@ export function createApi(
   const getSessionWorktree = (sessionId: string, signal?: AbortSignal) =>
     get<SessionWorktree>(`/api/chat/sessions/${sessionId}/worktree`, signal);
 
-  const getHfSettings = (signal?: AbortSignal) => get<HfSettings>("/api/settings/hf", signal);
+  const getHfSettings = (signal?: AbortSignal) => cmd.compute.hf(signal);
 
-  const saveHfToken = (token: string) => post<HfSettings>("/api/settings/hf", { token });
-  const saveHfNamespace = (namespace: string | null) => post<HfSettings>("/api/settings/hf/namespace", { namespace });
+  const saveHfToken = (token: string) => cmd.compute.saveHf({ token });
+  const saveHfNamespace = (namespace: string | null) => cmd.compute.saveHfNamespace({ namespace });
 
-  const getTinkerSettings = (signal?: AbortSignal) => get<TinkerSettings>("/api/settings/tinker", signal);
-  const saveTinkerKey = (key: string) => post<TinkerSettings>("/api/settings/tinker", { key });
+  const getTinkerSettings = (signal?: AbortSignal) => cmd.compute.tinker(signal);
+  const saveTinkerKey = (key: string) => cmd.compute.saveTinker({ key });
 
   const getUpdateStatus = (signal?: AbortSignal) => get<UpdateStatus>("/api/update", signal);
 
@@ -2499,61 +2304,45 @@ export function createApi(
   const installCli = (force = false) =>
     post<InstalledCli>("/api/update/install-cli", { force });
 
-  const getK8sSettings = (signal?: AbortSignal) => get<K8sSettings>("/api/settings/k8s", signal);
+  const getK8sSettings = (signal?: AbortSignal) => cmd.compute.k8s(signal);
 
-  const saveK8sSettings = (body: { context?: string; namespace?: string }) =>
-    post<K8sSettings>("/api/settings/k8s", body);
+  const saveK8sSettings = (body: { context?: string; namespace?: string }) => cmd.compute.saveK8s(body);
 
-  const getModalSettings = (signal?: AbortSignal) => get<ModalSettings>("/api/settings/modal", signal);
-  const saveModalToken = (tokenId: string, tokenSecret: string) =>
-    post<ModalSettings>("/api/settings/modal", { tokenId, tokenSecret });
+  const getModalSettings = (signal?: AbortSignal) => cmd.compute.modal(signal);
+  const saveModalToken = (tokenId: string, tokenSecret: string) => cmd.compute.saveModal({ tokenId, tokenSecret });
 
-  const getVercelSettings = (signal?: AbortSignal) => get<VercelSettings>("/api/settings/vercel", signal);
-  const getVercelScopes = (token: string | null, teamId: string | null) =>
-    post<VercelScopes>("/api/settings/vercel/scopes", { token, teamId });
+  const getVercelSettings = (signal?: AbortSignal) => cmd.compute.vercel(signal);
+  const getVercelScopes = (token: string | null, teamId: string | null) => cmd.compute.vercelScopes({ token, teamId });
   const saveVercelSetup = (setup: { token: string | null; teamId: string; projectId: string | null; newProject: string | null }) =>
-    post<VercelSettings>("/api/settings/vercel", setup);
+    cmd.compute.saveVercel(setup);
 
-  const envScope = (projectId?: string) => projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
+  const getEnvVars = (projectId?: string, signal?: AbortSignal) => cmd.settings.env({ projectId }, signal);
 
-  const getEnvVars = (projectId?: string, signal?: AbortSignal) =>
-    get<EnvSettings>(`/api/settings/env${envScope(projectId)}`, signal);
+  const setEnvVar = (change: EnvVarChange) => cmd.settings.setEnv(change);
 
-  const setEnvVar = (change: EnvVarChange) => post<EnvSettings>("/api/settings/env", change);
+  const deleteEnvVar = (key: string, projectId?: string) => cmd.settings.deleteEnv(key, { projectId });
 
-  const deleteEnvVar = (key: string, projectId?: string) =>
-    writeResponse(`/api/settings/env/${encodeURIComponent(key)}${envScope(projectId)}`, { method: "DELETE" })
-      .then((r) => json<EnvSettings>(r));
+  const getDataDir = (signal?: AbortSignal) => cmd.settings.dataDir(signal);
 
-  const getDataDir = (signal?: AbortSignal) => get<DataDirSettings>("/api/settings/data-dir", signal);
-
-  const validateDataDir = (path: string) =>
-    post<DataDirValidation>("/api/settings/data-dir/validate", { path });
+  const validateDataDir = (path: string) => cmd.settings.validateDataDir({ path });
 
   const setDataDir = (path: string) =>
-    post<DataDirSettings>("/api/settings/data-dir", { path }).then((result) => { replaceWorkspace(); return result; });
+    cmd.settings.setDataDir({ path }).then((result) => { replaceWorkspace(); return result; });
 
-  const moveDataDir = (path: string) =>
-    post<{ started: boolean }>("/api/settings/data-dir/move", { path });
-  const getSshSettings = (signal?: AbortSignal) => get<SshSettings>("/api/settings/ssh", signal);
-  const saveSshHost = (body: { host: string; container: string | null }) =>
-    post<{ ok: boolean }>("/api/settings/ssh", body);
-  const saveSshDefault = (host: string | null) => post<{ ok: boolean }>("/api/settings/ssh/default", { host });
-  const testSshExecution = (host: string, container: string | null) =>
-    post<SshExecutionPreflight>("/api/settings/ssh/preflight", { host, container });
+  const moveDataDir = (path: string) => cmd.settings.moveDataDir({ path });
+  const getSshSettings = (signal?: AbortSignal) => cmd.compute.ssh(signal) as Promise<SshSettings>;
+  const saveSshHost = (body: { host: string; container: string | null }) => cmd.compute.saveSsh(body);
+  const saveSshDefault = (host: string | null) => cmd.compute.sshDefault({ host });
+  const testSshExecution = (host: string, container: string | null) => cmd.compute.sshPreflight({ host, container });
 
-  const getSshConfig = (signal?: AbortSignal) => get<SshConfigFile>("/api/settings/ssh/config", signal);
+  const getSshConfig = (signal?: AbortSignal) => cmd.compute.sshConfig(signal);
 
   const saveSshConfig = (content: string, previousContent: string) =>
-    put<{ ok: boolean }>("/api/settings/ssh/config", { content, previousContent });
+    cmd.compute.saveSshConfig({ content, previousContent });
 
-  const addComputeHost = (command: string) =>
-    post<{ host: string }>("/api/settings/ssh/hosts", { command }).then((r) => r.host);
+  const addComputeHost = (command: string) => cmd.compute.addSshHost({ command }).then((r) => r.host);
 
-  const removeComputeHost = (host: string) =>
-    writeResponse(`/api/settings/ssh/hosts/${encodeURIComponent(host)}`, { method: "DELETE" }).then((r) =>
-      json<{ ok: boolean }>(r),
-    );
+  const removeComputeHost = (host: string) => cmd.compute.removeSshHost(host);
 
   const listRemoteHosts = (signal?: AbortSignal) =>
     get<{ hosts: SshHost[] }>("/api/remote/hosts", signal).then((r) => r.hosts);
@@ -2573,8 +2362,7 @@ export function createApi(
       json<{ ok: boolean }>(r),
     );
 
-  const getSshMasterStatus = (host: string, signal?: AbortSignal) =>
-    get<{ running: boolean | null }>(`/api/settings/ssh/master?host=${encodeURIComponent(host)}`, signal);
+  const getSshMasterStatus = (host: string, signal?: AbortSignal) => cmd.compute.sshMaster({ host }, signal);
 
   const getRuntime = (signal?: AbortSignal) => get<RuntimeInfo>("/_orx/runtime", signal);
 
@@ -2620,7 +2408,7 @@ export function createApi(
       },
     });
 
-  const getSlurmSettings = (signal?: AbortSignal) => get<SlurmSettings>("/api/settings/slurm", signal);
+  const getSlurmSettings = (signal?: AbortSignal) => cmd.compute.slurm(signal) as Promise<SlurmSettings>;
 
   const saveSlurmSettings = (body: {
     host?: string;
@@ -2632,15 +2420,13 @@ export function createApi(
     mem?: string;
     sbatchArgs?: string[];
     requestOneTask?: boolean;
-  }) => post<SlurmSettings>("/api/settings/slurm", body);
+  }) => cmd.compute.saveSlurm(body) as Promise<SlurmSettings>;
 
-  const getRaySettings = (signal?: AbortSignal) => get<RaySettings>("/api/settings/ray", signal);
+  const getRaySettings = (signal?: AbortSignal) => cmd.compute.ray(signal);
 
-  const saveRaySettings = (body: { address?: string }) =>
-    post<RaySettings>("/api/settings/ray", body);
+  const saveRaySettings = (body: { address?: string }) => cmd.compute.saveRay(body);
 
-  const rayPreflight = (address?: string) =>
-    post<RayPreflight>("/api/settings/ray/preflight", { address: address ?? null });
+  const rayPreflight = (address?: string) => cmd.compute.rayPreflight({ address: address ?? null });
 
   const getTrackioRuns = (projectId: string, signal?: AbortSignal) =>
     get<TrackioRuns>(`/api/trackio/projects/${encodeURIComponent(projectId)}/runs`, signal);
@@ -2667,9 +2453,9 @@ export function createApi(
   const updateProjectSettings = (projectId: string, edit: ProjectSettingsEdit) =>
     patch<ProjectSettings>(`/api/projects/${encodeURIComponent(projectId)}/settings`, edit);
 
-  const getPublicNetwork = (signal?: AbortSignal) => get<PublicNetwork>("/api/settings/network", signal);
+  const getPublicNetwork = (signal?: AbortSignal) => cmd.settings.network(signal);
 
-  const getLocalMachine = (signal?: AbortSignal) => get<LocalMachine>("/api/settings/local", signal);
+  const getLocalMachine = (signal?: AbortSignal) => cmd.compute.local(signal);
 
   const getOpenResearchAccount = async (signal?: AbortSignal) => {
     const result = await get<OpenResearchAccount | { failure: { kind: "offline" | "server"; apiUrl: string; status: number | null } }>("/api/account/openresearch", signal);
@@ -2745,16 +2531,13 @@ export function createApi(
       };
     });
 
-  const getGitSettings = () => get<GitSettings>("/api/settings/git");
+  const getGitSettings = () => cmd.settings.git();
 
-  const saveGitSettings = (body: { userName?: string; userEmail?: string }) =>
-    post<GitSettings>("/api/settings/git", body);
+  const saveGitSettings = (body: { userName?: string; userEmail?: string }) => cmd.settings.setGit(body);
 
-  const getLitSources = (signal?: AbortSignal) =>
-    get<LitSourcesSettings>("/api/settings/lit-sources", signal);
+  const getLitSources = (signal?: AbortSignal) => cmd.settings.litSources(signal);
 
-  const setLitSources = (body: LitSourcesSettings) =>
-    post<LitSourcesSettings>("/api/settings/lit-sources", body);
+  const setLitSources = (body: LitSourcesSettings) => cmd.settings.setLitSources(body);
 
   const getChatLitSources = (sessionId: string, signal?: AbortSignal) =>
     get<ChatLitSources>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/lit-sources`, signal);
@@ -2762,14 +2545,13 @@ export function createApi(
   const setChatLitSources = (sessionId: string, disabledLitSources: LitSource[] | null) =>
     put<ChatLitSources>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/lit-sources`, { disabledLitSources });
 
-  const getProjectDefaults = (signal?: AbortSignal) =>
-    get<ProjectDefaultsSettings>("/api/settings/projects", signal);
+  const getProjectDefaults = (signal?: AbortSignal) => cmd.settings.projects(signal);
 
   const setProjectDefaults = (
     githubForNewProjects: boolean,
     githubDefaultPromptSeen?: boolean,
   ) =>
-    post<ProjectDefaultsSettings>("/api/settings/projects", {
+    cmd.settings.setProjects({
       githubForNewProjects,
       ...(githubDefaultPromptSeen === undefined ? {} : { githubDefaultPromptSeen }),
     });
@@ -2863,14 +2645,13 @@ export function createApi(
     return followOperation(await start(), "/api/projects/import", onProgress);
   };
 
-  const getTelemetry = (signal?: AbortSignal) => get<TelemetrySettings>("/api/settings/telemetry", signal);
+  const getTelemetry = (signal?: AbortSignal) => cmd.settings.telemetry(signal);
 
-  const getBugReports = (signal?: AbortSignal) => get<BugReportSettings>("/api/settings/bug-reports", signal);
+  const getBugReports = (signal?: AbortSignal) => cmd.settings.bugReports(signal);
 
-  const setBugReports = (linear: boolean) => post<BugReportSettings>("/api/settings/bug-reports", { linear });
+  const setBugReports = (linear: boolean) => cmd.settings.setBugReports({ linear });
 
-  const setTelemetry = (enabled: boolean) =>
-    post<TelemetrySettings>("/api/settings/telemetry", { enabled });
+  const setTelemetry = (enabled: boolean) => cmd.settings.setTelemetry({ enabled });
 
   const captureUiEvent = (event: UiEvent): void => {
     void post<{ ok: boolean }>("/api/telemetry/event", event).catch(() => {});
@@ -3258,8 +3039,7 @@ export function createApi(
       body,
     ).then((r) => r.question);
 
-  const getSystemMetrics = () =>
-    get<SystemMetrics>("/api/system/metrics");
+  const getSystemMetrics = () => cmd.compute.systemMetrics();
 
   const getComputeGpus = (backend: string, signal?: AbortSignal) =>
     fetch(`/api/compute/gpus?${new URLSearchParams({ backend })}`, { signal })

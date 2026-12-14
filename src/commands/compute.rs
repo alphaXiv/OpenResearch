@@ -3,9 +3,11 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
 
 use crate::client::{list_catalog, list_cpu_catalog, Disk};
+use crate::commands::up::cmd::{compute as cmd, Command};
+use crate::commands::up::compute_settings::SaveSshConfigReq;
 use crate::error::{require_credentials, Result};
 use crate::output::print_table;
-use crate::plane::local_plane::api;
+use crate::plane::local_plane::{api, invoke};
 
 pub async fn run(args: crate::ComputeArgs) -> Result<()> {
     if let Some(command) = args.command {
@@ -501,8 +503,31 @@ async fn set_default(
 }
 
 async fn configure(backend: Backend, body: &Value) -> Result<Value> {
-    let path = format!("compute/configure/{}", backend.name());
-    api(reqwest::Method::POST, &path, Some(body)).await
+    invoke::<cmd::Configure>(&[backend.name()], body).await
+}
+
+async fn read<C: Command<Path = (), Input = ()>>() -> Result<Value> {
+    api(
+        C::METHOD.reqwest(),
+        C::PATH.trim_start_matches("/api/"),
+        None,
+    )
+    .await
+}
+
+async fn show(backend: Backend) -> Result<Value> {
+    match backend {
+        Backend::Local => read::<cmd::Local>().await,
+        Backend::Ssh => read::<cmd::Ssh>().await,
+        Backend::Slurm => read::<cmd::Slurm>().await,
+        Backend::Ray => read::<cmd::Ray>().await,
+        Backend::Hf => read::<cmd::Hf>().await,
+        Backend::Modal => read::<cmd::Modal>().await,
+        Backend::Tinker => read::<cmd::Tinker>().await,
+        Backend::K8s => read::<cmd::K8s>().await,
+        Backend::Vercel => read::<cmd::Vercel>().await,
+        Backend::Openresearch => api(reqwest::Method::GET, "settings/openresearch", None).await,
+    }
 }
 
 async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
@@ -539,14 +564,7 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
             )
             .await?
         }
-        ComputeCommand::Show { backend } => {
-            api(
-                reqwest::Method::GET,
-                &format!("settings/{}", backend.name()),
-                None,
-            )
-            .await?
-        }
+        ComputeCommand::Show { backend } => show(backend).await?,
         ComputeCommand::Default { command } => match command {
             DefaultCommand::Set {
                 backend,
@@ -561,7 +579,7 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
         }
         ComputeCommand::SshConfig { command } => match command {
             SshConfigCommand::Show => {
-                api(reqwest::Method::GET, "settings/ssh/config", None).await?
+                serde_json::to_value(invoke::<cmd::SshConfig>(&[], &()).await?)?
             }
             SshConfigCommand::Set {
                 file,
@@ -570,15 +588,11 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
                 if file == "-" && previous_file == "-" {
                     return Err(anyhow!("Only one input can use stdin."));
                 }
-                api(
-                    reqwest::Method::PUT,
-                    "settings/ssh/config",
-                    Some(&json!({
-                        "content": read_input(&file)?,
-                        "previousContent": read_input(&previous_file)?,
-                    })),
-                )
-                .await?
+                let change = SaveSshConfigReq {
+                    content: read_input(&file)?,
+                    previous_content: read_input(&previous_file)?,
+                };
+                serde_json::to_value(invoke::<cmd::SaveSshConfig>(&[], &change).await?)?
             }
         },
         ComputeCommand::Instructions { command } => {

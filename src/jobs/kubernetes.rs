@@ -133,8 +133,9 @@ pub async fn list_contexts() -> Result<(Vec<String>, Option<String>)> {
     Ok((contexts, current))
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "K8sPreflight")]
 pub struct Preflight {
     pub kubectl_found: bool,
     pub reachable: bool,

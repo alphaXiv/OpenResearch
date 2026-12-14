@@ -98,6 +98,19 @@ pub(crate) fn nullable_project_icon_schema(
     schemars::json_schema!({ "anyOf": [icon, { "type": "null" }] })
 }
 
+pub(crate) fn nullable_agent_icon_schema(
+    generator: &mut schemars::SchemaGenerator,
+) -> schemars::Schema {
+    project_icon_schema(generator);
+    let root = generator
+        .settings()
+        .definitions_path
+        .trim_end_matches('/')
+        .to_owned();
+    let icon = json!({ "$ref": format!("#{root}/AgentIcon") });
+    schemars::json_schema!({ "anyOf": [icon, { "type": "null" }] })
+}
+
 pub fn validate_icon(icon: &Value) -> Result<()> {
     let object = icon.as_object().ok_or_else(|| anyhow!("Choose an icon"))?;
     let color = object.get("color");

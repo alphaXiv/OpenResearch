@@ -219,7 +219,7 @@ fn terminate_tree(pid: &str) -> Result<()> {
     Err(anyhow!("Could not terminate local process tree {pid}"))
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalHardware {
     pub hostname: String,
@@ -234,8 +234,9 @@ pub struct LocalHardware {
     pub gpus: Vec<Gpu>,
 }
 
-#[derive(Debug, Clone, serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "LocalGpu")]
 pub struct Gpu {
     pub name: String,
     pub mem_mib: Option<u64>,

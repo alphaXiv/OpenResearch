@@ -8,7 +8,7 @@ use super::{schema, Store};
 use crate::error::Result;
 use crate::workspace_state::GlobalWorkspaceState;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StoredAgentSelection {
     pub profile: Option<String>,
@@ -19,7 +19,7 @@ pub struct StoredAgentSelection {
     pub reasoning_level: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RunBannerLevel {
     Line,
@@ -43,15 +43,17 @@ impl RunBannerLevel {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Queryable, Selectable)]
+#[derive(Debug, Clone, Serialize, PartialEq, Queryable, Selectable, schemars::JsonSchema)]
 #[diesel(table_name = schema::ui_state, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "UiState")]
 pub struct StoredUiState {
     pub onboarding_completed: bool,
     pub tour_completed: bool,
     #[diesel(deserialize_as = Lossy<Option<StoredAgentSelection>>)]
     pub preferred_agent: Option<StoredAgentSelection>,
     #[diesel(column_name = workspace_state_json, deserialize_as = Lossy<serde_json::Value>)]
+    #[schemars(with = "Option<serde_json::Value>")]
     pub workspace: Option<GlobalWorkspaceState>,
     pub nested_delegation: bool,
     pub opencode_free_models: bool,
@@ -74,6 +76,7 @@ pub struct StoredUiState {
     pub seen_nudges: Vec<String>,
     pub created_at: Option<i64>,
     pub status_for_new_chats: bool,
+    #[schemars(schema_with = "crate::local::agent_profiles::nullable_agent_icon_schema")]
     pub machine_icon: Option<serde_json::Value>,
     #[diesel(deserialize_as = Lossy<BTreeMap<String, String>>)]
     pub machine_names: BTreeMap<String, String>,

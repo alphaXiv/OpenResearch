@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::convert::Infallible;
 use std::io::IsTerminal as _;
 use std::net::SocketAddr;
@@ -33,7 +33,7 @@ use crate::store::{
 };
 use crate::ui_event::UiEvent;
 use crate::updates;
-use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
+use crate::workspace_state::WorkspaceState;
 use crate::{browser, UpArgs};
 
 pub(crate) mod agent_tools;
@@ -1169,10 +1169,6 @@ fn router(
         .route("/api/files/abs", get(absolute_file))
         .route("/api/files/abs/raw", get(absolute_raw_file))
         .route(
-            "/api/settings/ssh/config",
-            get(ssh_config).put(save_ssh_config),
-        )
-        .route(
             "/api/projects/{id}/files",
             get(list_artifacts)
                 .patch(manage_artifact_file)
@@ -1189,62 +1185,8 @@ fn router(
             axum::routing::delete(close_project_terminal),
         )
         .route("/api/events", get(events))
-        .route(
-            "/api/settings/run-engine",
-            get(run_engine_settings).post(set_run_engine),
-        )
-        .route("/api/settings/hf", get(hf_settings).post(set_hf_token))
-        .route("/api/settings/hf/namespace", post(set_hf_namespace))
-        .route(
-            "/api/settings/tinker",
-            get(tinker_settings).post(set_tinker_key),
-        )
-        .route(
-            "/api/settings/k8s",
-            get(k8s_settings).post(set_k8s_settings),
-        )
-        .route(
-            "/api/settings/modal",
-            get(modal_settings).post(set_modal_token),
-        )
-        .route(
-            "/api/settings/vercel",
-            get(vercel_settings).post(set_vercel),
-        )
-        .route("/api/settings/vercel/scopes", post(vercel_scopes_route))
-        .route("/api/settings/env", get(env_settings).post(set_env_var))
-        .route(
-            "/api/settings/env/{key}",
-            axum::routing::delete(delete_env_var),
-        )
-        .route(
-            "/api/settings/data-dir",
-            get(data_dir_settings).post(set_data_dir),
-        )
-        .route("/api/settings/data-dir/validate", post(validate_data_dir))
-        .route("/api/settings/data-dir/move", post(move_data_dir))
-        .route(
-            "/api/settings/git",
-            get(git_settings).post(set_git_settings),
-        )
-        .route(
-            "/api/settings/projects",
-            get(project_defaults).post(set_project_defaults),
-        )
-        .route(
-            "/api/settings/telemetry",
-            get(telemetry_settings).post(set_telemetry_settings),
-        )
-        .route(
-            "/api/settings/bug-reports",
-            get(bug_report_settings).post(set_bug_report_settings),
-        )
         .route("/api/telemetry/event", post(record_ui_event))
         .route("/api/telemetry/locale", post(set_dashboard_locale))
-        .route(
-            "/api/settings/profile",
-            get(profile_settings).post(set_profile_settings),
-        )
         .route("/api/update", get(update_status))
         .route("/api/update/notes", get(update_notes))
         .route("/api/update/apply", post(apply_update))
@@ -1252,8 +1194,6 @@ fn router(
         .route("/api/update/auto", post(set_auto_update))
         .route("/api/update/channel", post(set_update_channel))
         .route("/api/update/install-cli", post(install_cli))
-        .route("/api/settings/ui-state", get(ui_state).post(set_ui_state))
-        .route("/api/settings/network", get(network::public_network))
         .route("/api/model-feed", get(model_feed::model_feed))
         .route("/api/announcement", get(announcement::announcement))
         .route(
@@ -1264,28 +1204,24 @@ fn router(
             "/api/projects/{id}/ui-state",
             get(project_ui_state).post(set_project_ui_state),
         )
-        .route(
-            "/api/settings/ssh",
-            get(ssh_settings).post(save_ssh_settings),
-        )
-        .route("/api/settings/ssh/default", post(save_ssh_default))
-        .route(
-            "/api/compute/configure/{backend}",
-            post(compute_settings::configure),
-        )
-        .route("/api/ssh-service/active-runs", get(ssh_service_active_runs))
-        .route("/api/settings/ssh/master", get(ssh_master_status))
-        .route("/api/settings/ssh/preflight", post(ssh_preflight))
         .route("/api/settings/ssh/connect", get(ssh_connect))
-        .route("/api/settings/ssh/hosts", post(add_compute_host))
         .route(
-            "/api/settings/ssh/hosts/{host}",
-            axum::routing::delete(remove_compute_host),
+            "/api/remote/hosts",
+            get(|| async { remote_hosts().await.map(Json) })
+                .post(|Json(req)| async { add_remote_host(req).await.map(Json) }),
         )
-        .route("/api/remote/hosts", get(remote_hosts).post(add_remote_host))
         .route(
             "/api/remote/hosts/{host}",
-            axum::routing::put(update_remote_host).delete(remove_remote_host),
+            axum::routing::put(
+                |State(state): State<AppState>, Path(host): Path<String>, Json(req)| async move {
+                    update_remote_host(&state, host, req).await.map(Json)
+                },
+            )
+            .delete(
+                |State(state): State<AppState>, Path(host): Path<String>| async move {
+                    remove_remote_host(&state, host).await.map(Json)
+                },
+            ),
         )
         .route(
             "/api/remote/sessions",
@@ -1309,16 +1245,6 @@ fn router(
             cmd::frozen::WORKSPACES,
             axum::routing::any(remote_workspace),
         )
-        .route(
-            "/api/settings/slurm",
-            get(slurm_settings).post(set_slurm_settings),
-        )
-        .route("/api/settings/slurm/preflight", post(slurm_preflight))
-        .route(
-            "/api/settings/ray",
-            get(ray_settings).post(set_ray_settings),
-        )
-        .route("/api/settings/ray/preflight", post(ray_preflight))
         .route("/api/trackio/projects/{id}/runs", get(trackio_project_runs))
         .route("/api/trackio/metrics", post(trackio_metrics))
         .route(
@@ -1328,12 +1254,17 @@ fn router(
         .route("/api/settings/trackio/preflight", post(trackio_preflight))
         .route("/api/settings/compute", get(compute_settings))
         .route("/api/settings/compute/default", post(set_compute_default))
-        .route("/api/settings/local", get(local_machine_settings))
-        .route("/api/settings/openresearch", get(openresearch_settings))
-        .route("/api/account/openresearch", get(openresearch_account))
+        .route(
+            "/api/settings/openresearch",
+            get(|| async { openresearch_settings().await.map(Json) }),
+        )
+        .route(
+            "/api/account/openresearch",
+            get(|| async { openresearch_account().await.map(Json) }),
+        )
         .route(
             "/api/settings/openresearch/logout",
-            post(openresearch_logout),
+            post(|| async { openresearch_logout().await.map(Json) }),
         )
         .route("/api/settings/openresearch/login", get(openresearch_login))
         .route("/api/settings/alphaxiv/login", get(alphaxiv_login))
@@ -1343,11 +1274,7 @@ fn router(
         .route("/api/settings/commands/run", get(run_settings_command))
         .route(
             "/api/settings/openresearch/ssh-key",
-            post(add_openresearch_ssh_key),
-        )
-        .route(
-            "/api/settings/lit-sources",
-            get(lit_sources_settings).post(set_lit_sources_settings),
+            post(|| async { add_openresearch_ssh_key().await.map(Json) }),
         )
         .route(
             "/api/settings/lit-sources/effective",
@@ -1576,11 +1503,6 @@ fn router(
             "/api/swarms/{id}/questions/{question_id}/answer",
             post(swarm::answer_swarm_question),
         )
-        .route(
-            "/api/system/metrics",
-            get(system_metrics::get_system_metrics),
-        )
-        .route("/api/compute/gpus", get(gpus::get_compute_gpus))
         .route(cmd::frozen::INTERNAL_PERMISSIONS, post(bridge_permission))
         .route(cmd::frozen::INTERNAL_MCP, post(agent_tools::agent_tools))
         .route("/api/chat/attachments/{*name}", get(chat_attachment))
@@ -3808,16 +3730,6 @@ async fn list_instances() -> ApiResult {
         instances.push(value);
     }
     Ok(Json(json!({ "instances": instances })))
-}
-
-async fn ssh_service_active_runs() -> ApiResult {
-    blocking_api(|| {
-        let active = crate::jobs::ssh::service::active_runs(&Store::open()?)?;
-        Ok(Json(
-            serde_json::to_value(active).map_err(crate::error::Error::from)?,
-        ))
-    })
-    .await
 }
 
 #[derive(Deserialize, Serialize)]
@@ -6070,55 +5982,6 @@ fn spawn_claude_auth_monitor(
     });
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct EnvQuery {
-    project_id: Option<String>,
-}
-
-fn env_settings_json(project_id: Option<&str>) -> Result<Value> {
-    let store = Store::open()?;
-    let descriptions = store.env_descriptions()?;
-    let row = |key: &str, value: &str, description: Option<&String>| {
-        let plain = crate::local::trackio::plain_value(key, value);
-        json!({
-            "key": key,
-            "maskedValue": mask_token(plain.as_deref().unwrap_or(value)),
-            "value": plain,
-            "description": description,
-            "inProcessEnv": std::env::var_os(key).is_some(),
-        })
-    };
-    let vars: Vec<Value> = crate::config::list_synced_env()
-        .iter()
-        .map(|(key, value)| row(key, value, descriptions.get(key)))
-        .collect();
-    let mut body = json!({ "vars": vars });
-    if let Some(project_id) = project_id {
-        body["projectVars"] = store
-            .project_env(project_id)?
-            .iter()
-            .map(|var| row(&var.key, &var.value, var.description.as_ref()))
-            .collect();
-    }
-    Ok(body)
-}
-
-async fn env_settings(Query(scope): Query<EnvQuery>) -> ApiResult {
-    tokio::task::spawn_blocking(move || Ok(Json(env_settings_json(scope.project_id.as_deref())?)))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))?
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SetEnvVarReq {
-    key: String,
-    value: Option<String>,
-    description: Option<String>,
-    project_id: Option<String>,
-}
-
 fn valid_env_key(key: &str) -> bool {
     !key.is_empty()
         && !key.starts_with(|c: char| c.is_ascii_digit())
@@ -6136,106 +5999,6 @@ pub(super) fn env_key_error(key: &str) -> Option<String> {
     })
 }
 
-async fn set_env_var(State(state): State<AppState>, Json(req): Json<SetEnvVarReq>) -> ApiResult {
-    let key = req.key.trim().to_string();
-    if let Some(error) = env_key_error(&key) {
-        return Err(bad_request(error));
-    }
-    let value = req.value.map(|value| value.trim().to_string());
-    if value.as_deref() == Some("") {
-        return Err(bad_request("value is required"));
-    }
-    if value.is_none() && req.description.is_none() {
-        return Err(bad_request("give a value, a description, or both"));
-    }
-
-    let rechecks = req.project_id.is_none() && value.is_some();
-    let response = tokio::task::spawn_blocking(move || -> ApiResult {
-        let store = Store::open()?;
-        let project = req.project_id.as_deref();
-        if let Some(project) = project {
-            local::resolve::resolve_project(&store, project)?;
-        }
-        let saved = match project {
-            Some(project) => store.project_env(project)?.iter().any(|var| var.key == key),
-            None => crate::config::synced_env_var(&key).is_some(),
-        };
-        if value.is_none() && !saved {
-            return Err(bad_request(format!("{key} has no value to describe yet")));
-        }
-        if let Some(value) = &value {
-            match project {
-                Some(project) => store.set_project_env(project, &key, value)?,
-                None => crate::config::write_synced_env_var(&key, value)?,
-            }
-        }
-        if let Some(description) = &req.description {
-            store.describe_env(project, &key, description, false)?;
-        }
-        Ok(Json(env_settings_json(project)?))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
-    if rechecks {
-        recheck_opencode(&state).await;
-    }
-    Ok(response)
-}
-
-async fn delete_env_var(
-    State(state): State<AppState>,
-    Path(key): Path<String>,
-    Query(scope): Query<EnvQuery>,
-) -> ApiResult {
-    if !valid_env_key(&key) {
-        return Err(bad_request("invalid key"));
-    }
-
-    let rechecks = scope.project_id.is_none();
-    let response = tokio::task::spawn_blocking(move || -> ApiResult {
-        let store = Store::open()?;
-        let project = scope.project_id.as_deref();
-        match project {
-            Some(project) => store.delete_project_env(project, &key)?,
-            None => {
-                crate::config::remove_synced_env_var(&key)?;
-                store.describe_env(None, &key, "", false)?;
-            }
-        }
-        Ok(Json(env_settings_json(project)?))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
-    if rechecks {
-        recheck_opencode(&state).await;
-    }
-    Ok(response)
-}
-
-fn data_dir_json() -> Value {
-    use crate::store::DataDirSource;
-    let current = crate::store::data_dir();
-    let default = crate::store::default_data_dir();
-    let source = crate::store::data_dir_source();
-    json!({
-        "current": current.to_string_lossy(),
-        "defaultPath": default.to_string_lossy(),
-        "isDefault": matches!(source, DataDirSource::Xdg | DataDirSource::Default),
-        "source": source,
-    })
-}
-
-async fn data_dir_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| Ok(Json(data_dir_json())))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("data-dir task failed: {e}")))?
-}
-
-#[derive(Deserialize)]
-struct DataDirReq {
-    path: String,
-}
-
 fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
     if crate::store::data_dir_source() == crate::store::DataDirSource::Env {
         return Err(ApiError(
@@ -6246,288 +6009,6 @@ fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
         ));
     }
     Ok(())
-}
-
-async fn validate_data_dir(Json(req): Json<DataDirReq>) -> ApiResult {
-    use crate::local::datadir::TargetIntent;
-    let path = req.path.trim().to_string();
-    if path.is_empty() {
-        return Err(bad_request("path is required"));
-    }
-    tokio::task::spawn_blocking(move || {
-        match crate::local::datadir::validate_target(
-            std::path::Path::new(&path),
-            TargetIntent::Move,
-        ) {
-            Ok(report) => Ok(Json(json!({
-                "ok": true,
-                "treeBytes": report.tree_bytes,
-                "freeBytes": report.free_bytes,
-                "sameFilesystem": report.same_filesystem,
-            }))),
-            Err(e) => Ok(Json(json!({ "ok": false, "error": e.to_string() }))),
-        }
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("validate task failed: {e}")))?
-}
-
-async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>) -> ApiResult {
-    use crate::local::datadir::TargetIntent;
-    reject_if_moving(&state)?;
-    ensure_not_env_forced()?;
-    let path = req.path.trim().to_string();
-    if path.is_empty() {
-        return Err(bad_request("path is required"));
-    }
-    let validate_path = path.clone();
-    tokio::task::spawn_blocking(move || {
-        crate::local::datadir::validate_target(
-            std::path::Path::new(&validate_path),
-            TargetIntent::Set,
-        )
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("validate task failed: {e}")))?
-    .map_err(bad_request)?;
-
-    let lock_path = std::path::PathBuf::from(&path);
-    let next_lock = tokio::task::spawn_blocking(move || DashboardLock::acquire(&lock_path))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("dashboard lock task failed: {e}")))?
-        .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
-
-    state.chat.shutdown_harnesses().await;
-    tokio::task::spawn_blocking(move || crate::config::set_settings_data_dir(Some(path)))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
-    state.dashboard_locks.lock().unwrap().push(next_lock);
-    state.chat.shutdown_harnesses().await;
-    state.reopen.store(true, Ordering::SeqCst);
-    state.restart.notify_one();
-    Ok(Json(data_dir_json()))
-}
-
-async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>) -> Response {
-    use crate::local::datadir::TargetIntent;
-    use std::sync::atomic::Ordering;
-
-    if let Err(e) = ensure_not_env_forced() {
-        return e.into_response();
-    }
-    let path = req.path.trim().to_string();
-    if path.is_empty() {
-        return bad_request("path is required").into_response();
-    }
-
-    if state
-        .data_dir_move_in_progress
-        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-        .is_err()
-    {
-        return ApiError(
-            StatusCode::CONFLICT,
-            "A data-directory move is already in progress.".into(),
-        )
-        .into_response();
-    }
-
-    let release = |state: &AppState| {
-        state
-            .data_dir_move_in_progress
-            .store(false, Ordering::SeqCst);
-    };
-
-    let data_dir_guard = state.data_dir_gate.clone().lock_owned().await;
-    let source_data_dir = crate::store::data_dir();
-    let move_token = uuid::Uuid::new_v4().to_string();
-    if let Err(error) = crate::jobs::ssh::service::shutdown_idle().await {
-        release(&state);
-        return ApiError(StatusCode::CONFLICT, error.to_string()).into_response();
-    }
-    let (move_store, move_lock) = match Store::open().and_then(|store| {
-        let lock = crate::store::acquire_data_dir_move_lock()?;
-        Ok((store, lock))
-    }) {
-        Ok(claim) => claim,
-        Err(_) => {
-            release(&state);
-            return ApiError(
-                StatusCode::CONFLICT,
-                "Another dashboard is moving or cleaning up the data directory; retry shortly."
-                    .into(),
-            )
-            .into_response();
-        }
-    };
-    let move_claimed = move_store
-        .claim_data_dir_move(&move_token, &state.chat.held_turn_leases())
-        .unwrap_or(false);
-    if !move_claimed {
-        release(&state);
-        return ApiError(
-            StatusCode::CONFLICT,
-            "Can't move while another dashboard has an active chat turn or storage move.".into(),
-        )
-        .into_response();
-    }
-
-    let release_move_claim = |token: &str| {
-        if let Ok(store) = Store::open() {
-            let _ = store.release_data_dir_move(token);
-        }
-    };
-
-    let busy = state.chat.busy_sessions().await;
-    let active_runs = tokio::task::spawn_blocking(active_run_count)
-        .await
-        .unwrap_or(0);
-    let active_operations = state.project_lifecycle.operation_count();
-    if !busy.is_empty() || active_runs > 0 || active_operations > 0 {
-        release_move_claim(&move_token);
-        release(&state);
-        return ApiError(
-            StatusCode::CONFLICT,
-            format!(
-                "Can't move while work is in progress ({} active chat turn(s), \
-                 {active_runs} active run(s), {active_operations} project operation(s)). \
-                 Finish or stop them, then retry.",
-                busy.len()
-            ),
-        )
-        .into_response();
-    }
-
-    let entries = match crate::keep::entries() {
-        Ok(entries) => entries,
-        Err(error) => {
-            release_move_claim(&move_token);
-            release(&state);
-            return ApiError::from(error).into_response();
-        }
-    };
-    let terminals = entries
-        .into_iter()
-        .filter(|entry| {
-            use crate::keep::{Liveness, Owner, Record};
-            entry.liveness != Liveness::Dead
-                && matches!(
-                    entry.owner,
-                    Record::Known(Owner::Terminal { .. }) | Record::Unreadable
-                )
-        })
-        .count();
-    if terminals > 0 {
-        release_move_claim(&move_token);
-        release(&state);
-        return ApiError(
-            StatusCode::CONFLICT,
-            format!(
-                "Can't move while project terminals are open ({terminals} open). \
-                 Close them, then retry."
-            ),
-        )
-        .into_response();
-    }
-
-    let vpath = path.clone();
-    let validated = tokio::task::spawn_blocking(move || {
-        crate::local::datadir::validate_target(std::path::Path::new(&vpath), TargetIntent::Move)
-    })
-    .await;
-    match validated {
-        Ok(Ok(_)) => {}
-        Ok(Err(e)) => {
-            release_move_claim(&move_token);
-            release(&state);
-            return bad_request(e).into_response();
-        }
-        Err(e) => {
-            release_move_claim(&move_token);
-            release(&state);
-            return ApiError::from(anyhow!("validate task failed: {e}")).into_response();
-        }
-    }
-
-    let lock_target = std::path::PathBuf::from(&path);
-    let next_lock = match tokio::task::spawn_blocking(move || DashboardLock::acquire(&lock_target))
-        .await
-    {
-        Ok(Ok(lock)) => lock,
-        Ok(Err(error)) => {
-            release_move_claim(&move_token);
-            release(&state);
-            return ApiError(StatusCode::CONFLICT, error.to_string()).into_response();
-        }
-        Err(error) => {
-            release_move_claim(&move_token);
-            release(&state);
-            return ApiError::from(anyhow!("dashboard lock task failed: {error}")).into_response();
-        }
-    };
-
-    let chat = state.chat.clone();
-    chat.shutdown_harnesses().await;
-    local::chat::stop_kept(
-        |owner| !matches!(owner, Some(crate::keep::Owner::Terminal { .. })),
-        "the data directory moved",
-    )
-    .await;
-
-    let flag = state.data_dir_move_in_progress.clone();
-    let dashboard_locks = state.dashboard_locks.clone();
-    let (restart, reopen) = (state.restart.clone(), state.reopen.clone());
-    let target = std::path::PathBuf::from(path);
-    tokio::spawn(async move {
-        let _data_dir_guard = data_dir_guard;
-        let _move_lock = move_lock;
-        use crate::local::datadir::MoveProgress;
-        let chat_for_progress = chat.clone();
-        let last = std::sync::Mutex::new(0i64);
-        let on_progress = move |p: MoveProgress| {
-            let now = crate::store::now_ms();
-            let mut guard = last.lock().unwrap();
-            let is_edge = p.copied_bytes == 0 || p.copied_bytes >= p.total_bytes;
-            if is_edge || now - *guard >= 120 {
-                *guard = now;
-                chat_for_progress.emit_event(UiEvent::DataDirMoveProgress(json!(p)));
-            }
-        };
-        let target_for_move = target.clone();
-        let result = tokio::task::spawn_blocking(move || {
-            crate::local::datadir::move_data_dir(target_for_move, on_progress)
-        })
-        .await;
-
-        match result {
-            Ok(Ok(outcome)) => {
-                dashboard_locks.lock().unwrap().push(next_lock);
-                chat.shutdown_harnesses().await;
-                chat.emit_event(UiEvent::DataDirMoveDone(json!(outcome)));
-                reopen.store(true, Ordering::SeqCst);
-            }
-            Ok(Err(e)) => chat.emit_event(UiEvent::DataDirMoveError {
-                error: e.to_string(),
-            }),
-            Err(e) => chat.emit_event(UiEvent::DataDirMoveError {
-                error: format!("move task panicked: {e}"),
-            }),
-        }
-        if source_data_dir.exists() {
-            if let Ok(store) = Store::open_at(source_data_dir) {
-                let _ = store.release_data_dir_move(&move_token);
-            }
-        }
-        if let Ok(store) = Store::open() {
-            let _ = store.release_data_dir_move(&move_token);
-        }
-        flag.store(false, Ordering::SeqCst);
-        if reopen.load(Ordering::SeqCst) {
-            restart.notify_one();
-        }
-    });
-
-    (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
 }
 
 fn active_run_count() -> usize {
@@ -6570,16 +6051,6 @@ fn reject_if_stopping(state: &AppState) -> std::result::Result<(), ApiError> {
     Ok(())
 }
 
-async fn run_engine_settings() -> ApiResult {
-    Ok(Json(json!({"enabled": true, "forcedBy": null})))
-}
-
-async fn set_run_engine() -> ApiResult {
-    Err(bad_request(
-        "Every build now uses the new experiment engine; update this app to remove the switch.",
-    ))
-}
-
 fn git_out(args: &[&str]) -> Option<String> {
     let out = local::git::git_command().args(args).output().ok()?;
     if !out.status.success() {
@@ -6587,113 +6058,6 @@ fn git_out(args: &[&str]) -> Option<String> {
     }
     let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
     (!s.is_empty()).then_some(s)
-}
-
-fn git_settings_json(github_status: local::github::Status) -> Value {
-    json!({
-        "gitVersion": git_out(&["--version"]),
-        "userName": git_out(&["config", "--global", "user.name"]),
-        "userEmail": git_out(&["config", "--global", "user.email"]),
-        "ghInstalled": github_status.installed,
-        "githubAuthenticated": github_status.authenticated,
-    })
-}
-
-fn project_defaults_json(github_status: local::github::Status) -> Value {
-    json!({
-        "githubForNewProjects": crate::config::github_for_new_projects(),
-        "githubDefaultPromptSeen": crate::config::github_default_prompt_seen(),
-        "ghInstalled": github_status.installed,
-        "githubAuthenticated": github_status.authenticated,
-    })
-}
-
-async fn project_defaults() -> ApiResult {
-    Ok(Json(project_defaults_json(local::github::status().await)))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SetProjectDefaultsReq {
-    github_for_new_projects: bool,
-    #[serde(default)]
-    github_default_prompt_seen: Option<bool>,
-}
-
-async fn set_project_defaults(Json(req): Json<SetProjectDefaultsReq>) -> ApiResult {
-    let github_status = local::github::status().await;
-    if req.github_for_new_projects && !github_status.authenticated {
-        return Err(bad_request(
-            "Connect GitHub before enabling it by default for new projects.",
-        ));
-    }
-    crate::config::set_github_for_new_projects(req.github_for_new_projects)?;
-    if let Some(seen) = req.github_default_prompt_seen {
-        crate::config::set_github_default_prompt_seen(seen)?;
-    }
-    Ok(Json(project_defaults_json(github_status)))
-}
-
-async fn git_settings() -> ApiResult {
-    let github_status = local::github::status().await;
-    tokio::task::spawn_blocking(move || Ok(Json(git_settings_json(github_status))))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("git task failed: {e}")))?
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SetGitSettingsReq {
-    user_name: Option<String>,
-    user_email: Option<String>,
-}
-
-async fn set_git_settings(Json(req): Json<SetGitSettingsReq>) -> ApiResult {
-    let name = req.user_name.map(|s| s.trim().to_string());
-    let email = req.user_email.map(|s| s.trim().to_string());
-    if name.as_deref().is_none_or(str::is_empty) && email.as_deref().is_none_or(str::is_empty) {
-        return Err(bad_request(
-            "nothing to update: pass userName and/or userEmail",
-        ));
-    }
-    let github_status = local::github::status().await;
-    tokio::task::spawn_blocking(move || {
-        for (key, value) in [("user.name", name), ("user.email", email)] {
-            if let Some(v) = value.filter(|v| !v.is_empty()) {
-                let ok = local::git::git_command()
-                    .args(["config", "--global", key, &v])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
-                if !ok {
-                    return Err(bad_request(format!("git config --global {key} failed")));
-                }
-            }
-        }
-        Ok(Json(git_settings_json(github_status)))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("git task failed: {e}")))?
-}
-
-fn telemetry_settings_json() -> Value {
-    let preference_enabled = crate::telemetry::preference_enabled();
-    match crate::telemetry::effective_disabled_reason() {
-        None => {
-            json!({ "enabled": true, "preferenceEnabled": preference_enabled, "locked": false, "reason": null })
-        }
-        Some(r) => {
-            let reason = r.as_str();
-            let locked = !matches!(r, crate::telemetry::DisabledReason::Persisted);
-            json!({ "enabled": false, "preferenceEnabled": preference_enabled, "locked": locked, "reason": reason })
-        }
-    }
-}
-
-async fn telemetry_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| Ok(Json(telemetry_settings_json())))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("telemetry task failed: {e}")))?
 }
 
 #[derive(Deserialize)]
@@ -6785,46 +6149,6 @@ async fn record_ui_event(Json(req): Json<UiEventReq>) -> ApiResult {
         _ => return Ok(Json(json!({ "ok": false }))),
     }
     Ok(Json(json!({ "ok": true })))
-}
-
-#[derive(Deserialize)]
-struct SetTelemetryReq {
-    enabled: bool,
-}
-
-async fn set_telemetry_settings(Json(req): Json<SetTelemetryReq>) -> ApiResult {
-    let enabled = req.enabled;
-    crate::telemetry::record_consent(enabled).await;
-    tokio::task::spawn_blocking(move || {
-        crate::telemetry::set_persisted_disabled(!enabled)
-            .map_err(|e| ApiError::from(anyhow!("could not save telemetry setting: {e}")))?;
-        Ok(Json(telemetry_settings_json()))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("telemetry task failed: {e}")))?
-}
-
-async fn bug_report_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| {
-        let linear = crate::config::linear_bug_reports().map_err(ApiError::from)?;
-        Ok(Json(json!({ "linear": linear })))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("bug report settings task failed: {e}")))?
-}
-
-#[derive(Deserialize)]
-struct SetBugReportsReq {
-    linear: bool,
-}
-
-async fn set_bug_report_settings(Json(req): Json<SetBugReportsReq>) -> ApiResult {
-    tokio::task::spawn_blocking(move || {
-        crate::config::set_linear_bug_reports(req.linear).map_err(ApiError::from)?;
-        Ok(Json(json!({ "linear": req.linear })))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("bug report settings task failed: {e}")))?
 }
 
 #[derive(Deserialize)]
@@ -7015,81 +6339,6 @@ async fn install_cli(Json(req): Json<InstallCliReq>) -> ApiResult {
     })))
 }
 
-fn profile_settings_json() -> Value {
-    json!(crate::telemetry::load_profile())
-}
-
-async fn profile_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| Ok(Json(profile_settings_json())))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))?
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SetProfileReq {
-    #[serde(default)]
-    research_areas: Vec<String>,
-    #[serde(default)]
-    other_area: Option<String>,
-    #[serde(default)]
-    background: Option<String>,
-    #[serde(default)]
-    papers: Vec<crate::telemetry::ProfilePaper>,
-}
-
-fn profile_settings_update(
-    req: SetProfileReq,
-    current: crate::telemetry::ResearchProfile,
-) -> std::result::Result<crate::telemetry::ResearchProfile, ApiError> {
-    if req.research_areas.is_empty() {
-        Ok(crate::telemetry::ResearchProfile {
-            research_areas: current.research_areas,
-            other_area: current.other_area,
-            background: req.background.filter(|value| !value.trim().is_empty()),
-            papers: req.papers,
-        })
-    } else {
-        normalize_research_profile(
-            req.research_areas,
-            req.other_area,
-            req.background,
-            req.papers,
-        )
-    }
-}
-
-async fn set_profile_settings(Json(req): Json<SetProfileReq>) -> ApiResult {
-    let profile = profile_settings_update(req, crate::telemetry::load_profile())?;
-    tokio::task::spawn_blocking(move || {
-        crate::telemetry::set_profile(profile)
-            .map_err(|e| ApiError::from(anyhow!("could not save profile: {e}")))?;
-        Ok(Json(profile_settings_json()))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))?
-}
-
-async fn ui_state(State(state): State<AppState>) -> ApiResult {
-    let mut preferences = Store::open()?.ui_state()?;
-    if let Some(selection) = preferences.preferred_agent.as_mut() {
-        if selection
-            .model
-            .as_deref()
-            .is_none_or(|model| !local::harness::concrete_model(model))
-        {
-            if let Some((_, catalog)) = state.harnesses.lock().await.as_ref() {
-                selection.model = local::harness::catalog_default(
-                    catalog,
-                    &selection.harness,
-                    selection.profile.as_deref(),
-                );
-            }
-        }
-    }
-    Ok(Json(json!(preferences)))
-}
-
 async fn project_ui_state(Path(id): Path<String>) -> ApiResult {
     tokio::task::spawn_blocking(move || -> ApiResult {
         let store = Store::open()?;
@@ -7117,33 +6366,7 @@ async fn set_project_ui_state(
     .map_err(|error| ApiError::from(anyhow!("workspace task failed: {error}")))?
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct SetUiStateReq {
-    #[serde(default)]
-    tour_completed: Option<bool>,
-    #[serde(default)]
-    preferred_agent: Option<StoredAgentSelectionReq>,
-    workspace: Option<GlobalWorkspaceState>,
-    nested_delegation: Option<bool>,
-    opencode_free_models: Option<bool>,
-    opencode_review_model: Option<String>,
-    favorite_models: Option<Vec<String>>,
-    hidden_models: Option<Vec<String>>,
-    hidden_agents: Option<Vec<String>>,
-    model_section_order: Option<Vec<String>>,
-    collapsed_model_sections: Option<Vec<String>>,
-    model_sightings: Option<Value>,
-    run_banner: Option<String>,
-    run_watching: Option<bool>,
-    status_for_new_chats: Option<bool>,
-    seen_nudges: Option<Vec<String>>,
-    #[serde(default, deserialize_with = "double_option")]
-    machine_icon: Option<Option<Value>>,
-    machine_names: Option<BTreeMap<String, String>>,
-}
-
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct StoredAgentSelectionReq {
     profile: Option<String>,
@@ -7186,149 +6409,6 @@ fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAg
     })
 }
 
-async fn set_ui_state(
-    State(state): State<AppState>,
-    Json(mut req): Json<SetUiStateReq>,
-) -> ApiResult {
-    let run_banner = req
-        .run_banner
-        .as_deref()
-        .map(|level| {
-            crate::store::RunBannerLevel::parse(level)
-                .ok_or_else(|| bad_request("Choose line or strip for the run banner."))
-        })
-        .transpose()?;
-    if let Some(selection) = req.preferred_agent.as_mut() {
-        selection.model = selected_chat_model(
-            &state,
-            &selection.harness,
-            selection.profile.as_deref(),
-            selection.model.as_deref(),
-        )
-        .await
-        .map_err(bad_request)?;
-    }
-    if let Some(workspace) = &req.workspace {
-        workspace.validate().map_err(bad_request)?;
-    }
-    if let Some(Some(icon)) = &req.machine_icon {
-        local::agent_profiles::validate_icon(icon).map_err(bad_request)?;
-    }
-    if req.machine_names.as_ref().is_some_and(|names| {
-        names.len() > 500
-            || names.iter().any(|(machine, name)| {
-                machine.trim().is_empty()
-                    || machine.len() > 300
-                    || name.trim().is_empty()
-                    || name.trim() != name
-                    || name.chars().count() > 80
-            })
-    }) {
-        return Err(bad_request(
-            "Machine names must be up to 80 characters, without spaces at either end",
-        ));
-    }
-    let review_model = req
-        .opencode_review_model
-        .take()
-        .map(|model| model.trim().to_owned());
-    if review_model.as_deref().is_some_and(|model| {
-        !model.is_empty()
-            && (model.len() > 200
-                || model
-                    .split_once('/')
-                    .is_none_or(|(provider, id)| provider.is_empty() || id.is_empty()))
-    }) {
-        return Err(bad_request(
-            "The Auto reviewer must be a model in provider/model form",
-        ));
-    }
-    let switched = req.hidden_agents.is_some();
-    for (list, entries, chars, name) in [
-        (&req.favorite_models, 500, 200, "Favorite models"),
-        (&req.hidden_models, 2000, 200, "Hidden models"),
-        (&req.hidden_agents, 2000, 200, "Hidden agents"),
-        (&req.model_section_order, 200, 80, "Model sections"),
-        (&req.collapsed_model_sections, 200, 80, "Collapsed sections"),
-        (&req.seen_nudges, 200, 64, "Seen nudges"),
-    ] {
-        if list.as_ref().is_some_and(|list| {
-            list.len() > entries
-                || list
-                    .iter()
-                    .any(|item| item.trim().is_empty() || item.len() > chars)
-        }) {
-            return Err(bad_request(format!(
-                "{name} must be up to {entries} names of up to {chars} characters"
-            )));
-        }
-    }
-    if req
-        .model_sightings
-        .as_ref()
-        .is_some_and(|sightings| !sightings.is_object() || sightings.to_string().len() > 512 * 1024)
-    {
-        return Err(bad_request(
-            "Model sightings must be a JSON object of up to 512 KiB",
-        ));
-    }
-    let saved = tokio::task::spawn_blocking(move || -> Result<Json<Value>> {
-        let store = Store::open()?;
-        let selection = req
-            .preferred_agent
-            .map(stored_agent_selection)
-            .transpose()?;
-        let list = |list: Option<Vec<String>>| list.map(serde_json::to_value).transpose();
-        store.update_ui_state(&UiStateChanges {
-            onboarding_completed: None,
-            tour_completed: req.tour_completed,
-            preferred_agent: selection.map(serde_json::to_value).transpose()?,
-            workspace: req.workspace.map(serde_json::to_value).transpose()?,
-            nested_delegation: req.nested_delegation,
-            opencode_free_models: req.opencode_free_models,
-            opencode_review_model: review_model
-                .map(|model| Some(model).filter(|model| !model.is_empty())),
-            favorite_models: list(req.favorite_models)?,
-            hidden_models: list(req.hidden_models)?,
-            hidden_agents: list(req.hidden_agents)?,
-            model_section_order: list(req.model_section_order)?,
-            collapsed_model_sections: list(req.collapsed_model_sections)?,
-            model_sightings: req.model_sightings,
-            run_banner: run_banner.map(crate::store::RunBannerLevel::as_str),
-            run_watching: req.run_watching,
-            seen_nudges: list(req.seen_nudges)?,
-            status_for_new_chats: req.status_for_new_chats,
-            machine_icon: req.machine_icon,
-            machine_names: req.machine_names.map(serde_json::to_value).transpose()?,
-        })?;
-        Ok(Json(json!(store.ui_state()?)))
-    })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("UI state task failed: {error}")))?
-    .map_err(bad_request)?;
-    if switched {
-        state.chat.emit_event(UiEvent::HarnessCatalog {});
-    }
-    Ok(saved)
-}
-
-fn lit_sources_json() -> Value {
-    let disabled = crate::config::disabled_lit_sources();
-    let enabled = |name: &str| !disabled.iter().any(|d| d == name);
-    json!({
-        "alphaxiv": enabled(crate::LitSource::Alphaxiv.as_str()),
-        "openalex": enabled(crate::LitSource::Openalex.as_str()),
-        "biorxiv": enabled(crate::LitSource::Biorxiv.as_str()),
-        "pubmed": enabled(crate::LitSource::Pubmed.as_str()),
-    })
-}
-
-async fn lit_sources_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| Ok(Json(lit_sources_json())))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
-}
-
 async fn effective_lit_sources(caller: caller::Caller) -> ApiResult {
     blocking_api(move || {
         let store = Store::open()?;
@@ -7341,35 +6421,6 @@ async fn effective_lit_sources(caller: caller::Caller) -> ApiResult {
         Ok(Json(json!({ "disabledLitSources": disabled })))
     })
     .await
-}
-
-#[derive(Deserialize)]
-struct SetLitSourcesReq {
-    alphaxiv: bool,
-    openalex: bool,
-    biorxiv: bool,
-    pubmed: bool,
-}
-
-async fn set_lit_sources_settings(Json(req): Json<SetLitSourcesReq>) -> ApiResult {
-    tokio::task::spawn_blocking(move || {
-        let mut disabled = Vec::new();
-        for (enabled, source) in [
-            (req.alphaxiv, crate::LitSource::Alphaxiv),
-            (req.openalex, crate::LitSource::Openalex),
-            (req.biorxiv, crate::LitSource::Biorxiv),
-            (req.pubmed, crate::LitSource::Pubmed),
-        ] {
-            if !enabled {
-                disabled.push(source.as_str().to_string());
-            }
-        }
-        crate::telemetry::set_disabled_lit_sources(disabled)
-            .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
-        Ok(Json(lit_sources_json()))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
 }
 
 #[derive(Clone, Copy, Deserialize)]

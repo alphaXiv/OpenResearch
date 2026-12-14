@@ -1,15 +1,92 @@
+export interface ActiveRuns {
+  count: number;
+  runs: unknown[];
+}
+
+export interface AddedHost {
+  host: string;
+}
+
 export type AgentIcon = { color?: AgentIconColor; } & ({ brand: true; } | { glyph: string; } | { emoji: string; } | { image: { type: "image/webp" | "image/png"; data: string; }; });
 
 export type AgentIconColor = "gray" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "indigo" | "purple" | "pink";
+
+export interface BugReportSettings {
+  linear: boolean;
+}
+
+export interface ComputeGpu {
+  index: number;
+  runId: string | null;
+  busy: boolean | null;
+  utilization: number | null;
+  memoryUsedBytes: number | null;
+  memoryTotalBytes: number | null;
+  powerWatts: number | null;
+  temperatureC: number | null;
+}
+
+export interface ComputeGpus {
+  sampledAt: number;
+  machines: ComputeMachine[];
+  gaps: string[];
+  flavors: Record<string, string>;
+}
+
+export interface ComputeMachine {
+  name: string;
+  model: string | null;
+  memoryBytes: number | null;
+  total: number | null;
+  runs: Record<string, number>;
+  others: number | null;
+  gpus: ComputeGpu[];
+}
+
+export interface ContainerCheck {
+  reference: string;
+  ready: boolean;
+  error: string | null;
+}
 
 export interface CreatedProject {
   project: Project;
   githubPublicationError: string | null;
 }
 
+export interface DataDirSettings {
+  current: string;
+  defaultPath: string;
+  isDefault: boolean;
+  source: DataDirSource;
+}
+
+export type DataDirSource = "env" | "config" | "xdg" | "default";
+
+export interface DataDirValidation {
+  ok: boolean;
+  error?: string | null;
+  treeBytes?: number | null;
+  freeBytes?: number | null;
+  sameFilesystem?: boolean | null;
+}
+
 export interface DeletedProject {
   ok: boolean;
   artifactsError?: string | null;
+}
+
+export interface EnvSettings {
+  vars: EnvVar[];
+  projectVars?: EnvVar[] | null;
+}
+
+export interface EnvVar {
+  key: string;
+  maskedValue: string;
+  value: string | null;
+  description: string | null;
+  inProcessEnv: boolean;
 }
 
 export type ErrorBody =
@@ -32,10 +109,95 @@ export interface FileChanged {
   exists: boolean;
 }
 
+export interface GitSettings {
+  gitVersion: string | null;
+  userName: string | null;
+  userEmail: string | null;
+  ghInstalled: boolean;
+  githubAuthenticated: boolean;
+}
+
 export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
+
+export interface HfOrg {
+  name: string;
+  plan: string | null;
+  canPay: boolean | null;
+  role: string | null;
+}
+
+export interface HfSettings {
+  configured: boolean;
+  source: string | null;
+  maskedToken: string | null;
+  validationStatus: string;
+  validationError: string | null;
+  username: string | null;
+  jobsWrite: boolean | null;
+  sourceStaging: boolean | null;
+  sourceStagingError: string | null;
+  namespace: string | null;
+  namespaceSource: string | null;
+  namespaceError: string | null;
+  orgs: HfOrg[];
+}
+
+export interface K8sPreflight {
+  kubectlFound: boolean;
+  reachable: boolean;
+  canCreateJobs: boolean;
+  canPatchJobs: boolean;
+  error?: string | null;
+}
+
+export interface K8sSettings {
+  configured: boolean;
+  contexts: string[];
+  currentContext: string | null;
+  context: string | null;
+  namespace: string;
+  preflight: K8sPreflight;
+}
+
+export interface LitSourcesSettings {
+  alphaxiv: boolean;
+  openalex: boolean;
+  biorxiv: boolean;
+  pubmed: boolean;
+}
+
+export interface LocalGpu {
+  name: string;
+  memMib: number | null;
+}
+
+export interface LocalHardware {
+  hostname: string;
+  os: string;
+  arch: string;
+  chip: string | null;
+  osName: string | null;
+  model: string | null;
+  laptop: boolean;
+  cpuCount: number;
+  memBytes: number | null;
+  gpus: LocalGpu[];
+}
 
 export interface Message {
   error: string;
+}
+
+export interface ModalSettings {
+  tokenConfigured: boolean;
+  tokenSource: string | null;
+  maskedTokenId: string | null;
+  maskedTokenSecret: string | null;
+  processEnv: boolean;
+}
+
+export interface OkReply {
+  ok: boolean;
 }
 
 export interface PageUnavailable {
@@ -44,6 +206,15 @@ export interface PageUnavailable {
   since: number;
   contact: string;
 }
+
+export interface ProcessSample {
+  pid: number;
+  name: string;
+  cpuPercent: number;
+  memBytes: number;
+}
+
+export type ProfilePaper = { paperId: string; title: string | null; };
 
 export interface Project {
   id: string;
@@ -83,6 +254,13 @@ export interface ProjectActivityList {
   activity: ProjectActivity[];
 }
 
+export interface ProjectDefaultsSettings {
+  githubForNewProjects: boolean;
+  githubDefaultPromptSeen: boolean;
+  ghInstalled: boolean;
+  githubAuthenticated: boolean;
+}
+
 export type ProjectIcon =
   | AgentIcon
   | { color?: AgentIconColor; file: string; };
@@ -93,6 +271,141 @@ export interface ProjectList {
 
 export interface ProjectReply {
   project: Project;
+}
+
+export interface PublicNetwork {
+  ip: string;
+  isDatacenter: boolean | null;
+}
+
+export interface RayPreflight {
+  reachable: boolean;
+  address: string;
+  rayVersion: string | null;
+  error: string | null;
+}
+
+export interface RaySettings {
+  address: string | null;
+  resolvedAddress: string;
+  source: string;
+}
+
+export interface ResearchProfile {
+  researchAreas: string[];
+  otherArea: string | null;
+  background: string | null;
+  papers: ProfilePaper[];
+}
+
+export type RunBannerLevel = "line" | "strip";
+
+export interface RunEngineSettings {
+  enabled: boolean;
+  forcedBy: string | null;
+}
+
+export interface SavedModalToken {
+  tokenConfigured: boolean;
+  tokenSource: string;
+  processEnv: boolean;
+  maskedTokenId: string;
+  maskedTokenSecret: string;
+}
+
+export interface SlurmPreflight {
+  reachable: boolean;
+  slurmFound: boolean;
+  toolsFound: boolean;
+  partitions: string[];
+  error: string | null;
+}
+
+export interface SlurmSettings {
+  host: string | null;
+  partition: string | null;
+  account: string | null;
+  qos: string | null;
+  timeLimit: string | null;
+  cpusPerTask: number | null;
+  mem: string | null;
+  remoteRoot: string | null;
+  keepRemoteRuns: boolean;
+  sbatchArgs: string[];
+  requestOneTask: boolean;
+  hosts: unknown[];
+}
+
+export interface SshConfigFile {
+  path: string;
+  content: string;
+}
+
+export interface SshExecutionPreflight {
+  reachable: boolean;
+  toolsFound: boolean;
+  missingTools: string[];
+  error: string | null;
+  testedAt: number;
+  container: ContainerCheck | null;
+}
+
+export interface SshMasterStatus {
+  running: boolean;
+}
+
+export interface SshSettings {
+  hosts: unknown[];
+  defaultHost: string | null;
+}
+
+export interface Started {
+  started: boolean;
+}
+
+export interface StoredAgentSelection {
+  profile: string | null;
+  harness: string;
+  model: string | null;
+  serviceTier: string | null;
+  permissionMode: string | null;
+  reasoningLevel: string | null;
+}
+
+export interface SystemMetrics {
+  cpuPercent: number;
+  cpuCores: number;
+  cpuBrand?: string | null;
+  perCoreCpu?: number[] | null;
+  loadAvg: number[] | null;
+  memUsedBytes: number;
+  memTotalBytes: number;
+  memPercent: number;
+  memCachedBytes?: number | null;
+  memAvailableBytes?: number | null;
+  swapUsedBytes?: number | null;
+  swapTotalBytes?: number | null;
+  diskUsedBytes?: number | null;
+  diskTotalBytes?: number | null;
+  diskReadBytesPerSec?: number | null;
+  diskWriteBytesPerSec?: number | null;
+  processes: ProcessSample[];
+  sampledAt: number;
+}
+
+export interface TelemetrySettings {
+  enabled: boolean;
+  preferenceEnabled: boolean;
+  locked: boolean;
+  reason: string | null;
+}
+
+export type TinkerKeyStatus = "missing" | "valid" | "invalid" | "billingRequired";
+
+export interface TinkerSettings {
+  validationStatus: TinkerKeyStatus;
+  processEnv: boolean;
+  maskedKey: string | null;
 }
 
 export interface TooSoon {
@@ -131,13 +444,81 @@ export type UiEvent =
   | { event: "run.monitor"; data: unknown; }
   | { event: "host.updated"; data: unknown; };
 
+export interface UiState {
+  onboardingCompleted: boolean;
+  tourCompleted: boolean;
+  preferredAgent: StoredAgentSelection | null;
+  workspace: unknown;
+  nestedDelegation: boolean;
+  opencodeFreeModels: boolean;
+  opencodeReviewModel: string | null;
+  favoriteModels: string[];
+  hiddenModels: string[];
+  hiddenAgents: string[];
+  modelSectionOrder: string[];
+  collapsedModelSections: string[];
+  modelSightings: unknown;
+  runBanner: RunBannerLevel;
+  runWatching: boolean;
+  seenNudges: string[];
+  createdAt: number | null;
+  statusForNewChats: boolean;
+  machineIcon: AgentIcon | null;
+  machineNames: Record<string, string>;
+}
+
 export interface Unlisted {
   error: string;
   code: string;
 }
 
+export type VercelPlan = "hobby" | "pro" | "enterprise";
+
+export interface VercelProject {
+  id: string;
+  name: string;
+}
+
+export interface VercelScopes {
+  teams: VercelTeam[];
+  teamId: string;
+  projects: VercelProject[];
+}
+
+export interface VercelSettings {
+  configured: boolean;
+  processEnv: boolean;
+  oidc: boolean;
+  maskedToken: string | null;
+  projectId: string | null;
+  scopes: VercelScopes | null;
+  error: string | null;
+}
+
+export interface VercelTeam {
+  id: string;
+  name: string;
+  plan: VercelPlan | null;
+}
+
+export interface AddSshHostReq {
+  command: string;
+}
+
+export interface DataDirReq {
+  path: string;
+}
+
 export interface DeleteProjectQuery {
   deleteArtifacts?: boolean;
+}
+
+export interface EnvQuery {
+  projectId?: string | null;
+}
+
+export interface GpusQuery {
+  backend: string;
 }
 
 export interface NewProject {
@@ -155,6 +536,8 @@ export interface NewProject {
   starterAgent?: StarterAgent | null;
 }
 
+export type ProfilePaperInput = { paperId: string; title?: string | null; };
+
 export type ProjectCreationMode = "blank" | "folder" | "paper";
 
 export interface ProjectEdit {
@@ -163,10 +546,149 @@ export interface ProjectEdit {
   icon?: ProjectIcon | null;
 }
 
+export interface RayPreflightReq {
+  address?: string | null;
+}
+
+export interface SaveSshConfigReq {
+  content: string;
+  previousContent: string;
+}
+
+export interface SaveSshDefaultReq {
+  host?: string | null;
+}
+
+export interface SaveSshSettingsReq {
+  host: string;
+  container?: string | null;
+  remoteRoot?: string | null;
+  keepRemoteRuns?: boolean | null;
+}
+
+export interface SetEnvVarReq {
+  key: string;
+  value?: string | null;
+  description?: string | null;
+  projectId?: string | null;
+}
+
+export interface SetGitSettingsReq {
+  userName?: string | null;
+  userEmail?: string | null;
+}
+
+export interface SetHfNamespaceReq {
+  namespace?: string | null;
+}
+
+export interface SetHfTokenReq {
+  token: string;
+}
+
+export interface SetK8sSettingsReq {
+  context?: string | null;
+  namespace?: string | null;
+}
+
+export interface SetModalTokenReq {
+  tokenId: string;
+  tokenSecret: string;
+}
+
+export interface SetProfileReq {
+  researchAreas?: string[];
+  otherArea?: string | null;
+  background?: string | null;
+  papers?: ProfilePaperInput[];
+}
+
+export interface SetProjectDefaultsReq {
+  githubForNewProjects: boolean;
+  githubDefaultPromptSeen?: boolean | null;
+}
+
+export interface SetRaySettingsReq {
+  address?: string | null;
+}
+
+export interface SetSlurmSettingsReq {
+  host?: string | null;
+  partition?: string | null;
+  account?: string | null;
+  qos?: string | null;
+  timeLimit?: string | null;
+  cpusPerTask?: number | null;
+  mem?: string | null;
+  remoteRoot?: string | null;
+  keepRemoteRuns?: boolean | null;
+  sbatchArgs?: string[] | null;
+  requestOneTask?: boolean | null;
+}
+
+export interface SetTelemetryReq {
+  enabled: boolean;
+}
+
+export interface SetTinkerKeyReq {
+  key: string;
+}
+
+export interface SetUiStateReq {
+  tourCompleted?: boolean | null;
+  preferredAgent?: StoredAgentSelectionReq | null;
+  workspace?: unknown;
+  nestedDelegation?: boolean | null;
+  opencodeFreeModels?: boolean | null;
+  opencodeReviewModel?: string | null;
+  favoriteModels?: string[] | null;
+  hiddenModels?: string[] | null;
+  hiddenAgents?: string[] | null;
+  modelSectionOrder?: string[] | null;
+  collapsedModelSections?: string[] | null;
+  modelSightings?: unknown;
+  runBanner?: string | null;
+  runWatching?: boolean | null;
+  statusForNewChats?: boolean | null;
+  seenNudges?: string[] | null;
+  machineIcon?: AgentIcon | null;
+  machineNames?: Record<string, string> | null;
+}
+
+export interface SetVercelReq {
+  token?: string | null;
+  teamId: string;
+  projectId?: string | null;
+  newProject?: string | null;
+}
+
+export interface SlurmPreflightReq {
+  host: string;
+}
+
+export interface SshPreflightReq {
+  host: string;
+  container?: string | null;
+}
+
 export interface StarterAgent {
   profile?: string | null;
   harness: string;
   model?: string | null;
+}
+
+export interface StoredAgentSelectionReq {
+  profile?: string | null;
+  harness: string;
+  model?: string | null;
+  serviceTier?: string | null;
+  permissionMode?: string | null;
+  reasoningLevel?: string | null;
+}
+
+export interface VercelScopesReq {
+  token?: string | null;
+  teamId?: string | null;
 }
 
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -183,6 +705,40 @@ function query(input: object) {
 
 export function commands(send: Send) {
   return {
+    compute: {
+      addSshHost: (input: AddSshHostReq, signal?: AbortSignal) => send<AddedHost>("POST", `/api/settings/ssh/hosts`, input, signal),
+      configure: (backend: string, input: unknown, signal?: AbortSignal) => send<unknown>("POST", `/api/compute/configure/${encodeURIComponent(backend)}`, input, signal),
+      gpus: (input: GpusQuery, signal?: AbortSignal) => send<ComputeGpus>("GET", `/api/compute/gpus${query(input)}`, undefined, signal),
+      hf: (signal?: AbortSignal) => send<HfSettings>("GET", `/api/settings/hf`, undefined, signal),
+      k8s: (signal?: AbortSignal) => send<K8sSettings>("GET", `/api/settings/k8s`, undefined, signal),
+      local: (signal?: AbortSignal) => send<LocalHardware>("GET", `/api/settings/local`, undefined, signal),
+      modal: (signal?: AbortSignal) => send<ModalSettings>("GET", `/api/settings/modal`, undefined, signal),
+      ray: (signal?: AbortSignal) => send<RaySettings>("GET", `/api/settings/ray`, undefined, signal),
+      rayPreflight: (input: RayPreflightReq, signal?: AbortSignal) => send<RayPreflight>("POST", `/api/settings/ray/preflight`, input, signal),
+      removeSshHost: (host: string, signal?: AbortSignal) => send<OkReply>("DELETE", `/api/settings/ssh/hosts/${encodeURIComponent(host)}`, undefined, signal),
+      saveHf: (input: SetHfTokenReq, signal?: AbortSignal) => send<HfSettings>("POST", `/api/settings/hf`, input, signal),
+      saveHfNamespace: (input: SetHfNamespaceReq, signal?: AbortSignal) => send<HfSettings>("POST", `/api/settings/hf/namespace`, input, signal),
+      saveK8s: (input: SetK8sSettingsReq, signal?: AbortSignal) => send<K8sSettings>("POST", `/api/settings/k8s`, input, signal),
+      saveModal: (input: SetModalTokenReq, signal?: AbortSignal) => send<SavedModalToken>("POST", `/api/settings/modal`, input, signal),
+      saveRay: (input: SetRaySettingsReq, signal?: AbortSignal) => send<RaySettings>("POST", `/api/settings/ray`, input, signal),
+      saveSlurm: (input: SetSlurmSettingsReq, signal?: AbortSignal) => send<SlurmSettings>("POST", `/api/settings/slurm`, input, signal),
+      saveSsh: (input: SaveSshSettingsReq, signal?: AbortSignal) => send<OkReply>("POST", `/api/settings/ssh`, input, signal),
+      saveSshConfig: (input: SaveSshConfigReq, signal?: AbortSignal) => send<OkReply>("PUT", `/api/settings/ssh/config`, input, signal),
+      saveTinker: (input: SetTinkerKeyReq, signal?: AbortSignal) => send<TinkerSettings>("POST", `/api/settings/tinker`, input, signal),
+      saveVercel: (input: SetVercelReq, signal?: AbortSignal) => send<VercelSettings>("POST", `/api/settings/vercel`, input, signal),
+      slurm: (signal?: AbortSignal) => send<SlurmSettings>("GET", `/api/settings/slurm`, undefined, signal),
+      slurmPreflight: (input: SlurmPreflightReq, signal?: AbortSignal) => send<SlurmPreflight>("POST", `/api/settings/slurm/preflight`, input, signal),
+      ssh: (signal?: AbortSignal) => send<SshSettings>("GET", `/api/settings/ssh`, undefined, signal),
+      sshConfig: (signal?: AbortSignal) => send<SshConfigFile>("GET", `/api/settings/ssh/config`, undefined, signal),
+      sshDefault: (input: SaveSshDefaultReq, signal?: AbortSignal) => send<OkReply>("POST", `/api/settings/ssh/default`, input, signal),
+      sshMaster: (input: SshPreflightReq, signal?: AbortSignal) => send<SshMasterStatus>("GET", `/api/settings/ssh/master${query(input)}`, undefined, signal),
+      sshPreflight: (input: SshPreflightReq, signal?: AbortSignal) => send<SshExecutionPreflight>("POST", `/api/settings/ssh/preflight`, input, signal),
+      sshServiceActiveRuns: (signal?: AbortSignal) => send<ActiveRuns>("GET", `/api/ssh-service/active-runs`, undefined, signal),
+      systemMetrics: (signal?: AbortSignal) => send<SystemMetrics>("GET", `/api/system/metrics`, undefined, signal),
+      tinker: (signal?: AbortSignal) => send<TinkerSettings>("GET", `/api/settings/tinker`, undefined, signal),
+      vercel: (signal?: AbortSignal) => send<VercelSettings>("GET", `/api/settings/vercel`, undefined, signal),
+      vercelScopes: (input: VercelScopesReq, signal?: AbortSignal) => send<VercelScopes>("POST", `/api/settings/vercel/scopes`, input, signal),
+    },
     projects: {
       activity: (signal?: AbortSignal) => send<ProjectActivityList>("GET", `/api/projects/activity`, undefined, signal),
       create: (input: NewProject, signal?: AbortSignal) => send<CreatedProject>("POST", `/api/projects`, input, signal),
@@ -192,6 +748,32 @@ export function commands(send: Send) {
       open: (id: string, signal?: AbortSignal) => send<ProjectReply>("POST", `/api/projects/${encodeURIComponent(id)}/open`, undefined, signal),
       scratch: (signal?: AbortSignal) => send<ProjectReply>("POST", `/api/projects/scratch`, undefined, signal),
       update: (id: string, input: ProjectEdit, signal?: AbortSignal) => send<ProjectReply>("PATCH", `/api/projects/${encodeURIComponent(id)}`, input, signal),
+    },
+    settings: {
+      bugReports: (signal?: AbortSignal) => send<BugReportSettings>("GET", `/api/settings/bug-reports`, undefined, signal),
+      dataDir: (signal?: AbortSignal) => send<DataDirSettings>("GET", `/api/settings/data-dir`, undefined, signal),
+      deleteEnv: (key: string, input: EnvQuery = {}, signal?: AbortSignal) => send<EnvSettings>("DELETE", `/api/settings/env/${encodeURIComponent(key)}${query(input)}`, undefined, signal),
+      env: (input: EnvQuery = {}, signal?: AbortSignal) => send<EnvSettings>("GET", `/api/settings/env${query(input)}`, undefined, signal),
+      git: (signal?: AbortSignal) => send<GitSettings>("GET", `/api/settings/git`, undefined, signal),
+      litSources: (signal?: AbortSignal) => send<LitSourcesSettings>("GET", `/api/settings/lit-sources`, undefined, signal),
+      moveDataDir: (input: DataDirReq, signal?: AbortSignal) => send<Started>("POST", `/api/settings/data-dir/move`, input, signal),
+      network: (signal?: AbortSignal) => send<PublicNetwork>("GET", `/api/settings/network`, undefined, signal),
+      profile: (signal?: AbortSignal) => send<ResearchProfile>("GET", `/api/settings/profile`, undefined, signal),
+      projects: (signal?: AbortSignal) => send<ProjectDefaultsSettings>("GET", `/api/settings/projects`, undefined, signal),
+      runEngine: (signal?: AbortSignal) => send<RunEngineSettings>("GET", `/api/settings/run-engine`, undefined, signal),
+      setBugReports: (input: BugReportSettings, signal?: AbortSignal) => send<BugReportSettings>("POST", `/api/settings/bug-reports`, input, signal),
+      setDataDir: (input: DataDirReq, signal?: AbortSignal) => send<DataDirSettings>("POST", `/api/settings/data-dir`, input, signal),
+      setEnv: (input: SetEnvVarReq, signal?: AbortSignal) => send<EnvSettings>("POST", `/api/settings/env`, input, signal),
+      setGit: (input: SetGitSettingsReq, signal?: AbortSignal) => send<GitSettings>("POST", `/api/settings/git`, input, signal),
+      setLitSources: (input: LitSourcesSettings, signal?: AbortSignal) => send<LitSourcesSettings>("POST", `/api/settings/lit-sources`, input, signal),
+      setProfile: (input: SetProfileReq, signal?: AbortSignal) => send<ResearchProfile>("POST", `/api/settings/profile`, input, signal),
+      setProjects: (input: SetProjectDefaultsReq, signal?: AbortSignal) => send<ProjectDefaultsSettings>("POST", `/api/settings/projects`, input, signal),
+      setRunEngine: (signal?: AbortSignal) => send<RunEngineSettings>("POST", `/api/settings/run-engine`, undefined, signal),
+      setTelemetry: (input: SetTelemetryReq, signal?: AbortSignal) => send<TelemetrySettings>("POST", `/api/settings/telemetry`, input, signal),
+      setUiState: (input: SetUiStateReq, signal?: AbortSignal) => send<UiState>("POST", `/api/settings/ui-state`, input, signal),
+      telemetry: (signal?: AbortSignal) => send<TelemetrySettings>("GET", `/api/settings/telemetry`, undefined, signal),
+      uiState: (signal?: AbortSignal) => send<UiState>("GET", `/api/settings/ui-state`, undefined, signal),
+      validateDataDir: (input: DataDirReq, signal?: AbortSignal) => send<DataDirValidation>("POST", `/api/settings/data-dir/validate`, input, signal),
     },
   };
 }

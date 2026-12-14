@@ -2,16 +2,15 @@ use std::net::IpAddr;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-use axum::Json;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use super::ApiError;
 use crate::error::anyhow;
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct PublicNetwork {
+pub(crate) struct PublicNetwork {
     ip: IpAddr,
     is_datacenter: Option<bool>,
 }
@@ -23,13 +22,13 @@ struct Lookup {
     is_hosting: Option<bool>,
 }
 
-pub(super) async fn public_network() -> Result<Json<PublicNetwork>, ApiError> {
+pub(super) async fn public_network() -> Result<PublicNetwork, ApiError> {
     static CACHE: LazyLock<Mutex<Option<(Instant, PublicNetwork)>>> =
         LazyLock::new(|| Mutex::new(None));
     let mut cache = CACHE.lock().await;
     if let Some((at, network)) = cache.as_ref() {
         if at.elapsed() < Duration::from_secs(300) {
-            return Ok(Json(network.clone()));
+            return Ok(network.clone());
         }
     }
 
@@ -56,5 +55,5 @@ pub(super) async fn public_network() -> Result<Json<PublicNetwork>, ApiError> {
         is_datacenter: lookup.is_hosting,
     };
     *cache = Some((Instant::now(), network.clone()));
-    Ok(Json(network))
+    Ok(network)
 }

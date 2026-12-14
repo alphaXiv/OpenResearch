@@ -7,8 +7,9 @@ use crate::error::{Context, Result};
 
 const SOURCE_SWEEP_DELAY_MS: i64 = (crate::jobs::ssh::cleanup::SOURCE_IDLE_MINUTES + 1) * 60 * 1000;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "SshPreflight")]
 pub struct SshHostTest {
     #[serde(skip_serializing)]
     pub host: String,

@@ -60,7 +60,7 @@ function hosts(specimen: Specimen): EngineHost[] {
 
 const local = {
   hostname: "workstation", os: "macos", arch: "aarch64", chip: "Apple M3 Max", osName: "macOS 15.2", model: "MacBook Pro",
-  cpuCount: 16, memBytes: 64 * 1024 ** 3, gpus: [],
+  laptop: true, cpuCount: 16, memBytes: 64 * 1024 ** 3, gpus: [],
 } satisfies LocalMachine;
 
 const diff = {

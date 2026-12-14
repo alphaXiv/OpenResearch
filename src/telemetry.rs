@@ -119,7 +119,7 @@ pub(crate) struct Settings {
     unknown: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProfilePaper {
     pub paper_id: String,
@@ -130,7 +130,7 @@ pub(crate) struct ProfilePaper {
     pub unknown: serde_json::Map<String, serde_json::Value>,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ResearchProfile {
     #[serde(default)]
