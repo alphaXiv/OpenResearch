@@ -3,6 +3,7 @@ pub(crate) mod answer;
 pub(crate) mod compaction;
 pub(crate) mod ctx;
 pub(crate) mod env;
+pub mod hooks;
 pub(crate) mod interrupt;
 pub(crate) mod launch;
 pub(crate) mod permissions;
@@ -12,6 +13,7 @@ pub(crate) mod slot;
 pub(crate) mod steer;
 pub(crate) mod subagent;
 pub(crate) mod targets;
+pub mod view;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
@@ -27,15 +29,16 @@ use crate::local::turns::permissions::{GateToken, PendingPermission};
 use crate::local::turns::slot::{SlotHolder, TurnState};
 use crate::local::turns::steer::SteerSink;
 use crate::local::turns::targets::cap_tool_parts;
-use crate::ui_event::UiEvent;
-use agents::api::{SessionEvents, SteerMessage, WireMessage, WirePart};
+use crate::local::turns::view::ChatSessionView;
+use agents::api::{ContextUsage, SessionEvents, SteerMessage, WireMessage, WirePart};
 use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
 use system::error::Result;
 
 pub(crate) struct Turns {
     observer: Weak<dyn TurnObserver>,
     pub(crate) http: reqwest::Client,
-    events: broadcast::Sender<UiEvent>,
+    forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
+    events: broadcast::Sender<TurnEvent>,
     pub(crate) slots: Mutex<HashMap<String, TurnState>>,
     pub(crate) durable_turns: std::sync::Mutex<HashMap<String, String>>,
     pub(crate) exiting: AtomicBool,
@@ -55,13 +58,17 @@ pub(crate) struct Turns {
 }
 
 impl Turns {
-    pub(crate) fn new(observer: Weak<dyn TurnObserver>) -> Self {
+    pub(crate) fn new(
+        observer: Weak<dyn TurnObserver>,
+        forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
+    ) -> Self {
         let (events, _) = broadcast::channel(256);
         Self {
             observer,
             http: system::net::loopback_client()
                 .build()
                 .expect("loopback http client"),
+            forward,
             events,
             slots: Mutex::new(HashMap::new()),
             durable_turns: std::sync::Mutex::new(HashMap::new()),
@@ -88,11 +95,12 @@ impl Turns {
             .expect("the chat host outlives its turns")
     }
 
-    pub(crate) fn subscribe(&self) -> broadcast::Receiver<UiEvent> {
+    pub(crate) fn subscribe(&self) -> broadcast::Receiver<TurnEvent> {
         self.events.subscribe()
     }
 
-    pub(crate) fn emit(&self, event: UiEvent) {
+    pub(crate) fn emit(&self, event: TurnEvent) {
+        (self.forward)(event.clone());
         let _ = self.events.send(event);
     }
 
@@ -101,14 +109,37 @@ impl Turns {
     }
 
     pub(crate) fn emit_busy(&self, session_id: &str, busy: bool, delegator: Option<String>) {
-        self.emit(UiEvent::ChatBusy {
+        self.emit(TurnEvent::ChatBusy {
             session_id: session_id.to_string(),
             busy,
         });
         if let Some(parent) = delegator {
-            self.emit(UiEvent::ChatBackground { session_id: parent });
+            self.emit(TurnEvent::ChatBackground { session_id: parent });
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub enum TurnEvent {
+    ChatSession {
+        session: Box<ChatSessionView>,
+    },
+    ChatMessage {
+        session_id: String,
+        message: WireMessage,
+    },
+    ChatBusy {
+        session_id: String,
+        busy: bool,
+    },
+    ChatBackground {
+        session_id: String,
+    },
+    ChatUsage {
+        session_id: String,
+        usage: Option<ContextUsage>,
+    },
+    UsageChanged {},
 }
 
 #[async_trait::async_trait]
@@ -144,7 +175,7 @@ pub(crate) trait TurnObserver: Send + Sync {
         store: Option<&Store>,
         session: &StoredChatSession,
         busy: bool,
-    ) -> crate::local::chat::ChatSessionView;
+    ) -> ChatSessionView;
     async fn emit_session(&self, session: Option<StoredChatSession>);
     fn turn_text(
         &self,
@@ -155,8 +186,8 @@ pub(crate) trait TurnObserver: Send + Sync {
     fn context_snapshot(&self, session_id: &str, current_turn_id: &str) -> Result<String>;
 }
 
-pub(crate) fn message_event(m: &WireMessage, session_id: &str) -> UiEvent {
-    UiEvent::ChatMessage {
+pub(crate) fn message_event(m: &WireMessage, session_id: &str) -> TurnEvent {
+    TurnEvent::ChatMessage {
         session_id: session_id.to_string(),
         message: m.clone(),
     }

@@ -29,14 +29,19 @@ pub(crate) async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnRe
         });
     };
     if let Some(model) = ctx.model.as_deref().filter(|_| ctx.resume.is_none()) {
-        if let Err(error) = crate::commands::up::model_feed::ensure_offered(model) {
+        if let Err(error) =
+            crate::local::turns::hooks::hooks().and_then(|hooks| hooks.ensure_offered(model))
+        {
             return Err(TurnFailure::adapter(error, ctx.delivery_state));
         }
     }
-    let swarm_answer = match crate::local::swarm::is_swarm_member_session(&ctx.session_id) {
-        Ok(member) => member.then(|| crate::local::swarm::SWARM_MEMBER_NO_BLOCKING_QUESTION.into()),
-        Err(error) => return Err(TurnFailure::adapter(error, ctx.delivery_state)),
-    };
+    let swarm_answer =
+        match crate::local::turns::permissions::is_swarm_member_session(&ctx.session_id) {
+            Ok(member) => member.then(|| {
+                crate::local::turns::permissions::SWARM_MEMBER_NO_BLOCKING_QUESTION.into()
+            }),
+            Err(error) => return Err(TurnFailure::adapter(error, ctx.delivery_state)),
+        };
     let input = TurnInput {
         session_id: ctx.session_id.clone(),
         project_id: ctx.project.id.clone(),
@@ -247,10 +252,10 @@ fn orx_tools(host: &Turns, session_id: &str) -> OrxTools {
         });
     OrxTools {
         mcp,
-        alphaxiv_write_tools: crate::commands::alphaxiv_mcp::WRITE_TOOLS.to_vec(),
-        alphaxiv_read_tools: crate::commands::alphaxiv_mcp::RESEARCH_TOOLS
+        alphaxiv_write_tools: account::alphaxiv::WRITE_TOOLS.to_vec(),
+        alphaxiv_read_tools: account::alphaxiv::RESEARCH_TOOLS
             .iter()
-            .chain(crate::commands::alphaxiv_mcp::LIBRARY_READ_TOOLS)
+            .chain(account::alphaxiv::LIBRARY_READ_TOOLS)
             .copied()
             .collect(),
     }
@@ -454,7 +459,7 @@ impl TurnSink for TurnCtx {
     fn plan_limits_changed(&mut self) {
         let host = self.host.clone();
         agents::usage::observed(&self.harness, self.profile.as_deref(), move || {
-            host.emit(crate::ui_event::UiEvent::UsageChanged {})
+            host.emit(crate::local::turns::TurnEvent::UsageChanged {})
         });
     }
 

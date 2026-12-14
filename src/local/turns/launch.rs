@@ -9,8 +9,8 @@ use crate::local::turns::steer::{SteerReceiver, TurnSettings};
 use crate::local::turns::targets::{
     remove_target_pointer_if_matches, target_event_path, target_event_pointer, target_event_start,
 };
+use crate::local::turns::TurnEvent;
 use crate::local::turns::{sink, Turns};
-use crate::ui_event::UiEvent;
 use agents::api::DeliveryState;
 use store::Store;
 use system::error::Result;
@@ -269,7 +269,9 @@ impl Turns {
             let busy = next != SlotHolder::None;
             if let Some(mut session) = session {
                 session.busy = busy;
-                self.emit(UiEvent::ChatSession { session });
+                self.emit(TurnEvent::ChatSession {
+                    session: Box::new(session),
+                });
             }
             self.emit_busy(session_id, busy, delegator);
             next

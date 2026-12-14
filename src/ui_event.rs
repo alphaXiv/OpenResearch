@@ -3,6 +3,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::local::datadir::{MoveOutcome, MoveProgress};
+use crate::local::turns::TurnEvent;
 use agents::api::{ContextUsage, WireMessage};
 use agents::HarnessAuthState;
 
@@ -112,6 +113,25 @@ pub enum UiEvent {
         session_id: Option<String>,
         paths: Vec<String>,
     },
+}
+
+impl From<TurnEvent> for UiEvent {
+    fn from(event: TurnEvent) -> Self {
+        match event {
+            TurnEvent::ChatSession { session } => UiEvent::ChatSession { session: *session },
+            TurnEvent::ChatMessage {
+                session_id,
+                message,
+            } => UiEvent::ChatMessage {
+                session_id,
+                message,
+            },
+            TurnEvent::ChatBusy { session_id, busy } => UiEvent::ChatBusy { session_id, busy },
+            TurnEvent::ChatBackground { session_id } => UiEvent::ChatBackground { session_id },
+            TurnEvent::ChatUsage { session_id, usage } => UiEvent::ChatUsage { session_id, usage },
+            TurnEvent::UsageChanged {} => UiEvent::UsageChanged {},
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]

@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
 use crate::local::turns::slot::{ActiveTurn, TurnGuard, TurnState};
+use crate::local::turns::TurnEvent;
 use crate::local::turns::{message_event, sink, stored_to_wire, Turns};
-use crate::ui_event::UiEvent;
 use agents::api::{ContextUsage, WireMessage, WirePart};
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
@@ -167,7 +167,7 @@ impl Turns {
                     }
                 }
                 match events.recv().await {
-                    Ok(UiEvent::ChatBusy {
+                    Ok(TurnEvent::ChatBusy {
                         session_id: ended,
                         busy: false,
                     }) if ended == session_id => {}
@@ -229,7 +229,7 @@ impl Turns {
             store.set_chat_session_native_id(session_id, None)?;
             store.clear_chat_session_context_usage(session_id)?;
         }
-        self.emit(UiEvent::ChatUsage {
+        self.emit(TurnEvent::ChatUsage {
             session_id: session_id.to_string(),
             usage: None,
         });
@@ -465,7 +465,7 @@ impl Turns {
             store.set_chat_session_native_id(session_id, None)?;
         }
         store.clear_chat_session_context_usage(session_id)?;
-        self.emit(UiEvent::ChatUsage {
+        self.emit(TurnEvent::ChatUsage {
             session_id: session_id.to_string(),
             usage: None,
         });

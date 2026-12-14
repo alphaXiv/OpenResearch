@@ -12,8 +12,8 @@ use crate::local::turns::targets::{
     attach_target_event, cap_tool_parts, tool_state_signature, TOOL_TARGET_INSPECTION_CAP,
     TOOL_TARGET_SCAN_BYTES,
 };
+use crate::local::turns::TurnEvent;
 use crate::local::turns::{classify_turn_failure, message_event, stored_parts, Turns};
-use crate::ui_event::UiEvent;
 use agents::api::{
     find_part_mut, upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase, Resume,
     SteerMessage, WireMessage, WirePart,
@@ -648,12 +648,12 @@ impl TurnCtx {
                 _ => return,
             }
             if let Ok(Some(session)) = store.get_chat_session(&self.session_id) {
-                self.host.emit(UiEvent::ChatSession {
-                    session: self.host.observer().session_json(
+                self.host.emit(TurnEvent::ChatSession {
+                    session: Box::new(self.host.observer().session_json(
                         Store::open().ok().as_ref(),
                         &session,
                         true,
-                    ),
+                    )),
                 });
             }
         }
@@ -702,7 +702,7 @@ impl TurnCtx {
             });
         }
         self.context_usage = Some(usage.clone());
-        self.host.emit(UiEvent::ChatUsage {
+        self.host.emit(TurnEvent::ChatUsage {
             session_id: self.session_id.to_string(),
             usage: Some(usage),
         });
@@ -1071,12 +1071,12 @@ impl TurnCtx {
         });
         if asking != self.asking {
             if let Some(session) = store.get_chat_session(&self.session_id)? {
-                self.host.emit(UiEvent::ChatSession {
-                    session: self.host.observer().session_json(
+                self.host.emit(TurnEvent::ChatSession {
+                    session: Box::new(self.host.observer().session_json(
                         Store::open().ok().as_ref(),
                         &session,
                         true,
-                    ),
+                    )),
                 });
             }
             self.asking = asking;

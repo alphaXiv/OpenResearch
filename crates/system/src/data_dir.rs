@@ -37,6 +37,13 @@ pub fn data_dir() -> PathBuf {
     xdg_default_data_dir()
 }
 
+pub fn canonical_data_dir() -> Result<PathBuf> {
+    let data_dir = data_dir();
+    crate::paths::create_dir_all(&data_dir)?;
+    crate::paths::canonicalize(&data_dir)
+        .map_err(|error| anyhow!("Could not resolve {}: {error}", data_dir.display()))
+}
+
 pub fn open_lifecycle_lock() -> Result<fd_lock::RwLock<std::fs::File>> {
     open_lifecycle_lock_in(&crate::config::config_dir())
 }

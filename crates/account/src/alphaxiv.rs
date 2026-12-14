@@ -11,6 +11,21 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 
 use system::error::{anyhow, Result};
 
+pub const RESEARCH_TOOLS: &[&str] = &[
+    "answer_pdf_queries",
+    "get_paper_content",
+    "read_files_from_github_repository",
+    "discover_papers",
+    "find_researchers",
+    "get_researcher",
+    "get_researcher_papers",
+    "resolve_researchers",
+    "get_hot_feed",
+];
+pub const LIBRARY_READ_TOOLS: &[&str] =
+    &["list_library", "list_annotated_papers", "get_paper_notes"];
+pub const WRITE_TOOLS: &[&str] = &["save_papers_to_folder", "create_folder"];
+
 const CLIENT_ID: &str = "openresearch-desktop";
 const SCOPE: &str = "openid email profile";
 const DEVICE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";

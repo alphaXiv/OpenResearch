@@ -125,7 +125,7 @@ pub(crate) fn bash_env_hook(original: Option<String>) -> String {
 
 pub(crate) fn child_env_value(key: &str) -> Option<std::ffi::OsString> {
     std::env::var_os(key).or_else(|| {
-        crate::config::list_synced_env()
+        system::synced_env::list_synced_env()
             .into_iter()
             .find_map(|(candidate, value)| (candidate == key).then(|| value.into()))
     })
@@ -137,7 +137,7 @@ pub fn set_chat_session_env(
     harness: &str,
     up_port: Option<u16>,
 ) -> system::error::Result<()> {
-    let data_dir = crate::commands::remote_host::canonical_data_dir().map_err(|error| {
+    let data_dir = system::data_dir::canonical_data_dir().map_err(|error| {
         anyhow!("The agent could not be given this dashboard's data directory: {error:#}")
     })?;
     let project_vars = Store::open_read_only(data_dir.clone())

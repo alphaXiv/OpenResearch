@@ -4,8 +4,8 @@ use serde::Deserialize;
 use tokio::sync::Mutex;
 
 use crate::local::turns::permissions::Posted;
+use crate::local::turns::TurnEvent;
 use crate::local::turns::{message_event, stored_parts, stored_to_wire, Turns};
-use crate::ui_event::UiEvent;
 use agents::api::{PermissionDecision, PromptAnswer, WireMessage, WirePart, WirePrompt};
 use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
@@ -170,10 +170,12 @@ impl Turns {
         if let Ok(Some(session)) =
             Store::open().and_then(|store| store.get_chat_session(&req.session_id))
         {
-            self.emit(UiEvent::ChatSession {
-                session: self
-                    .observer()
-                    .session_json(Store::open().ok().as_ref(), &session, true),
+            self.emit(TurnEvent::ChatSession {
+                session: Box::new(self.observer().session_json(
+                    Store::open().ok().as_ref(),
+                    &session,
+                    true,
+                )),
             });
         }
     }

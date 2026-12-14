@@ -8,8 +8,8 @@ use crate::local::turns::ctx::{turn_ctx_from_stored, TurnCtx};
 use crate::local::turns::restart::materialize_unfinished_turns;
 use crate::local::turns::sink::session_harness;
 use crate::local::turns::slot::{TurnGuard, TurnState};
+use crate::local::turns::TurnEvent;
 use crate::local::turns::{message_event, stored_to_wire, Turns};
-use crate::ui_event::UiEvent;
 use agents::api::WireMessage;
 use agents::{Adoption, Harness};
 use remote::keep::{self, Liveness, Owner, Record};
@@ -344,7 +344,7 @@ pub(crate) async fn resume_turns(chat: &Arc<Turns>, startup: bool) -> Result<Vec
         {
             *reserved = Some(turn_id.clone());
         }
-        chat.emit(UiEvent::ChatBusy {
+        chat.emit(TurnEvent::ChatBusy {
             session_id: session_id.to_string(),
             busy: true,
         });

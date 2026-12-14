@@ -16,7 +16,8 @@ pub(crate) mod shell;
 pub(crate) mod switch;
 mod usage_hold;
 mod view;
-pub use view::{Background, ChatSessionView, DelegateLink, PendingProject, QueuedItem};
+pub use crate::local::turns::view::{ChatSessionView, DelegateLink, PendingProject};
+pub use view::{Background, QueuedItem};
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -335,6 +336,7 @@ pub type SessionTeardown =
 
 pub struct ChatHost {
     pub(crate) turns: Arc<Turns>,
+    events: broadcast::Sender<UiEvent>,
     pub(crate) harnesses: Arc<Mutex<Option<(std::time::Instant, Value)>>>,
     pub(crate) recovery_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     pub(crate) submission_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
@@ -669,8 +671,16 @@ impl ChatHost {
                 }
             }
         }
+        let (events, _) = broadcast::channel(256);
+        let forward = events.clone();
         Arc::new_cyclic(|chat: &std::sync::Weak<ChatHost>| Self {
-            turns: Arc::new(Turns::new(chat.clone())),
+            turns: Arc::new(Turns::new(
+                chat.clone(),
+                Box::new(move |event| {
+                    let _ = forward.send(event.into());
+                }),
+            )),
+            events,
             harnesses: Arc::new(Mutex::new(None)),
             recovery_locks: Mutex::new(HashMap::new()),
             submission_locks: Mutex::new(HashMap::new()),
@@ -715,11 +725,11 @@ impl ChatHost {
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<UiEvent> {
-        self.turns.subscribe()
+        self.events.subscribe()
     }
 
-    pub fn emit(&self, event: UiEvent) {
-        self.turns.emit(event);
+    pub fn emit(&self, event: impl Into<UiEvent>) {
+        let _ = self.events.send(event.into());
     }
 
     pub async fn shutdown_harnesses(&self) {

@@ -33,7 +33,7 @@ pub(crate) fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<Pe
             .get("command")
             .and_then(Value::as_str)
             .is_some_and(|command| {
-                agents::command_is_readonly(command, crate::commands::plan_gate::readonly_orx)
+                agents::command_is_readonly(command, agents::hooks::readonly_orx)
             });
         if readonly {
             return Some(PermissionDecision::Allow {
@@ -337,9 +337,9 @@ impl Turns {
         };
 
         let is_question = prompt.kind == "question";
-        if is_question && crate::local::swarm::is_swarm_member_session(session_id)? {
+        if is_question && is_swarm_member_session(session_id)? {
             return Ok(Posted::Refused(PermissionDecision::deny(
-                crate::local::swarm::SWARM_MEMBER_NO_BLOCKING_QUESTION,
+                SWARM_MEMBER_NO_BLOCKING_QUESTION,
             )));
         }
         let held = self.post_held_card(session_id, prompt_id, prompt).await?;
@@ -430,4 +430,17 @@ impl Turns {
     pub fn pending_permission_count(&self) -> usize {
         self.pending_permissions.lock().unwrap().len()
     }
+}
+
+pub const SWARM_MEMBER_NO_BLOCKING_QUESTION: &str =
+    "Swarm members must not block on interactive questions. Call `swarm_ask` instead and continue working on another lane while waiting for an answer.";
+
+pub fn is_swarm_member_session(session_id: &str) -> Result<bool> {
+    let store = Store::open()?;
+    let Some(member) = store.get_swarm_member_by_session(session_id)? else {
+        return Ok(false);
+    };
+    Ok(store
+        .get_swarm(&member.swarm_id)?
+        .is_some_and(|swarm| swarm.status == "running"))
 }
