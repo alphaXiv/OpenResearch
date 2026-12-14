@@ -12,10 +12,9 @@ use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::error::{anyhow, Result};
-use crate::local::overleaf::{
+use crate::overleaf::{
     confined_path, hash, text_doc, to_checkout, write_pulled, Baseline, Project, CLOUD_HOST,
 };
-use crate::ui_event::UiEvent;
 
 const DEFAULT_COOKIE_NAME: &str = "overleaf_session2";
 
@@ -1299,7 +1298,7 @@ impl<'a> Connection<'a> {
             self.config.scope.folder.as_deref(),
             &std::mem::take(&mut self.pulled),
         );
-        emit_event(UiEvent::OverleafPulled {
+        emit_event(Event::Pulled {
             key: self.shared.key.clone(),
             project_id: self.config.scope.project_id.clone(),
             session_id: self.config.scope.session_id.clone(),
@@ -1586,7 +1585,7 @@ impl Shared {
 
     fn set_status(&self, status: Status) {
         *lock(&self.status) = status.clone();
-        emit_event(UiEvent::OverleafLive {
+        emit_event(Event::Live {
             key: self.key.clone(),
             status,
         });
@@ -1658,14 +1657,27 @@ static SESSIONS: LazyLock<Mutex<HashMap<String, Entry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static REAPER: Once = Once::new();
 
-type EventSink = Box<dyn Fn(UiEvent) + Send + Sync>;
+pub enum Event {
+    Pulled {
+        key: String,
+        project_id: String,
+        session_id: Option<String>,
+        paths: Vec<String>,
+    },
+    Live {
+        key: String,
+        status: Status,
+    },
+}
+
+type EventSink = Box<dyn Fn(Event) + Send + Sync>;
 static EVENT_SINK: OnceLock<EventSink> = OnceLock::new();
 
 pub fn set_event_sink(sink: EventSink) {
     let _ = EVENT_SINK.set(sink);
 }
 
-fn emit_event(event: UiEvent) {
+fn emit_event(event: Event) {
     if let Some(sink) = EVENT_SINK.get() {
         sink(event);
     }

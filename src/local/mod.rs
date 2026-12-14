@@ -1,8 +1,11 @@
 pub mod acp;
-pub mod agent_skills;
 pub use orx_agents::{
     agent_lifecycle, alphaxiv_tools, browser_cookies, codex, model_routes, native_chats,
     native_store,
+};
+pub use orx_projects::{
+    agent_skills, files, github, latex, latex_templates, overleaf, overleaf_live, portable_git,
+    skills,
 };
 pub mod agent_profiles;
 pub(crate) mod agent_surface;
@@ -12,28 +15,20 @@ pub mod claude;
 pub mod datadir;
 pub mod demo;
 pub mod experiments;
-pub mod files;
 pub mod git;
-pub mod github;
 pub mod harness;
 pub(crate) use orx_system::keychain;
-pub mod latex;
-pub mod latex_templates;
 pub mod local_models;
 pub use orx_store::model;
 pub mod opencode;
 pub mod opencode_signin;
-pub mod overleaf;
-pub mod overleaf_live;
-pub mod portable_git;
 pub use orx_account::prices;
 pub mod projects;
 pub mod remote_cleanup;
 pub mod resolve;
 pub mod share;
-pub use orx_system::shell_env;
-pub mod skills;
 pub use orx_compute::specs::slurm;
+pub use orx_system::shell_env;
 pub mod spend;
 pub use orx_remote::ssh_identity;
 pub mod starter;
@@ -46,30 +41,7 @@ pub mod user_skills;
 use crate::error::{anyhow, Result};
 use crate::store::{now_ms, Store, StoredRun};
 
-pub fn local_run(store: &Store, run_id: &str) -> Result<Option<StoredRun>> {
-    match store.get_run(run_id)? {
-        Some(run) => Ok(store.get_local_experiment(&run.experiment_id)?.map(|_| run)),
-        None => Ok(None),
-    }
-}
-
-pub fn slugify(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars().flat_map(char::to_lowercase) {
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    let out: String = out.trim_matches('-').chars().take(48).collect();
-    let out = out.trim_matches('-').to_string();
-    if out.is_empty() {
-        "experiment".to_string()
-    } else {
-        out
-    }
-}
+pub use orx_projects::projects::slugify;
 
 pub use orx_compute::source::{BACKENDS, FLAVORED_BACKENDS};
 

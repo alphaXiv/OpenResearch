@@ -5,7 +5,7 @@ use std::process::Output;
 use base64::Engine as _;
 
 use crate::error::{anyhow, Result};
-use crate::local::git::TemporaryDirectory;
+use crate::git::TemporaryDirectory;
 
 const TOKEN_ENV: &str = "ORX_OVERLEAF_TOKEN";
 
@@ -373,7 +373,7 @@ struct Auth<'a> {
 const CREDENTIAL_HELPER: &str = "!f() { host=; while IFS='=' read key value; do [ \"$key\" = host ] && host=$value; done; [ \"$host\" = \"$ORX_OVERLEAF_HOST\" ] || exit 0; echo username=git; echo \"password=$ORX_OVERLEAF_TOKEN\"; }; f";
 
 fn git(dir: Option<&Path>, auth: Option<Auth>, args: &[&str]) -> Result<Output> {
-    let mut command = super::git::git_command();
+    let mut command = crate::git::git_command();
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
@@ -886,7 +886,7 @@ fn tree_files(clone: &Path) -> Result<BTreeSet<String>> {
         .collect())
 }
 
-pub(crate) fn confined_path(dir: &Path, rel: &str) -> Option<PathBuf> {
+pub fn confined_path(dir: &Path, rel: &str) -> Option<PathBuf> {
     let path = Path::new(rel);
     let ordinary = path.components().all(|c| match c {
         Component::Normal(name) => !name.to_string_lossy().starts_with('.'),
@@ -895,11 +895,11 @@ pub(crate) fn confined_path(dir: &Path, rel: &str) -> Option<PathBuf> {
     (!path.is_absolute() && ordinary).then(|| dir.join(path))
 }
 
-pub(crate) fn pullable(rel: &str) -> bool {
+pub fn pullable(rel: &str) -> bool {
     has_extension(rel, PULLABLE_EXTENSIONS)
 }
 
-pub(crate) fn text_doc(rel: &str) -> bool {
+pub fn text_doc(rel: &str) -> bool {
     has_extension(rel, TEXT_EXTENSIONS)
 }
 
@@ -910,7 +910,7 @@ fn has_extension(rel: &str, extensions: &[&str]) -> bool {
         .is_some_and(|e| extensions.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-pub(crate) fn write_pulled(dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write_pulled(dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         // Checked before anything is created: `create_dir_all` follows a
         // symlinked component, which would leave directories outside the paper
@@ -937,7 +937,7 @@ pub(crate) fn write_pulled(dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> 
     Ok(())
 }
 
-pub(crate) fn hash(bytes: &[u8]) -> String {
+pub fn hash(bytes: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -968,8 +968,8 @@ pub fn upload_form_html(payload: &Payload) -> Result<String> {
         .files
         .get(&payload.main)
         .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|source| crate::local::latex::program_from_source(&source))
-        .map(super::latex::Program::binary);
+        .and_then(|source| crate::latex::program_from_source(&source))
+        .map(crate::latex::Program::binary);
     let mut fields = String::new();
     for (rel, path) in &payload.files {
         let bytes = std::fs::read(path)?;
@@ -999,7 +999,7 @@ fn hidden(name: &str, value: &str) -> String {
     )
 }
 
-pub(crate) fn escape(value: &str) -> String {
+pub fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")

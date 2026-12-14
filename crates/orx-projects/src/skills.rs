@@ -5,8 +5,8 @@ pub struct Skill {
     pub empty_request: &'static str,
 }
 
-const LIT_REVIEW_TEMPLATE: &str = include_str!("../../agent-skills/orx-lit-review/SKILL.md");
-const SWARM_TEMPLATE: &str = include_str!("../../agent-skills/orx-swarm/SKILL.md");
+const LIT_REVIEW_TEMPLATE: &str = include_str!("../../../agent-skills/orx-lit-review/SKILL.md");
+const SWARM_TEMPLATE: &str = include_str!("../../../agent-skills/orx-swarm/SKILL.md");
 
 const REPRODUCE_PAPER_TEMPLATE: &str = r#"Reproduce a research paper claim by claim on the user's compute.
 
@@ -135,7 +135,7 @@ pub fn instructions(name: &str, has_request: bool, github_enabled: bool) -> Opti
         .iter()
         .find(|skill| skill.name.eq_ignore_ascii_case(name))?;
     if matches!(skill.name, "lit-review" | "swarm") {
-        let mut content = super::user_skills::strip_frontmatter(skill.template)?.to_string();
+        let mut content = crate::user_skills::strip_frontmatter(skill.template)?.to_string();
         if !has_request {
             content.push_str("\n\nRequest context: ");
             content.push_str(skill.empty_request);

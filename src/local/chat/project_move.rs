@@ -260,6 +260,7 @@ impl ChatHost {
                             &owner,
                             &sessions,
                             &request,
+                            &projects::relocate_opencode_sessions,
                         )
                     }?;
                     Ok((created, sessions))

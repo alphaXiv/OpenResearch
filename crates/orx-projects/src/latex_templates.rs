@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::error::{anyhow, Result};
-use crate::local::user_skills::{
+use crate::user_skills::{
     basename, copy_dir_all, depth, dir_size, migrate_project_scoped, mtime_ms, store_dir, tally_all,
 };
 

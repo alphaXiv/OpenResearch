@@ -4,7 +4,7 @@ use serde_json::Value;
 
 use crate::error::{anyhow, Result};
 
-pub(crate) use crate::net::UA;
+pub use crate::net::UA;
 pub const SHALLOW_CLONE_THRESHOLD_KB: u64 = 250 * 1024;
 
 #[derive(Clone, Copy)]
@@ -146,7 +146,7 @@ pub async fn available_project_repo_name(repo: &str) -> Result<String> {
 }
 
 pub async fn public_repo_size_kb(url: &str) -> Option<u64> {
-    let (owner, repo) = super::git::github_repository(url)?;
+    let (owner, repo) = crate::git::github_repository(url)?;
     let client = crate::net::remote_client()
         .timeout(Duration::from_secs(10))
         .build()

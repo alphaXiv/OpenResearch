@@ -4,7 +4,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use crate::error::{anyhow, Result};
-use crate::local::shell_env::find;
+use crate::shell_env::find;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Program {
@@ -14,7 +14,7 @@ pub enum Program {
 }
 
 impl Program {
-    pub(crate) fn binary(self) -> &'static str {
+    pub fn binary(self) -> &'static str {
         match self {
             Program::Pdf => "pdflatex",
             Program::Xe => "xelatex",
@@ -221,7 +221,7 @@ fn run_bibliography(
     let search = format!(
         "{}{}",
         source_dir.to_string_lossy(),
-        crate::local::shell_env::PATH_LIST_SEPARATOR
+        crate::shell_env::PATH_LIST_SEPARATOR
     );
     let mut command = crate::process::command(tool);
     command
@@ -382,7 +382,7 @@ impl ScratchDir {
         let unique = unique_suffix();
         let dir = std::env::temp_dir().join(format!(
             "orx-latex-{}-{unique}",
-            crate::local::slugify(stem)
+            crate::projects::slugify(stem)
         ));
         std::fs::create_dir(&dir)
             .map_err(|e| anyhow!("could not create a scratch directory: {e}"))?;

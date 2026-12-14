@@ -265,7 +265,7 @@ fn copy_tree(
                 total_bytes: total,
             });
         } else if ft.is_symlink() {
-            super::native_store::copy_symlink(&from, &to)?;
+            orx_system::paths::copy_symlink(&from, &to)?;
         }
     }
     Ok(())

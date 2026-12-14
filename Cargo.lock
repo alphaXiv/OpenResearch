@@ -2888,6 +2888,7 @@ dependencies = [
  "orx-host",
  "orx-host-proto",
  "orx-keep",
+ "orx-projects",
  "orx-remote",
  "orx-signals",
  "orx-store",
@@ -3075,6 +3076,29 @@ dependencies = [
  "serde",
  "serde_json",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "orx-projects"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "futures",
+ "libc",
+ "orx-store",
+ "orx-system",
+ "reqwest",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-tungstenite",
+ "urlencoding",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

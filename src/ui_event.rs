@@ -97,6 +97,26 @@ pub(crate) enum UiEvent {
     HostUpdated(crate::commands::up::api_v2::EngineHost),
 }
 
+impl From<crate::local::overleaf_live::Event> for UiEvent {
+    fn from(event: crate::local::overleaf_live::Event) -> Self {
+        use crate::local::overleaf_live::Event;
+        match event {
+            Event::Pulled {
+                key,
+                project_id,
+                session_id,
+                paths,
+            } => Self::OverleafPulled {
+                key,
+                project_id,
+                session_id,
+                paths,
+            },
+            Event::Live { key, status } => Self::OverleafLive { key, status },
+        }
+    }
+}
+
 impl UiEvent {
     pub(crate) fn into_parts(self) -> (String, Value) {
         let mut event = json!(self);

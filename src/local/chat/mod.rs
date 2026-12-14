@@ -3872,8 +3872,8 @@ impl ChatHost {
         }
     }
 
-    pub(crate) fn emit_event(&self, event: UiEvent) {
-        self.emit(event);
+    pub(crate) fn emit_event(&self, event: impl Into<UiEvent>) {
+        self.emit(event.into());
     }
 
     pub async fn shutdown_harnesses(&self) {

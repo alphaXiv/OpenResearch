@@ -1,9 +1,6 @@
 use crate::store::StoreExt;
 use std::collections::BTreeSet;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-
-use sha2::{Digest, Sha256};
 
 use crate::error::{anyhow, Context, Result};
 use crate::store::Store;
@@ -124,8 +121,8 @@ fn migrate(source: &Path, target: &Path, copy: bool) -> Result<()> {
         if !copy {
             match std::fs::rename(from, to) {
                 Ok(()) => {
-                    sync_directory(target)?;
-                    sync_directory(source)?;
+                    orx_system::paths::sync_directory(target)?;
+                    orx_system::paths::sync_directory(source)?;
                     continue;
                 }
                 Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {}
@@ -133,9 +130,9 @@ fn migrate(source: &Path, target: &Path, copy: bool) -> Result<()> {
             }
         }
         let temporary = target.join(format!(".orx-copy-{}", uuid::Uuid::new_v4()));
-        copy_verified(from, &temporary)?;
+        orx_system::paths::copy_verified(from, &temporary)?;
         std::fs::rename(&temporary, to)?;
-        sync_directory(target)?;
+        orx_system::paths::sync_directory(target)?;
         copied.push(from);
     }
     repair_paths(target, &mappings)?;
@@ -143,66 +140,6 @@ fn migrate(source: &Path, target: &Path, copy: bool) -> Result<()> {
         std::fs::remove_dir_all(source)?;
     }
     Ok(())
-}
-
-pub(super) fn copy_verified(source: &Path, target: &Path) -> Result<()> {
-    std::fs::create_dir(target)?;
-    for entry in std::fs::read_dir(source)? {
-        let entry = entry?;
-        let from = entry.path();
-        let to = target.join(entry.file_name());
-        let kind = entry.file_type()?;
-        if kind.is_dir() {
-            copy_verified(&from, &to)?;
-        } else if kind.is_symlink() {
-            super::native_store::copy_symlink(&from, &to)?;
-            if std::fs::read_link(&from)? != std::fs::read_link(&to)? {
-                return Err(anyhow!(
-                    "Symlink copy verification failed: {}",
-                    from.display()
-                ));
-            }
-        } else if kind.is_file() {
-            let file = std::fs::File::create_new(&to)?;
-            // Keep a writable handle for Windows after copy applies read-only source permissions.
-            std::fs::copy(&from, &to)?;
-            verify_file(&from, &to)?;
-            file.sync_all()?;
-        } else {
-            return Err(anyhow!("Cannot migrate special file: {}", from.display()));
-        }
-    }
-    std::fs::set_permissions(target, std::fs::metadata(source)?.permissions())?;
-    sync_directory(target)?;
-    Ok(())
-}
-
-fn sync_directory(path: &Path) -> Result<()> {
-    #[cfg(unix)]
-    std::fs::File::open(path)?.sync_all()?;
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
-}
-
-fn verify_file(source: &Path, target: &Path) -> Result<()> {
-    if hash(source)? != hash(target)? {
-        return Err(anyhow!("Copy verification failed: {}", source.display()));
-    }
-    Ok(())
-}
-
-fn hash(path: &Path) -> Result<Vec<u8>> {
-    let mut file = std::fs::File::open(path)?;
-    let mut digest = Sha256::new();
-    let mut buffer = [0; 64 * 1024];
-    loop {
-        let count = file.read(&mut buffer)?;
-        if count == 0 {
-            return Ok(digest.finalize().to_vec());
-        }
-        digest.update(&buffer[..count]);
-    }
 }
 
 #[derive(Default)]

@@ -10,9 +10,9 @@ use crate::store::{now_ms, Store, StoredChatMessage, StoredChatSession, StoredRu
 
 use super::chat::{WirePart, WireToolState};
 use super::model::{LocalExperiment, LocalProject};
+use super::projects::DEMO_PROJECT_SLUG as PROJECT_SLUG;
 
 pub const PROJECT_ID: &str = "demo_nanochat_v1";
-pub const PROJECT_SLUG: &str = "nanochat";
 const FALLBACK_PROJECT_SLUG: &str = "demo_nanochat_v1";
 const EXPERIMENT_ID: &str = "demo_nanochat_cpu_v1";
 const RUN_ID: &str = "demo_nanochat_run_v1";
@@ -255,15 +255,6 @@ fn demo_bare_path() -> PathBuf {
 
 fn demo_bare_path_in(data_root: &std::path::Path) -> PathBuf {
     data_root.join("demo-repos").join("nanochat.git")
-}
-
-pub(crate) fn installed_origin(owner: &str, repo: &str) -> Option<PathBuf> {
-    if owner != OWNER || repo != REPO {
-        return None;
-    }
-    Store::open().ok()?.get_local_project(PROJECT_ID).ok()??;
-    let origin = demo_bare_path();
-    origin.exists().then_some(origin)
 }
 
 pub(crate) fn run_label(experiment: &LocalExperiment) -> Option<&'static str> {

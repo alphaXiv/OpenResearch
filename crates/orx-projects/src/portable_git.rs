@@ -5,9 +5,9 @@ use crate::error::{bail, Result};
 use std::path::Path;
 
 #[cfg(windows)]
-use crate::local::shell_env::portable_git_base as base;
+use crate::shell_env::portable_git_base as base;
 #[cfg(windows)]
-pub use crate::local::shell_env::portable_git_cmd_dir as cmd_dir;
+pub use crate::shell_env::portable_git_cmd_dir as cmd_dir;
 
 #[cfg(not(windows))]
 pub async fn install() -> Result<()> {
@@ -219,7 +219,7 @@ async fn unpack(archive: &Path, staging: &Path) -> Result<()> {
 #[cfg(windows)]
 fn client() -> Result<reqwest::Client> {
     crate::net::remote_client()
-        .user_agent(super::github::UA)
+        .user_agent(crate::github::UA)
         .connect_timeout(std::time::Duration::from_secs(20))
         .read_timeout(std::time::Duration::from_secs(60))
         .build()
