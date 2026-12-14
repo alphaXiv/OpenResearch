@@ -1,34 +1,35 @@
+use crate::compute::api::RunSpec;
 use crate::jobs::openresearch;
 use crate::local::ssh_identity;
 use account::openresearch::list_orgs;
 use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
-pub async fn launch_spec(args: &crate::ExpRunArgs) -> Result<LaunchSpec> {
-    if args.host.is_some() {
+pub async fn launch_spec(spec: &RunSpec) -> Result<LaunchSpec> {
+    if spec.host.is_some() {
         return Err(anyhow!(
             "--host doesn't apply to --backend openresearch — the box is provisioned \
              for you (use --backend ssh to run on your own machine)."
         ));
     }
-    if args.manifest.is_some() {
+    if spec.manifest.is_some() {
         return Err(anyhow!("--manifest is k8s-only."));
     }
-    if args.image.is_some() {
+    if spec.image.is_some() {
         return Err(anyhow!(
             "--image doesn't apply to --backend openresearch — provider base images are fixed \
              by OpenResearch; install project dependencies from the project's lockfile in the \
              run command."
         ));
     }
-    let flavor = args.flavor.clone().ok_or_else(|| {
+    let flavor = spec.flavor.clone().ok_or_else(|| {
         anyhow!(
             "--backend openresearch requires --flavor: a GPU id like h100_sxm[:count] \
              or a CPU flavor like cpu5c[:vcpus]. See `orx compute` for the catalog."
         )
     })?;
-    openresearch::parse_flavor(&flavor, args.disk.unwrap_or(100), args.provider.clone())?;
-    let timeout_seconds = match &args.timeout {
+    openresearch::parse_flavor(&flavor, spec.disk.unwrap_or(100), spec.provider.clone())?;
+    let timeout_seconds = match &spec.timeout {
         Some(t) => crate::jobs::huggingface::parse_timeout(t)?,
         None => 4 * 3600,
     };
@@ -37,7 +38,7 @@ pub async fn launch_spec(args: &crate::ExpRunArgs) -> Result<LaunchSpec> {
         .await?
         .ok_or_else(|| anyhow!("OpenResearch requires `orx login`."))?;
 
-    let org_id = match &args.org {
+    let org_id = match &spec.org {
         Some(org) => org.clone(),
         None => {
             let orgs = list_orgs(&creds).await?.orgs;
@@ -101,8 +102,8 @@ pub async fn launch_spec(args: &crate::ExpRunArgs) -> Result<LaunchSpec> {
         target: Some(org_id),
         options: serde_json::json!({
             "flavor": flavor,
-            "disk_gb": args.disk.unwrap_or(100),
-            "provider": args.provider,
+            "disk_gb": spec.disk.unwrap_or(100),
+            "provider": spec.provider,
             "timeout_seconds": timeout_seconds,
         }),
     })

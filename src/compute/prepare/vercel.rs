@@ -1,26 +1,27 @@
 use std::collections::HashMap;
 
+use crate::compute::api::RunSpec;
 use crate::compute::SourceSnapshot;
 use crate::jobs::{huggingface as hf, vercel};
 use store::LaunchSpec;
 use system::error::Result;
 
 pub async fn launch_spec(
-    args: &crate::ExpRunArgs,
+    spec: &RunSpec,
     source: &SourceSnapshot,
     run_id: &str,
     command: &str,
 ) -> Result<LaunchSpec> {
-    let vcpus = vercel::resolve_flavor(args.flavor.as_deref())?;
+    let vcpus = vercel::resolve_flavor(spec.flavor.as_deref())?;
     let limits = vercel::launch_limits().await;
-    let timeout_seconds = match &args.timeout {
+    let timeout_seconds = match &spec.timeout {
         Some(t) => hf::parse_timeout(t)?,
         None => limits.default_timeout(),
     };
     vercel::check_timeout(timeout_seconds, &limits)?;
     vercel::check_vcpus(vcpus, &limits)?;
 
-    let image = args
+    let image = spec
         .image
         .clone()
         .unwrap_or_else(|| vercel::DEFAULT_IMAGE.to_string());
@@ -35,7 +36,7 @@ pub async fn launch_spec(
         region: std::env::var("ORX_VERCEL_REGION")
             .ok()
             .filter(|region| !region.trim().is_empty()),
-        tags: crate::local::run_labels(&args.exp_id, run_id)?,
+        tags: crate::local::run_labels(&spec.exp_id, run_id)?,
         source_archive: Some(source.path.clone()),
     };
     Ok(LaunchSpec {

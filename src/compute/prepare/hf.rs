@@ -1,34 +1,35 @@
 use std::collections::HashMap;
 
 use crate::commands::exp::default_hf_image;
+use crate::compute::api::RunSpec;
 use crate::compute::SourceSnapshot;
 use crate::jobs::huggingface as hf;
 use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub async fn launch_spec(
-    args: &crate::ExpRunArgs,
+    spec: &RunSpec,
     _source: &SourceSnapshot,
     run_id: &str,
     command: &str,
 ) -> Result<LaunchSpec> {
-    let flavor = args.flavor.clone().ok_or_else(|| {
+    let flavor = spec.flavor.clone().ok_or_else(|| {
         anyhow!(
             "--backend hf requires --flavor: t4-small, a10g-small/large, l4x1, \
              l40sx1, a100-large, h200, … (cpu-basic/cpu-upgrade for CPU). \
              Priced per minute on your Hugging Face account."
         )
     })?;
-    let timeout_seconds = match &args.timeout {
+    let timeout_seconds = match &spec.timeout {
         Some(t) => hf::parse_timeout(t)?,
         None => 4 * 3600,
     };
     let namespace = hf::jobs_namespace(&hf::resolve_token()?).await?;
-    let image = args
+    let image = spec
         .image
         .clone()
         .unwrap_or_else(|| default_hf_image(&flavor));
-    let labels = crate::local::run_labels(&args.exp_id, run_id)?;
+    let labels = crate::local::run_labels(&spec.exp_id, run_id)?;
     let submission = hf::JobSubmission {
         command: vec![
             "bash".to_string(),

@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -11,6 +12,31 @@ pub use store::{
     Contact, EngineRunState, LaunchSpec, LocalExperiment, LocalProject, Quote, StoredRun,
 };
 use system::error::{anyhow, Result};
+
+#[derive(Debug, Clone, Default)]
+pub struct RunSpec {
+    pub exp_id: String,
+    pub backend: Option<String>,
+    pub flavor: Option<String>,
+    pub image: Option<String>,
+    pub timeout: Option<String>,
+    pub host: Option<String>,
+    pub container: Option<String>,
+    pub no_container: bool,
+    pub manifest: Option<String>,
+    pub org: Option<String>,
+    pub disk: Option<i64>,
+    pub provider: Option<String>,
+    pub cpus: Option<u32>,
+    pub mem: Option<String>,
+    pub partition: Option<String>,
+    pub qos: Option<String>,
+    pub nodelist: Option<String>,
+    pub constraint: Option<String>,
+    pub exclude: Option<String>,
+    pub sbatch_args: Vec<String>,
+    pub caller_python_overrides: BTreeMap<String, String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Observation {
@@ -226,7 +252,7 @@ pub struct StagedSource(pub SourceSnapshot);
 #[allow(clippy::double_must_use)]
 pub trait ComputeBackend: Send + Sync {
     fn capabilities(&self) -> Capabilities;
-    async fn preflight(&self, args: &crate::ExpRunArgs) -> Result<Preflight>;
+    async fn preflight(&self, spec: &RunSpec) -> Result<Preflight>;
     async fn stage_source(
         &self,
         project: &LocalProject,
@@ -234,7 +260,7 @@ pub trait ComputeBackend: Send + Sync {
     ) -> Result<StagedSource>;
     async fn prepare(
         &self,
-        args: &crate::ExpRunArgs,
+        spec: &RunSpec,
         source: &SourceSnapshot,
         run_id: &str,
         command: &str,

@@ -12,7 +12,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use async_trait::async_trait;
 
 use crate::jobs::BackendDescriptor;
-use api::{Capabilities, ComputeBackend, Preflight, StagedSource};
+use api::{Capabilities, ComputeBackend, Preflight, RunSpec, StagedSource};
 use store::{LaunchSpec, Store, StoredRun};
 use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Result};
@@ -296,8 +296,8 @@ macro_rules! backend_adapter {
                 }
             }
 
-            async fn preflight(&self, args: &crate::ExpRunArgs) -> Result<Preflight> {
-                let $preflight_args = args;
+            async fn preflight(&self, spec: &RunSpec) -> Result<Preflight> {
+                let $preflight_args = spec;
                 $preflight
             }
 
@@ -311,12 +311,12 @@ macro_rules! backend_adapter {
 
             async fn prepare(
                 &self,
-                args: &crate::ExpRunArgs,
+                spec: &RunSpec,
                 source: &SourceSnapshot,
                 run_id: &str,
                 command: &str,
             ) -> Result<LaunchSpec> {
-                let $prepare_args = args;
+                let $prepare_args = spec;
                 let $source = source;
                 let $run_id = run_id;
                 let $command = command;
@@ -335,11 +335,11 @@ backend_adapter!(
     false,
     "local archive",
     false,
-    preflight | _args | ready(),
-    prepare | args,
+    preflight | _spec | ready(),
+    prepare | spec,
     _source,
     _run_id,
-    _command | crate::compute::prepare::localrun::launch_spec(args, "local_job")
+    _command | prepare::localrun::launch_spec(spec, "local_job")
 );
 
 backend_adapter!(
@@ -351,14 +351,14 @@ backend_adapter!(
     false,
     "local controller, remote model compute",
     false,
-    preflight | _args | {
+    preflight | _spec | {
         crate::jobs::tinker::resolve_api_key()?;
         ready()
     },
-    prepare | args,
+    prepare | spec,
     _source,
     _run_id,
-    _command | crate::compute::prepare::localrun::launch_spec(args, "tinker_job")
+    _command | prepare::localrun::launch_spec(spec, "tinker_job")
 );
 
 backend_adapter!(
@@ -370,18 +370,18 @@ backend_adapter!(
     true,
     "private job volume",
     false,
-    preflight | args | {
-        if args.flavor.is_none() {
+    preflight | spec | {
+        if spec.flavor.is_none() {
             return Ok(not_ready("Hugging Face Jobs requires --flavor."));
         }
         let token = crate::jobs::huggingface::resolve_token()?;
         crate::jobs::huggingface::jobs_namespace(&token).await?;
         ready()
     },
-    prepare | args,
+    prepare | spec,
     source,
     run_id,
-    command | crate::compute::prepare::hf::launch_spec(args, source, run_id, command).await
+    command | prepare::hf::launch_spec(spec, source, run_id, command).await
 );
 
 backend_adapter!(
@@ -393,17 +393,17 @@ backend_adapter!(
     true,
     "sandbox filesystem",
     false,
-    preflight | args | {
-        if args.flavor.is_none() {
+    preflight | spec | {
+        if spec.flavor.is_none() {
             return Ok(not_ready("Modal requires --flavor."));
         }
-        crate::jobs::modal::preflight(&args.caller_python_overrides).await?;
+        crate::jobs::modal::preflight(&spec.caller_python_overrides).await?;
         ready()
     },
-    prepare | args,
+    prepare | spec,
     source,
     run_id,
-    command | crate::compute::prepare::modal::launch_spec(args, source, run_id, command)
+    command | prepare::modal::launch_spec(spec, source, run_id, command)
 );
 
 backend_adapter!(
@@ -415,17 +415,17 @@ backend_adapter!(
     false,
     "sandbox filesystem",
     false,
-    preflight | args | {
-        if let Err(error) = crate::jobs::vercel::resolve_flavor(args.flavor.as_deref()) {
+    preflight | spec | {
+        if let Err(error) = crate::jobs::vercel::resolve_flavor(spec.flavor.as_deref()) {
             return Ok(not_ready(error.to_string()));
         }
-        crate::jobs::vercel::preflight(&args.caller_python_overrides).await?;
+        crate::jobs::vercel::preflight(&spec.caller_python_overrides).await?;
         ready()
     },
-    prepare | args,
+    prepare | spec,
     source,
     run_id,
-    command | crate::compute::prepare::vercel::launch_spec(args, source, run_id, command).await
+    command | prepare::vercel::launch_spec(spec, source, run_id, command).await
 );
 
 backend_adapter!(
@@ -437,8 +437,8 @@ backend_adapter!(
     false,
     "kubectl cp",
     false,
-    preflight | args | {
-        let settings = crate::compute::prepare::k8s::settings_for(args)?;
+    preflight | spec | {
+        let settings = prepare::k8s::settings_for(spec)?;
         let check =
             crate::jobs::kubernetes::preflight(settings.context.as_deref(), &settings.namespace)
                 .await;
@@ -456,10 +456,10 @@ backend_adapter!(
         }
         ready()
     },
-    prepare | args,
+    prepare | spec,
     source,
     run_id,
-    command | crate::compute::prepare::k8s::launch_spec(args, source, run_id, command).await
+    command | prepare::k8s::launch_spec(spec, source, run_id, command).await
 );
 
 backend_adapter!(
@@ -471,11 +471,11 @@ backend_adapter!(
     false,
     "SSH tar stream",
     false,
-    preflight | _args | ready(),
-    prepare | args,
+    preflight | _spec | ready(),
+    prepare | spec,
     _source,
     _run_id,
-    command | crate::compute::prepare::ssh::launch_spec(args, command)
+    command | prepare::ssh::launch_spec(spec, command)
 );
 
 backend_adapter!(
@@ -487,11 +487,11 @@ backend_adapter!(
     false,
     "SSH tar stream",
     false,
-    preflight | _args | ready(),
-    prepare | args,
+    preflight | _spec | ready(),
+    prepare | spec,
     _source,
     _run_id,
-    command | crate::compute::prepare::slurm::launch_spec(args, command)
+    command | prepare::slurm::launch_spec(spec, command)
 );
 
 backend_adapter!(
@@ -503,15 +503,15 @@ backend_adapter!(
     false,
     "working_dir package",
     true,
-    preflight | _args | {
+    preflight | _spec | {
         let address = crate::jobs::ray::resolve_address(None);
         crate::jobs::ray::preflight(&address).await?;
         ready()
     },
-    prepare | args,
+    prepare | spec,
     source,
     run_id,
-    command | crate::compute::prepare::ray::launch_spec(args, source, run_id, command).await
+    command | prepare::ray::launch_spec(spec, source, run_id, command).await
 );
 
 backend_adapter!(
@@ -523,8 +523,8 @@ backend_adapter!(
     true,
     "SSH tar stream",
     false,
-    preflight | args | {
-        let Some(flavor) = args.flavor.as_deref() else {
+    preflight | spec | {
+        let Some(flavor) = spec.flavor.as_deref() else {
             return Ok(not_ready("OpenResearch requires --flavor."));
         };
         let Some(creds) = account::credentials::load_credentials().await? else {
@@ -553,10 +553,10 @@ backend_adapter!(
         }
         ready()
     },
-    prepare | args,
+    prepare | spec,
     _source,
     _run_id,
-    _command | crate::compute::prepare::openresearch::launch_spec(args).await
+    _command | prepare::openresearch::launch_spec(spec).await
 );
 
 pub fn backend(id: &str) -> Result<Box<dyn ComputeBackend>> {
@@ -583,9 +583,9 @@ pub fn capabilities() -> Vec<Capabilities> {
         .collect()
 }
 
-pub fn validate_run_args(args: &crate::ExpRunArgs) -> Result<()> {
-    if let Some(timeout) = &args.timeout {
-        match args.backend.as_deref().unwrap_or("local") {
+pub fn validate_run_args(spec: &RunSpec) -> Result<()> {
+    if let Some(timeout) = &spec.timeout {
+        match spec.backend.as_deref().unwrap_or("local") {
             "local" | "ssh" => {
                 return Err(anyhow!("--timeout does not apply to this backend."));
             }
@@ -598,33 +598,33 @@ pub fn validate_run_args(args: &crate::ExpRunArgs) -> Result<()> {
             }
         }
     }
-    if (args.container.is_some() || args.no_container) && args.backend.as_deref() != Some("ssh") {
+    if (spec.container.is_some() || spec.no_container) && spec.backend.as_deref() != Some("ssh") {
         return Err(anyhow!(
             "--container and --no-container only apply with --backend ssh."
         ));
     }
-    if args.container.is_some() && args.no_container {
+    if spec.container.is_some() && spec.no_container {
         return Err(anyhow!("--container conflicts with --no-container."));
     }
-    if let Some(reference) = &args.container {
+    if let Some(reference) = &spec.container {
         system::settings::validate_container_reference(reference)?;
     }
-    if args.backend.as_deref() == Some("ssh") && (args.image.is_some() || args.flavor.is_some()) {
+    if spec.backend.as_deref() == Some("ssh") && (spec.image.is_some() || spec.flavor.is_some()) {
         return Err(anyhow!("SSH does not support --flavor or --image."));
     }
-    if args.manifest.is_some() && args.backend.as_deref() != Some("k8s") {
+    if spec.manifest.is_some() && spec.backend.as_deref() != Some("k8s") {
         return Err(anyhow!("--manifest only applies with --backend k8s."));
     }
-    if args.host.is_some() && !matches!(args.backend.as_deref(), Some("ssh") | Some("slurm")) {
+    if spec.host.is_some() && !matches!(spec.backend.as_deref(), Some("ssh") | Some("slurm")) {
         return Err(anyhow!("--host only applies with --backend ssh or slurm."));
     }
-    if (args.cpus.is_some() || args.mem.is_some()) && args.backend.as_deref() != Some("slurm") {
+    if (spec.cpus.is_some() || spec.mem.is_some()) && spec.backend.as_deref() != Some("slurm") {
         return Err(anyhow!(
             "--cpus/--mem only apply with --backend slurm. Size other backends with --flavor."
         ));
     }
-    if let Some(partition) = &args.partition {
-        if args.backend.as_deref() != Some("slurm") {
+    if let Some(partition) = &spec.partition {
+        if spec.backend.as_deref() != Some("slurm") {
             return Err(anyhow!("--partition only applies with --backend slurm."));
         }
         if !partition.split(',').all(|name| {
@@ -639,53 +639,53 @@ pub fn validate_run_args(args: &crate::ExpRunArgs) -> Result<()> {
         }
     }
     let slurm_values = [
-        ("--qos", &args.qos),
-        ("--nodelist", &args.nodelist),
-        ("--constraint", &args.constraint),
-        ("--exclude", &args.exclude),
+        ("--qos", &spec.qos),
+        ("--nodelist", &spec.nodelist),
+        ("--constraint", &spec.constraint),
+        ("--exclude", &spec.exclude),
     ];
     for (flag, value) in slurm_values {
         let Some(value) = value else { continue };
-        if args.backend.as_deref() != Some("slurm") {
+        if spec.backend.as_deref() != Some("slurm") {
             return Err(anyhow!("{flag} only applies with --backend slurm."));
         }
         crate::jobs::slurm::parse_value(flag, value)?;
     }
-    if !args.sbatch_args.is_empty() && args.backend.as_deref() != Some("slurm") {
+    if !spec.sbatch_args.is_empty() && spec.backend.as_deref() != Some("slurm") {
         return Err(anyhow!("--sbatch-arg only applies with --backend slurm."));
     }
-    for arg in &args.sbatch_args {
+    for arg in &spec.sbatch_args {
         crate::jobs::slurm::parse_sbatch_arg(arg)?;
     }
-    if args.cpus == Some(0) {
+    if spec.cpus == Some(0) {
         return Err(anyhow!("--cpus must be at least 1."));
     }
-    if let Some(mem) = &args.mem {
+    if let Some(mem) = &spec.mem {
         crate::jobs::slurm::parse_mem(mem)?;
     }
-    if args.org.is_some() && args.backend.as_deref() != Some("openresearch") {
+    if spec.org.is_some() && spec.backend.as_deref() != Some("openresearch") {
         return Err(anyhow!("--org only applies with --backend openresearch."));
     }
-    if args.disk.is_some() && args.backend.as_deref() != Some("openresearch") {
+    if spec.disk.is_some() && spec.backend.as_deref() != Some("openresearch") {
         return Err(anyhow!("--disk only applies with --backend openresearch."));
     }
-    if args.provider.is_some() && args.backend.as_deref() != Some("openresearch") {
+    if spec.provider.is_some() && spec.backend.as_deref() != Some("openresearch") {
         return Err(anyhow!(
             "--provider only applies with --backend openresearch."
         ));
     }
-    if args.backend.as_deref() == Some("tinker") {
-        if args.flavor.is_some() {
+    if spec.backend.as_deref() == Some("tinker") {
+        if spec.flavor.is_some() {
             return Err(anyhow!("--backend tinker does not take --flavor."));
         }
-        if args.image.is_some() {
+        if spec.image.is_some() {
             return Err(anyhow!("--image does not apply to --backend tinker."));
         }
-        if args.timeout.is_some() {
+        if spec.timeout.is_some() {
             return Err(anyhow!("--timeout does not apply to --backend tinker."));
         }
     }
-    if let Some(backend) = args.backend.as_deref() {
+    if let Some(backend) = spec.backend.as_deref() {
         if !crate::local::BACKENDS.contains(&backend) {
             return Err(anyhow!(
                 "Unknown --backend '{backend}'. Local experiments support: hf (Hugging Face Jobs), \
@@ -715,11 +715,12 @@ where
     F: FnOnce(Submission) -> Fut,
     Fut: std::future::Future<Output = Result<()>>,
 {
-    validate_run_args(args)?;
-    let backend_id = args.backend.as_deref().unwrap_or("local");
+    let spec = args.run_spec();
+    validate_run_args(&spec)?;
+    let backend_id = spec.backend.as_deref().unwrap_or("local");
     let backend = backend(backend_id)?;
     let store = Store::open()?;
-    let preflight = backend.preflight(args).await?;
+    let preflight = backend.preflight(&spec).await?;
     if !preflight.ready {
         return Err(anyhow!(
             "{}",
@@ -760,7 +761,7 @@ where
     .to_string();
     let source = backend.stage_source(&project, &experiment).await?.0;
     let run_id = uuid::Uuid::new_v4().to_string();
-    let launch = backend.prepare(args, &source, &run_id, &command).await?;
+    let launch = backend.prepare(&spec, &source, &run_id, &command).await?;
 
     let chat_session = args.chat_session_id.clone();
     let chat_harness = match &chat_session {

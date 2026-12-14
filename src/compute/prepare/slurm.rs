@@ -1,3 +1,4 @@
+use crate::compute::api::RunSpec;
 use crate::jobs::{slurm, BackendDescriptor};
 use std::collections::BTreeMap;
 use store::LaunchSpec;
@@ -23,17 +24,17 @@ pub fn status_resources(backend: &BackendDescriptor) -> String {
     }
 }
 
-pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec> {
-    if args.image.is_some() {
+pub fn launch_spec(spec: &RunSpec, command: &str) -> Result<LaunchSpec> {
+    if spec.image.is_some() {
         return Err(anyhow!(
             "--image doesn't apply to --backend slurm — the job runs in your cluster \
              environment (modules/conda), not a container."
         ));
     }
-    if args.manifest.is_some() {
+    if spec.manifest.is_some() {
         return Err(anyhow!("--manifest only applies with --backend k8s."));
     }
-    if let Some(flavor) = &args.flavor {
+    if let Some(flavor) = &spec.flavor {
         let flavor = flavor.trim();
         if flavor.to_ascii_lowercase().starts_with("cpu") && !flavor.eq_ignore_ascii_case("cpu") {
             return Err(anyhow!(
@@ -45,14 +46,14 @@ pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec
     }
 
     let mut settings = slurm::load_settings()?.unwrap_or_default();
-    let own = crate::local::experiment_project_settings(&args.exp_id)?.slurm;
+    let own = crate::local::experiment_project_settings(&spec.exp_id)?.slurm;
     settings.account = own.account.or(settings.account);
     settings.partition = own.partition.or(settings.partition);
     settings.qos = own.qos.or(settings.qos);
     if let Some(root) = &settings.remote_root {
         system::settings::validate_remote_root(root)?;
     }
-    let host = args
+    let host = spec
         .host
         .clone()
         .or_else(|| settings.host.clone())
@@ -76,10 +77,10 @@ pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec
     };
     let mut options = serde_json::to_value(launch)?;
     options["timeout_seconds"] = serde_json::to_value(slurm::resolve_time_limit(
-        args.timeout.as_deref(),
+        spec.timeout.as_deref(),
         settings.time_limit.as_deref(),
     )?)?;
-    let (directives, sbatch_args) = directives(args, settings)?;
+    let (directives, sbatch_args) = directives(spec, settings)?;
     options["directives"] = serde_json::to_value(directives)?;
     options["sbatch_args"] = serde_json::to_value(sbatch_args)?;
     Ok(LaunchSpec {
@@ -90,13 +91,13 @@ pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec
 }
 
 fn directives(
-    args: &crate::ExpRunArgs,
+    spec: &RunSpec,
     settings: slurm::SlurmSettings,
 ) -> Result<(BTreeMap<String, String>, Vec<String>)> {
     let time_limit_secs =
-        slurm::resolve_time_limit(args.timeout.as_deref(), settings.time_limit.as_deref())?;
-    let cpus_per_task = args.cpus.or(settings.cpus_per_task).filter(|c| *c > 0);
-    let mem = match args.mem.as_deref().or(settings.mem.as_deref()) {
+        slurm::resolve_time_limit(spec.timeout.as_deref(), settings.time_limit.as_deref())?;
+    let cpus_per_task = spec.cpus.or(settings.cpus_per_task).filter(|c| *c > 0);
+    let mem = match spec.mem.as_deref().or(settings.mem.as_deref()) {
         Some(m) => Some(slurm::parse_mem(m)?),
         None => None,
     };
@@ -106,15 +107,15 @@ fn directives(
     }
     let optional = [
         ("time", time_limit_secs.map(slurm::slurm_time)),
-        ("partition", args.partition.clone().or(settings.partition)),
+        ("partition", spec.partition.clone().or(settings.partition)),
         ("account", settings.account),
-        ("qos", args.qos.clone().or(settings.qos)),
-        ("gres", args.flavor.as_deref().and_then(slurm::resolve_gres)),
+        ("qos", spec.qos.clone().or(settings.qos)),
+        ("gres", spec.flavor.as_deref().and_then(slurm::resolve_gres)),
         ("cpus-per-task", cpus_per_task.map(|c| c.to_string())),
         ("mem", mem),
-        ("nodelist", args.nodelist.clone()),
-        ("constraint", args.constraint.clone()),
-        ("exclude", args.exclude.clone()),
+        ("nodelist", spec.nodelist.clone()),
+        ("constraint", spec.constraint.clone()),
+        ("exclude", spec.exclude.clone()),
     ];
     for (name, value) in optional {
         if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
@@ -125,7 +126,7 @@ fn directives(
     let sbatch_args = settings
         .sbatch_args
         .iter()
-        .chain(&args.sbatch_args)
+        .chain(&spec.sbatch_args)
         .map(|arg| slurm::parse_sbatch_arg(arg))
         .collect::<Result<Vec<_>>>()?;
     for (index, arg) in sbatch_args.iter().enumerate() {

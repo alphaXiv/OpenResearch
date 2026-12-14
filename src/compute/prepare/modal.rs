@@ -1,17 +1,18 @@
 use std::collections::HashMap;
 
+use crate::compute::api::RunSpec;
 use crate::compute::SourceSnapshot;
 use crate::jobs::{huggingface as hf, modal};
 use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub fn launch_spec(
-    args: &crate::ExpRunArgs,
+    spec: &RunSpec,
     source: &SourceSnapshot,
     run_id: &str,
     command: &str,
 ) -> Result<LaunchSpec> {
-    let flavor = args.flavor.clone().ok_or_else(|| {
+    let flavor = spec.flavor.clone().ok_or_else(|| {
         anyhow!(
             "--backend modal requires --flavor: a Modal GPU (t4, l4, a10g, a100, \
              a100-80gb, l40s, h100, h200, or e.g. h100:2 for a count) — or cpu / cpu-large \
@@ -19,11 +20,11 @@ pub fn launch_spec(
         )
     })?;
     let resources = modal::resolve_flavor(&flavor);
-    let timeout_seconds = match &args.timeout {
+    let timeout_seconds = match &spec.timeout {
         Some(t) => hf::parse_timeout(t)?,
         None => 4 * 3600,
     };
-    let image = args
+    let image = spec
         .image
         .clone()
         .unwrap_or_else(|| modal::default_image(resources.gpu.is_some()));
@@ -36,7 +37,7 @@ pub fn launch_spec(
         env: HashMap::new(),
         timeout_seconds,
         app: modal::run_app(run_id),
-        tags: crate::local::run_labels(&args.exp_id, run_id)?,
+        tags: crate::local::run_labels(&spec.exp_id, run_id)?,
         source_archive: Some(source.path.clone()),
     };
     Ok(LaunchSpec {

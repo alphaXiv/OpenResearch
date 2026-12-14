@@ -44,7 +44,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
         &mut args.flavor,
     )?;
     let backend = args.backend.get_or_insert_with(|| "local".into()).clone();
-    crate::compute::validate_run_args(&args)?;
+    crate::compute::validate_run_args(&args.run_spec())?;
     let mut parent = None;
     if let Some(id) = &experiment.parent_experiment_id {
         let experiment = store.get_local_experiment(id)?.ok_or_else(|| {

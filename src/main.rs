@@ -899,6 +899,32 @@ fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity
 }
 
 impl ExpRunArgs {
+    pub(crate) fn run_spec(&self) -> compute::api::RunSpec {
+        compute::api::RunSpec {
+            exp_id: self.exp_id.clone(),
+            backend: self.backend.clone(),
+            flavor: self.flavor.clone(),
+            image: self.image.clone(),
+            timeout: self.timeout.clone(),
+            host: self.host.clone(),
+            container: self.container.clone(),
+            no_container: self.no_container,
+            manifest: self.manifest.clone(),
+            org: self.org.clone(),
+            disk: self.disk,
+            provider: self.provider.clone(),
+            cpus: self.cpus,
+            mem: self.mem.clone(),
+            partition: self.partition.clone(),
+            qos: self.qos.clone(),
+            nodelist: self.nodelist.clone(),
+            constraint: self.constraint.clone(),
+            exclude: self.exclude.clone(),
+            sbatch_args: self.sbatch_args.clone(),
+            caller_python_overrides: self.caller_python_overrides.clone(),
+        }
+    }
+
     pub(crate) fn invocation_identity(
         &self,
     ) -> system::error::Result<Option<store::InvocationIdentity>> {

@@ -134,7 +134,7 @@ impl Api {
                 return Err(anyhow::anyhow!(error));
             }
         }
-        crate::compute::validate_run_args(&args)?;
+        crate::compute::validate_run_args(&args.run_spec())?;
         let warnings = {
             let store = self.store();
             let mut warnings = crate::local::trackio::launch_warnings(&store, &project, &backend)?;

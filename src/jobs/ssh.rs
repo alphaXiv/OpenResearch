@@ -2,6 +2,7 @@ pub(crate) mod cleanup;
 
 use std::time::Duration;
 
+use crate::compute::api::RunSpec;
 use remote::ssh::sh_quote;
 use system::error::{anyhow, Context, Result};
 
@@ -28,10 +29,10 @@ pub(crate) fn shell_path(path: &str) -> String {
 }
 
 pub fn resolve_options(
-    args: &crate::ExpRunArgs,
+    spec: &RunSpec,
     settings: &system::settings::SshSettings,
 ) -> Result<(String, system::settings::SshHostSettings)> {
-    let host = args
+    let host = spec
         .host
         .as_ref()
         .or(settings.default_host.as_ref())
@@ -41,10 +42,10 @@ pub fn resolve_options(
         })?
         .clone();
     let saved = settings.hosts.get(&host).cloned().unwrap_or_default();
-    let container = if args.no_container {
+    let container = if spec.no_container {
         None
     } else {
-        args.container.clone().or_else(|| saved.container.clone())
+        spec.container.clone().or_else(|| saved.container.clone())
     };
     let options = system::settings::SshHostSettings { container, ..saved };
     system::settings::validate_host_options(&options)?;
