@@ -223,7 +223,7 @@ pub(super) fn a(kind: &str) -> String {
     format!("{article} {kind}")
 }
 
-pub(super) fn withheld_text(kind: &str) -> String {
+pub fn withheld_text(kind: &str) -> String {
     format!("[left out: it holds what looks like {}]", a(kind))
 }
 
@@ -243,7 +243,7 @@ pub(super) fn credentials<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Optio
             let kind = if in_key || held && key_body(line) {
                 Some("private key")
             } else {
-                crate::local::share::find_secret(line)
+                orx_system::secrets::find_secret(line)
             };
             in_key &= !line.contains("-----END");
             held = kind.is_some();
@@ -252,17 +252,17 @@ pub(super) fn credentials<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<Optio
         .collect()
 }
 
-pub(super) fn scrub(value: &mut Value, found: &mut dyn FnMut(&'static str)) {
+pub fn scrub(value: &mut Value, found: &mut dyn FnMut(&'static str)) {
     match value {
         Value::String(text) => {
-            if let Some(kind) = crate::local::share::find_secret(text) {
+            if let Some(kind) = orx_system::secrets::find_secret(text) {
                 *text = withheld_text(kind);
                 found(kind);
             }
         }
         Value::Array(items) => items.iter_mut().for_each(|item| scrub(item, found)),
         Value::Object(map) => {
-            map.retain(|name, _| match crate::local::share::find_secret(name) {
+            map.retain(|name, _| match orx_system::secrets::find_secret(name) {
                 Some(kind) => {
                     found(kind);
                     false
@@ -316,7 +316,7 @@ pub(super) fn family(line: &str) -> Option<String> {
     ];
     if line.trim_start().starts_with("::orx::")
         || !alarming.iter().any(|word| alarm.contains(word))
-        || crate::local::share::find_secret(line).is_some()
+        || orx_system::secrets::find_secret(line).is_some()
     {
         return None;
     }
@@ -611,7 +611,7 @@ fn run_json(
     entry
 }
 
-pub(super) fn clip_bytes(text: &str, max: usize) -> String {
+pub fn clip_bytes(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.to_owned();
     }

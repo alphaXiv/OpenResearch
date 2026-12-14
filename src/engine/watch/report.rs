@@ -593,7 +593,7 @@ async fn update(
             });
         }
         let errors = errors.join("; ");
-        if last || crate::local::share::find_secret(&body).is_some() {
+        if last || orx_system::secrets::find_secret(&body).is_some() {
             eprintln!(
                 "orx up: report: chat {chat}: a reply that was not kept ({errors}): {}",
                 logged(&answer.text)
@@ -616,7 +616,7 @@ async fn update(
 }
 
 fn logged(reply: &str) -> std::borrow::Cow<'_, str> {
-    match crate::local::share::find_secret(reply) {
+    match orx_system::secrets::find_secret(reply) {
         Some(kind) => digest::withheld_text(kind).into(),
         None => reply.into(),
     }
@@ -694,7 +694,7 @@ fn edited(previous: &str, reply: &str) -> std::result::Result<Option<String>, St
 }
 
 fn field(text: &str, max: usize) -> Value {
-    match crate::local::share::find_secret(text) {
+    match orx_system::secrets::find_secret(text) {
         Some(kind) => json!(digest::withheld_text(kind)),
         None => json!(digest::clip_bytes(text.trim(), max)),
     }
@@ -734,7 +734,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     .map(|m| format!("@{} ({})", m.name, m.model))
                     .unwrap_or_else(|| "agent".to_string()),
             };
-            let body = match crate::local::share::find_secret(&post.body) {
+            let body = match orx_system::secrets::find_secret(&post.body) {
                 Some(kind) => digest::withheld_text(kind),
                 None => digest::clip_bytes(post.body.trim(), 1_400),
             };

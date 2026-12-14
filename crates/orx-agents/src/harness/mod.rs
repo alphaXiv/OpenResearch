@@ -35,6 +35,37 @@ pub use selection::{
     selected_model, ModelSelectionError,
 };
 
+pub struct ChatAgent {
+    pub name: String,
+    pub caps: api::Caps,
+}
+
+pub fn chat_agent(id: &str) -> Option<ChatAgent> {
+    let builtin = [
+        claude::ClaudeCode.spec(),
+        codex::Codex.spec(),
+        opencode::OpenCode.spec(),
+        cursor::Cursor.spec(),
+        antigravity::Antigravity.spec(),
+    ]
+    .into_iter()
+    .map(|spec| (spec.id.to_owned(), spec.name.to_owned(), spec.caps));
+    let registered = crate::acp::registered_definitions()
+        .into_iter()
+        .map(|definition| {
+            let caps = api::Caps {
+                chat: true,
+                one_shot_honours_model: true,
+                ..Default::default()
+            };
+            (definition.id, definition.name, caps)
+        });
+    builtin
+        .chain(registered)
+        .find(|(agent, _, caps)| agent == id && caps.chat)
+        .map(|(_, name, caps)| ChatAgent { name, caps })
+}
+
 #[derive(Debug)]
 pub struct SignedOut(pub String);
 

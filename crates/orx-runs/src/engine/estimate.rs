@@ -1,18 +1,18 @@
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Range {
+pub struct Range {
     pub lo_ms: f64,
     pub mid_ms: f64,
     pub hi_ms: f64,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Phase {
+pub struct Phase {
     pub total: Option<f64>,
     pub prior: Option<Range>,
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Point {
+pub struct Point {
     pub at: f64,
     pub done: f64,
 }
@@ -24,7 +24,7 @@ enum Spend {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum InputError {
+pub enum InputError {
     NonFinite {
         field: &'static str,
         index: Option<usize>,
@@ -142,7 +142,7 @@ fn clock_time(field: &'static str, value: f64, at: f64) -> Result<f64, InputErro
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Input {
+pub struct Input {
     pub now: f64,
     pub started_at: f64,
     pub phase_started_at: Option<f64>,
@@ -160,7 +160,7 @@ pub(crate) struct Input {
 }
 
 #[derive(Debug)]
-pub(crate) struct Eta {
+pub struct Eta {
     pub range: Option<Range>,
     pub at: f64,
     pub pending: bool,
@@ -169,20 +169,20 @@ pub(crate) struct Eta {
 }
 
 #[derive(Debug)]
-pub(crate) struct Segment {
+pub struct Segment {
     pub weight: f64,
     pub fill: Option<f64>,
 }
 
 #[derive(Debug)]
-pub(crate) struct Cost {
+pub struct Cost {
     pub so_far: Option<f64>,
     pub projected: Option<f64>,
     pub spend: Option<f64>,
 }
 
 #[derive(Debug)]
-pub(crate) struct Output {
+pub struct Output {
     pub phase_fraction: Option<f64>,
     pub segments: Vec<Segment>,
     pub whole: Option<f64>,
@@ -354,7 +354,7 @@ fn phase_range(
     )
 }
 
-pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
+pub fn estimate(input: &Input) -> Result<Output, InputError> {
     if input.current >= input.phases.len() {
         return Err(InputError::AboveMaximum {
             field: "current",
@@ -711,7 +711,7 @@ pub(crate) fn estimate(input: &Input) -> Result<Output, InputError> {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Stage {
+pub struct Stage {
     pub name: String,
     pub of: Option<f64>,
     pub unit: Option<String>,
@@ -722,22 +722,19 @@ pub(crate) struct Stage {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Prior {
+pub struct Prior {
     pub ms: f64,
     pub by: TimedBy,
     pub per_unit_ms: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum TimedBy {
+pub enum TimedBy {
     Earlier,
     Parent,
 }
 
-pub(crate) fn prior_scale(
-    stage: &Stage,
-    previous: &orx_signals::Phase,
-) -> Result<f64, &'static str> {
+pub fn prior_scale(stage: &Stage, previous: &orx_signals::Phase) -> Result<f64, &'static str> {
     if stage
         .unit
         .as_deref()
@@ -755,7 +752,7 @@ pub(crate) fn prior_scale(
     }
 }
 
-pub(crate) fn stages(
+pub fn stages(
     plan: &[orx_signals::Stage],
     signals: Option<&orx_signals::Snapshot>,
     finished: bool,
@@ -827,14 +824,14 @@ pub(crate) fn stages(
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Run {
+pub struct Run {
     pub started_at: f64,
     pub contact_lost: bool,
     pub ends_at: Option<f64>,
     pub machine_cost_unknown: bool,
 }
 
-pub(crate) fn with_signals(
+pub fn with_signals(
     run: Run,
     signals: &orx_signals::Snapshot,
     plan: &[Stage],

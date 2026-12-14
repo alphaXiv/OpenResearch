@@ -54,7 +54,9 @@ pub use leases::CHAT_TURN_LEASE_TTL;
 pub use notices::{RunNotice, ATTENTION, NOTIFY, RECOVERED, TERMINAL};
 pub use notices::{INCOMPLETE_SIGNAL_NOTICE, SIGNAL_AVAILABILITY_PREFIX};
 pub use open::Store;
-pub use open::{is_db_locked, IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE};
+pub use open::{
+    is_db_locked, require_imported, DB_BUSY, IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE,
+};
 pub use projects::{ComputeDefault, OverleafLink, ProjectSettings, SlurmDefaults};
 pub use report::{ChatReport, ReportOutcome, ReportTaken};
 pub use runs::{

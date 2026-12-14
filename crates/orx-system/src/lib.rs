@@ -19,6 +19,7 @@ pub mod net;
 pub mod output;
 pub mod paths;
 pub mod process;
+pub mod secrets;
 pub mod settings;
 pub mod shell_env;
 pub mod usage;

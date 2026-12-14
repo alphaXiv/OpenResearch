@@ -10,7 +10,8 @@ use serde_json::{json, Value};
 
 use super::experiments::DiffReply;
 use super::{Command, Cx, ErrorBody, IntoErrorBody, Method, ENGINE_BODY_LIMIT};
-use crate::commands::up::api_v2::{self, Filter, Unavailable};
+use crate::commands::up::api_v2::{self, Filter};
+use crate::engine::serve::Unavailable;
 use crate::commands::up::{bad_request, blocking_api, not_found, ApiError, ApiRun};
 use crate::engine::handle::Handle;
 use crate::engine::{handle_of, ByteRange, LogPage, WatchedRun};
@@ -628,8 +629,7 @@ impl Command for Compute {
         } else {
             None
         };
-        api.commands
-            .compute(&action, args, prompt)
+        api_v2::compute_check(api.commands.as_ref(), &action, args, prompt)
             .await
             .map_err(bad_request)
     }

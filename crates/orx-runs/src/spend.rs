@@ -1,16 +1,16 @@
-use crate::store::StoreExt;
+use crate::store::RunStoreExt;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
 use crate::error::Result;
 use crate::jobs::modal;
-use crate::local::usage::{AgentSpend, BackendSpend, ChatCompute, PlanUsage, UsageReport};
 use crate::store::{BilledRun, Cost, Store};
+use orx_agents::usage::{AgentSpend, BackendSpend, ChatCompute, PlanUsage};
 
-pub(crate) const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];
+pub const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];
 
-pub(crate) const LIST_PRICED: [&str; 2] = ["hf_job", "modal_job"];
+pub const LIST_PRICED: [&str; 2] = ["hf_job", "modal_job"];
 
 const HOUR: i64 = 3_600_000;
 const BILL_SETTLE: i64 = HOUR;
@@ -19,7 +19,13 @@ const BILL_WINDOW: i64 = REPORT_SPAN - 24 * HOUR;
 
 const UNPRICED_CURRENCY: &str = "USD";
 
-pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Result<UsageReport> {
+pub struct WeekSpend {
+    pub days: Vec<String>,
+    pub agents: Vec<AgentSpend>,
+    pub compute: Vec<BackendSpend>,
+}
+
+pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Result<WeekSpend> {
     let mut days = Vec::new();
     let mut midnights = Vec::new();
     for offset in -6..=1 {
@@ -119,11 +125,10 @@ pub fn seven_days(store: &Store, now: i64, plans: Option<&[PlanUsage]>) -> Resul
     }
     compute.sort_by_key(|row| std::cmp::Reverse(row.day_micros.iter().sum::<u64>()));
 
-    Ok(UsageReport {
+    Ok(WeekSpend {
         days,
         agents,
         compute,
-        ..Default::default()
     })
 }
 
@@ -151,7 +156,7 @@ pub fn chat_compute(store: &Store, chat_id: &str, now: i64) -> Result<Option<Cha
     }))
 }
 
-pub(crate) fn compute_cost_usd(store: &Store, chat_id: &str, since: i64, now: i64) -> Result<u64> {
+pub fn compute_cost_usd(store: &Store, chat_id: &str, since: i64, now: i64) -> Result<u64> {
     Ok(store
         .billed_runs(&BILLED, since, Some(chat_id))?
         .iter()
@@ -199,7 +204,7 @@ fn share(micros: u64, (start, end): (i64, i64), (from, to): (i64, i64)) -> u64 {
     ((u128::from(micros) * overlap + span / 2) / span) as u64
 }
 
-pub(crate) async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
+pub async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
     let settled = (now - BILL_SETTLE).div_euclid(HOUR) * HOUR;
     let runs: Vec<_> = Store::open_at(data_dir.to_path_buf())?
         .unbilled_runs("modal_job", now - BILL_WINDOW)?
@@ -224,7 +229,7 @@ pub(crate) async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn keep_modal_bills(data_dir: std::path::PathBuf) {
+pub async fn keep_modal_bills(data_dir: std::path::PathBuf) {
     loop {
         let wait = match read_modal_bills(&data_dir, crate::store::now_ms()).await {
             Ok(()) => Duration::from_secs(15 * 60),
@@ -233,11 +238,11 @@ pub(crate) async fn keep_modal_bills(data_dir: std::path::PathBuf) {
                 Duration::from_secs(6 * 60 * 60)
             }
         };
-        tokio::time::sleep(crate::config::paced(wait)).await;
+        tokio::time::sleep(orx_system::config::paced(wait)).await;
     }
 }
 
-pub(crate) fn cost(quote: &orx_compute::api::Quote, millis: i64) -> u64 {
+pub fn cost(quote: &orx_compute::api::Quote, millis: i64) -> u64 {
     let micros = u128::from(quote.amount_micros) * millis.max(0) as u128;
     let per = u128::from(quote.per.millis());
     ((micros + per / 2) / per) as u64

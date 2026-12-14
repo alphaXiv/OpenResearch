@@ -39,9 +39,11 @@ pub(super) async fn report(
         let week = local::spend::seven_days(&store, now, plans.as_deref())?;
         Ok(UsageReport {
             plans,
-            chat,
+            days: week.days,
+            agents: week.agents,
+            compute: week.compute,
             limits: store.usage_limits()?,
-            ..week
+            chat,
         })
     })
     .await

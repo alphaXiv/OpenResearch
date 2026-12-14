@@ -2,10 +2,10 @@ use super::adapters::signals::{cached_status, REFOLD_FAILED};
 use super::estimate;
 use super::Phase;
 use crate::error::{anyhow, Context, Result};
-use crate::local::share::find_secret;
-use crate::store::StoreExt;
+use crate::store::RunStoreExt;
 use crate::store::{Contact, Store, StoredRun};
 use orx_signals::Snapshot;
+use orx_system::secrets::find_secret;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ const SENTINELS: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
 const PACE_NOTED: f64 = 2.0;
 
 fn interval(seconds: u64) -> i64 {
-    crate::config::paced(Duration::from_secs(seconds)).as_millis() as i64
+    orx_system::config::paced(Duration::from_secs(seconds)).as_millis() as i64
 }
 
 #[derive(Clone)]
@@ -307,7 +307,7 @@ fn availability(fold: &Fold, life: &Lifecycle, now: i64) -> (&'static str, Optio
     }
 }
 
-pub(crate) fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<String>> {
+pub fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<String>> {
     let status = super::adapters::signals::read_availability(store.data_dir(), run)?;
     if let Some(reason) = status.as_ref().and_then(|value| value["reason"].as_str()) {
         return Ok(Some(crate::store::RunNotice::terminal_signal_details(
@@ -319,7 +319,7 @@ pub(crate) fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<St
         .then(|| READING_FINAL_LOG.to_owned()))
 }
 
-pub(crate) fn default_view(snapshot: Option<&Snapshot>) -> Value {
+pub fn default_view(snapshot: Option<&Snapshot>) -> Value {
     let Some(snapshot) = snapshot else {
         return json!({"signals": {}, "headline": [], "blocks": []});
     };
@@ -1483,7 +1483,7 @@ impl Published {
     }
 }
 
-pub(crate) struct Projection {
+pub struct Projection {
     summary: Value,
     body: Value,
     snapshot: Option<Arc<Snapshot>>,
@@ -1492,19 +1492,19 @@ pub(crate) struct Projection {
 }
 
 impl Projection {
-    pub(crate) fn summary(&self) -> &Value {
+    pub fn summary(&self) -> &Value {
         &self.summary
     }
 
-    pub(crate) fn snapshot(&self) -> Option<&Snapshot> {
+    pub fn snapshot(&self) -> Option<&Snapshot> {
         self.snapshot.as_deref()
     }
 
-    pub(crate) fn etag(&self) -> String {
+    pub fn etag(&self) -> String {
         format!("\"{}:{}\"", self.published.generation, self.published.rev)
     }
 
-    pub(crate) fn monitor(&self) -> Value {
+    pub fn monitor(&self) -> Value {
         let mut monitor = self.body.clone();
         monitor["series"] = series_json(self.snapshot.as_deref(), None);
         monitor
@@ -1749,7 +1749,7 @@ fn forget(store: &Store, run: &str) -> Result<()> {
 
 type Read = HashMap<Key, (Option<FileStamp>, Arc<Snapshot>)>;
 
-pub(crate) fn checkpoint(store: &Store, run: &str) -> Result<Option<Arc<Snapshot>>> {
+pub fn checkpoint(store: &Store, run: &str) -> Result<Option<Arc<Snapshot>>> {
     static READ: OnceLock<Mutex<Read>> = OnceLock::new();
     let read = || {
         READ.get_or_init(Mutex::default)
@@ -1804,11 +1804,11 @@ fn related_checkpoints(store: &Store, life: &Lifecycle) -> [Option<Arc<Snapshot>
 type Sink = Box<dyn Fn(String, Arc<Value>) + Send + Sync>;
 static SINK: OnceLock<Sink> = OnceLock::new();
 
-pub(crate) fn install_events(sink: impl Fn(String, Arc<Value>) + Send + Sync + 'static) {
+pub fn install_events(sink: impl Fn(String, Arc<Value>) + Send + Sync + 'static) {
     let _ = SINK.set(Box::new(sink));
 }
 
-pub(crate) fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>> {
+pub fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>> {
     let now = crate::store::now_ms();
     let ended = Phase::parse(&run.status).filter(|phase| phase.is_terminal());
     let settled = |published: &Published| {
@@ -1873,16 +1873,13 @@ fn reprojected(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projectio
     })
 }
 
-pub(crate) async fn keep_current(
-    engine: Arc<super::Engine>,
-    mut stop: tokio::sync::watch::Receiver<()>,
-) {
+pub async fn keep_current(engine: Arc<super::Engine>, mut stop: tokio::sync::watch::Receiver<()>) {
     use super::bus::RunEvent;
     use tokio::sync::broadcast::error::RecvError;
     let sink = engine.clone();
     install_events(move |run_id, event| sink.bus.publish(RunEvent::Monitor { run_id, event }));
     let mut events = engine.bus.subscribe();
-    let mut tick = tokio::time::interval(crate::config::paced(Duration::from_secs(1)));
+    let mut tick = tokio::time::interval(orx_system::config::paced(Duration::from_secs(1)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut watched = BTreeSet::new();
     let mut store = None;
@@ -2120,11 +2117,11 @@ fn check_rules(
             record(store)?;
         }
     }
-    crate::commands::up::api_v2::notices_queued(woken);
+    crate::engine::serve::notices_queued(woken);
     Ok(())
 }
 
-pub(crate) fn advance(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
+pub fn advance(store: &Store, run: &StoredRun, now: i64) -> Result<Arc<Projection>> {
     publish(store, run, now, SINK.get(), false).map(|(projection, _)| projection)
 }
 
@@ -2449,7 +2446,7 @@ fn project(
     Ok(Some((projection, event)))
 }
 
-pub(crate) fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value)> {
+pub fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value)> {
     for _ in 0..3 {
         let projection = publish(store, run, crate::store::now_ms(), SINK.get(), true)
             .map(|(projection, _)| projection)
@@ -2474,7 +2471,7 @@ pub(crate) fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>
     Err(anyhow!(SERIES_MOVING))
 }
 
-pub(crate) fn offline(store: &Store, run: &StoredRun, now: i64) -> Result<Value> {
+pub fn offline(store: &Store, run: &StoredRun, now: i64) -> Result<Value> {
     let life = Lifecycle::read(store, run)?;
     let [checkpoint, _] = signal_paths(store.data_dir(), &run.id);
     let fold = fold_at(store.data_dir(), &run.id, stamp_of(&checkpoint), None);
@@ -2491,7 +2488,7 @@ pub(crate) fn offline(store: &Store, run: &StoredRun, now: i64) -> Result<Value>
     Ok(monitor)
 }
 
-pub(crate) fn bounded(mut monitor: Value) -> Value {
+pub fn bounded(mut monitor: Value) -> Value {
     let size = monitor.to_string().len();
     if size <= MAX_BODY {
         return monitor;
@@ -2514,12 +2511,7 @@ pub(crate) fn bounded(mut monitor: Value) -> Value {
     monitor
 }
 
-pub(crate) fn series_page(
-    monitor: &Value,
-    name: &str,
-    after: Option<f64>,
-    limit: usize,
-) -> Option<Value> {
+pub fn series_page(monitor: &Value, name: &str, after: Option<f64>, limit: usize) -> Option<Value> {
     let points = monitor["series"][name].as_array()?;
     let start = after.map_or(0, |after| {
         points.partition_point(|p| p[0].as_f64().is_some_and(|x| x <= after))
@@ -2726,7 +2718,7 @@ fn stop_text(life: &Lifecycle) -> Option<String> {
     })
 }
 
-pub(crate) fn disagreement(disagrees: &Value) -> String {
+pub fn disagreement(disagrees: &Value) -> String {
     let unit = disagrees["unit"].as_str().unwrap_or("steps");
     format!(
         "the plan counts {} {unit} in {}, but the run reported {} rows in {} and no step, so its bar cannot move: report each finished one as a step (`\"step\": n`, or `p.step(n)` after `p.row(…)`), or declare the stage the run has",
@@ -2952,7 +2944,7 @@ fn with_cost(text: String, cost: Option<&Value>, last_seen: bool) -> String {
     }
 }
 
-pub(crate) fn short(ms: i64) -> String {
+pub fn short(ms: i64) -> String {
     let seconds = ms.max(0) / 1000;
     let (minutes, hours) = (seconds / 60, seconds / 3600);
     match (hours, minutes) {
@@ -2963,12 +2955,12 @@ pub(crate) fn short(ms: i64) -> String {
     }
 }
 
-pub(crate) fn clock_text(ms: i64) -> String {
-    let iso = crate::telemetry::iso8601_utc(ms);
+pub fn clock_text(ms: i64) -> String {
+    let iso = orx_system::clock::iso8601_utc(ms);
     format!("{} UTC", &iso[11..16])
 }
 
-pub(crate) fn value_text(value: &Value, spec: &Value) -> String {
+pub fn value_text(value: &Value, spec: &Value) -> String {
     let raw = match value {
         Value::Number(n) => n.as_f64().map(|n| n.to_string()),
         Value::String(text) => Some(text.clone()),
@@ -2999,7 +2991,7 @@ pub(crate) fn value_text(value: &Value, spec: &Value) -> String {
     }
 }
 
-pub(crate) fn fixed(value: f64, digits: usize, spec: &Value) -> String {
+pub fn fixed(value: f64, digits: usize, spec: &Value) -> String {
     let shortest = value.abs().to_string();
     let (whole, fraction) = shortest.split_once('.').unwrap_or((&shortest, ""));
     let mut kept: Vec<u8> = whole
@@ -3108,7 +3100,7 @@ fn signal_notes(
             if let Some(at) = availability["retryAt"].as_i64() {
                 notes.push(format!(
                     "Reading the saved log again at {}.",
-                    crate::telemetry::iso8601_utc(at)
+                    orx_system::clock::iso8601_utc(at)
                 ));
             }
         } else {
@@ -3122,7 +3114,7 @@ fn signal_notes(
                 _ => match availability["retryAt"].as_i64() {
                     Some(at) => format!(
                         "Final signal collection is retrying; next attempt at {}.",
-                        crate::telemetry::iso8601_utc(at)
+                        orx_system::clock::iso8601_utc(at)
                     ),
                     None => "Signal collection is delayed; orx keeps retrying.".to_owned(),
                 },
@@ -3140,7 +3132,7 @@ fn signal_notes(
     if let Some(collected) = availability["lastCollectedAt"].as_i64() {
         notes.push(format!(
             "Last collected at {}.",
-            crate::telemetry::iso8601_utc(collected)
+            orx_system::clock::iso8601_utc(collected)
         ));
     }
     let Some(snapshot) = snapshot else {
@@ -3148,7 +3140,7 @@ fn signal_notes(
     };
     notes.push(format!(
         "Data as of {}.",
-        crate::telemetry::iso8601_utc(snapshot.updated_at)
+        orx_system::clock::iso8601_utc(snapshot.updated_at)
     ));
     let settled = (availability["state"] == "incomplete")
         .then_some("collection_incomplete")
@@ -3171,7 +3163,7 @@ fn signal_notes(
     notes
 }
 
-pub(crate) fn measure(value: f64, spec: &Value) -> String {
+pub fn measure(value: f64, spec: &Value) -> String {
     let size = value.abs();
     let text = if size == 0.0 {
         "0".to_owned()

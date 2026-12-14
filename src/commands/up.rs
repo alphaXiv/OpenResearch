@@ -1258,7 +1258,7 @@ impl std::fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-const DB_BUSY: &str = "OpenResearch's database is busy. Try again in a moment.";
+use crate::store::DB_BUSY;
 
 impl From<crate::error::Error> for ApiError {
     fn from(err: crate::error::Error) -> Self {
@@ -1312,25 +1312,6 @@ pub(crate) struct ApiRun {
     pub(crate) log_collection_error: Option<String>,
     pub(crate) monitor: Option<Value>,
     pub(crate) outcome: Option<Value>,
-}
-
-pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>> {
-    use crate::engine::handle::Handle;
-    Ok(match crate::engine::handle_of(run) {
-        Some(Handle::Ssh { host, .. } | Handle::Slurm { host, .. }) => Some(host),
-        Some(Handle::Legacy { descriptor })
-            if matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job") =>
-        {
-            descriptor.namespace
-        }
-        _ => store
-            .engine_run_state(&run.id)?
-            .and_then(|state| state.launch)
-            .map(serde_json::from_value::<orx_compute::api::LaunchSpec>)
-            .transpose()?
-            .filter(|launch| matches!(launch.kind.as_str(), "ssh_job" | "slurm_job"))
-            .and_then(|launch| launch.target),
-    })
 }
 
 impl ApiRun {

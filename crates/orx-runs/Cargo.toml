@@ -1,0 +1,43 @@
+[package]
+name = "orx-runs"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+diesel = { version = "2.4", default-features = false, features = ["sqlite", "serde_json", "64-column-tables", "returning_clauses_for_sqlite_3_35"] }
+fd-lock = "4"
+futures = "0.3"
+once_cell = "1"
+orx-account = { path = "../orx-account" }
+orx-agents = { path = "../orx-agents" }
+orx-compute = { path = "../orx-compute" }
+orx-host-proto = { path = "../orx-host-proto" }
+orx-projects = { path = "../orx-projects" }
+orx-signals = { path = "../orx-signals" }
+orx-store = { path = "../orx-store" }
+orx-system = { path = "../orx-system" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "http2", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "stream"] }
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
+roxmltree = "0.21"
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
+unicode-segmentation = "1"
+uuid = { version = "1", features = ["v4", "v5"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Console", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[lints]
+workspace = true

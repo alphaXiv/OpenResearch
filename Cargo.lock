@@ -2890,6 +2890,7 @@ dependencies = [
  "orx-keep",
  "orx-projects",
  "orx-remote",
+ "orx-runs",
  "orx-signals",
  "orx-store",
  "orx-system",
@@ -3118,6 +3119,38 @@ dependencies = [
  "sha2",
  "shell-words",
  "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "orx-runs"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "diesel",
+ "fd-lock",
+ "futures",
+ "libc",
+ "once_cell",
+ "orx-account",
+ "orx-agents",
+ "orx-compute",
+ "orx-host-proto",
+ "orx-projects",
+ "orx-signals",
+ "orx-store",
+ "orx-system",
+ "regex",
+ "reqwest",
+ "roxmltree",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "unicode-segmentation",
  "uuid",
  "windows-sys 0.61.2",
 ]

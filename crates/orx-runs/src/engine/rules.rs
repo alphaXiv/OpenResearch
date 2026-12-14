@@ -10,19 +10,19 @@ const KINDS: &str =
     "nonFinite, compare, noImprovement, worseThanParent, noProgress, costAbove, projectedFinishPastLimit";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Does {
+pub enum Does {
     Stop,
     Ask,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Better {
+pub enum Better {
     Lower,
     Higher,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Op {
+pub enum Op {
     Lt,
     Le,
     Gt,
@@ -30,7 +30,7 @@ pub(crate) enum Op {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum When {
+pub enum When {
     NonFinite {
         signal: String,
         reports: u64,
@@ -63,7 +63,7 @@ pub(crate) enum When {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Rule {
+pub struct Rule {
     pub name: String,
     pub text: String,
     pub does: Does,
@@ -71,7 +71,7 @@ pub(crate) struct Rule {
 }
 
 impl Rule {
-    pub(crate) fn json(&self) -> Value {
+    pub fn json(&self) -> Value {
         let mut when = match &self.when {
             When::NonFinite { signal, reports } => json!({
                 "kind": "nonFinite", "signal": signal, "reports": reports,
@@ -128,7 +128,7 @@ impl Rule {
         })
     }
 
-    pub(crate) fn shown(&self) -> Value {
+    pub fn shown(&self) -> Value {
         let mut shown = self.json();
         shown.as_object_mut().map(|rule| rule.remove("when"));
         shown
@@ -151,7 +151,7 @@ fn better_name(better: Better) -> &'static str {
     }
 }
 
-pub(crate) fn parse(value: &Value) -> Result<Vec<Rule>, String> {
+pub fn parse(value: &Value) -> Result<Vec<Rule>, String> {
     let rules = value
         .as_array()
         .ok_or("\"rules\" must be a list of rules")?;
@@ -178,7 +178,7 @@ pub(crate) fn parse(value: &Value) -> Result<Vec<Rule>, String> {
     Ok(parsed)
 }
 
-pub(crate) fn parse_rule(value: &Value) -> Result<Rule, String> {
+pub fn parse_rule(value: &Value) -> Result<Rule, String> {
     let rule = value
         .as_object()
         .ok_or("give {\"name\", \"text\", \"does\", \"when\"}")?;
@@ -347,7 +347,7 @@ fn count(value: &Value, name: &str) -> Result<u64, String> {
         ))
 }
 
-pub(crate) fn stored(experiment: &str, raw: Option<&Value>) -> crate::error::Result<Vec<Rule>> {
+pub fn stored(experiment: &str, raw: Option<&Value>) -> crate::error::Result<Vec<Rule>> {
     match raw.and_then(|settings| settings.get("rules")) {
         None => Ok(Vec::new()),
         Some(rules) => parse(rules).map_err(|why| {
@@ -358,7 +358,7 @@ pub(crate) fn stored(experiment: &str, raw: Option<&Value>) -> crate::error::Res
     }
 }
 
-pub(crate) fn freeze(
+pub fn freeze(
     experiment: &str,
     settings: Option<&Value>,
     has_time_limit: bool,
@@ -377,7 +377,7 @@ pub(crate) fn freeze(
         .then(|| json!({"rules": rules.iter().map(Rule::json).collect::<Vec<_>>()})))
 }
 
-pub(crate) fn frozen(run: &str, config: Option<&Value>) -> crate::error::Result<Vec<Rule>> {
+pub fn frozen(run: &str, config: Option<&Value>) -> crate::error::Result<Vec<Rule>> {
     let Some(config) = config else {
         return Ok(Vec::new());
     };
@@ -406,7 +406,7 @@ struct Count {
     extra: Map<String, Value>,
 }
 
-pub(crate) struct Facts<'a> {
+pub struct Facts<'a> {
     pub snapshot: &'a orx_signals::Snapshot,
     pub parent: Option<&'a orx_signals::Snapshot>,
     pub body: &'a Value,
@@ -415,12 +415,12 @@ pub(crate) struct Facts<'a> {
     pub now: i64,
 }
 
-pub(crate) struct Trip {
+pub struct Trip {
     pub rule: Rule,
     pub evidence: String,
 }
 
-pub(crate) struct Checked {
+pub struct Checked {
     pub counts: Value,
     pub trips: Vec<Trip>,
 }
@@ -428,7 +428,7 @@ pub(crate) struct Checked {
 const SLICES_BEFORE_PROJECTING: usize = 4;
 const REVISIONS_BEFORE_PROJECTING: u64 = 2;
 
-pub(crate) fn check(rules: &[Rule], state: Option<&Value>, facts: &Facts) -> Option<Checked> {
+pub fn check(rules: &[Rule], state: Option<&Value>, facts: &Facts) -> Option<Checked> {
     let mut state = match state {
         Some(state) => state.as_object()?.clone(),
         None => Map::new(),
@@ -724,7 +724,7 @@ fn projecting(count: &mut Count, facts: &Facts, holds: bool) -> bool {
     count.held >= REVISIONS_BEFORE_PROJECTING
 }
 
-pub(crate) fn flag(trip: &Trip, whole: Value, now: i64) -> Value {
+pub fn flag(trip: &Trip, whole: Value, now: i64) -> Value {
     let plain = |text: &str| text.replace(['{', '}', '*'], "");
     let name = plain(&trip.rule.name);
     json!({
@@ -741,7 +741,7 @@ pub(crate) fn flag(trip: &Trip, whole: Value, now: i64) -> Value {
     })
 }
 
-pub(crate) fn stopped(trip: &Trip) -> String {
+pub fn stopped(trip: &Trip) -> String {
     format!(
         "Stopped by rule {}: {}. No model was involved.",
         trip.rule.name, trip.evidence

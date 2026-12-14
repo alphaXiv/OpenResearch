@@ -189,17 +189,17 @@ impl Engine {
     }
 }
 
-pub(crate) struct TerminalEvidence {
+pub struct TerminalEvidence {
     tail: String,
     last_error: Option<String>,
     signals: String,
 }
 
-pub(crate) fn terminal_notice_body(store: &Store, run: &StoredRun) -> Result<String> {
+pub fn terminal_notice_body(store: &Store, run: &StoredRun) -> Result<String> {
     render_terminal_notice(store, run, terminal_evidence(store, run)?)
 }
 
-pub(crate) fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<TerminalEvidence> {
+pub fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<TerminalEvidence> {
     let log = recent_log(store.data_dir(), &run.id, TERMINAL_LOG_SCAN)?;
     let records = log
         .lines()
@@ -296,7 +296,7 @@ pub(crate) fn terminal_evidence(store: &Store, run: &StoredRun) -> Result<Termin
     })
 }
 
-pub(crate) fn render_terminal_notice(
+pub fn render_terminal_notice(
     store: &Store,
     run: &StoredRun,
     evidence: TerminalEvidence,
@@ -309,7 +309,7 @@ pub(crate) fn render_terminal_notice(
     let duration = match (view.never_started(), run.ended_at) {
         (true, _) => "none, the run never started".into(),
         (false, Some(_)) => {
-            format!("{} ms", crate::local::run_duration_ms(run, view.started_at))
+            format!("{} ms", crate::plane::run_duration_ms(run, view.started_at))
         }
         (false, None) => "unavailable".into(),
     };
@@ -364,7 +364,7 @@ pub(crate) fn render_terminal_notice(
     ))
 }
 
-pub(crate) fn recent_log(data_dir: &std::path::Path, run_id: &str, bytes: u64) -> Result<String> {
+pub fn recent_log(data_dir: &std::path::Path, run_id: &str, bytes: u64) -> Result<String> {
     use std::io::{Read, Seek, SeekFrom};
 
     let mut read = Vec::new();

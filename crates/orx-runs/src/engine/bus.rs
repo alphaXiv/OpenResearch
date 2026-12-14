@@ -38,6 +38,12 @@ pub enum RunEvent {
 
 pub struct Bus(broadcast::Sender<RunEvent>);
 
+impl Default for Bus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Bus {
     pub fn new() -> Self {
         Self(broadcast::channel(1024).0)

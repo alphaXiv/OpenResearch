@@ -6,8 +6,8 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::error::{anyhow, Context as _, Error, Result};
-use crate::local::files::{self, artifact_version};
-use crate::store::{Store, StoreExt, StoredRun};
+use crate::store::{RunStoreExt, Store, StoredRun};
+use orx_projects::files::{self, artifact_version};
 
 pub(super) const LAST: usize = 6;
 pub(super) const BLOCKS: usize = 4;
@@ -191,7 +191,7 @@ pub(super) fn project(store: &Store, run: &StoredRun, backend: &str, view: &Valu
         .collect()
 }
 
-pub(crate) fn open_preview(
+pub fn open_preview(
     store: &Store,
     run: &StoredRun,
     path: &str,
@@ -325,13 +325,7 @@ fn webp_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     }
 }
 
-pub(crate) fn describe(
-    glob: &str,
-    gallery: &Value,
-    last: usize,
-    active: bool,
-    run: &str,
-) -> String {
+pub fn describe(glob: &str, gallery: &Value, last: usize, active: bool, run: &str) -> String {
     let images = gallery["items"]
         .as_array()
         .into_iter()

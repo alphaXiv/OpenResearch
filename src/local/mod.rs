@@ -14,7 +14,7 @@ pub mod chat;
 pub mod claude;
 pub mod datadir;
 pub mod demo;
-pub mod experiments;
+pub use orx_runs::experiments;
 pub mod git;
 pub mod harness;
 pub(crate) use orx_system::keychain;
@@ -22,15 +22,14 @@ pub mod local_models;
 pub use orx_store::model;
 pub mod opencode;
 pub mod opencode_signin;
-pub use orx_account::prices;
 pub mod projects;
 pub mod remote_cleanup;
 pub mod resolve;
 pub mod share;
 pub use orx_compute::specs::slurm;
-pub use orx_system::shell_env;
-pub mod spend;
 pub use orx_remote::ssh_identity;
+pub use orx_runs::spend;
+pub use orx_system::shell_env;
 pub mod starter;
 pub mod storage;
 pub mod swarm;
@@ -39,7 +38,7 @@ pub mod usage;
 pub mod user_skills;
 
 use crate::error::{anyhow, Result};
-use crate::store::{now_ms, Store, StoredRun};
+use crate::store::{now_ms, Store};
 
 pub use orx_projects::projects::slugify;
 
@@ -160,24 +159,4 @@ pub fn fmt_ago(ms: i64) -> String {
     } else {
         format!("{}d ago", secs / 86400)
     }
-}
-
-pub fn run_duration_ms(run: &StoredRun, started_at: Option<i64>) -> i64 {
-    elapsed_ms(
-        &run.status,
-        started_at.unwrap_or(run.created_at),
-        run.updated_at,
-        run.ended_at,
-    )
-}
-
-pub fn elapsed_ms(status: &str, start: i64, updated_at: i64, ended_at: Option<i64>) -> i64 {
-    let end = ended_at.unwrap_or_else(|| {
-        if crate::store::is_terminal_status(status) {
-            updated_at
-        } else {
-            now_ms()
-        }
-    });
-    end.saturating_sub(start).max(0)
 }

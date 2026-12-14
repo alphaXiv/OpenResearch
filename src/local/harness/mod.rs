@@ -28,11 +28,10 @@ pub(crate) use api::{
     TURN_WATCHDOG,
 };
 pub use api::{
-    Adoption, CompactOutcome, OneShot, OneShotQuality, OneShotReply, OneShotUsage, ResumeAction,
-    TurnFailure, TurnOutcome, TurnResult,
+    Adoption, CompactOutcome, OneShot, OneShotQuality, OneShotReply, ResumeAction, TurnFailure,
+    TurnOutcome, TurnResult,
 };
 pub(crate) use claude::question_prompt;
-pub(crate) use codex::codex_luna;
 pub use detect::{HarnessAuthState, HarnessId, HarnessInfo};
 pub use options::{HarnessOptions, PermissionMode, REASONING_DEFAULT_ID};
 pub use plan_gate::command_is_readonly;

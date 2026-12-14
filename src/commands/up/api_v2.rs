@@ -6,7 +6,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::sse::{Event, KeepAlive, Sse};
@@ -14,42 +13,20 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
 use futures::{Stream, StreamExt};
-use orx_compute::kept::{kept_log, kept_page};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::broadcast;
 
 use super::ApiError;
 use crate::engine::bus::RunEvent;
-use crate::engine::{handle_of, Backend, ByteRange, Engine, LogFile, LogPage, Phase, WatchedRun};
+use crate::engine::serve::{LogError, Unavailable};
+use crate::engine::{ByteRange, Engine, LogPage, Phase};
 use crate::error::{anyhow, Context, Result};
 use crate::store::{Store, StoredRun};
 
 static SERVER: OnceLock<Arc<Api>> = OnceLock::new();
 
-#[async_trait]
-pub(crate) trait Commands: Send + Sync {
-    async fn run(&self, args: crate::ExpRunArgs, admission: Box<dyn Send>) -> Result<String>;
-    fn backend(&self, run: &StoredRun) -> Result<Arc<dyn Backend>>;
-    async fn cancel(
-        &self,
-        run: &StoredRun,
-        reason: &str,
-        stop: Option<&crate::store::StopContext>,
-    ) -> Result<()>;
-    async fn cleanup(&self, run: &WatchedRun) -> Result<Value>;
-    async fn compute(
-        &self,
-        action: &str,
-        args: Value,
-        prompt: Option<crate::engine::transport::Prompt>,
-    ) -> Result<Value>;
-    fn follow_log(&self, run: &str) -> Result<Box<dyn Send>>;
-    fn collect_signals_now(&self);
-    fn host_states(&self, alias: &str) -> Vec<(String, crate::engine::transport::HostState)>;
-    async fn retry_host(&self, alias: &str);
-    fn host_target(&self, host: &str, slurm: bool) -> Result<crate::jobs::ssh::SshTarget>;
-}
+pub(crate) use crate::engine::serve::Commands;
 
 pub(crate) type Admit = Box<dyn Fn(&str) -> Result<Box<dyn Send>> + Send + Sync>;
 
@@ -151,7 +128,12 @@ impl Api {
             .await
             .map_err(warned)?;
         let chat = args.chat_session_id.clone();
-        let id = self.commands.run(args, admission).await.map_err(warned)?;
+        let request = crate::compute::run_request(args).map_err(warned)?;
+        let id = self
+            .commands
+            .run(request, admission)
+            .await
+            .map_err(warned)?;
         if let Some(chat) = chat {
             if let Err(error) = crate::engine::watch::report::after_turn(&self.store(), &chat) {
                 eprintln!("orx up: report: marking chat {chat}'s launch of run {id}: {error:#}");
@@ -248,6 +230,11 @@ impl Api {
 }
 
 pub(crate) fn install(api: Arc<Api>) -> Result<()> {
+    crate::engine::serve::install(
+        api.engine.clone(),
+        api.commands.clone(),
+        api.data_dir.clone(),
+    )?;
     SERVER
         .set(api)
         .map_err(|_| anyhow!("The run engine is already installed"))
@@ -307,47 +294,13 @@ async fn run_image(
         .into_response())
 }
 
-pub(crate) async fn run_log(
-    id: &str,
-    range: ByteRange,
-    expected: Option<crate::engine::FileIdent>,
-) -> Result<LogPage> {
-    let Ok(api) = installed() else {
-        let data_dir = crate::store::data_dir();
-        return kept_page(&kept_log(&data_dir, id)?, &range, expected.as_ref())?
-            .ok_or_else(|| anyhow!("This computer keeps none of run {id}'s log"));
-    };
-    match read_log(api, id, range, expected).await {
-        Ok(Ok(page)) => Ok(page),
-        Ok(Err(Unavailable { host, .. })) => Err(anyhow!(
-            "The log is on {}, which is out of contact",
-            host.as_deref().unwrap_or("the run's machine")
-        )),
-        Err(ApiError(_, message)) => Err(anyhow!("{message}")),
-    }
-}
-
-pub(crate) fn notices_queued(chats: Vec<String>) {
-    if let (Ok(api), false) = (installed(), chats.is_empty()) {
-        api.engine.bus.publish(RunEvent::Notices { chats });
-    }
-}
+pub(crate) use crate::engine::serve::{flag_changed, notices_queued};
 
 pub(crate) fn flag_turn_changed(store: &Store, turn_id: &str) {
     match store.flag_wake_runs_for_turn(turn_id) {
         Ok(runs) => runs.into_iter().for_each(flag_changed),
         Err(error) => eprintln!("orx up: could not refresh flags for turn {turn_id}: {error:#}"),
     }
-}
-
-pub(crate) fn flag_changed(run_id: String) {
-    if let Ok(api) = installed() {
-        api.engine.bus.publish(RunEvent::FlagReview { run_id });
-    }
-}
-
-pub(crate) fn cancel_error(run_id: &str) -> Option<String> {
-    installed().ok()?.engine.cancel_error(run_id)
 }
 
 pub(crate) fn installed() -> Result<&'static Arc<Api>> {
@@ -390,7 +343,26 @@ pub(crate) async fn check_compute(
     args: Value,
     prompt: Option<crate::engine::transport::Prompt>,
 ) -> Result<Value> {
-    installed()?.commands.compute(action, args, prompt).await
+    compute_check(installed()?.commands.as_ref(), action, args, prompt).await
+}
+
+pub(crate) async fn compute_check(
+    commands: &dyn Commands,
+    action: &str,
+    args: Value,
+    prompt: Option<crate::engine::transport::Prompt>,
+) -> Result<Value> {
+    commands.connect(action, &args, prompt).await?;
+    super::compute_settings::check(
+        args["backend"].as_str().unwrap_or_default(),
+        args["host"].as_str().map(str::to_owned),
+        args["container"].as_str().map(str::to_owned),
+        args["noContainer"] == true,
+        args["address"].as_str().map(str::to_owned),
+        &serde_json::from_value::<Option<_>>(args["callerPythonOverrides"].clone())?
+            .unwrap_or_default(),
+    )
+    .await
 }
 
 pub(crate) fn follow_log(run: &str) -> Result<Box<dyn Send>> {
@@ -423,12 +395,6 @@ async fn older_cli() -> ApiError {
 
 type ApiResult<T> = std::result::Result<T, ApiError>;
 
-pub(crate) struct Unavailable {
-    host: Option<String>,
-    since: i64,
-    contact: &'static str,
-}
-
 impl super::cmd::IntoErrorBody for Unavailable {
     fn into_error_body(self) -> (StatusCode, super::cmd::ErrorBody) {
         (
@@ -440,12 +406,6 @@ impl super::cmd::IntoErrorBody for Unavailable {
                 contact: self.contact,
             }),
         )
-    }
-}
-
-impl IntoResponse for Unavailable {
-    fn into_response(self) -> Response {
-        super::cmd::respond(self)
     }
 }
 
@@ -1391,140 +1351,21 @@ pub(crate) async fn read_log(
     range: ByteRange,
     expected: Option<crate::engine::FileIdent>,
 ) -> ApiResult<std::result::Result<LogPage, Unavailable>> {
-    if range.end < range.start || range.end - range.start > orx_host_proto::MAX_PAGE_LEN {
-        return Err(ApiError(
-            StatusCode::BAD_REQUEST,
-            "Choose a log range of at most 1 MiB".into(),
-        ));
-    }
-    let run = api.run(id)?;
-    let terminal = crate::store::is_terminal_status(&run.status)
-        && !api
-            .store()
-            .collection_pending(id, crate::store::CollectionKind::Log)?;
-    let kept = kept_log(&api.data_dir, id)?;
-    match kept_page(&kept, &range, expected.as_ref())? {
-        Some(LogPage::Data {
-            len,
-            ident,
-            start,
-            bytes,
-            eof,
-        }) => {
-            let filled = start + bytes.len() as u64 == range.end;
-            if !bytes.is_empty() || filled || eof && terminal {
-                return Ok(Ok(LogPage::Data {
-                    len,
-                    ident,
-                    start,
-                    bytes,
-                    eof: eof && (terminal || filled),
-                }));
-            }
-        }
-        Some(reset) => return Ok(Ok(reset)),
-        None => {}
-    }
-
-    let legacy_log = api.data_dir.join("run-logs").join(format!("{id}.log"));
-    if !crate::engine::is_engine_row(&run)
-        && (legacy_log.is_file() || legacy_log.with_extension("cursor.json").is_file())
-    {
-        let snapshot = crate::jobs::ssh::service::logs::read_from(
-            &api.data_dir,
-            id,
-            range.start,
-            range.end - range.start,
-            None,
-        )?;
-        use sha2::{Digest, Sha256};
-        let digest = Sha256::digest(snapshot.generation.as_bytes());
-        let ident = crate::engine::FileIdent {
-            dev: 0,
-            ino: u64::from_be_bytes(digest[..8].try_into().unwrap()),
-        };
-        if snapshot.offset != range.start || expected.as_ref().is_some_and(|e| *e != ident) {
-            return Ok(Ok(LogPage::Reset {
-                info: Some(orx_host_proto::LogInfo {
-                    ident,
-                    len: snapshot.size,
-                }),
-            }));
-        }
-        let eof = snapshot.offset + snapshot.bytes.len() as u64 >= snapshot.size;
-        return Ok(Ok(LogPage::Data {
-            len: Some(snapshot.size),
-            ident,
-            start: range.start,
-            bytes: snapshot.bytes,
-            eof,
-        }));
-    }
-
-    let Some(handle) = handle_of(&run) else {
-        let message = if terminal {
-            "This run never started, so it has no log"
-        } else {
-            "This run hasn't started yet, so it has no log"
-        };
-        return Err(ApiError(StatusCode::NOT_FOUND, message.into()));
-    };
-    let fetch = async {
-        let backend = api.commands.backend(&run)?;
-        let watched = WatchedRun {
-            id: id.to_owned(),
-            handle,
-        };
-        let page = backend
-            .read_log(&watched, LogFile::Log, range, expected.as_ref())
-            .await;
-        if terminal {
-            backend.unwatch(&watched).await;
-        }
-        page
-    }
-    .await;
-    let error = match fetch {
-        Ok(page) => return Ok(Ok(page)),
-        Err(error) => error,
-    };
-    let transport = error.chain().any(|cause| {
-        cause.downcast_ref::<std::io::Error>().is_some_and(|error| {
-            matches!(
-                error.kind(),
-                std::io::ErrorKind::ConnectionRefused
-                    | std::io::ErrorKind::ConnectionAborted
-                    | std::io::ErrorKind::ConnectionReset
-                    | std::io::ErrorKind::NotConnected
-                    | std::io::ErrorKind::BrokenPipe
-                    | std::io::ErrorKind::TimedOut
-            )
-        }) || cause
-            .downcast_ref::<reqwest::Error>()
-            .is_some_and(|error| error.is_connect() || error.is_timeout())
-    });
-    let state = error
-        .downcast_ref::<crate::engine::transport::Unavailable>()
-        .map(|error| &error.state);
-    if state.is_none() && !transport {
-        return Err(super::bad_request(error));
-    }
-    let contact =
-        if state.is_some_and(|state| state.status == crate::engine::transport::Status::NeedsAuth) {
-            "needs_auth"
-        } else {
-            "unreachable"
-        };
-    let since = state
-        .map(|state| state.since_ms)
-        .filter(|since| *since > 0)
-        .unwrap_or_else(crate::store::now_ms);
-    let host = super::run_host(&api.store(), &run).ok().flatten();
-    Ok(Err(Unavailable {
-        host,
-        since,
-        contact,
-    }))
+    crate::engine::serve::read_log(
+        &api.store,
+        &api.data_dir,
+        api.commands.as_ref(),
+        id,
+        range,
+        expected,
+    )
+    .await
+    .map_err(|error| match error {
+        LogError::Range => ApiError(StatusCode::BAD_REQUEST, error.to_string()),
+        LogError::NotFound(message) => ApiError(StatusCode::NOT_FOUND, message.into()),
+        LogError::Refused(error) => super::bad_request(error),
+        LogError::Failed(error) => error.into(),
+    })
 }
 
 struct Subscription {

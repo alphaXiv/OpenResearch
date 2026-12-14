@@ -229,7 +229,7 @@ fn conditions(
         if !(severe || named_error) {
             continue;
         }
-        let text = match crate::local::share::find_secret(&line.text) {
+        let text = match orx_system::secrets::find_secret(&line.text) {
             Some(kind) => digest::withheld_text(kind),
             None => digest::clip(line.text.trim(), digest::MAX_LINE),
         };
@@ -286,7 +286,7 @@ fn route(store: &Store, run: &StoredRun) -> Result<()> {
             chats.push(chat);
         }
     }
-    crate::commands::up::api_v2::notices_queued(chats);
+    crate::engine::serve::notices_queued(chats);
     Ok(())
 }
 
@@ -409,7 +409,7 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
             let raised = store.append_flags(&[flag], now)?;
             if raised.first() == Some(&Raise::Raised) {
                 super::super::monitor::advance(&store, &run.run, now)?;
-                crate::commands::up::api_v2::notices_queued(chats);
+                crate::engine::serve::notices_queued(chats);
             }
             Ok::<_, crate::error::Error>(raised.first().copied())
         })();

@@ -19,6 +19,7 @@ use crate::error::{anyhow, bail, Context, Result};
 pub const STORE_FILE: &str = "store.db";
 pub const IMPORTING_STORE_FILE: &str = "store.db.import";
 pub const LEGACY_STORE_FILE: &str = "orx.db";
+pub const DB_BUSY: &str = "OpenResearch's database is busy. Try again in a moment.";
 pub const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
@@ -172,6 +173,28 @@ pub fn migrate(conn: &mut SqliteConnection, path: &Path) -> Result<()> {
         )
     })?;
     Ok(())
+}
+
+pub fn require_imported(dir: &Path) -> Result<()> {
+    let store = dir.join(STORE_FILE);
+    if store
+        .try_exists()
+        .with_context(|| format!("Could not read {}", store.display()))?
+    {
+        return Ok(());
+    }
+    let legacy = dir.join(LEGACY_STORE_FILE);
+    if !legacy
+        .try_exists()
+        .with_context(|| format!("Could not read {}", legacy.display()))?
+    {
+        return Ok(());
+    }
+    bail!(
+        "{} has not been imported into {} yet. Start `orx up` to import it, then try again.",
+        legacy.display(),
+        store.display()
+    )
 }
 
 impl Store {

@@ -1,31 +1,17 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
-
-use serde_json::Value;
 
 use super::import;
 use crate::error::Result;
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 pub(crate) use orx_account::reports::Reports;
+use orx_runs::store::LocalRunFiles;
 use orx_store::{
-    AcpSessionState, Cost, EngineRunState, OrphanPass, OverleafLink, RunFiles, Store,
-    StoredChatSession, StoredChatTurn, StoredUiState, TokenUsage, ORPHAN_PASS_BUDGET,
+    AcpSessionState, Cost, EngineRunState, OrphanPass, OverleafLink, Store, StoredChatSession,
+    StoredChatTurn, StoredUiState, TokenUsage, ORPHAN_PASS_BUDGET,
 };
 
 const NATIVE_SESSION_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
-
-struct LocalRunFiles;
-
-impl RunFiles for LocalRunFiles {
-    fn job_is_running(&self, dir: &Path) -> Result<bool> {
-        crate::jobs::localbox::orphaned_job_is_running(dir)
-    }
-
-    fn source_digest(&self, backend_json: &Value) -> Result<Option<String>> {
-        crate::jobs::BackendDescriptor::from_value(backend_json)
-            .map(|descriptor| descriptor.source_digest)
-    }
-}
 
 pub(crate) trait OverleafLinkExt {
     fn project(&self) -> crate::local::overleaf::Project;
@@ -49,11 +35,6 @@ pub(crate) trait StoreExt: Sized {
     fn ensure_acp_session_state(&self, session_id: &str) -> Result<Option<AcpSessionState>>;
     fn cleanup_orphaned_native_sessions(&self) -> Result<bool>;
     fn cleanup_orphaned_run_artifacts(&self) -> Result<OrphanPass>;
-    fn delete_local_experiment(
-        &self,
-        id: &str,
-        before_rows: impl FnOnce() -> Result<()>,
-    ) -> Result<()>;
     fn delete_local_project_with(
         &self,
         id: &str,
@@ -146,14 +127,6 @@ impl StoreExt for Store {
         self.cleanup_orphaned_run_artifacts_with(&LocalRunFiles)
     }
 
-    fn delete_local_experiment(
-        &self,
-        id: &str,
-        before_rows: impl FnOnce() -> Result<()>,
-    ) -> Result<()> {
-        self.delete_local_experiment_with(id, before_rows, &LocalRunFiles)
-    }
-
     fn delete_local_project_with(
         &self,
         id: &str,
@@ -178,10 +151,7 @@ impl StoreExt for Store {
     }
 
     fn engine_run_state(&self, run_id: &str) -> Result<Option<EngineRunState>> {
-        self.engine_run_state_with(run_id, |launch| {
-            serde_json::from_value::<orx_compute::api::LaunchSpec>(launch.clone())?;
-            Ok(())
-        })
+        orx_runs::store::RunStoreExt::engine_run_state(self, run_id)
     }
 
     fn admit_flag_wakes(&self, chat: &str, turn: &str, now: i64) -> Result<Vec<String>> {

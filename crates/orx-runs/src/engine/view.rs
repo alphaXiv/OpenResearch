@@ -1,7 +1,7 @@
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
-pub(crate) const ELEMENTS: &[&str] = &[
+pub const ELEMENTS: &[&str] = &[
     "signal", "view", "chart", "series", "stats", "table", "text", "cells", "bars", "media",
 ];
 
@@ -57,14 +57,14 @@ fn text_signals(text: &str) -> Result<Vec<String>, String> {
 }
 
 #[derive(Debug)]
-pub(crate) struct Problem {
+pub struct Problem {
     pub line: u32,
     pub column: u32,
     pub message: String,
 }
 
 impl Problem {
-    pub(crate) fn text(&self, source: &str, fix: &str) -> String {
+    pub fn text(&self, source: &str, fix: &str) -> String {
         format!(
             "View {source}:{}:{}: {}. {fix}",
             self.line, self.column, self.message
@@ -90,14 +90,14 @@ struct Reference {
 }
 
 #[derive(Debug)]
-pub(crate) struct Compiled {
+pub struct Compiled {
     pub tree: Value,
     references: Vec<Reference>,
     declared: Vec<String>,
 }
 
 #[derive(Debug, Default)]
-pub(crate) struct Seen {
+pub struct Seen {
     pub signals: Vec<String>,
     pub tables: BTreeMap<String, Vec<String>>,
 }
@@ -111,7 +111,7 @@ impl Seen {
                 .any(|columns| columns.iter().any(|column| column == name))
     }
 
-    pub(crate) fn of(snapshot: &orx_signals::Snapshot) -> Self {
+    pub fn of(snapshot: &orx_signals::Snapshot) -> Self {
         let columns: Vec<&String> = snapshot.row_columns.values().flatten().collect();
         Self {
             signals: snapshot
@@ -129,7 +129,7 @@ impl Seen {
         }
     }
 
-    pub(crate) fn add(&mut self, other: Seen) {
+    pub fn add(&mut self, other: Seen) {
         for name in other.signals {
             if !self.signals.contains(&name) {
                 self.signals.push(name);
@@ -156,7 +156,7 @@ fn listed<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
 }
 
 impl Compiled {
-    pub(crate) fn check(&self, seen: &Seen) -> Result<Vec<String>, Problem> {
+    pub fn check(&self, seen: &Seen) -> Result<Vec<String>, Problem> {
         self.check_with_patterns(seen, &Seen::default())
     }
 
@@ -831,7 +831,7 @@ impl Parser<'_> {
     }
 }
 
-pub(crate) fn compile(markup: &str) -> Result<Compiled, Problem> {
+pub fn compile(markup: &str) -> Result<Compiled, Problem> {
     let first = |message: String| Problem {
         line: 1,
         column: 1,
@@ -1019,7 +1019,7 @@ fn escape(text: &str) -> String {
         .replace('<', "&lt;")
 }
 
-pub(crate) fn markup(tree: &Value) -> String {
+pub fn markup(tree: &Value) -> String {
     let names = |value: &Value| {
         value
             .as_array()
@@ -1126,13 +1126,13 @@ pub(crate) fn markup(tree: &Value) -> String {
     lines.join("\n") + "\n"
 }
 
-pub(crate) use crate::store::{etag, stored_patterns};
+pub use crate::store::{etag, stored_patterns};
 
-pub(crate) fn stored(raw: Option<&Value>) -> Option<String> {
+pub fn stored(raw: Option<&Value>) -> Option<String> {
     raw?["view"].as_str().map(str::to_owned)
 }
 
-pub(crate) fn stored_plan(
+pub fn stored_plan(
     experiment: &str,
     raw: Option<&Value>,
 ) -> crate::error::Result<Vec<orx_signals::Stage>> {
@@ -1146,7 +1146,7 @@ pub(crate) fn stored_plan(
 
 const CONFIG_KEYS: [&str; 4] = ["plan", "rules", "brief", "watch"];
 
-pub(crate) const BRIEF_LABELS: [&str; 6] = [
+pub const BRIEF_LABELS: [&str; 6] = [
     "question",
     "healthy",
     "noise",
@@ -1158,14 +1158,14 @@ const MAX_BRIEF: usize = 3200;
 const GAPS: [(&str, u64, u64); 2] = [("minGapS", 30, 3600), ("maxGapS", 60, 86_400)];
 
 #[derive(Debug, Default)]
-pub(crate) struct Config {
+pub struct Config {
     pub plan: Option<Vec<orx_signals::Stage>>,
     pub rules: Option<Vec<super::rules::Rule>>,
     pub brief: Option<Map<String, Value>>,
     pub watch: Option<Map<String, Value>>,
 }
 
-pub(crate) fn config_of(given: &Value, source: &Source, fix: &str) -> Result<Config, Refusal> {
+pub fn config_of(given: &Value, source: &Source, fix: &str) -> Result<Config, Refusal> {
     let file = source.config.unwrap_or("<config>");
     let refuse = |why: String| Refusal::Invalid(format!("Config {file}: {why}. {fix}"));
     let keys = format!("{} and {}", CONFIG_KEYS[..3].join(", "), CONFIG_KEYS[3]);
@@ -1254,7 +1254,7 @@ pub(crate) fn config_of(given: &Value, source: &Source, fix: &str) -> Result<Con
     })
 }
 
-pub(crate) fn patterns(
+pub fn patterns(
     given: &Value,
     source: &Source,
     fix: &str,
@@ -1291,7 +1291,7 @@ pub(crate) fn patterns(
 }
 
 #[derive(Debug)]
-pub(crate) enum Refusal {
+pub enum Refusal {
     Missing(String),
     Invalid(String),
     Changed(String),
@@ -1300,13 +1300,13 @@ pub(crate) enum Refusal {
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
-pub(crate) enum ChartEdit {
+pub enum ChartEdit {
     X { log: bool },
     Y { log: bool },
     Smooth { signal: String, weight: Option<f64> },
 }
 
-pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<String, Refusal> {
+pub fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<String, Refusal> {
     let unreadable = || {
         Refusal::Invalid("This chart's view couldn't be read. Reopen the run and try again.".into())
     };
@@ -1383,14 +1383,14 @@ pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<
 
 impl From<crate::error::Error> for Refusal {
     fn from(error: crate::error::Error) -> Self {
-        if error.is::<crate::local::resolve::NotFound>() {
+        if error.is::<orx_projects::resolve::NotFound>() {
             return Self::Missing(error.to_string());
         }
         Self::Failed(format!("{error:#}"))
     }
 }
 
-pub(crate) struct Source<'a> {
+pub struct Source<'a> {
     pub file: Option<&'a str>,
     pub patterns: Option<&'a str>,
     pub config: Option<&'a str>,
@@ -1433,11 +1433,11 @@ fn seen_on(
 fn experiment_of(
     store: &crate::store::Store,
     id: &str,
-) -> Result<crate::local::model::LocalExperiment, Refusal> {
-    Ok(crate::local::resolve::resolve_experiment(store, id)?)
+) -> Result<crate::store::model::LocalExperiment, Refusal> {
+    Ok(orx_projects::resolve::resolve_experiment(store, id)?)
 }
 
-pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, Refusal> {
+pub fn described(store: &crate::store::Store, id: &str) -> Result<Value, Refusal> {
     experiment_of(store, id)?;
     let raw = store.experiment_monitor_settings(id)?;
     let mut described = view_of(store, id, raw.as_ref())?;
@@ -1484,7 +1484,7 @@ fn view_of(store: &crate::store::Store, id: &str, raw: Option<&Value>) -> Result
     )
 }
 
-pub(crate) fn set(
+pub fn set(
     store: &crate::store::Store,
     id: &str,
     expected: &str,
@@ -1632,14 +1632,14 @@ pub(crate) fn set(
     Ok(answer)
 }
 
-pub(crate) fn check(
+pub fn check(
     store: &crate::store::Store,
     run: &str,
     markup: Option<&str>,
     folded: Option<&orx_signals::Snapshot>,
     source: &Source,
 ) -> Result<Value, Refusal> {
-    let row = crate::local::resolve::resolve_run(store, run)?;
+    let row = orx_projects::resolve::resolve_run(store, run)?;
     let experiment = &row.experiment_id;
     let saved = stored(store.experiment_monitor_settings(experiment)?.as_ref());
     let (markup, name, fix) = match markup {
@@ -1732,7 +1732,7 @@ pub(crate) fn check(
     Ok(report)
 }
 
-pub(crate) fn shown(
+pub fn shown(
     run: &crate::store::StoredRun,
     monitor: &Value,
     summary: &Value,
@@ -1878,7 +1878,7 @@ pub(crate) fn shown(
         monitor["availability"]["state"]
             .as_str()
             .unwrap_or("unknown"),
-        crate::telemetry::iso8601_utc(monitor["asOf"].as_i64().unwrap_or(run.updated_at))
+        orx_system::clock::iso8601_utc(monitor["asOf"].as_i64().unwrap_or(run.updated_at))
     ));
     if let Some(reason) = monitor["availability"]["reason"].as_str() {
         lines.push(format!("Availability: {reason}"));
@@ -1960,7 +1960,7 @@ pub(crate) fn shown(
             duration("hiMs"),
             eta["at"]
                 .as_i64()
-                .map(crate::telemetry::iso8601_utc)
+                .map(orx_system::clock::iso8601_utc)
                 .unwrap_or_else(|| "unknown".into())
         )
     } else {
@@ -1972,7 +1972,7 @@ pub(crate) fn shown(
     if let Some(at) = summary["limitEndsAt"].as_i64() {
         lines.push(format!(
             "Time limit ends at: {}.",
-            crate::telemetry::iso8601_utc(at)
+            orx_system::clock::iso8601_utc(at)
         ));
     }
     let empty = Map::new();
@@ -2411,7 +2411,7 @@ pub(crate) fn shown(
     lines.join("\n")
 }
 
-pub(crate) fn instrumentation(
+pub fn instrumentation(
     monitor: &Value,
     snapshot: Option<&orx_signals::Snapshot>,
     patterns: &orx_signals::Config,
@@ -2640,7 +2640,7 @@ pub(crate) fn instrumentation(
     problems
 }
 
-pub(crate) async fn fold_for_check<F, Fut>(
+pub async fn fold_for_check<F, Fut>(
     id: &str,
     patterns: std::sync::Arc<orx_signals::Patterns>,
     max_bytes: u64,

@@ -7,9 +7,9 @@ repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute", "crates/orx-agents", "crates/orx-projects"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute", "crates/orx-agents", "crates/orx-projects", "crates/orx-runs"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute", "crates/orx-agents", "crates/orx-projects"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute", "crates/orx-agents", "crates/orx-projects", "crates/orx-runs"]
 
 [workspace.package]
 version = "0.2.32"
@@ -147,6 +147,7 @@ orx-remote = { path = "crates/orx-remote" }
 orx-compute = { path = "crates/orx-compute" }
 orx-agents = { path = "crates/orx-agents" }
 orx-projects = { path = "crates/orx-projects" }
+orx-runs = { path = "crates/orx-runs" }
 sha2 = "0.10"
 hmac = "0.12"
 # Overleaf live sync speaks the editor's socket.io channel. rustls for the same

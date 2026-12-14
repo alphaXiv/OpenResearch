@@ -1,13 +1,12 @@
-use crate::store::StoreExt;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::error::{anyhow, Result};
 use crate::store::{now_ms, Store};
 
-use super::git;
-use super::model::{LocalExperiment, LocalProject};
-use super::slugify;
+use crate::store::model::{LocalExperiment, LocalProject};
+use orx_projects::git;
+use orx_projects::projects::slugify;
 
 fn unique_slug(store: &Store, project: &LocalProject, base: &str) -> Result<String> {
     let mut taken: HashSet<String> = store
@@ -181,13 +180,17 @@ pub fn delete_experiment(store: &Store, id: &str) -> Result<DeletedExperiment> {
     let runs = store.list_runs_by_experiment(id)?.len();
     let branch = &experiment.branch_name;
     let mut branch_commit = None;
-    let deleted = store.delete_local_experiment(id, || {
-        if owns_branch {
-            branch_commit = git::delete_branch(Path::new(&project.repo_path), branch)
-                .map_err(|error| anyhow!("Could not delete branch {branch}: {error}"))?;
-        }
-        Ok(())
-    });
+    let deleted = store.delete_local_experiment_with(
+        id,
+        || {
+            if owns_branch {
+                branch_commit = git::delete_branch(Path::new(&project.repo_path), branch)
+                    .map_err(|error| anyhow!("Could not delete branch {branch}: {error}"))?;
+            }
+            Ok(())
+        },
+        &crate::store::LocalRunFiles,
+    );
     if let Err(error) = deleted {
         return Err(match &branch_commit {
             Some(sha) => anyhow!(

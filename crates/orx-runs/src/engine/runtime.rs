@@ -1,4 +1,4 @@
-use crate::store::{HostStore, StoreExt};
+use crate::store::{HostStore, RunStoreExt};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
@@ -16,7 +16,8 @@ use super::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
 use super::clock::Clock;
 use super::transport::{Auth, Config, HostConn, Prompt, Status};
 use super::{handle_of, Backend, Engine, Handle, Observation, Phase, WatchedRun};
-use crate::commands::up::api_v2::Commands;
+use crate::compute::RunRequest;
+use crate::engine::serve::Commands;
 use crate::error::{anyhow, bail, Result};
 use crate::jobs::ssh::SshTarget;
 use crate::store::{
@@ -114,8 +115,8 @@ impl Runtime {
         tokio::spawn(self.clone().collect_pending());
         tokio::spawn(self.clone().backfill_prices());
         {
-            tokio::spawn(crate::local::prices::keep_fresh());
-            tokio::spawn(crate::local::spend::keep_modal_bills(self.data_dir.clone()));
+            tokio::spawn(orx_account::prices::keep_fresh());
+            tokio::spawn(crate::spend::keep_modal_bills(self.data_dir.clone()));
         }
     }
 
@@ -148,7 +149,7 @@ impl Runtime {
                     control_dir: control_dir(&self.data_dir),
                     binary_dir: None,
                     #[cfg(unix)]
-                    sharing_home: crate::config::home_dir(),
+                    sharing_home: orx_system::config::home_dir(),
                     askpass_executable: crate::paths::spawnable_exe()?,
                     helpers: Arc::new(crate::jobs::ssh::EngineHelpers),
                 },
@@ -272,13 +273,13 @@ impl Runtime {
                 _ => bail!("Unexpected box SSH option {flag}"),
             }
         }
-        if crate::config::home_dir().is_some_and(|home| home.join(".ssh/config").is_file()) {
+        if orx_system::config::home_dir().is_some_and(|home| home.join(".ssh/config").is_file()) {
             config.push_str("Host *\n  Include ~/.ssh/config\n");
         }
         let directory = self.data_dir.join("engine-ssh");
         std::fs::create_dir_all(&directory)?;
         let path = directory.join(format!("{alias}.config"));
-        crate::local::git::atomic_write_with_mode(&path, config.as_bytes(), Some(0o600))?;
+        orx_projects::git::atomic_write_with_mode(&path, config.as_bytes(), Some(0o600))?;
         let conn = self.conn(&alias, DEFAULT_ROOT, Some(path))?;
         let ssh = Arc::new(Ssh::new(alias.clone(), DEFAULT_ROOT.into(), conn));
         let transport = Arc::new(LegacyTransport::new(ssh, self.data_dir.join("run-logs")));
@@ -287,7 +288,7 @@ impl Runtime {
 
     async fn supervise(self: Arc<Self>) {
         #[cfg(unix)]
-        if let Some(home) = crate::config::home_dir() {
+        if let Some(home) = orx_system::config::home_dir() {
             if let Err(error) = crate::jobs::ssh::sharing::retire_legacy(&home) {
                 eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }
@@ -509,7 +510,8 @@ impl Runtime {
             if finished {
                 self.changed.notify_one();
             }
-            tokio::time::sleep_until(started + crate::config::paced(Duration::from_secs(1))).await;
+            tokio::time::sleep_until(started + orx_system::config::paced(Duration::from_secs(1)))
+                .await;
         }
     }
 
@@ -566,7 +568,7 @@ impl Runtime {
                         run.id
                     );
                     if attempt < 3 {
-                        tokio::time::sleep(crate::config::paced(wait)).await;
+                        tokio::time::sleep(orx_system::config::paced(wait)).await;
                         wait *= 4;
                     }
                 }
@@ -577,7 +579,7 @@ impl Runtime {
     async fn backfill_prices(self: Arc<Self>) {
         let runs = match self
             .store()
-            .and_then(|store| store.unpriced_finished(&crate::local::spend::LIST_PRICED))
+            .and_then(|store| store.unpriced_finished(&crate::spend::LIST_PRICED))
         {
             Ok(runs) => runs,
             Err(error) => {
@@ -830,7 +832,7 @@ impl Runtime {
                 .collection_pending(run_id, CollectionKind::Log)?
             {
                 if signals_pending {
-                    let deadline = tokio::time::Instant::now() + crate::config::paced(EARLY_COLLECTION_BUDGET);
+                    let deadline = tokio::time::Instant::now() + orx_system::config::paced(EARLY_COLLECTION_BUDGET);
                     let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, deadline);
                     let recorded = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, attempt).await {
                         Ok(Ok(_)) => Ok(()),
@@ -923,7 +925,7 @@ impl Runtime {
                 &run,
                 self.engine.clock.wall_ms(),
                 as_of,
-                tokio::time::Instant::now() + crate::config::paced(Duration::from_secs(2)),
+                tokio::time::Instant::now() + orx_system::config::paced(Duration::from_secs(2)),
                 duration,
                 desired,
             )
@@ -1048,7 +1050,7 @@ impl Runtime {
                         run.id
                     );
                 }
-                tokio::time::sleep(crate::config::paced(Duration::from_millis(200))).await;
+                tokio::time::sleep(orx_system::config::paced(Duration::from_millis(200))).await;
                 continue;
             }
             if self.signal_progress(&run.id) == before {
@@ -1085,7 +1087,7 @@ impl Runtime {
             }
         };
         let deadline =
-            tokio::time::Instant::now() + crate::config::paced(EARLY_COLLECTION_BUDGET) / 2;
+            tokio::time::Instant::now() + orx_system::config::paced(EARLY_COLLECTION_BUDGET) / 2;
         let driven = self.drive_signals(backend, run, true, &host, data_as_of, deadline);
         let next = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, driven).await {
             Ok(next) => next?,
@@ -1250,7 +1252,7 @@ impl Runtime {
                 root: engine_root(settings.remote_root.as_deref()),
             }
         } else {
-            let saved = crate::config::ssh_settings()?.hosts.remove(host);
+            let saved = orx_compute::config::ssh_settings()?.hosts.remove(host);
             Key::Ssh {
                 host: host.into(),
                 root: engine_root(saved.and_then(|saved| saved.remote_root).as_deref()),
@@ -1271,10 +1273,10 @@ impl Runtime {
 
 #[async_trait]
 impl Commands for Runtime {
-    async fn run(&self, args: crate::ExpRunArgs, admission: Box<dyn Send>) -> Result<String> {
-        let chat_session = args.chat_session_id.clone();
+    async fn run(&self, request: RunRequest, admission: Box<dyn Send>) -> Result<String> {
+        let chat_session = request.chat_session_id.clone();
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
-        let submitted = crate::compute::submit(&args, |mut submission| async move {
+        let submitted = crate::compute::submit(request, |mut submission| async move {
             if submission.launch.kind == "ssh_job" {
                 let mut options: super::adapters::ssh::LaunchOptions =
                     serde_json::from_value(submission.launch.options.clone())?;
@@ -1389,7 +1391,7 @@ impl Commands for Runtime {
         Ok(serde_json::to_value(ssh.cleanup(run).await?)?)
     }
 
-    async fn compute(&self, action: &str, args: Value, prompt: Option<Prompt>) -> Result<Value> {
+    async fn connect(&self, action: &str, args: &Value, prompt: Option<Prompt>) -> Result<()> {
         let backend = args["backend"].as_str().unwrap_or_default();
         let host = args["host"].as_str().map(str::to_owned);
         if action == "connect" && matches!(backend, "ssh" | "slurm") {
@@ -1400,7 +1402,7 @@ impl Commands for Runtime {
                     .unwrap_or_default()
                     .host
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
-                None => crate::config::ssh_settings()?
+                None => orx_compute::config::ssh_settings()?
                     .default_host
                     .ok_or_else(|| anyhow!("Pass --host or configure a default host."))?,
             };
@@ -1431,16 +1433,7 @@ impl Commands for Runtime {
                 return Err(error);
             }
         }
-        crate::commands::up::compute_settings::check(
-            backend,
-            host,
-            args["container"].as_str().map(str::to_owned),
-            args["noContainer"] == true,
-            args["address"].as_str().map(str::to_owned),
-            &serde_json::from_value::<Option<_>>(args["callerPythonOverrides"].clone())?
-                .unwrap_or_default(),
-        )
-        .await
+        Ok(())
     }
 
     fn host_states(&self, alias: &str) -> Vec<(String, super::transport::HostState)> {
@@ -1491,7 +1484,7 @@ impl Commands for Runtime {
     }
 }
 
-pub(crate) fn hex(bytes: &[u8]) -> String {
+pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 

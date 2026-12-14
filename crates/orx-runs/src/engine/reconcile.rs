@@ -11,8 +11,7 @@ use crate::store::{Contact, EngineRunState, StoredRun, ATTENTION, RECOVERED, TER
 
 const OUTAGE_ATTENTION: Duration = Duration::from_secs(10 * 60);
 
-pub(crate) const ABANDONED: &str =
-    "Abandoned; the cancel stays pending until the job is confirmed gone.";
+pub const ABANDONED: &str = "Abandoned; the cancel stays pending until the job is confirmed gone.";
 
 const WAITING_REASON_CHARS: usize = 500;
 
@@ -48,7 +47,7 @@ impl Change {
     }
 }
 
-pub(crate) fn is_tombstone(phase: Phase, contact: &Contact) -> bool {
+pub fn is_tombstone(phase: Phase, contact: &Contact) -> bool {
     phase.is_terminal() && *contact != Contact::Live
 }
 
@@ -232,7 +231,7 @@ fn attention_body(run_id: &str, contact: &Contact) -> String {
     match contact {
         Contact::Unreachable { since, cause } => format!(
             "[orx] Run `{run_id}` has been unreachable since {} ({cause}). Its status is unchanged and orx keeps retrying.",
-            crate::telemetry::iso8601_utc(*since)
+            orx_system::clock::iso8601_utc(*since)
         ),
         Contact::NeedsAuth { cause, .. } => format!(
             "[orx] Run `{run_id}` needs authentication ({cause}). Its status is unchanged."
