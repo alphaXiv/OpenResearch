@@ -447,7 +447,7 @@ pub(crate) fn event_client() -> Result<impl Send> {
     Ok(subscription)
 }
 
-async fn older_cli() -> ApiError {
+pub(super) async fn older_cli() -> ApiError {
     ApiError(
         StatusCode::CONFLICT,
         format!(

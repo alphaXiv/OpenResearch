@@ -190,7 +190,14 @@ enum Command {
 
     /// Internal: prints the dashboard API's commands, events and errors as JSON Schema, for `ui/scripts/api-gen.mjs`.
     #[command(name = "schema", hide = true)]
-    Schema,
+    Schema {
+        /// Check the routes older clients call against src/commands/up/frozen.json, failing on a removed route, a changed method, or a removed or newly required field.
+        #[arg(long, conflicts_with = "write_frozen")]
+        check_frozen: bool,
+        /// Rewrite src/commands/up/frozen.json from this build, for a deliberate change to the routes older clients call.
+        #[arg(long)]
+        write_frozen: bool,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -1773,7 +1780,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::PublishBranch(_) => "publish-branch",
         Command::RemoteHost(_) => "remote-host",
         Command::AgentSurface { .. } => "agent-surface",
-        Command::Schema => "schema",
+        Command::Schema { .. } => "schema",
     }
 }
 
@@ -1851,7 +1858,13 @@ async fn dispatch(command: Command) -> system::error::Result<()> {
         Command::PublishBranch(_) => unreachable!("handled before dispatch"),
         Command::RemoteHost(_) => unreachable!("handled before dispatch"),
         Command::AgentSurface { out } => local::agent_surface::write(&out),
-        Command::Schema => commands::up::command::print_schema(),
+        Command::Schema {
+            check_frozen: true, ..
+        } => commands::up::frozen::check().await,
+        Command::Schema {
+            write_frozen: true, ..
+        } => commands::up::frozen::write().await,
+        Command::Schema { .. } => commands::up::command::print_schema(),
     }
 }
 

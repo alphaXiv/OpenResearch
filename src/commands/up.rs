@@ -46,6 +46,7 @@ pub(crate) mod api_v2;
 pub(crate) mod caller;
 pub(crate) mod command;
 pub(crate) mod compute_settings;
+pub(crate) mod frozen;
 mod gpus;
 mod harness_setup;
 pub(crate) mod model_feed;

@@ -1,11 +1,153 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 
 const schemaFile = new URL("../src/api.schema.json", import.meta.url);
 const outFile = new URL("../src/api.gen.ts", import.meta.url);
 const check = process.argv.includes("--check");
+const baselineRef = process.argv.find((arg) => arg.startsWith("--baseline="))?.slice("--baseline=".length) ?? "origin/main";
+const allowed = new Set(
+  process.argv.filter((arg) => arg.startsWith("--allow-removal=")).map((arg) => arg.slice("--allow-removal=".length)),
+);
 
 const schema = JSON.parse(readFileSync(schemaFile, "utf8"));
 const defs = schema.$defs ?? {};
+
+function git(...args) {
+  return execFileSync("git", args, { cwd: new URL("..", import.meta.url), encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+}
+
+function baseline() {
+  try {
+    git("rev-parse", "--verify", "--quiet", `${baselineRef}^{commit}`);
+  } catch {
+    const message = `api-gen: can't find ${baselineRef} to compare against, so removed fields aren't checked. Run \`git fetch origin main\`.`;
+    if (check) {
+      console.error(message);
+      process.exit(1);
+    }
+    console.warn(message);
+    return undefined;
+  }
+  try {
+    return JSON.parse(git("show", `${baselineRef}:ui/src/api.schema.json`));
+  } catch {
+    console.warn(`api-gen: ${baselineRef} has no ui/src/api.schema.json, so there are no shipped fields to check.`);
+    return undefined;
+  }
+}
+
+const valuesOf = (node) => ("const" in node ? [node.const] : node.enum);
+const variantsOf = (node) => node.oneOf ?? node.anyOf;
+const refName = (node) => node?.$ref?.split("/").pop();
+
+function removals(shipped) {
+  const oldDefs = shipped.$defs ?? {};
+  const seen = new Set();
+  const deref = (node, from) => {
+    let current = node;
+    for (let step = 0; current?.$ref && step < 32; step++) current = from[refName(current)];
+    return current && typeof current === "object" ? current : {};
+  };
+  const tagOf = (variant) =>
+    Object.entries(deref(variant, oldDefs).properties ?? {})
+      .map(([name, field]) => [name, valuesOf(deref(field, oldDefs))])
+      .find(([, values]) => values?.length === 1);
+
+  function compare(before, after, at) {
+    if (refName(before) && refName(after)) {
+      const pair = `${refName(before)}>${refName(after)}`;
+      if (seen.has(pair)) return [];
+      seen.add(pair);
+    }
+    const was = deref(before, oldDefs);
+    const now = deref(after, defs);
+    const problems = [];
+    const wasRequired = new Set(was.required ?? []);
+    const nowRequired = new Set(now.required ?? []);
+    for (const [name, field] of Object.entries(was.properties ?? {})) {
+      const path = `${at}.${name}`;
+      const next = now.properties?.[name];
+      if (next === undefined) {
+        problems.push(`${path} was removed`);
+        continue;
+      }
+      if (!wasRequired.has(name) && nowRequired.has(name)) problems.push(`${path} became required`);
+      problems.push(...compare(field, next, path));
+    }
+    const beforeValues = valuesOf(was);
+    const afterValues = valuesOf(now);
+    if (beforeValues && afterValues) {
+      for (const value of beforeValues) {
+        if (!afterValues.some((other) => JSON.stringify(other) === JSON.stringify(value))) {
+          problems.push(`${at} no longer allows ${JSON.stringify(value)}`);
+        }
+      }
+    }
+    for (const [part, suffix] of [["items", "[]"], ["additionalProperties", "{}"]]) {
+      if (typeof was[part] === "object" && typeof now[part] === "object") problems.push(...compare(was[part], now[part], `${at}${suffix}`));
+    }
+    (was.allOf ?? []).forEach((part, index) => {
+      if (now.allOf?.[index]) problems.push(...compare(part, now.allOf[index], `${at}&${index}`));
+    });
+    const candidates = variantsOf(now) ?? [now];
+    (variantsOf(was) ?? []).forEach((variant, index) => problems.push(...matchVariant(variant, candidates, at, index)));
+    return problems;
+  }
+
+  function matchVariant(variant, candidates, at, index) {
+    const tag = tagOf(variant);
+    if (tag) {
+      const [name, [value]] = tag;
+      const label = `${at}{${name}=${JSON.stringify(value)}}`;
+      const match = candidates.find((candidate) => {
+        const field = deref(candidate, defs).properties?.[name];
+        return field && (valuesOf(deref(field, defs)) ?? []).some((other) => JSON.stringify(other) === JSON.stringify(value));
+      });
+      return match ? compare(variant, match, label) : [`${label} was removed`];
+    }
+    const label = `${at}|${index}`;
+    let best;
+    for (const candidate of candidates) {
+      const snapshot = new Set(seen);
+      const problems = compare(variant, candidate, label);
+      seen.clear();
+      for (const pair of snapshot) seen.add(pair);
+      if (problems.length === 0) return problems;
+      if (!best || problems.length < best.length) best = problems;
+    }
+    return best ?? [`${label} was removed`];
+  }
+
+  const current = new Map(schema.commands.map((command) => [command.name, command]));
+  const problems = [];
+  for (const command of shipped.commands) {
+    if (allowed.has(command.name)) continue;
+    const next = current.get(command.name);
+    if (!next) {
+      problems.push(`${command.name} was removed`);
+      continue;
+    }
+    for (const part of ["params", "input", "output", "error"]) {
+      problems.push(...compare(command[part] ?? true, next[part] ?? true, `${command.name} ${part}`));
+    }
+  }
+  for (const part of ["events", "errors"]) {
+    if (!allowed.has(part) && shipped[part]) problems.push(...compare(shipped[part], schema[part] ?? true, part));
+  }
+  return problems;
+}
+
+const shipped = baseline();
+if (shipped) {
+  const problems = removals(shipped);
+  if (problems.length > 0) {
+    for (const problem of problems) console.error(`api-gen: ${problem}`);
+    console.error(
+      `api-gen: ${problems.length} change(s) remove or newly require fields that ${baselineRef} already ships, and open dashboards from that build still send or read them. Keep the field optional, or, for a deliberate break, pass --allow-removal=<command> for each command named above.`,
+    );
+    process.exit(1);
+  }
+}
 
 const typeName = (name) =>
   name
