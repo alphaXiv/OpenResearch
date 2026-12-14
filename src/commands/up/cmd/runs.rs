@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::experiments::DiffReply;
-use super::{Command, Cx, ErrorBody, IntoErrorBody, Method};
+use super::{Command, Cx, ErrorBody, IntoErrorBody, Method, ENGINE_BODY_LIMIT};
 use crate::commands::up::api_v2::{self, Filter, Unavailable};
 use crate::commands::up::{bad_request, blocking_api, not_found, ApiError, ApiRun};
 use crate::engine::handle::Handle;
@@ -566,6 +566,7 @@ impl Command for Compute {
     const NAME: &'static str = "compute.action";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/compute/{action}";
+    const BODY_LIMIT: Option<usize> = Some(ENGINE_BODY_LIMIT);
     type Path = String;
     type Input = Value;
     type Output = Value;

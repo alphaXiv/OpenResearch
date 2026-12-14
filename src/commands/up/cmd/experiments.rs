@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::projects::Project;
-use super::{Command, Cx, Method};
+use super::{Command, Cx, Method, ENGINE_BODY_LIMIT};
 use crate::commands::up::{bad_request, blocking_api, double_option, refused, ApiError, ApiRun};
 use crate::error::Result;
 use crate::local;
@@ -525,6 +525,7 @@ impl Command for Estimate {
     const NAME: &'static str = "experiments.estimate";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/experiments/{id}/estimate";
+    const BODY_LIMIT: Option<usize> = Some(ENGINE_BODY_LIMIT);
     type Path = String;
     type Input = crate::ExpRunArgs;
     type Output = EstimateReply;

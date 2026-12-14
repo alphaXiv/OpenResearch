@@ -4,7 +4,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{on, MethodFilter};
@@ -113,6 +113,8 @@ pub(crate) enum Role {
     Member,
 }
 
+pub(crate) const ENGINE_BODY_LIMIT: usize = 2 * 1024 * 1024;
+
 pub(crate) trait Command: 'static {
     const NAME: &'static str;
     const METHOD: Method;
@@ -120,6 +122,7 @@ pub(crate) trait Command: 'static {
     const AGENT: Agent = Agent::No;
     const STATUS: StatusCode = StatusCode::OK;
     const SOURCE: Option<Source> = None;
+    const BODY_LIMIT: Option<usize> = None;
     type Path: DeserializeOwned + Send;
     type Input: DeserializeOwned + JsonSchema + Send + 'static;
     type Output: Serialize + JsonSchema + Send;
@@ -300,13 +303,14 @@ struct Routes(Router<AppState>);
 impl Visit for Routes {
     fn visit<C: Command>(&mut self) {
         let router = std::mem::take(&mut self.0);
-        self.0 = router.route(
-            C::PATH,
-            on(
-                C::METHOD.filter(),
-                |State(state): State<AppState>, request: Request| dispatch::<C>(Cx(state), request),
-            ),
+        let route = on(
+            C::METHOD.filter(),
+            |State(state): State<AppState>, request: Request| dispatch::<C>(Cx(state), request),
         );
+        self.0 = match C::BODY_LIMIT {
+            Some(limit) => router.route(C::PATH, route.layer(DefaultBodyLimit::max(limit))),
+            None => router.route(C::PATH, route),
+        };
     }
 }
 

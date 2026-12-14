@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::projects::Project;
-use super::{Command, Cx, Method};
+use super::{Command, Cx, Method, ENGINE_BODY_LIMIT};
 use crate::commands::up::{
     api_v2, bad_request, blocking_api, check_agent, delete_project_inner, diff_json,
     harnesses_payload, new_chat_settings, not_found, present_nullable_string, project_settings,
@@ -2503,6 +2503,7 @@ impl Command for Milestone {
     const NAME: &'static str = "chats.milestone";
     const METHOD: Method = Method::Post;
     const PATH: &'static str = "/api/chat/sessions/{id}/milestone";
+    const BODY_LIMIT: Option<usize> = Some(ENGINE_BODY_LIMIT);
     type Path = String;
     type Input = MilestoneNote;
     type Output = MilestoneAnswer;
