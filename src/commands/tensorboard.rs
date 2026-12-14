@@ -6,17 +6,17 @@ use crate::store::{LaunchSpec, StoredRun};
 
 const PORT: u16 = 6006;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "TensorboardDir")]
 pub(crate) struct RunDir {
     host: Option<String>,
     dir: String,
 }
 
 pub async fn run(args: crate::TensorboardArgs) -> Result<()> {
-    let found: RunDir = crate::plane::local_plane::api(
-        reqwest::Method::GET,
-        &format!("runs/{}/tensorboard", urlencoding::encode(&args.run_id)),
-        None,
+    let found = crate::plane::local_plane::invoke::<crate::commands::up::cmd::runs::Tensorboard>(
+        &[&args.run_id],
+        &(),
     )
     .await?;
     println!("{}", viewer_command(found));

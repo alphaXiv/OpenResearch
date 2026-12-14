@@ -36,7 +36,7 @@ macro_rules! commands {
     };
 }
 
-areas!(projects, settings, compute, app, remote);
+areas!(projects, settings, compute, app, remote, experiments, runs);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Method {

@@ -9,7 +9,7 @@ import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
 import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
-import { commands, type AgentIcon, type ReleaseChannel, type ComputeGpus, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
+import { commands, type AgentIcon, type ReleaseChannel, type ComputeGpus, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
 export type { LitSource };
 export type { AgentIcon, AgentIconColor, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
 export type {
@@ -55,6 +55,7 @@ export type {
   VercelScopes,
   VercelSettings,
 } from "./api.gen";
+export type { DiffPayload, LocalExperiment as Experiment, TrackioMetric, TrackioPoint, TrackioPreflight, TrackioRunMetrics, TrackioRuns } from "./api.gen";
 
 export { fmtNumber } from "./i18n";
 
@@ -92,22 +93,6 @@ export class FileChangedError extends Error {
     this.currentVersion = currentVersion;
     this.exists = exists;
   }
-}
-
-export interface Experiment {
-  id: string;
-  projectId: string;
-  parentExperimentId?: string | null;
-  slug: string;
-  branchName: string;
-  title?: string | null;
-  description?: string | null;
-  runCommand: string;
-  agentStatus: string;
-  createdAt: number;
-  updatedAt: number;
-  chatSessionId?: string | null;
-  archived: boolean;
 }
 
 export interface SessionExperiment {
@@ -294,13 +279,6 @@ export interface EngineHost {
   sinceMs: number;
   nextRetryMs: number | null;
   cause: string | null;
-}
-
-export interface DiffPayload {
-  diff: string;
-  truncated: boolean;
-  bytesRead: number;
-  byteLimit: number;
 }
 
 export type CheckoutRoot = "worktree" | "clone" | "branch";
@@ -553,38 +531,6 @@ export interface SlurmSettings {
   sbatchArgs?: string[];
   requestOneTask?: boolean;
   hosts: SshHost[];
-}
-
-export interface TrackioRuns {
-  dashboardUrl: string | null;
-  project: string;
-  runs: string[];
-  dashboardSign: string | null;
-}
-
-export interface TrackioPoint {
-  step: number;
-  value: number;
-}
-
-export interface TrackioMetric {
-  name: string;
-  first: TrackioPoint;
-  last: TrackioPoint;
-  series: TrackioPoint[];
-}
-
-export interface TrackioRunMetrics {
-  metrics: TrackioMetric[];
-  errors: string[];
-}
-
-export interface TrackioPreflight {
-  reachable: boolean;
-  version: string | null;
-  writeAccess: boolean | null;
-  error: string | null;
-  spaceStage: string | null;
 }
 
 export type ComputeTargetId =
@@ -1976,33 +1922,28 @@ export function createApi(
       return r.artifactsError ?? undefined;
     });
 
-  const listExperiments = (projectId: string, signal?: AbortSignal) =>
-    get<{ experiments: Experiment[] }>(`/api/projects/${projectId}/experiments`, signal).then(
-      (r) => r.experiments,
-    );
+  const listExperiments = (projectId: string, signal?: AbortSignal): Promise<Experiment[]> =>
+    cmd.experiments.list(projectId, signal).then((r) => r.experiments);
 
   const getSessionExperiments = (sessionId: string, signal?: AbortSignal) =>
     get<{ experiments: SessionExperiment[] }>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/experiments`, signal)
       .then((r) => r.experiments);
 
-  const deleteExperiment = (id: string) =>
-    writeResponse(`/api/experiments/${id}`, { method: "DELETE" }).then((r) => json<{ ok: boolean; branchCommit: string | null }>(r));
+  const deleteExperiment = (id: string) => cmd.experiments.delete(id);
   const setExperimentArchived = (id: string, direction: "ancestors" | "descendants" | "only" | "region" | "taskRegion", archived: boolean) =>
-    patch<{ ids: string[] }>(`/api/experiments/${id}/archive`, { direction, archived });
+    cmd.experiments.archive(id, { direction, archived });
 
   const listRuns = (projectId: string, signal?: AbortSignal) =>
-    get<{ runs: Run[] }>(`/api/projects/${projectId}/runs`, signal).then((r) => r.runs);
+    cmd.runs.listProject(projectId, {}, signal).then((r) => r.runs as Run[]);
 
-  const listInstances = () =>
-    get<{ instances: Instance[] }>("/api/instances").then((r) => r.instances);
+  const listInstances = () => cmd.runs.instances().then((r) => r.instances as Instance[]);
 
   const cancelRun = (runId: string) =>
     post<{ ok: boolean }>(`/api/runs/${runId}/cancel`).then(() => undefined);
 
-  const cleanupRun = (runId: string) =>
-    post<"accepted" | "nothing_lingering">(`/api/runs/${runId}/cleanup`).then(() => undefined);
+  const cleanupRun = (runId: string) => cmd.runs.cleanup(runId).then(() => undefined);
 
-  const abandonRun = (runId: string) => post<Run>(`/api/runs/${runId}/abandon`);
+  const abandonRun = (runId: string) => cmd.runs.abandon(runId).then((run) => run as Run);
 
   async function fetchLogPage(runId: string, start: number, end: number, ident: LogIdent | null, signal?: AbortSignal): Promise<LogPage> {
     const query = new URLSearchParams({ start: String(start), end: String(end) });
@@ -2018,14 +1959,13 @@ export function createApi(
     return json<LogPage>(response);
   }
 
-  const listEngineHosts = (signal?: AbortSignal) => get<EngineHost[]>("/api/compute/hosts", signal);
+  const listEngineHosts = (signal?: AbortSignal) => cmd.compute.hosts(signal).then((hosts) => hosts as EngineHost[]);
 
-  const retryEngineHost = (alias: string) => post<EngineHost>(`/api/compute/hosts/${encodeURIComponent(alias)}/retry`);
+  const retryEngineHost = (alias: string) => cmd.compute.retryHost(alias).then((host) => host as EngineHost);
 
-  const getRunDiff = (runId: string, signal?: AbortSignal) => get<DiffPayload>(`/api/runs/${runId}/diff`, signal);
+  const getRunDiff = (runId: string, signal?: AbortSignal) => cmd.runs.diff(runId, signal);
 
-  const getExperimentDiff = (experimentId: string, signal?: AbortSignal) =>
-    get<DiffPayload>(`/api/experiments/${experimentId}/diff`, signal);
+  const getExperimentDiff = (experimentId: string, signal?: AbortSignal) => cmd.experiments.diff(experimentId, signal);
 
   const getProjectFile = (projectId: string, path: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
     get<ProjectFile>(
@@ -2347,13 +2287,12 @@ export function createApi(
 
   const rayPreflight = (address?: string) => cmd.compute.rayPreflight({ address: address ?? null });
 
-  const getTrackioRuns = (projectId: string, signal?: AbortSignal) =>
-    get<TrackioRuns>(`/api/trackio/projects/${encodeURIComponent(projectId)}/runs`, signal);
+  const getTrackioRuns = (projectId: string, signal?: AbortSignal) => cmd.trackio.projectRuns(projectId, signal);
 
   const getTrackioRunMetrics = (projectId: string, runId: string, signal?: AbortSignal) =>
-    get<TrackioRunMetrics>(`/api/trackio/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/metrics`, signal);
+    cmd.trackio.runMetrics(projectId, runId, signal);
 
-  const trackioPreflight = () => post<TrackioPreflight>("/api/settings/trackio/preflight", {});
+  const trackioPreflight = () => cmd.trackio.preflight();
 
   const getComputeSettings = (projectId?: string, signal?: AbortSignal) =>
     get<ComputeSettings>(
@@ -2889,8 +2828,7 @@ export function createApi(
   const chooseRunFlag = (runId: string, choice: { flagId: string; choice: "stop" | "keep" | "ask"; requestId: string }) =>
     post<{ flag: Flag; run: Run }>(`/api/runs/${encodeURIComponent(runId)}/flag`, choice);
 
-  const lookNow = (runId: string) =>
-    post<{ lookId: string; state: string }>(`/api/runs/${encodeURIComponent(runId)}/look`);
+  const lookNow = (runId: string) => cmd.runs.look(runId).then((look) => look as { lookId: string; state: string });
 
   const dismissShownRun = (sessionId: string, runId: string) =>
     post<{ dismissed: true }>(`/api/chat/sessions/${encodeURIComponent(sessionId)}/shown-runs/${encodeURIComponent(runId)}/dismiss`);

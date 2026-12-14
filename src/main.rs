@@ -725,7 +725,7 @@ pub enum ViewCommand {
     },
 }
 
-#[derive(Args, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Args, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ExpRunArgs {
     #[serde(rename = "experimentId")]

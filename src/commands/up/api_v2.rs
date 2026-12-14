@@ -19,10 +19,9 @@ use tokio::sync::broadcast;
 
 use super::ApiError;
 use crate::engine::bus::RunEvent;
-use crate::engine::handle::Handle;
 use crate::engine::{handle_of, Backend, ByteRange, Engine, LogFile, LogPage, Phase, WatchedRun};
 use crate::error::{anyhow, Context, Result};
-use crate::store::{Contact, Store, StoredRun};
+use crate::store::{Store, StoredRun};
 
 static SERVER: OnceLock<Arc<Api>> = OnceLock::new();
 
@@ -55,11 +54,11 @@ pub(crate) type Admit = Box<dyn Fn(&str) -> Result<Box<dyn Send>> + Send + Sync>
 pub(crate) struct Api {
     instance: String,
     token: String,
-    engine: Arc<Engine>,
-    commands: Arc<dyn Commands>,
+    pub(crate) engine: Arc<Engine>,
+    pub(crate) commands: Arc<dyn Commands>,
     admit: Admit,
     chat: Arc<crate::local::chat::ChatHost>,
-    data_dir: PathBuf,
+    pub(crate) data_dir: PathBuf,
     store: Mutex<Store>,
     clients: AtomicUsize,
 }
@@ -88,7 +87,7 @@ impl Api {
         })
     }
 
-    fn store(&self) -> MutexGuard<'_, Store> {
+    pub(crate) fn store(&self) -> MutexGuard<'_, Store> {
         self.store
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -156,7 +155,7 @@ impl Api {
         Ok((id, backend, warnings))
     }
 
-    fn run(&self, id: &str) -> Result<StoredRun> {
+    pub(crate) fn run(&self, id: &str) -> Result<StoredRun> {
         crate::local::resolve::resolve_run(&self.store(), id)
     }
 
@@ -251,34 +250,25 @@ pub(crate) fn install(api: Arc<Api>) -> Result<()> {
 
 pub(crate) fn routes(api: Arc<Api>) -> Router {
     Router::new()
-        .route("/api/runs", get(runs).post(create_run))
+        .route("/api/runs", post(create_run))
         .route("/api/run-events", get(events))
-        .route("/api/compute/{action}", post(compute))
         .route("/api/chat/sessions/{id}/milestone", post(milestone))
         .route(super::cmd::frozen::V2_HELLO, get(hello))
         .route(super::cmd::frozen::V2_OLDER, axum::routing::any(older_cli))
-        .route("/api/runs/{id}/log", get(log))
         .route("/api/runs/{id}/log/read", post(read_log_summary))
         .route("/api/runs/{id}/monitor", get(monitor))
         .route("/api/runs/{id}/view/chart", patch(edit_chart))
         .route("/api/runs/{id}/media", get(run_image))
-        .route("/api/runs/{id}/look", post(look_now))
         .route("/api/runs/{id}/flag", post(choose_flag))
-        .route("/api/runs/{id}/abandon", post(abandon))
         .route("/api/runs/{id}/revise", post(revise))
-        .route("/api/runs/{id}/cleanup", post(cleanup))
         .route("/api/runs/{id}/view/check", post(check_view))
         .route("/api/runs/{id}/view/show", get(show_view))
         .route("/api/experiments/{id}/view", get(view).put(set_view))
-        .route("/api/experiments/{id}/status", get(experiment_status))
         .route("/api/experiments/{id}/wake", post(wake))
-        .route("/api/experiments/{id}/estimate", post(estimate))
         .route(
             super::cmd::frozen::PENDING_WORK,
             get(dashboard_pending_work),
         )
-        .route("/api/compute/hosts", get(hosts))
-        .route("/api/compute/hosts/{alias}/retry", post(retry_host))
         .with_state(api)
 }
 
@@ -333,36 +323,6 @@ pub(crate) async fn run_log(
     }
 }
 
-async fn look_now(
-    State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-) -> Result<Response, ApiError> {
-    use crate::engine::watch::LookNow;
-    tokio::task::spawn_blocking(move || {
-        let store = Store::open_at(api.data_dir.clone())?;
-        let run = store
-            .get_run(&id)?
-            .ok_or_else(|| super::not_found(&format!("Run {id}")))?;
-        match crate::engine::watch::look_now(&store, &run) {
-            Ok(look) => Ok((StatusCode::ACCEPTED, Json(look)).into_response()),
-            Err(LookNow::TooSoon(at)) => Ok(super::cmd::respond((
-                StatusCode::CONFLICT,
-                super::cmd::ErrorBody::TooSoon(super::cmd::TooSoon {
-                    error: format!(
-                        "The next look can start at {}.",
-                        crate::engine::monitor::clock_text(at)
-                    ),
-                    not_before: at,
-                }),
-            ))),
-            Err(LookNow::NotWatched(why)) => Err(ApiError(StatusCode::CONFLICT, why)),
-            Err(LookNow::Failed(error)) => Err(error.into()),
-        }
-    })
-    .await
-    .context("Couldn't ask for a look")?
-}
-
 pub(crate) fn notices_queued(chats: Vec<String>) {
     if let (Ok(api), false) = (installed(), chats.is_empty()) {
         api.engine.bus.publish(RunEvent::Notices { chats });
@@ -386,7 +346,7 @@ pub(crate) fn cancel_error(run_id: &str) -> Option<String> {
     installed().ok()?.engine.cancel_error(run_id)
 }
 
-fn installed() -> Result<&'static Arc<Api>> {
+pub(crate) fn installed() -> Result<&'static Arc<Api>> {
     SERVER
         .get()
         .ok_or_else(|| anyhow!("Run engine is not initialized"))
@@ -459,7 +419,7 @@ async fn older_cli() -> ApiError {
 
 type ApiResult<T> = std::result::Result<T, ApiError>;
 
-struct Unavailable {
+pub(crate) struct Unavailable {
     host: Option<String>,
     since: i64,
     contact: &'static str,
@@ -502,7 +462,8 @@ async fn hello(
     ))
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[schemars(rename = "RunFilter")]
 pub(crate) struct Filter {
     pub project: Option<String>,
     pub experiment: Option<String>,
@@ -521,7 +482,7 @@ impl Filter {
                 .is_none_or(|id| *id == run.experiment_id)
             && self.run.as_ref().is_none_or(|id| *id == run.id)
     }
-    fn rows(&self, api: &Api) -> Result<Vec<StoredRun>> {
+    pub(crate) fn rows(&self, api: &Api) -> Result<Vec<StoredRun>> {
         let store = Store::open_at(api.data_dir.clone())?;
         if let Some(id) = &self.experiment {
             crate::local::resolve::resolve_experiment(&store, id)?;
@@ -574,103 +535,6 @@ async fn create_run(
     })))
 }
 
-async fn runs(State(api): State<Arc<Api>>, Query(filter): Query<Filter>) -> ApiResult<Json<Value>> {
-    super::blocking_api(move || Ok(Json(json!({ "runs": filter.rows(&api)? })))).await
-}
-
-#[derive(Deserialize)]
-struct StatusQuery {
-    #[serde(default)]
-    scheduler: bool,
-    run: Option<String>,
-}
-
-async fn experiment_status(
-    State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    Query(query): Query<StatusQuery>,
-) -> ApiResult<Json<Value>> {
-    let Json(mut status) = super::blocking_api(move || {
-        let store = Store::open_at(api.data_dir.clone())?;
-        let experiment = crate::local::resolve::resolve_experiment(&store, &id)?;
-        let parent_branch = match &experiment.parent_experiment_id {
-            Some(parent) => store
-                .get_local_experiment(parent)?
-                .map(|parent| parent.branch_name),
-            None => None,
-        };
-        let project_command = store
-            .get_local_project(&experiment.project_id)?
-            .and_then(|project| project.run_command);
-        let rows = store.list_runs_by_experiment(&experiment.id)?;
-        let selected = match &query.run {
-            Some(run) => Some(rows.iter().find(|row| row.id == *run).ok_or_else(|| {
-                ApiError(
-                    StatusCode::NOT_FOUND,
-                    format!("Run {run} does not belong to experiment {}", experiment.id),
-                )
-            })?),
-            None => rows
-                .iter()
-                .find(|row| matches!(row.status.as_str(), "submitting" | "starting" | "running"))
-                .or_else(|| rows.first()),
-        };
-        let (monitor, monitor_error) = match selected {
-            Some(run) => match crate::engine::monitor::monitor(&store, run) {
-                Ok((_, monitor)) => (crate::engine::monitor::bounded(monitor), None),
-                Err(cause) => (
-                    crate::engine::monitor::offline(&store, run, crate::store::now_ms())?,
-                    Some(format!("{cause:#}")),
-                ),
-            },
-            None => (Value::Null, None),
-        };
-        let mut runs = rows
-            .iter()
-            .map(|row| super::ApiRun::new(&store, row))
-            .collect::<Result<Vec<_>>>()?;
-        if let (Some(run), Some(row)) = (runs.first_mut(), rows.first()) {
-            run.run = crate::plane::Run::from_store(&store, row)?;
-        }
-        Ok(Json(json!({
-            "experiment": experiment,
-            "parentBranch": parent_branch,
-            "projectRunCommand": project_command,
-            "runs": runs,
-            "selected": selected.map(|run| &run.id),
-            "monitor": monitor,
-            "monitorError": monitor_error,
-        })))
-    })
-    .await?;
-    if query.scheduler {
-        status["scheduler"] = slurm_scheduler(&status["runs"][0]["backend"]).await;
-    }
-    Ok(Json(status))
-}
-
-async fn slurm_scheduler(backend: &Value) -> Value {
-    let Some(backend) = serde_json::from_value::<crate::jobs::BackendDescriptor>(backend.clone())
-        .ok()
-        .filter(|backend| backend.kind == "slurm_job")
-    else {
-        return Value::Null;
-    };
-    let Ok((host, job_id)) = backend.slurm_ref() else {
-        return json!({"unknown": "job not submitted"});
-    };
-    match tokio::time::timeout(
-        Duration::from_secs(15),
-        crate::jobs::slurm::diagnostics(host, job_id),
-    )
-    .await
-    {
-        Ok(Ok(details)) => json!({ "details": details }),
-        Ok(Err(error)) => json!({ "unknown": error.to_string() }),
-        Err(_) => json!({"unknown": "query timed out"}),
-    }
-}
-
 async fn wake(
     State(api): State<Arc<Api>>,
     caller: super::caller::Caller,
@@ -721,17 +585,6 @@ async fn wake(
     .await
 }
 
-async fn estimate(
-    Path(id): Path<String>,
-    Json(mut args): Json<crate::ExpRunArgs>,
-) -> ApiResult<Json<Value>> {
-    args.exp_id = id;
-    super::blocking_api(move || {
-        let text = crate::commands::exp_estimate::estimate(args).map_err(super::refused)?;
-        Ok(Json(json!({ "text": text })))
-    })
-    .await
-}
 #[derive(Deserialize)]
 struct MilestoneRequest {
     note: String,
@@ -1074,43 +927,6 @@ async fn choose_flag(
     Ok(Json(json!({"flag": flag, "run": api.view(&run)?})))
 }
 
-fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
-    let ended = |run: &StoredRun| {
-        ApiError(
-            StatusCode::CONFLICT,
-            format!(
-                "Run {id} already ended ({}), so there is nothing to abandon.",
-                run.status
-            ),
-        )
-    };
-
-    let run = api.run(id)?;
-    if crate::store::is_terminal_status(&run.status) {
-        return Err(ended(&run));
-    }
-    let contact = api
-        .store()
-        .engine_run_state(id)?
-        .map_or(Contact::Live, |state| state.contact);
-    if contact == Contact::Live && api.engine.cancel_error(id).is_none() {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            format!("OpenResearch can reach run {id} again. Cancel it instead: `orx exp cancel --run {id}`."),
-        ));
-    }
-
-    if !api.engine.abandon(id)? {
-        return Err(ended(&api.run(id)?));
-    }
-    Ok(())
-}
-
-async fn abandon(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    abandon_run(&api, &id)?;
-    Ok(Json(api.view(&api.run(&id)?)?))
-}
-
 pub(crate) fn host_view(
     store: &Store,
     alias: &str,
@@ -1129,143 +945,6 @@ pub(crate) fn host_view(
 
 async fn dashboard_pending_work(State(api): State<Arc<Api>>) -> super::ApiResult {
     Ok(Json(json!(api.pending_work().await?)))
-}
-
-async fn hosts(State(api): State<Arc<Api>>) -> ApiResult<Json<Value>> {
-    let store = api.store();
-    let hosts: Result<Vec<_>> = store
-        .host_roots()?
-        .into_iter()
-        .map(|(alias, root, state)| host_view(&store, &alias, &root, &state))
-        .collect();
-    Ok(Json(json!(hosts?)))
-}
-
-async fn retry_host(
-    State(api): State<Arc<Api>>,
-    Path(alias): Path<String>,
-) -> ApiResult<Json<Value>> {
-    use crate::engine::transport::{HostClass, Status};
-    let states = api.commands.host_states(&alias);
-    if states.is_empty() {
-        return Err(ApiError(StatusCode::NOT_FOUND, "Host not in use".into()));
-    }
-    let key = api.store().host_auth(&alias)?.class == Some(HostClass::Key);
-    if states.iter().any(|(_, state)| {
-        !matches!(state.status, Status::Live | Status::Connecting)
-            && (state.status == Status::NeedsAuth || !key)
-    }) {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "Host requires Connect".into(),
-        ));
-    }
-    api.commands.retry_host(&alias).await;
-    let states = api.commands.host_states(&alias);
-    let (root, state) = states
-        .iter()
-        .max_by_key(|(_, state)| state.status.severity())
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Host not in use".into()))?;
-    Ok(Json(host_view(&api.store(), &alias, root, state)?))
-}
-
-async fn cleanup(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
-    let run = api.run(&id)?;
-    if !crate::store::is_terminal_status(&run.status) {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "Cleanup requires a finished run".into(),
-        ));
-    }
-    let handle = handle_of(&run).ok_or_else(|| {
-        ApiError(
-            StatusCode::CONFLICT,
-            "This run never started, so there is nothing to clean up".into(),
-        )
-    })?;
-    if matches!(&handle, Handle::Legacy { descriptor }
-        if !matches!(descriptor.kind.as_str(), "ssh_job" | "slurm_job"))
-    {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            format!(
-                "Run {id} was started by orx 0.2.x, and this version of orx cannot clean up \
-                 what 0.2.x left for it. Nothing was removed."
-            ),
-        ));
-    }
-    Ok(Json(
-        api.commands.cleanup(&WatchedRun { id, handle }).await?,
-    ))
-}
-async fn compute(
-    State(api): State<Arc<Api>>,
-    Path(action): Path<String>,
-    Json(mut args): Json<Value>,
-) -> ApiResult<Json<Value>> {
-    if !matches!(action.as_str(), "connect" | "test") {
-        return Err(ApiError(
-            StatusCode::NOT_FOUND,
-            "Unknown compute action".into(),
-        ));
-    }
-    #[derive(Deserialize)]
-    struct Endpoint {
-        port: u16,
-        token: String,
-    }
-    let endpoint: Option<Endpoint> = args
-        .as_object_mut()
-        .and_then(|args| args.remove("prompt"))
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(crate::error::Error::from)?;
-    let prompt: Option<crate::engine::transport::Prompt> = if let Some(endpoint) = endpoint {
-        if action != "connect"
-            || endpoint.port == 0
-            || endpoint.token.len() < 32
-            || endpoint.token.len() > 256
-        {
-            return Err(ApiError(
-                StatusCode::BAD_REQUEST,
-                "Incorrect prompt callback".into(),
-            ));
-        }
-        let client = crate::net::loopback_client()
-            .build()
-            .map_err(crate::error::Error::from)?;
-        Some(Arc::new(move |question| {
-            let client = client.clone();
-            let token = endpoint.token.clone();
-            let port = endpoint.port;
-            Box::pin(async move {
-                Ok(client
-                    .post(format!("http://127.0.0.1:{port}/prompt"))
-                    .bearer_auth(token)
-                    .json(&question)
-                    .send()
-                    .await?
-                    .error_for_status()?
-                    .json::<Option<String>>()
-                    .await?)
-            })
-        }))
-    } else {
-        None
-    };
-    Ok(Json(
-        api.commands
-            .compute(&action, args, prompt)
-            .await
-            .map_err(super::bad_request)?,
-    ))
-}
-
-#[derive(Deserialize)]
-struct LogQuery {
-    start: u64,
-    end: u64,
-    ident: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -1840,36 +1519,6 @@ async fn monitor(
     ([(axum::http::header::ETAG, etag)], Json(body)).into_response()
 }
 
-async fn log(
-    State(api): State<Arc<Api>>,
-    Path(id): Path<String>,
-    Query(query): Query<LogQuery>,
-) -> ApiResult<Response> {
-    let expected = query
-        .ident
-        .map(crate::engine::FileIdent::try_from)
-        .transpose()
-        .map_err(super::bad_request)?;
-    let range = ByteRange {
-        start: query.start,
-        end: query.end,
-    };
-    let page = match read_log(&api, &id, range, expected).await? {
-        Ok(page) => page,
-        Err(unavailable) => return Ok(unavailable.into_response()),
-    };
-    let mut value = serde_json::to_value(&page).map_err(crate::error::Error::from)?;
-    if let LogPage::Data { ident, .. } = &page {
-        let kept: Vec<_> = kept_log(&api.data_dir, &id)?
-            .iter()
-            .filter(|range| range.ident == *ident)
-            .map(|range| [range.offset, range.offset + range.len])
-            .collect();
-        value["kept"] = json!(kept);
-    }
-    Ok(Json(value).into_response())
-}
-
 async fn read_log_summary(
     State(api): State<Arc<Api>>,
     caller: super::caller::Caller,
@@ -1890,7 +1539,7 @@ async fn read_log_summary(
     .await
 }
 
-async fn read_log(
+pub(crate) async fn read_log(
     api: &Api,
     id: &str,
     range: ByteRange,

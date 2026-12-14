@@ -65,21 +65,12 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
     if args.follow {
         return client.logs(&args.run_id).await;
     }
-    #[derive(serde::Deserialize)]
-    struct Listed {
-        id: String,
-        status: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct Listing {
-        runs: Vec<Listed>,
-    }
-    let Listing { runs } = client
-        .call(
-            Method::GET,
-            &format!("runs?run={}", urlencoding::encode(&args.run_id)),
-            None,
-        )
+    let filter = crate::commands::up::api_v2::Filter {
+        run: Some(args.run_id.clone()),
+        ..Default::default()
+    };
+    let crate::commands::up::cmd::runs::StoredRunList { runs } = client
+        .invoke::<crate::commands::up::cmd::runs::List>(&[], &filter)
         .await?;
     let run = runs.into_iter().next().ok_or_else(|| {
         anyhow!(

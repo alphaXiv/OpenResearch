@@ -4,10 +4,10 @@ use serde_json::json;
 
 use crate::client::PublishedProject;
 use crate::commands::up::caller::Caller;
-use crate::commands::up::cmd::projects;
+use crate::commands::up::cmd::{experiments, projects};
 use crate::config::Credentials;
 use crate::error::{anyhow, Result};
-use crate::local::model::{LocalExperiment, LocalProject};
+use crate::local::model::LocalProject;
 use crate::local::resolve::CURRENT_PROJECT;
 use crate::plane::local_plane::{api, invoke};
 use crate::ProjectCommand;
@@ -28,15 +28,14 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
     };
     match args.command {
         ProjectCommand::View { project_id, all } => {
-            #[derive(Deserialize)]
-            struct Viewed {
-                project: LocalProject,
-                experiments: Vec<LocalExperiment>,
-            }
-            let Viewed {
-                project,
+            let experiments::ExperimentList {
+                project: projects::Project { project, .. },
                 mut experiments,
-            } = api(Method::GET, &route(project_id, "/experiments"), None).await?;
+            } = invoke::<experiments::List>(
+                &[project_id.as_deref().unwrap_or(CURRENT_PROJECT)],
+                &(),
+            )
+            .await?;
             let id = &project.id;
             println!("{} (local)", project.name);
             println!("  id:      {id}");

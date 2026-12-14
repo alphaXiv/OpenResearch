@@ -33,6 +33,54 @@ export interface AnnouncementReply {
   announcement: Announcement | null;
 }
 
+export interface ApiRun {
+  id: string;
+  experimentId: string;
+  status: string;
+  commitSha?: string | null;
+  resultMarkdown?: string | null;
+  updatedAt: number;
+  startedAt?: number | null;
+  exitCode?: number | null;
+  contact: Contact | null;
+  cancelling: boolean;
+  cancelError?: string | null;
+  cancelUnconfirmed: number[] | null;
+  waitingReason: string | null;
+  host: string | null;
+  cancelReason?: string | null;
+  createdAt: number;
+  endedAt?: number | null;
+  logError?: string | null;
+  projectId: string;
+  backend: unknown;
+  command?: string | null;
+  lostReason: string | null;
+  noticeError: string | null;
+  chatSessionId?: string | null;
+  logCollection?: string | null;
+  logCollectionError?: string | null;
+  monitor: unknown;
+  outcome: unknown;
+}
+
+export interface ArchivedExperiments {
+  ids: string[];
+}
+
+export interface BackendCapabilities {
+  id: string;
+  label: string;
+  remote: boolean;
+  flavors: boolean;
+  requiresFlavor: boolean;
+  sourceTransport: string;
+}
+
+export interface BackendList {
+  backends: BackendCapabilities[];
+}
+
 export interface BugReportSettings {
   linear: boolean;
 }
@@ -90,6 +138,13 @@ export interface ComputeMachine {
   gpus: ComputeGpu[];
 }
 
+export type Contact =
+  | { type: "live"; }
+  | { since: number; cause: string; type: "unreachable"; }
+  | { since: number; cause: string; type: "needs_auth"; }
+  | { since: number; detail: string; type: "unreconciled"; }
+  | { since: number; count: number; type: "stopping"; };
+
 export interface ContainerCheck {
   reference: string;
   ready: boolean;
@@ -128,6 +183,13 @@ export interface DataDirValidation {
 
 export type Day = string;
 
+export interface DeletedExperiment {
+  ok: boolean;
+  branchCommit: string | null;
+  experiment: LocalExperiment;
+  runs: number;
+}
+
 export interface DeletedProject {
   ok: boolean;
   artifactsError?: string | null;
@@ -139,6 +201,13 @@ export interface DemoSelection {
   model: string | null;
   permissionMode: string | null;
   reasoningLevel: string | null;
+}
+
+export interface DiffPayload {
+  diff: string;
+  truncated: boolean;
+  bytesRead: number;
+  byteLimit: number;
 }
 
 export interface EnvSettings {
@@ -161,6 +230,40 @@ export type ErrorBody =
   | TooSoon
   | PageUnavailable
   | Message;
+
+export interface EstimateReply {
+  text: string;
+}
+
+export interface ExperimentCommit {
+  sha: string;
+  subject: string;
+  committedAt: number;
+}
+
+export interface ExperimentCommits {
+  commits: ExperimentCommit[];
+}
+
+export interface ExperimentList {
+  experiments: LocalExperiment[];
+  project: Project;
+}
+
+export interface ExperimentReply {
+  experiment: LocalExperiment;
+}
+
+export interface ExperimentStatus {
+  experiment: LocalExperiment;
+  parentBranch: string | null;
+  projectRunCommand: string | null;
+  runs: ApiRun[];
+  selected: string | null;
+  monitor: unknown;
+  monitorError: string | null;
+  scheduler?: unknown;
+}
 
 export interface FeaturedModel {
   model: string;
@@ -224,6 +327,10 @@ export interface InstalledCli {
   alreadyCurrent: boolean;
 }
 
+export interface InstanceList {
+  instances: RunInstance[];
+}
+
 export interface K8sPreflight {
   kubectlFound: boolean;
   reachable: boolean;
@@ -248,6 +355,22 @@ export interface LitSourcesSettings {
   pubmed: boolean;
 }
 
+export interface LocalExperiment {
+  id: string;
+  projectId: string;
+  parentExperimentId: string | null;
+  slug: string;
+  branchName: string;
+  title: string | null;
+  description: string | null;
+  runCommand: string;
+  agentStatus: string;
+  createdAt: number;
+  updatedAt: number;
+  chatSessionId: string | null;
+  archived: boolean;
+}
+
 export interface LocalGpu {
   name: string;
   memMib: number | null;
@@ -268,6 +391,14 @@ export interface LocalHardware {
 
 export interface LocaleReply {
   locale: string;
+}
+
+export interface LogChunk {
+  generation: string;
+  offset: number;
+  dataBase64: string;
+  nextCursor: number;
+  eof: boolean;
 }
 
 export interface Message {
@@ -408,6 +539,12 @@ export interface ProjectReply {
   project: Project;
 }
 
+export interface ProjectRunList {
+  runs: ApiRun[];
+  experimentTitles: Record<string, string>;
+  stages?: Record<string, unknown[]> | null;
+}
+
 export interface PublicNetwork {
   ip: string;
   isDatacenter: boolean | null;
@@ -476,6 +613,42 @@ export type RunBannerLevel = "line" | "strip";
 export interface RunEngineSettings {
   enabled: boolean;
   forcedBy: string | null;
+}
+
+export interface RunInstance {
+  id: string;
+  experimentId: string;
+  status: string;
+  commitSha?: string | null;
+  resultMarkdown?: string | null;
+  updatedAt: number;
+  startedAt?: number | null;
+  exitCode?: number | null;
+  contact: Contact | null;
+  cancelling: boolean;
+  cancelError?: string | null;
+  cancelUnconfirmed: number[] | null;
+  waitingReason: string | null;
+  host: string | null;
+  cancelReason?: string | null;
+  createdAt: number;
+  endedAt?: number | null;
+  logError?: string | null;
+  projectId: string;
+  backend: unknown;
+  command?: string | null;
+  lostReason: string | null;
+  noticeError: string | null;
+  chatSessionId?: string | null;
+  logCollection?: string | null;
+  logCollectionError?: string | null;
+  monitor: unknown;
+  outcome: unknown;
+  projectName?: string | null;
+}
+
+export interface RunReply {
+  run: ApiRun;
 }
 
 export interface SavedModalToken {
@@ -550,6 +723,28 @@ export interface StoredAgentSelection {
   reasoningLevel: string | null;
 }
 
+export interface StoredRun {
+  id: string;
+  experimentId: string;
+  projectId: string;
+  status: string;
+  backendJson: string;
+  command: string;
+  createdAt: number;
+  updatedAt: number;
+  endedAt: number | null;
+  exitCode: number | null;
+  commitSha: string | null;
+  resultMarkdown: string | null;
+  cancelRequested: boolean;
+  cancelReason: string | null;
+  chatSessionId: string | null;
+}
+
+export interface StoredRunList {
+  runs: StoredRun[];
+}
+
 export interface SystemMetrics {
   cpuPercent: number;
   cpuCores: number;
@@ -578,6 +773,11 @@ export interface TelemetrySettings {
   reason: string | null;
 }
 
+export interface TensorboardDir {
+  host: string | null;
+  dir: string;
+}
+
 export type TinkerKeyStatus = "missing" | "valid" | "invalid" | "billingRequired";
 
 export interface TinkerSettings {
@@ -590,6 +790,65 @@ export interface TooSoon {
   error: string;
   notBefore: number;
 }
+
+export interface TrackioAnswer {
+  runs: TrackioRunReport[];
+}
+
+export interface TrackioMetric {
+  name: string;
+  points: number;
+  first: TrackioPoint;
+  last: TrackioPoint;
+  min: TrackioPoint;
+  max: TrackioPoint;
+  tailMean: number;
+  series: TrackioPoint[];
+}
+
+export interface TrackioPoint {
+  step: number;
+  value: number;
+}
+
+export interface TrackioPreflight {
+  reachable: boolean;
+  version: string | null;
+  writeAccess: boolean | null;
+  error: string | null;
+  spaceStage: string | null;
+}
+
+export interface TrackioRunMetrics {
+  run: string;
+  project: string;
+  dashboardUrl: string | null;
+  loggedSteps: number | null;
+  lastStep: number | null;
+  group: string | null;
+  config: Record<string, unknown> | null;
+  alerts: unknown[];
+  metrics: TrackioMetric[];
+  otherMetrics: string[];
+  errors: string[];
+}
+
+export interface TrackioRunReport {
+  report: TrackioRunMetrics;
+  target: TrackioTarget;
+}
+
+export interface TrackioRuns {
+  dashboardUrl: string | null;
+  project: string;
+  runs: string[];
+  dashboardSign: string | null;
+}
+
+export type TrackioTarget =
+  | "Local"
+  | { Space: string; }
+  | { Server: string; };
 
 export type UiEvent =
   | { event: "chat.message"; data: unknown; }
@@ -678,6 +937,11 @@ export interface UpdateStatus {
   build: string;
 }
 
+export interface UpdatedExperiment {
+  experiment: LocalExperiment;
+  previousParentId: string | null;
+}
+
 export interface UpdatedHost {
   host: string;
   changed: boolean;
@@ -727,6 +991,11 @@ export interface AlphaXivPapersQuery {
   search?: string | null;
 }
 
+export interface ArchiveRequest {
+  direction: string;
+  archived: boolean;
+}
+
 export interface ChatSearchQuery {
   q: string;
   scope: SearchScope;
@@ -764,6 +1033,46 @@ export interface EnvQuery {
   projectId?: string | null;
 }
 
+export interface ExpRunArgs {
+  experimentId: string;
+  disk?: number | null;
+  provider?: string | null;
+  backend?: string | null;
+  flavor?: string | null;
+  org?: string | null;
+  host?: string | null;
+  container?: string | null;
+  noContainer?: boolean;
+  manifest?: string | null;
+  image?: string | null;
+  timeout?: string | null;
+  cpus?: number | null;
+  mem?: string | null;
+  partition?: string | null;
+  qos?: string | null;
+  nodelist?: string | null;
+  constraint?: string | null;
+  exclude?: string | null;
+  sbatchArgs?: string[];
+  force?: boolean;
+  invocationContext?: string | null;
+  agentOrigin?: string | null;
+  codexThreadId?: string | null;
+  callerConfigDir?: string | null;
+  callerPythonOverrides?: Record<string, string>;
+  callerComputeSettings?: Record<string, string | null> | null;
+}
+
+export interface ExperimentEdit {
+  description?: string | null;
+  parent?: string | null;
+}
+
+export interface ExperimentStatusQuery {
+  scheduler?: boolean;
+  run?: string | null;
+}
+
 export interface GpusQuery {
   backend: string;
 }
@@ -797,8 +1106,32 @@ export interface ProjectEdit {
   icon?: ProjectIcon | null;
 }
 
+export interface ProjectRunsQuery {
+  experiment?: string | null;
+  stages?: boolean;
+}
+
 export interface RayPreflightReq {
   address?: string | null;
+}
+
+export interface RunFilter {
+  project?: string | null;
+  experiment?: string | null;
+  run?: string | null;
+  wait?: boolean;
+  follow?: boolean;
+}
+
+export interface RunLogQuery {
+  start: number;
+  end: number;
+  ident?: string | null;
+}
+
+export interface RunLogsQuery {
+  cursor?: number | null;
+  generation?: string | null;
 }
 
 export interface SaveSshConfigReq {
@@ -951,6 +1284,12 @@ export interface StoredAgentSelectionReq {
   reasoningLevel?: string | null;
 }
 
+export interface TrackioMetricsRequest {
+  runs: string[];
+  metrics: string[];
+  points: number;
+}
+
 export interface UiEventReq {
   name: string;
   choice?: string | null;
@@ -1016,16 +1355,20 @@ export function commands(send: Send) {
       updateNotes: (signal?: AbortSignal) => send<BuildNotes | null>("GET", `/api/update/notes`, undefined, signal),
     },
     compute: {
+      action: (action: string, input: unknown, signal?: AbortSignal) => send<unknown>("POST", `/api/compute/${encodeURIComponent(action)}`, input, signal),
       addSshHost: (input: AddSshHostReq, signal?: AbortSignal) => send<AddedHost>("POST", `/api/settings/ssh/hosts`, input, signal),
+      backends: (signal?: AbortSignal) => send<BackendList>("GET", `/api/compute/backends`, undefined, signal),
       configure: (backend: string, input: unknown, signal?: AbortSignal) => send<unknown>("POST", `/api/compute/configure/${encodeURIComponent(backend)}`, input, signal),
       gpus: (input: GpusQuery, signal?: AbortSignal) => send<ComputeGpus>("GET", `/api/compute/gpus${query(input)}`, undefined, signal),
       hf: (signal?: AbortSignal) => send<HfSettings>("GET", `/api/settings/hf`, undefined, signal),
+      hosts: (signal?: AbortSignal) => send<unknown[]>("GET", `/api/compute/hosts`, undefined, signal),
       k8s: (signal?: AbortSignal) => send<K8sSettings>("GET", `/api/settings/k8s`, undefined, signal),
       local: (signal?: AbortSignal) => send<LocalHardware>("GET", `/api/settings/local`, undefined, signal),
       modal: (signal?: AbortSignal) => send<ModalSettings>("GET", `/api/settings/modal`, undefined, signal),
       ray: (signal?: AbortSignal) => send<RaySettings>("GET", `/api/settings/ray`, undefined, signal),
       rayPreflight: (input: RayPreflightReq, signal?: AbortSignal) => send<RayPreflight>("POST", `/api/settings/ray/preflight`, input, signal),
       removeSshHost: (host: string, signal?: AbortSignal) => send<OkReply>("DELETE", `/api/settings/ssh/hosts/${encodeURIComponent(host)}`, undefined, signal),
+      retryHost: (alias: string, signal?: AbortSignal) => send<unknown>("POST", `/api/compute/hosts/${encodeURIComponent(alias)}/retry`, undefined, signal),
       saveHf: (input: SetHfTokenReq, signal?: AbortSignal) => send<HfSettings>("POST", `/api/settings/hf`, input, signal),
       saveHfNamespace: (input: SetHfNamespaceReq, signal?: AbortSignal) => send<HfSettings>("POST", `/api/settings/hf/namespace`, input, signal),
       saveK8s: (input: SetK8sSettingsReq, signal?: AbortSignal) => send<K8sSettings>("POST", `/api/settings/k8s`, input, signal),
@@ -1049,6 +1392,18 @@ export function commands(send: Send) {
       vercel: (signal?: AbortSignal) => send<VercelSettings>("GET", `/api/settings/vercel`, undefined, signal),
       vercelScopes: (input: VercelScopesReq, signal?: AbortSignal) => send<VercelScopes>("POST", `/api/settings/vercel/scopes`, input, signal),
     },
+    experiments: {
+      archive: (id: string, input: ArchiveRequest, signal?: AbortSignal) => send<ArchivedExperiments>("PATCH", `/api/experiments/${encodeURIComponent(id)}/archive`, input, signal),
+      commitDiff: (id: string, sha: string, signal?: AbortSignal) => send<DiffPayload>("GET", `/api/experiments/${encodeURIComponent(id)}/commits/${encodeURIComponent(sha)}/diff`, undefined, signal),
+      commits: (id: string, signal?: AbortSignal) => send<ExperimentCommits>("GET", `/api/experiments/${encodeURIComponent(id)}/commits`, undefined, signal),
+      delete: (id: string, signal?: AbortSignal) => send<DeletedExperiment>("DELETE", `/api/experiments/${encodeURIComponent(id)}`, undefined, signal),
+      diff: (id: string, signal?: AbortSignal) => send<DiffPayload>("GET", `/api/experiments/${encodeURIComponent(id)}/diff`, undefined, signal),
+      estimate: (id: string, input: ExpRunArgs, signal?: AbortSignal) => send<EstimateReply>("POST", `/api/experiments/${encodeURIComponent(id)}/estimate`, input, signal),
+      get: (id: string, signal?: AbortSignal) => send<ExperimentReply>("GET", `/api/experiments/${encodeURIComponent(id)}`, undefined, signal),
+      list: (id: string, signal?: AbortSignal) => send<ExperimentList>("GET", `/api/projects/${encodeURIComponent(id)}/experiments`, undefined, signal),
+      status: (id: string, input: ExperimentStatusQuery = {}, signal?: AbortSignal) => send<ExperimentStatus>("GET", `/api/experiments/${encodeURIComponent(id)}/status${query(input)}`, undefined, signal),
+      update: (id: string, input: ExperimentEdit, signal?: AbortSignal) => send<UpdatedExperiment>("PATCH", `/api/experiments/${encodeURIComponent(id)}`, input, signal),
+    },
     projects: {
       activity: (signal?: AbortSignal) => send<ProjectActivityList>("GET", `/api/projects/activity`, undefined, signal),
       create: (input: NewProject, signal?: AbortSignal) => send<CreatedProject>("POST", `/api/projects`, input, signal),
@@ -1069,6 +1424,19 @@ export function commands(send: Send) {
       sessions: (signal?: AbortSignal) => send<RemoteSessions>("GET", `/api/remote/sessions`, undefined, signal),
       update: (id: string, signal?: AbortSignal) => send<RemoteSessionInfo>("POST", `/api/remote/sessions/${encodeURIComponent(id)}/update`, undefined, signal),
       updateHost: (host: string, input: AddSshHostReq, signal?: AbortSignal) => send<UpdatedHost>("PUT", `/api/remote/hosts/${encodeURIComponent(host)}`, input, signal),
+    },
+    runs: {
+      abandon: (id: string, signal?: AbortSignal) => send<ApiRun>("POST", `/api/runs/${encodeURIComponent(id)}/abandon`, undefined, signal),
+      cleanup: (id: string, signal?: AbortSignal) => send<unknown>("POST", `/api/runs/${encodeURIComponent(id)}/cleanup`, undefined, signal),
+      diff: (id: string, signal?: AbortSignal) => send<DiffPayload>("GET", `/api/runs/${encodeURIComponent(id)}/diff`, undefined, signal),
+      get: (id: string, signal?: AbortSignal) => send<RunReply>("GET", `/api/runs/${encodeURIComponent(id)}`, undefined, signal),
+      instances: (signal?: AbortSignal) => send<InstanceList>("GET", `/api/instances`, undefined, signal),
+      list: (input: RunFilter = {}, signal?: AbortSignal) => send<StoredRunList>("GET", `/api/runs${query(input)}`, undefined, signal),
+      listProject: (id: string, input: ProjectRunsQuery = {}, signal?: AbortSignal) => send<ProjectRunList>("GET", `/api/projects/${encodeURIComponent(id)}/runs${query(input)}`, undefined, signal),
+      log: (id: string, input: RunLogQuery, signal?: AbortSignal) => send<unknown>("GET", `/api/runs/${encodeURIComponent(id)}/log${query(input)}`, undefined, signal),
+      logs: (id: string, input: RunLogsQuery = {}, signal?: AbortSignal) => send<LogChunk>("GET", `/api/runs/${encodeURIComponent(id)}/logs${query(input)}`, undefined, signal),
+      look: (id: string, signal?: AbortSignal) => send<unknown>("POST", `/api/runs/${encodeURIComponent(id)}/look`, undefined, signal),
+      tensorboard: (id: string, signal?: AbortSignal) => send<TensorboardDir>("GET", `/api/runs/${encodeURIComponent(id)}/tensorboard`, undefined, signal),
     },
     settings: {
       bugReports: (signal?: AbortSignal) => send<BugReportSettings>("GET", `/api/settings/bug-reports`, undefined, signal),
@@ -1095,6 +1463,12 @@ export function commands(send: Send) {
       telemetry: (signal?: AbortSignal) => send<TelemetrySettings>("GET", `/api/settings/telemetry`, undefined, signal),
       uiState: (signal?: AbortSignal) => send<UiState>("GET", `/api/settings/ui-state`, undefined, signal),
       validateDataDir: (input: DataDirReq, signal?: AbortSignal) => send<DataDirValidation>("POST", `/api/settings/data-dir/validate`, input, signal),
+    },
+    trackio: {
+      metrics: (input: TrackioMetricsRequest, signal?: AbortSignal) => send<TrackioAnswer>("POST", `/api/trackio/metrics`, input, signal),
+      preflight: (signal?: AbortSignal) => send<TrackioPreflight>("POST", `/api/settings/trackio/preflight`, undefined, signal),
+      projectRuns: (id: string, signal?: AbortSignal) => send<TrackioRuns>("GET", `/api/trackio/projects/${encodeURIComponent(id)}/runs`, undefined, signal),
+      runMetrics: (id: string, run: string, signal?: AbortSignal) => send<TrackioRunMetrics>("GET", `/api/trackio/projects/${encodeURIComponent(id)}/runs/${encodeURIComponent(run)}/metrics`, undefined, signal),
     },
   };
 }

@@ -641,12 +641,8 @@ async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
         });
         return crate::plane::local_plane::connect(body, prompt).await;
     }
-    api(
-        reqwest::Method::POST,
-        &format!("compute/{action}"),
-        Some(&body),
-    )
-    .await
+    crate::plane::local_plane::invoke::<crate::commands::up::cmd::runs::Compute>(&[action], &body)
+        .await
 }
 
 fn validate_check(args: &CheckArgs) -> Result<()> {

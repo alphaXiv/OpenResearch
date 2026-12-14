@@ -7,7 +7,7 @@ pub(crate) static LABELS: std::sync::LazyLock<std::collections::HashMap<String, 
             .expect("English message catalog")
     });
 
-#[derive(serde::Deserialize, serde::Serialize)]
+#[derive(serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: String,

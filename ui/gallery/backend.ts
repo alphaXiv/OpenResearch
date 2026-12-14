@@ -38,10 +38,14 @@ function experiments(specimen: Specimen): Experiment[] {
     projectId: item.run.projectId,
     slug: item.experimentSlug,
     branchName: item.experimentSlug,
+    parentExperimentId: null,
+    title: null,
+    description: null,
     runCommand: "python train.py",
     agentStatus: "idle",
     createdAt: item.run.createdAt,
     updatedAt: item.run.updatedAt,
+    chatSessionId: null,
     archived: false,
   };
   return [

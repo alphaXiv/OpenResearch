@@ -108,7 +108,7 @@ pub(crate) async fn connect(
     );
     let mut server = tokio::task::JoinSet::new();
     server.spawn(async move { axum::serve(listener, app).await });
-    api(reqwest::Method::POST, "compute/connect", Some(&body)).await
+    invoke::<crate::commands::up::cmd::runs::Compute>(&["connect"], &body).await
 }
 
 pub(crate) async fn refused(response: reqwest::Response) -> crate::error::Error {

@@ -1087,36 +1087,10 @@ fn router(
             get(github_project_repo_preview),
         )
         .route("/api/github/repo-access", get(github_repo_access))
-        .route(
-            "/api/projects/{id}/experiments",
-            get(list_experiments).post(create_experiment),
-        )
-        .route("/api/projects/{id}/runs", get(list_project_runs))
+        .route("/api/projects/{id}/experiments", post(create_experiment))
         .route("/api/papers/search", get(search_papers_api))
         .route("/api/papers/resolve", get(resolve_paper_api))
-        .route("/api/compute/backends", get(compute_backends))
-        .route("/api/runs/{id}", get(get_run))
-        .route("/api/runs/{id}/tensorboard", get(run_tensorboard))
-        .route("/api/instances", get(list_instances))
         .route("/api/runs/{id}/cancel", post(cancel_run))
-        .route("/api/runs/{id}/logs", get(run_logs))
-        .route("/api/runs/{id}/diff", get(run_diff))
-        .route("/api/experiments/{id}/diff", get(experiment_diff))
-        .route(
-            "/api/experiments/{id}",
-            get(get_experiment)
-                .patch(update_experiment)
-                .delete(delete_experiment),
-        )
-        .route(
-            "/api/experiments/{id}/archive",
-            axum::routing::patch(set_experiment_archive),
-        )
-        .route("/api/experiments/{id}/commits", get(experiment_commits))
-        .route(
-            "/api/experiments/{id}/commits/{sha}/diff",
-            get(experiment_commit_diff),
-        )
         .route("/api/projects/{id}/working-tree", get(project_working_tree))
         .route("/api/projects/{id}/code-tree", get(project_code_tree))
         .route(
@@ -1193,13 +1167,6 @@ fn router(
             cmd::frozen::WORKSPACES,
             axum::routing::any(remote_workspace),
         )
-        .route("/api/trackio/projects/{id}/runs", get(trackio_project_runs))
-        .route("/api/trackio/metrics", post(trackio_metrics))
-        .route(
-            "/api/trackio/projects/{id}/runs/{run}/metrics",
-            get(trackio_run_metrics),
-        )
-        .route("/api/settings/trackio/preflight", post(trackio_preflight))
         .route("/api/settings/compute", get(compute_settings))
         .route("/api/settings/compute/default", post(set_compute_default))
         .route("/api/settings/openresearch/login", get(openresearch_login))
@@ -1645,25 +1612,25 @@ fn not_found(what: &str) -> ApiError {
 
 type ApiResult = std::result::Result<Json<Value>, ApiError>;
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct ApiRun {
+pub(crate) struct ApiRun {
     #[serde(flatten)]
-    run: crate::plane::Run,
-    project_id: String,
-    backend: Value,
+    pub(crate) run: crate::plane::Run,
+    pub(crate) project_id: String,
+    pub(crate) backend: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
-    command: Option<String>,
-    lost_reason: Option<String>,
-    notice_error: Option<String>,
+    pub(crate) command: Option<String>,
+    pub(crate) lost_reason: Option<String>,
+    pub(crate) notice_error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    chat_session_id: Option<String>,
+    pub(crate) chat_session_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    log_collection: Option<&'static str>,
+    pub(crate) log_collection: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    log_collection_error: Option<String>,
-    monitor: Option<Value>,
-    outcome: Option<Value>,
+    pub(crate) log_collection_error: Option<String>,
+    pub(crate) monitor: Option<Value>,
+    pub(crate) outcome: Option<Value>,
 }
 
 pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>> {
@@ -1684,7 +1651,7 @@ pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>>
 }
 
 impl ApiRun {
-    fn new(store: &Store, run: &StoredRun) -> Result<Self> {
+    pub(crate) fn new(store: &Store, run: &StoredRun) -> Result<Self> {
         let launch = store
             .engine_run_state(&run.id)?
             .filter(|_| crate::engine::is_engine_row(run))
@@ -1710,7 +1677,7 @@ impl ApiRun {
             chat_session_id: run.chat_session_id.clone(),
             log_collection: collection
                 .as_ref()
-                .map(|(failed, _)| if *failed { "failed" } else { "pending" }),
+                .map(|(failed, _)| if *failed { "failed" } else { "pending" }.to_owned()),
             log_collection_error: collection.and_then(|(_, error)| error),
             monitor: run_monitor_summary(store, run),
             outcome: run_outcome(store, run),
@@ -3126,22 +3093,6 @@ async fn delete_project_inner(
     })
 }
 
-async fn list_experiments(Path(id): Path<String>) -> ApiResult {
-    let store = Store::open()?;
-    let project = local::resolve::resolve_project(&store, &id)?;
-    let experiments = store.list_experiments_by_project(&project.id)?;
-    Ok(Json(
-        json!({ "experiments": experiments, "project": project_json(&project) }),
-    ))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ArchiveExperimentRequest {
-    direction: String,
-    archived: bool,
-}
-
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateExperimentReq {
@@ -3209,183 +3160,6 @@ async fn create_experiment(
         })))
     })
     .await
-}
-
-async fn get_experiment(Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        Ok(Json(
-            json!({ "experiment": local::resolve::resolve_experiment(&store, &id)? }),
-        ))
-    })
-    .await
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct UpdateExperimentReq {
-    description: Option<String>,
-    #[serde(default, deserialize_with = "double_option")]
-    parent: Option<Option<String>>,
-}
-
-async fn update_experiment(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(req): Json<UpdateExperimentReq>,
-) -> ApiResult {
-    if req.description.is_none() && req.parent.is_none() {
-        return Err(bad_request("nothing to update: pass description or parent"));
-    }
-    blocking_api(move || {
-        let store = Store::open()?;
-        let mut experiment = local::resolve::resolve_experiment(&store, &id)?;
-        let _admission = state.admit_project(&experiment.project_id)?;
-        let previous_parent = match &req.parent {
-            Some(parent) => {
-                local::experiments::move_experiment(&store, &experiment.id, parent.as_deref())
-                    .map_err(refused)?
-                    .parent_experiment_id
-            }
-            None => None,
-        };
-        if let Some(description) = req.description {
-            experiment.description = Some(description);
-            store.update_local_experiment(&experiment)?;
-        }
-        Ok(Json(json!({
-            "experiment": local::resolve::resolve_experiment(&store, &experiment.id)?,
-            "previousParentId": previous_parent,
-        })))
-    })
-    .await
-}
-
-async fn set_experiment_archive(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    Json(request): Json<ArchiveExperimentRequest>,
-) -> ApiResult {
-    let direction = match request.direction.as_str() {
-        "ancestors" => local::experiments::ArchiveDirection::Ancestors,
-        "descendants" => local::experiments::ArchiveDirection::Descendants,
-        "only" => local::experiments::ArchiveDirection::Only,
-        "region" => local::experiments::ArchiveDirection::Region,
-        "taskRegion" => local::experiments::ArchiveDirection::TaskRegion,
-        _ => {
-            return Err(bad_request(
-                "direction must be ancestors, descendants, only, region, or taskRegion",
-            ))
-        }
-    };
-    let mut store = Store::open()?;
-    let project_id = local::resolve::resolve_experiment(&store, &id)?.project_id;
-    let _admission = state.admit_project(&project_id)?;
-    let ids = local::experiments::set_archived(&mut store, &id, direction, request.archived)?;
-    Ok(Json(json!({ "ids": ids })))
-}
-
-async fn delete_experiment(State(state): State<AppState>, Path(id): Path<String>) -> ApiResult {
-    let chat = state.chat.clone();
-    let (response, chats) = blocking_api(move || {
-        let store = Store::open()?;
-        let experiment = local::resolve::resolve_experiment(&store, &id)?;
-        let _admission = state.admit_project(&experiment.project_id)?;
-        let mut chats = HashSet::new();
-        for run in store.list_runs_by_experiment(&experiment.id)? {
-            chats.extend(store.run_followers(&run.id)?);
-        }
-        let deleted =
-            local::experiments::delete_experiment(&store, &experiment.id).map_err(refused)?;
-        Ok((
-            Json(json!({
-                "ok": true,
-                "branchCommit": deleted.branch_commit,
-                "experiment": deleted.experiment,
-                "runs": deleted.runs,
-            })),
-            chats,
-        ))
-    })
-    .await?;
-    for id in chats {
-        match Store::open().and_then(|store| store.get_chat_session(&id)) {
-            Ok(session) => {
-                chat.emit_session(session).await;
-            }
-            Err(error) => eprintln!(
-                "orx up: could not refresh chat {id}'s sidebar card after deleting its runs: {error:#}"
-            ),
-        }
-    }
-    Ok(response)
-}
-
-#[derive(Deserialize)]
-struct ProjectRunsQuery {
-    experiment: Option<String>,
-    #[serde(default)]
-    stages: bool,
-}
-
-async fn list_project_runs(
-    Path(id): Path<String>,
-    Query(query): Query<ProjectRunsQuery>,
-) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
-        let titles: serde_json::Map<String, Value> = store
-            .list_experiments_by_project(&project.id)?
-            .into_iter()
-            .map(|exp| (exp.id.clone(), json!(exp.display_name())))
-            .collect();
-        let mut runs = Vec::new();
-        let mut stages = serde_json::Map::new();
-        for run in store.list_runs_by_project(&project.id)? {
-            if query
-                .experiment
-                .as_deref()
-                .is_some_and(|experiment| run.experiment_id != experiment)
-            {
-                continue;
-            }
-            if query.stages {
-                if let Some(snapshot) = crate::engine::monitor::checkpoint(&store, &run.id)? {
-                    stages.insert(run.id.clone(), json!(snapshot.phases));
-                }
-            }
-            runs.push(ApiRun::new(&store, &run)?);
-        }
-        let mut body = json!({ "runs": runs, "experimentTitles": titles });
-        if query.stages {
-            body["stages"] = Value::Object(stages);
-        }
-        Ok(Json(body))
-    })
-    .await
-}
-
-async fn run_tensorboard(Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let run = local::resolve::resolve_run(&store, &id)?;
-        let launch = store
-            .engine_run_state(&run.id)?
-            .and_then(|state| state.launch);
-        let dir =
-            crate::commands::tensorboard::run_dir(&run, launch.as_ref())?.ok_or_else(|| {
-                bad_request(
-                    "TensorBoard logs are kept only for local, Slurm, and SSH runs outside a container",
-                )
-            })?;
-        Ok(Json(json!(dir)))
-    })
-    .await
-}
-
-async fn compute_backends() -> Json<Value> {
-    Json(json!({ "backends": crate::compute::capabilities() }))
 }
 
 pub(crate) fn absolute_config_dir() -> std::path::PathBuf {
@@ -3516,38 +3290,6 @@ pub(crate) async fn require_caller_settings(
     ))
 }
 
-async fn get_run(Path(id): Path<String>) -> ApiResult {
-    let store = Store::open()?;
-    let run = local::resolve::resolve_run(&store, &id)?;
-    if is_terminal_status(&run.status) {
-        if let Err(error) = crate::compute::remove_hf_staging(&run) {
-            eprintln!("orx up: could not remove run {id}'s Hugging Face staging folder: {error:#}");
-        }
-    }
-    Ok(Json(json!({ "run": ApiRun::new(&store, &run)? })))
-}
-
-const INSTANCES_LIMIT: usize = 500;
-
-async fn list_instances() -> ApiResult {
-    let store = Store::open()?;
-    let names: HashMap<String, String> = store
-        .list_local_projects()?
-        .into_iter()
-        .map(|p| (p.id, p.name))
-        .collect();
-    let mut instances: Vec<Value> = Vec::new();
-    for run in store.list_runs(INSTANCES_LIMIT)? {
-        let mut value = serde_json::to_value(ApiRun::new(&store, &run)?)
-            .map_err(|e| anyhow!("serialize run {}: {e}", run.id))?;
-        if let (Some(obj), Some(name)) = (value.as_object_mut(), names.get(&run.project_id)) {
-            obj.insert("projectName".into(), json!(name));
-        }
-        instances.push(value);
-    }
-    Ok(Json(json!({ "instances": instances })))
-}
-
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CancelRunReq {
@@ -3584,40 +3326,8 @@ async fn cancel_run(
     ))
 }
 
-#[derive(Deserialize)]
-struct LogsQuery {
-    cursor: Option<u64>,
-    generation: Option<String>,
-}
-
-async fn run_logs(Path(id): Path<String>, Query(q): Query<LogsQuery>) -> ApiResult {
-    let store = Store::open()?;
-    let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
-    let complete = is_terminal_status(&run.status)
-        && !store.collection_pending(&id, crate::store::CollectionKind::Log)?;
-    let snapshot = crate::jobs::ssh::service::logs::read(
-        &run.id,
-        q.cursor.unwrap_or(0),
-        256 * 1024,
-        q.generation.as_deref(),
-    )?;
-    let next = snapshot.offset + snapshot.bytes.len() as u64;
-    Ok(Json(json!({
-        "generation": snapshot.generation,
-        "offset": snapshot.offset,
-        "dataBase64": base64::engine::general_purpose::STANDARD.encode(&snapshot.bytes),
-        "nextCursor": next,
-        "eof": complete && next >= snapshot.size,
-    })))
-}
-
 fn diff_json(d: local::git::DiffPayload) -> Value {
-    json!({
-        "diff": d.diff,
-        "truncated": d.truncated,
-        "bytesRead": d.bytes_read,
-        "byteLimit": local::git::MAX_DIFF_BYTES,
-    })
+    json!(cmd::experiments::DiffReply::of(d))
 }
 
 async fn blocking_api<T: Send + 'static>(
@@ -3626,89 +3336,6 @@ async fn blocking_api<T: Send + 'static>(
     tokio::task::spawn_blocking(f)
         .await
         .map_err(|e| ApiError::from(anyhow!("Request worker failed: {e}")))?
-}
-
-async fn run_diff(Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let run = local::resolve::resolve_run(&store, &id)?;
-        let sha = run
-            .commit_sha
-            .clone()
-            .ok_or_else(|| bad_request("run has no commit to diff"))?;
-        let exp = local::resolve::resolve_experiment(&store, &run.experiment_id)?;
-        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
-        let base = match exp.parent_experiment_id {
-            Some(parent_id) => local::resolve::resolve_experiment(&store, &parent_id)?.branch_name,
-            None => project.baseline_branch.clone(),
-        };
-        let repo = std::path::Path::new(&project.repo_path);
-        let payload = local::git::diff_range(repo, &base, &sha)?;
-        Ok(Json(diff_json(payload)))
-    })
-    .await
-}
-
-async fn experiment_diff(Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let exp = local::resolve::resolve_experiment(&store, &id)?;
-        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
-        let base = match &exp.parent_experiment_id {
-            Some(parent_id) => local::resolve::resolve_experiment(&store, parent_id)?.branch_name,
-            None => project.baseline_branch.clone(),
-        };
-        let repo = std::path::Path::new(&project.repo_path);
-        Ok(Json(diff_json(local::git::diff_range(
-            repo,
-            &base,
-            &exp.branch_name,
-        )?)))
-    })
-    .await
-}
-
-async fn experiment_commits(Path(id): Path<String>) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let exp = local::resolve::resolve_experiment(&store, &id)?;
-        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
-        let repo = std::path::Path::new(&project.repo_path);
-        let commits = match &exp.parent_experiment_id {
-            Some(pid) => {
-                let parent = local::resolve::resolve_experiment(&store, pid)?;
-                local::git::list_commits_between(repo, &parent.branch_name, &exp.branch_name, 100)?
-            }
-            None if exp.branch_name != project.baseline_branch => local::git::list_commits_between(
-                repo,
-                &project.baseline_branch,
-                &exp.branch_name,
-                100,
-            )?,
-            None => local::git::list_commits(repo, &exp.branch_name, 25)?,
-        };
-        let commits: Vec<Value> = commits
-            .iter()
-            .map(|c| json!({ "sha": c.sha, "subject": c.subject, "committedAt": c.committed_at }))
-            .collect();
-        Ok(Json(json!({ "commits": commits })))
-    })
-    .await
-}
-
-async fn experiment_commit_diff(Path((id, sha)): Path<(String, String)>) -> ApiResult {
-    if !sha.chars().all(|c| c.is_ascii_hexdigit()) || sha.len() < 7 || sha.len() > 64 {
-        return Err(bad_request("invalid commit sha"));
-    }
-    blocking_api(move || {
-        let store = Store::open()?;
-        let exp = local::resolve::resolve_experiment(&store, &id)?;
-        let project = local::resolve::resolve_project(&store, &exp.project_id)?;
-        let repo = std::path::Path::new(&project.repo_path);
-        let payload = local::git::commit_diff(repo, &sha)?;
-        Ok(Json(diff_json(payload)))
-    })
-    .await
 }
 
 #[derive(Deserialize)]
