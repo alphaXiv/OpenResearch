@@ -789,7 +789,6 @@ fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
     use windows_sys::Win32::Foundation::{LocalFree, ERROR_INSUFFICIENT_BUFFER};
     use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
     use windows_sys::Win32::Security::LookupAccountNameW;
-    use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 
     let name: Vec<u16> = user.encode_utf16().chain(Some(0)).collect();
     let (mut sid, mut domain) = (Vec::<u8>::new(), Vec::<u16>::new());
@@ -832,8 +831,7 @@ fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
         sid_text
     };
 
-    let path = system::shell_env::registry_string(
-        HKEY_LOCAL_MACHINE,
+    let path = system::shell_env::machine_registry_string(
         &format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid_text}"),
         "ProfileImagePath",
     )
