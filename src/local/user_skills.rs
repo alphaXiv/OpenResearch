@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use crate::local::agent_skills::SkillSet;
-use crate::local::harness::registry;
 use system::error::{anyhow, Result};
 
 const MAX_FILES: usize = 500;
@@ -420,7 +419,7 @@ impl SkillDiscovery {
 fn discover_mirrored() -> (Vec<Mirrored>, Vec<SkillDiscovery>) {
     let mut out = Vec::new();
     let mut reports = Vec::new();
-    for harness in registry() {
+    for harness in super::hooks::hooks().skill_agents() {
         if harness.session_skills_dir().is_none() {
             continue;
         }
@@ -596,7 +595,8 @@ pub fn list_for_harness(harness: Option<&str>) -> Vec<UserSkill> {
 }
 
 pub fn fingerprint(harness: &str) -> Option<u64> {
-    let roots = super::harness::chat_harness(harness)
+    let roots = super::hooks::hooks()
+        .chat_skill_agent(harness)
         .map(|agent| agent.native_skill_roots())
         .unwrap_or_default();
     fingerprint_in(&root(), harness, &roots)
@@ -633,7 +633,7 @@ pub fn changed(started: Option<u64>, current: Option<u64>) -> bool {
 
 pub fn list_project_skills(repo: &Path, harness: Option<&str>) -> Vec<UserSkill> {
     let Some(dir) = harness
-        .and_then(super::harness::chat_harness)
+        .and_then(|harness| super::hooks::hooks().chat_skill_agent(harness))
         .and_then(|agent| agent.session_skills_dir())
     else {
         return Vec::new();
@@ -749,7 +749,7 @@ fn source_dirs(root: &Path, mirrored: &[Mirrored]) -> Vec<(String, PathBuf)> {
 pub fn content(name: &str, harness: Option<&str>, project_repo: Option<&Path>) -> Option<String> {
     let (name, selection) = parse_selection(name)?;
     let project_file = harness
-        .and_then(super::harness::chat_harness)
+        .and_then(|harness| super::hooks::hooks().chat_skill_agent(harness))
         .and_then(|agent| agent.session_skills_dir())
         .and_then(|dir| project_repo.map(|repo| repo.join(dir).join(name).join("SKILL.md")));
     content_selected_in(
@@ -979,7 +979,7 @@ pub fn instructions(
 ) -> Option<String> {
     let (skill_name, selection) = parse_selection(name)?;
     let skills_dir = harness
-        .and_then(super::harness::chat_harness)
+        .and_then(|harness| super::hooks::hooks().chat_skill_agent(harness))
         .and_then(|agent| agent.session_skills_dir());
     let session_file = skills_dir.and_then(|dir| {
         worktree.map(|worktree| worktree.join(dir).join(skill_name).join("SKILL.md"))

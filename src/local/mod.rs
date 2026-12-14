@@ -14,6 +14,7 @@ pub mod files;
 pub mod git;
 pub mod github;
 pub mod harness;
+pub mod hooks;
 pub mod latex;
 pub mod latex_templates;
 pub mod local_models;

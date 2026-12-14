@@ -1127,7 +1127,7 @@ pub fn ensure_clone(owner: &str, repo: &str, baseline_branch: &str) -> Result<Pa
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
     }
-    if let Some(origin) = super::demo::installed_origin(owner, repo) {
+    if let Some(origin) = super::hooks::hooks().demo_origin(owner, repo) {
         restore_local_repository(&dir, &origin, baseline_branch)?;
         assert_branch_exists(&dir, owner, repo, baseline_branch)?;
         return Ok(dir);
@@ -1225,9 +1225,9 @@ pub fn ensure_session_worktree(
     }
     let owner = store.chat_worktree_owner(session_id)?;
     let dir = owner_worktree_path(project, &owner);
-    let start_ref =
-        super::demo::session_start_ref(&project.github_owner, &project.github_repo, &owner)
-            .unwrap_or(&project.baseline_branch);
+    let start_ref = super::hooks::hooks()
+        .demo_start_ref(&project.github_owner, &project.github_repo, &owner)
+        .unwrap_or(&project.baseline_branch);
     git(Some(repo_path), &["rev-parse", "--verify", start_ref])?;
     ensure_worktree_from(repo_path, dir, start_ref, true)
 }
@@ -1240,8 +1240,9 @@ pub(crate) fn ensure_session_worktree_in(
     baseline_branch: &str,
     session_id: &str,
 ) -> Result<PathBuf> {
-    let start_ref =
-        super::demo::session_start_ref(owner, repo_name, session_id).unwrap_or(baseline_branch);
+    let start_ref = super::hooks::hooks()
+        .demo_start_ref(owner, repo_name, session_id)
+        .unwrap_or(baseline_branch);
     ensure_worktree_from(repo, dir.to_path_buf(), start_ref, true)
 }
 

@@ -13,7 +13,7 @@ fn unique_project_slug(store: &Store, base: &str) -> Result<String> {
         .into_iter()
         .map(|p| p.slug)
         .collect();
-    if base != super::demo::PROJECT_SLUG && !taken.contains(base) {
+    if base != super::hooks::hooks().demo_slug() && !taken.contains(base) {
         return Ok(base.to_string());
     }
     let mut n = 2;
@@ -616,7 +616,7 @@ pub fn split_chat_project(
 
         unmark(&target, &id);
         if has_worktree {
-            relocate_opencode_sessions(&worktree, &moved);
+            super::hooks::hooks().relocate_agent_sessions(&worktree, &moved);
             if let Err(error) = git::git(
                 Some(Path::new(&project.repo_path)),
                 &["worktree", "remove", "--force", &worktree.to_string_lossy()],
@@ -698,7 +698,7 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
             old_link,
         } => {
             if store.get_local_project(project_id)?.is_some() {
-                relocate_opencode_sessions(&worktree, &moved);
+                super::hooks::hooks().relocate_agent_sessions(&worktree, &moved);
                 git::git(Some(&source_repo), &["worktree", "prune"])?;
                 unmark(&target, project_id);
                 return Ok(());
@@ -798,28 +798,6 @@ fn relink_worktree(worktree: &Path, moved: &Path, repo: &Path) -> Result<Option<
         Err(error) => {
             undo();
             Err(error)
-        }
-    }
-}
-
-fn relocate_opencode_sessions(from: &Path, to: &Path) {
-    use super::native_store::{opencode_db, opencode_relocation, NativeStore};
-    for database in [
-        opencode_db(NativeStore::Isolated),
-        opencode_db(NativeStore::Legacy),
-    ] {
-        let relocated = opencode_relocation(&database, |path| {
-            path.strip_prefix(from)
-                .map(|rest| to.join(rest))
-                .unwrap_or_else(|_| path.to_path_buf())
-        })
-        .and_then(|changes| changes.map_or(Ok(()), super::native_store::OpenCodeRelocation::apply));
-        if let Err(error) = relocated {
-            eprintln!(
-                "orx: {} still names {} for this chat: {error}",
-                database.display(),
-                from.display()
-            );
         }
     }
 }

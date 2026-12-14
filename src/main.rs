@@ -10,6 +10,7 @@ mod keep;
 #[allow(dead_code)]
 mod local;
 mod plane;
+mod project_hooks;
 mod store_hooks;
 mod store_import;
 mod telemetry;
@@ -1417,6 +1418,7 @@ fn main() {
     store::install_hooks(&store_hooks::Orx);
     account::telemetry::install_hooks(&telemetry::Orx);
     remote::gateway::install_hooks(&commands::up_remote::Orx);
+    local::hooks::install_hooks(&project_hooks::Orx);
     run_cli();
     commands::up::flush_stderr();
 }
