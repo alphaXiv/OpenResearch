@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 pub use orx_agents::harness::antigravity::*;
 
 use std::path::{Path, PathBuf};
@@ -17,13 +17,13 @@ use super::{
 
 use crate::error::{anyhow, Context, Result};
 
-use crate::local::acp::{host::Event, Definition};
+use crate::acp::{host::Event, Definition};
 
-use crate::local::chat::{ResumeCtx, TurnCtx};
+use crate::chat::{ResumeCtx, TurnCtx};
 
-use crate::local::harness::api::{PromptAnswer, WirePart, WirePrompt};
+use crate::harness::api::{PromptAnswer, WirePart, WirePrompt};
 
-use crate::local::opencode::ensure_playbook;
+use crate::opencode::ensure_playbook;
 
 #[async_trait]
 impl Harness for Antigravity {
@@ -81,7 +81,7 @@ impl Harness for Antigravity {
 
     async fn adopt(
         &self,
-        chat: &std::sync::Arc<crate::local::chat::ChatHost>,
+        chat: &std::sync::Arc<crate::chat::TurnHost>,
         adoption: super::Adoption,
     ) -> Result<()> {
         chat.acp.adopt(adoption).await
@@ -160,8 +160,8 @@ impl Harness for Antigravity {
     }
 }
 
-async fn prepare(
-    project: &crate::local::model::LocalProject,
+pub async fn prepare(
+    project: &crate::model::LocalProject,
     session_id: &str,
     permission_mode: Option<PermissionMode>,
     plan_mode: bool,
@@ -198,7 +198,7 @@ async fn prepare(
     Ok((definition, repo))
 }
 
-async fn run_turn(ctx: &mut TurnCtx, prompted: &mut bool) -> Result<()> {
+pub async fn run_turn(ctx: &mut TurnCtx, prompted: &mut bool) -> Result<()> {
     let log = log_path(&ctx.session_id);
     if ctx.host.acp.connected(&ctx.session_id).await.is_err() {
         let _ = std::fs::remove_file(&log);
@@ -212,7 +212,7 @@ async fn run_turn(ctx: &mut TurnCtx, prompted: &mut bool) -> Result<()> {
     })
 }
 
-async fn turn(ctx: &mut TurnCtx, log: &Path, logged: u64, prompted: &mut bool) -> Result<()> {
+pub async fn turn(ctx: &mut TurnCtx, log: &Path, logged: u64, prompted: &mut bool) -> Result<()> {
     let resuming = ctx.resume.is_some();
     let session = if resuming {
         super::acp::resumed_session(ctx).await?
@@ -341,14 +341,12 @@ fn turn_model(session_id: &str, started: i64) -> Option<String> {
         })
         .ok()?;
     match models.as_slice() {
-        [model] => {
-            Some(crate::local::model_routes::without_variant("antigravity", model).to_string())
-        }
+        [model] => Some(crate::model_routes::without_variant("antigravity", model).to_string()),
         _ => None,
     }
 }
 
-async fn compact(ctx: &CompactCtx, native_id: &str) -> Result<()> {
+pub async fn compact(ctx: &CompactCtx, native_id: &str) -> Result<()> {
     let (definition, repo) = prepare(
         &ctx.project,
         &ctx.session_id,
@@ -374,7 +372,7 @@ async fn compact(ctx: &CompactCtx, native_id: &str) -> Result<()> {
                 anyhow!("Antigravity could not reopen this conversation to compact it: {error}")
             })?;
     }
-    struct Idle<'a>(&'a crate::local::acp::host::Client);
+    struct Idle<'a>(&'a crate::acp::host::Client);
     impl Drop for Idle<'_> {
         fn drop(&mut self) {
             self.0.end_turn();

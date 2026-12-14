@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 pub use orx_agents::harness::opencode::*;
 
 use std::collections::HashSet;
@@ -22,22 +22,22 @@ use super::{
 
 use crate::error::{anyhow, Result};
 
-use crate::local::chat::{ResumeCtx, TurnCtx};
+use crate::chat::{ResumeCtx, TurnCtx};
 
-use crate::local::harness::api::{
+use crate::harness::api::{
     ContextUsage, DeliveryState, PromptAnswer, WirePart, WirePrompt, WireQuestionOption,
 };
 
-use crate::local::native_store::{self, NativeStore};
+use crate::native_store::{self, NativeStore};
 
-use crate::local::opencode::find_opencode;
+use crate::opencode::find_opencode;
 
 use orx_system::net::is_loopback_url;
 
 #[path = "opencode_v2.rs"]
-mod v2;
+pub mod v2;
 
-async fn detect_at(snapshot: bool) -> Option<HarnessInfo> {
+pub async fn detect_at(snapshot: bool) -> Option<HarnessInfo> {
     let mut info = HarnessInfo::new(OpenCode.spec().id, OpenCode.spec().name);
     let mut config = Value::Null;
     if let Ok(discovered) = find_opencode() {
@@ -48,7 +48,7 @@ async fn detect_at(snapshot: bool) -> Option<HarnessInfo> {
             match super::detect::timed_probe(
                 "opencode",
                 "resolve",
-                crate::local::opencode::resolve_binary(),
+                crate::opencode::resolve_binary(),
             )
             .await
             {
@@ -83,7 +83,7 @@ async fn detect_at(snapshot: bool) -> Option<HarnessInfo> {
         ("deepseek", "DEEPSEEK_API_KEY"),
     ];
     if !info.authenticated
-        && (crate::local::local_models::configures_remote()
+        && (crate::local_models::configures_remote()
             || PROVIDER_KEYS.iter().any(|(id, key)| {
                 provider_enabled(&config, id) && super::detect::api_key(key).is_some()
             }))
@@ -113,7 +113,7 @@ async fn detect_at(snapshot: bool) -> Option<HarnessInfo> {
             HarnessAuthState::NeedsLogin
         };
     }
-    if let Err(error) = crate::local::local_models::read() {
+    if let Err(error) = crate::local_models::read() {
         info.agent_note = Some(error.to_string());
     }
     info.found_providers = found_providers([], &Value::Null);
@@ -189,7 +189,7 @@ impl Harness for OpenCode {
     async fn one_shot_without_tools(&self, request: OneShot<'_>) -> Result<OneShotReply> {
         let _in_use = super::managed::OPENCODE_IN_USE.read().await;
         let model = selected_generation_model(request.model)?.to_owned();
-        let binary = crate::local::opencode::resolve_binary().await?;
+        let binary = crate::opencode::resolve_binary().await?;
         let message = format!("{}\n\n{}", request.system, request.prompt);
         let text = v2::generate(binary, Some(model.clone()), message, request.timeout).await?;
         if text.trim().is_empty() {
@@ -208,7 +208,7 @@ impl Harness for OpenCode {
 
     async fn adopt(
         &self,
-        chat: &std::sync::Arc<crate::local::chat::ChatHost>,
+        chat: &std::sync::Arc<crate::chat::TurnHost>,
         adoption: Adoption,
     ) -> Result<()> {
         chat.opencode.adopt(adoption).await
@@ -253,11 +253,15 @@ impl Harness for OpenCode {
 
 pub(crate) fn free_models_offered() -> bool {
     crate::store::Store::open()
-        .and_then(|store| store.ui_state())
+        .and_then(|store| store.ui_state_raw())
         .map_or(true, |state| state.opencode_free_models)
 }
 
-async fn reply_inline(ctx: &ResumeCtx, prompt: &WirePrompt, answer: &PromptAnswer) -> Result<()> {
+pub async fn reply_inline(
+    ctx: &ResumeCtx,
+    prompt: &WirePrompt,
+    answer: &PromptAnswer,
+) -> Result<()> {
     // The reply only lands if the turn is still paused waiting for it. If the
     // turn already ended (errored / interrupted), serve may still accept the
     // POST but no one is consuming the resumed stream, so the reply would be
@@ -281,9 +285,9 @@ async fn reply_inline(ctx: &ResumeCtx, prompt: &WirePrompt, answer: &PromptAnswe
 async fn ensure_runtime(
     ctx: &mut TurnCtx,
     store: NativeStore,
-    binary: crate::local::opencode::ResolvedBinary,
+    binary: crate::opencode::ResolvedBinary,
     database: PathBuf,
-) -> Result<crate::local::opencode::AgentStatus> {
+) -> Result<crate::opencode::AgentStatus> {
     let host = ctx.host.clone();
     let project = ctx.project.clone();
     let session = ctx.session_id.clone();
@@ -293,7 +297,7 @@ async fn ensure_runtime(
         &project,
         &session,
         model.as_deref(),
-        crate::local::opencode::ResolvedRuntime {
+        crate::opencode::ResolvedRuntime {
             binary,
             database,
             store,
@@ -328,14 +332,14 @@ async fn ensure_runtime(
     result
 }
 
-async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
+pub async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     let _in_use = super::managed::OPENCODE_IN_USE.read().await;
     ctx.host.opencode.release_resume(&ctx.session_id).await;
     if let Some(resume) = ctx.resume.take() {
         return v2::resume_turn(ctx, resume).await;
     }
     if let Some(model) = ctx.model.as_deref() {
-        crate::commands::up::model_feed::ensure_offered(model)?;
+        crate::model_feed::ensure_offered(model)?;
     }
     ctx.host.resolve_stale_prompts(&ctx.session_id, true)?;
 
@@ -356,7 +360,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         ctx.native_session_id = None;
     }
 
-    let binary = crate::local::opencode::resolve_binary().await?;
+    let binary = crate::opencode::resolve_binary().await?;
     let database = match native_session {
         Some(session) => session.path,
         None => native_store::prepare_opencode(store)?,

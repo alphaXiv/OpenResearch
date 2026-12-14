@@ -1,4 +1,7 @@
 use crate::store::StoreExt;
+use orx_projects::demo::{
+    BRANCH, FIGURE_SESSION_ID, LITERATURE_SESSION_ID, OWNER, REPO, SESSION_ID,
+};
 use std::path::{Path, PathBuf};
 
 use rust_embed::RustEmbed;
@@ -16,18 +19,12 @@ pub const PROJECT_ID: &str = "demo_nanochat_v1";
 const FALLBACK_PROJECT_SLUG: &str = "demo_nanochat_v1";
 const EXPERIMENT_ID: &str = "demo_nanochat_cpu_v1";
 const RUN_ID: &str = "demo_nanochat_run_v1";
-const SESSION_ID: &str = "chat_demo_nanochat_v1";
 const USER_MESSAGE_ID: &str = "msg_demo_nanochat_user_v1";
 const ASSISTANT_MESSAGE_ID: &str = "msg_demo_nanochat_assistant_v1";
-const FIGURE_SESSION_ID: &str = "chat_demo_nanochat_figures_v1";
 const FIGURE_USER_MESSAGE_ID: &str = "msg_demo_nanochat_figures_user_v1";
 const FIGURE_ASSISTANT_MESSAGE_ID: &str = "msg_demo_nanochat_figures_assistant_v1";
-const LITERATURE_SESSION_ID: &str = "chat_demo_nanochat_literature_v1";
 const LITERATURE_USER_MESSAGE_ID: &str = "msg_demo_nanochat_literature_user_v1";
 const LITERATURE_ASSISTANT_MESSAGE_ID: &str = "msg_demo_nanochat_literature_assistant_v1";
-const OWNER: &str = "openresearch-demo";
-const REPO: &str = "nanochat";
-const BRANCH: &str = "orx/cpu-apple-silicon-end-to-end-baseline";
 const LR_PROBE_EXPERIMENT_ID: &str = "demo_nanochat_lr_probe_v1";
 const LR_PROBE_BRANCH: &str = "orx/tiny-learning-rate-probe-interactive";
 const VOCAB_PROBE_EXPERIMENT_ID: &str = "demo_nanochat_vocab_probe_v1";
@@ -268,16 +265,6 @@ pub(crate) fn run_label(experiment: &LocalExperiment) -> Option<&'static str> {
 
 pub(crate) fn turn_context(project_id: &str) -> Option<&'static str> {
     (project_id == PROJECT_ID).then_some(TURN_CONTEXT)
-}
-
-pub(crate) fn session_start_ref(owner: &str, repo: &str, session_id: &str) -> Option<&'static str> {
-    (owner == OWNER
-        && repo == REPO
-        && matches!(
-            session_id,
-            SESSION_ID | FIGURE_SESSION_ID | LITERATURE_SESSION_ID
-        ))
-    .then_some(BRANCH)
 }
 
 pub fn repair_installed_origin(data_root: &Path) -> Result<()> {

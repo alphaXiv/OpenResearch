@@ -4,6 +4,7 @@ use crate::client::{
 };
 use crate::error::{anyhow, Result};
 use crate::LitSource;
+use orx_system::arxiv::alphaxiv_paper_url;
 
 pub async fn run(args: crate::PaperArgs) -> Result<()> {
     let source = args.source.unwrap_or_else(|| detect_source(&args.id));
@@ -345,8 +346,4 @@ fn is_archive(s: &str) -> bool {
     s.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
         && s.bytes()
             .all(|b| b.is_ascii_alphabetic() || b == b'-' || b == b'.')
-}
-
-pub(crate) fn alphaxiv_paper_url(id: &str) -> String {
-    format!("https://www.alphaxiv.org/abs/{}", versionless_id(id))
 }

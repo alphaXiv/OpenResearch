@@ -1,27 +1,26 @@
-pub mod acp;
 pub use orx_agents::{
-    agent_lifecycle, alphaxiv_tools, browser_cookies, codex, model_routes, native_chats,
-    native_store,
+    alphaxiv_tools, browser_cookies, codex, model_routes, native_chats, native_store,
 };
 pub use orx_projects::{
     agent_skills, files, github, latex, latex_templates, overleaf, overleaf_live, portable_git,
     skills,
 };
-pub mod agent_profiles;
+pub use orx_turns::acp;
+pub use orx_turns::agent_profiles;
 pub(crate) mod agent_surface;
 pub use orx_system::bash;
 pub mod chat;
-pub mod claude;
+pub use orx_turns::claude;
 pub mod datadir;
 pub mod demo;
 pub use orx_runs::experiments;
 pub mod git;
 pub mod harness;
-pub(crate) use orx_system::keychain;
-pub mod local_models;
 pub use orx_store::model;
-pub mod opencode;
-pub mod opencode_signin;
+pub(crate) use orx_system::keychain;
+pub use orx_turns::local_models;
+pub use orx_turns::opencode;
+pub use orx_turns::opencode_signin;
 pub mod projects;
 pub mod remote_cleanup;
 pub mod resolve;
@@ -34,13 +33,13 @@ pub mod starter;
 pub mod storage;
 pub mod swarm;
 pub use orx_compute::trackio;
-pub mod usage;
-pub mod user_skills;
+pub use orx_turns::usage;
+pub use orx_turns::user_skills;
 
 use crate::error::{anyhow, Result};
 use crate::store::{now_ms, Store};
 
-pub use orx_projects::projects::slugify;
+pub use orx_projects::projects::{compute_default, slugify};
 
 pub use orx_compute::source::{BACKENDS, FLAVORED_BACKENDS};
 
@@ -58,25 +57,6 @@ pub fn apply_compute_default(
     *backend = b;
     *flavor = f;
     Ok(())
-}
-
-#[derive(Debug, Clone)]
-pub struct ComputeTarget {
-    pub value: (String, Option<String>),
-    pub project: bool,
-}
-
-pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<ComputeTarget>> {
-    Ok(match store.project_settings(project_id)?.compute {
-        Some(own) => Some(ComputeTarget {
-            value: (own.backend, own.flavor),
-            project: true,
-        }),
-        None => crate::config::compute_default().map(|value| ComputeTarget {
-            value,
-            project: false,
-        }),
-    })
 }
 
 pub fn disabled_lit_sources(

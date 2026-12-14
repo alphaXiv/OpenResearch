@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -10,26 +10,26 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex, Notify};
 
+use crate::agent_lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::error::{anyhow, Result};
-use crate::keep::{self, KeptHandle, KeptLines, KeptStdin};
-use crate::local::agent_lifecycle::{IdlePolicy, REAPER_INTERVAL};
-use crate::local::harness::claude::{
+use crate::event::UiEvent;
+use crate::harness::claude::{
     check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
     write_mcp_config, write_settings, FullAccess, CLAUDE_ENTRYPOINT,
 };
-use crate::local::harness::{HarnessAuthState, PermissionMode, SetupFailure};
-use crate::local::native_store::NativeStore;
-use crate::ui_event::UiEvent;
+use crate::harness::{HarnessAuthState, PermissionMode, SetupFailure};
+use crate::keep::{self, KeptHandle, KeptLines, KeptStdin};
+use crate::native_store::NativeStore;
 
-const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
-const TERMINATION_TIMEOUT: Duration = Duration::from_secs(5);
+pub const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
+pub const TERMINATION_TIMEOUT: Duration = Duration::from_secs(5);
 
-const STALE_AFTER: Duration = Duration::from_secs(90 * 60);
+pub const STALE_AFTER: Duration = Duration::from_secs(90 * 60);
 
 const TASK_REPORT_GRACE: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LifecycleStopReason {
+pub(crate) enum LifecycleStopReason {
     IdleExpired,
     IdleLimit,
     Stale,
@@ -37,7 +37,7 @@ enum LifecycleStopReason {
 }
 
 impl LifecycleStopReason {
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::IdleExpired => "idle-expired",
             Self::IdleLimit => "idle-limit",
@@ -47,22 +47,22 @@ impl LifecycleStopReason {
     }
 }
 
-struct TurnSlot {
-    sender: Option<mpsc::UnboundedSender<TurnEvent>>,
-    idle_since: Instant,
-    served: bool,
-    background: BTreeMap<String, String>,
+pub(crate) struct TurnSlot {
+    pub sender: Option<mpsc::UnboundedSender<TurnEvent>>,
+    pub idle_since: Instant,
+    pub served: bool,
+    pub background: BTreeMap<String, String>,
     background_since: Option<i64>,
-    unclaimed: Option<Vec<(Value, u64)>>,
+    pub unclaimed: Option<Vec<(Value, u64)>>,
     held_from: u64,
-    position: u64,
-    abandoned: bool,
-    recording: bool,
+    pub position: u64,
+    pub abandoned: bool,
+    pub recording: bool,
     task_finished_at: Option<Instant>,
 }
 
 impl TurnSlot {
-    fn new(now: Instant, position: u64) -> Self {
+    pub fn new(now: Instant, position: u64) -> Self {
         Self {
             sender: None,
             idle_since: now,
@@ -78,7 +78,7 @@ impl TurnSlot {
         }
     }
 
-    fn stop_reason(
+    pub fn stop_reason(
         &self,
         started_at: Instant,
         now: Instant,
@@ -97,14 +97,14 @@ impl TurnSlot {
         None
     }
 
-    fn idle(&self, now: Instant) -> bool {
+    pub fn idle(&self, now: Instant) -> bool {
         let resuming = self
             .task_finished_at
             .is_some_and(|at| now.saturating_duration_since(at) < TASK_REPORT_GRACE);
         self.sender.is_none() && self.background.is_empty() && self.unclaimed.is_none() && !resuming
     }
 
-    fn register(&mut self, sender: mpsc::UnboundedSender<TurnEvent>) -> (bool, u64) {
+    pub fn register(&mut self, sender: mpsc::UnboundedSender<TurnEvent>) -> (bool, u64) {
         let start = match self.unclaimed.take() {
             Some(lines) => {
                 for (line, offset) in lines {
@@ -120,7 +120,7 @@ impl TurnSlot {
         (self.served, start)
     }
 
-    fn release(&mut self, sender: &mpsc::UnboundedSender<TurnEvent>, now: Instant) -> bool {
+    pub fn release(&mut self, sender: &mpsc::UnboundedSender<TurnEvent>, now: Instant) -> bool {
         if !self
             .sender
             .as_ref()
@@ -229,7 +229,7 @@ pub struct SpawnConfig {
 
 #[derive(Clone)]
 pub struct SpawnSpec {
-    pub chat: Arc<crate::local::chat::ChatHost>,
+    pub chat: Arc<crate::chat::TurnHost>,
     pub session_id: String,
     pub repo: PathBuf,
     pub playbook: PathBuf,
@@ -288,26 +288,26 @@ pub fn classify_line(line: &str) -> ClaudeLine {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Record {
-    config: SpawnConfig,
+pub struct Record {
+    pub config: SpawnConfig,
     #[serde(default)]
-    gate: Option<String>,
+    pub gate: Option<String>,
     #[serde(default)]
-    auth: AuthIdentity,
+    pub(crate) auth: AuthIdentity,
     #[serde(default)]
-    generation: u64,
+    pub generation: u64,
     #[serde(default)]
     started_at_ms: i64,
     #[serde(default)]
-    background: BTreeMap<String, String>,
+    pub background: BTreeMap<String, String>,
     #[serde(default)]
     invocation_model: Option<String>,
     #[serde(default)]
-    skills: Option<u64>,
+    pub skills: Option<u64>,
 }
 
 impl Record {
-    fn owner(&self, session_id: &str) -> Value {
+    pub fn owner(&self, session_id: &str) -> Value {
         keep::Owner::Agent {
             harness: "claude-code".into(),
             session_id: session_id.to_string(),
@@ -319,13 +319,13 @@ impl Record {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct AuthIdentity {
-    method: Option<String>,
-    provider: Option<String>,
+pub(crate) struct AuthIdentity {
+    pub method: Option<String>,
+    pub provider: Option<String>,
 }
 
 impl AuthIdentity {
-    fn of(auth: &AuthSnapshot) -> Self {
+    pub fn of(auth: &AuthSnapshot) -> Self {
         Self {
             method: auth.method.map(str::to_string),
             provider: auth.provider.clone(),
@@ -336,29 +336,29 @@ impl AuthIdentity {
 const UNBOUND: u64 = u64::MAX;
 
 pub struct ClaudeClient {
-    chat: Weak<crate::local::chat::ChatHost>,
-    session_id: String,
-    keeper: KeptHandle,
-    stdin: Mutex<Option<KeptStdin>>,
-    generation: u64,
-    next_id: AtomicI64,
-    pending: std::sync::Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>,
-    turn: std::sync::Mutex<TurnSlot>,
-    config: std::sync::Mutex<SpawnConfig>,
+    pub chat: Weak<crate::chat::TurnHost>,
+    pub session_id: String,
+    pub keeper: KeptHandle,
+    pub stdin: Mutex<Option<KeptStdin>>,
+    pub generation: u64,
+    pub next_id: AtomicI64,
+    pub pending: std::sync::Mutex<HashMap<String, oneshot::Sender<Result<Value, String>>>>,
+    pub(crate) turn: std::sync::Mutex<TurnSlot>,
+    pub config: std::sync::Mutex<SpawnConfig>,
     invocation_model: Option<String>,
-    skills: Option<u64>,
-    gate: Option<String>,
-    auth: AuthIdentity,
+    pub skills: Option<u64>,
+    pub gate: Option<String>,
+    pub(crate) auth: AuthIdentity,
     auth_generation: AtomicU64,
-    started_at: Instant,
+    pub started_at: Instant,
     started_at_ms: i64,
-    terminated: AtomicBool,
-    steers: std::sync::Mutex<Vec<String>>,
+    pub terminated: AtomicBool,
+    pub steers: std::sync::Mutex<Vec<String>>,
 }
 
 impl ClaudeClient {
-    fn new(
-        chat: Weak<crate::local::chat::ChatHost>,
+    pub fn new(
+        chat: Weak<crate::chat::TurnHost>,
         session_id: &str,
         mut kept: keep::Kept,
         record: Record,
@@ -410,7 +410,7 @@ impl ClaudeClient {
         Ok((client, lines))
     }
 
-    fn record(&self) -> Value {
+    pub fn record(&self) -> Value {
         Record {
             config: self.config(),
             gate: self.gate.clone(),
@@ -433,7 +433,7 @@ impl ClaudeClient {
         }
     }
 
-    pub(crate) fn keeper(&self) -> &KeptHandle {
+    pub fn keeper(&self) -> &KeptHandle {
         &self.keeper
     }
 
@@ -464,7 +464,7 @@ impl ClaudeClient {
         }
     }
 
-    pub(crate) fn claim_continuation(&self) -> bool {
+    pub fn claim_continuation(&self) -> bool {
         let mut turn = self.turn.lock().unwrap();
         let claimable = turn.sender.is_none() && turn.unclaimed.is_some() && !turn.recording;
         turn.recording |= claimable;
@@ -479,7 +479,7 @@ impl ClaudeClient {
         self.auth_generation.load(Ordering::Acquire)
     }
 
-    pub async fn send_steer(&self, steer: &crate::local::harness::api::SteerMessage) -> Result<()> {
+    pub async fn send_steer(&self, steer: &crate::harness::api::SteerMessage) -> Result<()> {
         {
             let mut steers = self.steers.lock().unwrap();
             if let Some(chat) = self.chat.upgrade() {
@@ -491,7 +491,7 @@ impl ClaudeClient {
             .await
     }
 
-    pub fn hold_steers(&self, steers: &[crate::local::harness::api::SteerMessage]) {
+    pub fn hold_steers(&self, steers: &[crate::harness::api::SteerMessage]) {
         let mut held = self.steers.lock().unwrap();
         held.extend(steers.iter().map(|steer| steer.id.clone()));
     }
@@ -505,7 +505,7 @@ impl ClaudeClient {
         self.write_line(&msg).await
     }
 
-    pub(crate) async fn control_request(&self, request: Value) -> Result<Result<Value, String>> {
+    pub async fn control_request(&self, request: Value) -> Result<Result<Value, String>> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let request_id = format!("req_{}_{id}", self.generation);
         let (tx, rx) = oneshot::channel();
@@ -534,7 +534,7 @@ impl ClaudeClient {
         }
     }
 
-    pub(crate) async fn compact(
+    pub async fn compact(
         self: &Arc<Self>,
         mut rx: mpsc::UnboundedReceiver<TurnEvent>,
         timeout: Duration,
@@ -614,7 +614,7 @@ impl ClaudeClient {
         })?
     }
 
-    async fn write_line(&self, msg: &Value) -> Result<()> {
+    pub async fn write_line(&self, msg: &Value) -> Result<()> {
         let mut stdin = self.stdin.lock().await;
         let stdin = stdin
             .as_mut()
@@ -630,7 +630,7 @@ impl ClaudeClient {
         Ok(())
     }
 
-    fn register_turn(
+    pub fn register_turn(
         self: &Arc<Self>,
         tx: mpsc::UnboundedSender<TurnEvent>,
         reaper_notify: Arc<Notify>,
@@ -648,7 +648,11 @@ impl ClaudeClient {
         }
     }
 
-    fn stop_reason(&self, now: Instant, idle_timeout: Duration) -> Option<LifecycleStopReason> {
+    pub(crate) fn stop_reason(
+        &self,
+        now: Instant,
+        idle_timeout: Duration,
+    ) -> Option<LifecycleStopReason> {
         self.turn
             .lock()
             .unwrap()
@@ -667,11 +671,11 @@ impl ClaudeClient {
 }
 
 pub struct TurnRoute {
-    client: Arc<ClaudeClient>,
-    tx: mpsc::UnboundedSender<TurnEvent>,
+    pub client: Arc<ClaudeClient>,
+    pub tx: mpsc::UnboundedSender<TurnEvent>,
     reaper_notify: Arc<Notify>,
-    served: bool,
-    start: u64,
+    pub served: bool,
+    pub start: u64,
 }
 
 impl TurnRoute {
@@ -725,7 +729,7 @@ pub(crate) fn started_command(event: &Value) -> Option<&str> {
     event.get("command_uuid").and_then(Value::as_str)
 }
 
-pub(crate) fn steer_uuid(steer: &crate::local::harness::api::SteerMessage) -> String {
+pub fn steer_uuid(steer: &crate::harness::api::SteerMessage) -> String {
     uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, steer.id.as_bytes()).to_string()
 }
 
@@ -746,7 +750,7 @@ fn reported_permission_mode(event: &Value) -> Option<PermissionMode> {
     }
 }
 
-async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
+pub async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
     loop {
         let (line, offset) = match lines.next_line().await {
             Ok(Some(next)) => next,
@@ -853,7 +857,7 @@ async fn end_client(client: &Arc<ClaudeClient>, interrupt: bool) {
     }
 }
 
-async fn end_detached(client: &ClaudeClient, interrupt: bool) {
+pub async fn end_detached(client: &ClaudeClient, interrupt: bool) {
     if client.terminated.swap(true, Ordering::AcqRel) || keep::handing_off() {
         return;
     }
@@ -890,7 +894,12 @@ async fn stop_client(client: Arc<ClaudeClient>, reason: &str) {
     stop_client_at(client, reason, Instant::now(), false).await;
 }
 
-async fn stop_client_at(client: Arc<ClaudeClient>, reason: &str, now: Instant, interrupt: bool) {
+pub async fn stop_client_at(
+    client: Arc<ClaudeClient>,
+    reason: &str,
+    now: Instant,
+    interrupt: bool,
+) {
     let (age, idle) = client.age_and_idle(now);
     eprintln!(
         "orx up: stopping Claude worker session={} reason={} age_s={} idle_s={}",
@@ -913,7 +922,7 @@ fn release_steers(client: &ClaudeClient) {
     }
 }
 
-async fn spawn_client(
+pub async fn spawn_client(
     spec: &SpawnSpec,
     auth: &AuthSnapshot,
     invocation_model: Option<String>,
@@ -1005,7 +1014,7 @@ async fn spawn_client(
     if access != FullAccess::NeedsRootConsent {
         cmd.arg("--allow-dangerously-skip-permissions");
     }
-    crate::local::shell_env::prepare_env(&mut cmd);
+    crate::shell_env::prepare_env(&mut cmd);
     if access == FullAccess::RootConsented {
         cmd.env("IS_SANDBOX", "1");
     }
@@ -1014,28 +1023,27 @@ async fn spawn_client(
         .and_then(|store| store.delegation(&spec.session_id))
         .is_ok_and(|delegation| delegation.parent.is_some());
     if let Some(ttl) = delegated
-        .then(crate::local::chat::delegation::delegate_prompt_cache_ttl)
+        .then(crate::chat::delegation::delegate_prompt_cache_ttl)
         .flatten()
     {
         cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", ttl);
     }
     if let Some(profile) = spec.config.profile.as_deref() {
-        crate::local::agent_profiles::home(profile, "claude-code")?;
-        cmd.envs(crate::local::agent_profiles::login_env(profile)?);
+        crate::agent_profiles::home(profile, "claude-code")?;
+        cmd.envs(crate::agent_profiles::login_env(profile)?);
     } else {
         let native_store = spec.config.native_store;
-        let config_home = tokio::task::spawn_blocking(move || {
-            crate::local::native_store::prepare_claude(native_store)
-        })
-        .await
-        .map_err(|error| anyhow!("Claude config preparation failed: {error}"))??;
+        let config_home =
+            tokio::task::spawn_blocking(move || crate::native_store::prepare_claude(native_store))
+                .await
+                .map_err(|error| anyhow!("Claude config preparation failed: {error}"))??;
         cmd.env("CLAUDE_CONFIG_DIR", config_home);
         cmd.env(
             "CLAUDE_SECURESTORAGE_CONFIG_DIR",
-            crate::local::native_store::claude_secure_storage_config_dir(),
+            crate::native_store::claude_secure_storage_config_dir(),
         );
     }
-    crate::local::chat::set_chat_session_env(
+    crate::chat::set_chat_session_env(
         &mut cmd,
         &spec.session_id,
         "claude-code",
@@ -1090,8 +1098,8 @@ async fn spawn_client(
 pub struct ClaudeHost {
     spawn_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
     spawn_epochs: Mutex<HashMap<String, u64>>,
-    inner: Mutex<HashMap<String, Arc<ClaudeClient>>>,
-    auth: std::sync::RwLock<AuthSnapshot>,
+    pub inner: Mutex<HashMap<String, Arc<ClaudeClient>>>,
+    pub auth: std::sync::RwLock<AuthSnapshot>,
     auth_recovery_lock: Mutex<()>,
     announced_generation: AtomicU64,
     next_spawn_epoch: AtomicU64,
@@ -1108,7 +1116,7 @@ pub struct AuthSnapshot {
     pub provider: Option<String>,
     pub credential_conflict: bool,
     pub auth_check_failed: bool,
-    sequence: u64,
+    pub sequence: u64,
     last_recovered_generation: Option<u64>,
 }
 
@@ -1261,7 +1269,7 @@ impl ClaudeHost {
         false
     }
 
-    pub fn observe_auth_probe(&self, probe: &crate::local::harness::claude::AuthProbe) -> bool {
+    pub fn observe_auth_probe(&self, probe: &crate::harness::claude::AuthProbe) -> bool {
         let mut auth = self.auth.write().unwrap();
         if probe.sequence <= auth.sequence || auth.runtime_rejected {
             return false;
@@ -1298,7 +1306,7 @@ impl ClaudeHost {
     }
 
     fn auth_barrier(auth: &mut AuthSnapshot) {
-        auth.sequence = crate::local::harness::claude::auth_barrier_sequence();
+        auth.sequence = crate::harness::claude::auth_barrier_sequence();
     }
 
     pub fn reserve_auth_check(&self) {
@@ -1353,7 +1361,7 @@ impl ClaudeHost {
         if current.state == HarnessAuthState::NeedsLogin {
             return current.state;
         }
-        let probe = crate::local::harness::claude::current_auth_state().await;
+        let probe = crate::harness::claude::current_auth_state().await;
         let mut auth = self.auth.write().unwrap();
         if auth.generation != current.generation
             || auth.runtime_rejected
@@ -1403,7 +1411,7 @@ impl ClaudeHost {
             if current.state != HarnessAuthState::Unknown || current.runtime_rejected {
                 return;
             }
-            let probe = crate::local::harness::claude::current_auth_state().await;
+            let probe = crate::harness::claude::current_auth_state().await;
             self.observe_auth_probe(&probe);
             if self.auth_snapshot().sequence == probe.sequence {
                 return;
@@ -1432,7 +1440,7 @@ impl ClaudeHost {
             Some(selected) => {
                 let catalog = spec.chat.harnesses.lock().await;
                 let entry = catalog.as_ref().and_then(|(_, payload)| {
-                    crate::local::harness::catalog_entry(
+                    crate::harness::catalog_entry(
                         payload,
                         "claude-code",
                         spec.config.profile.as_deref(),
@@ -1470,7 +1478,7 @@ impl ClaudeHost {
         }
         let profile = spec.config.profile.is_some();
         if let Some(id) = spec.config.profile.as_deref() {
-            crate::local::agent_profiles::prepare(id, "claude-code")
+            crate::agent_profiles::prepare(id, "claude-code")
                 .map_err(|e| SetupFailure::tag("claude_setup_profile", e))?;
         }
         let mut auth = self.auth_snapshot();
@@ -1481,17 +1489,17 @@ impl ClaudeHost {
             auth.state
         } {
             HarnessAuthState::NeedsLogin => {
-                let note = crate::local::harness::claude::auth_recovery_note(
+                let note = crate::harness::claude::auth_recovery_note(
                     auth.method,
                     auth.provider.as_deref(),
                 );
-                let error = if crate::local::harness::claude::login_eligible_state(
+                let error = if crate::harness::claude::login_eligible_state(
                     auth.state,
                     auth.method,
                     auth.provider.as_deref(),
                     auth.credential_conflict,
                 ) {
-                    crate::local::harness::SignedOut(note.into()).into()
+                    crate::harness::SignedOut(note.into()).into()
                 } else {
                     anyhow!("{note}")
                 };
@@ -1518,7 +1526,7 @@ impl ClaudeHost {
             } else if !profile && !unverified && !live.matches_auth(&auth) {
                 self.inner.lock().await.remove(&session);
                 stop_client(live, "authentication-changed").await;
-            } else if crate::local::harness::api::skills_changed(live.skills, spec.skills)
+            } else if crate::harness::api::skills_changed(live.skills, spec.skills)
                 && live.turn.lock().unwrap().idle(Instant::now())
             {
                 self.inner.lock().await.remove(&session);
@@ -1626,7 +1634,7 @@ impl ClaudeHost {
         Ok(true)
     }
 
-    pub(crate) async fn live(&self, session_id: &str) -> Option<Arc<ClaudeClient>> {
+    pub async fn live(&self, session_id: &str) -> Option<Arc<ClaudeClient>> {
         self.inner.lock().await.get(session_id).cloned()
     }
 
@@ -1651,8 +1659,8 @@ impl ClaudeHost {
 
     pub async fn adopt(
         self: &Arc<Self>,
-        chat: &Arc<crate::local::chat::ChatHost>,
-        adoption: crate::local::harness::Adoption,
+        chat: &Arc<crate::chat::TurnHost>,
+        adoption: crate::harness::Adoption,
     ) -> Result<()> {
         let session = adoption.session_id;
         let mut record: Record = serde_json::from_value(adoption.state).map_err(|error| {
@@ -1757,7 +1765,7 @@ impl ClaudeHost {
         }
     }
 
-    pub(crate) async fn compact_session(
+    pub async fn compact_session(
         self: &Arc<Self>,
         spec: SpawnSpec,
         timeout: Duration,

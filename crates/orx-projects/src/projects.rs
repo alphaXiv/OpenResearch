@@ -873,3 +873,22 @@ pub fn slugify(text: &str) -> String {
         out
     }
 }
+
+#[derive(Debug, Clone)]
+pub struct ComputeTarget {
+    pub value: (String, Option<String>),
+    pub project: bool,
+}
+
+pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<ComputeTarget>> {
+    Ok(match store.project_settings(project_id)?.compute {
+        Some(own) => Some(ComputeTarget {
+            value: (own.backend, own.flavor),
+            project: true,
+        }),
+        None => orx_system::settings::compute_default().map(|value| ComputeTarget {
+            value,
+            project: false,
+        }),
+    })
+}

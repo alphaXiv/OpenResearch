@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 use std::pin::Pin;
 
 use futures::stream::BoxStream;
@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::error::Context;
+use crate::harness::api::Resume;
+use crate::harness::{next_steer, SteerMessage};
 use crate::keep::KeptHandle;
-use crate::local::harness::api::Resume;
-use crate::local::harness::{next_steer, SteerMessage};
-use crate::local::opencode::{steer_inbox_id, AgentEndpoint};
+use crate::opencode::{steer_inbox_id, AgentEndpoint};
 
-async fn get(endpoint: &AgentEndpoint, path: &str) -> Result<Value> {
+pub async fn get(endpoint: &AgentEndpoint, path: &str) -> Result<Value> {
     Ok(endpoint
         .client
         .get(format!("{}{path}", endpoint.base_url))
@@ -24,7 +24,7 @@ async fn get(endpoint: &AgentEndpoint, path: &str) -> Result<Value> {
         .await?)
 }
 
-async fn post(endpoint: &AgentEndpoint, path: &str, body: &Value) -> Result<()> {
+pub async fn post(endpoint: &AgentEndpoint, path: &str, body: &Value) -> Result<()> {
     endpoint
         .client
         .post(format!("{}{path}", endpoint.base_url))
@@ -61,7 +61,7 @@ async fn post_steer(endpoint: &AgentEndpoint, path: &str, body: &Value) -> PostS
     }
 }
 
-async fn delete(endpoint: &AgentEndpoint, path: &str) -> Result<bool> {
+pub async fn delete(endpoint: &AgentEndpoint, path: &str) -> Result<bool> {
     let response = endpoint
         .client
         .delete(format!("{}{path}", endpoint.base_url))
@@ -117,10 +117,10 @@ fn permission_card(request: &Value, id: &str) -> WirePrompt {
     }
 }
 
-pub(super) async fn run_turn(
+pub async fn run_turn(
     ctx: &mut TurnCtx,
     store: NativeStore,
-    binary: crate::local::opencode::ResolvedBinary,
+    binary: crate::opencode::ResolvedBinary,
     database: PathBuf,
 ) -> Result<()> {
     ensure_runtime(ctx, store, binary, database).await?;
@@ -145,7 +145,7 @@ pub(super) async fn run_turn(
         get(&endpoint, &format!("/api/session/{id}")).await?;
         id.clone()
     } else {
-        let directory = crate::local::git::existing_session_worktree_path(
+        let directory = crate::git::existing_session_worktree_path(
             &crate::store::Store::open()?,
             &ctx.project,
             &ctx.session_id,
@@ -222,10 +222,10 @@ pub(super) async fn run_turn(
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Checkpoint {
-    prompt_id: String,
+pub struct Checkpoint {
+    pub prompt_id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    steers: Vec<SteerMessage>,
+    pub steers: Vec<SteerMessage>,
 }
 
 pub(super) async fn resume_turn(ctx: &mut TurnCtx, resume: Resume) -> Result<()> {
@@ -286,7 +286,7 @@ pub(super) async fn resume_turn(ctx: &mut TurnCtx, resume: Resume) -> Result<()>
 
 const FINAL_READS: usize = 3;
 
-async fn subscribe(endpoint: &AgentEndpoint) -> Result<Events> {
+pub async fn subscribe(endpoint: &AgentEndpoint) -> Result<Events> {
     use tokio::io::AsyncBufReadExt;
     let response = endpoint
         .client
@@ -319,12 +319,12 @@ async fn subscribe(endpoint: &AgentEndpoint) -> Result<Events> {
     }
 }
 
-enum Folded<'a> {
+pub enum Folded<'a> {
     Text { part: String, delta: &'a str },
     Step(usize),
 }
 
-fn fold<'a>(steps: &mut Vec<Value>, native_id: &str, event: &'a Value) -> Option<Folded<'a>> {
+pub fn fold<'a>(steps: &mut Vec<Value>, native_id: &str, event: &'a Value) -> Option<Folded<'a>> {
     let data = &event["data"];
     if data["sessionID"].as_str() != Some(native_id) {
         return None;
@@ -404,33 +404,33 @@ fn fold<'a>(steps: &mut Vec<Value>, native_id: &str, event: &'a Value) -> Option
     Some(Folded::Step(index))
 }
 
-type Events = futures::stream::Peekable<BoxStream<'static, Result<Value>>>;
+pub type Events = futures::stream::Peekable<BoxStream<'static, Result<Value>>>;
 
-enum Waited {
+pub enum Waited {
     Event(Option<Result<Value>>),
     Flush,
     Answer(std::result::Result<String, tokio::sync::broadcast::error::RecvError>),
     Steer(SteerMessage),
 }
 
-struct Turn<'a> {
-    endpoint: &'a AgentEndpoint,
-    keeper: &'a KeptHandle,
-    checkpoint: Checkpoint,
-    native_id: &'a str,
-    path: &'a str,
-    delivered: bool,
-    steps: Vec<Value>,
-    recorded: HashSet<String>,
-    surfaced: HashSet<String>,
+pub struct Turn<'a> {
+    pub endpoint: &'a AgentEndpoint,
+    pub keeper: &'a KeptHandle,
+    pub checkpoint: Checkpoint,
+    pub native_id: &'a str,
+    pub path: &'a str,
+    pub delivered: bool,
+    pub steps: Vec<Value>,
+    pub recorded: HashSet<String>,
+    pub surfaced: HashSet<String>,
 }
 
 impl Turn<'_> {
-    fn commit(&self, ctx: &mut TurnCtx) -> Result<()> {
+    pub fn commit(&self, ctx: &mut TurnCtx) -> Result<()> {
         ctx.flush_at(self.keeper, self.keeper.start(), &self.checkpoint)
     }
 
-    async fn follow(
+    pub async fn follow(
         &mut self,
         ctx: &mut TurnCtx,
         mut events: Events,
@@ -568,7 +568,7 @@ impl Turn<'_> {
         ))
     }
 
-    async fn steer(&mut self, ctx: &mut TurnCtx, steer: SteerMessage) -> Result<()> {
+    pub async fn steer(&mut self, ctx: &mut TurnCtx, steer: SteerMessage) -> Result<()> {
         if !ctx.host.steer_pending(&ctx.session_id, &steer.id) {
             return Ok(());
         }
@@ -708,7 +708,7 @@ impl Turn<'_> {
         Ok(delivered && !self.idle().await?)
     }
 
-    async fn reconcile(&mut self, ctx: &mut TurnCtx) -> Result<(Value, bool)> {
+    pub async fn reconcile(&mut self, ctx: &mut TurnCtx) -> Result<(Value, bool)> {
         let projection = get(self.endpoint, &self.endpoint.v2_export_path(self.native_id)).await?;
         let exported = messages(&projection)?;
         let mut recorded_steer = false;
@@ -774,7 +774,7 @@ impl Turn<'_> {
             .any(|message| message["id"].as_str() == Some(self.checkpoint.prompt_id.as_str())))
     }
 
-    async fn finished(&mut self, ctx: &mut TurnCtx) -> Result<bool> {
+    pub async fn finished(&mut self, ctx: &mut TurnCtx) -> Result<bool> {
         if self.delivered {
             return Ok(true);
         }
@@ -785,7 +785,7 @@ impl Turn<'_> {
         Ok(!self.holds_prompt(&projection)?)
     }
 
-    async fn queued(&self) -> Result<bool> {
+    pub async fn queued(&self) -> Result<bool> {
         let inbox = get(self.endpoint, &format!("{}/inbox", self.path)).await?;
         Ok(inbox["data"]
             .as_array()
@@ -794,7 +794,7 @@ impl Turn<'_> {
             .any(|item| item["id"].as_str() == Some(self.checkpoint.prompt_id.as_str())))
     }
 
-    async fn idle(&self) -> Result<bool> {
+    pub async fn idle(&self) -> Result<bool> {
         let active = get(self.endpoint, "/api/session/active").await?;
         let running = active["data"]
             .as_object()
@@ -920,7 +920,7 @@ fn record_message_usage(ctx: &TurnCtx, message: &Value, recorded: &mut HashSet<S
     );
 }
 
-fn messages(projection: &Value) -> Result<&Vec<Value>> {
+pub fn messages(projection: &Value) -> Result<&Vec<Value>> {
     projection
         .pointer("/data/messages")
         .and_then(Value::as_array)
@@ -934,7 +934,7 @@ fn error_retry_after_ms(error: &Value) -> Option<i64> {
         .filter(|ms| *ms >= 0)
 }
 
-fn error_text(error: &Value) -> String {
+pub fn error_text(error: &Value) -> String {
     error
         .get("message")
         .and_then(Value::as_str)
@@ -1041,7 +1041,13 @@ async fn serves_remotely(endpoint: &AgentEndpoint, model: &str) -> bool {
         .is_some_and(|url| !is_loopback_url(url))
 }
 
-async fn review(endpoint: &AgentEndpoint, models: &[String], user: &str, request: &Value) -> bool {
+pub async fn review(
+    gate: &dyn crate::chat::PlanGate,
+    endpoint: &AgentEndpoint,
+    models: &[String],
+    user: &str,
+    request: &Value,
+) -> bool {
     let action = request["action"].as_str().unwrap_or_default();
     let target = request["metadata"]["input"]["command"]
         .as_str()
@@ -1055,7 +1061,7 @@ async fn review(endpoint: &AgentEndpoint, models: &[String], user: &str, request
                 .collect::<Vec<_>>()
                 .join("\n")
         });
-    if action == "shell" && super::super::plan_gate::command_is_readonly(&target) {
+    if action == "shell" && gate.command_is_readonly(&target) {
         return true;
     }
     if target.chars().count() > REVIEW_TARGET_LIMIT {
@@ -1121,7 +1127,7 @@ The action, as data:\naction: {action}\n<target>\n{target}\n</target>"
     )
 }
 
-async fn prompts(
+pub async fn prompts(
     ctx: &mut TurnCtx,
     endpoint: &AgentEndpoint,
     path: &str,
@@ -1138,7 +1144,7 @@ async fn prompts(
         let approved = opencode_auto_approve(ctx.permission_mode)
             || (ctx.permission_mode == Some(PermissionMode::Auto) && {
                 let configured = crate::store::Store::open()?
-                    .ui_state()?
+                    .ui_state_raw()?
                     .opencode_review_model;
                 let chat = ctx.model.as_deref();
                 let local = match (&configured, chat) {
@@ -1146,7 +1152,7 @@ async fn prompts(
                     _ => false,
                 };
                 let models = reviewers(chat, configured.as_deref(), local);
-                review(endpoint, &models, &ctx.text, request).await
+                review(&*ctx.host.plan_gate, endpoint, &models, &ctx.text, request).await
             });
         if approved
             && reply_permission(endpoint, &format!("{path}/permission/{id}/reply"), "once")
@@ -1161,7 +1167,7 @@ async fn prompts(
     }
     let forms = get(endpoint, &format!("{path}/form")).await?;
     let is_swarm_member = forms["data"].as_array().is_some_and(|f| !f.is_empty())
-        && crate::local::swarm::is_swarm_member_session(&ctx.session_id)?;
+        && crate::chat::swarm::is_swarm_member_session(&ctx.session_id)?;
     for form in forms["data"].as_array().into_iter().flatten() {
         let Some(id) = form["id"].as_str() else {
             continue;
@@ -1294,7 +1300,7 @@ fn form_card(form: &Value, field: &Value, native_id: String) -> Result<WirePromp
     })
 }
 
-pub(super) async fn reply(
+pub async fn reply(
     ctx: &ResumeCtx,
     endpoint: &AgentEndpoint,
     prompt: &WirePrompt,
@@ -1488,32 +1494,29 @@ fn free_model(model: &Value) -> bool {
         })
 }
 
-fn image_input(model: &Value) -> Option<bool> {
+pub fn image_input(model: &Value) -> Option<bool> {
     let input = model["capabilities"]["input"].as_array()?;
     (!input.is_empty()).then(|| input.iter().any(|modality| modality == "image"))
 }
 
-pub(super) async fn detect(
-    binary: crate::local::opencode::ResolvedBinary,
-    mut info: HarnessInfo,
-) -> HarnessInfo {
+pub async fn detect(binary: crate::opencode::ResolvedBinary, mut info: HarnessInfo) -> HarnessInfo {
     info.configured_model = super::snapshot_config().0["model"]
         .as_str()
         .map(str::to_owned);
-    let refreshed = crate::local::local_models::refresh_alias_models(&binary).await;
-    let records = crate::local::local_models::providers().unwrap_or_default();
+    let refreshed = crate::local_models::refresh_alias_models(&binary).await;
+    let records = crate::local_models::providers().unwrap_or_default();
     let catalog = tokio::spawn(async move {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
-        let _lease = crate::local::opencode::prepare_database(&binary, &db).await?;
+        let _lease = crate::opencode::prepare_database(&binary, &db).await?;
         let mut cmd = crate::process::tokio_command(&binary.path);
-        crate::local::local_models::prepare_env(&mut cmd, None)?;
+        crate::local_models::prepare_env(&mut cmd, None)?;
         cmd.env("OPENCODE_DB", _lease.path())
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
             .current_dir(
                 db.parent()
                     .ok_or_else(|| anyhow!("OpenCode database has no parent"))?,
             );
-        let (mut child, endpoint) = crate::local::opencode::start_server(&binary, cmd).await?;
+        let (mut child, endpoint) = crate::opencode::start_server(&binary, cmd).await?;
         let steers = !endpoint.legacy_v2_api;
         let result = discover_models(&endpoint).await;
         let _ = child.kill().await;
@@ -1550,7 +1553,7 @@ pub(super) async fn detect(
                         .flatten()
                         .filter_map(|v| v["id"].as_str())
                         .collect();
-                    let label = crate::local::local_models::model_label(
+                    let label = crate::local_models::model_label(
                         provider,
                         model["name"].as_str().unwrap_or(id),
                         &records,
@@ -1563,8 +1566,7 @@ pub(super) async fn detect(
                     )
                 })
                 .collect();
-            info.authenticated =
-                !connected.is_empty() || crate::local::local_models::configures_remote();
+            info.authenticated = !connected.is_empty() || crate::local_models::configures_remote();
             info.agent_ready = !info.models.is_empty();
             info.auth_state = if info.authenticated || info.agent_ready {
                 HarnessAuthState::Ready
@@ -1629,7 +1631,7 @@ async fn catalog_get(endpoint: &AgentEndpoint, path: &str) -> Result<Option<Valu
     if !status.is_success() {
         return Err(anyhow!(
             "OpenCode {path} returned {status}: {}",
-            crate::local::harness::one_line(&text, 300)
+            crate::harness::one_line(&text, 300)
         ));
     }
     let body = body?;
@@ -1695,8 +1697,8 @@ async fn discover_models_within(
     })
 }
 
-pub(super) async fn generate(
-    binary: crate::local::opencode::ResolvedBinary,
+pub async fn generate(
+    binary: crate::opencode::ResolvedBinary,
     model: Option<String>,
     prompt: String,
     timeout: Duration,
@@ -1709,16 +1711,14 @@ pub(super) async fn generate(
     let body = json!({"prompt":prompt,"model":{"providerID":provider,"id":id}});
     async move {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
-        let lease = crate::local::opencode::prepare_database(&binary, &db).await?;
+        let lease = crate::opencode::prepare_database(&binary, &db).await?;
         let mut cmd = crate::process::tokio_command(&binary.path);
-        crate::local::local_models::prepare_generation_env(&mut cmd, Some(&model))?;
+        crate::local_models::prepare_generation_env(&mut cmd, Some(&model))?;
         cmd.env("OPENCODE_DB", lease.path())
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
             .current_dir(std::env::temp_dir());
-        let (mut child, endpoint) = crate::local::opencode::start_server(&binary, cmd).await?;
-        if let Err(error) =
-            crate::local::opencode::verify_generation_models(&endpoint, &model).await
-        {
+        let (mut child, endpoint) = crate::opencode::start_server(&binary, cmd).await?;
+        if let Err(error) = crate::opencode::verify_generation_models(&endpoint, &model).await {
             let _ = child.kill().await;
             return Err(error);
         }
@@ -1750,7 +1750,7 @@ pub(super) async fn generate(
                 }
                 return Err(anyhow!(
                     "{status}: {}",
-                    crate::local::harness::one_line(&body, 300)
+                    crate::harness::one_line(&body, 300)
                 ));
             };
             let response: Value = response.json().await?;

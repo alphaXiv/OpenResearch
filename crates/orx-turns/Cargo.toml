@@ -1,0 +1,30 @@
+[package]
+name = "orx-turns"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[dependencies]
+agent-client-protocol = "2.2"
+anyhow = "1"
+async-trait = "0.1"
+fd-lock = "4"
+futures = "0.3"
+orx-agents = { path = "../orx-agents" }
+orx-projects = { path = "../orx-projects" }
+orx-store = { path = "../orx-store" }
+orx-system = { path = "../orx-system" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "http2", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "stream"] }
+schemars = "1.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
+tokio-util = { version = "0.7", features = ["io", "compat"] }
+uuid = { version = "1", features = ["v4", "v5"] }
+
+[lints]
+workspace = true

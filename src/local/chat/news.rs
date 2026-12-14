@@ -13,6 +13,7 @@ use super::{
 };
 use crate::error::Result;
 use crate::store::{ReadyChatSubscription, Store, ToldEvent};
+pub use orx_turns::chat::news::mark_told;
 
 const USER_PREVIEW_CHARS: usize = 300;
 
@@ -256,17 +257,6 @@ fn answer_text(
     Ok((text.trim_end().to_string(), shown))
 }
 
-pub fn mark_told(store: &Store, subscriber: &str, target: &str) -> Result<()> {
-    let Some(turn) = store.latest_chat_turn(target)? else {
-        return Ok(());
-    };
-    let event = ToldEvent::Turn(&turn.id);
-    if let Some(token) = store.claim_chat_subscription(subscriber, target, event)? {
-        store.settle_chat_subscription(subscriber, target, &token, Some(event))?;
-    }
-    Ok(())
-}
-
 async fn deliver_claimed_news(
     chat: &Arc<ChatHost>,
     session_id: &str,
@@ -372,8 +362,10 @@ pub(super) async fn deliver_news(
         if let Some(plan) = chat.plan_resume_compaction(&store, &session_id, false) {
             let session = session_id.clone();
             let moving_flag = data_dir_move_in_progress.cloned();
+            let chats = chat.chats.clone();
             match chat
-                .spawn_resume_compaction(plan, guard, move |chat, mut guard| async move {
+                .spawn_resume_compaction(plan, guard, move |host, mut guard| async move {
+                    let chat = ChatHost::with(host, chats);
                     if moving_flag
                         .as_ref()
                         .is_some_and(|flag| flag.load(Ordering::SeqCst))

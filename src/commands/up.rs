@@ -33,7 +33,7 @@ use crate::store::{
     is_terminal_status, now_ms, SshHostTest, Store, StoredAgentSelection, StoredChatSession,
     StoredRun,
 };
-use crate::ui_event::UiEvent;
+use crate::ui_event::{PageEvent, UiEvent};
 use crate::updates;
 use crate::{browser, UpArgs};
 
@@ -5988,7 +5988,7 @@ async fn event_loop(
         match &event {
             Some(Ok(RunEvent::Monitor { event, .. })) => {
                 if tx
-                    .send(ui_event(UiEvent::RunMonitor(Value::clone(event))))
+                    .send(page_event(PageEvent::RunMonitor(Value::clone(event))))
                     .await
                     .is_err()
                 {
@@ -5996,7 +5996,7 @@ async fn event_loop(
                 }
             }
             Some(Ok(RunEvent::Grew { run_id, len, .. })) => {
-                let event = ui_event(UiEvent::RunLog {
+                let event = page_event(PageEvent::RunLog {
                     run_id: run_id.clone(),
                     data_base64: String::new(),
                     offset: *len,
@@ -6061,6 +6061,11 @@ fn ui_event(event: UiEvent) -> Event {
     Event::default().event(name).data(data.to_string())
 }
 
+fn page_event(event: PageEvent) -> Event {
+    let (name, data) = event.into_parts();
+    Event::default().event(name).data(data.to_string())
+}
+
 fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>> {
     let mut out = Vec::new();
 
@@ -6073,7 +6078,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
         })
         .filter(|update| cursor.update.as_ref() != Some(update));
     if let Some(update) = &sampled_update {
-        out.push(ui_event(UiEvent::UpdateStatus(update.clone())));
+        out.push(page_event(PageEvent::UpdateStatus(update.clone())));
     }
 
     for project in store.list_local_projects()? {
@@ -6081,7 +6086,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
             cursor
                 .projects
                 .insert(project.id.clone(), project.updated_at);
-            out.push(ui_event(UiEvent::ProjectUpdated {
+            out.push(page_event(PageEvent::ProjectUpdated {
                 project: cmd::projects::Project::of(&project),
             }));
         }
@@ -6089,7 +6094,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
         let fp = local::files::fingerprint(&project);
         if cursor.files.get(&project.id) != Some(&fp) {
             cursor.files.insert(project.id.clone(), fp);
-            out.push(ui_event(UiEvent::FilesUpdated {
+            out.push(page_event(PageEvent::FilesUpdated {
                 project_id: project.id.clone(),
             }));
         }
@@ -6140,7 +6145,7 @@ fn run_events(
             store.get_run(run_id)?.into_iter().collect()
         }
         Some(RunEvent::Host { alias, root, state }) => {
-            return Ok(vec![ui_event(UiEvent::HostUpdated(api_v2::host_view(
+            return Ok(vec![page_event(PageEvent::HostUpdated(api_v2::host_view(
                 store, alias, root, state,
             )?))])
         }
@@ -6148,7 +6153,7 @@ fn run_events(
             let Some(run) = store.get_run(run_id)? else {
                 return Ok(Vec::new());
             };
-            return Ok(vec![ui_event(UiEvent::RunUpdated {
+            return Ok(vec![page_event(PageEvent::RunUpdated {
                 run: json!(ApiRun::new(store, &run)?),
             })]);
         }
@@ -6159,7 +6164,7 @@ fn run_events(
     let mut out = Vec::new();
     if event.is_none() {
         for (alias, root, state) in store.host_roots()? {
-            out.push(ui_event(UiEvent::HostUpdated(api_v2::host_view(
+            out.push(page_event(PageEvent::HostUpdated(api_v2::host_view(
                 store, &alias, &root, &state,
             )?)));
         }
@@ -6184,7 +6189,7 @@ fn run_events(
         } else {
             cursor.followed.remove(&run.id);
         }
-        out.push(ui_event(UiEvent::RunUpdated {
+        out.push(page_event(PageEvent::RunUpdated {
             run: json!(ApiRun::new(store, &run)?),
         }));
     }
@@ -6201,7 +6206,7 @@ fn push_experiment_events(
     for exp in store.list_experiments_by_project(project_id)? {
         if cursor.experiments.get(&exp.id) != Some(&exp.updated_at) {
             cursor.experiments.insert(exp.id.clone(), exp.updated_at);
-            out.push(ui_event(UiEvent::ExperimentUpdated { experiment: exp }));
+            out.push(page_event(PageEvent::ExperimentUpdated { experiment: exp }));
         }
     }
     Ok(())
@@ -6232,7 +6237,7 @@ fn push_log_delta(
     cursor
         .log_generations
         .insert(run_id.to_owned(), snapshot.generation.clone());
-    out.push(ui_event(UiEvent::RunLog {
+    out.push(page_event(PageEvent::RunLog {
         run_id: run_id.to_owned(),
         data_base64: base64::engine::general_purpose::STANDARD.encode(&snapshot.bytes),
         offset: snapshot.offset,

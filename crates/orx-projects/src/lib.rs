@@ -4,6 +4,7 @@ pub use orx_system::{error, net, paths, process, shell_env};
 
 pub mod agent_skills;
 pub mod config;
+pub mod demo;
 pub mod files;
 pub mod git;
 pub mod github;

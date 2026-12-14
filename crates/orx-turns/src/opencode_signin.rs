@@ -9,21 +9,21 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::error::{anyhow, Result};
-use crate::local::local_models;
-use crate::local::native_store::{self, opencode_database::DatabaseLease, NativeStore};
-use crate::local::opencode::{self, AgentEndpoint, ResolvedBinary};
+use crate::local_models;
+use crate::native_store::{self, opencode_database::DatabaseLease, NativeStore};
+use crate::opencode::{self, AgentEndpoint, ResolvedBinary};
 
 const ATTEMPT_LIMIT: usize = 8;
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(600);
 
-struct Server {
-    child: opencode::ServerChild,
-    endpoint: AgentEndpoint,
-    database: DatabaseLease,
+pub struct Server {
+    pub child: opencode::ServerChild,
+    pub endpoint: AgentEndpoint,
+    pub database: DatabaseLease,
 }
 
 impl Server {
-    async fn start(binary: &ResolvedBinary, provider: Option<(&str, &str)>) -> Result<Self> {
+    pub async fn start(binary: &ResolvedBinary, provider: Option<(&str, &str)>) -> Result<Self> {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
         let lease = opencode::prepare_database(binary, &db).await?;
         let directory = db
@@ -47,7 +47,7 @@ impl Server {
         })
     }
 
-    fn request(&self, method: Method, segments: &[&str]) -> reqwest::RequestBuilder {
+    pub fn request(&self, method: Method, segments: &[&str]) -> reqwest::RequestBuilder {
         let mut url = reqwest::Url::parse(&self.endpoint.base_url).expect("OpenCode server URL");
         url.path_segments_mut()
             .expect("OpenCode HTTP URL")
@@ -66,7 +66,7 @@ impl Server {
             .timeout(Duration::from_secs(10))
     }
 
-    async fn get(&self, segments: &[&str]) -> Result<Value> {
+    pub async fn get(&self, segments: &[&str]) -> Result<Value> {
         Ok(self
             .request(Method::GET, segments)
             .send()
@@ -76,7 +76,7 @@ impl Server {
             .await?)
     }
 
-    async fn stop(&mut self) {
+    pub async fn stop(&mut self) {
         if let Err(error) = self.child.kill().await {
             eprintln!("orx up: failed to stop the OpenCode sign-in server: {error}");
         }
@@ -89,7 +89,7 @@ impl Drop for Server {
     }
 }
 
-async fn catalog(server: &Server, resource: &str) -> Result<Value> {
+pub async fn catalog(server: &Server, resource: &str) -> Result<Value> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         if !server.endpoint.plugins_active(deadline).await? {
@@ -152,7 +152,7 @@ pub(crate) async fn provider_models(
     Ok(models)
 }
 
-pub(crate) async fn integrations(binary: &ResolvedBinary) -> Result<Value> {
+pub async fn integrations(binary: &ResolvedBinary) -> Result<Value> {
     let mut server = Server::start(binary, None).await?;
     let result = catalog(&server, "integration").await;
     server.stop().await;
@@ -172,14 +172,14 @@ pub(crate) async fn integrations(binary: &ResolvedBinary) -> Result<Value> {
     }).collect()))
 }
 
-pub(crate) async fn sign_out(binary: &ResolvedBinary, integration: &str) -> Result<()> {
+pub async fn sign_out(binary: &ResolvedBinary, integration: &str) -> Result<()> {
     let mut server = Server::start(binary, None).await?;
     let result = disconnect(&server, integration).await;
     server.stop().await;
     result
 }
 
-async fn disconnect(server: &Server, integration: &str) -> Result<()> {
+pub async fn disconnect(server: &Server, integration: &str) -> Result<()> {
     let catalog = catalog(server, "integration").await?;
     let info = catalog["data"]
         .as_array()
@@ -210,7 +210,7 @@ pub struct SignIn {
     pub method: String,
     pub name: String,
     #[serde(default)]
-    #[schemars(schema_with = "crate::local::agent_profiles::nullable_agent_icon_schema")]
+    #[schemars(schema_with = "crate::agent_profiles::nullable_agent_icon_schema")]
     pub icon: Option<Value>,
     pub answer: Option<serde_json::Map<String, Value>>,
 }
@@ -276,14 +276,14 @@ impl Default for SignIns {
 }
 
 impl SignIns {
-    pub(crate) async fn start(&self, binary: &ResolvedBinary, req: SignIn) -> Result<Started> {
+    pub async fn start(&self, binary: &ResolvedBinary, req: SignIn) -> Result<Started> {
         if !local_models::is_provider_id(&req.integration)
             || req.method.is_empty()
             || req.method.len() > 128
         {
             return Err(anyhow!("Choose an OpenCode sign-in method."));
         }
-        crate::local::agent_profiles::validate_identity(&req.name, req.icon.as_ref())?;
+        crate::agent_profiles::validate_identity(&req.name, req.icon.as_ref())?;
         if req.answer.as_ref().is_some_and(|answer| {
             answer.len() > 32
                 || serde_json::to_string(answer).map_or(true, |text| text.len() > 8192)

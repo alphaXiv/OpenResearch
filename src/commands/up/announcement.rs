@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::compute_settings::OkReply;
 use super::model_feed::{known_item, Day};
-use super::public_feed::PublicFeed;
+use super::public_feed::{PublicFeed, Refresh};
 use super::{bad_request, ApiError};
 use crate::store::Store;
 use crate::telemetry::{bounded_label, LABEL_CHARS};

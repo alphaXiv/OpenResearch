@@ -12,16 +12,16 @@ use tokio::sync::watch;
 
 use crate::error::{anyhow, bail, Result};
 
-const MAX_OUTPUT: usize = 1024 * 1024;
+pub const MAX_OUTPUT: usize = 1024 * 1024;
 
-struct Output {
-    bytes: Vec<u8>,
-    limit: usize,
-    truncated: bool,
+pub struct Output {
+    pub bytes: Vec<u8>,
+    pub limit: usize,
+    pub truncated: bool,
 }
 
 impl Output {
-    fn append(&mut self, bytes: &[u8]) {
+    pub fn append(&mut self, bytes: &[u8]) {
         let excess = (self.bytes.len() + bytes.len()).saturating_sub(self.limit);
         if excess > 0 {
             self.truncated = true;
@@ -33,7 +33,7 @@ impl Output {
         }
     }
 
-    fn text(&self) -> String {
+    pub fn text(&self) -> String {
         let start = self
             .bytes
             .iter()
@@ -49,14 +49,14 @@ impl Output {
     }
 }
 
-struct Terminal {
-    output: Arc<Mutex<Output>>,
-    keeper: crate::keep::KeptHandle,
-    exit: watch::Receiver<Option<TerminalExitStatus>>,
+pub struct Terminal {
+    pub output: Arc<Mutex<Output>>,
+    pub keeper: crate::keep::KeptHandle,
+    pub exit: watch::Receiver<Option<TerminalExitStatus>>,
 }
 
 impl Terminal {
-    async fn wait(&self) -> Result<Value> {
+    pub async fn wait(&self) -> Result<Value> {
         let mut exit = self.exit.clone();
         exit.wait_for(Option::is_some)
             .await
@@ -68,12 +68,12 @@ impl Terminal {
         Ok(serde_json::to_value(status)?)
     }
 
-    async fn kill(&self) -> Result<()> {
+    pub async fn kill(&self) -> Result<()> {
         self.keeper.stop(std::time::Duration::from_secs(5)).await;
         self.wait().await?;
         Ok(())
     }
-    async fn release(&self) -> Result<()> {
+    pub async fn release(&self) -> Result<()> {
         let retired = self
             .keeper
             .set_owner(&crate::keep::Owner::Unknown.to_value());
@@ -83,10 +83,10 @@ impl Terminal {
 }
 
 pub struct Delegated {
-    cwd: PathBuf,
-    terminals: Mutex<HashMap<String, Arc<Terminal>>>,
+    pub cwd: PathBuf,
+    pub terminals: Mutex<HashMap<String, Arc<Terminal>>>,
     shell_commands: AtomicBool,
-    session: Option<(String, String, Option<u16>)>,
+    pub session: Option<(String, String, Option<u16>)>,
 }
 
 impl Delegated {
@@ -186,7 +186,7 @@ impl Delegated {
         }
     }
 
-    async fn create(&self, request: CreateTerminalRequest) -> Result<Value> {
+    pub async fn create(&self, request: CreateTerminalRequest) -> Result<Value> {
         let id = request
             .meta
             .as_ref()
@@ -223,18 +223,18 @@ impl Delegated {
                 .and_then(|path| {
                     let dirs = std::env::split_paths(&path.value).map(|dir| cwd.join(dir));
                     let paths = std::env::join_paths(dirs).ok()?;
-                    crate::local::shell_env::search_in(&paths, &request.command)
+                    crate::shell_env::search_in(&paths, &request.command)
                 })
                 .unwrap_or_else(|| PathBuf::from(&request.command));
             crate::process::tokio_command(program)
         };
         command.args(request.args).current_dir(cwd);
-        crate::local::shell_env::prepare_env(&mut command);
+        crate::shell_env::prepare_env(&mut command);
         for variable in request.env {
             command.env(variable.name, variable.value);
         }
         if let Some((session_id, harness, port)) = &self.session {
-            crate::local::chat::set_chat_session_env(&mut command, session_id, harness, *port)?;
+            crate::chat::set_chat_session_env(&mut command, session_id, harness, *port)?;
         }
         let limit = request
             .output_byte_limit
@@ -272,7 +272,7 @@ impl Delegated {
         Ok(())
     }
 
-    fn register(&self, id: String, mut kept: crate::keep::Kept, limit: usize) {
+    pub fn register(&self, id: String, mut kept: crate::keep::Kept, limit: usize) {
         let keeper = kept.handle();
         keeper.close_stdin();
         let output = Arc::new(Mutex::new(Output {
@@ -328,7 +328,7 @@ impl Delegated {
     }
 }
 
-fn absolute(path: &Path) -> Result<()> {
+pub fn absolute(path: &Path) -> Result<()> {
     if !path.is_absolute() {
         bail!("ACP file and working-directory paths must be absolute");
     }

@@ -2,12 +2,16 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use base64::Engine as _;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::config;
 use crate::error::{anyhow, Result};
+use orx_system::alphaxiv::{forwarded_path, load, tokens_path};
+pub use orx_system::alphaxiv::{
+    jwt_claim, signed_in, signed_in_checked, user_id_on_disk, Access, Tokens,
+};
 
 const CLIENT_ID: &str = "openresearch-desktop";
 const SCOPE: &str = "openid email profile";
@@ -66,15 +70,6 @@ fn refusal(error: &crate::error::Error) -> Option<&str> {
     error.downcast_ref::<Refused>()?.error.as_deref()
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Tokens {
-    api_url: String,
-    access_token: String,
-    refresh_token: String,
-    expires_at_ms: i64,
-}
-
 #[derive(Deserialize)]
 struct TokenResponse {
     access_token: String,
@@ -83,32 +78,12 @@ struct TokenResponse {
     id_token: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Access {
-    api_url: String,
-    access_token: String,
-    expires_at_ms: i64,
-}
-
-impl From<Tokens> for Access {
-    fn from(tokens: Tokens) -> Self {
-        Self {
-            api_url: tokens.api_url,
-            access_token: tokens.access_token,
-            expires_at_ms: tokens.expires_at_ms,
-        }
-    }
-}
-
-impl Tokens {
-    fn issued(api_url: &str, response: TokenResponse) -> Self {
-        Self {
-            api_url: api_url.to_string(),
-            access_token: response.access_token,
-            refresh_token: response.refresh_token,
-            expires_at_ms: crate::store::now_ms() + response.expires_in * 1000,
-        }
+fn issued_tokens(api_url: &str, response: TokenResponse) -> Tokens {
+    Tokens {
+        api_url: api_url.to_string(),
+        access_token: response.access_token,
+        refresh_token: response.refresh_token,
+        expires_at_ms: crate::store::now_ms() + response.expires_in * 1000,
     }
 }
 
@@ -175,7 +150,7 @@ impl Authorization {
             .take()
             .filter(|token| id_token_nonce(token).as_deref() == Some(self.nonce.as_str()))
             .ok_or_else(|| anyhow!("alphaXiv's sign-in didn't match this request. Try again."))?;
-        Ok((Tokens::issued(&self.api_url, response), id_token))
+        Ok((issued_tokens(&self.api_url, response), id_token))
     }
 }
 
@@ -282,7 +257,7 @@ impl DeviceAuthorization {
                     let id_token = response.id_token.take().ok_or_else(|| {
                         anyhow!("alphaXiv's sign-in didn't say who signed in. Try again.")
                     })?;
-                    return Ok((Tokens::issued(&self.api_url, response), id_token));
+                    return Ok((issued_tokens(&self.api_url, response), id_token));
                 }
                 Err(error) => error,
             };
@@ -308,14 +283,6 @@ impl DeviceAuthorization {
 
 fn id_token_nonce(id_token: &str) -> Option<String> {
     jwt_claim(id_token, "nonce")
-}
-
-pub fn jwt_claim(token: &str, name: &str) -> Option<String> {
-    let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
-        .decode(token.split('.').nth(1)?)
-        .ok()?;
-    let claims = serde_json::from_slice::<Value>(&payload).ok()?;
-    claims.get(name)?.as_str().map(str::to_owned)
 }
 
 async fn token_request(api_url: &str, grant: &[(&str, &str)]) -> Result<TokenResponse> {
@@ -345,26 +312,6 @@ async fn token_request(api_url: &str, grant: &[(&str, &str)]) -> Result<TokenRes
         .ok()
         .and_then(|body| body.get("error")?.as_str().map(str::to_owned));
     Err(Refused { status, error }.into())
-}
-
-fn tokens_path() -> PathBuf {
-    config::config_dir().join("alphaxiv.json")
-}
-
-fn forwarded_path() -> PathBuf {
-    config::config_dir().join("alphaxiv-forwarded.json")
-}
-
-pub fn signed_in() -> bool {
-    signed_in_checked().unwrap_or(false)
-}
-
-pub fn signed_in_checked() -> std::io::Result<bool> {
-    Ok(tokens_path().try_exists()? || forwarded_path().try_exists()?)
-}
-
-fn load() -> Option<Tokens> {
-    serde_json::from_str(&std::fs::read_to_string(tokens_path()).ok()?).ok()
 }
 
 fn save(tokens: &Tokens) -> Result<()> {
@@ -525,7 +472,7 @@ async fn fresh_tokens(rejected: Option<String>, min_life_ms: i64) -> Result<Toke
             ("refresh_token", tokens.refresh_token.as_str()),
         ];
         let refreshed = match token_request(&tokens.api_url, &grant).await {
-            Ok(response) => Tokens::issued(&tokens.api_url, response),
+            Ok(response) => issued_tokens(&tokens.api_url, response),
             Err(error) if refusal(&error) == Some("invalid_grant") => {
                 remove(tokens_path())?;
                 return Err(NotConnected::SignedOut.into());
@@ -645,17 +592,6 @@ pub async fn papers(
         }
     }
     Ok(page)
-}
-
-pub fn user_id_on_disk() -> Option<String> {
-    let token = match load() {
-        Some(tokens) => tokens.access_token,
-        None => {
-            let body = std::fs::read(forwarded_path()).ok()?;
-            serde_json::from_slice::<Access>(&body).ok()?.access_token
-        }
-    };
-    jwt_claim(&token, "sub")
 }
 
 async fn user_id() -> Result<String> {

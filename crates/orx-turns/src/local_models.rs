@@ -4,12 +4,12 @@ use std::collections::BTreeMap;
 
 use crate::error::{anyhow, Result};
 
-use crate::local::agent_profiles::validate_identity;
+use crate::agent_profiles::validate_identity;
 
 use serde_json::{json, Value};
 
-pub(crate) async fn add_provider(
-    binary: Option<&crate::local::opencode::ResolvedBinary>,
+pub async fn add_provider(
+    binary: Option<&crate::opencode::ResolvedBinary>,
     req: AddProvider,
 ) -> Result<String> {
     if !is_provider_id(&req.provider) {
@@ -50,8 +50,7 @@ pub(crate) async fn add_provider(
         let binary = binary
             .ok_or_else(|| anyhow!("Install OpenCode to add another key for this provider."))?;
         models = Some(
-            crate::local::opencode_signin::provider_models(binary, &req.provider, &req.api_key)
-                .await?,
+            crate::opencode_signin::provider_models(binary, &req.provider, &req.api_key).await?,
         );
     }
 }
@@ -65,12 +64,10 @@ pub fn remove_provider(id: &str) -> Result<()> {
         records.remove(id);
         save_providers(&records)?;
     }
-    crate::local::agent_profiles::forget(&format!("opencode:{id}"))
+    crate::agent_profiles::forget(&format!("opencode:{id}"))
 }
 
-pub(crate) async fn refresh_alias_models(
-    binary: &crate::local::opencode::ResolvedBinary,
-) -> Result<()> {
+pub async fn refresh_alias_models(binary: &crate::opencode::ResolvedBinary) -> Result<()> {
     for (id, record) in providers()? {
         let ProviderCredential::Key {
             ref key,
@@ -80,7 +77,7 @@ pub(crate) async fn refresh_alias_models(
         else {
             continue;
         };
-        let refreshed = crate::local::opencode_signin::provider_models(binary, base, key).await?;
+        let refreshed = crate::opencode_signin::provider_models(binary, base, key).await?;
         let _lock = WRITE_LOCK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -119,14 +116,14 @@ pub fn remove(id: &str, model: Option<&str>) -> Result<()> {
         connections.remove(id);
         save(&connections)?;
     }
-    crate::local::agent_profiles::forget(&format!("opencode:{id}"))
+    crate::agent_profiles::forget(&format!("opencode:{id}"))
 }
 
 pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Result<()> {
-    crate::local::shell_env::prepare_env(cmd);
+    crate::shell_env::prepare_env(cmd);
     let connections = read()?;
     let records = providers()?;
-    let hosted = crate::commands::up::model_feed::hosted_endpoints();
+    let hosted = crate::model_feed::hosted_endpoints();
     if connections.is_empty() && records.is_empty() && hosted.is_empty() {
         return Ok(());
     }
@@ -146,7 +143,7 @@ const IDENTIFIED_HOSTS: &[&str] = &["openresearch.sh", "alphaxiv.org"];
 
 fn merge_hosted(
     config: &mut Value,
-    endpoints: &[crate::commands::up::model_feed::HostedEndpoint],
+    endpoints: &[crate::model_feed::HostedEndpoint],
     user: Option<&str>,
 ) -> Result<()> {
     let providers = config

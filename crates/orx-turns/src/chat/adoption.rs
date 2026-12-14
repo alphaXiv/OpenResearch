@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -6,39 +6,39 @@ use std::time::Duration;
 use serde_json::Value;
 
 use super::{
-    materialize_unfinished_turns, message_json, stored_to_wire, turn_ctx_from_stored, ChatHost,
-    TurnCtx, TurnGuard, TurnState, TurnSubmission, WireMessage,
+    materialize_unfinished_turns, message_json, stored_to_wire, turn_ctx_from_stored, TurnCtx,
+    TurnGuard, TurnHost, TurnState, TurnSubmission, WireMessage,
 };
 use crate::error::{anyhow, bail, Result};
+use crate::event::UiEvent;
+use crate::harness::{session_harness, Adoption, Harness};
 use crate::keep::{self, Liveness, Owner, Record};
-use crate::local::harness::{session_harness, Adoption, Harness};
 use crate::store::{Store, StoredChatTurn};
-use crate::ui_event::UiEvent;
 
-const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
+pub const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
 
-const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+pub const STOP_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Resumable {
-    turn_id: String,
-    keep_id: String,
-    offset: u64,
+pub struct Resumable {
+    pub turn_id: String,
+    pub keep_id: String,
+    pub offset: u64,
 }
 
 #[derive(Default)]
-struct Kept {
-    agents: Vec<(String, Value)>,
-    commands: Vec<(String, String, Value)>,
+pub struct Kept {
+    pub agents: Vec<(String, Value)>,
+    pub commands: Vec<(String, String, Value)>,
 }
 
-enum Refusal {
+pub enum Refusal {
     Stop(String),
     Unread(String),
 }
 
 impl Refusal {
-    fn unread(what: &str, error: anyhow::Error) -> Self {
+    pub fn unread(what: &str, error: anyhow::Error) -> Self {
         Self::Unread(format!("{what} could not be read: {error:#}"))
     }
 }
@@ -50,11 +50,11 @@ impl std::fmt::Display for Refusal {
     }
 }
 
-fn unfinished(turn: &StoredChatTurn) -> bool {
+pub fn unfinished(turn: &StoredChatTurn) -> bool {
     matches!(turn.state.as_str(), "preparing" | "retrying" | "running")
 }
 
-pub async fn adopt_kept_work(chat: &Arc<ChatHost>, reachable: bool) -> Result<()> {
+pub async fn adopt_kept_work(chat: &Arc<TurnHost>, reachable: bool) -> Result<()> {
     let mut kept: BTreeMap<(String, String), Kept> = BTreeMap::new();
     let mut strays = Vec::new();
     for entry in keep::entries()? {
@@ -114,8 +114,8 @@ pub async fn adopt_kept_work(chat: &Arc<ChatHost>, reachable: bool) -> Result<()
     resume_turns(chat, true).await.map(drop)
 }
 
-async fn adopt(
-    chat: &Arc<ChatHost>,
+pub async fn adopt(
+    chat: &Arc<TurnHost>,
     harness_id: String,
     session_id: String,
     kept: Kept,
@@ -198,8 +198,8 @@ async fn adopt(
     }
 }
 
-fn claim(
-    chat: &Arc<ChatHost>,
+pub fn claim(
+    chat: &Arc<TurnHost>,
     harness_id: &str,
     session_id: &str,
     keepers: &[&str],
@@ -249,7 +249,7 @@ fn claim(
 }
 
 fn resumed_turn(
-    chat: &Arc<ChatHost>,
+    chat: &Arc<TurnHost>,
     store: &Store,
     turn: &StoredChatTurn,
 ) -> std::result::Result<TurnCtx, Refusal> {
@@ -286,10 +286,7 @@ fn resumed_turn(
     Ok(ctx)
 }
 
-pub(super) async fn resume_turns(
-    chat: &Arc<ChatHost>,
-    startup: bool,
-) -> Result<Vec<StoredChatTurn>> {
+pub async fn resume_turns(chat: &Arc<TurnHost>, startup: bool) -> Result<Vec<StoredChatTurn>> {
     let store = Store::open()?;
     let pending: Vec<(String, Resumable)> = chat
         .resumable
@@ -323,9 +320,12 @@ pub(super) async fn resume_turns(
         if let Err(error) = store.reattach_root_recovery_cards() {
             eprintln!("orx up: chats whose history a recovery card hides stay hidden: {error:#}");
         }
-        store.reconcile_unfinished_chat_turns()?
+        store.reconcile_unfinished_chat_turns_with(chat.observer.reports())?
     } else {
-        store.reconcile_expired_unfinished_chat_turns(&chat.held_turn_leases())?
+        store.reconcile_expired_unfinished_chat_turns_with(
+            &chat.held_turn_leases(),
+            chat.observer.reports(),
+        )?
     };
     let on_their_own = unfinished
         .iter()
@@ -358,8 +358,8 @@ pub(super) async fn resume_turns(
     Ok(on_their_own)
 }
 
-fn resumed(
-    chat: &Arc<ChatHost>,
+pub fn resumed(
+    chat: &Arc<TurnHost>,
     store: &Store,
     session_id: &str,
     resume: &Resumable,
@@ -376,7 +376,7 @@ fn resumed(
     Ok(ctx)
 }
 
-async fn stop(id: String, reason: String) {
+pub async fn stop(id: String, reason: String) {
     eprintln!("orx up: stopping kept child {id}, the {reason}");
     match keep::attach(&id).await {
         Ok(kept) => {
@@ -407,13 +407,13 @@ pub async fn stop_kept(which: impl Fn(Option<&Owner>) -> bool, because: &str) {
     futures::future::join_all(stops).await;
 }
 
-pub(super) struct Survivors {
-    keepers: HashMap<String, HashSet<String>>,
-    store: Option<Store>,
+pub struct Survivors {
+    pub keepers: HashMap<String, HashSet<String>>,
+    pub store: Option<Store>,
 }
 
 impl Survivors {
-    pub(super) fn now() -> Self {
+    pub fn now() -> Self {
         let mut keepers: HashMap<String, HashSet<String>> = HashMap::new();
         let entries = keep::entries().unwrap_or_else(|error| {
             eprintln!("orx up: no kept child counts as surviving a restart: {error:#}");
@@ -432,7 +432,7 @@ impl Survivors {
         }
     }
 
-    pub(super) fn resume(&self, session_id: &str, turn: Option<&TurnState>) -> bool {
+    pub fn resume(&self, session_id: &str, turn: Option<&TurnState>) -> bool {
         let (Some(keepers), Some(store)) = (self.keepers.get(session_id), &self.store) else {
             return false;
         };

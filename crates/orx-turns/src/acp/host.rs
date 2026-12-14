@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
@@ -23,23 +23,23 @@ pub enum Event {
     Permission { id: String, request: Value },
 }
 
-struct Permission {
-    responder: Responder,
-    options: Vec<String>,
+pub struct Permission {
+    pub responder: Responder,
+    pub options: Vec<String>,
     auto_option: Option<String>,
 }
 
 #[derive(Default)]
-pub(super) struct SessionIo {
-    native_id: Mutex<Option<String>>,
-    events: Mutex<Option<mpsc::UnboundedSender<Event>>>,
-    replay: Mutex<Option<Vec<Event>>>,
-    permissions: Mutex<HashMap<String, Permission>>,
-    one_shot: std::sync::atomic::AtomicBool,
+pub struct SessionIo {
+    pub native_id: Mutex<Option<String>>,
+    pub events: Mutex<Option<mpsc::UnboundedSender<Event>>>,
+    pub replay: Mutex<Option<Vec<Event>>>,
+    pub permissions: Mutex<HashMap<String, Permission>>,
+    pub one_shot: std::sync::atomic::AtomicBool,
 }
 
 impl SessionIo {
-    fn owns(&self, params: &Value) -> bool {
+    pub fn owns(&self, params: &Value) -> bool {
         self.native_id
             .lock()
             .unwrap()
@@ -47,7 +47,7 @@ impl SessionIo {
             .is_some_and(|id| params["sessionId"].as_str() == Some(id))
     }
 
-    pub(super) fn emit(&self, event: Event) -> bool {
+    pub fn emit(&self, event: Event) -> bool {
         let events = self.events.lock().unwrap();
         if let Some(sender) = events.as_ref() {
             return sender.send(event).is_ok();
@@ -60,7 +60,7 @@ impl SessionIo {
         false
     }
 
-    fn cancel_permissions(&self) {
+    pub fn cancel_permissions(&self) {
         for (_, pending) in self.permissions.lock().unwrap().drain() {
             let _ = pending
                 .responder
@@ -70,33 +70,33 @@ impl SessionIo {
 }
 
 pub struct Client {
-    alphaxiv_signed_in: bool,
-    skills: Option<u64>,
-    launch: Definition,
+    pub alphaxiv_signed_in: bool,
+    pub skills: Option<u64>,
+    pub launch: Definition,
     configuration_lock: tokio::sync::Mutex<()>,
     pub connection: ConnectionTo<Agent>,
     pub initialized: Value,
-    io: Arc<SessionIo>,
-    stop: Mutex<Option<oneshot::Sender<Stop>>>,
-    closed: tokio::sync::watch::Receiver<Option<String>>,
-    idle_since: Mutex<Option<Instant>>,
-    delegated: Arc<super::delegated::Delegated>,
-    pub(crate) wire: Arc<super::wire::Wire>,
+    pub(crate) io: Arc<SessionIo>,
+    pub stop: Mutex<Option<oneshot::Sender<Stop>>>,
+    pub closed: tokio::sync::watch::Receiver<Option<String>>,
+    pub idle_since: Mutex<Option<Instant>>,
+    pub delegated: Arc<super::delegated::Delegated>,
+    pub wire: Arc<super::wire::Wire>,
 }
 
-fn exited(method: &str) -> agent_client_protocol::Error {
+pub fn exited(method: &str) -> agent_client_protocol::Error {
     let mut error = agent_client_protocol::Error::internal_error();
     error.message = format!("ACP agent exited while handling {method}");
     error.data(json!({"reason": agent_client_protocol::INCOMING_TRANSPORT_CLOSED_REASON, "method": method}))
 }
 
-pub(crate) enum Stop {
+pub enum Stop {
     Shutdown(bool),
     Failure(String),
 }
 
 struct ConfigurationActivity<'a> {
-    client: &'a Client,
+    pub client: &'a Client,
     was_idle: bool,
 }
 
@@ -345,7 +345,7 @@ impl Client {
 
     /// A tool call the agent reports running proves nothing once its turn ends
     /// (agy never closes an async one), so this asks the processes instead.
-    pub(crate) fn running_a_command(&self) -> bool {
+    pub fn running_a_command(&self) -> bool {
         self.delegated.running_a_terminal()
             || crate::process::runs_a_detached_command(self.wire.keeper.pid())
     }
@@ -539,7 +539,7 @@ impl Client {
         self.end(Stop::Shutdown(false)).await;
     }
 
-    pub(crate) async fn end(&self, stop: Stop) -> String {
+    pub async fn end(&self, stop: Stop) -> String {
         if crate::keep::handing_off() {
             self.wire.keeper.detach();
             return format!("orx restarted while {} was working.", self.launch.name);
@@ -552,7 +552,9 @@ impl Client {
     }
 }
 
-async fn closed_reason(mut closed: tokio::sync::watch::Receiver<Option<String>>) -> Result<String> {
+pub async fn closed_reason(
+    mut closed: tokio::sync::watch::Receiver<Option<String>>,
+) -> Result<String> {
     let completed = tokio::time::timeout(std::time::Duration::from_secs(15), async {
         while closed.changed().await.is_ok() {}
     })
@@ -602,10 +604,10 @@ type ClientSlot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
 
 #[derive(Default)]
 pub struct Host {
-    clients: Mutex<HashMap<String, ClientSlot>>,
+    pub clients: Mutex<HashMap<String, ClientSlot>>,
     reaper_started: std::sync::atomic::AtomicBool,
-    events: Option<tokio::sync::broadcast::Sender<crate::ui_event::UiEvent>>,
-    up_port: std::sync::OnceLock<u16>,
+    pub events: Option<tokio::sync::broadcast::Sender<crate::event::UiEvent>>,
+    pub up_port: std::sync::OnceLock<u16>,
 }
 
 impl Host {
@@ -613,7 +615,7 @@ impl Host {
         let _ = self.up_port.set(port);
     }
 
-    pub fn new(events: tokio::sync::broadcast::Sender<crate::ui_event::UiEvent>) -> Self {
+    pub fn new(events: tokio::sync::broadcast::Sender<crate::event::UiEvent>) -> Self {
         Self {
             events: Some(events),
             ..Self::default()
@@ -628,10 +630,9 @@ impl Host {
     ) -> Result<Arc<Client>> {
         self.start_reaper();
         let id = definition.id.clone();
-        let skills =
-            tokio::task::spawn_blocking(move || crate::local::user_skills::fingerprint(&id))
-                .await
-                .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
+        let skills = tokio::task::spawn_blocking(move || crate::user_skills::fingerprint(&id))
+            .await
+            .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
         let slot = self
             .clients
             .lock()
@@ -643,7 +644,7 @@ impl Host {
         if let Some(client) = saved.as_ref().filter(|client| {
             client.closed.borrow().is_none()
                 && client.alphaxiv_signed_in == crate::alphaxiv::signed_in()
-                && (!crate::local::harness::api::skills_changed(client.skills, skills)
+                && (!crate::harness::api::skills_changed(client.skills, skills)
                     || client.running_a_command())
                 && client.launch == *definition
         }) {
@@ -667,7 +668,7 @@ impl Host {
         Ok(client)
     }
 
-    pub async fn adopt(self: &Arc<Self>, adoption: crate::local::harness::Adoption) -> Result<()> {
+    pub async fn adopt(self: &Arc<Self>, adoption: crate::harness::Adoption) -> Result<()> {
         if !adoption.state["initialized"].is_object() {
             bail!(
                 "Kept ACP agent {} has no saved initialization result",
@@ -740,8 +741,8 @@ impl Host {
         &self,
         session_id: &str,
         steers: &[String],
-    ) -> crate::local::opencode::InterruptedSteers {
-        let mut outcome = crate::local::opencode::InterruptedSteers::default();
+    ) -> crate::opencode::InterruptedSteers {
+        let mut outcome = crate::opencode::InterruptedSteers::default();
         let slot = self.clients.lock().unwrap().get(session_id).cloned();
         if let Some(slot) = slot {
             let mut saved = slot.lock().await;
@@ -788,7 +789,7 @@ impl Host {
         super::stop_one_shots().await;
     }
 
-    fn start_reaper(self: &Arc<Self>) {
+    pub fn start_reaper(self: &Arc<Self>) {
         if self
             .reaper_started
             .swap(true, std::sync::atomic::Ordering::AcqRel)
@@ -798,20 +799,20 @@ impl Host {
         let weak = Arc::downgrade(self);
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(crate::local::agent_lifecycle::REAPER_INTERVAL).await;
+                tokio::time::sleep(crate::agent_lifecycle::REAPER_INTERVAL).await;
                 let Some(host) = weak.upgrade() else {
                     break;
                 };
                 host.reap_idle_at(
                     Instant::now(),
-                    crate::local::agent_lifecycle::IdlePolicy::current(),
+                    crate::agent_lifecycle::IdlePolicy::current(),
                 )
                 .await;
             }
         });
     }
 
-    async fn reap_idle_at(&self, now: Instant, policy: crate::local::agent_lifecycle::IdlePolicy) {
+    pub async fn reap_idle_at(&self, now: Instant, policy: crate::agent_lifecycle::IdlePolicy) {
         self.prune_slots();
         let slots: Vec<_> = self.clients.lock().unwrap().values().cloned().collect();
         let mut idle = Vec::new();
@@ -848,22 +849,17 @@ impl Host {
 
 pub(super) const INITIALIZATION_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
 
-pub(super) async fn spawn(
+pub async fn spawn(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
-    events: Option<tokio::sync::broadcast::Sender<crate::ui_event::UiEvent>>,
+    events: Option<tokio::sync::broadcast::Sender<crate::event::UiEvent>>,
     up_port: Option<u16>,
     skills: Option<u64>,
 ) -> Result<Arc<Client>> {
     let (mut command, executable) = command(definition, cwd)?;
     if up_port.is_some() {
-        crate::local::chat::set_chat_session_env(
-            &mut command,
-            session_id,
-            &definition.id,
-            up_port,
-        )?;
+        crate::chat::set_chat_session_env(&mut command, session_id, &definition.id, up_port)?;
     }
     let owner = owner(definition, cwd, session_id, skills);
     let stderr = StderrLog::at(stderr_path(definition, session_id), false);
@@ -883,7 +879,7 @@ pub(super) async fn spawn(
     .await
 }
 
-pub(super) async fn spawn_here(
+pub async fn spawn_here(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
@@ -920,20 +916,20 @@ fn start_error(
 
 fn stderr_path(definition: &Definition, session_id: &str) -> std::path::PathBuf {
     if definition.id == "antigravity" {
-        crate::local::harness::antigravity::log_path(session_id)
+        crate::harness::antigravity::log_path(session_id)
     } else {
         crate::data_dir::data_dir().join(format!("agent-acp-{session_id}.log"))
     }
 }
 
-struct StderrLog {
-    path: std::path::PathBuf,
-    start: u64,
-    temporary: bool,
+pub(crate) struct StderrLog {
+    pub path: std::path::PathBuf,
+    pub start: u64,
+    pub temporary: bool,
 }
 
 impl StderrLog {
-    fn at(path: std::path::PathBuf, temporary: bool) -> Self {
+    pub fn at(path: std::path::PathBuf, temporary: bool) -> Self {
         let start = std::fs::metadata(&path).map_or(0, |metadata| metadata.len());
         Self {
             path,
@@ -942,7 +938,7 @@ impl StderrLog {
         }
     }
 
-    fn tail(&self) -> std::io::Result<Vec<u8>> {
+    pub fn tail(&self) -> std::io::Result<Vec<u8>> {
         use std::io::{Read, Seek};
         let mut file = std::fs::File::open(&self.path)?;
         let length = file.metadata()?.len();
@@ -969,7 +965,7 @@ impl Drop for StderrLog {
     }
 }
 
-fn owner(definition: &Definition, cwd: &Path, session_id: &str, skills: Option<u64>) -> Value {
+pub fn owner(definition: &Definition, cwd: &Path, session_id: &str, skills: Option<u64>) -> Value {
     crate::keep::Owner::Agent {
         harness: definition.id.clone(),
         session_id: session_id.to_owned(),
@@ -978,7 +974,7 @@ fn owner(definition: &Definition, cwd: &Path, session_id: &str, skills: Option<u
     .to_value()
 }
 
-fn command(
+pub fn command(
     definition: &Definition,
     cwd: &Path,
 ) -> Result<(tokio::process::Command, std::path::PathBuf)> {
@@ -995,7 +991,7 @@ fn command(
         .is_some_and(|name| name == "zcode-acp-server")
         && definition.arguments.is_empty();
     let mut command = if zcode {
-        let node = crate::local::harness::managed::node()
+        let node = crate::harness::managed::node()
             .or_else(|| super::executable_path("node"))
             .ok_or_else(|| anyhow!("ZCode ACP requires Node.js on PATH"))?;
         let mut command = crate::process::tokio_command(node);
@@ -1003,22 +999,22 @@ fn command(
             .args(["-e", orx_agents::harness::acp::auth::ZCODE_RUNTIME])
             .arg(&executable)
             .arg("--orx-launch");
-        crate::local::shell_env::prepare_env(&mut command);
-        crate::local::harness::managed::environment(&mut command, &executable);
+        crate::shell_env::prepare_env(&mut command);
+        crate::harness::managed::environment(&mut command, &executable);
         command
     } else {
-        crate::local::harness::managed::command(&executable)
+        crate::harness::managed::command(&executable)
     };
     command.args(&definition.arguments).current_dir(cwd);
     Ok((command, executable))
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn connect(
+pub(crate) async fn connect(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
-    events: Option<tokio::sync::broadcast::Sender<crate::ui_event::UiEvent>>,
+    events: Option<tokio::sync::broadcast::Sender<crate::event::UiEvent>>,
     up_port: Option<u16>,
     kept: crate::keep::Kept,
     owner: Value,
@@ -1101,8 +1097,8 @@ async fn connect(
                                     (&events, store.get_chat_session(&chat_id))
                                 {
                                     let busy = notifications.events.lock().unwrap().is_some();
-                                    let _ = events.send(crate::ui_event::UiEvent::ChatSession {
-                                        session: crate::local::chat::session_json(&session, busy),
+                                    let _ = events.send(crate::event::UiEvent::ChatSession {
+                                        session: crate::chat::session_json(&session, busy),
                                     });
                                 }
                             }
@@ -1118,8 +1114,8 @@ async fn connect(
                                                 (&events, store.get_chat_session(&chat_id))
                                             {
                                                 let _ = events.send(
-                                                    crate::ui_event::UiEvent::ChatSession {
-                                                        session: crate::local::chat::session_json(
+                                                    crate::event::UiEvent::ChatSession {
+                                                        session: crate::chat::session_json(
                                                             &session, false,
                                                         ),
                                                     },
@@ -1407,14 +1403,14 @@ async fn connect(
                 "stderrReadError": stderr_read,
                 "discardedStdout": task_wire.discarded.lock().unwrap().trim_end(),
             });
-            match crate::local::chat::harness_log("acp").and_then(|mut file| {
+            match crate::chat::harness_log("acp").and_then(|mut file| {
                 file.write_all(format!("{record}\n").as_bytes())
                     .map_err(Into::into)
             }) {
                 Ok(()) => format!(
                     "{} {error}.{detail} See {} for details, then try again.",
                     launch.name,
-                    crate::local::chat::harness_log_path("acp").display()
+                    crate::chat::harness_log_path("acp").display()
                 ),
                 Err(log_error) => {
                     eprintln!("orx up: ACP failure diagnostics: {record}");

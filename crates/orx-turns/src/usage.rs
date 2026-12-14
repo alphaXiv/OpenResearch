@@ -6,9 +6,9 @@ use std::time::Instant;
 
 use serde::Serialize;
 
-use crate::local::chat::ChatHost;
+use crate::chat::TurnHost;
 
-use crate::ui_event::UiEvent;
+use crate::event::UiEvent;
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -22,7 +22,7 @@ pub struct UsageReport {
     pub chat: Option<ChatSpend>,
 }
 
-pub fn observed(host: &Arc<ChatHost>, harness: &str, profile: Option<&str>) {
+pub fn observed(host: &Arc<TurnHost>, harness: &str, profile: Option<&str>) {
     let now = Instant::now();
     let claimed = PLANS.claim(Some((harness, profile)), now, false);
     let deferred = if claimed.is_empty() {

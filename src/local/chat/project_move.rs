@@ -69,7 +69,9 @@ impl ChatHost {
             Some(project.is_scratch()),
         )?;
         drop(store);
-        self.project_moves_waiting.store(true, Ordering::SeqCst);
+        self.chats
+            .project_moves_waiting
+            .store(true, Ordering::SeqCst);
         if !self.idle(&sessions).await? {
             self.emit_sessions(&sessions).await;
             return Ok(None);
@@ -101,20 +103,28 @@ impl ChatHost {
     }
 
     pub async fn apply_project_moves(self: &Arc<Self>) {
-        if !self.project_moves_waiting.swap(false, Ordering::SeqCst) {
+        if !self
+            .chats
+            .project_moves_waiting
+            .swap(false, Ordering::SeqCst)
+        {
             return;
         }
         let waiting = match Store::open().and_then(|store| store.chat_project_move_sessions()) {
             Ok(waiting) => waiting,
             Err(error) => {
-                self.project_moves_waiting.store(true, Ordering::SeqCst);
+                self.chats
+                    .project_moves_waiting
+                    .store(true, Ordering::SeqCst);
                 eprintln!("orx up: could not read waiting project moves: {error}");
                 return;
             }
         };
         for session_id in waiting {
             let Ok(store) = Store::open() else {
-                self.project_moves_waiting.store(true, Ordering::SeqCst);
+                self.chats
+                    .project_moves_waiting
+                    .store(true, Ordering::SeqCst);
                 return;
             };
             let (source, sessions) = match scope(&store, &session_id) {
@@ -124,14 +134,18 @@ impl ChatHost {
                     continue;
                 }
                 Err(error) => {
-                    self.project_moves_waiting.store(true, Ordering::SeqCst);
+                    self.chats
+                        .project_moves_waiting
+                        .store(true, Ordering::SeqCst);
                     eprintln!("orx up: could not read the chats moving with {session_id}: {error}");
                     continue;
                 }
             };
             drop(store);
             if !self.idle(&sessions).await.unwrap_or(false) {
-                self.project_moves_waiting.store(true, Ordering::SeqCst);
+                self.chats
+                    .project_moves_waiting
+                    .store(true, Ordering::SeqCst);
                 continue;
             }
             let note = match self.make_project(&session_id, None).await {
@@ -151,7 +165,7 @@ impl ChatHost {
                 }
                 Err(error) if error.to_string() == CANCELLED => continue,
                 Err(error) if error.to_string() == BUSY => {
-                    self.project_moves_waiting.store(true, Ordering::SeqCst);
+                    self.chats.project_moves_waiting.store(true, Ordering::SeqCst);
                     continue;
                 }
                 Err(error) => format!(
@@ -201,7 +215,7 @@ impl ChatHost {
         requested_at: Option<i64>,
     ) -> Result<LocalProject> {
         let (guarded, _, checked) = scope(&Store::open()?, session_id)?;
-        let _changing = match self.project_change.get() {
+        let _changing = match self.chats.project_change.get() {
             Some(begin) => Some(begin(&guarded.id).ok_or_else(|| anyhow!(BUSY))?),
             None => None,
         };

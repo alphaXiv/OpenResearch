@@ -157,6 +157,26 @@ impl ChatHost {
         }
     }
 
+    pub async fn set_limit_timer(self: &Arc<Self>, session_id: &str, stopped: bool) -> Result<()> {
+        let store = Store::open()?;
+        let session = store
+            .get_chat_session(session_id)?
+            .ok_or_else(|| anyhow!("chat session not found"))?;
+        store.set_chat_limit_timer_stopped(session_id, stopped)?;
+        self.emit(UiEvent::ChatSession {
+            session: session_json(&session, self.is_busy(session_id).await),
+        });
+        let limited = store
+            .usage_limit(&session.harness, session.profile_id.as_deref())?
+            .is_some();
+        if !stopped && !limited {
+            self.release_chat(session_id, 0).await;
+        }
+        Ok(())
+    }
+}
+
+impl super::Chats {
     pub(super) fn holds_queue(&self, session_id: &str) -> bool {
         let switch_to = self
             .queued
@@ -181,23 +201,5 @@ impl ChatHost {
             eprintln!("orx up: could not tell whether chat {session_id} waits for a usage reset, so its queue waits: {error:#}");
             true
         })
-    }
-
-    pub async fn set_limit_timer(self: &Arc<Self>, session_id: &str, stopped: bool) -> Result<()> {
-        let store = Store::open()?;
-        let session = store
-            .get_chat_session(session_id)?
-            .ok_or_else(|| anyhow!("chat session not found"))?;
-        store.set_chat_limit_timer_stopped(session_id, stopped)?;
-        self.emit(UiEvent::ChatSession {
-            session: session_json(&session, self.is_busy(session_id).await),
-        });
-        let limited = store
-            .usage_limit(&session.harness, session.profile_id.as_deref())?
-            .is_some();
-        if !stopped && !limited {
-            self.release_chat(session_id, 0).await;
-        }
-        Ok(())
     }
 }

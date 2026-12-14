@@ -1,3 +1,4 @@
+pub use orx_system::arxiv::{is_arxiv_id, versionless_id};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
@@ -963,14 +964,6 @@ pub async fn discover_papers_by_embedding(
     discover_papers("embedding", query, options).await
 }
 
-pub fn versionless_id(paper_id: &str) -> &str {
-    paper_id
-        .rfind('v')
-        .filter(|&i| i > 0 && paper_id.as_bytes()[i - 1] != b'-' && !paper_id[i + 1..].is_empty())
-        .filter(|&i| paper_id[i + 1..].chars().all(|c| c.is_ascii_digit()))
-        .map_or(paper_id, |i| &paper_id[..i])
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[schemars(rename = "PaperHit")]
@@ -1150,14 +1143,6 @@ fn paper_pdf_url(paper_id: &str) -> String {
     } else {
         format!("https://www.alphaxiv.org/abs/{path}.pdf")
     }
-}
-
-pub fn is_arxiv_id(id: &str) -> bool {
-    let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
-    id.contains('/')
-        || id.split_once('.').is_some_and(|(month, number)| {
-            month.len() == 4 && digits(month) && (4..=5).contains(&number.len()) && digits(number)
-        })
 }
 
 fn paper_pdf_http() -> &'static Client {

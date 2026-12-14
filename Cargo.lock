@@ -2895,6 +2895,7 @@ dependencies = [
  "orx-store",
  "orx-system",
  "orx-test-support",
+ "orx-turns",
  "png",
  "portable-pty",
  "raw-window-handle",
@@ -3189,6 +3190,7 @@ name = "orx-system"
 version = "0.2.32"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
  "clap",
  "dirs 5.0.1",
  "fd-lock",
@@ -3214,6 +3216,29 @@ dependencies = [
  "libc",
  "socket2",
  "tempfile",
+]
+
+[[package]]
+name = "orx-turns"
+version = "0.2.32"
+dependencies = [
+ "agent-client-protocol",
+ "anyhow",
+ "async-trait",
+ "fd-lock",
+ "futures",
+ "orx-agents",
+ "orx-projects",
+ "orx-store",
+ "orx-system",
+ "reqwest",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-util",
+ "uuid",
 ]
 
 [[package]]

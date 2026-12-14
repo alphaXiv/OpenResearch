@@ -91,30 +91,7 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
     })
 }
 
-#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum MovePhase {
-    Preparing,
-    Copying,
-    Verifying,
-    Finalizing,
-}
-
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MoveOutcome {
-    pub path: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub old_path_left: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct MoveProgress {
-    pub phase: MovePhase,
-    pub copied_bytes: u64,
-    pub total_bytes: u64,
-}
+pub use orx_system::data_dir::{MoveOutcome, MovePhase, MoveProgress};
 
 pub fn move_data_dir(
     target: PathBuf,

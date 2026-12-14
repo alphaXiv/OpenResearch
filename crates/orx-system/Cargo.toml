@@ -13,6 +13,7 @@ test-hooks = []
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
+base64 = "0.22"
 dirs = "5"
 fd-lock = "4"
 orx-keep = { path = "../orx-keep" }

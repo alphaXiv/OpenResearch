@@ -24,6 +24,7 @@ use crate::error::{anyhow, Result};
 use crate::local::chat::ChatHost;
 use crate::store::Store;
 use crate::{RemoteHostArgs, RemoteHostCommand};
+pub(crate) use orx_system::data_dir::canonical_data_dir;
 
 pub(crate) const CONTROL_PROTOCOL: u32 = 2;
 static RESTART_BINARY: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -1105,13 +1106,6 @@ fn open_lock(path: &Path) -> Result<fd_lock::RwLock<File>> {
         set_mode(path, 0o600)?;
     }
     Ok(fd_lock::RwLock::new(file))
-}
-
-pub(crate) fn canonical_data_dir() -> Result<PathBuf> {
-    let data_dir = crate::store::data_dir();
-    crate::paths::create_dir_all(&data_dir)?;
-    crate::paths::canonicalize(&data_dir)
-        .map_err(|error| anyhow!("Could not resolve {}: {error}", data_dir.display()))
 }
 
 pub(crate) fn hostname() -> String {

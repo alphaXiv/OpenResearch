@@ -231,3 +231,35 @@ pub fn log_path(data_dir: &Path, run_id: &str) -> PathBuf {
         .collect();
     data_dir.join("run-logs").join(format!("{safe}.log"))
 }
+
+pub fn canonical_data_dir() -> Result<PathBuf> {
+    let data_dir = data_dir();
+    crate::paths::create_dir_all(&data_dir)?;
+    crate::paths::canonicalize(&data_dir)
+        .map_err(|error| anyhow!("Could not resolve {}: {error}", data_dir.display()))
+}
+
+#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MovePhase {
+    Preparing,
+    Copying,
+    Verifying,
+    Finalizing,
+}
+
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveOutcome {
+    pub path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_path_left: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveProgress {
+    pub phase: MovePhase,
+    pub copied_bytes: u64,
+    pub total_bytes: u64,
+}

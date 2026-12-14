@@ -4,13 +4,13 @@ use serde::Serialize;
 
 use crate::error::{bail, Result};
 
-mod delegated;
+pub mod delegated;
 
 pub mod host;
 
-pub(crate) mod wire;
+pub mod wire;
 
-fn initialization() -> agent_client_protocol::schema::v1::InitializeRequest {
+pub fn initialization() -> agent_client_protocol::schema::v1::InitializeRequest {
     use agent_client_protocol::schema::{
         v1::{ClientCapabilities, FileSystemCapabilities, InitializeRequest},
         ProtocolVersion,
@@ -62,10 +62,10 @@ pub async fn test_connection(definition: &Definition) -> Result<TestResult> {
     Ok(result)
 }
 
-struct Directory(std::path::PathBuf);
+pub struct Directory(std::path::PathBuf);
 
 impl Directory {
-    fn create(id: &str) -> Result<Self> {
+    pub fn create(id: &str) -> Result<Self> {
         let cwd = std::env::temp_dir().join(id);
         #[cfg(unix)]
         let created = {
@@ -86,7 +86,7 @@ impl Directory {
     /// Removes the directory once its child has exited. Windows can hold the
     /// child's working directory for a moment after the exit, so this retries for
     /// about three seconds.
-    async fn remove(self) {
+    pub async fn remove(self) {
         let mut delay = std::time::Duration::from_millis(100);
         for _ in 0..5 {
             if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
@@ -139,7 +139,8 @@ type RunningOneShot = (
     tokio::sync::oneshot::Receiver<()>,
 );
 
-static RUNNING_ONE_SHOTS: std::sync::Mutex<Vec<RunningOneShot>> = std::sync::Mutex::new(Vec::new());
+pub static RUNNING_ONE_SHOTS: std::sync::Mutex<Vec<RunningOneShot>> =
+    std::sync::Mutex::new(Vec::new());
 
 fn running_one_shots<R>(update: impl FnOnce(&mut Vec<RunningOneShot>) -> R) -> R {
     {
@@ -158,7 +159,7 @@ pub(crate) async fn stop_one_shots() {
 
 pub async fn one_shot(
     definition: &Definition,
-    request: crate::local::harness::OneShot<'_>,
+    request: crate::harness::OneShot<'_>,
 ) -> Result<String> {
     let (answer, _cleanup) = spawn_one_shot(definition, request);
     answer.await.unwrap_or_else(|_| {
@@ -171,7 +172,7 @@ pub async fn one_shot(
 
 fn spawn_one_shot(
     definition: &Definition,
-    request: crate::local::harness::OneShot<'_>,
+    request: crate::harness::OneShot<'_>,
 ) -> (
     tokio::sync::oneshot::Receiver<Result<String>>,
     tokio::task::JoinHandle<()>,
@@ -280,13 +281,13 @@ async fn prompt_once(
             .as_array()
             .is_some_and(|options| options.iter().any(|option| option["category"] == "model"));
     let model = model
-        .filter(|model| crate::local::harness::concrete_model(model))
+        .filter(|model| crate::harness::concrete_model(model))
         .map(str::to_owned)
         .or_else(|| {
-            crate::local::harness::resolve_models(
+            crate::harness::resolve_models(
                 "",
-                &mut crate::local::harness::acp::advertised_models(&session),
-                crate::local::harness::acp::current_model(&session),
+                &mut crate::harness::acp::advertised_models(&session),
+                crate::harness::acp::current_model(&session),
             )
         });
     if has_model_selection {

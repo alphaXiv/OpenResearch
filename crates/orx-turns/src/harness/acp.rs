@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 pub use orx_agents::harness::acp::*;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -27,14 +27,14 @@ use super::{
 
 use crate::error::{anyhow, Result};
 
-use crate::local::acp::{
+use crate::acp::{
     host::{Client, Event, Stop},
     Definition,
 };
 
-use crate::local::chat::{ResumeCtx, TurnCtx};
+use crate::chat::{ResumeCtx, TurnCtx};
 
-use crate::local::harness::api::{
+use crate::harness::api::{
     DeliveryState, NativePermissionChoice, PromptAnswer, WirePart, WirePrompt,
 };
 
@@ -91,7 +91,7 @@ impl Harness for Acp {
             return Some(info);
         }
         let _discovery = DISCOVERY_SLOTS.acquire().await.ok()?;
-        match crate::local::acp::test_connection(&self.0).await {
+        match crate::acp::test_connection(&self.0).await {
             Ok(connection) => {
                 info.installed = true;
                 info.agent_ready = true;
@@ -102,7 +102,7 @@ impl Harness for Acp {
                     .map(|version| version.to_string())
                     .or_else(|| connection.agent_info["version"].as_str().map(str::to_owned));
                 auth::detect(&self.0, &mut info).await;
-                match crate::local::acp::discover_models(&self.0).await {
+                match crate::acp::discover_models(&self.0).await {
                     Ok(configuration) => {
                         info.configured_model = current_model(&configuration).map(str::to_owned);
                         let models = advertised_models(&configuration);
@@ -128,7 +128,7 @@ impl Harness for Acp {
 
     async fn adopt(
         &self,
-        chat: &Arc<crate::local::chat::ChatHost>,
+        chat: &Arc<crate::chat::TurnHost>,
         adoption: super::Adoption,
     ) -> Result<()> {
         chat.acp.adopt(adoption).await
@@ -162,14 +162,14 @@ impl Harness for Acp {
     }
 
     async fn run_one_shot(&self, request: super::OneShot<'_>) -> Result<String> {
-        crate::local::acp::one_shot(&self.0, request).await
+        crate::acp::one_shot(&self.0, request).await
     }
 }
 
-struct ActiveTurn {
-    client: Arc<Client>,
-    host: Arc<crate::local::chat::ChatHost>,
-    session_id: String,
+pub struct ActiveTurn {
+    pub client: Arc<Client>,
+    pub host: Arc<crate::chat::TurnHost>,
+    pub session_id: String,
 }
 
 impl Drop for ActiveTurn {
@@ -182,13 +182,13 @@ impl Drop for ActiveTurn {
     }
 }
 
-pub(crate) fn orx_mcp_servers(
+pub fn orx_mcp_servers(
     session_id: &str,
     up_port: Option<u16>,
 ) -> crate::error::Result<Vec<McpServer>> {
-    let mut servers = crate::local::acp::alphaxiv_mcp_servers()?;
+    let mut servers = crate::acp::alphaxiv_mcp_servers()?;
     let Some(server) =
-        up_port.and_then(|port| crate::local::chat::delegation::mcp_server(session_id, port).ok())
+        up_port.and_then(|port| crate::chat::delegation::mcp_server(session_id, port).ok())
     else {
         return Ok(servers);
     };
@@ -210,7 +210,7 @@ pub(crate) fn orx_mcp_servers(
     Ok(servers)
 }
 
-async fn run_turn(ctx: &mut TurnCtx, definition: &Definition) -> Result<()> {
+pub async fn run_turn(ctx: &mut TurnCtx, definition: &Definition) -> Result<()> {
     if ctx.resume.is_some() {
         let session = resumed_session(ctx).await?;
         prompt_session(ctx, &session).await?;
@@ -223,20 +223,20 @@ async fn run_turn(ctx: &mut TurnCtx, definition: &Definition) -> Result<()> {
             .get_chat_session(&ctx.session_id)?
             .ok_or_else(|| anyhow!("ACP session no longer exists"))?;
 
-        crate::local::chat::handoff::position_for(&store, &session)?.switched
+        crate::chat::handoff::position_for(&store, &session)?.switched
     };
 
     let project = ctx.project.clone();
     let session_id = ctx.session_id.clone();
     let (cwd, _) = tokio::task::spawn_blocking(move || {
-        crate::local::opencode::ensure_playbook(&project, &session_id, Some(SESSION_SKILLS_DIR))
+        crate::opencode::ensure_playbook(&project, &session_id, Some(SESSION_SKILLS_DIR))
     })
     .await??;
     let session = open_session(ctx, definition, &cwd, true).await?;
     if let Some(model) = ctx
         .model
         .as_deref()
-        .filter(|model| apply_model && crate::local::harness::concrete_model(model))
+        .filter(|model| apply_model && crate::harness::concrete_model(model))
     {
         let configuration = Store::open()?
             .acp_session_state(&ctx.session_id)?
@@ -270,11 +270,11 @@ async fn run_turn(ctx: &mut TurnCtx, definition: &Definition) -> Result<()> {
     Ok(())
 }
 
-pub(crate) struct OpenSession {
-    pub(crate) client: Arc<Client>,
-    pub(crate) native_id: String,
-    pub(crate) prompt: String,
-    pub(crate) restored: bool,
+pub struct OpenSession {
+    pub client: Arc<Client>,
+    pub native_id: String,
+    pub prompt: String,
+    pub restored: bool,
 }
 
 pub(crate) async fn resumed_session(ctx: &TurnCtx) -> Result<OpenSession> {
@@ -372,7 +372,7 @@ pub(crate) async fn open_session(
             configuration = Some(response);
             prompt = format!(
                 "Read and follow {}.\n\n{prompt}",
-                crate::local::opencode::PLAYBOOK_REL
+                crate::opencode::PLAYBOOK_REL
             );
         }
         restored = !created;
@@ -429,7 +429,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
         .unwrap_or_default();
     let mut steers: Vec<(u64, SteerMessage, usize)> = Vec::new();
     if let Some(resume) = &resume {
-        let mut state: crate::local::acp::wire::State =
+        let mut state: crate::acp::wire::State =
             serde_json::from_value(resume.state["rpc"].clone())?;
         let existing = client.wire.state.lock().unwrap().clone();
         state.answered.extend(existing.answered);
@@ -637,7 +637,12 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                         ),
                     ) {
                         if let Err(error) = Store::open().and_then(|store| {
-                            store.record_acp_prompt_usage(execution, &ctx.harness, &samples)
+                            store.record_acp_prompt_usage_with(
+                                execution,
+                                &ctx.harness,
+                                &samples,
+                                ctx.host.observer.reports(),
+                            )
                         }) {
                             eprintln!("orx up: could not persist ACP token usage: {error}");
                         }
@@ -700,12 +705,13 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
     };
     if let (Some(execution), Some(cost)) = (ctx.usage_execution_id(), &tools.session_cost) {
         if let Err(error) = Store::open().and_then(|store| {
-            store.record_acp_cost(
+            store.record_acp_cost_with(
                 execution,
                 &ctx.harness,
                 &session.native_id,
                 cost,
                 session.restored,
+                ctx.host.observer.reports(),
             )
         }) {
             eprintln!("orx up: could not persist ACP cost: {error}");
@@ -728,7 +734,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
 
 async fn settle_steers_on_error(
     ctx: &mut TurnCtx,
-    client: &crate::local::acp::host::Client,
+    client: &crate::acp::host::Client,
     steers: &mut Vec<(u64, SteerMessage, usize)>,
 ) {
     client.wire.fence_steers().await;
@@ -794,7 +800,7 @@ async fn settle_steers_on_error(
 }
 
 fn is_explicit_rpc_rejection(
-    client: &crate::local::acp::host::Client,
+    client: &crate::acp::host::Client,
     error: &crate::error::Error,
 ) -> bool {
     if client.is_closed() {
@@ -812,7 +818,7 @@ fn is_explicit_rpc_rejection(
     !transport_closed
 }
 
-fn checkpoint(
+pub fn checkpoint(
     ctx: &mut TurnCtx,
     session: &OpenSession,
     tools: &ToolUpdates,
@@ -991,7 +997,7 @@ fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Resu
                     tools.session_cost = Some(cost);
                 }
                 if let Some(used_tokens) = update["used"].as_u64() {
-                    ctx.report_usage(crate::local::harness::api::ContextUsage {
+                    ctx.report_usage(crate::harness::api::ContextUsage {
                         used_tokens,
                         context_window: update["size"].as_u64(),
                         ..Default::default()
@@ -1044,8 +1050,8 @@ fn render_tool(ctx: &mut TurnCtx, id: &str, tool: &Value, terminals: &HashMap<St
 
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct ToolUpdates {
-    calls: HashMap<String, Value>,
-    terminals: HashMap<String, String>,
+    pub calls: HashMap<String, Value>,
+    pub terminals: HashMap<String, String>,
     text_break: bool,
     session_cost: Option<orx_system::usage::Cost>,
 }

@@ -1119,7 +1119,6 @@ pub fn ensure_session_worktree(
     store: &crate::store::Store,
     project: &crate::model::LocalProject,
     session_id: &str,
-    start_ref: impl FnOnce(&str) -> Option<&'static str>,
 ) -> Result<PathBuf> {
     let repo_path = Path::new(&project.repo_path);
     if !is_repository(repo_path) {
@@ -1127,7 +1126,9 @@ pub fn ensure_session_worktree(
     }
     let owner = store.chat_worktree_owner(session_id)?;
     let dir = owner_worktree_path(project, &owner);
-    let start_ref = start_ref(&owner).unwrap_or(&project.baseline_branch);
+    let start_ref =
+        crate::demo::session_start_ref(&project.github_owner, &project.github_repo, &owner)
+            .unwrap_or(&project.baseline_branch);
     git(Some(repo_path), &["rev-parse", "--verify", start_ref])?;
     ensure_worktree_from(repo_path, dir, start_ref, true)
 }

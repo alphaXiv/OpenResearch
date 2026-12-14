@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 pub use orx_agents::opencode::runtime::*;
 use std::path::Path;
 
@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use crate::error::{anyhow, Result};
 
-use crate::local::native_store::opencode_database::DatabaseLease;
+use crate::native_store::opencode_database::DatabaseLease;
 
-pub(crate) async fn prepare_database(binary: &ResolvedBinary, db: &Path) -> Result<DatabaseLease> {
+pub async fn prepare_database(binary: &ResolvedBinary, db: &Path) -> Result<DatabaseLease> {
     prepare_database_waiting(binary, db, Duration::from_secs(3), |_| {}).await
 }
 
@@ -33,7 +33,7 @@ async fn prepare_database_waiting(
             Ok(lease) => break lease,
             Err(error)
                 if error
-                    .downcast_ref::<crate::local::native_store::opencode_database::DatabaseBusy>()
+                    .downcast_ref::<crate::native_store::opencode_database::DatabaseBusy>()
                     .is_some()
                     && tokio::time::Instant::now() < deadline =>
             {
@@ -60,7 +60,7 @@ async fn prepare_database_waiting(
         ));
     }
     let mut cmd = crate::process::tokio_command(&binary.path);
-    crate::local::local_models::prepare_env(&mut cmd, None)?;
+    crate::local_models::prepare_env(&mut cmd, None)?;
     cmd.current_dir(
         lease
             .path()

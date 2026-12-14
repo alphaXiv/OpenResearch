@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 pub use orx_agents::harness::claude::*;
 
 use std::collections::HashMap;
@@ -26,21 +26,21 @@ use super::{
 
 use crate::error::{anyhow, Result};
 
-use crate::local::chat::{ResumeCtx, TurnCtx};
+use crate::chat::{ResumeCtx, TurnCtx};
 
-use crate::local::claude::{
+use crate::claude::{
     started_command, starts_segment, steer_uuid, SpawnConfig, SpawnSpec, TurnEvent,
 };
 
-use crate::local::harness::api::{
+use crate::harness::api::{
     find_part_mut, ContextUsage, DeliveryState, PromptAnswer, WirePart, WirePrompt, WireToolState,
 };
 
-use crate::local::native_store::{self, NativeStore};
+use crate::native_store::{self, NativeStore};
 
-use crate::local::opencode::ensure_playbook;
+use crate::opencode::ensure_playbook;
 
-use crate::ui_event::UiEvent;
+use crate::event::UiEvent;
 
 #[async_trait]
 impl Harness for ClaudeCode {
@@ -90,7 +90,7 @@ impl Harness for ClaudeCode {
 
     async fn adopt(
         &self,
-        chat: &std::sync::Arc<crate::local::chat::ChatHost>,
+        chat: &std::sync::Arc<crate::chat::TurnHost>,
         adoption: super::Adoption,
     ) -> Result<()> {
         chat.claude.adopt(chat, adoption).await
@@ -115,7 +115,7 @@ impl Harness for ClaudeCode {
         let session_id = ctx.session_id.clone();
         let skills_dir = self.session_skills_dir();
         let (skills, (repo, playbook)) = tokio::task::spawn_blocking(move || {
-            let skills = crate::local::user_skills::fingerprint(ClaudeCode.id());
+            let skills = crate::user_skills::fingerprint(ClaudeCode.id());
             ensure_playbook(&project, &session_id, skills_dir).map(|paths| (skills, paths))
         })
         .await
@@ -189,7 +189,7 @@ impl Harness for ClaudeCode {
                 ("permission", true) => {
                     ctx.host.settle_permission(
                         native_id,
-                        crate::local::chat::PermissionDecision::Allow {
+                        crate::chat::PermissionDecision::Allow {
                             updated_input: prompt.tool_input.clone(),
                         },
                     )?;
@@ -205,7 +205,7 @@ impl Harness for ClaudeCode {
                     };
                     ctx.host.settle_permission(
                         native_id,
-                        crate::local::chat::PermissionDecision::Deny { message },
+                        crate::chat::PermissionDecision::Deny { message },
                     )?;
                     Ok(ResumeAction::Handled { plan_mode: None })
                 }
@@ -213,7 +213,7 @@ impl Harness for ClaudeCode {
                     let (message, _) = synthesize_resume("plan", answer);
                     ctx.host.settle_permission(
                         native_id,
-                        crate::local::chat::PermissionDecision::Deny { message },
+                        crate::chat::PermissionDecision::Deny { message },
                     )?;
                     Ok(ResumeAction::Handled { plan_mode: None })
                 }
@@ -230,7 +230,7 @@ impl Harness for ClaudeCode {
                     let input = question_answer_input(prompt, answer)?;
                     ctx.host.settle_permission(
                         native_id,
-                        crate::local::chat::PermissionDecision::Allow {
+                        crate::chat::PermissionDecision::Allow {
                             updated_input: Some(input),
                         },
                     )?;
@@ -308,7 +308,7 @@ pub(crate) fn write_mcp_config(
                 "ORX_UP_PORT": up_port.to_string(),
                 "ORX_SESSION_ID": session_id,
                 "ORX_GATE_TOKEN": token,
-                "ORX_AGENT_TOKEN": crate::local::chat::delegation::agent_token(session_id),
+                "ORX_AGENT_TOKEN": crate::chat::delegation::agent_token(session_id),
             },
         });
     }
@@ -735,7 +735,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     ctx.mark_usage_reset_at(reset_at);
                 }
             }
-            crate::local::usage::observed(&ctx.host, &ctx.harness, ctx.profile.as_deref());
+            crate::usage::observed(&ctx.host, &ctx.harness, ctx.profile.as_deref());
         }
         Some("result") => {
             if let Some(scope) = event.get("session_id").and_then(Value::as_str) {
@@ -931,7 +931,7 @@ fn spawn_config(ctx: &TurnCtx, native_store: NativeStore) -> SpawnConfig {
     }
 }
 
-fn checkpoint(
+pub fn checkpoint(
     ctx: &mut TurnCtx,
     keeper: &crate::keep::KeptHandle,
     applied: u64,
@@ -1275,7 +1275,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
     Ok((state, auth_generation))
 }
 
-async fn report_compact_at(ctx: &mut TurnCtx, client: &crate::local::claude::ClaudeClient) {
+pub async fn report_compact_at(ctx: &mut TurnCtx, client: &crate::claude::ClaudeClient) {
     let request = client.control_request(json!({ "subtype": "get_context_usage" }));
     let Ok(Ok(Ok(context))) = tokio::time::timeout(Duration::from_secs(2), request).await else {
         return;
@@ -1308,12 +1308,12 @@ fn abandon_fork(ctx: &mut TurnCtx, spec: &SpawnSpec, log: &Path) -> crate::error
     }
 }
 
-async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
+pub async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     let project = ctx.project.clone();
     let session_id = ctx.session_id.clone();
     let skills_dir = ClaudeCode.session_skills_dir();
     let (skills, (repo, playbook)) = tokio::task::spawn_blocking(move || {
-        let skills = crate::local::user_skills::fingerprint(ClaudeCode.id());
+        let skills = crate::user_skills::fingerprint(ClaudeCode.id());
         ensure_playbook(&project, &session_id, skills_dir).map(|paths| (skills, paths))
     })
     .await
@@ -1401,7 +1401,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         if auth == HarnessAuthState::Ready
             && !attempt.had_activity
             && retry_count == 0
-            && ctx.delivery_state() == crate::local::harness::api::DeliveryState::Rejected
+            && ctx.delivery_state() == crate::harness::api::DeliveryState::Rejected
         {
             retry_count += 1;
             let Some((retry_number, delay)) = ctx.schedule_orx_retry(None) else {
@@ -1480,20 +1480,20 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TurnState {
-    bridge_active: bool,
+    pub bridge_active: bool,
     saw_result: bool,
-    saw_prompt: bool,
+    pub saw_prompt: bool,
     turn_errored: bool,
-    auth_failed: bool,
+    pub auth_failed: bool,
     usage_limited: bool,
     model_limited: bool,
     had_activity: bool,
     cache_warmed_this_turn: bool,
     cache_ttl_seen_this_turn: bool,
     #[serde(skip)]
-    last_text: String,
-    native_session_id: Option<String>,
-    native_message_id: Option<String>,
+    pub last_text: String,
+    pub native_session_id: Option<String>,
+    pub native_message_id: Option<String>,
     stream_mid: Option<String>,
     sub_stream_mid: std::collections::HashMap<String, String>,
     assistant_blocks_seen: HashMap<String, usize>,
@@ -1504,21 +1504,21 @@ pub struct TurnState {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingTask {
-    tool_use_id: Option<String>,
+    pub tool_use_id: Option<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Progress {
-    turn: TurnState,
+    pub turn: TurnState,
     #[serde(rename = "sawUserEcho")]
-    accepted: bool,
+    pub accepted: bool,
     saw_event: bool,
     #[serde(rename = "foldsBeforeEcho")]
     folds_before_start: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     prompt_uuid: Option<String>,
-    finishing: bool,
+    pub finishing: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    steers: Vec<crate::local::harness::api::SteerMessage>,
+    pub steers: Vec<crate::harness::api::SteerMessage>,
 }

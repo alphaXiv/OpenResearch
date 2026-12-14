@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -7,25 +7,25 @@ use futures::future::BoxFuture;
 use futures::FutureExt;
 use serde_json::Value;
 
-use super::{delegation, stored_to_wire, ChatHost, TurnCtx};
+use super::{delegation, stored_to_wire, TurnCtx, TurnHost};
 use crate::error::{anyhow, Error, Result};
-use crate::keep::KeptHandle;
-use crate::local::harness::api::{
+use crate::harness::api::{
     CompactInput, ContextUsage, DeliveryState, InvocationIdentity, LateUsage, OrxDisplay, OrxMcp,
     SessionEvents, Settle, SteerMessage, TokenUsage, TurnInput, TurnSink, WireMessage, WirePart,
     Workspace,
 };
-use crate::local::harness::CompactCtx;
-use crate::local::model::LocalProject;
+use crate::harness::CompactCtx;
+use crate::keep::KeptHandle;
+use crate::model::LocalProject;
 use crate::store::{Store, StoredChatMessage};
 
-struct ChatEvents(Arc<ChatHost>);
+pub struct ChatEvents(Arc<TurnHost>);
 
-pub(crate) fn session_events(host: &Arc<ChatHost>) -> Arc<dyn SessionEvents> {
+pub fn session_events(host: &Arc<TurnHost>) -> Arc<dyn SessionEvents> {
     Arc::new(ChatEvents(host.clone()))
 }
 
-fn orx_mcp(session_id: &str, up_port: Option<u16>) -> Option<OrxMcp> {
+pub fn orx_mcp(session_id: &str, up_port: Option<u16>) -> Option<OrxMcp> {
     let server = delegation::mcp_server(session_id, up_port?).ok()?;
     Some(OrxMcp {
         command: server.command,
@@ -39,7 +39,7 @@ fn orx_mcp(session_id: &str, up_port: Option<u16>) -> Option<OrxMcp> {
     })
 }
 
-fn workspace(
+pub fn workspace(
     project: &LocalProject,
     session_id: &str,
     skills_dir: Option<&'static str>,
@@ -48,7 +48,7 @@ fn workspace(
     let session_id = session_id.to_string();
     async move {
         let (repo, playbook) = tokio::task::spawn_blocking(move || {
-            crate::local::opencode::ensure_playbook(&project, &session_id, skills_dir)
+            crate::opencode::ensure_playbook(&project, &session_id, skills_dir)
         })
         .await
         .map_err(|e| anyhow!("playbook task failed: {e}"))??;
@@ -58,7 +58,7 @@ fn workspace(
     .boxed()
 }
 
-pub(crate) fn settle_interrupted(
+pub fn settle_interrupted(
     session_id: &str,
     message_id: &str,
     settle: Settle,
@@ -220,7 +220,7 @@ impl TurnSink for TurnCtx {
     }
 
     fn plan_usage_changed(&mut self) {
-        crate::local::usage::observed(&self.host, &self.harness, self.profile.as_deref());
+        crate::usage::observed(&self.host, &self.harness, self.profile.as_deref());
     }
 
     fn usage_reset_at(&mut self, reset_at: i64) {
@@ -228,7 +228,7 @@ impl TurnSink for TurnCtx {
     }
 
     fn next_steer(&mut self) -> BoxFuture<'_, SteerMessage> {
-        crate::local::harness::next_steer(&mut self.steering).boxed()
+        crate::harness::next_steer(&mut self.steering).boxed()
     }
 
     fn stop_steering(&mut self) {
@@ -259,13 +259,13 @@ impl TurnSink for TurnCtx {
     }
 
     fn recovery_context(&self, agent: &str) -> Result<Option<String>> {
-        crate::local::harness::native_recovery_context(self, agent)
+        crate::harness::native_recovery_context(self, agent)
     }
 
     fn blocking_question_answer(&self) -> Result<Option<&'static str>> {
         Ok(
-            crate::local::swarm::is_swarm_member_session(&self.session_id)?
-                .then_some(crate::local::swarm::SWARM_MEMBER_NO_BLOCKING_QUESTION),
+            crate::chat::swarm::is_swarm_member_session(&self.session_id)?
+                .then_some(crate::chat::swarm::SWARM_MEMBER_NO_BLOCKING_QUESTION),
         )
     }
 
@@ -287,6 +287,7 @@ impl SessionEvents for ChatEvents {
 
     fn late_usage(&self, usage: LateUsage) -> Result<()> {
         let store = Store::open()?;
+        let reports = self.0.observer.reports();
         match usage {
             LateUsage::Cumulative {
                 execution,
@@ -296,7 +297,7 @@ impl SessionEvents for ChatEvents {
                 if store.cumulative_counted(harness, &usage.scope, &usage.turn, &usage.total)? {
                     return Ok(());
                 }
-                store.begin_usage_execution(&execution, &execution, harness)?;
+                store.begin_usage_execution_with(&execution, &execution, harness, reports)?;
                 store.record_cumulative_usage(
                     &execution,
                     harness,
@@ -305,14 +306,14 @@ impl SessionEvents for ChatEvents {
                     usage.model.as_deref(),
                     &usage.total,
                     &usage.last,
-                    &crate::store::Reports,
+                    reports,
                 )
             }
             LateUsage::Finalize { execution, outcome } => {
-                store.finalize_turn_usage(&execution, outcome)
+                store.finalize_turn_usage_with(&execution, outcome, reports)
             }
             LateUsage::FinalizeAll { prefix, outcome } => {
-                store.finalize_usage_turns(&prefix, outcome)
+                store.finalize_usage_turns_with(&prefix, outcome, reports)
             }
         }
     }
@@ -330,17 +331,10 @@ impl SessionEvents for ChatEvents {
 
     async fn steer(&self, session_id: &str, text: String, shown: Option<OrxDisplay>) -> Result<()> {
         self.0
-            .steer_message(
-                session_id,
-                text,
-                Default::default(),
-                Vec::new(),
-                Vec::new(),
-                None,
-                shown,
-            )
-            .await?;
-        Ok(())
+            .observer
+            .clone()
+            .steer(self.0.clone(), session_id.to_string(), text, shown)
+            .await
     }
 
     async fn is_busy(&self, session_id: &str) -> bool {
@@ -356,6 +350,6 @@ impl SessionEvents for ChatEvents {
     }
 
     fn skills_fingerprint(&self, harness: &str) -> Option<u64> {
-        crate::local::user_skills::fingerprint(harness)
+        crate::user_skills::fingerprint(harness)
     }
 }

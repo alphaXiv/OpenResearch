@@ -17,17 +17,17 @@ use super::{Harness, OneShot, ResumeAction, TurnFailure, TurnOutcome, TurnResult
 
 use crate::error::{anyhow, Result};
 
-use crate::local::chat::{set_chat_session_env, ResumeCtx, TurnCtx};
+use crate::chat::{set_chat_session_env, ResumeCtx, TurnCtx};
 
-use crate::local::harness::api::{
+use crate::harness::api::{
     find_part_mut, DeliveryState, PromptAnswer, WirePart, WirePrompt, WireToolState,
 };
 
-use crate::local::native_store::{self, NativeStore};
+use crate::native_store::{self, NativeStore};
 
-use crate::local::opencode::ensure_playbook;
+use crate::opencode::ensure_playbook;
 
-use crate::local::shell_env::prepare_env;
+use crate::shell_env::prepare_env;
 
 #[async_trait]
 impl Harness for Cursor {
@@ -77,7 +77,7 @@ impl Harness for Cursor {
 
     async fn adopt(
         &self,
-        _chat: &std::sync::Arc<crate::local::chat::ChatHost>,
+        _chat: &std::sync::Arc<crate::chat::TurnHost>,
         adoption: super::Adoption,
     ) -> Result<()> {
         if adoption.resume_at.is_none() || adoption.state["per_turn"] != true {
@@ -144,7 +144,7 @@ impl Harness for Cursor {
     }
 }
 
-async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
+pub async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     let (mut child, mut state, mut offset) = if let Some(resume) = &ctx.resume {
         (
             crate::keep::attach(&resume.keep_id).await?,
@@ -555,10 +555,10 @@ fn apply_tool_call(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) {
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct TurnState {
-    log_path: PathBuf,
+    pub log_path: PathBuf,
     init_model: Option<String>,
-    executed: bool,
-    native_session_id: Option<String>,
+    pub executed: bool,
+    pub native_session_id: Option<String>,
     text_part_id: Option<String>,
     reasoning_part_id: Option<String>,
     streamed_current: bool,

@@ -12,7 +12,7 @@ use crate::keep::{Kept, KeptHandle};
 pub(super) const REQUEST_META: &str = "orxRequest";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
-pub(crate) struct State {
+pub struct State {
     pub outbound: HashMap<String, String>,
     pub inbound: HashMap<String, Value>,
     pub answered: HashMap<String, Value>,
@@ -23,17 +23,17 @@ pub(crate) struct State {
     pub steer_outcomes: HashMap<String, bool>,
 }
 
-pub(crate) struct Wire {
+pub struct Wire {
     pub keeper: KeptHandle,
     pub state: Mutex<State>,
     pub offset: std::sync::atomic::AtomicU64,
     pub owner: Mutex<Value>,
-    io: Arc<super::host::SessionIo>,
-    pub(super) gate: Semaphore,
-    waiting: std::sync::atomic::AtomicBool,
+    pub io: Arc<super::host::SessionIo>,
+    pub gate: Semaphore,
+    pub waiting: std::sync::atomic::AtomicBool,
     pub durable: std::sync::atomic::AtomicBool,
     pub response: Notify,
-    checkpoint: Notify,
+    pub checkpoint: Notify,
     pub eof: std::sync::atomic::AtomicBool,
     steers_fenced: std::sync::atomic::AtomicBool,
     send_gate: tokio::sync::Mutex<()>,
@@ -99,7 +99,7 @@ impl Wire {
     }
 }
 
-pub(super) fn connect(
+pub(crate) fn connect(
     mut kept: Kept,
     owner: Value,
     io: Arc<super::host::SessionIo>,

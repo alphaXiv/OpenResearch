@@ -1,4 +1,4 @@
-use crate::store::StoreExt;
+use crate::store::TurnStoreExt;
 pub use orx_agents::agent_profiles::*;
 
 use crate::error::{anyhow, bail, Context, Result};
@@ -14,7 +14,7 @@ pub fn forget(key: &str) -> Result<()> {
         }
     }
     let store = crate::store::Store::open()?;
-    let mut hidden = store.ui_state()?.hidden_agents;
+    let mut hidden = store.ui_state_raw()?.hidden_agents;
     let before = hidden.len();
     hidden.retain(|hidden| hidden != key);
     if hidden.len() != before {

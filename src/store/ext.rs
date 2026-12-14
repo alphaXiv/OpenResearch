@@ -7,8 +7,8 @@ use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 pub(crate) use orx_account::reports::Reports;
 use orx_runs::store::LocalRunFiles;
 use orx_store::{
-    AcpSessionState, Cost, EngineRunState, OrphanPass, OverleafLink, Store, StoredChatSession,
-    StoredChatTurn, StoredUiState, TokenUsage, ORPHAN_PASS_BUDGET,
+    AcpSessionState, EngineRunState, OrphanPass, OverleafLink, Store, StoredChatSession,
+    StoredUiState, ORPHAN_PASS_BUDGET,
 };
 
 const NATIVE_SESSION_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -45,45 +45,6 @@ pub(crate) trait StoreExt: Sized {
     fn count_active_runs(&self) -> Result<usize>;
     fn engine_run_state(&self, run_id: &str) -> Result<Option<EngineRunState>>;
     fn admit_flag_wakes(&self, chat: &str, turn: &str, now: i64) -> Result<Vec<String>>;
-    fn update_chat_turn_progress(
-        &self,
-        id: &str,
-        state: &str,
-        delivery_state: &str,
-        attempt_count: i64,
-        next_retry_at: Option<i64>,
-    ) -> Result<()>;
-    fn reconcile_unfinished_chat_turns(&self) -> Result<Vec<StoredChatTurn>>;
-    fn reconcile_expired_unfinished_chat_turns(
-        &self,
-        held: &[String],
-    ) -> Result<Vec<StoredChatTurn>>;
-    fn replace_native_usage_aggregate(
-        &self,
-        execution_id: &str,
-        prefix: &str,
-        harness: &str,
-        native_scope: &str,
-        samples: &[(String, Option<String>, TokenUsage, Option<Cost>)],
-    ) -> Result<()>;
-    fn begin_usage_execution(&self, execution_id: &str, turn_id: &str, harness: &str)
-        -> Result<()>;
-    fn finalize_usage_turns(&self, turn_prefix: &str, outcome: &str) -> Result<()>;
-    fn finalize_turn_usage(&self, turn_id: &str, outcome: &str) -> Result<()>;
-    fn record_acp_prompt_usage(
-        &self,
-        execution_id: &str,
-        harness: &str,
-        samples: &[(Option<String>, TokenUsage, bool)],
-    ) -> Result<()>;
-    fn record_acp_cost(
-        &self,
-        execution_id: &str,
-        harness: &str,
-        native_session: &str,
-        total: &Cost,
-        restored: bool,
-    ) -> Result<()>;
 }
 
 impl StoreExt for Store {
@@ -158,98 +119,5 @@ impl StoreExt for Store {
         self.admit_flag_wakes_with(chat, turn, now, |run, body| {
             crate::engine::flags::wake(run, body, true)
         })
-    }
-
-    fn update_chat_turn_progress(
-        &self,
-        id: &str,
-        state: &str,
-        delivery_state: &str,
-        attempt_count: i64,
-        next_retry_at: Option<i64>,
-    ) -> Result<()> {
-        if self.update_chat_turn_progress_raw(
-            id,
-            state,
-            delivery_state,
-            attempt_count,
-            next_retry_at,
-        )? {
-            crate::commands::up::api_v2::flag_turn_changed(self, id);
-        }
-        Ok(())
-    }
-
-    fn reconcile_unfinished_chat_turns(&self) -> Result<Vec<StoredChatTurn>> {
-        self.reconcile_unfinished_chat_turns_with(&Reports)
-    }
-
-    fn reconcile_expired_unfinished_chat_turns(
-        &self,
-        held: &[String],
-    ) -> Result<Vec<StoredChatTurn>> {
-        self.reconcile_expired_unfinished_chat_turns_with(held, &Reports)
-    }
-
-    fn replace_native_usage_aggregate(
-        &self,
-        execution_id: &str,
-        prefix: &str,
-        harness: &str,
-        native_scope: &str,
-        samples: &[(String, Option<String>, TokenUsage, Option<Cost>)],
-    ) -> Result<()> {
-        self.replace_native_usage_aggregate_with(
-            execution_id,
-            prefix,
-            harness,
-            native_scope,
-            samples,
-            &Reports,
-        )
-    }
-
-    fn begin_usage_execution(
-        &self,
-        execution_id: &str,
-        turn_id: &str,
-        harness: &str,
-    ) -> Result<()> {
-        self.begin_usage_execution_with(execution_id, turn_id, harness, &Reports)
-    }
-
-    fn finalize_usage_turns(&self, turn_prefix: &str, outcome: &str) -> Result<()> {
-        self.finalize_usage_turns_with(turn_prefix, outcome, &Reports)
-    }
-
-    fn finalize_turn_usage(&self, turn_id: &str, outcome: &str) -> Result<()> {
-        self.finalize_turn_usage_with(turn_id, outcome, &Reports)
-    }
-
-    fn record_acp_prompt_usage(
-        &self,
-        execution_id: &str,
-        harness: &str,
-        samples: &[(Option<String>, TokenUsage, bool)],
-    ) -> Result<()> {
-        self.record_acp_prompt_usage_with(execution_id, harness, samples, &Reports)
-    }
-
-    fn record_acp_cost(
-        &self,
-        execution_id: &str,
-        harness: &str,
-        native_session: &str,
-        total: &Cost,
-        restored: bool,
-    ) -> Result<()> {
-        self.record_acp_cost_with(
-            execution_id,
-            harness,
-            native_session,
-            total,
-            restored,
-            &Reports,
-        )
     }
 }

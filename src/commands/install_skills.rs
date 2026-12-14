@@ -3,39 +3,13 @@ use std::path::{Path, PathBuf};
 use tokio::fs;
 
 use crate::error::{anyhow, Result};
-use crate::local::harness::{registry, Harness};
+use crate::local::harness::{registry, write_shim, Harness};
 
 fn installable() -> Vec<Box<dyn Harness>> {
     registry()
         .into_iter()
         .filter(|h| h.skill_target().is_some())
         .collect()
-}
-
-async fn write_shim(harness: &dyn Harness) -> Result<Vec<PathBuf>> {
-    let primary = harness
-        .skill_target()
-        .ok_or_else(|| anyhow!("{} has no installable skill", harness.name()))?;
-    let shim = harness
-        .skill_shim()
-        .ok_or_else(|| anyhow!("{} has no skill shim", harness.name()))?;
-    let mut written = Vec::new();
-    for (path, contents) in std::iter::once((primary, shim)).chain(harness.extra_skill_targets()) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).await?;
-        }
-        fs::write(&path, contents).await?;
-        written.push(path);
-    }
-    Ok(written)
-}
-
-pub(crate) async fn install_opencode_shim() -> Result<Vec<PathBuf>> {
-    let harness = registry()
-        .into_iter()
-        .find(|h| h.id() == "opencode")
-        .ok_or_else(|| anyhow!("opencode harness not registered"))?;
-    write_shim(harness.as_ref()).await
 }
 
 pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {

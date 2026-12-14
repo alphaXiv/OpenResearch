@@ -1,3 +1,5 @@
+pub mod alphaxiv;
+pub mod arxiv;
 pub mod bash;
 pub mod browser;
 pub mod clock;
@@ -5,6 +7,7 @@ pub mod config;
 pub mod data_dir;
 pub mod editors;
 pub mod error;
+pub mod feed;
 pub mod file_lock;
 pub mod frontmatter;
 pub mod host_binary;

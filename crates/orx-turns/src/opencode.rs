@@ -1,9 +1,10 @@
 pub use orx_agents::opencode::*;
 
-pub(super) const CHAT_FORMAT: &str = include_str!("../../agent-playbook/chat-format.md");
-const SYSTEM_PROMPT: &str = include_str!("../../SYSTEM_PROMPT.md");
-const SWARM_DIRECTOR_SKILL: &str = include_str!("../../agent-skills/orx-swarm-director/SKILL.md");
-use crate::store::StoreExt;
+pub const CHAT_FORMAT: &str = include_str!("../../../agent-playbook/chat-format.md");
+pub const SYSTEM_PROMPT: &str = include_str!("../../../SYSTEM_PROMPT.md");
+pub const SWARM_DIRECTOR_SKILL: &str =
+    include_str!("../../../agent-skills/orx-swarm-director/SKILL.md");
+use crate::store::TurnStoreExt;
 
 use std::collections::HashMap;
 
@@ -21,27 +22,27 @@ use crate::keep::KeptHandle;
 
 use crate::error::{anyhow, Context, Result};
 
-use crate::local::git;
+use crate::git;
 
-use crate::local::harness::PermissionMode;
+use crate::harness::PermissionMode;
 
-use crate::local::model::LocalProject;
+use crate::model::LocalProject;
 
-use crate::local::native_store::{self, NativeStore};
+use crate::native_store::{self, NativeStore};
 
 use crate::store;
 
 #[path = "opencode_runtime.rs"]
-mod runtime;
+pub mod runtime;
 
-pub(crate) use runtime::{
+pub use runtime::{
     prepare_database, resolve_binary, start_server, AgentEndpoint, ResolvedBinary, ServerChild,
 };
 
 fn opencode_config_json(
     model: Option<&str>,
     instructions: &str,
-    mcp: Option<&crate::local::chat::delegation::McpServer>,
+    mcp: Option<&crate::chat::delegation::McpServer>,
 ) -> Result<String> {
     let mut cfg = json!({
         "$schema": "https://opencode.ai/config.json",
@@ -66,7 +67,7 @@ fn opencode_config_json(
         cfg["model"] = json!(model);
     }
     cfg["permission"]["orx_alphaxiv_*"] = json!("allow");
-    for tool in crate::local::alphaxiv_tools::WRITE_TOOLS {
+    for tool in crate::alphaxiv_tools::WRITE_TOOLS {
         cfg["permission"][format!("orx_alphaxiv_{tool}")] = json!("ask");
     }
     if let Some(server) = mcp {
@@ -80,7 +81,7 @@ fn opencode_config_json(
             "command": [server.command.as_str(), server.args[0]],
             "environment": environment,
             "enabled": true,
-            "timeout": crate::local::chat::delegation::TOOL_TIMEOUT_SECONDS * 1000,
+            "timeout": crate::chat::delegation::TOOL_TIMEOUT_SECONDS * 1000,
         });
         cfg["permission"]["task"] = json!("deny");
     }
@@ -88,16 +89,16 @@ fn opencode_config_json(
 }
 
 #[derive(Default)]
-pub(super) struct ProjectState {
-    experiments: usize,
-    runs: usize,
-    active_runs: usize,
-    compute: Option<super::ComputeTarget>,
-    pub(super) instructions: String,
+pub struct ProjectState {
+    pub experiments: usize,
+    pub runs: usize,
+    pub active_runs: usize,
+    pub compute: Option<orx_projects::projects::ComputeTarget>,
+    pub instructions: String,
 }
 
 impl ProjectState {
-    fn load(project_id: &str) -> Result<Self> {
+    pub fn load(project_id: &str) -> Result<Self> {
         let store = store::Store::open()?;
         let experiments = store.list_experiments_by_project(project_id)?.len();
         let runs = store.list_runs_by_project(project_id)?;
@@ -109,7 +110,7 @@ impl ProjectState {
             experiments,
             runs: runs.len(),
             active_runs,
-            compute: super::compute_default(&store, project_id)?,
+            compute: orx_projects::projects::compute_default(&store, project_id)?,
             instructions: super::chat::instructions::read(&super::chat::instructions::path())?
                 .content,
         })
@@ -160,7 +161,7 @@ fn project_state_md(project: &LocalProject, state: &ProjectState) -> String {
     )
 }
 
-pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
+pub fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
     let id = &project.id;
     let name = &project.name;
     let publication_line = if project.github_enabled() {
@@ -172,10 +173,10 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
         .to_string_lossy()
         .into_owned();
     let paper_line = project.paper_id.as_deref().map_or(String::new(), |p| {
-        let source = if crate::client::is_arxiv_id(crate::client::versionless_id(p)) {
+        let source = if crate::arxiv::is_arxiv_id(crate::arxiv::versionless_id(p)) {
             format!("arXiv {p} (https://arxiv.org/abs/{p})")
         } else {
-            format!("{p} ({})", crate::commands::paper::alphaxiv_paper_url(p))
+            format!("{p} ({})", crate::arxiv::alphaxiv_paper_url(p))
         };
         format!(
             "- Paper: {source} — the paper this project starts from; `orx paper {p}` fetches \
@@ -343,11 +344,11 @@ fn write_agent_files(
     session_id: &str,
     up_port: Option<u16>,
 ) -> Result<(PathBuf, Option<PathBuf>)> {
-    use crate::local::harness::Harness;
-    let skills_dir = crate::local::harness::opencode::OpenCode.session_skills_dir();
+    use crate::harness::Harness;
+    let skills_dir = crate::harness::opencode::OpenCode.session_skills_dir();
     let (repo, playbook) = ensure_playbook(project, session_id, skills_dir)?;
     let mcp = up_port
-        .map(|port| crate::local::chat::delegation::mcp_server(session_id, port))
+        .map(|port| crate::chat::delegation::mcp_server(session_id, port))
         .transpose()?;
     let config_override = if git::is_tracked(&repo, "opencode.json") {
         let path = repo
@@ -391,7 +392,7 @@ async fn spawn_agent(
         .await
         .map_err(|e| anyhow!("agent file task failed: {e}"))??
     };
-    if let Err(err) = crate::commands::install_skills::install_opencode_shim().await {
+    if let Err(err) = crate::harness::install_opencode_shim().await {
         eprintln!("warning: could not install the orx opencode skill: {err}");
     }
     let mut cmd = crate::process::tokio_command(&binary.path);
@@ -400,9 +401,9 @@ async fn spawn_agent(
     let config = launch_config(&cmd);
     cmd.env("OPENCODE_DB", database.path())
         .env("OPENCODE_DISABLE_AUTOUPDATE", "1");
-    crate::local::chat::set_chat_session_env(&mut cmd, session_id, "opencode", up_port)?;
+    crate::chat::set_chat_session_env(&mut cmd, session_id, "opencode", up_port)?;
     if let Some(port) = up_port {
-        for (name, value) in crate::local::chat::delegation::mcp_server(session_id, port)?.env {
+        for (name, value) in crate::chat::delegation::mcp_server(session_id, port)?.env {
             cmd.env(name, value);
         }
     }
@@ -459,29 +460,29 @@ fn prepare_chat_env(
     model: Option<&str>,
     session_id: &str,
 ) -> Result<()> {
-    use crate::local::harness::{effective_permission_id, permission_mode_for};
-    crate::local::local_models::prepare_generation_env(cmd, model)?;
+    use crate::harness::{effective_permission_id, permission_mode_for};
+    crate::local_models::prepare_generation_env(cmd, model)?;
     let stored = crate::store::Store::open()?
         .get_chat_session(session_id)?
         .and_then(|session| session.permission_mode);
     let mode = effective_permission_id("opencode", stored.as_deref())
         .and_then(|id| permission_mode_for("opencode", &id))
         .unwrap_or(PermissionMode::Bypass);
-    crate::local::local_models::merge_permission_asks(cmd, asks(mode))
+    crate::local_models::merge_permission_asks(cmd, asks(mode))
 }
 
 pub struct AgentHost {
-    pub(crate) model_override: Option<String>,
-    spawn_lock: Mutex<()>,
-    inner: Mutex<HashMap<String, AgentChild>>,
-    up_port: std::sync::OnceLock<u16>,
-    starting: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
-    stopping: std::sync::atomic::AtomicBool,
+    pub model_override: Option<String>,
+    pub spawn_lock: Mutex<()>,
+    pub inner: Mutex<HashMap<String, AgentChild>>,
+    pub up_port: std::sync::OnceLock<u16>,
+    pub starting: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
+    pub stopping: std::sync::atomic::AtomicBool,
 }
 
 struct StartupRegistration<'a> {
-    host: &'a AgentHost,
-    session: &'a str,
+    pub host: &'a AgentHost,
+    pub session: &'a str,
 }
 
 impl Drop for StartupRegistration<'_> {
@@ -493,7 +494,7 @@ impl Drop for StartupRegistration<'_> {
 }
 
 impl AgentHost {
-    fn selected_model<'a>(&'a self, model: Option<&'a str>) -> Option<&'a str> {
+    pub fn selected_model<'a>(&'a self, model: Option<&'a str>) -> Option<&'a str> {
         model.filter(|model| !model.trim().is_empty()).or(self
             .model_override
             .as_deref()
@@ -556,7 +557,7 @@ impl AgentHost {
             .cloned()
     }
 
-    pub(crate) async fn interrupt(
+    pub async fn interrupt(
         &self,
         session_id: &str,
         native_id: &str,
@@ -741,23 +742,23 @@ impl AgentHost {
         let host = std::sync::Arc::downgrade(self);
         tokio::spawn(async move {
             loop {
-                tokio::time::sleep(crate::local::agent_lifecycle::REAPER_INTERVAL).await;
+                tokio::time::sleep(crate::agent_lifecycle::REAPER_INTERVAL).await;
                 let Some(host) = host.upgrade() else {
                     break;
                 };
                 host.reap_idle_at(
                     std::time::Instant::now(),
-                    crate::local::agent_lifecycle::IdlePolicy::current(),
+                    crate::agent_lifecycle::IdlePolicy::current(),
                 )
                 .await;
             }
         });
     }
 
-    async fn reap_idle_at(
+    pub async fn reap_idle_at(
         &self,
         now: std::time::Instant,
-        policy: crate::local::agent_lifecycle::IdlePolicy,
+        policy: crate::agent_lifecycle::IdlePolicy,
     ) {
         let candidates: Vec<_> = self
             .inner
@@ -769,7 +770,7 @@ impl AgentHost {
                 let age = now.saturating_duration_since(agent.last_used);
                 (id.clone(), agent.last_used, age, agent.endpoint.clone())
             })
-            .filter(|(.., age, _)| *age >= crate::local::agent_lifecycle::MIN_IDLE_BEFORE_LIMIT)
+            .filter(|(.., age, _)| *age >= crate::agent_lifecycle::MIN_IDLE_BEFORE_LIMIT)
             .collect();
         let mut idle = Vec::new();
         for (id, used, age, endpoint) in candidates {
@@ -802,7 +803,7 @@ impl AgentHost {
         }
     }
 
-    pub(crate) async fn retire_idle_children(&self) -> Result<()> {
+    pub async fn retire_idle_children(&self) -> Result<()> {
         let mut children = self.inner.lock().await;
         while let Some((session, agent)) = children.iter().next() {
             agent.stop().await.with_context(|| {
@@ -814,7 +815,7 @@ impl AgentHost {
         Ok(())
     }
 
-    pub(crate) async fn compact(
+    pub async fn compact(
         &self,
         project: &LocalProject,
         session_id: &str,
@@ -822,7 +823,7 @@ impl AgentHost {
         model: Option<&str>,
     ) -> Result<()> {
         let operation = async {
-            let _in_use = crate::local::harness::managed::OPENCODE_IN_USE.read().await;
+            let _in_use = crate::harness::managed::OPENCODE_IN_USE.read().await;
             match self.summarize(session_id, native_id, model).await? {
                 SummarizeOutcome::Compacted => return Ok(()),
                 SummarizeOutcome::NoModel => {
@@ -883,7 +884,7 @@ impl AgentHost {
         }
     }
 
-    pub(crate) async fn summarize(
+    pub async fn summarize(
         &self,
         session_id: &str,
         native_id: &str,
@@ -936,7 +937,7 @@ impl AgentHost {
         }
     }
 
-    async fn ensure_started(
+    pub async fn ensure_started(
         &self,
         project: &LocalProject,
         session_id: &str,
@@ -956,8 +957,8 @@ impl AgentHost {
         prepare_chat_env(&mut current, model, session_id)?;
         let config = launch_config(&current);
         let skills = tokio::task::spawn_blocking(|| {
-            use crate::local::harness::Harness;
-            crate::local::user_skills::fingerprint(crate::local::harness::opencode::OpenCode.id())
+            use crate::harness::Harness;
+            crate::user_skills::fingerprint(crate::harness::opencode::OpenCode.id())
         })
         .await
         .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
@@ -968,7 +969,7 @@ impl AgentHost {
                 let resident = &agent.resident;
                 if resident.project_id == project.id
                     && resident.alphaxiv_signed_in == crate::alphaxiv::signed_in()
-                    && !crate::local::harness::api::skills_changed(resident.skills, skills)
+                    && !crate::harness::api::skills_changed(resident.skills, skills)
                     && resident.native_store == native_store
                     && resident.binary == binary
                     && agent.database.path() == database_path
@@ -1034,7 +1035,7 @@ impl AgentHost {
         Ok(status)
     }
 
-    pub(crate) async fn adopt(&self, adoption: crate::local::harness::Adoption) -> Result<()> {
+    pub async fn adopt(&self, adoption: crate::harness::Adoption) -> Result<()> {
         let session_id = adoption.session_id;
         let resident: Resident = serde_json::from_value(adoption.state).map_err(|error| {
             anyhow!("The OpenCode server kept for chat {session_id} has no usable record: {error}")
@@ -1073,7 +1074,7 @@ impl AgentHost {
             ));
         }
         let resuming = match adoption.resume_at {
-            Some(_) => Some(crate::local::harness::managed::OPENCODE_IN_USE.read().await),
+            Some(_) => Some(crate::harness::managed::OPENCODE_IN_USE.read().await),
             None => None,
         };
         let mut inner = self.inner.lock().await;
@@ -1128,7 +1129,7 @@ impl AgentHost {
 }
 
 #[async_trait::async_trait]
-impl crate::local::harness::managed::IdleAgents for AgentHost {
+impl crate::harness::managed::IdleAgents for AgentHost {
     async fn retire_idle_children(&self) -> Result<()> {
         AgentHost::retire_idle_children(self).await
     }
@@ -1137,22 +1138,22 @@ impl crate::local::harness::managed::IdleAgents for AgentHost {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Resident {
-    project_id: String,
-    model: Option<String>,
-    config: Option<String>,
-    native_store: NativeStore,
-    alphaxiv_signed_in: bool,
+    pub project_id: String,
+    pub model: Option<String>,
+    pub config: Option<String>,
+    pub native_store: NativeStore,
+    pub alphaxiv_signed_in: bool,
     #[serde(default)]
-    skills: Option<u64>,
-    binary: ResolvedBinary,
-    database: PathBuf,
-    base_url: String,
-    legacy_v2_api: bool,
-    password: String,
+    pub skills: Option<u64>,
+    pub binary: ResolvedBinary,
+    pub database: PathBuf,
+    pub base_url: String,
+    pub legacy_v2_api: bool,
+    pub password: String,
 }
 
 impl Resident {
-    fn endpoint(&self) -> Result<AgentEndpoint> {
+    pub fn endpoint(&self) -> Result<AgentEndpoint> {
         Ok(AgentEndpoint {
             base_url: self.base_url.clone(),
             client: runtime::server_client(&self.password)?,
@@ -1160,7 +1161,7 @@ impl Resident {
         })
     }
 
-    fn owner(&self, session_id: &str) -> Result<Value> {
+    pub fn owner(&self, session_id: &str) -> Result<Value> {
         Ok(crate::keep::Owner::Agent {
             harness: HARNESS.into(),
             session_id: session_id.into(),
@@ -1171,17 +1172,17 @@ impl Resident {
 }
 
 pub struct AgentChild {
-    keeper: KeptHandle,
-    session_id: String,
+    pub keeper: KeptHandle,
+    pub session_id: String,
     resident: Resident,
-    endpoint: AgentEndpoint,
-    database: native_store::opencode_database::DatabaseLease,
-    resuming: Option<tokio::sync::RwLockReadGuard<'static, ()>>,
+    pub endpoint: AgentEndpoint,
+    pub database: native_store::opencode_database::DatabaseLease,
+    pub resuming: Option<tokio::sync::RwLockReadGuard<'static, ()>>,
     last_used: std::time::Instant,
 }
 
 impl AgentChild {
-    fn status(&self) -> AgentStatus {
+    pub fn status(&self) -> AgentStatus {
         AgentStatus {
             running: true,
             port: self.endpoint.port().ok(),
@@ -1191,11 +1192,11 @@ impl AgentChild {
         }
     }
 
-    fn alive(&self) -> bool {
+    pub fn alive(&self) -> bool {
         self.keeper.try_wait().is_none()
     }
 
-    async fn stop(&self) -> Result<()> {
+    pub async fn stop(&self) -> Result<()> {
         runtime::stop_kept(&self.keeper).await
     }
 }

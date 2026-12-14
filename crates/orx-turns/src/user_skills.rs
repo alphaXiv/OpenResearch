@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
-use crate::local::harness::{chat_harness, registry, Harness};
+use crate::harness::{chat_harness, registry, Harness};
 use orx_projects::user_skills as skills;
 
 pub use orx_projects::user_skills::*;
@@ -18,7 +18,7 @@ fn skills_of(harness: &dyn Harness, plugin_dirs: Vec<(String, PathBuf)>) -> Agen
     }
 }
 
-fn agents() -> Vec<AgentSkills> {
+pub fn agents() -> Vec<AgentSkills> {
     registry()
         .iter()
         .filter(|harness| harness.session_skills_dir().is_some())
@@ -26,7 +26,7 @@ fn agents() -> Vec<AgentSkills> {
         .collect()
 }
 
-fn session_dir(harness: Option<&str>) -> Option<&'static str> {
+pub fn session_dir(harness: Option<&str>) -> Option<&'static str> {
     harness
         .and_then(chat_harness)
         .and_then(|agent| agent.session_skills_dir())
