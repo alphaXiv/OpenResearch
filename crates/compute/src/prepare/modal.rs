@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 
-use crate::api::RunSpec;
+use crate::api::{LaunchSpec, RunSpec};
 use crate::jobs::{huggingface as hf, modal};
 use crate::SourceSnapshot;
-use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub fn launch_spec(

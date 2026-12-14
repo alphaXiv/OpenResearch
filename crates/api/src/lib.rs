@@ -8,6 +8,13 @@ use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub mod compute {
+    pub use store::{
+        ComputeDefault, ComputeTargetId, Contact, EngineRunState, LaunchSpec, LocalExperiment,
+        LocalProject, Phase, SlurmDefaults, SshHostTest, StoredRun, SOURCE_IDLE_MINUTES,
+    };
+}
+
 #[derive(Clone, Copy, Serialize)]
 pub struct Agent {
     pub tool: Option<Tool>,

@@ -3,6 +3,7 @@ pub mod gpus;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use api::compute::{ComputeDefault, ComputeTargetId, SlurmDefaults, SshHostTest};
 use api::{
     bad_request, blocking_api, not_found, Agent, ApiError, Command, ErrorBody, ErrorDetail, Method,
     OkReply, StatusCode, OK,
@@ -13,7 +14,6 @@ use remote::transport::HostState;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use store::SshHostTest;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -31,7 +31,7 @@ pub trait App: Send + Sync {
     fn set_project_compute(
         &self,
         project_id: Option<&str>,
-        target: Option<store::ComputeDefault>,
+        target: Option<ComputeDefault>,
     ) -> std::result::Result<Option<ProjectCompute>, ApiError>;
     async fn openresearch_settings(&self) -> std::result::Result<Value, ApiError>;
     fn live_runs(&self, backend: &str) -> Result<Vec<gpus::LiveRun>>;
@@ -1183,7 +1183,7 @@ impl JsonSchema for SshHost {
     }
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        let last_test = generator.subschema_for::<store::SshHostTest>();
+        let last_test = generator.subschema_for::<SshHostTest>();
         schemars::json_schema!({
             "type": "object",
             "properties": {
@@ -2157,7 +2157,7 @@ pub fn openresearch_summary(logged_in: bool, ssh: &SshReadiness) -> String {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ComputeTarget {
-    #[schemars(with = "store::ComputeTargetId")]
+    #[schemars(with = "ComputeTargetId")]
     id: &'static str,
     configured: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2187,10 +2187,10 @@ fn target(id: &'static str, configured: bool, summary: impl Into<String>) -> Com
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ComputeSettings {
-    #[schemars(with = "store::ComputeTargetId")]
+    #[schemars(with = "ComputeTargetId")]
     default_backend: String,
     default_flavor: Option<String>,
-    #[schemars(with = "Option<store::ComputeTargetId>")]
+    #[schemars(with = "Option<ComputeTargetId>")]
     configured_default_backend: Option<String>,
     configured_default_flavor: Option<String>,
     targets: Vec<ComputeTarget>,
@@ -2201,8 +2201,8 @@ pub struct ComputeSettings {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectCompute {
-    pub project_default: Option<store::ComputeDefault>,
-    pub project_slurm: store::SlurmDefaults,
+    pub project_default: Option<ComputeDefault>,
+    pub project_slurm: SlurmDefaults,
     pub project_k8s_namespace: Option<String>,
     pub project: ProjectRef,
 }
@@ -2410,7 +2410,7 @@ async fn set_compute_default(
     }
     let ssh = openresearch_ssh_readiness().await;
     blocking_api(move || {
-        let target = backend.clone().map(|backend| store::ComputeDefault {
+        let target = backend.clone().map(|backend| ComputeDefault {
             backend,
             flavor: flavor.clone(),
         });

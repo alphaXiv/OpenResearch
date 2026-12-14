@@ -1,6 +1,5 @@
 use super::api::{self, Api};
 use crate::api::*;
-use store::LaunchSpec;
 use system::error::{anyhow, Result};
 use crate::jobs::huggingface as hf;
 use crate::trackio;

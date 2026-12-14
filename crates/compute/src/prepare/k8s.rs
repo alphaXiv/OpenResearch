@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 
-use crate::api::RunSpec;
+use crate::api::{LaunchSpec, RunSpec};
 use crate::jobs::{huggingface as hf, kubernetes as k8s};
 use crate::SourceSnapshot;
-use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 const DEFAULT_MANIFEST: &str = ".orx/k8s.yaml";

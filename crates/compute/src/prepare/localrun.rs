@@ -1,5 +1,4 @@
-use crate::api::RunSpec;
-use store::LaunchSpec;
+use crate::api::{LaunchSpec, RunSpec};
 use system::error::{anyhow, Result};
 
 pub fn launch_spec(spec: &RunSpec, kind: &str) -> Result<LaunchSpec> {

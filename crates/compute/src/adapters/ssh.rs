@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::api::interrupted;
+use crate::api::Contact;
 use crate::api::{
     Backend, CancelOutcome, Fence, Handle, LaunchError, Observation, Recovery, RunIntent,
     WatchedRun,
@@ -17,7 +18,6 @@ use crate::api::{
 use crate::jobs::BackendDescriptor;
 use remote::ssh::sh_quote;
 use remote::transport::{HostConn, Status, Unavailable, Unsupported};
-use store::Contact;
 use system::error::{anyhow, bail, Result};
 
 pub const DEFAULT_ROOT: &str = "~/.orx/engine";

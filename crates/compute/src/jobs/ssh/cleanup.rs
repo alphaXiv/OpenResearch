@@ -4,8 +4,8 @@ use std::time::Duration;
 use super::{remote_run_dir, remote_source_dir, shell_path, HOST_PROCESS_HELPERS};
 use crate::handle::Handle;
 use crate::jobs::BackendDescriptor;
+use api::compute::SOURCE_IDLE_MINUTES;
 use remote::ssh::{sh_quote, ssh_run, SshTarget};
-use store::SOURCE_IDLE_MINUTES;
 use system::error::{anyhow, Result};
 use system::settings::validate_remote_root;
 

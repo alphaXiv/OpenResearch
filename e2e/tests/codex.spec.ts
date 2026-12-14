@@ -78,19 +78,42 @@ test('a Codex steer reaches the running turn once', async ({ page, agent, launch
   expect(requests(orx, 'turn/start')).toHaveLength(1)
 })
 
-test('a Codex permission prompt is answered during the turn', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx({ codex: true })
-  await openCodex(orx, page, 'codex-permission')
-  await page.getByRole('button', { name: /^Permissions:/ }).click()
-  await page.getByRole('menuitemradio', { name: /^Ask(?:\s|$)/ }).click()
-  agent.script('Delete the stale checkpoints.', [{ permission: 'rm -rf checkpoints/stale' }, { say: 'The stale checkpoints are gone.' }])
-  await send(page, 'Delete the stale checkpoints.')
-  await page.getByRole('button', { name: 'Allow', exact: true }).click()
-  await expect(page.getByText('The stale checkpoints are gone.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeHidden()
-  const answer = codexLog(orx).find(({ direction, message }) => direction === '←' && message.result?.decision)
-  expect(answer?.message.result.decision).toBe('accept')
-})
+for (const { title, name, restart } of [
+  { title: 'a Codex permission prompt is answered during the turn', name: 'codex-permission', restart: false },
+  { title: 'a pending Codex permission prompt survives orx up crashing and finishes on the adopted connection', name: 'codex-permission-restart', restart: true },
+]) {
+  test(title, async ({ page, agent, launchOrx }) => {
+    const orx = await launchOrx({ codex: true })
+    await openCodex(orx, page, name)
+    await page.getByRole('button', { name: /^Permissions:/ }).click()
+    await page.getByRole('menuitemradio', { name: /^Ask(?:\s|$)/ }).click()
+    agent.script('Delete the stale checkpoints.', [{ permission: 'rm -rf checkpoints/stale' }, { say: 'The stale checkpoints are gone.' }])
+    await send(page, 'Delete the stale checkpoints.')
+    await page.getByRole('button', { name: 'Allow', exact: true }).waitFor()
+    const request = codexLog(orx).find(({ direction, message }) => direction === '→' && message.method === 'item/commandExecution/requestApproval')
+    expect(request).toBeTruthy()
+    if (restart) {
+      await orx.restart('SIGKILL')
+      await page.reload()
+      await expect(page.getByRole('button', { name: 'Allow', exact: true })).toHaveCount(1)
+      await expect(page.getByText(/before this turn finished/)).toBeHidden()
+    }
+    await page.getByRole('button', { name: 'Allow', exact: true }).click()
+    await expect(page.getByText('The stale checkpoints are gone.', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+    await expect(page.getByText(/before this turn finished/)).toBeHidden()
+    const answers = codexLog(orx).filter(({ direction, message }) => direction === '←' && message.id === request!.message.id && message.result?.decision)
+    expect(answers).toHaveLength(1)
+    expect(answers[0]!.message.result.decision).toBe('accept')
+    expect(requests(orx, 'turn/start')).toHaveLength(1)
+    if (restart) {
+      await page.reload()
+      await expect(page.getByText('The stale checkpoints are gone.', { exact: true })).toHaveCount(1)
+      await expect(page.getByRole('button', { name: 'Allow', exact: true })).toBeHidden()
+    }
+  })
+}
 
 test('Stop interrupts a Codex turn', async ({ page, agent, launchOrx }) => {
   const orx = await launchOrx({ codex: true })
@@ -124,4 +147,49 @@ test('a Codex turn survives orx up crashing and finishes without a second prompt
   await expect(page.getByText('Profiling the loader.', { exact: true })).toHaveCount(1)
   await expect(page.getByText('Decoding dominates.', { exact: true })).toHaveCount(1)
   expect(requests(orx, 'turn/start')).toHaveLength(1)
+})
+
+test('native Codex compaction runs thread/compact/start and keeps the same thread for the next turn', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true })
+  await openCodex(orx, page, 'codex-compact')
+  agent.script('Summarize the baseline.', [{ say: 'Baseline reaches 78.4% accuracy.' }])
+  await send(page, 'Summarize the baseline.')
+  await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+
+  const usageButton = page.getByRole('button', { name: /^Context and usage/ })
+  await expect(usageButton).toBeVisible()
+
+  const feed = page.getByRole('feed', { name: 'Messages' })
+  agent.holdStart('compacting')
+  await usageButton.click()
+  await page.getByRole('button', { name: 'Compact', exact: true }).click()
+  await agent.reached('compacting')
+  await expect(feed.getByTitle('Compacting conversation…', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible()
+
+  agent.release('compacting')
+  await expect(feed.getByText('Context compacted', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  await expect(usageButton).toBeHidden()
+
+  const started = requests(orx, 'thread/start')
+  expect(started).toHaveLength(1)
+  const thread = codexLog(orx).find(({ message }) => message.id === started[0]!.message.id && message.result)?.message.result.thread.id
+  expect(thread).toBeTruthy()
+  expect(requests(orx, 'thread/compact/start').map(({ message }) => message.params.threadId)).toEqual([thread])
+
+  agent.script('Try cosine decay next.', [{ say: 'Switching to cosine decay.' }])
+  await send(page, 'Try cosine decay next.')
+  await expect(page.getByText('Switching to cosine decay.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  expect(requests(orx, 'thread/start')).toHaveLength(1)
+  const turnStarts = requests(orx, 'turn/start')
+  expect(turnStarts.map(({ message }) => message.params.threadId)).toEqual([thread, thread])
+  expect(JSON.stringify(turnStarts[1]!.message.params.input)).not.toContain('<orx-compacted-context>')
+
+  await page.reload()
+  await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toHaveCount(1)
+  await expect(feed.getByText('Context compacted', { exact: true })).toHaveCount(1)
+  await expect(page.getByText('Switching to cosine decay.', { exact: true })).toHaveCount(1)
 })

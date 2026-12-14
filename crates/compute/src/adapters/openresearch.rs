@@ -10,7 +10,6 @@ use crate::api::*;
 use crate::handle::{self, handle_of};
 use crate::jobs::{ssh, BackendDescriptor};
 use remote::ssh::Exec as _;
-use store::{Contact, LaunchSpec, StoredRun};
 use system::error::{anyhow, Result};
 
 pub type TransportFactory =

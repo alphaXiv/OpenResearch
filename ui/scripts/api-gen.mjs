@@ -28,23 +28,27 @@ function baseline() {
     console.warn(message);
     return undefined;
   }
-  try {
-    return JSON.parse(git("show", `${baselineRef}:ui/src/api.schema.json`));
-  } catch {
+  if (!git("ls-tree", "--name-only", baselineRef, "--", "src/api.schema.json").trim()) {
     console.warn(`api-gen: ${baselineRef} has no ui/src/api.schema.json, so there are no shipped fields to check.`);
     return undefined;
   }
+  const shipped = JSON.parse(git("show", `${baselineRef}:ui/src/api.schema.json`));
+  if (!Array.isArray(shipped?.commands) || !shipped.commands.length) {
+    throw new Error(`api-gen: ${baselineRef}:ui/src/api.schema.json must contain a nonempty commands array`);
+  }
+  return shipped;
 }
 
 const valuesOf = (node) => ("const" in node ? [node.const] : node.enum);
 const typesOf = (node) => (node.type === undefined ? undefined : [node.type].flat());
 const accepts = (types, type) => types.includes(type) || (type === "integer" && types.includes("number"));
+const inputLocation = (command) => command.query || command.method === "GET" || command.method === "DELETE" ? "query string" : "request body";
 const variantsOf = (node) => node.oneOf ?? node.anyOf;
 const refName = (node) => node?.$ref?.split("/").pop();
 
 function removals(shipped) {
   const oldDefs = shipped.$defs ?? {};
-  const seen = new Set();
+  let seen = new Set();
   const deref = (node, from) => {
     let current = node;
     for (let step = 0; current?.$ref && step < 32; step++) current = from[refName(current)];
@@ -74,6 +78,7 @@ function removals(shipped) {
         continue;
       }
       if (!wasRequired.has(name) && nowRequired.has(name)) problems.push(`${path} became required`);
+      if (dir === "out" && wasRequired.has(name) && !nowRequired.has(name)) problems.push(`${path} became optional`);
       problems.push(...compare(field, next, path, dir));
     }
     if (dir === "in") {
@@ -91,10 +96,14 @@ function removals(shipped) {
     }
     const beforeValues = valuesOf(was);
     const afterValues = valuesOf(now);
-    if (beforeValues && afterValues) {
-      for (const value of beforeValues) {
-        if (!afterValues.some((other) => JSON.stringify(other) === JSON.stringify(value))) {
-          problems.push(`${at} no longer allows ${JSON.stringify(value)}`);
+    const [sent, accepted] = dir === "in" ? [beforeValues, afterValues] : [afterValues, beforeValues];
+    if (accepted && !sent) {
+      problems.push(dir === "in" ? `${at} now accepts only a fixed set of values` : `${at} no longer limits the values it can return`);
+    }
+    if (accepted && sent) {
+      for (const value of sent) {
+        if (!accepted.some((other) => JSON.stringify(other) === JSON.stringify(value))) {
+          problems.push(`${at} ${dir === "in" ? "no longer accepts" : "can now return"} ${JSON.stringify(value)}`);
         }
       }
     }
@@ -104,8 +113,24 @@ function removals(shipped) {
     (was.allOf ?? []).forEach((part, index) => {
       if (now.allOf?.[index]) problems.push(...compare(part, now.allOf[index], `${at}&${index}`, dir));
     });
+    if (dir === "out") {
+      const previous = variantsOf(was) ?? [was];
+      for (const [index, variant] of (variantsOf(now) ?? []).entries()) {
+        if (!previous.some((candidate) => tryVariant(candidate, variant, at, dir).length === 0)) {
+          problems.push(`${at} variant ${index + 1} is incompatible with older clients`);
+        }
+      }
+    }
     const candidates = variantsOf(now) ?? [now];
     (variantsOf(was) ?? []).forEach((variant, index) => problems.push(...matchVariant(variant, candidates, at, index, dir)));
+    return problems;
+  }
+
+  function tryVariant(before, after, at, dir) {
+    const saved = seen;
+    seen = new Set(saved);
+    const problems = compare(before, after, at, dir);
+    seen = saved;
     return problems;
   }
 
@@ -123,10 +148,7 @@ function removals(shipped) {
     const label = `${at}|${index}`;
     let best;
     for (const candidate of candidates) {
-      const snapshot = new Set(seen);
-      const problems = compare(variant, candidate, label, dir);
-      seen.clear();
-      for (const pair of snapshot) seen.add(pair);
+      const problems = tryVariant(variant, candidate, label, dir);
       if (problems.length === 0) return problems;
       if (!best || problems.length < best.length) best = problems;
     }
@@ -141,6 +163,13 @@ function removals(shipped) {
     if (!next) {
       problems.push(`${command.name} was removed`);
       continue;
+    }
+    for (const key of ["method", "path"]) {
+      if (command[key] !== next[key]) problems.push(`${command.name} changed ${key} from ${command[key]} to ${next[key]}`);
+    }
+    const bodyless = deref(command.input, oldDefs).type === "null" && deref(next.input, defs).type === "null";
+    if (!bodyless && inputLocation(command) !== inputLocation(next)) {
+      problems.push(`${command.name} now expects input in the ${inputLocation(next)}`);
     }
     for (const part of ["params", "input", "output", "error"]) {
       const dir = part === "params" || part === "input" ? "in" : "out";
@@ -159,7 +188,7 @@ if (shipped) {
   if (problems.length > 0) {
     for (const problem of problems) console.error(`api-gen: ${problem}`);
     console.error(
-      `api-gen: ${problems.length} change(s) remove, retype or newly require fields that ${baselineRef} already ships, and open dashboards from that build still send or read them. Keep the field optional, or, for a deliberate break, pass --allow-removal=<command> for each command named above.`,
+      `api-gen: ${problems.length} change(s) break the API used by open dashboards from ${baselineRef}. Restore compatibility or, for a deliberate break, pass --allow-removal=<command> for each command named above.`,
     );
     process.exit(1);
   }

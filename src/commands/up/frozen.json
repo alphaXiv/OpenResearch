@@ -416,6 +416,21 @@
     },
     {
       "method": "GET",
+      "path": "/api/account/openresearch",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/alphaxiv/folders",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/alphaxiv/papers",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "GET",
       "path": "/api/app-window",
       "router": "server",
       "command": "appWindow.get",
@@ -449,6 +464,36 @@
       "error": {
         "$ref": "#/$defs/ApiError"
       }
+    },
+    {
+      "method": "GET",
+      "path": "/api/chat/attachments/{*name}",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/events",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/experiments/{id}/view",
+      "router": "server"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/experiments/{id}/view",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/files/abs/raw",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/harnesses/setup",
+      "router": "server"
     },
     {
       "method": "GET",
@@ -631,6 +676,106 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/api/projects/import",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{id}/file/overleaf/upload",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{id}/file/raw",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{id}/files/file",
+      "router": "server"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/{id}/publish",
+      "router": "server"
+    },
+    {
+      "method": "POST",
+      "path": "/api/projects/{id}/share",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/projects/{id}/terminal",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/run-events",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/runs/{id}/media",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/runs/{id}/monitor",
+      "router": "server"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/runs/{id}/view/chart",
+      "router": "server"
+    },
+    {
+      "method": "POST",
+      "path": "/api/runs/{id}/view/check",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/runs/{id}/view/show",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/alphaxiv/login",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/alphaxiv/login",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/commands/run",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/openresearch/login",
+      "router": "server"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/openresearch/login",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "POST",
+      "path": "/api/settings/openresearch/logout",
+      "router": "workspace gateway"
+    },
+    {
+      "method": "GET",
+      "path": "/api/settings/ssh/connect",
+      "router": "server"
+    },
+    {
       "method": "GET",
       "path": "/api/v2/hello",
       "router": "server",
@@ -718,6 +863,27 @@
         "busy"
       ]
     },
+    "BuiltinHarness": {
+      "type": "string",
+      "enum": [
+        "claude-code",
+        "codex",
+        "opencode",
+        "cursor",
+        "antigravity"
+      ]
+    },
+    "HarnessId": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/BuiltinHarness"
+        },
+        {
+          "type": "string",
+          "pattern": "^acp:"
+        }
+      ]
+    },
     "HealthOutput": {
       "type": "object",
       "properties": {
@@ -767,7 +933,7 @@
           ]
         },
         "harness": {
-          "type": "string"
+          "$ref": "#/$defs/HarnessId"
         },
         "title": {
           "type": [

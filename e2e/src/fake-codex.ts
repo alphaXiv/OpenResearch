@@ -137,6 +137,18 @@ function interrupt(request: Message) {
   finish(turn, 'interrupted')
 }
 
+async function compact(request: Message) {
+  const { threadId } = request.params
+  const id = `turn-${nextId++}`
+  send({ id: request.id, result: {} })
+  notify('turn/started', { threadId, turn: { id, status: 'inProgress', items: [] } })
+  if (control) {
+    const { hold } = (await (await fetch(`${control}/session`, { method: 'POST' })).json()) as { hold?: string }
+    if (hold) await fetch(`${control}/hold/${encodeURIComponent(hold)}`, { method: 'POST' })
+  }
+  notify('turn/completed', { threadId, turn: { id, status: 'completed', items: [] } })
+}
+
 const model = { id: 'gpt-e2e', model: 'gpt-e2e', displayName: 'GPT E2E', description: 'E2E model', isDefault: true, contextWindow: 200000 }
 
 function handle(message: Message) {
@@ -163,6 +175,8 @@ function handle(message: Message) {
       const owned = [...turns.values()].filter((turn) => turn.threadId === message.params.threadId)
       return reply({ thread: { id: message.params.threadId, turns: owned.map((turn) => ({ id: turn.id, items: turn.items })) } })
     }
+    case 'thread/compact/start':
+      return void compact(message)
     case 'turn/start':
       return startTurn(message)
     case 'turn/steer':

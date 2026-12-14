@@ -96,8 +96,8 @@ async fn live() -> Result<Value> {
     }
     let refusal = refusal().await?;
     routes.extend(raw(&mut generator, &refusal).await?);
+    record_mounts(&mut routes)?;
     routes.sort_by_key(key);
-    mounted_match(&routes)?;
     let definitions = generator.take_definitions(true);
     let mut used = BTreeMap::new();
     let mut pending: Vec<String> = Vec::new();
@@ -438,7 +438,7 @@ fn references(value: &Value, found: &mut Vec<String>) {
     }
 }
 
-fn mounted_match(routes: &[Value]) -> Result<()> {
+fn record_mounts(routes: &mut Vec<Value>) -> Result<()> {
     let mut listed: BTreeMap<(String, String), usize> = BTreeMap::new();
     for route in routes.iter().filter(|route| route.get("command").is_none()) {
         let (path, method, _) = key(route);
@@ -457,8 +457,19 @@ fn mounted_match(routes: &[Value]) -> Result<()> {
             .unwrap_or(&file)
             .display()
             .to_string();
+        let router = if file.ends_with("src/commands/up_remote.rs")
+            || file.ends_with("crates/remote/src/gateway.rs")
+        {
+            GATEWAY
+        } else {
+            SERVER
+        };
         for (path, methods) in routes_in(&text).with_context(|| format!("In {name}"))? {
             for method in methods {
+                if !frozen(&path) {
+                    routes.push(json!({ "method": method, "path": path, "router": router }));
+                    continue;
+                }
                 let entry = mounted.entry((path.clone(), method)).or_default();
                 entry.0 += 1;
                 entry.1.push(name.clone());
@@ -533,7 +544,7 @@ fn routes_in(text: &str) -> Result<Vec<(String, BTreeSet<String>)>> {
         let Some(path) = literal(first.trim()) else {
             continue;
         };
-        if !frozen(&path) {
+        if !path.starts_with("/api/") && !frozen(&path) {
             continue;
         }
         let mut expression = second.trim().to_owned();
@@ -713,13 +724,7 @@ fn compare(snapshot: &Value, current: &Value) -> Vec<String> {
             }
         }
     }
-    let added = new.keys().filter(|(path, method, router)| {
-        !old.contains_key(&(path.clone(), method.clone(), router.clone()))
-            && !old
-                .keys()
-                .any(|(before, _, at)| before == path && at == router)
-    });
-    for (path, method, router) in added {
+    for (path, method, router) in new.keys().filter(|key| !old.contains_key(*key)) {
         problems.push(format!(
             "{method} {path} ({router}) is a frozen route missing from {SNAPSHOT}: run `orx schema --write-frozen` to guard it"
         ));
@@ -734,6 +739,7 @@ fn routes(value: &Value) -> BTreeMap<(String, String, String), &Value> {
         .unwrap_or_default()
 }
 
+#[derive(Clone)]
 struct Schemas<'a> {
     old: &'a Map<String, Value>,
     new: &'a Map<String, Value>,
@@ -828,6 +834,10 @@ impl Schemas<'_> {
                         if !was.contains(name) && now.contains(name) {
                             problems.push(format!("{path} became required"));
                         }
+                        if direction == Direction::Out && was.contains(name) && !now.contains(name)
+                        {
+                            problems.push(format!("{path} became optional"));
+                        }
                         problems.extend(self.compare(field, after, &path, direction));
                     }
                 }
@@ -855,13 +865,24 @@ impl Schemas<'_> {
                 ));
             }
         }
-        if let Some(before) = values(old) {
-            let after = values(new);
-            for value in before {
-                if after.as_ref().is_some_and(|after| !after.contains(&value)) {
-                    problems.push(format!("{at} no longer allows {value}"));
+        let (sent, accepted) = match direction {
+            Direction::In => (values(old), values(new)),
+            Direction::Out => (values(new), values(old)),
+        };
+        match (sent, accepted) {
+            (Some(sent), Some(allowed)) => {
+                for value in sent.iter().filter(|value| !allowed.contains(value)) {
+                    problems.push(match direction {
+                        Direction::In => format!("{at} no longer accepts {value}"),
+                        Direction::Out => format!("{at} can now return {value}"),
+                    });
                 }
             }
+            (None, Some(_)) => problems.push(match direction {
+                Direction::In => format!("{at} now accepts only a fixed set of values"),
+                Direction::Out => format!("{at} no longer limits the values it can return"),
+            }),
+            _ => {}
         }
         for (part, suffix) in [("items", "[]"), ("additionalProperties", "{}")] {
             if let (Some(before), Some(after)) = (old.get(part), new.get(part)) {
@@ -881,6 +902,21 @@ impl Schemas<'_> {
         ) {
             for (index, (before, after)) in before.iter().zip(after).enumerate() {
                 problems.extend(self.compare(before, after, &format!("{at}&{index}"), direction));
+            }
+        }
+        if let (Direction::Out, Some(after)) = (direction, variants(new)) {
+            let previous = variants(old).map_or(std::slice::from_ref(old), Vec::as_slice);
+            for (index, variant) in after.iter().enumerate() {
+                if !previous.iter().any(|candidate| {
+                    self.clone()
+                        .compare(candidate, variant, at, direction)
+                        .is_empty()
+                }) {
+                    problems.push(format!(
+                        "{at} variant {} is incompatible with older clients",
+                        index + 1
+                    ));
+                }
             }
         }
         if let Some(before) = variants(old) {
@@ -928,9 +964,7 @@ impl Schemas<'_> {
         let label = format!("{at}|{index}");
         let mut best: Option<Vec<String>> = None;
         for candidate in after {
-            let seen = self.seen.clone();
-            let problems = self.compare(variant, candidate, &label, direction);
-            self.seen = seen;
+            let problems = self.clone().compare(variant, candidate, &label, direction);
             if problems.is_empty() {
                 return problems;
             }

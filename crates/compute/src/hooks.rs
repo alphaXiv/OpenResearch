@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use store::StoredRun;
+use crate::api::StoredRun;
 use system::error::{anyhow, Result};
 
 pub trait Hooks: Send + Sync {
