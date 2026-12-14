@@ -41,7 +41,7 @@ pub(crate) fn remove_with_sidecars(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn prepare(dir: &Path) -> Result<()> {
+pub(crate) fn prepare(dir: &Path) -> Result<()> {
     let store = dir.join(STORE_FILE);
     if store
         .try_exists()

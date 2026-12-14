@@ -10,7 +10,6 @@ use orx_store::{Store, StoredChatSession, StoredUiState};
 pub(crate) trait StoreExt: Sized {
     fn open() -> Result<Self>;
     fn open_at(dir: PathBuf) -> Result<Self>;
-    fn open_read_only(dir: PathBuf) -> Result<Self>;
     fn ui_state(&self) -> Result<StoredUiState<GlobalWorkspaceState>>;
     fn create_chat_session(&self, s: &StoredChatSession) -> Result<()>;
     fn delete_local_project_with(
@@ -30,10 +29,6 @@ impl StoreExt for Store {
 
     fn open_at(dir: PathBuf) -> Result<Self> {
         Store::open_at_with(dir, import::prepare)
-    }
-
-    fn open_read_only(dir: PathBuf) -> Result<Self> {
-        Store::open_read_only_with(dir, import::prepare)
     }
 
     fn ui_state(&self) -> Result<StoredUiState<GlobalWorkspaceState>> {

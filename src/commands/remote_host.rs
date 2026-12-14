@@ -497,9 +497,12 @@ async fn stop_preview(chat: &ChatHost, auth: &RemoteAuth) -> StopPreview {
         queued_message_count: chat.queued_count(),
         pending_permission_count: chat.pending_permission_count(),
         // Read-only: opening for writing queues behind every chat writer, past the control timeout.
-        active_run_count: Store::open_read_only(crate::store::data_dir())
-            .and_then(|store| store.count_active_runs())
-            .unwrap_or(0),
+        active_run_count: Store::open_read_only_with(
+            crate::store::data_dir(),
+            crate::store::import::prepare,
+        )
+        .and_then(|store| store.count_active_runs())
+        .unwrap_or(0),
         attachment_count: auth.attachment_count(),
     }
 }

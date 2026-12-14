@@ -1,7 +1,7 @@
 pub use orx_store::*;
 
 mod ext;
-mod import;
+pub(crate) mod import;
 mod legacy_upgrade;
 
 pub(crate) use ext::{Reports, StoreExt};
