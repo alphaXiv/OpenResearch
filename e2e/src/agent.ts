@@ -15,6 +15,7 @@ export async function startAgentScripts() {
   const holds = new Map<string, Hold>()
   const unclaimed: string[] = []
   const starts: string[] = []
+  const steers: string[] = []
   const hold = (name: string) => {
     let entry = holds.get(name)
     if (!entry) holds.set(name, (entry = { reached: Promise.withResolvers() }))
@@ -38,6 +39,11 @@ export async function startAgentScripts() {
       response.setHeader('content-type', 'application/json').end(JSON.stringify(index < 0 ? {} : { say: answers.splice(index, 1)[0]!.say }))
       return
     }
+    if (request.url === '/steer') {
+      steers.push((JSON.parse(body) as { text: string }).text)
+      response.end()
+      return
+    }
     if (request.url === '/session') {
       response.setHeader('content-type', 'application/json').end(JSON.stringify({ hold: starts.shift() }))
       return
@@ -51,6 +57,7 @@ export async function startAgentScripts() {
 
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+    steers,
     script(match: string | RegExp, steps: Step[]) {
       scripts.push({ match, steps })
     },
@@ -80,6 +87,7 @@ export async function startAgentScripts() {
       answers.length = 0
       unclaimed.length = 0
       starts.length = 0
+      steers.length = 0
       for (const entry of holds.values()) entry.response?.end()
       holds.clear()
       return problems
