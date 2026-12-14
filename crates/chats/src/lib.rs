@@ -1,4 +1,5 @@
 pub mod attachments;
+pub mod commands;
 pub mod delegation;
 pub mod env_request;
 pub mod events;

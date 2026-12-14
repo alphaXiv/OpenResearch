@@ -342,3 +342,20 @@ pub fn portable_git_cmd_dir() -> Option<PathBuf> {
     let dir = portable_git_base()?.join("PortableGit").join("cmd");
     dir.join("git.exe").is_file().then_some(dir)
 }
+
+pub fn valid_env_key(key: &str) -> bool {
+    !key.is_empty()
+        && !key.starts_with(|c: char| c.is_ascii_digit())
+        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+pub fn env_key_error(key: &str) -> Option<String> {
+    if !valid_env_key(key) {
+        return Some(format!(
+            "{key} is not a variable name: use letters, digits or _, not starting with a digit."
+        ));
+    }
+    IMPORTED.contains(&key).then(|| {
+        format!("{key} is reserved by OpenResearch. To change it, set {key} in your shell and restart OpenResearch.")
+    })
+}

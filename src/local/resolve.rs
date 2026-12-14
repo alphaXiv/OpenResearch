@@ -1,15 +1,6 @@
-use runs::resolve::not_found;
 use store::LocalProject;
 use store::Store;
 use system::error::Result;
-
-pub fn resolve_project(store: &Store, project_id: &str) -> Result<LocalProject> {
-    store.get_local_project(project_id)?.ok_or_else(|| {
-        not_found(format!(
-            "Project {project_id} was not found. `orx projects` lists their ids."
-        ))
-    })
-}
 
 pub const CURRENT_PROJECT: &str = "current";
 
@@ -24,7 +15,10 @@ pub fn current_project(
         .transpose()?
         .flatten();
     if let Some(chat) = chat {
-        return Ok(Some(resolve_project(store, &chat.project_id)?));
+        return Ok(Some(runs::resolve::resolve_project(
+            store,
+            &chat.project_id,
+        )?));
     }
     let Some(cwd) = caller.cwd.as_deref() else {
         return Ok(None);

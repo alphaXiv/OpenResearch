@@ -16,7 +16,7 @@ pub enum UiEvent {
     #[serde(rename = "resync.required")]
     ResyncRequired {},
     #[serde(rename = "run.updated")]
-    RunUpdated { run: crate::commands::up::ApiRun },
+    RunUpdated { run: runs::run::ApiRun },
     #[serde(rename = "run.monitor")]
     RunMonitor(Value),
     #[serde(rename = "run.log", rename_all = "camelCase")]
@@ -31,7 +31,7 @@ pub enum UiEvent {
     ExperimentUpdated { experiment: store::LocalExperiment },
     #[serde(rename = "project.updated")]
     ProjectUpdated {
-        project: Box<crate::commands::up::ProjectView>,
+        project: Box<projects::view::ProjectView>,
     },
     #[serde(rename = "files.updated", rename_all = "camelCase")]
     FilesUpdated { project_id: String },
@@ -76,7 +76,7 @@ pub enum UiEvent {
     #[serde(rename = "chat.sidebar")]
     ChatSidebar {
         cards: Vec<SidebarCard>,
-        totals: SidebarTotals,
+        totals: chats::commands::SidebarTotals,
     },
     #[serde(rename = "swarm.updated", rename_all = "camelCase")]
     SwarmUpdated {
@@ -201,12 +201,6 @@ impl UiEvents {
 #[serde(rename_all = "camelCase")]
 pub struct SidebarCard {
     pub session_id: String,
-    pub session: Option<crate::commands::up::SidebarSession>,
+    pub session: Option<chats::commands::SidebarSession>,
     pub at_work: bool,
-}
-
-#[derive(Clone, Debug, Serialize, JsonSchema)]
-pub struct SidebarTotals {
-    pub active: i64,
-    pub archived: i64,
 }

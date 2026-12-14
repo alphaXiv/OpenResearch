@@ -285,7 +285,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
             exp.project_id
         ),
     }
-    let backend = |row: &crate::commands::up::ApiRun| {
+    let backend = |row: &runs::run::ApiRun| {
         serde_json::from_value::<compute::jobs::BackendDescriptor>(row.backend.clone())
     };
     match rows.first() {

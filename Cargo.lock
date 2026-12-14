@@ -603,6 +603,7 @@ version = "0.2.32"
 dependencies = [
  "account",
  "agents",
+ "api",
  "async-trait",
  "base64 0.22.1",
  "compute",
@@ -3481,6 +3482,7 @@ version = "0.2.32"
 dependencies = [
  "aes",
  "anyhow",
+ "api",
  "base64 0.22.1",
  "cbc",
  "futures",

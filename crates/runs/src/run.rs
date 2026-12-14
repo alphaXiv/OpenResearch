@@ -349,3 +349,102 @@ pub fn elapsed_ms(status: &str, start: i64, updated_at: i64, ended_at: Option<i6
     });
     end.saturating_sub(start).max(0)
 }
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ApiRun {
+    #[serde(flatten)]
+    pub run: Run,
+    project_id: String,
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
+    pub backend: serde_json::Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    command: Option<String>,
+    lost_reason: Option<String>,
+    notice_error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat_session_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_collection: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_collection_error: Option<String>,
+    monitor: Option<serde_json::Value>,
+    outcome: Option<RunOutcome>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct RunOutcome {
+    by: store::StopBy,
+    at: i64,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule: Option<serde_json::Value>,
+}
+
+impl ApiRun {
+    pub fn new(store: &Store, run: &StoredRun) -> Result<Self> {
+        let launch = store
+            .engine_run_state(&run.id)?
+            .filter(|_| compute::handle::is_engine_row(run))
+            .and_then(|state| state.launch);
+        let collection = store.log_collection(&run.id)?;
+        Ok(Self {
+            run: Run::new(store, run)?,
+            project_id: run.project_id.clone(),
+            backend: store::public_backend(&run.backend_json, launch.as_ref()),
+            command: Some(run.command.clone()).filter(|c| !c.is_empty()),
+            lost_reason: run
+                .result_markdown
+                .as_ref()
+                .filter(|_| run.status == "lost")
+                .map(|reason| {
+                    if reason == crate::reconcile::ABANDONED {
+                        "abandoned".into()
+                    } else {
+                        reason.clone()
+                    }
+                }),
+            notice_error: store.run_notice_error(&run.id)?,
+            chat_session_id: run.chat_session_id.clone(),
+            log_collection: collection
+                .as_ref()
+                .map(|(failed, _)| if *failed { "failed" } else { "pending" }.to_owned()),
+            log_collection_error: collection.and_then(|(_, error)| error),
+            monitor: run_monitor_summary(store, run),
+            outcome: run_outcome(store, run),
+        })
+    }
+}
+
+fn run_outcome(store: &Store, run: &StoredRun) -> Option<RunOutcome> {
+    if run.status != "cancelled" {
+        return None;
+    }
+    let stop = match store.run_stop(&run.id) {
+        Ok(stop) => stop?,
+        Err(error) => {
+            eprintln!("orx up: run {}: {error:#}", run.id);
+            return None;
+        }
+    };
+    Some(RunOutcome {
+        by: stop.by,
+        at: stop.at,
+        reason: stop.reason,
+        rule: stop.rule.map(|rule| match crate::rules::parse_rule(&rule) {
+            Ok(rule) => rule.shown(),
+            Err(_) => rule,
+        }),
+    })
+}
+
+fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<serde_json::Value> {
+    match crate::monitor::current(store, run) {
+        Ok(projection) => projection.map(|projection| projection.summary().clone()),
+        Err(error) => {
+            eprintln!("orx up: run {} monitor: {error:#}", run.id);
+            None
+        }
+    }
+}

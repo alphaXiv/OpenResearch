@@ -1,5 +1,6 @@
 use super::*;
 use command::{Agent, Command, Cx};
+use projects::view::{diff_view, DiffView};
 use schemars::JsonSchema;
 
 type Answer<T> = std::result::Result<T, ApiError>;
@@ -41,7 +42,7 @@ impl Command for ListExperiments {
 
     async fn handle(_: Cx, ProjectIdPath { id }: ProjectIdPath, (): ()) -> Answer<ExperimentList> {
         let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
+        let project = ::runs::resolve::resolve_project(&store, &id)?;
         let experiments = store.list_experiments_by_project(&project.id)?;
         Ok(ExperimentList {
             experiments,
@@ -92,7 +93,7 @@ impl Command for CreateExperiment {
         let state = cx.state;
         blocking_api(move || {
             let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             let _admission = state.admit_project(&project.id)?;
             let parent = match &req.parent {
                 Some(parent_id) => Some(store.get_local_experiment(parent_id)?.ok_or_else(|| {
@@ -393,7 +394,7 @@ impl Command for ListProjectRuns {
     ) -> Answer<ProjectRunList> {
         blocking_api(move || {
             let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             let titles: serde_json::Map<String, Value> = store
                 .list_experiments_by_project(&project.id)?
                 .into_iter()
@@ -695,24 +696,6 @@ impl Command for RunLogs {
     }
 }
 
-#[derive(Serialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct DiffView {
-    diff: String,
-    truncated: bool,
-    bytes_read: usize,
-    byte_limit: usize,
-}
-
-pub(super) fn diff_view(d: projects::git::DiffPayload) -> DiffView {
-    DiffView {
-        diff: d.diff,
-        truncated: d.truncated,
-        bytes_read: d.bytes_read,
-        byte_limit: projects::git::MAX_DIFF_BYTES,
-    }
-}
-
 pub(super) struct RunDiff;
 
 impl Command for RunDiff {
@@ -734,7 +717,7 @@ impl Command for RunDiff {
                 .clone()
                 .ok_or_else(|| bad_request("run has no commit to diff"))?;
             let exp = ::runs::resolve::resolve_experiment(&store, &run.experiment_id)?;
-            let project = local::resolve::resolve_project(&store, &exp.project_id)?;
+            let project = ::runs::resolve::resolve_project(&store, &exp.project_id)?;
             let base = match exp.parent_experiment_id {
                 Some(parent_id) => {
                     ::runs::resolve::resolve_experiment(&store, &parent_id)?.branch_name
@@ -764,7 +747,7 @@ impl Command for ExperimentDiff {
         blocking_api(move || {
             let store = Store::open()?;
             let exp = ::runs::resolve::resolve_experiment(&store, &id)?;
-            let project = local::resolve::resolve_project(&store, &exp.project_id)?;
+            let project = ::runs::resolve::resolve_project(&store, &exp.project_id)?;
             let base = match &exp.parent_experiment_id {
                 Some(parent_id) => {
                     ::runs::resolve::resolve_experiment(&store, parent_id)?.branch_name
@@ -811,7 +794,7 @@ impl Command for ExperimentCommits {
         blocking_api(move || {
             let store = Store::open()?;
             let exp = ::runs::resolve::resolve_experiment(&store, &id)?;
-            let project = local::resolve::resolve_project(&store, &exp.project_id)?;
+            let project = ::runs::resolve::resolve_project(&store, &exp.project_id)?;
             let repo = std::path::Path::new(&project.repo_path);
             let commits = match &exp.parent_experiment_id {
                 Some(pid) => {
@@ -867,7 +850,7 @@ impl Command for ExperimentCommitDiff {
         blocking_api(move || {
             let store = Store::open()?;
             let exp = ::runs::resolve::resolve_experiment(&store, &id)?;
-            let project = local::resolve::resolve_project(&store, &exp.project_id)?;
+            let project = ::runs::resolve::resolve_project(&store, &exp.project_id)?;
             let repo = std::path::Path::new(&project.repo_path);
             Ok(diff_view(projects::git::commit_diff(repo, &sha)?))
         })

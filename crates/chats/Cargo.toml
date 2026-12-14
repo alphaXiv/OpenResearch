@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 account = { path = "../account" }
 agents = { path = "../agents" }
+api = { path = "../api" }
 async-trait.workspace = true
 base64.workspace = true
 compute = { path = "../compute" }

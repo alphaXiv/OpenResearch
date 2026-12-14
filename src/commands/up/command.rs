@@ -34,11 +34,65 @@ impl Cx {
     pub(super) fn caller(&self) -> Result<super::caller::Caller, super::ApiError> {
         super::caller::Caller::from_headers(&self.headers)
     }
+}
 
-    pub(super) fn agent(&self) -> Result<&StoredChatSession, super::ApiError> {
-        self.agent
-            .as_ref()
-            .ok_or_else(|| super::ApiError(StatusCode::UNAUTHORIZED, "unknown agent token".into()))
+impl From<Cx> for chats::commands::Cx {
+    fn from(cx: Cx) -> Self {
+        Self {
+            chat: cx.state.chat.clone(),
+            swarm_coordinator: cx.state.swarm_coordinator.clone(),
+            agent: cx.agent,
+            app: std::sync::Arc::new(cx.state),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl chats::commands::App for AppState {
+    async fn catalog(&self) -> serde_json::Value {
+        super::harnesses_payload(self, &super::HarnessQuery::default()).await
+    }
+
+    fn reject_if_moving(&self) -> Result<(), super::ApiError> {
+        super::reject_if_moving(self)
+    }
+
+    fn reject_if_stopping(&self) -> Result<(), super::ApiError> {
+        super::reject_if_stopping(self)
+    }
+
+    fn admit_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
+        Ok(Box::new(AppState::admit_project(self, project_id)?))
+    }
+
+    async fn scratch_lock(&self) -> tokio::sync::OwnedMutexGuard<()> {
+        self.project_creation_lock.clone().lock_owned().await
+    }
+
+    async fn delete_unused_scratch(&self, project: store::LocalProject) {
+        let query = super::DeleteProjectQuery {
+            delete_artifacts: true,
+            only_unused_scratch: true,
+        };
+        match super::delete_project_inner(self.clone(), project.id.clone(), query).await {
+            Ok(deleted) if !deleted.ok => {}
+            Ok(deleted) => {
+                if let Some(Some(error)) = &deleted.artifacts_error {
+                    eprintln!("orx up: {error}");
+                }
+                if let Err(error) = std::fs::remove_dir_all(&project.repo_path) {
+                    eprintln!("orx up: could not remove {}: {error}", project.repo_path);
+                }
+            }
+            Err(error) => eprintln!(
+                "orx up: kept the scratch project {} after its last chat: {}",
+                project.id, error.1
+            ),
+        }
+    }
+
+    fn lit_sources(&self, names: Vec<String>) -> system::error::Result<Vec<String>> {
+        super::project_settings::lit_sources(names)
     }
 }
 
@@ -288,49 +342,49 @@ commands![
     super::AlphaXivFolders,
     super::AlphaXivMe,
     super::AlphaXivPapers,
-    super::swarm::AnswerSwarmQuestion,
+    chats::commands::swarm::AnswerSwarmQuestion,
     super::ApplyUpdate,
     super::runs::ArchiveExperiment,
-    super::CancelChatProjectMove,
+    chats::commands::CancelChatProjectMove,
     super::CancelOpenCodeSignIn,
-    super::CancelQueuedChat,
+    chats::commands::CancelQueuedChat,
     super::runs::CancelRun,
-    super::ChatActiveRuns,
-    super::ChatMessagesList,
-    super::ChatReport,
-    super::ChatReportModels,
-    super::ChatSessionExperiments,
-    super::ChatShownRuns,
-    super::ChatSubagent,
-    super::ChatSubmission,
-    super::ChatWorktree,
+    chats::commands::ChatActiveRuns,
+    chats::commands::ChatMessagesList,
+    chats::commands::ChatReport,
+    chats::commands::ChatReportModels,
+    chats::commands::ChatSessionExperiments,
+    chats::commands::ChatShownRuns,
+    chats::commands::ChatSubagent,
+    chats::commands::ChatSubmission,
+    chats::commands::ChatWorktree,
     super::CheckLocalModel,
     super::api_v2::ChooseFlag,
-    super::CitedChatMessage,
+    chats::commands::CitedChatMessage,
     super::api_v2::Cleanup,
     super::usage::ClearUsageLimit,
-    super::CompactChatSession,
+    chats::commands::CompactChatSession,
     super::CompileProjectLatex,
     super::CompleteOnboarding,
     super::api_v2::Compute,
     super::runs::ComputeBackends,
     super::compute_settings::ConfigureBackend,
     super::ConnectLocalModel,
-    super::swarm::ControlSwarm,
-    super::swarm::ControlSwarmCheckin,
+    chats::commands::swarm::ControlSwarm,
+    chats::commands::swarm::ControlSwarmCheckin,
     super::CreateAcpHarness,
     super::CreateAgentProfile,
-    super::CreateChatSession,
+    chats::commands::CreateChatSession,
     super::runs::CreateExperiment,
     super::CreateProject,
     super::compute_settings::CreateRemoteSession,
     super::api_v2::CreateRun,
     super::CreateScratchProject,
-    super::swarm::CreateSwarm,
+    chats::commands::swarm::CreateSwarm,
     super::DeleteAcpHarness,
     super::DeleteAgentProfile,
     super::DeleteArtifact,
-    super::DeleteChatSession,
+    chats::commands::DeleteChatSession,
     super::DeleteEnvVar,
     super::runs::DeleteExperiment,
     super::DeleteLatexTemplate,
@@ -342,7 +396,7 @@ commands![
     super::compute_settings::DisconnectRemoteSession,
     super::DiscoverLocalModels,
     super::announcement::DismissAnnouncement,
-    super::DismissShownRun,
+    chats::commands::DismissShownRun,
     super::EditAgent,
     super::EnableProjectGithub,
     super::api_v2::Estimate,
@@ -351,13 +405,13 @@ commands![
     super::runs::ExperimentDiff,
     super::api_v2::ExperimentStatus,
     super::FileManager,
-    super::ForkChatTurn,
+    chats::commands::ForkChatTurn,
     super::GetAbsoluteFile,
     super::announcement::GetAnnouncement,
     super::GetBugReportSettings,
     super::GetBuildNotes,
-    super::project_settings::GetChatLitSources,
-    super::GetChatSession,
+    chats::commands::GetChatLitSources,
+    chats::commands::GetChatSession,
     super::compute_settings::GetComputeSettings,
     super::GetDataDir,
     super::GetEnvSettings,
@@ -386,12 +440,12 @@ commands![
     super::compute_settings::GetRaySettings,
     super::compute_settings::GetRemoteSession,
     super::runs::GetRun,
-    super::swarm::GetSessionSwarm,
+    chats::commands::swarm::GetSessionSwarm,
     super::GetSkill,
     super::compute_settings::GetSlurmSettings,
     super::compute_settings::GetSshConfig,
     super::compute_settings::GetSshSettings,
-    super::swarm::GetSwarm,
+    chats::commands::swarm::GetSwarm,
     super::GetTelemetrySettings,
     super::compute_settings::GetTinkerSettings,
     super::GetUiState,
@@ -407,29 +461,29 @@ commands![
     super::HarnessSnapshot,
     super::Health,
     super::api_v2::Hosts,
-    super::ImportNativeChat,
+    chats::commands::ImportNativeChat,
     super::ImportOverleafSession,
     super::InitializeProjectGit,
     super::InstallCli,
     super::InstallGit,
-    super::InterruptChat,
+    chats::commands::InterruptChat,
     super::LatexEngine,
     super::LinkOverleaf,
     super::ListAcpHarnesses,
     super::ListAcpPresets,
     super::ListArtifacts,
-    super::ListChatSessions,
+    chats::commands::ListChatSessions,
     super::runs::ListExperiments,
     super::ListHarnesses,
     super::runs::ListInstances,
     super::ListLatexTemplates,
     super::ListLocalModels,
-    super::ListNativeChats,
+    chats::commands::ListNativeChats,
     super::ListOpenCodeIntegrations,
     super::ListOpenCodeProviders,
     super::ListProjectActivity,
     super::runs::ListProjectRuns,
-    super::swarm::ListProjectSwarms,
+    chats::commands::swarm::ListProjectSwarms,
     super::ListProjects,
     super::compute_settings::ListRemoteHosts,
     super::compute_settings::ListRemoteSessions,
@@ -440,17 +494,17 @@ commands![
     super::api_v2::Look,
     super::ManageArtifactFile,
     super::ManageProjectFile,
-    super::MarkChatReportRead,
-    super::swarm::MarkSwarmRead,
+    chats::commands::MarkChatReportRead,
+    chats::commands::swarm::MarkSwarmRead,
     super::api_v2::Milestone,
-    super::MoveChatToProject,
+    chats::commands::MoveChatToProject,
     super::OpenCodeSignInStatus,
     super::OpenProject,
     super::OpenProjectFile,
-    super::OpenSideChat,
+    chats::commands::OpenSideChat,
     super::OverleafRemoteStatus,
     super::PickProjectFolder,
-    super::swarm::PostSwarmMessage,
+    chats::commands::swarm::PostSwarmMessage,
     super::PrewarmStarterPrompts,
     super::ProjectCodeTree,
     super::ProjectGitStatus,
@@ -463,8 +517,8 @@ commands![
     super::compute_settings::ReconnectRemoteSession,
     super::usage::RecordAntigravityInvocation,
     super::RecordUiEvent,
-    super::RecoverChatTurn,
-    super::RefreshChatReport,
+    chats::commands::RecoverChatTurn,
+    chats::commands::RefreshChatReport,
     super::usage::RefreshUsage,
     super::compute_settings::RemoveComputeHost,
     super::RemoveFoundProvider,
@@ -474,10 +528,10 @@ commands![
     super::ReplaceOpenCodeKey,
     super::usage::ResetUsage,
     super::ResolvePaper,
-    super::RespondChat,
+    chats::commands::RespondChat,
     super::RestartAfterUpdate,
     super::api_v2::RetryHost,
-    super::RetryQueuedChat,
+    chats::commands::RetryQueuedChat,
     super::RevealArtifactFile,
     super::RevealProjectFile,
     super::api_v2::Revise,
@@ -485,23 +539,23 @@ commands![
     super::runs::RunEngineSettings,
     super::api_v2::RunLog,
     super::runs::RunLogs,
-    super::RunShellCommand,
+    chats::commands::RunShellCommand,
     super::runs::RunTensorboard,
     super::compute_settings::SaveSshConfig,
     super::compute_settings::SaveSshDefault,
     super::compute_settings::SaveSshSettings,
     super::search::Search,
     super::SearchPapers,
-    super::SelectChatBranch,
-    super::SendChatMessage,
+    chats::commands::SelectChatBranch,
+    chats::commands::SendChatMessage,
     super::SendOpenCodeSignInCode,
     super::SetAutoUpdate,
     super::SetBugReportSettings,
-    super::SetChatConfiguration,
-    super::SetChatLimitTimer,
-    super::project_settings::SetChatLitSources,
-    super::SetChatReportEnabled,
-    super::SetChatReportModel,
+    chats::commands::SetChatConfiguration,
+    chats::commands::SetChatLimitTimer,
+    chats::commands::SetChatLitSources,
+    chats::commands::SetChatReportEnabled,
+    chats::commands::SetChatReportModel,
     super::compute_settings::SetComputeDefault,
     super::SetDashboardLocale,
     super::SetDataDir,
@@ -532,13 +586,13 @@ commands![
     super::runs::SshServiceActiveRuns,
     super::StartOpenCodeSignIn,
     super::StartOverleafLive,
-    super::SteerQueuedChat,
-    super::StopAndArchiveChat,
-    super::StopBackgroundTask,
+    chats::commands::SteerQueuedChat,
+    chats::commands::StopAndArchiveChat,
+    chats::commands::StopBackgroundTask,
     super::StopOverleafLive,
-    super::swarm::SwitchMemberAgent,
+    chats::commands::swarm::SwitchMemberAgent,
     super::SyncOverleaf,
-    super::TakeOverChat,
+    chats::commands::TakeOverChat,
     super::TestAcpHarness,
     super::compute_settings::TrackioMetrics,
     super::compute_settings::TrackioPreflight,
@@ -546,7 +600,7 @@ commands![
     super::compute_settings::TrackioRunMetrics,
     super::UnlinkOverleaf,
     super::UpdateAcpHarness,
-    super::UpdateChatSession,
+    chats::commands::UpdateChatSession,
     super::runs::UpdateExperiment,
     super::UpdateProject,
     super::project_settings::UpdateProjectSettings,
@@ -560,40 +614,40 @@ commands![
     super::WriteProjectFile,
     ;
     tools:
-    super::agent_tools::Models,
-    super::agent_tools::Delegate,
-    super::agent_tools::Subscribe,
-    super::agent_tools::Unsubscribe,
-    super::agent_tools::Wait,
-    super::agent_tools::Status,
-    super::agent_tools::Read,
-    super::agent_tools::Chats,
-    super::agent_tools::Send,
-    super::agent_tools::Answer,
-    super::agent_tools::RequestEnv,
-    super::agent_tools::Cancel,
-    super::agent_tools::MemberSwarmRead,
-    super::agent_tools::SwarmPost,
-    super::agent_tools::SwarmReply,
-    super::agent_tools::SwarmStatus,
-    super::agent_tools::MemberSwarmWho,
-    super::agent_tools::MemberSwarmAsk,
-    super::agent_tools::MemberQuestionDedupe,
-    super::agent_tools::CompanionSwarmRead,
-    super::agent_tools::CompanionSwarmWho,
-    super::agent_tools::SwarmSteer,
-    super::agent_tools::SwarmSwapModel,
-    super::agent_tools::CompanionSwarmAsk,
-    super::agent_tools::QuestionDismiss,
-    super::agent_tools::MemberSwarmQuestions,
-    super::agent_tools::CompanionSwarmQuestions,
-    super::agent_tools::TriageQuestion,
-    super::agent_tools::CompanionQuestionDedupe,
-    super::agent_tools::ObserverSwarmRead,
-    super::agent_tools::ObserverSwarmWho,
-    super::agent_tools::ObserverSwarmQuestions,
-    super::agent_tools::ProposeSwarm,
-    super::agent_tools::ProposeInstructions,
+    chats::commands::tools::Models,
+    chats::commands::tools::Delegate,
+    chats::commands::tools::Subscribe,
+    chats::commands::tools::Unsubscribe,
+    chats::commands::tools::Wait,
+    chats::commands::tools::Status,
+    chats::commands::tools::Read,
+    chats::commands::tools::Chats,
+    chats::commands::tools::Send,
+    chats::commands::tools::Answer,
+    chats::commands::tools::RequestEnv,
+    chats::commands::tools::Cancel,
+    chats::commands::tools::MemberSwarmRead,
+    chats::commands::tools::SwarmPost,
+    chats::commands::tools::SwarmReply,
+    chats::commands::tools::SwarmStatus,
+    chats::commands::tools::MemberSwarmWho,
+    chats::commands::tools::MemberSwarmAsk,
+    chats::commands::tools::MemberQuestionDedupe,
+    chats::commands::tools::CompanionSwarmRead,
+    chats::commands::tools::CompanionSwarmWho,
+    chats::commands::tools::SwarmSteer,
+    chats::commands::tools::SwarmSwapModel,
+    chats::commands::tools::CompanionSwarmAsk,
+    chats::commands::tools::QuestionDismiss,
+    chats::commands::tools::MemberSwarmQuestions,
+    chats::commands::tools::CompanionSwarmQuestions,
+    chats::commands::tools::TriageQuestion,
+    chats::commands::tools::CompanionQuestionDedupe,
+    chats::commands::tools::ObserverSwarmRead,
+    chats::commands::tools::ObserverSwarmWho,
+    chats::commands::tools::ObserverSwarmQuestions,
+    chats::commands::tools::ProposeSwarm,
+    chats::commands::tools::ProposeInstructions,
 ];
 
 fn schema() -> serde_json::Value {

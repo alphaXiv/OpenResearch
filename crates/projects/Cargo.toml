@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 anyhow.workspace = true
+api = { path = "../api" }
 base64.workspace = true
 futures.workspace = true
 reqwest.workspace = true

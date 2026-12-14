@@ -538,7 +538,7 @@ impl Filter {
             ::runs::resolve::resolve_experiment(&store, id)?;
         }
         if let Some(id) = &self.project {
-            crate::local::resolve::resolve_project(&store, id)?;
+            ::runs::resolve::resolve_project(&store, id)?;
         }
         let rows = if let Some(id) = &self.run {
             store.get_run(id)?.into_iter().collect()

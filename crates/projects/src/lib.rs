@@ -12,6 +12,7 @@ pub mod overleaf_live;
 pub mod portable_git;
 pub mod skills;
 pub mod user_skills;
+pub mod view;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};

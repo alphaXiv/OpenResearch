@@ -24,7 +24,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     let experiment = runs::resolve::resolve_experiment(store, &args.exp_id)?;
     let settings = store.experiment_monitor_settings(&experiment.id)?;
     let plan = view::stored_plan(&experiment.id, settings.as_ref())?;
-    let project = crate::local::resolve::resolve_project(store, &experiment.project_id)?;
+    let project = ::runs::resolve::resolve_project(store, &experiment.project_id)?;
     let command =
         runs::experiments::effective_run_command(&experiment, project.run_command.as_deref())
             .ok_or_else(|| {

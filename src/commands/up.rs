@@ -33,10 +33,7 @@ use chats::ChatHost;
 use projects::overleaf::LinkedProject;
 use remote::gateway::RemoteSessionStatus;
 use remote::host::HostDescriptor;
-use store::{
-    is_terminal_status, SshHostTest, Store, StoredAgentSelection, StoredChatSession, StoredRun,
-    UiStateChanges,
-};
+use store::{is_terminal_status, SshHostTest, Store, StoredAgentSelection, UiStateChanges};
 use system::error::{anyhow, Context as _, Result};
 use system::now_ms;
 
@@ -55,13 +52,15 @@ mod project_settings;
 mod public_feed;
 pub(crate) mod runs;
 mod search;
-mod swarm;
 mod system_metrics;
 mod terminals;
 pub(crate) mod usage;
+use ::runs::run::ApiRun;
 use api::ErrorBody as _;
 use api::{bad_request, blocking_api, not_found, ApiError, OkReply, OK};
+use chats::commands::{chat_shown_runs_json, sidebar_row_json, sidebar_totals, SessionPath};
 use compute_settings::*;
+use projects::view::{resolve_checkout_root, session_checkout_root, ProjectView};
 
 pub async fn run(args: UpArgs) -> Result<()> {
     if args.app_window {
@@ -1250,107 +1249,6 @@ fn refused(err: system::error::Error) -> ApiError {
 
 type ApiResult = std::result::Result<Json<Value>, ApiError>;
 
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ApiRun {
-    #[serde(flatten)]
-    pub(crate) run: ::runs::run::Run,
-    project_id: String,
-    #[schemars(with = "Option<serde_json::Map<String, Value>>")]
-    pub(crate) backend: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    command: Option<String>,
-    lost_reason: Option<String>,
-    notice_error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    chat_session_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    log_collection: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    log_collection_error: Option<String>,
-    monitor: Option<Value>,
-    outcome: Option<RunOutcome>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
-pub(crate) struct RunOutcome {
-    by: store::StopBy,
-    at: i64,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    reason: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rule: Option<Value>,
-}
-
-impl ApiRun {
-    fn new(store: &Store, run: &StoredRun) -> Result<Self> {
-        let launch = store
-            .engine_run_state(&run.id)?
-            .filter(|_| compute::handle::is_engine_row(run))
-            .and_then(|state| state.launch);
-        let collection = store.log_collection(&run.id)?;
-        Ok(Self {
-            run: ::runs::run::Run::new(store, run)?,
-            project_id: run.project_id.clone(),
-            backend: store::public_backend(&run.backend_json, launch.as_ref()),
-            command: Some(run.command.clone()).filter(|c| !c.is_empty()),
-            lost_reason: run
-                .result_markdown
-                .as_ref()
-                .filter(|_| run.status == "lost")
-                .map(|reason| {
-                    if reason == ::runs::reconcile::ABANDONED {
-                        "abandoned".into()
-                    } else {
-                        reason.clone()
-                    }
-                }),
-            notice_error: store.run_notice_error(&run.id)?,
-            chat_session_id: run.chat_session_id.clone(),
-            log_collection: collection
-                .as_ref()
-                .map(|(failed, _)| if *failed { "failed" } else { "pending" }.to_owned()),
-            log_collection_error: collection.and_then(|(_, error)| error),
-            monitor: run_monitor_summary(store, run),
-            outcome: run_outcome(store, run),
-        })
-    }
-}
-
-fn run_outcome(store: &Store, run: &StoredRun) -> Option<RunOutcome> {
-    if run.status != "cancelled" {
-        return None;
-    }
-    let stop = match store.run_stop(&run.id) {
-        Ok(stop) => stop?,
-        Err(error) => {
-            eprintln!("orx up: run {}: {error:#}", run.id);
-            return None;
-        }
-    };
-    Some(RunOutcome {
-        by: stop.by,
-        at: stop.at,
-        reason: stop.reason,
-        rule: stop
-            .rule
-            .map(|rule| match ::runs::rules::parse_rule(&rule) {
-                Ok(rule) => rule.shown(),
-                Err(_) => rule,
-            }),
-    })
-}
-
-fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Value> {
-    match ::runs::monitor::current(store, run) {
-        Ok(projection) => projection.map(|projection| projection.summary().clone()),
-        Err(error) => {
-            eprintln!("orx up: run {} monitor: {error:#}", run.id);
-            None
-        }
-    }
-}
-
 struct Health;
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -2134,36 +2032,6 @@ fn project_json(p: &store::LocalProject) -> Value {
 
 pub(crate) struct ListProjects;
 
-#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ProjectView {
-    #[serde(flatten)]
-    pub(crate) project: store::LocalProject,
-    artifacts_dir: String,
-    files_dir: String,
-    path: String,
-    github_enabled: bool,
-    scratch: bool,
-    unnamed: bool,
-    github_url: Option<String>,
-}
-
-impl ProjectView {
-    pub(crate) fn of(project: store::LocalProject) -> Self {
-        let dir = projects::files::files_dir_display(&project);
-        Self {
-            artifacts_dir: dir.clone(),
-            files_dir: dir,
-            path: project.repo_path.clone(),
-            github_enabled: project.github_enabled(),
-            scratch: project.is_scratch(),
-            unnamed: project.is_unnamed_scratch(),
-            github_url: project.github_url(),
-            project,
-        }
-    }
-}
-
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 pub(crate) struct ProjectList {
     pub(crate) projects: Vec<ProjectView>,
@@ -2637,7 +2505,7 @@ impl command::Command for GetProject {
         ProjectIdPath { id }: ProjectIdPath,
         (): (),
     ) -> std::result::Result<ProjectOutput, ApiError> {
-        let project = local::resolve::resolve_project(&Store::open()?, &id)?;
+        let project = ::runs::resolve::resolve_project(&Store::open()?, &id)?;
         Ok(ProjectOutput {
             project: ProjectView::of(project),
         })
@@ -2673,100 +2541,6 @@ impl command::Command for CreateScratchProject {
         Ok(ProjectOutput {
             project: ProjectView::of(project),
         })
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct ChatProjectReq {
-    name: String,
-    path: String,
-    project: Option<String>,
-    scratch: Option<bool>,
-    proposal: Option<String>,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(untagged)]
-enum ChatProjectMove {
-    Moved {
-        project: Box<ProjectView>,
-        pending: bool,
-    },
-    Pending {
-        pending: bool,
-    },
-}
-
-struct MoveChatToProject;
-
-impl command::Command for MoveChatToProject {
-    const NAME: &'static str = "chats.moveToProject";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/project";
-    type Path = SessionPath;
-    type Input = ChatProjectReq;
-    type Output = ChatProjectMove;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: ChatProjectReq,
-    ) -> std::result::Result<ChatProjectMove, ApiError> {
-        let state = cx.state;
-        reject_if_moving(&state)?;
-        let moved = state
-            .chat
-            .move_to_new_project(
-                &id,
-                &req.name,
-                &req.path,
-                req.project.as_deref().zip(req.scratch),
-                req.proposal.as_deref(),
-            )
-            .await
-            .map_err(bad_request)?;
-        Ok(match moved {
-            Some(project) => ChatProjectMove::Moved {
-                project: Box::new(ProjectView::of(project)),
-                pending: false,
-            },
-            None => ChatProjectMove::Pending { pending: true },
-        })
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct CancelChatProjectMoveQ {
-    requested_at: Option<i64>,
-}
-
-struct CancelChatProjectMove;
-
-impl command::Command for CancelChatProjectMove {
-    const NAME: &'static str = "chats.cancelProjectMove";
-    const METHOD: Option<Method> = Some(Method::DELETE);
-    const PATH: &'static str = "/api/chat/sessions/{id}/project";
-    type Path = SessionPath;
-    type Input = CancelChatProjectMoveQ;
-    type Output = OkReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        q: CancelChatProjectMoveQ,
-    ) -> std::result::Result<OkReply, ApiError> {
-        let state = cx.state;
-        if !state.chat.cancel_project_move(&id, q.requested_at).await? {
-            return Err(bad_request(
-                "No move is waiting for this chat; it may have started or been replaced.",
-            ));
-        }
-        Ok(OK)
     }
 }
 
@@ -2890,7 +2664,7 @@ impl command::Command for ProjectGitStatus {
     ) -> std::result::Result<ProjectGit, ApiError> {
         let github_status = projects::github::status().await;
         tokio::task::spawn_blocking(move || {
-            let project = local::resolve::resolve_project(&Store::open()?, &id)?;
+            let project = ::runs::resolve::resolve_project(&Store::open()?, &id)?;
             Ok(project_git(&project, github_status))
         })
         .await
@@ -2922,7 +2696,7 @@ impl command::Command for InitializeProjectGit {
         let github_status = projects::github::status().await;
         tokio::task::spawn_blocking(move || {
             let store = Store::open()?;
-            let mut project = local::resolve::resolve_project(&store, &id)?;
+            let mut project = ::runs::resolve::resolve_project(&store, &id)?;
             let path = std::path::Path::new(&project.repo_path);
             projects::git::initialize_repository(path)?;
             projects::git::validate_project_repository(path)?;
@@ -3091,7 +2865,7 @@ impl command::Command for EnableProjectGithub {
         let _admission = state.admit_project(&id)?;
         let _lock = project_publication_lock(&state, &id).await;
         let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
+        let project = ::runs::resolve::resolve_project(&store, &id)?;
         let organization = req
             .organization
             .as_deref()
@@ -3127,7 +2901,7 @@ impl command::Command for DisableProjectGithub {
         let _admission = state.admit_project(&id)?;
         let _lock = project_publication_lock(&state, &id).await;
         let store = Store::open()?;
-        let mut project = local::resolve::resolve_project(&store, &id)?;
+        let mut project = ::runs::resolve::resolve_project(&store, &id)?;
         store.set_project_github_sync(&project.id, false)?;
         project.github_sync_enabled = false;
         let github_status = projects::github::status().await;
@@ -3157,7 +2931,7 @@ impl command::Command for PushProjectGithub {
         let state = cx.state;
         let _admission = state.admit_project(&id)?;
         let _lock = project_publication_lock(&state, &id).await;
-        let project = local::resolve::resolve_project(&Store::open()?, &id)?;
+        let project = ::runs::resolve::resolve_project(&Store::open()?, &id)?;
         let project_for_push = project.clone();
         let github_status = projects::github::status().await;
         let git = tokio::task::spawn_blocking(move || -> Result<ProjectGit> {
@@ -3172,6 +2946,10 @@ impl command::Command for PushProjectGithub {
             git,
         })
     }
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -3204,7 +2982,7 @@ async fn share_project(
     Path(id): Path<String>,
     Json(mut req): Json<ShareProjectReq>,
 ) -> std::result::Result<axum::response::Response, ApiError> {
-    let project = local::resolve::resolve_project(&Store::open()?, &id)?;
+    let project = ::runs::resolve::resolve_project(&Store::open()?, &id)?;
     let admission = state.admit_project(&project.id)?;
     if req.save {
         let out = req
@@ -3300,7 +3078,7 @@ async fn publish_project_link(
     Json(req): Json<ShareProjectReq>,
 ) -> std::result::Result<Response, ApiError> {
     let creds = openresearch_credentials().await?;
-    let project = local::resolve::resolve_project(&Store::open()?, &id)?;
+    let project = ::runs::resolve::resolve_project(&Store::open()?, &id)?;
     let id = project.id.clone();
     let admission = state.admit_project(&id)?;
     run_operation(
@@ -3815,7 +3593,7 @@ impl command::Command for OpenProject {
     ) -> std::result::Result<ProjectOutput, ApiError> {
         let store = Store::open()?;
         store.touch_local_project(&id)?;
-        let project = local::resolve::resolve_project(&store, &id)?;
+        let project = ::runs::resolve::resolve_project(&store, &id)?;
         Ok(ProjectOutput {
             project: ProjectView::of(project),
         })
@@ -3894,7 +3672,7 @@ impl command::Command for UpdateProject {
         req: UpdateProjectReq,
     ) -> std::result::Result<ProjectOutput, ApiError> {
         let store = Store::open()?;
-        let id = local::resolve::resolve_project(&store, &id)?.id;
+        let id = ::runs::resolve::resolve_project(&store, &id)?.id;
         let _admission = cx.state.admit_project(&id)?;
         if req.name.is_none() && req.run_command.is_none() && req.icon.is_none() {
             return Err(bad_request(
@@ -3918,7 +3696,7 @@ impl command::Command for UpdateProject {
             run_command,
             req.icon.as_ref().map(Option::as_ref),
         )?;
-        let project = local::resolve::resolve_project(&store, &id)?;
+        let project = ::runs::resolve::resolve_project(&store, &id)?;
         Ok(ProjectOutput {
             project: ProjectView::of(project),
         })
@@ -3977,7 +3755,7 @@ async fn delete_project_inner(
         .ok_or_else(|| bad_request("project has an operation or deletion in progress"))?;
     reject_if_moving(&state)?;
     let store = Store::open()?;
-    let project = local::resolve::resolve_project(&store, &id)?;
+    let project = ::runs::resolve::resolve_project(&store, &id)?;
     if query.only_unused_scratch
         && (!project.is_unnamed_scratch() || !store.list_chat_sessions_by_project(&id)?.is_empty())
     {
@@ -4301,7 +4079,7 @@ impl command::Command for ProjectStarterPrompts {
         let state = cx.state;
         let (project, experiment_count) = tokio::task::spawn_blocking(move || {
             let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             let experiment_count = store.list_experiments_by_project(&project.id)?.len();
             Ok::<_, ApiError>((project, experiment_count))
         })
@@ -4363,7 +4141,7 @@ impl command::Command for ProjectWorkingTree {
     ) -> std::result::Result<WorkingTree, ApiError> {
         blocking_api(move || {
             let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             let repo = std::path::Path::new(&project.repo_path);
             let (branch, payload) = projects::git::working_tree_diff(repo)?;
             let experiment_id = match &branch {
@@ -4385,106 +4163,7 @@ impl command::Command for ProjectWorkingTree {
     }
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct WorktreeChanges {
-    #[schemars(schema_with = "system::schema::always_true")]
-    exists: bool,
-    branch: Option<String>,
-    baseline_branch: String,
-    base_sha: String,
-    files: Vec<projects::git::ChangedFile>,
-    diff: runs::DiffView,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(untagged)]
-enum SessionWorktree {
-    Found(Box<WorktreeChanges>),
-    Missing {
-        #[schemars(schema_with = "system::schema::always_false")]
-        exists: bool,
-    },
-}
-
-struct ChatWorktree;
-
-impl command::Command for ChatWorktree {
-    const NAME: &'static str = "chats.worktree";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}/worktree";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = SessionWorktree;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<SessionWorktree, ApiError> {
-        blocking_api(move || {
-            let store = Store::open()?;
-            let session = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            let project = local::resolve::resolve_project(&store, &session.project_id)?;
-            let (root, root_kind) = resolve_checkout_root(&store, &project, Some(&id))?;
-            if root_kind != "worktree" {
-                return Ok(SessionWorktree::Missing { exists: false });
-            }
-            let branch = projects::git::current_branch(&root);
-            let baseline = &project.baseline_branch;
-            let base = projects::git::merge_base(&root, baseline, "HEAD")?
-                .unwrap_or_else(|| "HEAD".to_string());
-            let files = projects::git::changed_files(&root, &base)?;
-            let payload = projects::git::working_tree_diff_against(&root, Some(&base))?;
-            Ok(SessionWorktree::Found(Box::new(WorktreeChanges {
-                exists: true,
-                branch,
-                baseline_branch: baseline.clone(),
-                base_sha: base,
-                files,
-                diff: runs::diff_view(payload),
-            })))
-        })
-        .await
-    }
-}
-
 const FILE_READ_LIMIT: u64 = 512 * 1024;
-
-fn resolve_checkout_root(
-    store: &Store,
-    project: &store::LocalProject,
-    session_id: Option<&str>,
-) -> std::result::Result<(std::path::PathBuf, &'static str), ApiError> {
-    let session_id = session_id.map(str::trim).filter(|s| !s.is_empty());
-    let worktree = match session_id {
-        Some(s) => {
-            let session = store
-                .get_chat_session(s)?
-                .filter(|sess| sess.project_id == project.id)
-                .ok_or_else(|| not_found("chat session"))?;
-            let dir = projects::git::existing_session_worktree_path(store, project, &session.id)?;
-            match system::paths::canonicalize(&dir) {
-                Ok(p) => Some(p),
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-                Err(e) => return Err(ApiError::from(anyhow!("session worktree unavailable: {e}"))),
-            }
-        }
-        None => None,
-    };
-    match worktree {
-        Some(r) => Ok((r, "worktree")),
-        None => Ok((
-            system::paths::canonicalize(&project.repo_path)
-                .map_err(|e| ApiError::from(anyhow!("repo clone unavailable: {e}")))?,
-            "clone",
-        )),
-    }
-}
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -4523,7 +4202,7 @@ impl command::Command for ProjectCodeTree {
     ) -> std::result::Result<CodeTree, ApiError> {
         blocking_api(move || {
             let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
             let session_id = q
                 .session_id
@@ -4715,7 +4394,7 @@ impl command::Command for GetProjectFile {
             let (rel, rel_path) = validated_project_file_path(&q.path)?;
 
             let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             let presentation = projects::files::presentation_for_path(&rel);
             let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
             if let Some(name) = ref_name {
@@ -5073,7 +4752,7 @@ impl command::Command for ManageProjectFile {
         reject_if_moving(&cx.state)?;
         blocking_api(move || {
             let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             let (root, root_kind) =
                 resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
             if req.session_id.is_some() && root_kind == "clone" {
@@ -5123,7 +4802,7 @@ impl command::Command for WriteProjectFile {
                 return Err(bad_request("not an editable text file").into());
             }
             let store = Store::open().map_err(ApiError::from)?;
-            let project = local::resolve::resolve_project(&store, &id).map_err(ApiError::from)?;
+            let project = ::runs::resolve::resolve_project(&store, &id).map_err(ApiError::from)?;
             let (root, root_kind) =
                 resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
             if req.session_id.is_some() && root_kind == "clone" {
@@ -5194,7 +4873,7 @@ fn confined_checkout_file(
         return Err(bad_request(format!("cannot {verb} files under .git")));
     }
     let store = Store::open()?;
-    let project = local::resolve::resolve_project(&store, id)?;
+    let project = ::runs::resolve::resolve_project(&store, id)?;
     let (root, _) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
     let full = match system::paths::canonicalize(root.join(&rel_path)) {
         Ok(p) => p,
@@ -5256,7 +4935,7 @@ impl command::Command for RevealProjectFile {
         blocking_api(move || {
             let full = if req.path == "." {
                 let store = Store::open()?;
-                let project = local::resolve::resolve_project(&store, &id)?;
+                let project = ::runs::resolve::resolve_project(&store, &id)?;
                 resolve_checkout_root(&store, &project, req.session_id.as_deref())?.0
             } else {
                 confined_checkout_file(&id, &req, "reveal")?
@@ -5956,7 +5635,7 @@ fn resolve_project_tex(
         return Err(bad_request("not a .tex file"));
     }
     let store = Store::open()?;
-    let project = local::resolve::resolve_project(&store, id)?;
+    let project = ::runs::resolve::resolve_project(&store, id)?;
     let (root, root_kind) = resolve_checkout_root(&store, &project, session_id)?;
     if session_id.is_some() && root_kind == "clone" {
         return Err(bad_request(
@@ -6057,7 +5736,7 @@ async fn project_raw_file(
     let source = tokio::task::spawn_blocking(move || {
         let (rel, rel_path) = validated_project_file_path(&q.path)?;
         let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
+        let project = ::runs::resolve::resolve_project(&store, &id)?;
         let ref_name = q.r#ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
         if let Some(name) = ref_name {
             let (root, _) = resolve_checkout_root(&store, &project, None)?;
@@ -6287,7 +5966,7 @@ impl command::Command for ListArtifacts {
         blocking_api(move || {
             let _admission = cx.state.admit_project(&id)?;
             let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             projects::files::list(&project).map_err(ApiError::from)
         })
         .await
@@ -6312,7 +5991,7 @@ impl command::Command for ManageArtifactFile {
         blocking_api(move || {
             let _admission = cx.state.admit_project(&id)?;
             let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             let root = projects::files::ensure_dir(&project)?;
             let path =
                 manage_local_file(&root, &req.path, req.action, req.new_name.as_deref(), false)?;
@@ -6350,7 +6029,7 @@ impl command::Command for RevealArtifactFile {
         blocking_api(move || {
             let _admission = cx.state.admit_project(&id)?;
             let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             let full = projects::files::file_path(&project, &req.path)
                 .map_err(|e| ApiError::from(anyhow!("could not resolve artifact: {e}")))?;
             crate::editors::reveal_in_file_manager(&full)
@@ -6379,7 +6058,7 @@ impl command::Command for DeleteArtifact {
         blocking_api(move || {
             let _admission = cx.state.admit_project(&id)?;
             let store = Store::open()?;
-            let project = local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             projects::files::delete_entry(&project, &q.path)?;
             Ok(Done { ok: true })
         })
@@ -6395,7 +6074,7 @@ async fn serve_artifact(
 ) -> std::result::Result<Response, ApiError> {
     let (type_path, file) = tokio::task::spawn_blocking(move || {
         let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &id)?;
+        let project = ::runs::resolve::resolve_project(&store, &id)?;
         let path = projects::files::file_path(&project, &q.path).map_err(|_| not_found("file"))?;
         let file = std::fs::File::open(&path).map_err(|_| not_found("file"))?;
         let metadata = file
@@ -6963,23 +6642,6 @@ struct SetEnvVarReq {
     project_id: Option<String>,
 }
 
-fn valid_env_key(key: &str) -> bool {
-    !key.is_empty()
-        && !key.starts_with(|c: char| c.is_ascii_digit())
-        && key.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-}
-
-pub(super) fn env_key_error(key: &str) -> Option<String> {
-    if !valid_env_key(key) {
-        return Some(format!(
-            "{key} is not a variable name: use letters, digits or _, not starting with a digit."
-        ));
-    }
-    system::shell_env::IMPORTED.contains(&key).then(|| {
-        format!("{key} is reserved by OpenResearch. To change it, set {key} in your shell and restart OpenResearch.")
-    })
-}
-
 struct SetEnvVar;
 
 impl command::Command for SetEnvVar {
@@ -6999,7 +6661,7 @@ impl command::Command for SetEnvVar {
     ) -> std::result::Result<EnvSettings, ApiError> {
         let state = cx.state;
         let key = req.key.trim().to_string();
-        if let Some(error) = env_key_error(&key) {
+        if let Some(error) = system::shell_env::env_key_error(&key) {
             return Err(bad_request(error));
         }
         let value = req.value.map(|value| value.trim().to_string());
@@ -7016,7 +6678,7 @@ impl command::Command for SetEnvVar {
                 let store = Store::open()?;
                 let project = req.project_id.as_deref();
                 if let Some(project) = project {
-                    local::resolve::resolve_project(&store, project)?;
+                    ::runs::resolve::resolve_project(&store, project)?;
                 }
                 let saved = match project {
                     Some(project) => store.project_env(project)?.iter().any(|var| var.key == key),
@@ -7068,7 +6730,7 @@ impl command::Command for DeleteEnvVar {
         scope: EnvQuery,
     ) -> std::result::Result<EnvSettings, ApiError> {
         let state = cx.state;
-        if !valid_env_key(&key) {
+        if !system::shell_env::valid_env_key(&key) {
             return Err(bad_request("invalid key"));
         }
 
@@ -8562,7 +8224,7 @@ impl command::Command for GetProjectUiState {
         tokio::task::spawn_blocking(
             move || -> std::result::Result<Option<WorkspaceState>, ApiError> {
                 let store = Store::open()?;
-                local::resolve::resolve_project(&store, &id)?;
+                ::runs::resolve::resolve_project(&store, &id)?;
                 Ok(store.project_workspace_state(&id)?)
             },
         )
@@ -8592,7 +8254,7 @@ impl command::Command for SetProjectUiState {
         tokio::task::spawn_blocking(move || -> std::result::Result<WorkspaceState, ApiError> {
             let store = Store::open()?;
             if !store.set_project_workspace_state(&id, &workspace)? {
-                local::resolve::resolve_project(&store, &id)?;
+                ::runs::resolve::resolve_project(&store, &id)?;
                 return Err(not_found("project"));
             }
             Ok(workspace)
@@ -9603,7 +9265,7 @@ impl command::Command for CloseProjectTerminal {
 
 fn project_terminal_root(project_id: &str, session_id: Option<&str>) -> Result<std::path::PathBuf> {
     let store = Store::open()?;
-    let project = local::resolve::resolve_project(&store, project_id)?;
+    let project = ::runs::resolve::resolve_project(&store, project_id)?;
     let session_id = session_id.map(str::trim).filter(|s| !s.is_empty());
     let root = match session_id {
         Some(session_id) => {
@@ -9616,20 +9278,6 @@ fn project_terminal_root(project_id: &str, session_id: Option<&str>) -> Result<s
         None => resolve_checkout_root(&store, &project, None).map(|(root, _)| root),
     };
     root.map_err(|ApiError(_, message)| anyhow!(message))
-}
-
-fn session_checkout_root(
-    store: &Store,
-    project: &store::LocalProject,
-    session_id: &str,
-) -> std::result::Result<std::path::PathBuf, ApiError> {
-    match projects::git::ensure_session_worktree(store, project, session_id) {
-        Ok(dir) => Ok(system::paths::canonicalize(&dir).unwrap_or(dir)),
-        Err(error) => {
-            eprintln!("orx up: session worktree unavailable, using the clone: {error}");
-            resolve_checkout_root(store, project, Some(session_id)).map(|(root, _)| root)
-        }
-    }
 }
 
 pub(crate) async fn openresearch_login(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
@@ -11861,84 +11509,6 @@ impl Drop for FillGuard {
     }
 }
 
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct SessionsQuery {
-    project_id: Option<String>,
-    scope: Option<String>,
-    archived: Option<bool>,
-    before_updated_at: Option<i64>,
-    before_id: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct LastTurn {
-    state: String,
-    started_at: i64,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    error_kind: Option<String>,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    error: Option<String>,
-}
-
-#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SidebarSession {
-    #[serde(flatten)]
-    session: chats::ChatSessionView,
-    #[schemars(schema_with = "system::schema::nullable::<chats::Background>")]
-    background: Value,
-    awaiting_input: bool,
-    #[schemars(schema_with = "system::schema::nullable::<LastTurn>")]
-    last_turn: Option<LastTurn>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[schemars(with = "Option<ApiRun>")]
-    last_run: Option<Option<ApiRun>>,
-}
-
-fn sidebar_session_json(
-    store: &Store,
-    session: &StoredChatSession,
-    busy: bool,
-    background: Option<&Value>,
-    catalog: &Value,
-) -> Result<SidebarSession> {
-    let mut view = chats::session_json_with(Some(store), session, busy);
-    chats::project_model(&mut view, session, catalog);
-    Ok(SidebarSession {
-        session: view,
-        background: background.cloned().unwrap_or(Value::Null),
-        awaiting_input: store.chat_session_awaiting_input(&session.id, busy)?,
-        last_turn: store.latest_chat_turn(&session.id)?.map(|turn| LastTurn {
-            state: turn.state,
-            started_at: turn.created_at,
-            error_kind: turn.error_kind,
-            error: turn.error_message,
-        }),
-        last_run: None,
-    })
-}
-
-fn sidebar_row_json(
-    store: &Store,
-    session: &StoredChatSession,
-    busy: bool,
-    background: Option<&Value>,
-    catalog: &Value,
-) -> Result<SidebarSession> {
-    let mut row = sidebar_session_json(store, session, busy, background, catalog)?;
-    row.last_run = Some(last_run_json(store, &session.id)?);
-    Ok(row)
-}
-
-fn sidebar_totals(store: &Store) -> Result<crate::ui_event::SidebarTotals> {
-    Ok(crate::ui_event::SidebarTotals {
-        active: store.count_sidebar_chat_sessions(Some(false))?,
-        archived: store.count_sidebar_chat_sessions(Some(true))?,
-    })
-}
-
 fn sidebar_change(event: &UiEvent) -> Option<String> {
     match event {
         UiEvent::ChatSession { session } => Some(session.id.clone()),
@@ -12099,370 +11669,6 @@ async fn publish_sidebar_rows(
     }
 }
 
-fn last_run_json(store: &Store, session_id: &str) -> Result<Option<ApiRun>> {
-    let Some(run) = store.latest_chat_run(session_id)? else {
-        return Ok(None);
-    };
-    Ok(match ApiRun::new(store, &run) {
-        Ok(run) => Some(run),
-        Err(error) => {
-            eprintln!(
-                "orx up: could not show run {} on chat {session_id}'s card: {error:#}",
-                run.id
-            );
-            None
-        }
-    })
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct ChatActiveRun {
-    session_id: String,
-    run: ApiRun,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    experiment_name: Option<String>,
-}
-
-fn chat_active_runs_json(store: &Store) -> Result<Vec<ChatActiveRun>> {
-    let mut rows = Vec::new();
-    for (session_id, run) in store.chat_active_runs()? {
-        let experiment_name = store
-            .get_local_experiment(&run.experiment_id)?
-            .map(|experiment| experiment.display_name().to_string());
-        rows.push(ChatActiveRun {
-            session_id,
-            run: ApiRun::new(store, &run)?,
-            experiment_name,
-        });
-    }
-    Ok(rows)
-}
-
-struct ChatActiveRuns;
-
-impl command::Command for ChatActiveRuns {
-    const NAME: &'static str = "chats.activeRuns";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/active-runs";
-    type Path = ();
-    type Input = ();
-    type Output = Vec<ChatActiveRun>;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        (): (),
-        (): (),
-    ) -> std::result::Result<Vec<ChatActiveRun>, ApiError> {
-        Ok(chat_active_runs_json(&Store::open()?)?)
-    }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct ChatShownRun {
-    session_id: String,
-    run: ApiRun,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    experiment_name: Option<String>,
-    experiment_slug: String,
-    run_no: i64,
-    run_count: i64,
-    #[schemars(schema_with = "system::schema::nullable::<::runs::watch::ChatWatchSummary>")]
-    watch: Option<::runs::watch::ChatWatchSummary>,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct ChatShownRunList {
-    runs: Vec<ChatShownRun>,
-    failed_sessions: std::collections::BTreeSet<String>,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(untagged)]
-enum ShownRuns {
-    Runs(Vec<ChatShownRun>),
-    WithFailures(ChatShownRunList),
-}
-
-fn chat_shown_runs_json(store: &Store) -> Result<ChatShownRunList> {
-    let mut failed_sessions = std::collections::BTreeSet::new();
-    let mut watched = std::collections::HashMap::new();
-    let mut runs = Vec::new();
-    for item in store.chat_shown_runs()? {
-        let run = match ApiRun::new(store, &item.run) {
-            Ok(run) => run,
-            Err(error) => {
-                eprintln!(
-                    "orx up: could not show run {} above the composer: {error:#}",
-                    item.run.id
-                );
-                failed_sessions.insert(item.session_id);
-                continue;
-            }
-        };
-        runs.push(ChatShownRun {
-            session_id: item.session_id,
-            run,
-            experiment_name: item.experiment_name,
-            experiment_slug: item.experiment_slug,
-            run_no: item.run_no,
-            run_count: item.run_count,
-            watch: None,
-        });
-    }
-    for row in &mut runs {
-        let watch = watched.entry(row.session_id.clone()).or_insert_with(|| {
-            ::runs::watch::chat_summary(store, &row.session_id).unwrap_or_else(|error| {
-                eprintln!(
-                    "orx up: could not read chat {}'s watcher summary: {error:#}",
-                    row.session_id
-                );
-                None
-            })
-        });
-        row.watch = watch.clone();
-    }
-    Ok(ChatShownRunList {
-        runs,
-        failed_sessions,
-    })
-}
-
-#[derive(Default, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct ChatShownRunsQuery {
-    #[serde(default)]
-    include_failures: bool,
-}
-
-struct ChatShownRuns;
-
-impl command::Command for ChatShownRuns {
-    const NAME: &'static str = "chats.shownRuns";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/shown-runs";
-    type Path = ();
-    type Input = ChatShownRunsQuery;
-    type Output = ShownRuns;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        (): (),
-        query: ChatShownRunsQuery,
-    ) -> std::result::Result<ShownRuns, ApiError> {
-        blocking_api(move || {
-            let projection = chat_shown_runs_json(&Store::open()?)?;
-            Ok(if query.include_failures {
-                ShownRuns::WithFailures(projection)
-            } else {
-                ShownRuns::Runs(projection.runs)
-            })
-        })
-        .await
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct ShownRunPath {
-    id: String,
-    run_id: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct Dismissed {
-    dismissed: bool,
-}
-
-struct DismissShownRun;
-
-impl command::Command for DismissShownRun {
-    const NAME: &'static str = "chats.dismissShownRun";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/shown-runs/{run_id}/dismiss";
-    type Path = ShownRunPath;
-    type Input = ();
-    type Output = Dismissed;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        ShownRunPath {
-            id: session_id,
-            run_id,
-        }: ShownRunPath,
-        (): (),
-    ) -> std::result::Result<Dismissed, ApiError> {
-        blocking_api(move || {
-            let store = Store::open()?;
-            if store.get_chat_session(&session_id)?.is_none() {
-                return Err(not_found("chat"));
-            }
-            ::runs::resolve::resolve_run(&store, &run_id)?;
-            match store.dismiss_chat_run(&session_id, &run_id)? {
-                store::RunDismissal::Dismissed => Ok(Dismissed { dismissed: true }),
-                store::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
-                store::RunDismissal::Refused(reason) => {
-                    Err(ApiError(StatusCode::CONFLICT, reason.into()))
-                }
-            }
-        })
-        .await
-    }
-}
-
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
-pub(crate) struct SessionPath {
-    pub(crate) id: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct SessionReply {
-    session: chats::ChatSessionView,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct SidebarCursor {
-    updated_at: i64,
-    id: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(untagged)]
-enum ChatSessionList {
-    Sidebar {
-        sessions: Vec<SidebarSession>,
-        #[schemars(schema_with = "system::schema::nullable::<SidebarCursor>")]
-        next: Option<SidebarCursor>,
-        total: i64,
-        totals: crate::ui_event::SidebarTotals,
-    },
-    Sessions {
-        sessions: Vec<SidebarSession>,
-    },
-}
-
-struct ListChatSessions;
-
-impl command::Command for ListChatSessions {
-    const NAME: &'static str = "chats.list";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions";
-    type Path = ();
-    type Input = SessionsQuery;
-    type Output = ChatSessionList;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        (): (),
-        q: SessionsQuery,
-    ) -> std::result::Result<ChatSessionList, ApiError> {
-        let state = cx.state;
-        let catalog = state
-            .harnesses
-            .lock()
-            .await
-            .as_ref()
-            .map(|(_, catalog)| catalog.clone())
-            .unwrap_or(Value::Null);
-        let store = Store::open()?;
-        if q.scope.as_deref() == Some("sidebar") {
-            let before = match (q.before_updated_at, q.before_id.as_deref()) {
-                (Some(at), Some(id)) => Some((at, id)),
-                (None, None) => None,
-                _ => return Err(bad_request("both cursor fields are required")),
-            };
-            let mut sessions = store.list_sidebar_chat_sessions(q.archived, before)?;
-            let has_more = sessions.len() > 50;
-            sessions.truncate(50);
-            let next = sessions
-                .last()
-                .filter(|_| has_more)
-                .map(|session| SidebarCursor {
-                    updated_at: session.updated_at,
-                    id: session.id.clone(),
-                });
-            let busy = state.chat.turns.busy_sessions().await;
-            let background = state.chat.waiting_on().await?;
-            if before.is_none() {
-                let live: Vec<&str> = busy
-                    .iter()
-                    .chain(background.keys())
-                    .map(String::as_str)
-                    .collect();
-                for session in store.sidebar_chat_sessions_at_work(q.archived, &live)? {
-                    if !sessions.iter().any(|listed| listed.id == session.id) {
-                        sessions.push(session);
-                    }
-                }
-            }
-            let sessions: Vec<SidebarSession> = sessions
-                .iter()
-                .map(|session| {
-                    sidebar_row_json(
-                        &store,
-                        session,
-                        busy.contains(&session.id),
-                        background.get(&session.id),
-                        &catalog,
-                    )
-                })
-                .collect::<Result<_>>()?;
-            return Ok(ChatSessionList::Sidebar {
-                sessions,
-                next,
-                total: store.count_sidebar_chat_sessions(q.archived)?,
-                totals: sidebar_totals(&store)?,
-            });
-        }
-        let sessions = match (q.project_id.as_deref(), q.scope.as_deref()) {
-            (Some(project_id), _) => store.list_chat_sessions_by_project(project_id)?,
-            (None, Some("all")) => store.list_all_chat_sessions()?,
-            (None, _) => return Err(bad_request("projectId or scope=all is required")),
-        };
-        let busy = state.chat.turns.busy_sessions().await;
-        let background = state.chat.waiting_on().await?;
-        let sessions: Vec<SidebarSession> = sessions
-            .iter()
-            .map(|s| {
-                sidebar_session_json(
-                    &store,
-                    s,
-                    busy.contains(&s.id),
-                    background.get(&s.id),
-                    &catalog,
-                )
-            })
-            .collect::<Result<_>>()?;
-        Ok(ChatSessionList::Sessions { sessions })
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct CreateChatSessionReq {
-    profile: Option<String>,
-    project_id: String,
-    harness: Option<String>,
-    model: Option<String>,
-    service_tier: Option<String>,
-    permission_mode: Option<String>,
-    #[serde(default)]
-    plan_mode: bool,
-    reasoning_level: Option<String>,
-    #[serde(default)]
-    disabled_lit_sources: Option<Vec<String>>,
-}
-
 async fn selected_chat_model(
     state: &AppState,
     harness: &str,
@@ -12471,1789 +11677,6 @@ async fn selected_chat_model(
 ) -> Result<Option<String>> {
     let payload = harnesses_payload(state, &HarnessQuery::default()).await;
     agents::selected_model(&payload, harness, profile, model)
-}
-
-fn new_chat_settings(
-    project_id: String,
-    preferences: store::StoredUiState,
-    catalog: &Value,
-) -> Result<CreateChatSessionReq> {
-    let harnesses = catalog
-        .get("harnesses")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("OpenResearch could not load New Chat settings."))?;
-    let saved = preferences.preferred_agent;
-    let selected = match saved.as_ref() {
-        Some(saved) => harnesses.iter().find(|h| {
-            h.get("id").and_then(Value::as_str) == Some(&saved.harness)
-                && h.get("profile")
-                    .and_then(|p| p.get("id"))
-                    .and_then(Value::as_str)
-                    == saved.profile.as_deref()
-        }),
-        None => harnesses.iter().find(|h| {
-            h.get("agentReady").and_then(Value::as_bool) == Some(true)
-                && h["defaultModel"].is_string()
-        }),
-    }
-    .ok_or_else(|| {
-        anyhow!("Your New Chat agent is unavailable. Select an available agent in New Chat.")
-    })?;
-    if selected.get("agentReady").and_then(Value::as_bool) != Some(true) {
-        return Err(anyhow!("Your New Chat agent is unavailable. Check its installation and sign-in in OpenResearch."));
-    }
-    let string = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
-    let harness = string(selected.get("id"));
-    let models = selected.get("models").and_then(Value::as_array);
-    let model = saved
-        .as_ref()
-        .and_then(|s| s.model.clone())
-        .filter(|model| agents::concrete_model(model))
-        .or_else(|| string(selected.get("defaultModel")));
-    let metadata = models.and_then(|models| {
-        models
-            .iter()
-            .find(|m| m.get("id").and_then(Value::as_str) == model.as_deref())
-    });
-    let options = selected.get("options");
-    let choices = metadata
-        .and_then(|m| m.get("reasoningLevels"))
-        .or_else(|| options.and_then(|o| o.get("reasoningLevels")))
-        .and_then(Value::as_array);
-    let has = |choices: Option<&Vec<Value>>, id: &str| {
-        choices.is_some_and(|choices| {
-            choices
-                .iter()
-                .any(|c| c.get("id").and_then(Value::as_str) == Some(id))
-        })
-    };
-    let model_default = string(metadata.and_then(|m| m.get("defaultReasoningLevel")));
-    let default_reasoning = model_default
-        .filter(|id| has(choices, id))
-        .or_else(|| has(choices, "default").then(|| "default".to_string()))
-        .or_else(|| string(options.and_then(|o| o.get("defaultReasoningLevel"))))
-        .or_else(|| string(choices.and_then(|c| c.first()).and_then(|c| c.get("id"))));
-    let reasoning_level = if choices.is_none_or(Vec::is_empty) {
-        Some("default".to_string())
-    } else {
-        saved
-            .as_ref()
-            .and_then(|s| s.reasoning_level.clone())
-            .filter(|id| has(choices, id))
-            .or(default_reasoning)
-    };
-    let tiers = metadata
-        .and_then(|m| m.get("serviceTiers"))
-        .and_then(Value::as_array);
-    let service_tier = if harness.as_deref() == Some("codex") && tiers.is_some() {
-        Some(
-            saved
-                .as_ref()
-                .and_then(|s| s.service_tier.clone())
-                .filter(|id| id == "default" || has(tiers, id))
-                .unwrap_or_else(|| "default".to_string()),
-        )
-    } else {
-        None
-    };
-    let permission_mode = match saved.as_ref() {
-        Some(saved) => saved.permission_mode.clone(),
-        None => string(options.and_then(|o| o.get("defaultPermissionMode"))),
-    };
-    Ok(CreateChatSessionReq {
-        profile: string(selected.get("profile").and_then(|p| p.get("id"))),
-        project_id,
-        harness,
-        model,
-        service_tier,
-        permission_mode,
-        plan_mode: false,
-        reasoning_level,
-        disabled_lit_sources: None,
-    })
-}
-
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ChatSessionDetail {
-    session: chats::ChatSessionView,
-    pub(crate) reported_model: Option<String>,
-}
-
-pub(crate) struct GetChatSession;
-
-impl command::Command for GetChatSession {
-    const NAME: &'static str = "chats.get";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}";
-    const AGENT: command::Agent = command::Agent::CLI;
-    type Path = SessionPath;
-    type Input = ();
-    type Output = ChatSessionDetail;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<ChatSessionDetail, ApiError> {
-        let (session, reported_model) = {
-            let store = Store::open()?;
-            let session = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            let reported_model = store.last_reported_chat_model(&id)?;
-            (
-                session,
-                reported_model.map(|model| agents::model_routes::canonical(&model)),
-            )
-        };
-        let busy = cx.state.chat.turns.is_busy(&id).await;
-        Ok(ChatSessionDetail {
-            session: cx.state.chat.session_json(&session, busy).await,
-            reported_model,
-        })
-    }
-}
-
-struct ChatReport;
-
-impl command::Command for ChatReport {
-    const NAME: &'static str = "chats.report";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = Option<chats::report::ReportView>;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<Option<chats::report::ReportView>, ApiError> {
-        blocking_api(move || {
-            let store = Store::open()?;
-            store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            Ok(chats::report::report_json(&store, &id)?)
-        })
-        .await
-    }
-}
-
-struct RefreshChatReport;
-
-impl command::Command for RefreshChatReport {
-    const NAME: &'static str = "chats.report.refresh";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/refresh";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = Option<chats::report::ReportView>;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<Option<chats::report::ReportView>, ApiError> {
-        let state = cx.state;
-        blocking_api(move || {
-            let store = Store::open()?;
-            let chat = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            chats::report::retry(&state.chat, &store, &chat)?
-                .map_err(|why| ApiError(StatusCode::CONFLICT, why))
-        })
-        .await
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct ReportReadReq {
-    version: i64,
-}
-
-struct MarkChatReportRead;
-
-impl command::Command for MarkChatReportRead {
-    const NAME: &'static str = "chats.report.markRead";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/read";
-    type Path = SessionPath;
-    type Input = ReportReadReq;
-    type Output = Option<chats::report::ReportView>;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: ReportReadReq,
-    ) -> std::result::Result<Option<chats::report::ReportView>, ApiError> {
-        let state = cx.state;
-        blocking_api(move || {
-            let store = Store::open()?;
-            store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            chats::report::mark_read(&state.chat, &store, &id, req.version)?
-                .map_err(|why| ApiError(StatusCode::CONFLICT, why))
-        })
-        .await
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct ReportEnabledReq {
-    enabled: bool,
-}
-
-struct SetChatReportEnabled;
-
-impl command::Command for SetChatReportEnabled {
-    const NAME: &'static str = "chats.report.setEnabled";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/enabled";
-    type Path = SessionPath;
-    type Input = ReportEnabledReq;
-    type Output = Option<chats::report::ReportView>;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: ReportEnabledReq,
-    ) -> std::result::Result<Option<chats::report::ReportView>, ApiError> {
-        let state = cx.state;
-        blocking_api(move || {
-            let store = Store::open()?;
-            let chat = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            chats::report::set_enabled(&state.chat, &store, &chat, req.enabled)?
-                .map_err(|why| ApiError(StatusCode::CONFLICT, why))
-        })
-        .await
-    }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct ReportRoute {
-    #[schemars(with = "system::settings::HarnessId")]
-    harness: String,
-    profile: Option<String>,
-    model: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct ReportRoutes {
-    models: Vec<ReportRoute>,
-}
-
-struct ChatReportModels;
-
-impl command::Command for ChatReportModels {
-    const NAME: &'static str = "chats.report.models";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/models";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = ReportRoutes;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<ReportRoutes, ApiError> {
-        let catalog = harnesses_payload(&cx.state, &HarnessQuery::default()).await;
-        blocking_api(move || {
-            let store = Store::open()?;
-            store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            let models = report_routes(&store, &catalog)?
-                .into_iter()
-                .map(|route| ReportRoute {
-                    harness: route.harness,
-                    profile: route.profile,
-                    model: route.model,
-                })
-                .collect();
-            Ok(ReportRoutes { models })
-        })
-        .await
-    }
-}
-
-fn report_routes(
-    store: &Store,
-    catalog: &Value,
-) -> std::result::Result<Vec<::runs::watch::WatchRoute>, ApiError> {
-    ::runs::watch::watch_routes(catalog, &store.ui_state()?)?.ok_or_else(|| {
-        ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "orx is still reading which models your agents offer. Try again in a moment.".into(),
-        )
-    })
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct ReportModelReq {
-    #[serde(default)]
-    same: bool,
-    harness: Option<String>,
-    profile: Option<String>,
-    model: Option<String>,
-}
-
-struct SetChatReportModel;
-
-impl command::Command for SetChatReportModel {
-    const NAME: &'static str = "chats.report.setModel";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/report/model";
-    type Path = SessionPath;
-    type Input = ReportModelReq;
-    type Output = Option<chats::report::ReportView>;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: ReportModelReq,
-    ) -> std::result::Result<Option<chats::report::ReportView>, ApiError> {
-        let state = cx.state;
-        let pick = match (req.same, req.harness, req.model) {
-            (true, None, None) => None,
-            (false, Some(harness), Some(model)) => Some(::runs::watch::route_id(
-                &harness,
-                req.profile.as_deref(),
-                &model,
-            )),
-            _ => {
-                return Err(bad_request(
-                    "Send either `same: true` or a `harness` and `model`.",
-                ))
-            }
-        };
-        let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
-        blocking_api(move || {
-            let store = Store::open()?;
-            let chat = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            let routes = report_routes(&store, &catalog)?;
-            ::runs::watch::check_pick(&chat, pick.as_deref(), &routes).map_err(bad_request)?;
-            store.set_chat_watch_route(&chat.id, pick.as_deref())?;
-            ::runs::watch::remember_routes(&catalog);
-            Ok(chats::report::picked_model(&state.chat, &store, &chat.id)?)
-        })
-        .await
-    }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct SessionExperimentRow {
-    experiment: store::LocalExperiment,
-    project_name: String,
-    #[schemars(schema_with = "system::schema::nullable::<SessionCurrentRun>")]
-    current_run: Option<SessionCurrentRun>,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct SessionCurrentRun {
-    #[serde(flatten)]
-    run: ApiRun,
-    cancel_requested: bool,
-    #[serde(skip_serializing_if = "Option::is_some")]
-    #[schemars(skip)]
-    ended_at: Option<i64>,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct SessionExperiments {
-    experiments: Vec<SessionExperimentRow>,
-}
-
-struct ChatSessionExperiments;
-
-impl command::Command for ChatSessionExperiments {
-    const NAME: &'static str = "chats.experiments";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}/experiments";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = SessionExperiments;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<SessionExperiments, ApiError> {
-        let store = Store::open()?;
-        store
-            .get_chat_session(&id)?
-            .ok_or_else(|| not_found("chat session"))?;
-        let experiments = store
-            .list_experiments_by_chat_session(&id)?
-            .into_iter()
-            .map(|row| {
-                let current_run = row
-                    .current_run
-                    .map(|run| {
-                        Ok::<_, system::error::Error>(SessionCurrentRun {
-                            run: ApiRun::new(&store, &run)?,
-                            cancel_requested: run.cancel_requested,
-                            ended_at: run.ended_at,
-                        })
-                    })
-                    .transpose()?;
-
-                Ok(SessionExperimentRow {
-                    experiment: row.experiment,
-                    project_name: row.project_name,
-                    current_run,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-
-        Ok(SessionExperiments { experiments })
-    }
-}
-
-struct CreateChatSession;
-
-impl command::Command for CreateChatSession {
-    const NAME: &'static str = "chats.create";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions";
-    type Path = ();
-    type Input = CreateChatSessionReq;
-    type Output = SessionReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        (): (),
-        mut req: CreateChatSessionReq,
-    ) -> std::result::Result<SessionReply, ApiError> {
-        let state = cx.state;
-        let _admission = state.admit_project(&req.project_id)?;
-        let store = Store::open()?;
-        let project = local::resolve::resolve_project(&store, &req.project_id)?;
-        let _scratch_guard = if project.is_unnamed_scratch() {
-            let guard = state.project_creation_lock.clone().lock_owned().await;
-            if !store.list_chat_sessions_by_project(&project.id)?.is_empty() {
-                req.project_id = projects::scratch_project(&store)?.id;
-            }
-            Some(guard)
-        } else {
-            None
-        };
-        let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
-        if req.harness.is_none() {
-            if let Some(profile) = req.profile.as_deref() {
-                req.harness = Some(
-                    agents::profiles::harness_of(profile)
-                        .ok_or_else(|| bad_request("Choose an existing agent account"))?
-                        .to_string(),
-                );
-            }
-        }
-        if req.harness.is_none() {
-            let mut preferences = store.ui_state()?;
-            let project = store.project_settings(&req.project_id)?;
-            let pinned = project.agent;
-            let from_project = pinned.is_some();
-            if pinned.is_some() {
-                preferences.preferred_agent = pinned;
-            }
-            let disabled_lit_sources = req.disabled_lit_sources.take();
-            req = new_chat_settings(req.project_id, preferences, &catalog).map_err(|error| {
-                if from_project {
-                    bad_request("This project's agent for new chats is unavailable. Check its installation and sign-in, or choose another agent in Project settings.")
-                } else {
-                    bad_request(error)
-                }
-            })?;
-            req.disabled_lit_sources = disabled_lit_sources;
-        }
-        let harness = req
-            .harness
-            .ok_or_else(|| bad_request("no agent selected"))?;
-        if !agents::is_chat_harness(&harness) {
-            return Err(bad_request(format!("unknown harness: {harness}")));
-        }
-        let nonempty = |s: Option<String>| s.filter(|v| !v.trim().is_empty());
-        let permission_mode = nonempty(req.permission_mode);
-        let service_tier = nonempty(req.service_tier);
-        if permission_mode
-            .as_deref()
-            .is_some_and(|mode| agents::permission_mode_for(&harness, mode).is_none())
-        {
-            return Err(bad_request(
-                "invalid permission mode for the selected agent",
-            ));
-        }
-        if service_tier
-            .as_deref()
-            .is_some_and(|tier| agents::service_tier_for(&harness, tier).is_none())
-        {
-            return Err(bad_request("invalid speed for the selected agent"));
-        }
-        if req.plan_mode && !agents::supports_command_plan(&harness) {
-            return Err(bad_request("this agent activates Plan through permissions"));
-        }
-        if let Some(id) = &req.profile {
-            agents::profiles::home(id, &harness).map_err(bad_request)?;
-        }
-        let model = agents::selected_model(
-            &catalog,
-            &harness,
-            req.profile.as_deref(),
-            req.model.as_deref(),
-        )
-        .map_err(bad_request)?;
-        let disabled_lit_sources = req
-            .disabled_lit_sources
-            .map(project_settings::lit_sources)
-            .transpose()
-            .map_err(bad_request)?;
-        let session = StoredChatSession {
-            profile_id: req.profile,
-            id: format!("chat_{}", uuid::Uuid::new_v4()),
-            project_id: req.project_id,
-            harness,
-            native_session_id: None,
-            native_fork_at: None,
-            title: None,
-            title_source: None,
-            model,
-            service_tier,
-            permission_mode,
-            plan_mode: req.plan_mode,
-            plan_reset_pending: false,
-            reasoning_level: nonempty(req.reasoning_level),
-            archived: false,
-            context_usage_json: None,
-            bootstrap_context: None,
-            goal: None,
-            active_leaf_id: None,
-            side_parent_session_id: None,
-            side_parent_leaf_id: None,
-            created_at: now_ms(),
-            updated_at: now_ms(),
-        };
-        store.create_chat_session(&session)?;
-        if let Some(disabled) = &disabled_lit_sources {
-            store.set_chat_lit_sources(&session.id, Some(disabled))?;
-        }
-        state.chat.emit_session(Some(session.clone())).await;
-        Ok(SessionReply {
-            session: state.chat.session_json(&session, false).await,
-        })
-    }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct NativeChatView {
-    #[schemars(with = "system::settings::HarnessId")]
-    harness: &'static str,
-    native_id: String,
-    title: Option<String>,
-    cwd: Option<String>,
-    updated_at: i64,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct NativeChats {
-    chats: Vec<NativeChatView>,
-}
-
-struct ListNativeChats;
-
-impl command::Command for ListNativeChats {
-    const NAME: &'static str = "chats.native.list";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/native-sessions";
-    type Path = ();
-    type Input = ();
-    type Output = NativeChats;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<NativeChats, ApiError> {
-        let chats = tokio::task::spawn_blocking(|| {
-            let owned = Store::open()?.native_ids_outside(&[])?;
-            Ok::<_, system::error::Error>(agents::native_chats::list(
-                &owned,
-                agents::native_chats::LISTING_LIMIT,
-            ))
-        })
-        .await
-        .map_err(|e| ApiError::from(anyhow!("native chat scan failed: {e}")))??;
-        let chats = chats
-            .into_iter()
-            .map(|chat| NativeChatView {
-                harness: chat.harness,
-                native_id: chat.native_id,
-                title: chat.title,
-                cwd: chat.cwd,
-                updated_at: chat.updated_at,
-            })
-            .collect();
-        Ok(NativeChats { chats })
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct ImportNativeChatReq {
-    project_id: String,
-    harness: String,
-    native_id: String,
-    title: Option<String>,
-}
-
-struct ImportNativeChat;
-
-impl command::Command for ImportNativeChat {
-    const NAME: &'static str = "chats.native.import";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/native-sessions/import";
-    type Path = ();
-    type Input = ImportNativeChatReq;
-    type Output = SessionReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        (): (),
-        req: ImportNativeChatReq,
-    ) -> std::result::Result<SessionReply, ApiError> {
-        let state = cx.state;
-        reject_if_moving(&state)?;
-        if !agents::native_chats::is_importable(&req.harness) {
-            return Err(bad_request("that agent's chats cannot be adopted"));
-        }
-        let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
-        let native_model =
-            agents::native_chats::selection_model(&catalog, &req.harness, None, &req.native_id)?;
-        let model = agents::selected_model(&catalog, &req.harness, None, native_model.as_deref())
-            .map_err(bad_request)?;
-        let _admission = state.admit_project(&req.project_id)?;
-        let session = tokio::task::spawn_blocking(move || {
-            chats::import_native_chat(
-                &Store::open()?,
-                &req.project_id,
-                &req.harness,
-                &req.native_id,
-                req.title,
-                model,
-            )
-        })
-        .await
-        .map_err(|e| ApiError::from(anyhow!("import failed: {e}")))??;
-        let session = state
-            .chat
-            .emit_session(Some(session))
-            .await
-            .ok_or_else(|| not_found("chat session"))?;
-        Ok(SessionReply {
-            session: state.chat.session_json(&session, false).await,
-        })
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct OpenSideChatReq {
-    agent: Option<store::StoredAgentSelection>,
-}
-
-struct OpenSideChat;
-
-impl command::Command for OpenSideChat {
-    const NAME: &'static str = "chats.openSide";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/side";
-    type Path = SessionPath;
-    type Input = OpenSideChatReq;
-    type Output = SessionReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: OpenSideChatReq,
-    ) -> std::result::Result<SessionReply, ApiError> {
-        let state = cx.state;
-        reject_if_moving(&state)?;
-        if let Some(agent) = &req.agent {
-            check_agent(agent)?;
-        }
-        let parent = Store::open()?
-            .get_chat_session(&id)?
-            .ok_or_else(|| not_found("chat session"))?;
-        if parent.side_parent_session_id.is_some() {
-            return Err(bad_request("a side chat cannot open its own side chat"));
-        }
-        let _admission = state.admit_project(&parent.project_id)?;
-        harnesses_payload(&state, &HarnessQuery::default()).await;
-        let session = state
-            .chat
-            .open_side_chat(&parent, req.agent)
-            .await
-            .map_err(|error| {
-                if error.is::<agents::ModelSelectionError>() {
-                    bad_request(error)
-                } else {
-                    ApiError::from(error)
-                }
-            })?;
-        Ok(SessionReply {
-            session: state.chat.session_json(&session, false).await,
-        })
-    }
-}
-
-struct DeleteChatSession;
-
-impl command::Command for DeleteChatSession {
-    const NAME: &'static str = "chats.delete";
-    const METHOD: Option<Method> = Some(Method::DELETE);
-    const PATH: &'static str = "/api/chat/sessions/{id}";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = OkReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<OkReply, ApiError> {
-        let state = cx.state;
-        reject_if_moving(&state)?;
-        let chat = state.chat.clone();
-        let store = Store::open()?;
-        let scratch = store
-            .get_chat_session(&id)?
-            .map(|session| store.get_local_project(&session.project_id))
-            .transpose()?
-            .flatten()
-            .filter(store::LocalProject::is_unnamed_scratch);
-        drop(store);
-        tokio::spawn(async move {
-            chat.delete_session(&id).await?;
-            let Some(project) = scratch else {
-                return Ok(());
-            };
-            let query = DeleteProjectQuery {
-                delete_artifacts: true,
-                only_unused_scratch: true,
-            };
-            match delete_project_inner(state, project.id.clone(), query).await {
-                Ok(deleted) if !deleted.ok => {}
-                Ok(deleted) => {
-                    if let Some(Some(error)) = &deleted.artifacts_error {
-                        eprintln!("orx up: {error}");
-                    }
-                    if let Err(error) = std::fs::remove_dir_all(&project.repo_path) {
-                        eprintln!("orx up: could not remove {}: {error}", project.repo_path);
-                    }
-                }
-                Err(error) => eprintln!(
-                    "orx up: kept the scratch project {} after its last chat: {}",
-                    project.id, error.1
-                ),
-            }
-            Ok::<_, system::error::Error>(())
-        })
-        .await
-        .map_err(|error| anyhow!("chat deletion task failed: {error}"))??;
-        Ok(OK)
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct UpdateChatSessionReq {
-    agent: Option<store::StoredAgentSelection>,
-    harness: Option<String>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
-    #[schemars(with = "Option<String>")]
-    profile: Option<Option<String>>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
-    #[schemars(with = "Option<String>")]
-    model: Option<Option<String>>,
-    service_tier: Option<String>,
-    reasoning_level: Option<String>,
-    archived: Option<bool>,
-    title: Option<String>,
-    plan_mode: Option<bool>,
-    permission_mode: Option<String>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
-    #[schemars(with = "Option<String>")]
-    goal: Option<Option<String>>,
-    #[schemars(with = "Option<Value>")]
-    autonomy: Option<serde::de::IgnoredAny>,
-    notify_parent: Option<bool>,
-}
-
-#[derive(serde::Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct NativeConfigurationInput {
-    option_id: String,
-    value: String,
-}
-
-struct SetChatConfiguration;
-
-impl command::Command for SetChatConfiguration {
-    const NAME: &'static str = "chats.configure";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/configuration";
-    type Path = SessionPath;
-    type Input = NativeConfigurationInput;
-    type Output = chats::ChatSessionView;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        input: NativeConfigurationInput,
-    ) -> std::result::Result<chats::ChatSessionView, ApiError> {
-        let state = cx.state;
-        reject_if_moving(&state)?;
-        let store = Store::open()?;
-        let session = store
-            .get_chat_session(&id)?
-            .ok_or_else(|| not_found("chat session"))?;
-        turns::sink::configure(&state.chat.turns, &session, &input.option_id, &input.value)
-            .await
-            .map_err(bad_request)?;
-        let session = Store::open()?.get_chat_session(&id)?;
-        let session = state
-            .chat
-            .emit_session(session)
-            .await
-            .ok_or_else(|| bad_request("Chat session no longer exists"))?;
-        Ok(state
-            .chat
-            .session_json(&session, state.chat.turns.is_busy(&id).await)
-            .await)
-    }
-}
-
-fn check_agent(agent: &store::StoredAgentSelection) -> Result<(), ApiError> {
-    if !agents::is_chat_harness(&agent.harness) {
-        return Err(bad_request("Choose an available agent"));
-    }
-    if let Some(profile) = &agent.profile {
-        agents::profiles::home(profile, &agent.harness).map_err(bad_request)?;
-    }
-    if agent
-        .permission_mode
-        .as_deref()
-        .is_some_and(|mode| agents::permission_mode_for(&agent.harness, mode).is_none())
-    {
-        return Err(bad_request(
-            "invalid permission mode for the selected agent",
-        ));
-    }
-    if agent
-        .service_tier
-        .as_deref()
-        .is_some_and(|tier| agents::service_tier_for(&agent.harness, tier).is_none())
-    {
-        return Err(bad_request("invalid speed for the selected agent"));
-    }
-    Ok(())
-}
-
-struct UpdateChatSession;
-
-impl command::Command for UpdateChatSession {
-    const NAME: &'static str = "chats.update";
-    const METHOD: Option<Method> = Some(Method::PATCH);
-    const PATH: &'static str = "/api/chat/sessions/{id}";
-    type Path = SessionPath;
-    type Input = UpdateChatSessionReq;
-    type Output = SessionReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: UpdateChatSessionReq,
-    ) -> std::result::Result<SessionReply, ApiError> {
-        let state = cx.state;
-        reject_if_moving(&state)?;
-        let session = if req.agent.is_some() || req.harness.is_some() || req.profile.is_some() {
-            let current = Store::open()?
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            let mut selection = if let Some(agent) = req.agent {
-                agent
-            } else {
-                let harness = req.harness.unwrap_or_else(|| current.harness.clone());
-                let same_harness = harness == current.harness;
-                let profile = req.profile.unwrap_or_else(|| {
-                    if same_harness {
-                        current.profile_id.clone()
-                    } else {
-                        None
-                    }
-                });
-                let same_agent = same_harness && profile == current.profile_id;
-                StoredAgentSelection {
-                    profile,
-                    harness,
-                    model: req.model.unwrap_or_else(|| {
-                        if same_agent {
-                            current.model.clone()
-                        } else {
-                            None
-                        }
-                    }),
-                    service_tier: req.service_tier.or_else(|| {
-                        if same_harness {
-                            current.service_tier.clone()
-                        } else {
-                            None
-                        }
-                    }),
-                    permission_mode: req.permission_mode.or_else(|| {
-                        if same_harness {
-                            current.permission_mode.clone()
-                        } else {
-                            None
-                        }
-                    }),
-                    reasoning_level: req.reasoning_level.or_else(|| {
-                        if same_harness {
-                            current.reasoning_level.clone()
-                        } else {
-                            None
-                        }
-                    }),
-                }
-            };
-            check_agent(&selection)?;
-            let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
-            selection.model = agents::selected_model(
-                &catalog,
-                &selection.harness,
-                selection.profile.as_deref(),
-                selection.model.as_deref(),
-            )
-            .map_err(bad_request)?;
-            state
-                .chat
-                .set_agent(&id, selection)
-                .await
-                .map_err(bad_request)?
-        } else if let Some(title) = req.title {
-            let title = title.trim();
-            if title.is_empty() {
-                return Err(bad_request("title cannot be empty"));
-            }
-            state
-                .chat
-                .set_title(&id, title)
-                .await?
-                .ok_or_else(|| not_found("chat session"))?
-        } else if let Some(archived) = req.archived {
-            if archived {
-                if let Some(swarm) = Store::open()?.get_swarm_by_session(&id)? {
-                    if matches!(swarm.status.as_str(), "running" | "paused") {
-                        let _ = chats::swarm::control_swarm(
-                            &state.chat,
-                            &state.swarm_coordinator,
-                            &swarm.id,
-                            "stop",
-                            Some(chats::swarm::ARCHIVED_REASON),
-                            &chats::swarm::SwarmLimitChange::default(),
-                        )
-                        .await;
-                    }
-                }
-            }
-            let store = Store::open()?;
-            store.set_chat_session_archived(&id, archived)?;
-            state
-                .chat
-                .emit_session(store.get_chat_session(&id)?)
-                .await
-                .ok_or_else(|| not_found("chat session"))?
-        } else if let Some(plan_mode) = req.plan_mode {
-            state
-                .chat
-                .set_plan_mode(&id, plan_mode)
-                .await?
-                .ok_or_else(|| not_found("chat session"))?
-        } else if let Some(goal) = req.goal {
-            let goal = goal
-                .map(|goal| goal.trim().to_string())
-                .filter(|goal| !goal.is_empty());
-            state
-                .chat
-                .set_goal(&id, goal.as_deref())
-                .await?
-                .ok_or_else(|| not_found("chat session"))?
-        } else if let Some(permission_mode) = req.permission_mode {
-            let harness = Store::open()?
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?
-                .harness;
-            if harness == "claude-code" {
-                agents::claude::check_full_access(agents::permission_mode_for(
-                    &harness,
-                    &permission_mode,
-                ))
-                .map_err(bad_request)?;
-            }
-            state
-                .chat
-                .set_permission_mode(&id, &permission_mode)
-                .await?
-                .ok_or_else(|| not_found("chat session"))?
-        } else if req.autonomy.is_some() {
-            Store::open()?
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?
-        } else if req.notify_parent == Some(false) {
-            let store = Store::open()?;
-            let parent = store.delegation(&id)?.parent;
-            let session = chats::delegation::release_delegate(&store, &id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            state.chat.emit_session(Some(session.clone())).await;
-            if let Some(parent) = parent {
-                state
-                    .events
-                    .emit(UiEvent::ChatBackground { session_id: parent });
-            }
-            session
-        } else {
-            return Err(bad_request("nothing to update"));
-        };
-        let busy = state.chat.turns.is_busy(&id).await;
-        Ok(SessionReply {
-            session: state.chat.session_json(&session, busy).await,
-        })
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct SubagentQuery {
-    part_id: String,
-}
-
-struct ChatSubagent;
-
-impl command::Command for ChatSubagent {
-    const NAME: &'static str = "chats.subagent";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}/subagent";
-    type Path = SessionPath;
-    type Input = SubagentQuery;
-    type Output = Option<agents::api::WirePart>;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        SessionPath { id }: SessionPath,
-        query: SubagentQuery,
-    ) -> std::result::Result<Option<agents::api::WirePart>, ApiError> {
-        let session = Store::open()?
-            .get_chat_session(&id)?
-            .ok_or_else(|| not_found("chat session"))?;
-        let mut messages = chats::list_messages(&id)?;
-        let spawn = messages
-            .iter_mut()
-            .find_map(|message| agents::api::find_part_mut(&mut message.parts, &query.part_id))
-            .ok_or_else(|| not_found("subagent"))?;
-        Ok(turns::subagent::snapshot(&session, spawn)?)
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct CitedPath {
-    cited: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct CitedMessage {
-    project_id: Option<String>,
-    session_id: String,
-    message_id: String,
-    #[schemars(with = "Option<system::settings::HarnessId>")]
-    harness: Option<String>,
-    preview: String,
-}
-
-struct CitedChatMessage;
-
-impl command::Command for CitedChatMessage {
-    const NAME: &'static str = "chats.citedMessage";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/messages/{cited}";
-    type Path = CitedPath;
-    type Input = ();
-    type Output = CitedMessage;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        CitedPath { cited }: CitedPath,
-        (): (),
-    ) -> std::result::Result<CitedMessage, ApiError> {
-        let store = Store::open()?;
-        let message = chats::delegation::cited_message(&store, &cited)?
-            .ok_or_else(|| not_found("message"))?;
-        let source = turns::stored_to_wire(&message)
-            .parts
-            .into_iter()
-            .find_map(|part| part.orx);
-        let agent_chat = match &source {
-            Some(source) => source.from.clone().filter(|from| from.starts_with("chat_")),
-            None => (message.role == "assistant").then(|| message.session_id.clone()),
-        };
-        let harness = message
-            .native_harness
-            .clone()
-            .filter(|_| message.role == "assistant")
-            .or(agent_chat
-                .map(|id| store.get_chat_session(&id))
-                .transpose()?
-                .flatten()
-                .map(|session| session.harness));
-        let preview = chats::delegation::preview(&chats::delegation::message_text(&message));
-        let project_id = store
-            .get_chat_session(&message.session_id)?
-            .map(|session| session.project_id);
-        Ok(CitedMessage {
-            project_id,
-            session_id: message.session_id,
-            message_id: message.id,
-            harness,
-            preview,
-        })
-    }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct ChatMessages {
-    messages: Vec<agents::api::WireMessage>,
-    #[schemars(with = "Vec<chats::QueuedItem>")]
-    queued: Vec<Value>,
-    active_leaf_id: Option<String>,
-}
-
-struct ChatMessagesList;
-
-impl command::Command for ChatMessagesList {
-    const NAME: &'static str = "chats.messages";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}/messages";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = ChatMessages;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<ChatMessages, ApiError> {
-        let state = cx.state;
-        // Messages first: these are two connections, so a turn writing between them
-        // can only leave the leaf *ahead* of the list, which the client falls back on
-        // safely — the other order hides a reply that is already in the list.
-        let messages = chats::list_messages(&id)?;
-        let session = Store::open()?
-            .get_chat_session(&id)?
-            .ok_or_else(|| not_found("chat session"))?;
-        let queued = state.chat.queued_items(&id);
-        Ok(ChatMessages {
-            messages,
-            queued,
-            active_leaf_id: session.active_leaf_id,
-        })
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct SubmissionPath {
-    id: String,
-    client_id: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct Submission {
-    accepted: bool,
-}
-
-struct ChatSubmission;
-
-impl command::Command for ChatSubmission {
-    const NAME: &'static str = "chats.submission";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/chat/sessions/{id}/submissions/{client_id}";
-    type Path = SubmissionPath;
-    type Input = ();
-    type Output = Submission;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        SubmissionPath { id, client_id }: SubmissionPath,
-        (): (),
-    ) -> std::result::Result<Submission, ApiError> {
-        let store = Store::open()?;
-        if store.get_chat_session(&id)?.is_none() {
-            return Err(not_found("chat session"));
-        }
-        Ok(Submission {
-            accepted: store.has_chat_submission(&id, &client_id)?,
-        })
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct SendChatReq {
-    text: String,
-    client_turn_id: Option<String>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
-    #[schemars(with = "Option<String>")]
-    model: Option<Option<String>>,
-    service_tier: Option<String>,
-    permission_mode: Option<String>,
-    plan_mode: Option<bool>,
-    reasoning_level: Option<String>,
-    #[serde(default)]
-    images: Vec<chats::attachments::ImageAttachment>,
-    #[serde(default)]
-    annotations: Vec<agents::api::TextAnnotation>,
-    mode: Option<SendMode>,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct TakeOverChatReq {
-    agent: store::StoredAgentSelection,
-    #[serde(flatten)]
-    message: SendChatReq,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-enum SendMode {
-    Steer,
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct ShellCommandReq {
-    command: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct MessageReply {
-    message: agents::api::WireMessage,
-}
-
-struct RunShellCommand;
-
-impl command::Command for RunShellCommand {
-    const NAME: &'static str = "chats.shell";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/shell";
-    type Path = SessionPath;
-    type Input = ShellCommandReq;
-    type Output = MessageReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: ShellCommandReq,
-    ) -> std::result::Result<MessageReply, ApiError> {
-        let state = cx.state;
-        reject_if_stopping(&state)?;
-        reject_if_moving(&state)?;
-        let command = req.command.trim().to_string();
-        if command.is_empty() {
-            return Err(bad_request("command is required"));
-        }
-        if state.chat.turns.is_busy(&id).await {
-            return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
-        }
-        let session_id = id.clone();
-        let root = tokio::task::spawn_blocking(move || {
-            let store = Store::open()?;
-            let session = store
-                .get_chat_session(&session_id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            let project = local::resolve::resolve_project(&store, &session.project_id)?;
-            session_checkout_root(&store, &project, &session.id)
-        })
-        .await
-        .map_err(|e| ApiError::from(anyhow!("shell task failed: {e}")))??;
-        let message = state
-            .chat
-            .run_shell_command(&id, command, root)
-            .await
-            .map_err(ApiError::from)?;
-        Ok(MessageReply { message })
-    }
-}
-
-struct CompactChatSession;
-
-impl command::Command for CompactChatSession {
-    const NAME: &'static str = "chats.compact";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/compact";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = MessageReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<MessageReply, ApiError> {
-        let state = cx.state;
-        reject_if_stopping(&state)?;
-        reject_if_moving(&state)?;
-        if state.chat.turns.is_busy(&id).await {
-            return Err(ApiError(StatusCode::CONFLICT, "session is busy".into()));
-        }
-        let probe = id.clone();
-        tokio::task::spawn_blocking(move || {
-            Store::open()?
-                .get_chat_session(&probe)?
-                .ok_or_else(|| not_found("chat session"))
-        })
-        .await
-        .map_err(|e| ApiError::from(anyhow!("compact task failed: {e}")))??;
-        let message = state
-            .chat
-            .turns
-            .compact_session(&id)
-            .await
-            .map_err(ApiError::from)?;
-        Ok(MessageReply { message })
-    }
-}
-
-struct SendChatMessage;
-
-impl command::Command for SendChatMessage {
-    const NAME: &'static str = "chats.send";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/message";
-    type Path = SessionPath;
-    type Input = SendChatReq;
-    type Output = Submitted;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: SendChatReq,
-    ) -> std::result::Result<Submitted, ApiError> {
-        submit_chat_message(cx.state, id, req, None).await
-    }
-}
-
-struct TakeOverChat;
-
-impl command::Command for TakeOverChat {
-    const NAME: &'static str = "chats.takeOver";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/takeover";
-    type Path = SessionPath;
-    type Input = TakeOverChatReq;
-    type Output = Submitted;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: TakeOverChatReq,
-    ) -> std::result::Result<Submitted, ApiError> {
-        submit_chat_message(cx.state, id, req.message, Some(req.agent)).await
-    }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(untagged)]
-enum Submitted {
-    Turn {
-        ok: bool,
-        turn: chats::SendMessageResult,
-    },
-    Steered {
-        ok: bool,
-        steered: bool,
-    },
-}
-
-async fn submit_chat_message(
-    state: AppState,
-    id: String,
-    req: SendChatReq,
-    agent: Option<store::StoredAgentSelection>,
-) -> std::result::Result<Submitted, ApiError> {
-    reject_if_stopping(&state)?;
-    reject_if_moving(&state)?;
-    let store = Store::open()?;
-    let session = store
-        .get_chat_session(&id)?
-        .ok_or_else(|| not_found("chat session"))?;
-    let project = local::resolve::resolve_project(&store, &session.project_id)?;
-    let takeover = agent
-        .filter(|agent| agent.harness != session.harness || agent.profile != session.profile_id);
-    let harness = takeover
-        .as_ref()
-        .map_or(session.harness, |agent| agent.harness.clone());
-    let slash_skills = chats::builtin_slash_skill_names(&project, &req.text);
-    let text = req.text.trim().to_string();
-    let annotations = req
-        .annotations
-        .into_iter()
-        .filter(|annotation| !annotation.text.trim().is_empty())
-        .collect::<Vec<_>>();
-    if text.is_empty() && req.images.is_empty() && annotations.is_empty() {
-        return Err(bad_request("text is required"));
-    }
-    let overrides = turns::ctx::TurnOverrides {
-        clear_model: req.model == Some(None),
-        model: req.model.flatten(),
-        service_tier: req.service_tier,
-        permission_mode: req.permission_mode,
-        permission_revision: None,
-        plan_mode: req.plan_mode,
-        plan_revision: None,
-        reasoning_level: req.reasoning_level,
-    };
-    let conflict_or = |error: anyhow::Error| {
-        if chats::is_client_turn_conflict(&error) {
-            ApiError(StatusCode::CONFLICT, error.to_string())
-        } else {
-            ApiError::from(error)
-        }
-    };
-    let (response, capture_message) = if let Some(mut agent) = takeover {
-        check_agent(&agent)?;
-        chats::switch::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
-        let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
-        agent.model = agents::selected_model(
-            &catalog,
-            &agent.harness,
-            agent.profile.as_deref(),
-            agent.model.as_deref(),
-        )
-        .map_err(bad_request)?;
-        let result = state
-            .chat
-            .take_over(
-                &id,
-                agent,
-                text,
-                overrides,
-                req.images,
-                annotations,
-                req.client_turn_id,
-                None,
-                true,
-            )
-            .await
-            .map_err(conflict_or)?;
-        let capture = !result.existing;
-        (
-            Submitted::Turn {
-                ok: true,
-                turn: result,
-            },
-            capture,
-        )
-    } else if matches!(req.mode, Some(SendMode::Steer)) {
-        let result = state
-            .chat
-            .steer_message(
-                &id,
-                text,
-                overrides,
-                req.images,
-                annotations,
-                req.client_turn_id,
-                None,
-            )
-            .await
-            .map_err(conflict_or)?;
-        match result {
-            Some(turn) => {
-                let capture = !turn.existing;
-                (Submitted::Turn { ok: true, turn }, capture)
-            }
-            None => (
-                Submitted::Steered {
-                    ok: true,
-                    steered: true,
-                },
-                true,
-            ),
-        }
-    } else {
-        let result = state
-            .chat
-            .send_message(
-                &id,
-                text,
-                overrides,
-                req.images,
-                annotations,
-                req.client_turn_id,
-                None,
-            )
-            .await
-            .map_err(conflict_or)?;
-        let capture = !result.existing;
-        (
-            Submitted::Turn {
-                ok: true,
-                turn: result,
-            },
-            capture,
-        )
-    };
-    if capture_message {
-        account::telemetry::capture_chat_message_sent(&harness);
-        for skill in slash_skills {
-            account::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
-        }
-    }
-    Ok(response)
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct RecoverChatReq {
-    action: String,
-    #[serde(default, deserialize_with = "present_nullable_string")]
-    #[schemars(with = "Option<String>")]
-    model: Option<Option<String>>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
-    #[schemars(with = "Option<String>")]
-    service_tier: Option<Option<String>>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
-    #[schemars(with = "Option<String>")]
-    permission_mode: Option<Option<String>>,
-    plan_mode: Option<bool>,
-    #[serde(default, deserialize_with = "present_nullable_string")]
-    #[schemars(with = "Option<String>")]
-    reasoning_level: Option<Option<String>>,
-}
-
-fn present_nullable_string<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Option<Option<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<String>::deserialize(deserializer).map(Some)
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct TurnPath {
-    id: String,
-    #[serde(rename = "turnId")]
-    turn_id: String,
-}
-
-struct RecoverChatTurn;
-
-impl command::Command for RecoverChatTurn {
-    const NAME: &'static str = "chats.recoverTurn";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/turns/{turnId}/recover";
-    type Path = TurnPath;
-    type Input = RecoverChatReq;
-    type Output = Submitted;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        TurnPath { id, turn_id }: TurnPath,
-        req: RecoverChatReq,
-    ) -> std::result::Result<Submitted, ApiError> {
-        let state = cx.state;
-        reject_if_stopping(&state)?;
-        reject_if_moving(&state)?;
-        let latest = Store::open()
-            .and_then(|store| store.latest_chat_turn(&id))
-            .map_err(|error| ApiError(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-        if latest.is_some_and(|turn| turn.id != turn_id) {
-            return Err(ApiError(
-                StatusCode::CONFLICT,
-                "A later message replaced this turn.".into(),
-            ));
-        }
-        let result = state
-            .chat
-            .recover_turn(
-                &id,
-                &turn_id,
-                &req.action,
-                chats::RecoveryOverrides {
-                    model: req.model,
-                    service_tier: req.service_tier,
-                    permission_mode: req.permission_mode,
-                    plan_mode: req.plan_mode,
-                    reasoning_level: req.reasoning_level,
-                },
-            )
-            .await
-            .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
-        Ok(Submitted::Turn {
-            ok: true,
-            turn: result,
-        })
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct ForkChatReq {
-    message_id: String,
-    text: Option<String>,
-}
-
-struct ForkChatTurn;
-
-impl command::Command for ForkChatTurn {
-    const NAME: &'static str = "chats.fork";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/fork";
-    type Path = SessionPath;
-    type Input = ForkChatReq;
-    type Output = OkReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: ForkChatReq,
-    ) -> std::result::Result<OkReply, ApiError> {
-        let state = cx.state;
-        reject_if_stopping(&state)?;
-        reject_if_moving(&state)?;
-        let edit_text = match req.text {
-            Some(text) if !text.trim().is_empty() => Some(text),
-            Some(_) => return Err(bad_request("text is required")),
-            None => None,
-        };
-        let invocation = if let Some(text) = edit_text.as_deref() {
-            let store = Store::open()?;
-            let session = store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            let project = local::resolve::resolve_project(&store, &session.project_id)?;
-            let skills = chats::builtin_slash_skill_names(&project, text);
-            Some((session.harness, skills))
-        } else {
-            None
-        };
-        let kind = edit_text
-            .map(chats::forks::ForkKind::Edit)
-            .unwrap_or(chats::forks::ForkKind::Retry);
-        let started = state
-            .chat
-            .fork_turn(&id, &req.message_id, kind)
-            .await
-            .map_err(bad_request)?;
-        if started {
-            if let Some((harness, skills)) = invocation {
-                account::telemetry::capture_chat_message_sent(&harness);
-                for skill in skills {
-                    account::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
-                }
-            }
-        }
-        Ok(OK)
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct SelectBranchReq {
-    leaf_id: String,
-}
-
-struct SelectChatBranch;
-
-impl command::Command for SelectChatBranch {
-    const NAME: &'static str = "chats.selectBranch";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/branch";
-    type Path = SessionPath;
-    type Input = SelectBranchReq;
-    type Output = OkReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: SelectBranchReq,
-    ) -> std::result::Result<OkReply, ApiError> {
-        let state = cx.state;
-        reject_if_moving(&state)?;
-        state
-            .chat
-            .select_branch(&id, &req.leaf_id)
-            .await
-            .map_err(bad_request)?;
-        Ok(OK)
-    }
 }
 
 async fn chat_attachment(
@@ -14287,373 +11710,6 @@ async fn chat_attachment(
     )
     .await
     .map_err(ApiError::from)
-}
-
-struct InterruptChat;
-
-impl command::Command for InterruptChat {
-    const NAME: &'static str = "chats.interrupt";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/interrupt";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = OkReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<OkReply, ApiError> {
-        let state = cx.state;
-        state.chat.interrupt_by_user(&id).await?;
-        Ok(OK)
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct LimitTimerReq {
-    stopped: bool,
-}
-
-struct SetChatLimitTimer;
-
-impl command::Command for SetChatLimitTimer {
-    const NAME: &'static str = "chats.setLimitTimer";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/limit-timer";
-    type Path = SessionPath;
-    type Input = LimitTimerReq;
-    type Output = OkReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: LimitTimerReq,
-    ) -> std::result::Result<OkReply, ApiError> {
-        let state = cx.state;
-        reject_if_stopping(&state)?;
-        Store::open()?
-            .get_chat_session(&id)?
-            .ok_or_else(|| not_found("chat session"))?;
-        state.chat.set_limit_timer(&id, req.stopped).await?;
-        Ok(OK)
-    }
-}
-
-struct StopAndArchiveChat;
-
-impl command::Command for StopAndArchiveChat {
-    const NAME: &'static str = "chats.stopAndArchive";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/stop-and-archive";
-    type Path = SessionPath;
-    type Input = ();
-    type Output = chats::ChatSessionView;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        (): (),
-    ) -> std::result::Result<chats::ChatSessionView, ApiError> {
-        let state = cx.state;
-        reject_if_moving(&state)?;
-        let chat = state.chat;
-        let swarm_coordinator = state.swarm_coordinator;
-        tokio::spawn(async move {
-            let store = Store::open()?;
-            store
-                .get_chat_session(&id)?
-                .ok_or_else(|| not_found("chat session"))?;
-            if !chat.queued_items(&id).is_empty() {
-                return Err(ApiError(
-                    StatusCode::CONFLICT,
-                    "This chat has queued messages. Remove them, then mark it done.".into(),
-                ));
-            }
-            chat.turns.interrupt(&id).await?;
-            let mut guard = turns::slot::TurnGuard::claim(&chat.turns, &id, None)
-                .await
-                .ok_or_else(|| {
-                    ApiError(
-                        StatusCode::CONFLICT,
-                        "The chat took on another turn. Try marking it done again.".into(),
-                    )
-                })?;
-            chat.turns.interrupt_agent(&id).await?;
-            chat.stop_delegates(&id).await?;
-
-            let mut cancel_sessions = HashSet::from([id.clone()]);
-            if let Some(swarm) = store.get_swarm_by_session(&id)? {
-                if matches!(swarm.status.as_str(), "running" | "paused") {
-                    chats::swarm::control_swarm(
-                        &chat,
-                        &swarm_coordinator,
-                        &swarm.id,
-                        "stop",
-                        Some(chats::swarm::ARCHIVED_REASON),
-                        &chats::swarm::SwarmLimitChange::default(),
-                    )
-                    .await
-                    .map_err(|error| anyhow!("Could not stop swarm {}: {error}", swarm.id))?;
-                }
-                let fresh_swarm = store.get_swarm(&swarm.id)?.unwrap_or(swarm);
-                for member in store.list_swarm_members(&fresh_swarm.id)? {
-                    cancel_sessions.insert(member.session_id);
-                }
-                if let Some(companion_id) = fresh_swarm.companion_session_id.as_deref() {
-                    cancel_sessions.insert(companion_id.to_string());
-                    if companion_id != id {
-                        let _ = chat.turns.interrupt(companion_id).await;
-                    }
-                }
-            }
-
-            let reason = format!("Cancel requested by marking chat {id} done in the dashboard.");
-            for (session, run) in store.chat_active_runs()? {
-                if cancel_sessions.contains(&session)
-                    && run.chat_session_id.as_deref() == Some(session.as_str())
-                {
-                    api_v2::cancel_run(
-                        &run,
-                        &reason,
-                        Some(&store::StopContext::by(store::StopBy::User)),
-                    )
-                    .await
-                    .map_err(|error| {
-                        anyhow!("Could not stop experiment run {}: {error}", run.id)
-                    })?;
-                    store.dismiss_run_notices(&run.id, &session, now_ms())?;
-                }
-            }
-            store.set_chat_session_archived(&id, true)?;
-            guard.release().await;
-            let session = chat
-                .emit_session(store.get_chat_session(&id)?)
-                .await
-                .ok_or_else(|| not_found("chat session"))?;
-            Ok(chat
-                .session_json(&session, chat.turns.is_busy(&id).await)
-                .await)
-        })
-        .await
-        .map_err(|error| anyhow!("Could not finish marking the chat done: {error}"))?
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct BackgroundTaskPath {
-    id: String,
-    task: String,
-}
-
-struct StopBackgroundTask;
-
-impl command::Command for StopBackgroundTask {
-    const NAME: &'static str = "chats.stopBackground";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/background/{task}/stop";
-    type Path = BackgroundTaskPath;
-    type Input = ();
-    type Output = OkReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        BackgroundTaskPath { id, task }: BackgroundTaskPath,
-        (): (),
-    ) -> std::result::Result<OkReply, ApiError> {
-        let state = cx.state;
-        reject_if_moving(&state)?;
-        if !state.chat.stop_background(&id, &task).await? {
-            return Err(ApiError(
-                StatusCode::NOT_FOUND,
-                "That background task has already finished.".into(),
-            ));
-        }
-        Ok(OK)
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct QueueItemPath {
-    id: String,
-    #[serde(rename = "itemId")]
-    item_id: String,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct QueueRemoved {
-    ok: bool,
-    removed: bool,
-}
-
-struct CancelQueuedChat;
-
-impl command::Command for CancelQueuedChat {
-    const NAME: &'static str = "chats.queue.cancel";
-    const METHOD: Option<Method> = Some(Method::DELETE);
-    const PATH: &'static str = "/api/chat/sessions/{id}/queue/{itemId}";
-    type Path = QueueItemPath;
-    type Input = ();
-    type Output = QueueRemoved;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        QueueItemPath { id, item_id }: QueueItemPath,
-        (): (),
-    ) -> std::result::Result<QueueRemoved, ApiError> {
-        let state = cx.state;
-        let removed = state.chat.cancel_queued(&id, &item_id)?;
-        Ok(QueueRemoved { ok: true, removed })
-    }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct QueueRetried {
-    ok: bool,
-    retried: bool,
-}
-
-struct RetryQueuedChat;
-
-impl command::Command for RetryQueuedChat {
-    const NAME: &'static str = "chats.queue.retry";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/queue/{itemId}";
-    type Path = QueueItemPath;
-    type Input = ();
-    type Output = QueueRetried;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        QueueItemPath { id, item_id }: QueueItemPath,
-        (): (),
-    ) -> std::result::Result<QueueRetried, ApiError> {
-        let state = cx.state;
-        reject_if_stopping(&state)?;
-        reject_if_moving(&state)?;
-        let retried = state.chat.retry_queued(&id, &item_id)?;
-        if !retried {
-            return Err(ApiError(
-                StatusCode::CONFLICT,
-                "queued message is no longer available for retry".into(),
-            ));
-        }
-        Ok(QueueRetried { ok: true, retried })
-    }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct QueueSteered {
-    ok: bool,
-    steered: bool,
-}
-
-struct SteerQueuedChat;
-
-impl command::Command for SteerQueuedChat {
-    const NAME: &'static str = "chats.queue.steer";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/queue/{itemId}/steer";
-    type Path = QueueItemPath;
-    type Input = ();
-    type Output = QueueSteered;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        QueueItemPath { id, item_id }: QueueItemPath,
-        (): (),
-    ) -> std::result::Result<QueueSteered, ApiError> {
-        let state = cx.state;
-        reject_if_stopping(&state)?;
-        reject_if_moving(&state)?;
-        match state.chat.steer_queued(&id, &item_id).await? {
-            chats::queue::SteerQueuedOutcome::Steered => Ok(QueueSteered {
-                ok: true,
-                steered: true,
-            }),
-            chats::queue::SteerQueuedOutcome::Conflict(reason) => {
-                Err(ApiError(StatusCode::CONFLICT, reason.into()))
-            }
-        }
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-struct RespondReq {
-    prompt_id: String,
-    #[serde(default = "default_true")]
-    approve: bool,
-    #[serde(default)]
-    resume_mode: Option<String>,
-    #[serde(default)]
-    answers: Vec<String>,
-    #[serde(default)]
-    note: Option<String>,
-    #[serde(default)]
-    annotations: Vec<agents::api::TextAnnotation>,
-    #[serde(default)]
-    env: Vec<agents::api::EnvAnswer>,
-}
-
-fn default_true() -> bool {
-    true
-}
-
-struct RespondChat;
-
-impl command::Command for RespondChat {
-    const NAME: &'static str = "chats.respond";
-    const METHOD: Option<Method> = Some(Method::POST);
-    const PATH: &'static str = "/api/chat/sessions/{id}/respond";
-    type Path = SessionPath;
-    type Input = RespondReq;
-    type Output = OkReply;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        cx: command::Cx,
-        SessionPath { id }: SessionPath,
-        req: RespondReq,
-    ) -> std::result::Result<OkReply, ApiError> {
-        let state = cx.state;
-        reject_if_stopping(&state)?;
-        state
-            .chat
-            .respond(agents::api::PromptAnswer {
-                session_id: id,
-                prompt_id: req.prompt_id,
-                approve: req.approve,
-                resume_mode: req.resume_mode,
-                answers: req.answers,
-                note: req.note,
-                annotations: req
-                    .annotations
-                    .into_iter()
-                    .filter(|annotation| !annotation.text.trim().is_empty())
-                    .collect(),
-                from: None,
-                env: req.env,
-            })
-            .await
-            .map_err(bad_request)?;
-        Ok(OK)
-    }
 }
 
 async fn bridge_permission(

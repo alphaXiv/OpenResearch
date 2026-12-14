@@ -2394,7 +2394,7 @@ impl command::Command for TrackioProjectRuns {
     ) -> std::result::Result<crate::local::trackio::ProjectRuns, ApiError> {
         let project = {
             let store = Store::open()?;
-            let project = crate::local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             crate::local::trackio::project_for(&store, project)?
         };
         let mut runs = crate::local::trackio::project_runs(&cx.state.trackio, project)
@@ -2435,7 +2435,7 @@ impl command::Command for TrackioRunMetrics {
     ) -> std::result::Result<crate::local::trackio::RunMetrics, ApiError> {
         let project = {
             let store = Store::open()?;
-            let project = crate::local::resolve::resolve_project(&store, &id)?;
+            let project = ::runs::resolve::resolve_project(&store, &id)?;
             crate::local::trackio::project_for(&store, project)?
         };
         Ok(crate::local::trackio::run_metrics(&cx.state.trackio, &project, run, &[], 48).await)
@@ -2476,7 +2476,7 @@ impl command::Command for TrackioMetrics {
             let mut trackers = Vec::new();
             for id in &ids {
                 let run = ::runs::resolve::resolve_run(&store, id)?;
-                let project = crate::local::resolve::resolve_project(&store, &run.project_id)?;
+                let project = ::runs::resolve::resolve_project(&store, &run.project_id)?;
                 trackers.push((run.id, crate::local::trackio::project_for(&store, project)?));
             }
             Ok(trackers)
@@ -2753,7 +2753,7 @@ fn requested_project(
     let project = if id == crate::local::resolve::CURRENT_PROJECT {
         crate::local::resolve::current_project(&store, caller)?
     } else {
-        Some(crate::local::resolve::resolve_project(&store, id)?)
+        Some(::runs::resolve::resolve_project(&store, id)?)
     };
     Ok(project.map(|project| (store, project)))
 }

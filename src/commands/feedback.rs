@@ -81,8 +81,8 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
 }
 
 async fn reported_model(chat: &str) -> Result<Option<String>> {
-    let chat = crate::plane::local_plane::invoke::<crate::commands::up::GetChatSession>(
-        &crate::commands::up::SessionPath {
+    let chat = crate::plane::local_plane::invoke::<chats::commands::GetChatSession>(
+        &chats::commands::SessionPath {
             id: chat.to_owned(),
         },
         &(),
