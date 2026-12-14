@@ -10,6 +10,13 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
+use super::api::{
+    find_part_mut, next_steer, upsert_preserving_children, Agent, AgentCaps, AgentSpec,
+    CompactInput, ContextUsage, DeliveryState, EndReason, FlushDue, InterruptOutcome, MessagePhase,
+    OrxTools, PromptAnswer, Reconcile, SessionEvents, SessionRef, SteerMessage, Steering,
+    TokenCounts, TurnInput, TurnSink, UsageEvent, WirePart, WirePrompt, WireQuestionOption,
+    WireToolState,
+};
 use super::detect::{
     bin_version, jwt_payload, nonempty_str, parse_version, read_json, resolve_symlinks, title_case,
     HarnessInfo, ModelInfo,
@@ -18,29 +25,22 @@ use super::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
 use super::{
-    should_synthesize_plan, synthesize_resume, CompactCtx, CompactOutcome, Harness, OneShot,
+    should_synthesize_plan, synthesize_resume, Adoption, CompactOutcome, Harness, OneShot,
     OneShotQuality, OneShotReply, OneShotUsage, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
     Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG,
 };
-use crate::local::chat::{prepare_env, ResumeCtx, TurnCtx};
-use crate::local::codex::{CodexClient, JsonRpcError, ServerReqKind, TurnEvent};
-use crate::local::harness::api::{
-    find_part_mut, upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase,
-    PromptAnswer, SteerMessage, WireMessage, WirePart, WirePrompt, WireQuestionOption,
-    WireToolState,
-};
+use crate::keep::KeptHandle;
+use crate::local::codex::{host, CodexClient, JsonRpcError, ServerReqKind, TurnEvent};
 use crate::local::native_store::{self, NativeStore};
-use crate::local::opencode::ensure_playbook;
 use crate::local::usage::{
     remaining_percent, PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot, Unanswered,
 };
-use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
-fn codex_native_usage(usage: &Value) -> store::TokenUsage {
+fn codex_native_usage(usage: &Value) -> TokenCounts {
     let field = |name| usage.get(name).and_then(Value::as_u64);
-    store::TokenUsage {
+    TokenCounts {
         input_tokens: field("inputTokens"),
         output_tokens: field("outputTokens"),
         cache_read_tokens: field("cachedInputTokens"),
@@ -51,20 +51,12 @@ fn codex_native_usage(usage: &Value) -> store::TokenUsage {
 
 type TurnModels = std::sync::Mutex<HashMap<(String, String), String>>;
 
-struct TokenNotification<'a> {
-    thread: &'a str,
-    turn: &'a str,
-    model: Option<String>,
-    total: store::TokenUsage,
-    last: store::TokenUsage,
-}
-
-fn token_notification<'a>(
-    store: Option<&Store>,
+fn token_notification(
+    events: &dyn SessionEvents,
     models: &TurnModels,
     method: &str,
-    params: &'a Value,
-) -> Option<TokenNotification<'a>> {
+    params: &Value,
+) -> Option<UsageEvent> {
     let thread = params.get("threadId").and_then(Value::as_str)?;
     let turn = event_turn_id(params)?;
     let key = (thread.to_string(), turn.to_string());
@@ -77,34 +69,26 @@ fn token_notification<'a>(
     };
     let known = models.lock().unwrap().get(&key).cloned();
     let model = known.or_else(|| {
-        let opened;
-        let store = match store {
-            Some(store) => Some(store),
-            None => {
-                opened = Store::open().ok();
-                opened.as_ref()
-            }
-        };
-        let model = store
-            .and_then(|store| rerouted_model(store, thread, turn))
+        let model = events
+            .rerouted_model(&reroute_key(thread, turn))
             .or_else(|| rollout_turn_model(thread, turn))?;
         models.lock().unwrap().insert(key, model.clone());
         Some(model)
     });
-    Some(TokenNotification {
-        thread,
-        turn,
+    Some(UsageEvent::Tokens {
+        scope: thread.to_string(),
+        turn: turn.to_string(),
         model,
         total: codex_native_usage(total),
         last: codex_native_usage(last),
     })
 }
 
-fn reroute_key(thread: &str, turn: &str) -> String {
+pub(crate) fn reroute_key(thread: &str, turn: &str) -> String {
     format!("codex-reroute:{thread}:{turn}")
 }
 
-pub(crate) fn capture_reroute(store: Option<&Store>, models: &TurnModels, params: &Value) {
+pub(crate) fn capture_reroute(events: &dyn SessionEvents, models: &TurnModels, params: &Value) {
     let (Some(thread), Some(turn), Some(model)) = (
         params.get("threadId").and_then(Value::as_str),
         event_turn_id(params),
@@ -116,117 +100,56 @@ pub(crate) fn capture_reroute(store: Option<&Store>, models: &TurnModels, params
         .lock()
         .unwrap()
         .insert((thread.to_string(), turn.to_string()), model.to_string());
-    let identity = store::InvocationIdentity {
-        harness: "codex".into(),
-        model: model.to_string(),
-        provider: None,
-    };
-    let record = |store: &Store| store.record_native_reroute(&reroute_key(thread, turn), &identity);
-    if let Err(error) = store.map_or_else(|| Store::open().and_then(|store| record(&store)), record)
-    {
-        eprintln!("orx up: could not record codex reroute: {error}");
-    }
-}
-
-fn rerouted_model(store: &Store, thread: &str, turn: &str) -> Option<String> {
-    let identity = store.native_invocation_identity("codex", &reroute_key(thread, turn));
-    Some(identity.ok()??.model)
+    events.record_reroute(&reroute_key(thread, turn), model);
 }
 
 fn capture_token_notification(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     models: &TurnModels,
     method: &str,
     params: &Value,
 ) {
-    if let Some(usage) = token_notification(None, models, method, params) {
-        ctx.record_cumulative_usage(
-            usage.thread,
-            usage.turn,
-            usage.model.as_deref(),
-            usage.total,
-            usage.last,
-        );
+    if let Some(usage) = token_notification(ctx.events.as_ref(), models, method, params) {
+        ctx.sink.usage(usage);
     }
 }
 
-pub(crate) fn record_unowned(session: &str, models: &TurnModels, method: &str, params: &Value) {
-    if !matches!(method, "thread/tokenUsage/updated" | "turn/completed") {
+fn record_unowned(events: &dyn SessionEvents, models: &TurnModels, method: &str, params: &Value) {
+    let Some(usage) = unowned_usage(events, models, method, params) else {
         return;
-    }
-    if let Err(error) =
-        Store::open().and_then(|store| record_unowned_in(&store, session, models, method, params))
-    {
+    };
+    if let Err(error) = events.idle_usage(&[usage]) {
         eprintln!("orx up: could not record codex sub-agent usage: {error}");
     }
 }
 
-pub(crate) fn record_unowned_in(
-    store: &Store,
-    session: &str,
+pub(crate) fn unowned_usage(
+    events: &dyn SessionEvents,
     models: &TurnModels,
     method: &str,
     params: &Value,
-) -> Result<()> {
-    let execution = |thread: &str, turn: &str| format!("codex-late:{session}:{thread}:{turn}");
+) -> Option<UsageEvent> {
     if method == "turn/completed" {
-        let (Some(thread), Some(turn)) = (
-            params.get("threadId").and_then(Value::as_str),
-            event_turn_id(params),
-        ) else {
-            return Ok(());
-        };
+        let thread = params.get("threadId").and_then(Value::as_str)?;
+        let turn = event_turn_id(params)?;
         let outcome = match params.pointer("/turn/status").and_then(Value::as_str) {
             Some("completed") => "done",
             Some("interrupted") => "cancelled",
             Some("failed") => "failed",
-            _ => return Ok(()),
+            _ => return None,
         };
-        return store.finalize_turn_usage(&execution(thread, turn), outcome);
+        return Some(UsageEvent::TurnEnded {
+            scope: thread.to_string(),
+            turn: turn.to_string(),
+            outcome,
+        });
     }
-    let Some(usage) = token_notification(Some(store), models, method, params) else {
-        return Ok(());
-    };
-    if store.cumulative_counted("codex", usage.thread, usage.turn, &usage.total)? {
-        return Ok(());
-    }
-    let execution = execution(usage.thread, usage.turn);
-    store.begin_usage_execution(&execution, &execution, "codex")?;
-    store.record_cumulative_usage(
-        &execution,
-        "codex",
-        usage.thread,
-        usage.turn,
-        usage.model.as_deref(),
-        &usage.total,
-        &usage.last,
-    )
+    token_notification(events, models, method, params)
 }
 
-pub(crate) fn close_unowned(session: &str) {
-    if let Err(error) = Store::open().and_then(|store| {
-        store.finalize_usage_turns(&format!("codex-late:{session}:"), "cancelled")
-    }) {
-        eprintln!("orx up: could not close codex sub-agent usage: {error}");
-    }
-}
-
-pub(crate) fn running_turn_identity(thread: &str) -> Option<store::InvocationIdentity> {
+pub(crate) fn running_turn_model(thread: &str) -> Option<(String, Option<String>)> {
     let rollout = std::fs::read_to_string(native_store::codex_session(thread).ok()??.path).ok()?;
-    running_turn_identity_in(&Store::open().ok()?, thread, &rollout)
-}
-
-fn running_turn_identity_in(
-    store: &Store,
-    thread: &str,
-    rollout: &str,
-) -> Option<store::InvocationIdentity> {
-    let (turn, model) = running_turn(rollout)?;
-    Some(store::InvocationIdentity {
-        harness: "codex".into(),
-        model: rerouted_model(store, thread, &turn).or(model)?,
-        provider: None,
-    })
+    running_turn(&rollout)
 }
 
 fn running_turn(rollout: &str) -> Option<(String, Option<String>)> {
@@ -341,7 +264,7 @@ async fn codex_rpc(
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        prepare_env(&mut cmd);
+        crate::local::harness::prepare_env(&mut cmd);
         if let Some(home) = &home {
             cmd.env("CODEX_HOME", home);
         }
@@ -948,7 +871,7 @@ async fn codex_exec_one_shot(
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .current_dir(std::env::temp_dir());
-    prepare_env(&mut cmd);
+    crate::local::harness::prepare_env(&mut cmd);
     let (home, name) = match request.profile {
         Some(id) => (crate::local::agent_profiles::prepare(id, "codex")?, id),
         None => (native_store::prepare_codex(NativeStore::Isolated)?, "codex"),
@@ -1226,60 +1149,179 @@ async fn resume_for_compaction(
     Ok(())
 }
 
+static SPEC: AgentSpec = AgentSpec {
+    id: "codex",
+    name: "OpenAI Codex",
+    caps: AgentCaps {
+        steering: true,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: true,
+    },
+};
+
 #[async_trait]
-impl Harness for Codex {
-    fn id(&self) -> &'static str {
-        "codex"
+impl Agent for Codex {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
     }
 
-    fn name(&self) -> &'static str {
-        "OpenAI Codex"
+    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo> {
+        self.detect_at(snapshot).await
     }
 
-    fn supports_chat(&self) -> bool {
-        true
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+        let steering = sink.take_steering();
+        let mut ctx = Turn {
+            input,
+            sink,
+            steering,
+        };
+        if ctx.resume.is_none() && !app_server_supported().await {
+            ctx.mark_delivery(DeliveryState::NotSent);
+            return Err(TurnFailure::adapter(
+                anyhow!("OpenResearch needs Codex 0.144 or newer. Update Codex, then send the message again."),
+                ctx.delivery_state(),
+            ));
+        }
+        run_turn_app_server(&mut ctx)
+            .await
+            .map(|()| TurnOutcome::Completed)
+            .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()))
     }
 
-    fn supports_compaction(&self) -> bool {
-        true
+    async fn answer(
+        &self,
+        session: &SessionRef,
+        prompt: &WirePrompt,
+        answer: &PromptAnswer,
+    ) -> Result<ResumeAction> {
+        match prompt.kind.as_str() {
+            "plan" => {
+                if !answer.approve && answer.note.as_deref().is_none_or(|s| s.trim().is_empty()) {
+                    return Ok(ResumeAction::Nothing);
+                }
+                let note = answer.note.as_deref().filter(|s| !s.trim().is_empty());
+                let (text, plan_mode) = if answer.approve {
+                    let mut text = "Implement the plan.".to_string();
+                    if let Some(note) = note {
+                        text.push_str(&format!("\n\nAdditional guidance: {note}"));
+                    }
+                    (text, false)
+                } else {
+                    (synthesize_resume("plan", answer).0, true)
+                };
+                Ok(ResumeAction::SendMessage {
+                    text,
+                    mode: None,
+                    plan_mode: Some(plan_mode),
+                })
+            }
+            "question" if prompt.native_id.is_none() => {
+                if !answer.approve {
+                    return Ok(ResumeAction::Handled { plan_mode: None });
+                }
+                let (text, shown) = answer.as_written(async_question_answer(prompt, answer)?);
+                session.events.steer(text, shown).await?;
+                Ok(ResumeAction::Handled { plan_mode: None })
+            }
+            "permission" | "question" => {
+                if !session.events.is_busy().await {
+                    session.events.resolve_zombie_prompt(&answer.prompt_id);
+                    return Err(anyhow!(
+                        "this turn is no longer running — its prompt can't be answered"
+                    ));
+                }
+                let native = prompt
+                    .native_id
+                    .as_deref()
+                    .ok_or_else(|| anyhow!("codex prompt has no reply id"))?;
+                let rpc_id: Value = serde_json::from_str(native)
+                    .map_err(|_| anyhow!("codex prompt reply id is invalid"))?;
+                let client = host()
+                    .client_for(&session.session_id)
+                    .await
+                    .ok_or_else(|| {
+                        anyhow!("Codex app-server is not running — cannot deliver the reply")
+                    })?;
+                let reply = if prompt.kind == "permission" {
+                    client.approval_reply(&rpc_id, answer.approve)
+                } else {
+                    user_input_reply(prompt, answer)?
+                };
+                client.respond(&rpc_id, reply).await?;
+                Ok(ResumeAction::Handled { plan_mode: None })
+            }
+            other => Err(anyhow!("codex cannot reply to a `{other}` prompt")),
+        }
     }
 
-    async fn compact(&self, ctx: &CompactCtx) -> Result<CompactOutcome> {
-        let Some(thread_id) = ctx.native_session_id.as_deref() else {
+    async fn interrupt(&self, session_id: &str, _steers: &[String]) -> InterruptOutcome {
+        let items = host().interrupt_session(session_id).await;
+        InterruptOutcome {
+            reconcile: items.map(|items| -> Reconcile {
+                Box::new(move |parts: &mut Vec<WirePart>| {
+                    reconcile_items(parts, &items);
+                    settle_interrupted_parts(parts);
+                })
+            }),
+            ..Default::default()
+        }
+    }
+
+    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+        if adoption.state["per_turn"] == true {
+            return Err(anyhow!(
+                "This Codex turn ran through `codex exec`, which OpenResearch no longer runs. Send the message again."
+            ));
+        }
+        host().adopt(adoption, events).await
+    }
+
+    async fn compact(
+        &self,
+        input: CompactInput,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<CompactOutcome> {
+        let Some(thread_id) = input.native_session_id.as_deref() else {
             return Ok(CompactOutcome::Fallback);
         };
         if !app_server_supported().await {
             return Ok(CompactOutcome::Fallback);
         }
-        if let Some(profile) = &ctx.profile {
+        if let Some(profile) = &input.profile {
             crate::local::agent_profiles::prepare(profile, "codex")?;
         }
-        let live = ctx.host.codex.client_for(&ctx.session_id).await;
+        let live = host().client_for(&input.session_id).await;
         let client = match live {
             Some(client)
                 if client.resumed_thread().as_deref() == Some(thread_id)
-                    && client.profile == ctx.profile =>
+                    && client.profile == input.profile =>
             {
                 client
             }
             _ => {
-                let Some(session) = codex_native_session(thread_id, ctx.profile.is_some()).await?
+                let Some(session) =
+                    codex_native_session(thread_id, input.profile.is_some()).await?
                 else {
-                    if ctx.profile.is_some() {
+                    if input.profile.is_some() {
                         return Ok(CompactOutcome::Fallback);
                     }
                     return Err(anyhow!(
                         "Codex's saved thread is missing — cannot compact this chat"
                     ));
                 };
-                let (repo, playbook_md) = codex_playbook(&ctx.project, &ctx.session_id).await?;
-                let client = ctx
-                    .host
-                    .codex
-                    .ensure(&ctx.session_id, session.store, ctx.profile.as_deref())
+                let (repo, playbook_md) = codex_playbook(events.as_ref()).await?;
+                let client = host()
+                    .ensure(
+                        &input.session_id,
+                        session.store,
+                        input.profile.as_deref(),
+                        events.clone(),
+                    )
                     .await?;
                 let config = match codex_turn_config(&client, &repo).await {
-                    Err(_) if ctx.permission_mode == Some(PermissionMode::Bypass) => Value::Null,
+                    Err(_) if input.permission_mode == Some(PermissionMode::Bypass) => Value::Null,
                     config => config?,
                 };
                 let auto_review_supported = config_supports_auto_review(&config)
@@ -1287,13 +1329,12 @@ impl Harness for Codex {
                 let mut setup = codex_thread_setup(
                     &repo,
                     &playbook_md,
-                    ctx.permission_mode,
+                    input.permission_mode,
                     auto_review_supported,
-                    ctx.model.as_deref(),
-                    ctx.service_tier.as_deref(),
-                    &config,
+                    input.model.as_deref(),
+                    input.service_tier.as_deref(),
                 )?;
-                add_orx_server(&mut setup["config"], &ctx.session_id, ctx.host.up_port());
+                add_orx_servers(&mut setup, &config, &input.tools)?;
                 resume_for_compaction(&client, thread_id, &session.path, setup).await?;
                 client
             }
@@ -1330,7 +1371,7 @@ impl Harness for Codex {
                     TurnEvent::Closed => return Err(anyhow!("codex closed during compaction")),
                 };
                 if params.get("threadId").and_then(Value::as_str) != Some(thread_id) {
-                    record_unowned(client.session_id(), client.turn_models(), &method, &params);
+                    record_unowned(events.as_ref(), client.turn_models(), &method, &params);
                     continue;
                 }
                 let event_turn = event_turn_id(&params);
@@ -1381,61 +1422,73 @@ impl Harness for Codex {
         Ok(CompactOutcome::Native)
     }
 
-    fn supports_steering(&self) -> bool {
+    async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
+        let bin = find_codex().ok_or_else(|| anyhow!("{} is not installed", SPEC.name))?;
+        if tools {
+            let text = codex_one_shot(&bin, request).await?;
+            Ok(OneShotReply { text, usage: None })
+        } else {
+            codex_exec_one_shot(&bin, request, true).await
+        }
+    }
+
+    async fn end_session(&self, session_id: &str, _why: EndReason) {
+        host().kill_session(session_id).await;
+    }
+
+    async fn shutdown(&self) {
+        host().shutdown().await;
+    }
+}
+
+#[async_trait]
+impl Harness for Codex {
+    fn id(&self) -> &'static str {
+        SPEC.id
+    }
+
+    fn name(&self) -> &'static str {
+        SPEC.name
+    }
+
+    fn supports_chat(&self) -> bool {
         true
     }
 
-    async fn detect(&self) -> Option<HarnessInfo> {
-        self.detect_at(false).await
+    fn agent(&self) -> Option<&dyn Agent> {
+        Some(self)
     }
 
-    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
-        self.detect_at(true).await
+    fn supports_compaction(&self) -> bool {
+        SPEC.caps.compaction
+    }
+
+    fn supports_steering(&self) -> bool {
+        SPEC.caps.steering
     }
 
     fn supports_resume(&self) -> bool {
-        true
+        SPEC.caps.resume
     }
 
-    async fn adopt(
-        &self,
-        chat: &Arc<crate::local::chat::ChatHost>,
-        adoption: super::Adoption,
-    ) -> Result<()> {
-        if adoption.state["per_turn"] == true {
-            return Err(anyhow!(
-                "This Codex turn ran through `codex exec`, which OpenResearch no longer runs. Send the message again."
-            ));
-        }
-        chat.codex.adopt(adoption).await
+    async fn detect(&self) -> Option<HarnessInfo> {
+        Agent::detect(self, false).await
     }
 
-    async fn run_turn(&self, ctx: &mut TurnCtx) -> TurnResult {
-        if ctx.resume.is_none() && !app_server_supported().await {
-            ctx.mark_delivery(DeliveryState::NotSent);
-            return Err(TurnFailure::adapter(
-                anyhow!("OpenResearch needs Codex 0.144 or newer. Update Codex, then send the message again."),
-                ctx.delivery_state(),
-            ));
-        }
-        run_turn_app_server(ctx)
-            .await
-            .map(|()| TurnOutcome::Completed)
-            .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()))
+    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
+        Agent::detect(self, true).await
     }
 
     async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
-        let bin = find_codex().ok_or_else(|| anyhow!("{} is not installed", self.name()))?;
-        codex_one_shot(&bin, request).await
+        Ok(Agent::one_shot(self, request, true).await?.text)
     }
 
     fn runs_without_tools(&self) -> bool {
-        true
+        SPEC.caps.one_shot_without_tools
     }
 
     async fn one_shot_without_tools(&self, request: OneShot<'_>) -> Result<OneShotReply> {
-        let bin = find_codex().ok_or_else(|| anyhow!("{} is not installed", self.name()))?;
-        codex_exec_one_shot(&bin, request, true).await
+        Agent::one_shot(self, request, false).await
     }
 
     fn options(&self) -> HarnessOptions {
@@ -1462,85 +1515,6 @@ impl Harness for Codex {
                 PlanActivation::Command,
             )
             .with_reasoning_levels(&CODEX_REASONING_LEVELS)
-    }
-
-    async fn resume_from_prompt(
-        &self,
-        ctx: &ResumeCtx,
-        prompt: &WirePrompt,
-        answer: &PromptAnswer,
-    ) -> Result<ResumeAction> {
-        match prompt.kind.as_str() {
-            "plan" => {
-                if !answer.approve && answer.note.as_deref().is_none_or(|s| s.trim().is_empty()) {
-                    return Ok(ResumeAction::Nothing);
-                }
-                let note = answer.note.as_deref().filter(|s| !s.trim().is_empty());
-                let (text, plan_mode) = if answer.approve {
-                    let mut text = "Implement the plan.".to_string();
-                    if let Some(note) = note {
-                        text.push_str(&format!("\n\nAdditional guidance: {note}"));
-                    }
-                    (text, false)
-                } else {
-                    (synthesize_resume("plan", answer).0, true)
-                };
-                Ok(ResumeAction::SendMessage {
-                    text,
-                    mode: None,
-                    plan_mode: Some(plan_mode),
-                })
-            }
-            "question" if prompt.native_id.is_none() => {
-                if !answer.approve {
-                    return Ok(ResumeAction::Handled { plan_mode: None });
-                }
-                let (text, shown) = answer.as_written(async_question_answer(prompt, answer)?);
-                ctx.host
-                    .steer_message(
-                        &ctx.session_id,
-                        text,
-                        Default::default(),
-                        Vec::new(),
-                        Vec::new(),
-                        None,
-                        shown,
-                    )
-                    .await?;
-                Ok(ResumeAction::Handled { plan_mode: None })
-            }
-            "permission" | "question" => {
-                if !ctx.is_busy().await {
-                    ctx.host
-                        .resolve_zombie_prompt(&ctx.session_id, &answer.prompt_id);
-                    return Err(anyhow!(
-                        "this turn is no longer running — its prompt can't be answered"
-                    ));
-                }
-                let native = prompt
-                    .native_id
-                    .as_deref()
-                    .ok_or_else(|| anyhow!("codex prompt has no reply id"))?;
-                let rpc_id: Value = serde_json::from_str(native)
-                    .map_err(|_| anyhow!("codex prompt reply id is invalid"))?;
-                let client = ctx
-                    .host
-                    .codex
-                    .client_for(&ctx.session_id)
-                    .await
-                    .ok_or_else(|| {
-                        anyhow!("Codex app-server is not running — cannot deliver the reply")
-                    })?;
-                let reply = if prompt.kind == "permission" {
-                    client.approval_reply(&rpc_id, answer.approve)
-                } else {
-                    user_input_reply(prompt, answer)?
-                };
-                client.respond(&rpc_id, reply).await?;
-                Ok(ResumeAction::Handled { plan_mode: None })
-            }
-            other => Err(anyhow!("codex cannot reply to a `{other}` prompt")),
-        }
     }
 
     fn config_home(&self) -> Option<PathBuf> {
@@ -1845,16 +1819,141 @@ fn used_up_until(limits: &Value) -> Option<i64> {
         .max()
 }
 
-fn apply_notification(ctx: &mut TurnCtx, method: &str, params: &Value) -> Option<TurnEnd> {
+struct Turn<'a> {
+    input: TurnInput,
+    sink: &'a mut dyn TurnSink,
+    steering: Option<Steering>,
+}
+
+impl std::ops::Deref for Turn<'_> {
+    type Target = TurnInput;
+
+    fn deref(&self) -> &TurnInput {
+        &self.input
+    }
+}
+
+impl std::ops::DerefMut for Turn<'_> {
+    fn deref_mut(&mut self) -> &mut TurnInput {
+        &mut self.input
+    }
+}
+
+impl Turn<'_> {
+    fn parts(&mut self) -> &mut Vec<WirePart> {
+        self.sink.parts()
+    }
+
+    fn flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) -> Result<()> {
+        let state = serde_json::to_value(state)?;
+        self.sink.checkpoint(keeper, offset, &state)
+    }
+
+    fn maybe_flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) {
+        match serde_json::to_value(state) {
+            Ok(state) => self.sink.maybe_checkpoint(keeper, offset, &state),
+            Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id),
+        }
+    }
+
+    fn flush_due(&self) -> FlushDue {
+        self.sink.flush_due()
+    }
+
+    fn delivery_state(&self) -> DeliveryState {
+        self.sink.delivery()
+    }
+
+    fn mark_delivery(&mut self, delivery: DeliveryState) {
+        self.sink.mark_delivery(delivery);
+    }
+
+    fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()> {
+        self.sink.persist_delivery(delivery)
+    }
+
+    fn mark_terminal_failure(&mut self, kind: &str, message: impl Into<String>) {
+        self.sink.fail(kind, message.into());
+    }
+
+    fn mark_setup_failure(&mut self, kind: &'static str, error: &system::error::Error) {
+        self.sink.fail_setup(kind, error);
+    }
+
+    fn upsert_part(&mut self, part: WirePart) {
+        self.sink.upsert(part);
+    }
+
+    fn append_part_text(&mut self, part_id: &str, delta: &str) {
+        self.sink.append(part_id, delta);
+    }
+
+    fn push_error(&mut self, message: String) {
+        self.sink.push_error(message);
+    }
+
+    fn report_usage(&mut self, usage: ContextUsage) {
+        self.sink.context_usage(usage);
+    }
+
+    fn show_retry_status(
+        &mut self,
+        owner: &str,
+        reason: &str,
+        attempt: i64,
+        max_attempts: Option<i64>,
+        next_retry_at: Option<i64>,
+    ) {
+        self.sink
+            .show_retry(owner, reason, attempt, max_attempts, next_retry_at);
+    }
+
+    fn clear_retry_status(&mut self) {
+        self.sink.clear_retry();
+    }
+
+    fn mark_native_retry_exhausted(&mut self) {
+        self.sink.native_retry_exhausted();
+    }
+
+    fn schedule_orx_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
+        self.sink.schedule_retry(explicit)
+    }
+
+    fn orx_retry_remaining(&self) -> Option<Duration> {
+        self.sink.retry_remaining()
+    }
+
+    fn record_steer(&mut self, steer: &SteerMessage) {
+        self.sink.record_steer(steer);
+    }
+
+    fn set_native_session_id(&mut self, native_id: &str) {
+        self.input.native_session_id = Some(native_id.to_string());
+        self.sink.native_session(Some(native_id));
+    }
+
+    fn forget_native_session(&mut self) {
+        self.input.native_session_id = None;
+        self.sink.native_session(None);
+    }
+
+    fn release_steers(&mut self) {
+        self.steering = None;
+        self.sink.release_steers();
+    }
+}
+
+fn apply_notification(ctx: &mut Turn<'_>, method: &str, params: &Value) -> Option<TurnEnd> {
     if method != "error" {
         ctx.clear_retry_status();
     }
     match method {
         "account/rateLimits/updated" => {
             if let Some(reset_at) = used_up_until(&params["rateLimits"]) {
-                ctx.mark_usage_reset_at(reset_at);
+                ctx.sink.usage_reset_at(reset_at);
             }
-            crate::local::usage::observed(&ctx.host, &ctx.harness, ctx.profile.as_deref());
+            ctx.sink.plan_limits_changed();
         }
         "thread/tokenUsage/updated" => {
             if let Some(last) = params.pointer("/tokenUsage/last") {
@@ -1910,7 +2009,7 @@ fn apply_notification(ctx: &mut TurnCtx, method: &str, params: &Value) -> Option
                     None,
                 ));
             }
-            if let Some(part) = ctx.assistant.parts.iter_mut().find(|p| p.id == item_id) {
+            if let Some(part) = ctx.parts().iter_mut().find(|p| p.id == item_id) {
                 if let Some(state) = part.state.as_mut() {
                     let output = state.output.get_or_insert_with(String::new);
                     output.push_str(delta);
@@ -1988,7 +2087,7 @@ fn apply_notification(ctx: &mut TurnCtx, method: &str, params: &Value) -> Option
     None
 }
 
-fn append_delta(ctx: &mut TurnCtx, params: &Value, make: impl FnOnce(String) -> WirePart) {
+fn append_delta(ctx: &mut Turn<'_>, params: &Value, make: impl FnOnce(String) -> WirePart) {
     let (Some(item_id), Some(delta)) = (
         params.get("itemId").and_then(Value::as_str),
         params.get("delta").and_then(Value::as_str),
@@ -2001,8 +2100,8 @@ fn append_delta(ctx: &mut TurnCtx, params: &Value, make: impl FnOnce(String) -> 
     ctx.append_part_text(item_id, delta);
 }
 
-fn part_exists(ctx: &TurnCtx, id: &str) -> bool {
-    ctx.assistant.parts.iter().any(|p| p.id == id)
+fn part_exists(ctx: &mut Turn<'_>, id: &str) -> bool {
+    ctx.parts().iter().any(|p| p.id == id)
 }
 
 fn tool_part(
@@ -2041,8 +2140,8 @@ fn tool_status(completed: bool, failed: bool) -> &'static str {
     }
 }
 
-fn apply_item(ctx: &mut TurnCtx, item: &Value, completed: bool) {
-    for part in item_parts(item, completed, &ctx.assistant.parts) {
+fn apply_item(ctx: &mut Turn<'_>, item: &Value, completed: bool) {
+    for part in item_parts(item, completed, ctx.parts()) {
         if completed
             && part.kind != "prompt"
             && streamed_text_kind(item)
@@ -2051,12 +2150,12 @@ fn apply_item(ctx: &mut TurnCtx, item: &Value, completed: bool) {
         {
             continue;
         }
-        upsert_preserving_children(&mut ctx.assistant.parts, part);
+        upsert_preserving_children(ctx.parts(), part);
     }
 }
 
 async fn reconcile_turn_items(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     client: &CodexClient,
     thread_id: &str,
     turn_id: Option<&str>,
@@ -2065,30 +2164,7 @@ async fn reconcile_turn_items(
     let Some(items) = client.read_turn_items(thread_id, turn_id).await else {
         return;
     };
-    reconcile_items(&mut ctx.assistant.parts, &items);
-}
-
-pub(crate) fn reconcile_interrupted_items(
-    session_id: &str,
-    message_id: &str,
-    items: &[Value],
-) -> Option<WireMessage> {
-    let store = Store::open().ok()?;
-    let stored = store
-        .list_chat_messages(session_id)
-        .ok()?
-        .into_iter()
-        .find(|message| message.id == message_id)?;
-    let mut message = crate::local::chat::stored_to_wire(&stored);
-    reconcile_items(&mut message.parts, items);
-    settle_interrupted_parts(&mut message.parts);
-    store
-        .upsert_chat_message(&StoredChatMessage {
-            parts_json: serde_json::to_value(&message.parts).ok()?,
-            ..stored
-        })
-        .ok()?;
-    Some(message)
+    reconcile_items(ctx.parts(), &items);
 }
 
 fn reconcile_items(parts: &mut Vec<WirePart>, items: &[Value]) {
@@ -2491,7 +2567,7 @@ fn subagent_spawn_part(id: &str, item: &Value, completed: bool) -> WirePart {
 }
 
 async fn finish_completed_turn(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     client: &CodexClient,
     thread_id: &str,
     plan_card_wanted: bool,
@@ -2500,9 +2576,10 @@ async fn finish_completed_turn(
 ) -> Result<()> {
     sweep_open_requests(ctx, client, &mut state.open_requests).await;
     reconcile_turn_items(ctx, client, thread_id, state.turn_id.as_deref()).await;
-    settle_running_subagents(&mut ctx.assistant.parts);
+    settle_running_subagents(ctx.parts());
     if plan_card_wanted {
-        if let Some(part) = plan_card(&ctx.assistant.parts, &ctx.assistant.id) {
+        let message_id = ctx.sink.message_id().to_string();
+        if let Some(part) = plan_card(ctx.parts(), &message_id) {
             ctx.upsert_part(part);
         }
     }
@@ -2691,7 +2768,7 @@ fn item_arms_thread(item: &Value) -> bool {
 }
 
 fn route_sub_event(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     sub_threads: &mut HashMap<String, SubThread>,
     parent_thread: &str,
     tid: &str,
@@ -2710,7 +2787,7 @@ fn route_sub_event(
         if let Some(sub) = sub_threads.get_mut(tid) {
             sub.live = false;
         }
-        if let Some(part) = find_part_mut(&mut ctx.assistant.parts, &spawn_part_id) {
+        if let Some(part) = find_part_mut(ctx.parts(), &spawn_part_id) {
             let interrupted = params
                 .get("turn")
                 .and_then(|t| t.get("status"))
@@ -2725,7 +2802,7 @@ fn route_sub_event(
         return;
     }
     let live = sub_threads.get(tid).is_some_and(|s| s.live);
-    let Some(spawn_part) = find_part_mut(&mut ctx.assistant.parts, &spawn_part_id) else {
+    let Some(spawn_part) = find_part_mut(ctx.parts(), &spawn_part_id) else {
         return;
     };
     if live {
@@ -2826,8 +2903,8 @@ fn error_message(error: Option<&Value>) -> String {
         .unwrap_or_else(|| "codex reported an error".to_string())
 }
 
-fn append_native_recovery_context(ctx: &TurnCtx, setup: &mut Value) -> Result<()> {
-    let Some(recovery) = super::native_recovery_context(ctx, "Codex thread")? else {
+fn append_native_recovery_context(ctx: &mut Turn<'_>, setup: &mut Value) -> Result<()> {
+    let Some(recovery) = ctx.sink.recovery_context("Codex thread")? else {
         return Ok(());
     };
     let instructions = setup
@@ -2839,14 +2916,16 @@ fn append_native_recovery_context(ctx: &TurnCtx, setup: &mut Value) -> Result<()
 }
 
 async fn ensure_codex_pre_accept(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     native_store: NativeStore,
 ) -> Result<Arc<CodexClient>> {
     loop {
-        let ensure = ctx
-            .host
-            .codex
-            .ensure(&ctx.session_id, native_store, ctx.profile.as_deref());
+        let ensure = host().ensure(
+            &ctx.session_id,
+            native_store,
+            ctx.profile.as_deref(),
+            ctx.events.clone(),
+        );
         let result = match ctx.orx_retry_remaining() {
             Some(remaining) => tokio::time::timeout(remaining, ensure)
                 .await
@@ -2859,7 +2938,7 @@ async fn ensure_codex_pre_accept(
                 return Ok(client);
             }
             Err(error) => {
-                ctx.host.codex.kill_session(&ctx.session_id).await;
+                host().kill_session(&ctx.session_id).await;
                 let detail = error.to_string();
                 let retryable = !["JSON-RPC -32600", "JSON-RPC -32601", "JSON-RPC -32602"]
                     .iter()
@@ -2886,40 +2965,33 @@ async fn ensure_codex_pre_accept(
     }
 }
 
-async fn codex_playbook(
-    project: &store::LocalProject,
-    session_id: &str,
-) -> Result<(PathBuf, String)> {
-    let project = project.clone();
-    let session_id = session_id.to_string();
-    let (repo, playbook) = tokio::task::spawn_blocking(move || {
-        ensure_playbook(&project, &session_id, Codex.session_skills_dir())
-    })
-    .await
-    .map_err(|e| anyhow!("playbook task failed: {e}"))??;
-    let playbook_md = std::fs::read_to_string(&playbook).unwrap_or_default();
-    Ok((repo, playbook_md))
+async fn codex_playbook(events: &dyn SessionEvents) -> Result<(PathBuf, String)> {
+    events.playbook(Codex.session_skills_dir()).await
 }
 
-fn add_orx_server(config: &mut Value, session_id: &str, up_port: Option<u16>) {
-    let Some(server) =
-        up_port.and_then(|port| crate::local::chat::delegation::mcp_server(session_id, port).ok())
-    else {
-        return;
+fn add_orx_servers(setup: &mut Value, codex_config: &Value, tools: &OrxTools) -> Result<()> {
+    setup["config"] = json!({"mcp_servers": crate::local::codex::alphaxiv_config(
+        &codex_config["config"]["mcp_servers"],
+        &tools.alphaxiv_write_tools,
+    )?});
+    let Some(server) = &tools.mcp else {
+        return Ok(());
     };
+    let config = &mut setup["config"];
     let env: serde_json::Map<String, Value> = server
         .env
         .iter()
-        .map(|(name, value)| (name.to_string(), Value::String(value.clone())))
+        .map(|(name, value)| (name.clone(), Value::String(value.clone())))
         .collect();
     config["mcp_servers"]["orx"] = serde_json::json!({
         "command": server.command,
         "args": server.args,
         "env": env,
         "default_tools_approval_mode": "approve",
-        "tool_timeout_sec": crate::local::chat::delegation::TOOL_TIMEOUT_SECONDS as f64,
+        "tool_timeout_sec": server.tool_timeout_secs as f64,
     });
     config["features"] = serde_json::json!({"multi_agent": false, "multi_agent_v2": false});
+    Ok(())
 }
 
 fn codex_thread_setup(
@@ -2929,7 +3001,6 @@ fn codex_thread_setup(
     auto_review_supported: bool,
     model: Option<&str>,
     service_tier: Option<&str>,
-    config: &Value,
 ) -> Result<Value> {
     let (sandbox_mode, approval_policy, approvals_reviewer) =
         codex_policies(permission_mode, auto_review_supported);
@@ -2939,7 +3010,6 @@ fn codex_thread_setup(
         "approvalPolicy": approval_policy,
         "approvalsReviewer": approvals_reviewer,
         "developerInstructions": playbook_md,
-        "config":{"mcp_servers":crate::local::codex::alphaxiv_config(&config["config"]["mcp_servers"])?},
     });
     if let Some(service_tier) = service_tier {
         setup["serviceTier"] = Value::String(service_tier.to_string());
@@ -2959,12 +3029,10 @@ struct AppTurnState {
     finished: bool,
 }
 
-async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
+async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
     let (client, thread_id, mut turn_id, mut rx, _route, mut state, mut offset) =
-        if let Some(resume) = &ctx.resume {
-            let client = ctx
-                .host
-                .codex
+        if let Some(resume) = ctx.resume.clone() {
+            let client = host()
                 .resume_client(&ctx.session_id, &resume.keep_id)
                 .await
                 .ok_or_else(|| anyhow!("Codex resumed session has no adopted client"))?;
@@ -2983,8 +3051,8 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
             }
             (client, thread_id, turn_id, rx, route, state, resume.offset)
         } else {
-            ctx.host.resolve_stale_prompts(&ctx.session_id, true)?;
-            let (repo, playbook_md) = codex_playbook(&ctx.project, &ctx.session_id).await?;
+            ctx.sink.resolve_stale_prompts()?;
+            let (repo, playbook_md) = codex_playbook(ctx.events.as_ref()).await?;
 
             let native_session = match ctx.native_session_id.as_deref() {
                 Some(id) => codex_native_session(id, ctx.profile.is_some()).await?,
@@ -3012,16 +3080,11 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                 auto_review_supported,
                 ctx.model.as_deref(),
                 ctx.service_tier.as_deref(),
-                &config,
             )?;
-            add_orx_server(
-                &mut thread_setup["config"],
-                &ctx.session_id,
-                ctx.host.up_port(),
-            );
-            if ctx.reset_codex_model {
+            add_orx_servers(&mut thread_setup, &config, &ctx.tools)?;
+            if ctx.reset_native_model {
                 append_native_recovery_context(ctx, &mut thread_setup)?;
-                ctx.native_session_id = None;
+                ctx.forget_native_session();
             }
             let thread_id = match (ctx.native_session_id.clone(), native_session.as_ref()) {
                 (Some(id), _) if client.resumed_thread().as_deref() == Some(id.as_str()) => id,
@@ -3051,7 +3114,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                                 return Err(anyhow!("codex thread/resume failed: {err}"));
                             }
                             if client.native_store() != NativeStore::Isolated {
-                                ctx.host.codex.kill_session(&ctx.session_id).await;
+                                host().kill_session(&ctx.session_id).await;
                                 client =
                                     ensure_codex_pre_accept(ctx, NativeStore::Isolated).await?;
                             }
@@ -3128,7 +3191,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
             let started =
                 codex_pre_accept_request(ctx, &client, "turn/start", turn_params, true).await?;
             if applied_mask_mode == Some("default") && ctx.plan_reset_pending {
-                Store::open()?.clear_chat_session_plan_reset(&ctx.session_id)?;
+                ctx.sink.plan_reset_applied()?;
                 ctx.plan_reset_pending = false;
             }
             let turn_id = started
@@ -3162,8 +3225,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
         return Ok(());
     }
     if state.parent_done {
-        ctx.steering = None;
-        ctx.host.release_steers(&ctx.session_id);
+        ctx.release_steers();
     }
     let mut deadline = tokio::time::Instant::now() + TURN_WATCHDOG;
     loop {
@@ -3182,7 +3244,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                 event = event => Waited::Event(event),
                 steer = async {
                     if can_steer {
-                        super::next_steer(steering).await
+                        next_steer(steering).await
                     } else {
                         std::future::pending().await
                     }
@@ -3237,7 +3299,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                 );
                 ctx.mark_terminal_failure("codex_watchdog", message.clone());
                 ctx.push_error(message);
-                settle_running_subagents(&mut ctx.assistant.parts);
+                settle_running_subagents(ctx.parts());
                 state.finished = true;
                 ctx.flush_at(client.keeper(), offset, &state)?;
                 client.saved_through(offset)?;
@@ -3245,7 +3307,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
             }
         };
         let Some(event) = event else {
-            settle_running_subagents(&mut ctx.assistant.parts);
+            settle_running_subagents(ctx.parts());
             ctx.flush_at(client.keeper(), offset, &state)?;
             client.saved_through(offset)?;
             return Err(anyhow!("codex app-server event stream ended mid-turn"));
@@ -3283,7 +3345,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                 }
                 let scope = classify_event_thread(turn_id.as_deref(), &state.sub_threads, &params);
                 if matches!(scope, EventScope::Stale) || method == "turn/completed" {
-                    record_unowned(client.session_id(), client.turn_models(), &method, &params);
+                    record_unowned(ctx.events.as_ref(), client.turn_models(), &method, &params);
                 }
                 match scope {
                     EventScope::Stale => continue,
@@ -3325,8 +3387,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                     Some(TurnEnd::Done { interrupted }) => {
                         if !interrupted && state.sub_threads.values().any(|s| s.live) {
                             state.parent_done = true;
-                            ctx.steering = None;
-                            ctx.host.release_steers(&ctx.session_id);
+                            ctx.release_steers();
                             deadline =
                                 tokio::time::Instant::now() + turn_phase_quiet(state.parent_done);
                             ctx.flush_at(client.keeper(), offset, &state)?;
@@ -3346,7 +3407,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                     }
                     Some(TurnEnd::Failed(message)) => {
                         sweep_open_requests(ctx, &client, &mut state.open_requests).await;
-                        settle_running_subagents(&mut ctx.assistant.parts);
+                        settle_running_subagents(ctx.parts());
                         if !has_error_part(ctx, &message) {
                             ctx.push_error(message);
                         }
@@ -3381,7 +3442,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                             }
                         }
                         ServerReqKind::UserInput => {
-                            if crate::local::swarm::is_swarm_member_session(&ctx.session_id)? {
+                            if let Some(swarm_answer) = ctx.swarm_answer.clone() {
                                 let mut answers = serde_json::Map::new();
                                 if let Some(questions) =
                                     params.get("questions").and_then(Value::as_array)
@@ -3391,7 +3452,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                                             answers.insert(
                                                 json_key(qid),
                                                 serde_json::json!({
-                                                    "answers": [crate::local::swarm::SWARM_MEMBER_NO_BLOCKING_QUESTION]
+                                                    "answers": [swarm_answer]
                                                 }),
                                             );
                                         }
@@ -3426,7 +3487,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                 for part_id in std::mem::take(&mut state.open_requests).into_keys() {
                     resolve_card(ctx, &part_id);
                 }
-                settle_running_subagents(&mut ctx.assistant.parts);
+                settle_running_subagents(ctx.parts());
                 ctx.flush_at(client.keeper(), offset, &state)?;
                 client.saved_through(offset)?;
                 return Err(anyhow!(
@@ -3447,7 +3508,7 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
 }
 
 async fn sweep_open_requests(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     client: &CodexClient,
     open: &mut HashMap<String, (Value, ServerReqKind)>,
 ) {
@@ -3684,16 +3745,16 @@ fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePart> {
     Some(WirePart::prompt(format!("plan-synth-{assistant_id}"), card))
 }
 
-fn resolve_card(ctx: &mut TurnCtx, part_id: &str) {
-    if let Some(part) = ctx.assistant.parts.iter_mut().find(|p| p.id == part_id) {
+fn resolve_card(ctx: &mut Turn<'_>, part_id: &str) {
+    if let Some(part) = ctx.parts().iter_mut().find(|p| p.id == part_id) {
         if let Some(prompt) = part.prompt.as_mut() {
             prompt.resolved = true;
         }
     }
 }
 
-fn has_error_part(ctx: &TurnCtx, message: &str) -> bool {
-    ctx.assistant.parts.iter().any(|p| {
+fn has_error_part(ctx: &mut Turn<'_>, message: &str) -> bool {
+    ctx.parts().iter().any(|p| {
         p.state
             .as_ref()
             .is_some_and(|s| s.status == "error" && s.error.as_deref() == Some(message))
@@ -3713,7 +3774,7 @@ fn retry_after(error: &JsonRpcError) -> Option<Duration> {
 }
 
 async fn codex_pre_accept_request(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     client: &CodexClient,
     method: &str,
     params: Value,
@@ -3770,7 +3831,7 @@ async fn codex_pre_accept_request(
 }
 
 async fn codex_resume_thread(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     mut client: Arc<CodexClient>,
     params: Value,
 ) -> Result<(Arc<CodexClient>, std::result::Result<Value, JsonRpcError>)> {
@@ -3824,7 +3885,7 @@ async fn codex_resume_thread(
                     Some(ORX_MAX_ATTEMPTS as i64),
                     Some(system::now_ms() + delay.as_millis() as i64),
                 );
-                ctx.host.codex.kill_session(&ctx.session_id).await;
+                host().kill_session(&ctx.session_id).await;
                 tokio::time::sleep(delay).await;
                 let native_store = client.native_store();
                 client = ensure_codex_pre_accept(ctx, native_store).await?;
@@ -3836,7 +3897,7 @@ async fn codex_resume_thread(
 const STEER_TIMEOUT: Duration = Duration::from_secs(5);
 
 async fn steer_turn(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     client: &CodexClient,
     thread_id: &str,
     turn_id: Option<&str>,
@@ -3845,10 +3906,10 @@ async fn steer_turn(
     offset: u64,
 ) -> Result<()> {
     let Some(turn_id) = turn_id else {
-        ctx.host.release_steer(&ctx.session_id, &steer.id);
+        ctx.sink.release_steer(&steer.id);
         return Ok(());
     };
-    if !ctx.host.steer_pending(&ctx.session_id, &steer.id) {
+    if !ctx.sink.steer_pending(&steer.id) {
         return Ok(());
     }
     let answered = client
@@ -3865,7 +3926,7 @@ async fn steer_turn(
     match answered {
         Ok(Ok(_)) => ctx.record_steer(&steer),
         Ok(Err(_)) => {
-            ctx.host.release_steer(&ctx.session_id, &steer.id);
+            ctx.sink.release_steer(&steer.id);
             return Ok(());
         }
         Err(error) => {
@@ -3880,7 +3941,7 @@ async fn steer_turn(
     Ok(())
 }
 
-async fn start_thread(ctx: &mut TurnCtx, client: &CodexClient, params: Value) -> Result<String> {
+async fn start_thread(ctx: &mut Turn<'_>, client: &CodexClient, params: Value) -> Result<String> {
     let result = codex_pre_accept_request(ctx, client, "thread/start", params, false).await?;
     let thread_id = result
         .get("thread")

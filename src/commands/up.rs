@@ -173,11 +173,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
 
     let agent = Arc::new(AgentHost::new(args.model.clone()));
     agent.start_reaper();
-    let codex = Arc::new(local::codex::CodexHost::new());
     let claude = Arc::new(local::claude::ClaudeHost::new());
     claude.start_reaper();
-    codex.start_reaper();
-    let chat = Arc::new(ChatHost::new(agent.clone(), codex.clone(), claude.clone()));
+    local::codex::host().start_reaper();
+    let chat = Arc::new(ChatHost::new(agent.clone(), claude.clone()));
 
     let api = Arc::new(api_v2::Api::new(
         instance.clone(),
@@ -509,7 +508,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
     state.terminals.shutdown().await;
     if !hand_off {
         agent.shutdown().await;
-        tokio::join!(codex.shutdown(), claude.shutdown());
+        tokio::join!(
+            crate::local::harness::api::Agent::shutdown(&crate::local::harness::codex::Codex),
+            claude.shutdown()
+        );
         state.chat.acp.shutdown().await;
         local::chat::stop_kept(|_| true, "orx up stopped").await;
     }
@@ -3579,7 +3581,12 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
         state.chat.clear_queue(&session.id)?;
         let _ = state.chat.interrupt(&session.id).await;
         state.chat.opencode.kill_session(&session.id).await;
-        state.chat.codex.kill_session(&session.id).await;
+        crate::local::harness::api::Agent::end_session(
+            &crate::local::harness::codex::Codex,
+            &session.id,
+            crate::local::harness::api::EndReason::Deleted,
+        )
+        .await;
         state.chat.claude.kill_session(&session.id).await;
         state.chat.acp.stop(&session.id).await;
     }
@@ -9395,7 +9402,7 @@ async fn delete_agent_profile(State(state): State<AppState>, Path(id): Path<Stri
             } else {
                 command.arg("logout");
             }
-            local::chat::prepare_env(&mut command);
+            local::harness::prepare_env(&mut command);
             command
                 .envs(env)
                 .stdin(std::process::Stdio::null())

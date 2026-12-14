@@ -874,6 +874,22 @@ pub(crate) fn agent_origin() -> Option<String> {
     }
 }
 
+fn codex_running_turn_identity(thread: &str) -> Option<store::InvocationIdentity> {
+    let (turn, model) = crate::local::harness::codex::running_turn_model(thread)?;
+    let key = crate::local::harness::codex::reroute_key(thread, &turn);
+    let rerouted = store::Store::open()
+        .ok()?
+        .native_invocation_identity("codex", &key)
+        .ok()
+        .flatten()
+        .map(|identity| identity.model);
+    Some(store::InvocationIdentity {
+        harness: "codex".into(),
+        model: rerouted.or(model)?,
+        provider: None,
+    })
+}
+
 impl ExpRunArgs {
     pub(crate) fn invocation_identity(
         &self,
@@ -883,7 +899,7 @@ impl ExpRunArgs {
             None => self
                 .codex_thread_id
                 .as_deref()
-                .and_then(crate::local::harness::codex::running_turn_identity),
+                .and_then(codex_running_turn_identity),
         };
         if let Some(identity) = &identity {
             identity.validate()?;

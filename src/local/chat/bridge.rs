@@ -1,0 +1,521 @@
+use std::path::PathBuf;
+use std::sync::{Arc, Weak};
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use async_trait::async_trait;
+use serde_json::Value;
+
+use super::{stored_to_wire, ChatHost, SteerReceiver, TurnCtx};
+use crate::keep::KeptHandle;
+use crate::local::harness::api::{
+    CompactInput, ContextUsage, DeliveryState, FlushDue, OrxDisplay, OrxMcp, OrxTools,
+    PromptAnswer, Reconcile, SessionEvents, SessionRef, SteerMessage, SteerSource, Steering,
+    TokenCounts, TurnInput, TurnSink, UsageEvent, WireMessage, WirePart, WirePrompt,
+};
+use crate::local::harness::{
+    Adoption, CompactCtx, CompactOutcome, Harness, ResumeAction, TurnFailure, TurnResult,
+};
+use store::LocalProject;
+use store::{InvocationIdentity, Store, StoredChatMessage, TokenUsage};
+use system::error::{anyhow, Error, Result};
+
+pub(super) async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnResult {
+    let Some(agent) = harness.agent() else {
+        return harness.run_turn(ctx).await;
+    };
+    let swarm_answer = match crate::local::swarm::is_swarm_member_session(&ctx.session_id) {
+        Ok(member) => member.then(|| crate::local::swarm::SWARM_MEMBER_NO_BLOCKING_QUESTION.into()),
+        Err(error) => return Err(TurnFailure::adapter(error, ctx.delivery_state)),
+    };
+    let input = TurnInput {
+        session_id: ctx.session_id.clone(),
+        turn_id: ctx.turn_id.clone(),
+        profile: ctx.profile.clone(),
+        text: ctx.text.clone(),
+        native_session_id: ctx.native_session_id.clone(),
+        reset_native_model: ctx.reset_codex_model,
+        model: ctx.model.clone(),
+        service_tier: ctx.service_tier.clone(),
+        permission_mode: ctx.permission_mode,
+        plan_mode: ctx.plan_mode,
+        plan_reset_pending: ctx.plan_reset_pending,
+        reasoning_level: ctx.reasoning_level.clone(),
+        resume: ctx.resume.clone(),
+        swarm_answer,
+        tools: orx_tools(&ctx.host, &ctx.session_id),
+        events: session_events(
+            &ctx.host,
+            &ctx.session_id,
+            &ctx.harness,
+            Some(ctx.project.clone()),
+        ),
+    };
+    agent.run_turn(input, ctx).await
+}
+
+pub(super) async fn adopt(
+    harness: &dyn Harness,
+    chat: &Arc<ChatHost>,
+    adoption: Adoption,
+) -> Result<()> {
+    let Some(agent) = harness.agent() else {
+        return harness.adopt(chat, adoption).await;
+    };
+    let events = session_events(chat, &adoption.session_id, harness.id(), None);
+    agent.adopt(adoption, events).await
+}
+
+pub(super) async fn compact(
+    harness: &dyn Harness,
+    ctx: &CompactCtx,
+    harness_id: &str,
+) -> Result<CompactOutcome> {
+    let Some(agent) = harness.agent() else {
+        return harness.compact(ctx).await;
+    };
+    let input = CompactInput {
+        session_id: ctx.session_id.clone(),
+        profile: ctx.profile.clone(),
+        native_session_id: ctx.native_session_id.clone(),
+        model: ctx.model.clone(),
+        permission_mode: ctx.permission_mode,
+        service_tier: ctx.service_tier.clone(),
+        tools: orx_tools(&ctx.host, &ctx.session_id),
+    };
+    let events = session_events(
+        &ctx.host,
+        &ctx.session_id,
+        harness_id,
+        Some(ctx.project.clone()),
+    );
+    agent.compact(input, events).await
+}
+
+pub(super) async fn answer(
+    harness: &dyn Harness,
+    ctx: &super::ResumeCtx,
+    prompt: &WirePrompt,
+    answer: &PromptAnswer,
+) -> Result<ResumeAction> {
+    let Some(agent) = harness.agent() else {
+        return harness.resume_from_prompt(ctx, prompt, answer).await;
+    };
+    let session = SessionRef {
+        session_id: ctx.session_id.clone(),
+        native_session_id: ctx.native_session_id.clone(),
+        events: session_events(&ctx.host, &ctx.session_id, harness.id(), None),
+    };
+    agent.answer(&session, prompt, answer).await
+}
+
+pub(super) fn reconcile_interrupted(
+    session_id: &str,
+    message_id: &str,
+    reconcile: Reconcile,
+) -> Option<WireMessage> {
+    let store = Store::open().ok()?;
+    let stored = store
+        .list_chat_messages(session_id)
+        .ok()?
+        .into_iter()
+        .find(|message| message.id == message_id)?;
+    let mut message = stored_to_wire(&stored);
+    reconcile(&mut message.parts);
+    store
+        .upsert_chat_message(&StoredChatMessage {
+            parts_json: serde_json::to_value(&message.parts).ok()?,
+            ..stored
+        })
+        .ok()?;
+    Some(message)
+}
+
+fn orx_tools(host: &ChatHost, session_id: &str) -> OrxTools {
+    let mcp = host
+        .up_port()
+        .and_then(|port| super::delegation::mcp_server(session_id, port).ok())
+        .map(|server| OrxMcp {
+            command: server.command,
+            args: server.args.iter().map(ToString::to_string).collect(),
+            env: server
+                .env
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.clone()))
+                .collect(),
+            tool_timeout_secs: super::delegation::TOOL_TIMEOUT_SECONDS,
+        });
+    OrxTools {
+        mcp,
+        alphaxiv_write_tools: crate::commands::alphaxiv_mcp::WRITE_TOOLS.to_vec(),
+    }
+}
+
+fn token_usage(counts: &TokenCounts) -> TokenUsage {
+    TokenUsage {
+        input_tokens: counts.input_tokens,
+        output_tokens: counts.output_tokens,
+        cache_read_tokens: counts.cache_read_tokens,
+        cache_write_tokens: counts.cache_write_tokens,
+        reasoning_tokens: counts.reasoning_tokens,
+    }
+}
+
+fn late_execution(harness: &str, session_id: &str, scope: &str, turn: &str) -> String {
+    format!("{harness}-late:{session_id}:{scope}:{turn}")
+}
+
+fn record_unowned(
+    store: &Store,
+    harness: &str,
+    session_id: &str,
+    event: &UsageEvent,
+) -> Result<()> {
+    match event {
+        UsageEvent::TurnEnded {
+            scope,
+            turn,
+            outcome,
+        } => store.finalize_turn_usage(&late_execution(harness, session_id, scope, turn), outcome),
+        UsageEvent::Tokens {
+            scope,
+            turn,
+            model,
+            total,
+            last,
+        } => {
+            let total = token_usage(total);
+            if store.cumulative_counted(harness, scope, turn, &total)? {
+                return Ok(());
+            }
+            let execution = late_execution(harness, session_id, scope, turn);
+            store.begin_usage_execution(&execution, &execution, harness)?;
+            store.record_cumulative_usage(
+                &execution,
+                harness,
+                scope,
+                turn,
+                model.as_deref(),
+                &total,
+                &token_usage(last),
+            )
+        }
+    }
+}
+
+struct ChatEvents {
+    host: Weak<ChatHost>,
+    session_id: String,
+    harness: String,
+    project: Option<LocalProject>,
+}
+
+fn session_events(
+    host: &Arc<ChatHost>,
+    session_id: &str,
+    harness: &str,
+    project: Option<LocalProject>,
+) -> Arc<dyn SessionEvents> {
+    Arc::new(ChatEvents {
+        host: Arc::downgrade(host),
+        session_id: session_id.to_string(),
+        harness: harness.to_string(),
+        project,
+    })
+}
+
+impl ChatEvents {
+    fn host(&self) -> Result<Arc<ChatHost>> {
+        self.host.upgrade().ok_or_else(|| {
+            anyhow!(
+                "OpenResearch stopped before chat {} finished",
+                self.session_id
+            )
+        })
+    }
+
+    fn project(&self) -> Result<LocalProject> {
+        if let Some(project) = &self.project {
+            return Ok(project.clone());
+        }
+        let store = Store::open()?;
+        let session = store
+            .get_chat_session(&self.session_id)?
+            .ok_or_else(|| anyhow!("chat {} is gone", self.session_id))?;
+        store
+            .get_local_project(&session.project_id)?
+            .ok_or_else(|| anyhow!("the project of chat {} is gone", self.session_id))
+    }
+}
+
+#[async_trait]
+impl SessionEvents for ChatEvents {
+    fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
+    fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()> {
+        let up_port = self.host.upgrade().and_then(|host| host.up_port());
+        super::set_chat_session_env(command, &self.session_id, &self.harness, up_port)
+    }
+
+    async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, String)> {
+        let project = self.project()?;
+        let session_id = self.session_id.clone();
+        let (repo, playbook) = tokio::task::spawn_blocking(move || {
+            crate::local::opencode::ensure_playbook(&project, &session_id, skills_dir)
+        })
+        .await
+        .map_err(|e| anyhow!("playbook task failed: {e}"))??;
+        let playbook_md = std::fs::read_to_string(&playbook).unwrap_or_default();
+        Ok((repo, playbook_md))
+    }
+
+    fn record_reroute(&self, key: &str, model: &str) {
+        let identity = InvocationIdentity {
+            harness: self.harness.clone(),
+            model: model.to_string(),
+            provider: None,
+        };
+        if let Err(error) =
+            Store::open().and_then(|store| store.record_native_reroute(key, &identity))
+        {
+            eprintln!("orx up: could not record {} reroute: {error}", self.harness);
+        }
+    }
+
+    fn rerouted_model(&self, key: &str) -> Option<String> {
+        let identity = Store::open()
+            .ok()?
+            .native_invocation_identity(&self.harness, key);
+        Some(identity.ok()??.model)
+    }
+
+    fn idle_usage(&self, events: &[UsageEvent]) -> Result<()> {
+        let store = Store::open()?;
+        for event in events {
+            record_unowned(&store, &self.harness, &self.session_id, event)?;
+        }
+        Ok(())
+    }
+
+    fn idle_output(
+        &self,
+        keeper: &KeptHandle,
+        offset: u64,
+        events: &[UsageEvent],
+        saved: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()> {
+        self.idle_usage(events)?;
+        saved()?;
+        keeper.ack(offset);
+        Ok(())
+    }
+
+    fn closed(&self) {
+        let prefix = format!("{}-late:{}:", self.harness, self.session_id);
+        if let Err(error) =
+            Store::open().and_then(|store| store.finalize_usage_turns(&prefix, "cancelled"))
+        {
+            eprintln!(
+                "orx up: could not close {} sub-agent usage: {error}",
+                self.harness
+            );
+        }
+    }
+
+    async fn is_busy(&self) -> bool {
+        match self.host.upgrade() {
+            Some(host) => host.is_busy(&self.session_id).await,
+            None => false,
+        }
+    }
+
+    fn resolve_zombie_prompt(&self, prompt_id: &str) {
+        if let Some(host) = self.host.upgrade() {
+            host.resolve_zombie_prompt(&self.session_id, prompt_id);
+        }
+    }
+
+    async fn steer(&self, text: String, shown: Option<OrxDisplay>) -> Result<()> {
+        self.host()?
+            .steer_message(
+                &self.session_id,
+                text,
+                Default::default(),
+                Vec::new(),
+                Vec::new(),
+                None,
+                shown,
+            )
+            .await?;
+        Ok(())
+    }
+}
+
+impl SteerSource for SteerReceiver {
+    fn poll_steer(&mut self, cx: &mut Context<'_>) -> Poll<Option<SteerMessage>> {
+        self.rx.poll_recv(cx)
+    }
+}
+
+impl TurnSink for TurnCtx {
+    fn message_id(&self) -> &str {
+        &self.assistant.id
+    }
+
+    fn parts(&mut self) -> &mut Vec<WirePart> {
+        &mut self.assistant.parts
+    }
+
+    fn upsert(&mut self, part: WirePart) {
+        self.upsert_part(part);
+    }
+
+    fn append(&mut self, part_id: &str, delta: &str) {
+        self.append_part_text(part_id, delta);
+    }
+
+    fn push_error(&mut self, message: String) {
+        TurnCtx::push_error(self, message);
+    }
+
+    fn checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) -> Result<()> {
+        self.flush_at(keeper, offset, state)
+    }
+
+    fn maybe_checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) {
+        self.maybe_flush_at(keeper, offset, state);
+    }
+
+    fn flush_due(&self) -> FlushDue {
+        Box::pin(TurnCtx::flush_due(self))
+    }
+
+    fn native_session(&mut self, id: Option<&str>) {
+        match id {
+            Some(id) => self.set_native_session_id(id),
+            None => self.native_session_id = None,
+        }
+    }
+
+    fn usage(&mut self, event: UsageEvent) {
+        match event {
+            UsageEvent::Tokens {
+                scope,
+                turn,
+                model,
+                total,
+                last,
+            } => self.record_cumulative_usage(
+                &scope,
+                &turn,
+                model.as_deref(),
+                token_usage(&total),
+                token_usage(&last),
+            ),
+            event @ UsageEvent::TurnEnded { .. } => {
+                if let Err(error) = Store::open().and_then(|store| {
+                    record_unowned(&store, &self.harness, &self.session_id, &event)
+                }) {
+                    eprintln!("orx up: could not close {} usage: {error}", self.harness);
+                }
+            }
+        }
+    }
+
+    fn context_usage(&mut self, usage: ContextUsage) {
+        self.report_usage(usage);
+    }
+
+    fn usage_reset_at(&mut self, reset_at: i64) {
+        self.mark_usage_reset_at(reset_at);
+    }
+
+    fn plan_limits_changed(&mut self) {
+        crate::local::usage::observed(&self.host, &self.harness, self.profile.as_deref());
+    }
+
+    fn plan_reset_applied(&mut self) -> Result<()> {
+        if self.plan_reset_pending {
+            Store::open()?.clear_chat_session_plan_reset(&self.session_id)?;
+            self.plan_reset_pending = false;
+        }
+        Ok(())
+    }
+
+    fn delivery(&self) -> DeliveryState {
+        self.delivery_state
+    }
+
+    fn mark_delivery(&mut self, delivery: DeliveryState) {
+        TurnCtx::mark_delivery(self, delivery);
+    }
+
+    fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()> {
+        TurnCtx::persist_delivery(self, delivery)
+    }
+
+    fn fail(&mut self, kind: &str, message: String) {
+        self.mark_terminal_failure(kind, message);
+    }
+
+    fn fail_setup(&mut self, kind: &'static str, error: &Error) {
+        self.mark_setup_failure(kind, error);
+    }
+
+    fn schedule_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
+        self.schedule_orx_retry(explicit)
+    }
+
+    fn retry_remaining(&self) -> Option<Duration> {
+        self.orx_retry_remaining()
+    }
+
+    fn show_retry(
+        &mut self,
+        owner: &str,
+        reason: &str,
+        attempt: i64,
+        max_attempts: Option<i64>,
+        next_retry_at: Option<i64>,
+    ) {
+        self.show_retry_status(owner, reason, attempt, max_attempts, next_retry_at);
+    }
+
+    fn clear_retry(&mut self) {
+        self.clear_retry_status();
+    }
+
+    fn native_retry_exhausted(&mut self) {
+        self.mark_native_retry_exhausted();
+    }
+
+    fn take_steering(&mut self) -> Option<Steering> {
+        self.steering.take().map(Steering::new)
+    }
+
+    fn steer_pending(&self, steer_id: &str) -> bool {
+        self.host.steer_pending(&self.session_id, steer_id)
+    }
+
+    fn release_steer(&mut self, steer_id: &str) {
+        self.host.release_steer(&self.session_id, steer_id);
+    }
+
+    fn release_steers(&mut self) {
+        self.host.release_steers(&self.session_id);
+    }
+
+    fn record_steer(&mut self, steer: &SteerMessage) {
+        TurnCtx::record_steer(self, steer);
+    }
+
+    fn resolve_stale_prompts(&mut self) -> Result<()> {
+        self.host.resolve_stale_prompts(&self.session_id, true)
+    }
+
+    fn recovery_context(&self, agent: &str) -> Result<Option<String>> {
+        crate::local::harness::native_recovery_context(self, agent)
+    }
+}

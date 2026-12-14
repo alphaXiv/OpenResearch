@@ -564,7 +564,7 @@ pub fn observed(host: &Arc<ChatHost>, harness: &str, profile: Option<&str>) {
         if claimed.is_empty() {
             return;
         }
-        PLANS.read(claimed, &host.codex).await;
+        PLANS.read(claimed, crate::local::codex::host()).await;
         host.emit_event("usage.changed", json!({}));
     });
 }

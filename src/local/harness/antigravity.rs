@@ -10,11 +10,12 @@ use super::detect::{resolve_symlinks, HarnessAuthState, HarnessInfo, ModelInfo};
 use super::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
+use super::prepare_env;
 use super::{
     CompactCtx, CompactOutcome, Harness, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
 };
 use crate::local::acp::{host::Event, Definition};
-use crate::local::chat::{prepare_env, ResumeCtx, TurnCtx};
+use crate::local::chat::{ResumeCtx, TurnCtx};
 use crate::local::harness::api::{PromptAnswer, WirePart, WirePrompt};
 use crate::local::opencode::ensure_playbook;
 use system::error::{anyhow, Context, Result};

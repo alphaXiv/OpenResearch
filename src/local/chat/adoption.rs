@@ -166,14 +166,17 @@ async fn adopt(
             .iter()
             .map(|(id, ..)| id.clone())
             .collect();
-        let adopted = tokio::time::timeout(ADOPT_TIMEOUT, harness.adopt(chat, adoption))
-            .await
-            .unwrap_or_else(|_| {
-                Err(anyhow!(
-                    "it was not taken back within {} seconds",
-                    ADOPT_TIMEOUT.as_secs()
-                ))
-            });
+        let adopted = tokio::time::timeout(
+            ADOPT_TIMEOUT,
+            super::bridge::adopt(harness.as_ref(), chat, adoption),
+        )
+        .await
+        .unwrap_or_else(|_| {
+            Err(anyhow!(
+                "it was not taken back within {} seconds",
+                ADOPT_TIMEOUT.as_secs()
+            ))
+        });
         match adopted {
             Ok(()) => {
                 if let Some(resume) = resume.clone().filter(|_| resume_at.is_some()) {

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::*;
 use crate::keep::KeptHandle;
-use crate::local::chat::Resume;
+use crate::local::harness::api::Resume;
 use crate::local::harness::{next_steer, SteerMessage};
 use crate::local::opencode::{steer_inbox_id, AgentEndpoint};
 use system::error::Context;

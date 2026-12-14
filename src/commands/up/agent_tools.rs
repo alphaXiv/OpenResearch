@@ -7,7 +7,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{harnesses_payload, reject_if_moving, ApiError, ApiResult, AppState, HarnessQuery};
-use crate::local::chat::{delegation, env_request, news, TurnOverrides, ORX_MESSAGE_PREFIX};
+use crate::local::chat::{delegation, env_request, news, TurnOverrides};
+use crate::local::harness::api::ORX_MESSAGE_PREFIX;
 use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
 use crate::local::model_routes;
 use store::search::SearchRequest;

@@ -211,7 +211,12 @@ impl ChatHost {
                 return Err(anyhow!(BUSY));
             }
             self.opencode.kill_session(id).await;
-            self.codex.kill_session(id).await;
+            crate::local::harness::api::Agent::end_session(
+                &crate::local::harness::codex::Codex,
+                id,
+                crate::local::harness::api::EndReason::Moved,
+            )
+            .await;
             self.acp.stop(id).await;
         }
         let moving = {

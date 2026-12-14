@@ -15,11 +15,12 @@ use super::detect::{
 use super::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
+use super::prepare_env;
 use super::{
     CompactCtx, CompactOutcome, Harness, OneShot, OneShotQuality, OneShotReply, OneShotUsage,
     ResumeAction, TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS,
 };
-use crate::local::chat::{prepare_env, ResumeCtx, TurnCtx};
+use crate::local::chat::{ResumeCtx, TurnCtx};
 use crate::local::claude::{
     started_command, starts_segment, steer_uuid, SpawnConfig, SpawnSpec, TurnEvent,
 };

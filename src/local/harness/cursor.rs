@@ -15,11 +15,12 @@ use super::detect::{
 use super::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
+use super::prepare_env;
 use super::{
     Harness, OneShot, OneShotQuality, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
     TURN_WATCHDOG,
 };
-use crate::local::chat::{prepare_env, set_chat_session_env, ResumeCtx, TurnCtx};
+use crate::local::chat::{set_chat_session_env, ResumeCtx, TurnCtx};
 use crate::local::harness::api::{
     find_part_mut, DeliveryState, PromptAnswer, WirePart, WirePrompt, WireToolState,
 };

@@ -1,5 +1,20 @@
+use std::future::Future;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
+
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use super::{
+    Adoption, CompactOutcome, HarnessInfo, OneShot, OneShotReply, PermissionMode, ResumeAction,
+    TurnResult,
+};
+use crate::keep::KeptHandle;
+use system::error::{Error, Result};
 
 pub fn find_part_mut<'a>(parts: &'a mut [WirePart], id: &str) -> Option<&'a mut WirePart> {
     for part in parts.iter_mut() {
@@ -381,6 +396,25 @@ pub struct PromptAnswer {
 }
 
 impl PromptAnswer {
+    pub fn as_written(&self, text: String) -> (String, Option<OrxDisplay>) {
+        let Some(from) = &self.from else {
+            return (text, None);
+        };
+        let shown = OrxDisplay {
+            text: self.plain_answer_text(),
+            source: OrxSource {
+                kind: OrxKind::Message,
+                from: Some(from.clone()),
+                status: None,
+                post_ids: Vec::new(),
+            },
+        };
+        (
+            format!("{ORX_MESSAGE_PREFIX}Chat `{from}` answered for the user:\n\n{text}"),
+            Some(shown),
+        )
+    }
+
     pub fn plain_answer_text(&self) -> String {
         let note = self.note.as_deref().filter(|note| !note.trim().is_empty());
         let mut text = if self.answers.is_empty() {
@@ -439,6 +473,246 @@ impl std::fmt::Debug for EnvAnswer {
     }
 }
 
+pub const ORX_MESSAGE_PREFIX: &str = "[orx] ";
+
 fn default_true() -> bool {
     true
+}
+
+pub struct AgentSpec {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub caps: AgentCaps,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AgentCaps {
+    pub steering: bool,
+    pub resume: bool,
+    pub compaction: bool,
+    pub one_shot_without_tools: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Resume {
+    pub keep_id: String,
+    pub offset: u64,
+    pub state: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct OrxMcp {
+    pub command: String,
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub tool_timeout_secs: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct OrxTools {
+    pub mcp: Option<OrxMcp>,
+    pub alphaxiv_write_tools: Vec<&'static str>,
+}
+
+pub struct TurnInput {
+    pub session_id: String,
+    pub turn_id: String,
+    pub profile: Option<String>,
+    pub text: String,
+    pub native_session_id: Option<String>,
+    pub reset_native_model: bool,
+    pub model: Option<String>,
+    pub service_tier: Option<String>,
+    pub permission_mode: Option<PermissionMode>,
+    pub plan_mode: bool,
+    pub plan_reset_pending: bool,
+    pub reasoning_level: Option<String>,
+    pub resume: Option<Resume>,
+    pub swarm_answer: Option<String>,
+    pub tools: OrxTools,
+    pub events: Arc<dyn SessionEvents>,
+}
+
+pub struct CompactInput {
+    pub session_id: String,
+    pub profile: Option<String>,
+    pub native_session_id: Option<String>,
+    pub model: Option<String>,
+    pub permission_mode: Option<PermissionMode>,
+    pub service_tier: Option<String>,
+    pub tools: OrxTools,
+}
+
+pub struct SessionRef {
+    pub session_id: String,
+    pub native_session_id: Option<String>,
+    pub events: Arc<dyn SessionEvents>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EndReason {
+    Ended,
+    Moved,
+    Deleted,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TokenCounts {
+    pub input_tokens: Option<u64>,
+    pub output_tokens: Option<u64>,
+    pub cache_read_tokens: Option<u64>,
+    pub cache_write_tokens: Option<u64>,
+    pub reasoning_tokens: Option<u64>,
+}
+
+impl TokenCounts {
+    pub fn total(&self) -> Option<u64> {
+        self.input_tokens?.checked_add(self.output_tokens?)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum UsageEvent {
+    Tokens {
+        scope: String,
+        turn: String,
+        model: Option<String>,
+        total: TokenCounts,
+        last: TokenCounts,
+    },
+    TurnEnded {
+        scope: String,
+        turn: String,
+        outcome: &'static str,
+    },
+}
+
+pub type Reconcile = Box<dyn FnOnce(&mut Vec<WirePart>) + Send>;
+
+#[derive(Default)]
+pub struct InterruptOutcome {
+    pub read: Vec<String>,
+    pub retained: Vec<String>,
+    pub unknown: Vec<String>,
+    pub unknown_reason: Option<String>,
+    pub reconcile: Option<Reconcile>,
+}
+
+pub trait SteerSource: Send {
+    fn poll_steer(&mut self, cx: &mut Context<'_>) -> Poll<Option<SteerMessage>>;
+}
+
+pub struct Steering(Box<dyn SteerSource>);
+
+impl Steering {
+    pub fn new(source: impl SteerSource + 'static) -> Self {
+        Self(Box::new(source))
+    }
+
+    pub async fn recv(&mut self) -> Option<SteerMessage> {
+        std::future::poll_fn(|cx| self.0.poll_steer(cx)).await
+    }
+}
+
+pub async fn next_steer(steering: &mut Option<Steering>) -> SteerMessage {
+    match steering {
+        Some(steering) => match steering.recv().await {
+            Some(message) => message,
+            None => std::future::pending().await,
+        },
+        None => std::future::pending().await,
+    }
+}
+
+pub type FlushDue = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+pub trait TurnSink: Send {
+    fn message_id(&self) -> &str;
+    fn parts(&mut self) -> &mut Vec<WirePart>;
+    fn upsert(&mut self, part: WirePart);
+    fn append(&mut self, part_id: &str, delta: &str);
+    fn push_error(&mut self, message: String);
+
+    fn checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) -> Result<()>;
+    fn maybe_checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value);
+    fn flush_due(&self) -> FlushDue;
+
+    fn native_session(&mut self, id: Option<&str>);
+    fn usage(&mut self, event: UsageEvent);
+    fn context_usage(&mut self, usage: ContextUsage);
+    fn usage_reset_at(&mut self, reset_at: i64);
+    fn plan_limits_changed(&mut self);
+    fn plan_reset_applied(&mut self) -> Result<()>;
+
+    fn delivery(&self) -> DeliveryState;
+    fn mark_delivery(&mut self, delivery: DeliveryState);
+    fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()>;
+    fn fail(&mut self, kind: &str, message: String);
+    fn fail_setup(&mut self, kind: &'static str, error: &Error);
+
+    fn schedule_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)>;
+    fn retry_remaining(&self) -> Option<Duration>;
+    fn show_retry(
+        &mut self,
+        owner: &str,
+        reason: &str,
+        attempt: i64,
+        max_attempts: Option<i64>,
+        next_retry_at: Option<i64>,
+    );
+    fn clear_retry(&mut self);
+    fn native_retry_exhausted(&mut self);
+
+    fn take_steering(&mut self) -> Option<Steering>;
+    fn steer_pending(&self, steer_id: &str) -> bool;
+    fn release_steer(&mut self, steer_id: &str);
+    fn release_steers(&mut self);
+    fn record_steer(&mut self, steer: &SteerMessage);
+
+    fn resolve_stale_prompts(&mut self) -> Result<()>;
+    fn recovery_context(&self, agent: &str) -> Result<Option<String>>;
+}
+
+#[async_trait]
+pub trait SessionEvents: Send + Sync {
+    fn session_id(&self) -> &str;
+    fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()>;
+    async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, String)>;
+    fn record_reroute(&self, key: &str, model: &str);
+    fn rerouted_model(&self, key: &str) -> Option<String>;
+    fn idle_usage(&self, events: &[UsageEvent]) -> Result<()>;
+    fn idle_output(
+        &self,
+        keeper: &KeptHandle,
+        offset: u64,
+        events: &[UsageEvent],
+        saved: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<()>;
+    fn closed(&self);
+    async fn is_busy(&self) -> bool;
+    fn resolve_zombie_prompt(&self, prompt_id: &str);
+    async fn steer(&self, text: String, shown: Option<OrxDisplay>) -> Result<()>;
+}
+
+#[async_trait]
+pub trait Agent: Send + Sync {
+    fn spec(&self) -> &AgentSpec;
+    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo>;
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult;
+    async fn answer(
+        &self,
+        session: &SessionRef,
+        prompt: &WirePrompt,
+        answer: &PromptAnswer,
+    ) -> Result<ResumeAction>;
+    async fn interrupt(&self, session_id: &str, steers: &[String]) -> InterruptOutcome;
+    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()>;
+    async fn compact(
+        &self,
+        input: CompactInput,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<CompactOutcome>;
+    async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply>;
+    async fn end_session(&self, session_id: &str, why: EndReason);
+    async fn shutdown(&self);
 }

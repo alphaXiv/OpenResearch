@@ -1002,7 +1002,7 @@ fn command(
             .args(["-e", include_str!("zcode-runtime.cjs")])
             .arg(&executable)
             .arg("--orx-launch");
-        crate::local::chat::prepare_env(&mut command);
+        crate::local::harness::prepare_env(&mut command);
         crate::local::harness::managed::environment(&mut command, &executable);
         command
     } else {

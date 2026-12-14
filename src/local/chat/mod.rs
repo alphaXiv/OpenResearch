@@ -1,4 +1,5 @@
 mod adoption;
+mod bridge;
 pub mod delegation;
 pub mod env_request;
 pub(crate) mod handoff;
@@ -27,6 +28,7 @@ use crate::local::harness::api::{
     OrxDisplay, OrxKind, OrxSource, PermissionDecision, PromptAnswer, SteerMessage, TextAnnotation,
     WireMessage, WirePart, WirePrompt, WireToolState,
 };
+use crate::local::harness::api::{Agent as _, EndReason, Resume, ORX_MESSAGE_PREFIX};
 use crate::local::harness::ResumeAction;
 use crate::local::opencode::AgentHost;
 use store::LocalProject;
@@ -708,8 +710,6 @@ pub struct SavedAttachment {
 }
 
 pub use store::CHAT_ATTACHMENTS_DIR as ATTACHMENTS_DIR;
-
-pub const ORX_MESSAGE_PREFIX: &str = "[orx] ";
 
 pub fn attachments_dir() -> Result<std::path::PathBuf> {
     let dir = system::data_dir::data_dir().join(ATTACHMENTS_DIR);
@@ -1929,7 +1929,7 @@ impl ChatHost {
             service_tier: session.service_tier.clone(),
             reasoning_level: session.reasoning_level.clone(),
         };
-        match harness.compact(&ctx).await? {
+        match bridge::compact(harness.as_ref(), &ctx, &session.harness).await? {
             crate::local::harness::CompactOutcome::Native => Ok(None),
             crate::local::harness::CompactOutcome::Fallback => Ok(Some(
                 self.compaction_summary(session, harness.as_ref(), snapshot)
@@ -2219,10 +2219,10 @@ impl ChatHost {
             .kill_on_drop(true);
         #[cfg(unix)]
         spawn.process_group(0);
-        prepare_env(&mut spawn);
-        if let Some(path) =
-            system::bash::path_with_toolchain(child_path().or_else(system::shell_env::search_path))
-        {
+        crate::local::harness::prepare_env(&mut spawn);
+        if let Some(path) = system::bash::path_with_toolchain(
+            crate::local::harness::child_path().or_else(system::shell_env::search_path),
+        ) {
             spawn.env("PATH", path);
         }
         let mut exit_code = None;
@@ -2456,7 +2456,6 @@ pub type SessionTeardown =
 pub struct ChatHost {
     pub(crate) harnesses: Arc<Mutex<Option<(std::time::Instant, Value)>>>,
     pub opencode: Arc<AgentHost>,
-    pub codex: Arc<crate::local::codex::CodexHost>,
     pub claude: Arc<crate::local::claude::ClaudeHost>,
     pub acp: Arc<crate::local::acp::host::Host>,
     http: reqwest::Client,
@@ -3366,11 +3365,7 @@ impl Drop for SteerRoute {
 }
 
 impl ChatHost {
-    pub fn new(
-        opencode: Arc<AgentHost>,
-        codex: Arc<crate::local::codex::CodexHost>,
-        claude: Arc<crate::local::claude::ClaudeHost>,
-    ) -> Self {
+    pub fn new(opencode: Arc<AgentHost>, claude: Arc<crate::local::claude::ClaudeHost>) -> Self {
         let (events, _) = broadcast::channel(256);
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
@@ -3386,7 +3381,6 @@ impl ChatHost {
         Self {
             harnesses: Arc::new(Mutex::new(None)),
             opencode,
-            codex,
             claude,
             acp: Arc::new(crate::local::acp::host::Host::new(events.clone())),
             http: system::net::loopback_client()
@@ -3430,7 +3424,6 @@ impl ChatHost {
     pub fn set_up_port(&self, port: u16) {
         let _ = self.up_port.set(port);
         self.opencode.set_up_port(port);
-        self.codex.set_up_port(port);
         self.acp.set_up_port(port);
     }
 
@@ -3899,7 +3892,7 @@ impl ChatHost {
 
     pub async fn shutdown_harnesses(&self) {
         self.opencode.shutdown().await;
-        self.codex.shutdown().await;
+        crate::local::harness::codex::Codex.shutdown().await;
         self.claude.shutdown().await;
         self.acp.shutdown().await;
     }
@@ -4164,7 +4157,9 @@ impl ChatHost {
 
     async fn end_agents(&self, session_id: &str) {
         self.claude.kill_session(session_id).await;
-        self.codex.kill_session(session_id).await;
+        crate::local::harness::codex::Codex
+            .end_session(session_id, EndReason::Ended)
+            .await;
         self.opencode.kill_session(session_id).await;
         self.acp.stop(session_id).await;
     }
@@ -7059,7 +7054,7 @@ impl ChatHost {
                 }),
                 Ok(_) => {
                     match crate::local::harness::session_harness(&ctx.harness, &ctx.session_id) {
-                        Some(harness) => harness.run_turn(&mut ctx).await,
+                        Some(harness) => bridge::run_turn(harness.as_ref(), &mut ctx).await,
                         None => Err(crate::local::harness::TurnFailure {
                             kind: "unknown_harness",
                             message: format!("unknown agent: {}", ctx.harness),
@@ -7477,8 +7472,44 @@ impl ChatHost {
                                     ),
                                 }
                             }
-                        } else if session.harness == "codex" {
-                            return host.codex.interrupt_session(&session_id).await;
+                        } else if let Some(agent) =
+                            crate::local::harness::chat_harness(&session.harness)
+                                .as_deref()
+                                .and_then(|harness| harness.agent())
+                        {
+                            let steers: Vec<String> = host
+                                .pending_steers
+                                .lock()
+                                .unwrap()
+                                .get(&session_id)
+                                .into_iter()
+                                .flatten()
+                                .map(|steer| steer.id.clone())
+                                .collect();
+                            let outcome = agent.interrupt(&session_id, &steers).await;
+                            let pending: Vec<SteerMessage> = host
+                                .pending_steers
+                                .lock()
+                                .unwrap()
+                                .get(&session_id)
+                                .cloned()
+                                .unwrap_or_default();
+                            read_steers = pending
+                                .iter()
+                                .filter(|steer| outcome.read.contains(&steer.id))
+                                .cloned()
+                                .collect();
+                            retained_steers = pending
+                                .iter()
+                                .filter(|steer| outcome.retained.contains(&steer.id))
+                                .cloned()
+                                .collect();
+                            unknown_steers = pending
+                                .into_iter()
+                                .filter(|steer| outcome.unknown.contains(&steer.id))
+                                .collect();
+                            unknown_reason = outcome.unknown_reason;
+                            return outcome.reconcile;
                         } else if session.harness == "claude-code" {
                             host.claude.interrupt_session(&session_id).await;
                         } else if crate::local::harness::runs_on_acp_host(&session.harness) {
@@ -7544,13 +7575,10 @@ impl ChatHost {
                 });
                 crate::telemetry::retry_outbox();
                 let mut message = reconcile_target_file(&session_id, &active.message_id);
-                if let Some(items) = interrupted_items.as_deref() {
-                    message = crate::local::harness::codex::reconcile_interrupted_items(
-                        &session_id,
-                        &active.message_id,
-                        items,
-                    )
-                    .or(message);
+                if let Some(reconcile) = interrupted_items {
+                    message =
+                        bridge::reconcile_interrupted(&session_id, &active.message_id, reconcile)
+                            .or(message);
                 }
                 if let Some(message) = message {
                     host.emit("chat.message", message_json(&message, &session_id));
@@ -7908,9 +7936,7 @@ impl ChatHost {
             session_id: session.id.clone(),
             native_session_id: session.native_session_id.clone(),
         };
-        let action = harness
-            .resume_from_prompt(&resume_ctx, &prompt, &req)
-            .await?;
+        let action = bridge::answer(harness.as_ref(), &resume_ctx, &prompt, &req).await?;
         ensure_annotation_answer_display(&prompt, &mut req);
 
         // Each arm delivers the answer FIRST and only then marks the card
@@ -8421,25 +8447,6 @@ pub fn cleanup_session_worktree(project: &LocalProject, session_id: &str) {
 }
 
 impl PromptAnswer {
-    pub(crate) fn as_written(&self, text: String) -> (String, Option<OrxDisplay>) {
-        let Some(from) = &self.from else {
-            return (text, None);
-        };
-        let shown = OrxDisplay {
-            text: self.plain_answer_text(),
-            source: OrxSource {
-                kind: OrxKind::Message,
-                from: Some(from.clone()),
-                status: None,
-                post_ids: Vec::new(),
-            },
-        };
-        (
-            format!("{ORX_MESSAGE_PREFIX}Chat `{from}` answered for the user:\n\n{text}"),
-            Some(shown),
-        )
-    }
-
     pub(crate) fn contextualized_answer(&self, text: String) -> String {
         with_selected_chat_context(text, &self.annotations)
     }
@@ -8926,13 +8933,6 @@ struct SavedMessageSnapshot {
     result_native_session_id: Option<String>,
     result_native_message_id: Option<String>,
     native_harness: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct Resume {
-    pub keep_id: String,
-    pub offset: u64,
-    pub state: Value,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -10764,30 +10764,6 @@ async fn stop_turns_whose_lease_was_lost(chat: &Arc<ChatHost>) {
     }
 }
 
-fn child_path() -> Option<std::ffi::OsString> {
-    let mut path = orx_bin_dir()?.into_os_string();
-    if let Some(existing) = system::shell_env::search_path().filter(|p| !p.is_empty()) {
-        path.push(system::shell_env::PATH_LIST_SEPARATOR);
-        path.push(existing);
-    }
-    Some(path)
-}
-
-pub fn prepare_env(cmd: &mut tokio::process::Command) {
-    if let Some(path) = child_path() {
-        cmd.env("PATH", path);
-    }
-    system::shell_env::restore_host_gui_env(cmd.as_std_mut());
-    for (key, value) in crate::config::list_synced_env() {
-        if system::shell_env::var(&key).is_none() {
-            cmd.env(key, value);
-        }
-    }
-    crate::jobs::ssh::prepare_sharing_env(cmd);
-    cmd.env("DISABLE_AUTOUPDATER", "1");
-    cmd.env_remove("ORX_INVOCATION_CONTEXT");
-}
-
 static UP_AUTH_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 pub(crate) fn set_up_auth_token(token: String) {
@@ -10810,21 +10786,6 @@ const PATH_GUARD: &str =
     "if [ -n \"${ORX_BIN_DIR-}\" ] && [ \"${PATH%%:*}\" != \"$ORX_BIN_DIR\" ]; then\n\
      export PATH=\"$ORX_BIN_DIR${PATH:+:$PATH}\"\n\
      fi\n";
-
-fn orx_bin_dir() -> Option<PathBuf> {
-    let exe = std::env::current_exe().ok()?;
-    // A rebuild under a live `orx up` leaves current_exe unresolvable on Linux;
-    // the un-canonicalized path still names the right directory.
-    let exe = system::paths::canonicalize(&exe).unwrap_or(exe);
-    exe.parent()
-        .filter(|dir| {
-            dir.is_absolute()
-                && !dir
-                    .to_string_lossy()
-                    .contains(system::shell_env::PATH_LIST_SEPARATOR)
-        })
-        .map(std::path::Path::to_path_buf)
-}
 
 fn shell_single_quote(path: &std::path::Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"))
@@ -10943,7 +10904,7 @@ pub fn set_chat_session_env(
     #[cfg(windows)]
     cmd.env_remove(BIN_DIR_ENV);
     #[cfg(not(windows))]
-    match orx_bin_dir() {
+    match crate::local::harness::orx_bin_dir() {
         Some(dir) => {
             cmd.env(BIN_DIR_ENV, dir);
         }

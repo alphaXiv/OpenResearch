@@ -59,7 +59,7 @@ async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
     PLANS
         .read(
             PLANS.claim(None, std::time::Instant::now(), force),
-            &state.chat.codex,
+            crate::local::codex::host(),
         )
         .await;
     drop(sweep);
@@ -154,7 +154,7 @@ pub(super) async fn reset(
     };
     let home = reader.home()?;
     let consumed = local::harness::codex::consume_reset(
-        &state.chat.codex,
+        crate::local::codex::host(),
         profile,
         &reader.bin,
         home.as_deref(),
@@ -164,7 +164,7 @@ pub(super) async fn reset(
     .await;
 
     let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
-    PLANS.read(claimed, &state.chat.codex).await;
+    PLANS.read(claimed, crate::local::codex::host()).await;
     state.chat.emit_event("usage.changed", json!({}));
 
     let outcome = consumed.map_err(|error| match error {

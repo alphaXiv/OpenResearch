@@ -598,7 +598,7 @@ pub fn remove(id: &str, model: Option<&str>) -> Result<()> {
 }
 
 pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Result<()> {
-    crate::local::chat::prepare_env(cmd);
+    crate::local::harness::prepare_env(cmd);
     let connections = read()?;
     let records = providers()?;
     let hosted = crate::commands::up::model_feed::hosted_endpoints();

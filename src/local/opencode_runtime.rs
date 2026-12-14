@@ -106,7 +106,7 @@ pub(crate) async fn resolve_binary_at(path: PathBuf) -> Result<ResolvedBinary> {
     let metadata = std::fs::metadata(&path)?;
     let probe = ProbeEnvironment::new()?;
     let mut cmd = system::process::tokio_command(&path);
-    crate::local::chat::prepare_env(&mut cmd);
+    crate::local::harness::prepare_env(&mut cmd);
     probe.configure(&mut cmd);
     cmd.arg("--version");
     let output = crate::local::harness::detect_spawn_output_timed(cmd, Duration::from_secs(15))

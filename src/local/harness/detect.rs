@@ -599,7 +599,7 @@ pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
     }
     let mut cmd = system::process::tokio_command(bin);
     cmd.arg("--version").stdin(std::process::Stdio::null());
-    crate::local::chat::prepare_env(&mut cmd);
+    crate::local::harness::prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");
     let Some(result) = detect_spawn_output_timed(cmd, VERSION_TIMEOUT).await else {
         return BinProbe::Unknown;

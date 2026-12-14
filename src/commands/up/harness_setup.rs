@@ -748,7 +748,7 @@ pub(super) async fn keep_current(
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null())
                 .kill_on_drop(true);
-            crate::local::chat::prepare_env(&mut command);
+            crate::local::harness::prepare_env(&mut command);
             // This is the user's own updater, which that variable would switch off.
             command.env_remove("DISABLE_AUTOUPDATER");
             let _ = tokio::time::timeout(UPDATE_TIMEOUT, command.status()).await;
