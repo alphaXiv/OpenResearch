@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub(super) struct Context {
+pub struct Context {
     env: HashMap<String, String>,
     pub home: PathBuf,
 }
@@ -11,7 +11,7 @@ pub(super) struct Context {
 impl Context {
     pub fn current() -> Self {
         let mut command = crate::process::tokio_command("auth-probe");
-        crate::local::shell_env::prepare_env(&mut command);
+        crate::shell_env::prepare_env(&mut command);
         let mut env: HashMap<_, _> = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
             .collect();
@@ -70,7 +70,7 @@ fn present(value: &Value) -> bool {
     value.as_str().is_some_and(|value| !value.trim().is_empty())
 }
 
-pub(super) fn kimi(context: &Context) -> Status {
+pub fn kimi(context: &Context) -> Status {
     kimi_checked(context).unwrap_or(Status::Unknown)
 }
 fn kimi_checked(context: &Context) -> Result<Status, ()> {
@@ -142,7 +142,7 @@ fn kimi_checked(context: &Context) -> Result<Status, ()> {
     })
 }
 
-pub(super) fn kimi_keyring_key(context: &Context) -> Option<String> {
+pub fn kimi_keyring_key(context: &Context) -> Option<String> {
     let fallback = if context.home.join(".kimi-code/config.toml").is_file() {
         ".kimi-code"
     } else {
@@ -157,7 +157,7 @@ pub(super) fn kimi_keyring_key(context: &Context) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(super) fn oauth_status(token: &Value) -> Status {
+pub fn oauth_status(token: &Value) -> Status {
     if present(&token["refresh_token"]) {
         return Status::Configured;
     }
@@ -171,7 +171,7 @@ pub(super) fn oauth_status(token: &Value) -> Status {
     }
 }
 
-pub(super) fn minimax_login(context: &Context) -> Status {
+pub fn minimax_login(context: &Context) -> Status {
     let fallback = if context.home.join(".minimax").exists() {
         ".minimax"
     } else {
@@ -255,7 +255,7 @@ fn has_login_file(directory: &Path) -> bool {
     })
 }
 
-pub(super) fn zcode(context: &Context) -> Status {
+pub fn zcode(context: &Context) -> Status {
     zcode_checked(context).unwrap_or(Status::Unknown)
 }
 fn zcode_checked(context: &Context) -> Result<Status, ()> {
@@ -309,7 +309,7 @@ fn zcode_checked(context: &Context) -> Result<Status, ()> {
     Ok(Status::Missing)
 }
 
-pub(super) fn grok(context: &Context) -> Status {
+pub fn grok(context: &Context) -> Status {
     grok_checked(context).unwrap_or(Status::Unknown)
 }
 fn grok_checked(context: &Context) -> Result<Status, ()> {

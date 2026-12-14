@@ -1,0 +1,51 @@
+[package]
+name = "orx-agents"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+flate2 = "1"
+futures = "0.3"
+orx-system = { path = "../orx-system" }
+reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "http2", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "stream"] }
+ruzstd = "0.9"
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+same-file = "1.0"
+semver = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tar = { version = "0.4", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
+tokio-util = { version = "0.7", features = ["io", "compat"] }
+toml = "0.8"
+uuid = { version = "1", features = ["v4", "v5"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+fd-lock = "4"
+schemars = "1.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# Import the Overleaf editor session cookie from a local browser store, so the
+# user need not paste it. Chromium on macOS encrypts cookies with AES-128-CBC
+# under a Keychain-held key (PBKDF2-HMAC-SHA1). Pure-Rust RustCrypto crates, so
+# the static musl builds are untouched.
+aes = "0.8"
+cbc = "0.1"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha1 = "0.10"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Console", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[lints]
+workspace = true

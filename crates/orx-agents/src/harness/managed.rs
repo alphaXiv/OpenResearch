@@ -10,9 +10,9 @@ use tokio::io::AsyncWriteExt;
 use crate::error::{anyhow, bail, Context, Result};
 
 mod catalog;
-pub(crate) use catalog::{command, environment, key, node, preferred, select, supported};
+pub use catalog::{command, environment, key, node, preferred, select, supported};
 
-pub(crate) fn harnesses() -> impl Iterator<Item = &'static str> {
+pub fn harnesses() -> impl Iterator<Item = &'static str> {
     ["claude-code", "codex", "opencode"].into_iter().chain(
         catalog::AGENTS
             .iter()
@@ -21,7 +21,7 @@ pub(crate) fn harnesses() -> impl Iterator<Item = &'static str> {
     )
 }
 
-pub(crate) fn runtime(harness: &str) -> Option<&'static str> {
+pub fn runtime(harness: &str) -> Option<&'static str> {
     (harness == "pi-acp").then_some("pi")
 }
 
@@ -29,9 +29,9 @@ const CLAUDE_RELEASES: &str = "https://downloads.claude.ai/claude-code-releases"
 const CODEX_CHANNEL: &str = "https://releases.openai.com/codex/channels/latest";
 const NPM_REGISTRY: &str = "https://registry.npmjs.org";
 
-pub(crate) static OPENCODE_IN_USE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
+pub static OPENCODE_IN_USE: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
-pub(crate) fn source(harness: &str) -> Option<&'static str> {
+pub fn source(harness: &str) -> Option<&'static str> {
     match key(harness).as_str() {
         "claude-code" => Some("downloads.claude.ai"),
         "codex" => Some("releases.openai.com"),
@@ -47,13 +47,13 @@ fn root() -> PathBuf {
     orx_system::config::cache_root().join("managed-agents")
 }
 
-pub(crate) fn lock_installations() -> Result<crate::file_lock::FileLock> {
+pub fn lock_installations() -> Result<crate::file_lock::FileLock> {
     try_lock_installations()?.ok_or_else(|| {
         anyhow!("Another agent install or removal is in progress. Try again when it finishes.")
     })
 }
 
-pub(crate) fn try_lock_installations() -> Result<Option<crate::file_lock::FileLock>> {
+pub fn try_lock_installations() -> Result<Option<crate::file_lock::FileLock>> {
     let root = crate::config::config_dir();
     std::fs::create_dir_all(&root)
         .with_context(|| format!("Couldn't create {}", root.display()))?;
@@ -84,7 +84,7 @@ fn executable(harness: &str, release: &Path) -> PathBuf {
     }
 }
 
-pub(crate) fn installed(harness: &str) -> Option<(PathBuf, semver::Version)> {
+pub fn installed(harness: &str) -> Option<(PathBuf, semver::Version)> {
     let harness = key(harness);
     let harness = harness.as_str();
     source(harness)?;
@@ -102,7 +102,7 @@ pub(crate) fn installed(harness: &str) -> Option<(PathBuf, semver::Version)> {
         .max_by(|a, b| a.1.cmp(&b.1))
 }
 
-pub(crate) fn version_of(bin: &Path) -> Option<semver::Version> {
+pub fn version_of(bin: &Path) -> Option<semver::Version> {
     let root = root();
     let canonical = crate::paths::canonicalize(&root).ok();
     let relative = bin
@@ -117,7 +117,7 @@ pub(crate) fn version_of(bin: &Path) -> Option<semver::Version> {
     (source(harness).is_some() && relative == expected.strip_prefix(&root).ok()?).then_some(version)
 }
 
-pub(crate) fn parse(line: &str) -> Option<semver::Version> {
+pub fn parse(line: &str) -> Option<semver::Version> {
     line.split_whitespace()
         .find_map(|token| catalog_version(token.rsplit('/').next()?))
 }
@@ -144,10 +144,10 @@ fn catalog_version(token: &str) -> Option<semver::Version> {
         })
 }
 
-pub(crate) async fn user_install(harness: &str) -> Option<(PathBuf, semver::Version)> {
+pub async fn user_install(harness: &str) -> Option<(PathBuf, semver::Version)> {
     let harness = key(harness);
     if harness == "opencode" {
-        let binary = crate::local::opencode::user_binary().await.ok()?;
+        let binary = crate::opencode::user_binary().await.ok()?;
         return Some((binary.path.clone(), parse(&binary.version)?));
     }
     match user_probe(&harness).await? {
@@ -156,7 +156,7 @@ pub(crate) async fn user_install(harness: &str) -> Option<(PathBuf, semver::Vers
     }
 }
 
-pub(crate) async fn user_install_broken(harness: &str) -> bool {
+pub async fn user_install_broken(harness: &str) -> bool {
     let harness = key(harness);
     harness != "opencode"
         && matches!(
@@ -171,15 +171,15 @@ async fn user_probe(harness: &str) -> Option<(PathBuf, super::detect::BinProbe)>
         "codex" => super::codex::codex_candidates(),
         "cursor" => super::cursor::cursor_candidates(),
         "antigravity" => super::antigravity::agy_candidates(),
-        other => crate::local::acp::user_executable_path(other)
+        other => crate::acp::user_executable_path(other)
             .into_iter()
             .collect(),
     };
     super::detect::select_working_from(candidates, None, None).await
 }
 
-pub(crate) struct Release {
-    pub(crate) version: semver::Version,
+pub struct Release {
+    pub version: semver::Version,
     url: String,
     sha256: String,
     format: Format,
@@ -194,7 +194,7 @@ enum Format {
     Npm,
 }
 
-pub(crate) async fn latest(harness: &str) -> Result<Release> {
+pub async fn latest(harness: &str) -> Result<Release> {
     let client = client()?;
     let harness = key(harness);
     let harness = harness.as_str();
@@ -262,9 +262,8 @@ async fn opencode_release(
 }
 
 async fn claude_release(client: &reqwest::Client, platform: &str) -> Result<Release> {
-    let settings =
-        crate::local::native_store::claude_home(crate::local::native_store::NativeStore::Legacy)
-            .join("settings.json");
+    let settings = crate::native_store::claude_home(crate::native_store::NativeStore::Legacy)
+        .join("settings.json");
     let stable = std::fs::read(settings)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
@@ -400,11 +399,16 @@ fn avx2() -> bool {
     false
 }
 
-pub(crate) async fn install(
+#[async_trait::async_trait]
+pub trait IdleAgents: Sync {
+    async fn retire_idle_children(&self) -> Result<()>;
+}
+
+pub async fn install(
     harness: &str,
     release: &Release,
     progress: &mut (dyn FnMut(u64, Option<u64>) + Send),
-    opencode_host: Option<&crate::local::opencode::AgentHost>,
+    opencode_host: Option<&dyn IdleAgents>,
 ) -> Result<PathBuf> {
     let harness = key(harness);
     let harness = harness.as_str();
@@ -486,13 +490,13 @@ pub(crate) async fn install(
     Ok(executable(harness, &target))
 }
 
-pub(crate) async fn remove_all(harness: &str) {
+pub async fn remove_all(harness: &str) {
     for (_, path) in copies(harness).await {
         let _ = tokio::fs::remove_dir_all(path).await;
     }
 }
 
-pub(crate) fn removable_key(harness: &str) -> Result<String> {
+pub fn removable_key(harness: &str) -> Result<String> {
     let key = key(harness);
     if matches!(key.as_str(), "claude-code" | "codex" | "opencode") {
         bail!("This agent supports other accounts and providers. Turn it off in Settings → Agents instead.");
@@ -507,7 +511,7 @@ pub(crate) fn removable_key(harness: &str) -> Result<String> {
     Ok(key)
 }
 
-pub(crate) async fn uninstall(harness: &str) -> Result<()> {
+pub async fn uninstall(harness: &str) -> Result<()> {
     uninstall_at(&root(), harness).await
 }
 
@@ -703,9 +707,9 @@ fn unpack(harness: &str, format: &Format, archive: &Path, into: &Path) -> Result
     Ok(())
 }
 
-pub(crate) async fn verify(harness: &str, bin: &Path, version: &semver::Version) -> Result<()> {
+pub async fn verify(harness: &str, bin: &Path, version: &semver::Version) -> Result<()> {
     let reported = if harness == "opencode" {
-        crate::local::opencode::resolve_binary_at(bin.to_path_buf())
+        crate::opencode::resolve_binary_at(bin.to_path_buf())
             .await?
             .version
     } else {

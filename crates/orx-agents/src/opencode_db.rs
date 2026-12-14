@@ -1,4 +1,3 @@
-use crate::store::StoreExt;
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
@@ -135,7 +134,7 @@ fn table_has_session(connection: &Connection, table: &str, id: &str) -> Result<b
     )?)
 }
 
-pub(super) fn has_session(path: &Path, id: &str) -> Result<bool> {
+pub fn has_session(path: &Path, id: &str) -> Result<bool> {
     let state = inspect(path)?;
     if state == DatabaseState::Empty {
         return Ok(false);
@@ -269,7 +268,7 @@ fn sidecar(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-pub(super) fn delete_sessions(
+pub fn delete_sessions(
     paths: &[PathBuf],
     ids: &BTreeSet<String>,
     retained: &BTreeSet<String>,
@@ -366,10 +365,7 @@ fn delete_session_rows(
     Ok(())
 }
 
-pub(super) fn stale_root_sessions(
-    path: &Path,
-    settle: std::time::Duration,
-) -> Result<BTreeSet<String>> {
+pub fn stale_root_sessions(path: &Path, settle: std::time::Duration) -> Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
     if inspect(path)? == DatabaseState::Empty {
         return Ok(ids);
@@ -390,7 +386,7 @@ pub(super) fn stale_root_sessions(
     Ok(ids)
 }
 
-pub(super) fn compact(path: &Path) -> Result<()> {
+pub fn compact(path: &Path) -> Result<()> {
     if inspect(path)? == DatabaseState::Empty {
         return Ok(());
     }
@@ -638,14 +634,17 @@ impl DatabaseLease {
         self.migration
     }
 
-    pub fn prepare_migration(&self) -> Result<Option<PathBuf>> {
+    pub fn prepare_migration(
+        &self,
+        candidates: impl FnOnce() -> Result<Vec<String>>,
+    ) -> Result<Option<PathBuf>> {
         if !self.migration {
             return Ok(None);
         }
         if self.state != DatabaseState::Empty {
             ensure_no_external_users(&self.path)?;
         }
-        let expected = referenced_sessions(&self.path)?;
+        let expected = referenced_sessions(&self.path, candidates)?;
         self.prepare_with_sessions(expected)
     }
 
@@ -850,32 +849,21 @@ fn ensure_no_external_users(database: &Path) -> Result<()> {
     Ok(())
 }
 
-fn referenced_sessions(database: &Path) -> Result<BTreeSet<String>> {
+fn referenced_sessions(
+    database: &Path,
+    candidates: impl FnOnce() -> Result<Vec<String>>,
+) -> Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
     if inspect(database)? == DatabaseState::Empty {
         return Ok(ids);
     }
-    let store = crate::store::Store::open()?;
+    let candidates = candidates()?;
     let connection = open_readonly(database)?;
-    for (id, _) in store.list_chat_session_project_ids()? {
-        let Some(session) = store
-            .get_chat_session(&id)?
-            .filter(|session| session.harness == "opencode")
-        else {
-            continue;
-        };
-        let mut candidates = Vec::new();
-        candidates.extend(session.native_session_id);
-        for message in store.list_chat_messages(&id)? {
-            candidates.extend(message.base_native_session_id);
-            candidates.extend(message.result_native_session_id);
-        }
-        for id in candidates {
-            if table_has_session(&connection, "session", &id)?
-                || table_has_session(&connection, "session_v2", &id)?
-            {
-                ids.insert(id);
-            }
+    for id in candidates {
+        if table_has_session(&connection, "session", &id)?
+            || table_has_session(&connection, "session_v2", &id)?
+        {
+            ids.insert(id);
         }
     }
     Ok(ids)

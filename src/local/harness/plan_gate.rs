@@ -231,7 +231,7 @@ fn is_readonly_orx(tokens: &[&str], stage: &str) -> bool {
         "alphaxiv" => match subcommand(&mut rest) {
             Some("library" | "tools") => true,
             Some("call") => rest.next().is_some_and(|tool| {
-                use crate::commands::alphaxiv_mcp::{LIBRARY_READ_TOOLS, RESEARCH_TOOLS};
+                use crate::local::alphaxiv_tools::{LIBRARY_READ_TOOLS, RESEARCH_TOOLS};
                 RESEARCH_TOOLS.contains(&tool) || LIBRARY_READ_TOOLS.contains(&tool)
             }),
             _ => false,

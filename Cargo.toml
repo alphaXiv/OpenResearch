@@ -7,9 +7,9 @@ repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute", "crates/orx-agents"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account", "crates/orx-remote", "crates/orx-compute", "crates/orx-agents"]
 
 [workspace.package]
 version = "0.2.32"
@@ -145,16 +145,9 @@ orx-store = { path = "crates/orx-store" }
 orx-account = { path = "crates/orx-account" }
 orx-remote = { path = "crates/orx-remote" }
 orx-compute = { path = "crates/orx-compute" }
+orx-agents = { path = "crates/orx-agents" }
 sha2 = "0.10"
 hmac = "0.12"
-# Import the Overleaf editor session cookie from a local browser store, so the
-# user need not paste it. Chromium on macOS encrypts cookies with AES-128-CBC
-# under a Keychain-held key (PBKDF2-HMAC-SHA1). Pure-Rust RustCrypto crates, so
-# the static musl builds are untouched.
-aes = "0.8"
-cbc = "0.1"
-pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
-sha1 = "0.10"
 # Overleaf live sync speaks the editor's socket.io channel. rustls for the same
 # musl reasons as reqwest above; already in the tree via axum. Native roots
 # trust a corporate CA on direct websocket connections.

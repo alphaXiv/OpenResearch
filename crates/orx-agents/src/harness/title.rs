@@ -6,7 +6,7 @@ const TITLE_MAX_CHARS: usize = 80;
 
 const TITLE_TIMEOUT: Duration = Duration::from_secs(30);
 
-pub(crate) fn title_request(prompt: &str) -> super::OneShot<'_> {
+pub fn title_request(prompt: &str) -> super::OneShot<'_> {
     super::OneShot {
         profile: None,
         system: "You generate short names.",
@@ -17,7 +17,7 @@ pub(crate) fn title_request(prompt: &str) -> super::OneShot<'_> {
     }
 }
 
-pub(crate) fn title_prompt(first_message: &str) -> String {
+pub fn title_prompt(first_message: &str) -> String {
     let input: String = first_message.chars().take(TITLE_INPUT_CAP).collect();
     format!(
         "Name this chat like a commit scope plus subject, so its topic is \
@@ -35,7 +35,7 @@ pub(crate) fn title_prompt(first_message: &str) -> String {
     )
 }
 
-pub(crate) fn project_name_prompt(conversation: &str) -> String {
+pub fn project_name_prompt(conversation: &str) -> String {
     let input: String = conversation.chars().take(TITLE_INPUT_CAP).collect();
     format!(
         "Name the research project this conversation is starting, so it is \
@@ -50,7 +50,7 @@ pub(crate) fn project_name_prompt(conversation: &str) -> String {
     )
 }
 
-pub(crate) fn sanitize_title(raw: &str) -> Option<String> {
+pub fn sanitize_title(raw: &str) -> Option<String> {
     let line = raw.lines().map(str::trim).find(|l| !l.is_empty())?;
     let line = strip_wrapping_quotes(line.trim_end_matches('.').trim())
         .trim_end_matches('.')

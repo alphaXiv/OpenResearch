@@ -6,7 +6,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 
-pub(super) const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
+pub const VERSION_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn detect_spawn() -> &'static tokio::sync::Semaphore {
     static SPAWN: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
@@ -20,14 +20,14 @@ fn detect_spawn() -> &'static tokio::sync::Semaphore {
     })
 }
 
-pub(crate) async fn detect_spawn_permit() -> tokio::sync::SemaphorePermit<'static> {
+pub async fn detect_spawn_permit() -> tokio::sync::SemaphorePermit<'static> {
     detect_spawn()
         .acquire()
         .await
         .expect("detect spawn semaphore never closes")
 }
 
-pub(crate) async fn spawn_with_permit(
+pub async fn spawn_with_permit(
     mut cmd: tokio::process::Command,
     permit: tokio::sync::SemaphorePermit<'static>,
 ) -> std::io::Result<(tokio::process::Child, tokio::sync::SemaphorePermit<'static>)> {
@@ -45,9 +45,7 @@ pub(crate) async fn spawn_with_permit(
 /// healthy binary as broken. Only `ExecutableFileBusy` retries: other kinds
 /// are either conclusive (NotFound/PermissionDenied) or mean real resource
 /// pressure a tight retry would worsen.
-pub(crate) fn spawn_retrying_busy<T>(
-    mut spawn: impl FnMut() -> std::io::Result<T>,
-) -> std::io::Result<T> {
+pub fn spawn_retrying_busy<T>(mut spawn: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
     let mut backoff = Duration::from_millis(25);
     let mut retries = 5;
     loop {
@@ -62,7 +60,7 @@ pub(crate) fn spawn_retrying_busy<T>(
     }
 }
 
-pub(crate) async fn detect_spawn_output_timed(
+pub async fn detect_spawn_output_timed(
     mut cmd: tokio::process::Command,
     within: Duration,
 ) -> Option<std::io::Result<std::process::Output>> {
@@ -82,7 +80,7 @@ pub(crate) async fn detect_spawn_output_timed(
     .unwrap_or_else(|error| Some(Err(std::io::Error::other(error))))
 }
 
-pub(crate) async fn detect_spawn_child(
+pub async fn detect_spawn_child(
     cmd: tokio::process::Command,
 ) -> std::io::Result<(tokio::process::Child, tokio::sync::SemaphorePermit<'static>)> {
     let permit = detect_spawn_permit().await;
@@ -132,7 +130,7 @@ impl Serialize for ModelInfo {
         }
         Wire {
             info: self,
-            free: crate::local::model_routes::free(&self.id),
+            free: crate::model_routes::free(&self.id),
         }
         .serialize(serializer)
     }
@@ -145,7 +143,7 @@ impl<'de> serde::Deserialize<'de> for ModelInfo {
 }
 
 impl ModelInfo {
-    pub(super) fn new(id: impl Into<String>) -> Self {
+    pub fn new(id: impl Into<String>) -> Self {
         Self {
             id: id.into(),
             context_window: None,
@@ -159,23 +157,19 @@ impl ModelInfo {
         }
     }
 
-    pub(super) fn with_reasoning_default(mut self, ids: &[&str], default: &str) -> Self {
+    pub fn with_reasoning_default(mut self, ids: &[&str], default: &str) -> Self {
         self.reasoning_levels = Some(super::options::reasoning_tiers(ids));
         self.default_reasoning_level = ids.contains(&default).then(|| default.to_string());
         self
     }
 
-    pub(super) fn with_label(
-        mut self,
-        display_name: Option<&str>,
-        description: Option<&str>,
-    ) -> Self {
+    pub fn with_label(mut self, display_name: Option<&str>, description: Option<&str>) -> Self {
         self.display_name = display_name.map(str::to_string);
         self.description = description.map(str::to_string);
         self
     }
 
-    pub(super) fn with_reasoning(mut self, ids: &[&str]) -> Self {
+    pub fn with_reasoning(mut self, ids: &[&str]) -> Self {
         self.reasoning_levels = Some(if ids.is_empty() {
             Vec::new()
         } else {
@@ -184,12 +178,12 @@ impl ModelInfo {
         self
     }
 
-    pub(super) fn with_image_input(mut self, image_input: Option<bool>) -> Self {
+    pub fn with_image_input(mut self, image_input: Option<bool>) -> Self {
         self.image_input = image_input;
         self
     }
 
-    pub(super) fn with_service_tiers(mut self, tiers: Vec<super::options::OptionChoice>) -> Self {
+    pub fn with_service_tiers(mut self, tiers: Vec<super::options::OptionChoice>) -> Self {
         self.service_tiers = Some(tiers);
         self
     }
@@ -221,7 +215,7 @@ pub struct HarnessInfo {
     #[serde(skip)]
     pub auth_observation: Option<super::claude::AuthProbe>,
     #[serde(skip)]
-    pub(crate) cursor_status_error: Option<super::cursor::CursorStatusError>,
+    pub cursor_status_error: Option<super::cursor::CursorStatusError>,
     #[serde(skip)]
     pub claude_ultracode: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -262,7 +256,7 @@ pub struct HarnessInfo {
 }
 
 impl HarnessInfo {
-    pub(super) fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
         Self {
             id: id.into(),
             name: name.into(),
@@ -303,12 +297,12 @@ impl HarnessInfo {
         }
     }
 
-    pub(super) fn with_models(mut self, models: Vec<ModelInfo>) -> Self {
+    pub fn with_models(mut self, models: Vec<ModelInfo>) -> Self {
         self.models = models;
         self
     }
 
-    pub(super) fn record_bin(&mut self, bin: &Path, probe: BinProbe) {
+    pub fn record_bin(&mut self, bin: &Path, probe: BinProbe) {
         self.installed = true;
         self.bin_path = Some(bin.to_string_lossy().into_owned());
         self.managed = super::managed::version_of(bin).is_some();
@@ -322,11 +316,11 @@ impl HarnessInfo {
         }
     }
 
-    pub(super) fn ready(&self) -> bool {
+    pub fn ready(&self) -> bool {
         self.installed && !self.install_broken && self.authenticated
     }
 
-    pub(super) fn broken_note(&self, fix: &str) -> String {
+    pub fn broken_note(&self, fix: &str) -> String {
         format!(
             "{} is installed but failed to run. {fix}, then re-check this agent.",
             self.name
@@ -341,11 +335,11 @@ impl HarnessInfo {
 /// command fails with "No such file or directory" when codex is spawned via the
 /// symlink. Spawning the resolved path keeps helpers real siblings. Best-effort:
 /// a path that can't be resolved is returned unchanged.
-pub(super) fn resolve_symlinks(path: PathBuf) -> PathBuf {
+pub fn resolve_symlinks(path: PathBuf) -> PathBuf {
     crate::paths::canonicalize(&path).unwrap_or(path)
 }
 
-pub(super) async fn select_working(
+pub async fn select_working(
     key: &'static str,
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
@@ -357,14 +351,14 @@ pub(super) async fn select_working(
     selected
 }
 
-pub(super) fn remember_selected(key: &'static str, path: &Path) {
+pub fn remember_selected(key: &'static str, path: &Path) {
     selected_bins()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(key, path.to_path_buf());
 }
 
-pub(super) fn selected_bin(key: &str, candidates: Vec<PathBuf>) -> Option<PathBuf> {
+pub fn selected_bin(key: &str, candidates: Vec<PathBuf>) -> Option<PathBuf> {
     let managed = super::managed::installed(key).map(|(bin, _)| bin);
     remembered_bin(key)
         .filter(|path| candidates.contains(path) || managed.as_ref() == Some(path))
@@ -372,7 +366,7 @@ pub(super) fn selected_bin(key: &str, candidates: Vec<PathBuf>) -> Option<PathBu
         .or_else(|| candidates.into_iter().next())
 }
 
-pub(super) fn remembered_bin(key: &str) -> Option<PathBuf> {
+pub fn remembered_bin(key: &str) -> Option<PathBuf> {
     selected_bins()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -388,7 +382,7 @@ fn selected_bins() -> &'static std::sync::Mutex<std::collections::HashMap<&'stat
     SELECTED.get_or_init(Default::default)
 }
 
-pub(super) async fn select_working_from(
+pub async fn select_working_from(
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
     managed: Option<(PathBuf, semver::Version)>,
@@ -431,7 +425,7 @@ pub(super) async fn select_working_from(
     }
 }
 
-pub(crate) fn unique(mut candidates: Vec<PathBuf>) -> Vec<PathBuf> {
+pub fn unique(mut candidates: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     candidates.retain(|path| {
         seen.insert(crate::paths::canonicalize(path).unwrap_or_else(|_| path.clone()))
@@ -439,7 +433,7 @@ pub(crate) fn unique(mut candidates: Vec<PathBuf>) -> Vec<PathBuf> {
     candidates
 }
 
-pub(super) async fn select_and_speculate<F, Fut, Out>(
+pub async fn select_and_speculate<F, Fut, Out>(
     key: &'static str,
     candidates: Vec<PathBuf>,
     minimum: Option<(u64, u64, u64)>,
@@ -481,7 +475,7 @@ where
     }
 }
 
-pub(super) async fn record_selected(
+pub async fn record_selected(
     info: &mut HarnessInfo,
     snapshot: bool,
     key: &'static str,
@@ -500,17 +494,17 @@ pub(super) async fn record_selected(
 }
 
 #[derive(Debug)]
-pub(super) enum BinProbe {
+pub enum BinProbe {
     Answered(Option<String>),
     Broken(String),
     Unknown,
 }
 
-pub(crate) fn detect_timing() -> bool {
+pub fn detect_timing() -> bool {
     std::env::var_os("ORX_DETECT_TIMING").is_some()
 }
 
-pub(crate) async fn timed_probe<T>(
+pub async fn timed_probe<T>(
     harness: &'static str,
     probe: &'static str,
     fut: impl Future<Output = T>,
@@ -592,7 +586,7 @@ fn pe_version(_bin: &Path) -> Option<String> {
     None
 }
 
-pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
+pub async fn probe_bin(bin: &Path) -> BinProbe {
     let managed = super::managed::version_of(bin).is_some();
     if !managed {
         if let Some(version) = path_version(bin).or_else(|| pe_version(bin)) {
@@ -601,7 +595,7 @@ pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
     }
     let mut cmd = crate::process::tokio_command(bin);
     cmd.arg("--version").stdin(std::process::Stdio::null());
-    crate::local::shell_env::prepare_env(&mut cmd);
+    crate::shell_env::prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");
     let Some(result) = detect_spawn_output_timed(cmd, VERSION_TIMEOUT).await else {
         return BinProbe::Unknown;
@@ -641,14 +635,14 @@ fn broken(evidence: &str) -> BinProbe {
     )
 }
 
-pub(super) async fn bin_version(bin: &Path) -> Option<String> {
+pub async fn bin_version(bin: &Path) -> Option<String> {
     match probe_bin(bin).await {
         BinProbe::Answered(version) => version,
         BinProbe::Broken(_) | BinProbe::Unknown => None,
     }
 }
 
-pub(super) fn api_key(key: &str) -> Option<String> {
+pub fn api_key(key: &str) -> Option<String> {
     std::env::var(key)
         .ok()
         .map(|v| v.trim().to_string())
@@ -656,12 +650,12 @@ pub(super) fn api_key(key: &str) -> Option<String> {
         .or_else(|| crate::config::synced_env_var(key))
 }
 
-pub(super) fn read_json(path: PathBuf) -> Option<Value> {
+pub fn read_json(path: PathBuf) -> Option<Value> {
     let raw = std::fs::read_to_string(path).ok()?;
     serde_json::from_str(&raw).ok()
 }
 
-pub(super) fn nonempty_str(v: &Value, key: &str) -> Option<String> {
+pub fn nonempty_str(v: &Value, key: &str) -> Option<String> {
     v.get(key)?
         .as_str()
         .map(str::trim)
@@ -669,7 +663,7 @@ pub(super) fn nonempty_str(v: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-pub(super) fn jwt_payload(token: &str) -> Option<Value> {
+pub fn jwt_payload(token: &str) -> Option<Value> {
     use base64::Engine as _;
     let payload = token.split('.').nth(1)?;
     let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -678,7 +672,7 @@ pub(super) fn jwt_payload(token: &str) -> Option<Value> {
     serde_json::from_slice(&bytes).ok()
 }
 
-pub(super) fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
+pub fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     version.split_whitespace().find_map(|token| {
         let mut parts = token.splitn(3, '.');
         let major = parts.next()?.parse().ok()?;
@@ -693,7 +687,7 @@ pub(super) fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     })
 }
 
-pub(super) fn title_case(word: &str) -> String {
+pub fn title_case(word: &str) -> String {
     let mut chars = word.chars();
     match chars.next() {
         Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),

@@ -33,7 +33,7 @@ fn fixed_prompts() -> Vec<(String, String)> {
         ("Codex /orx prompt", super::harness::CODEX_PROMPT),
         (
             "alphaXiv MCP instructions",
-            crate::commands::alphaxiv_mcp::INSTRUCTIONS,
+            crate::local::alphaxiv_tools::INSTRUCTIONS,
         ),
         (
             "compaction system prompt",
@@ -141,8 +141,8 @@ fn shell_words(line: &str) -> Vec<String> {
 }
 
 pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
-    use crate::commands::alphaxiv_mcp::{LIBRARY_READ_TOOLS, RESEARCH_TOOLS, WRITE_TOOLS};
     use crate::commands::up::cmd::{self, Role};
+    use crate::local::alphaxiv_tools::{LIBRARY_READ_TOOLS, RESEARCH_TOOLS, WRITE_TOOLS};
 
     let tools = Value::Array(cmd::tools("claude", Role::Chat));
     let alphaxiv: Vec<Value> = [

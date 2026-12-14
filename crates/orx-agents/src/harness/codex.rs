@@ -26,12 +26,12 @@ use super::detect::{
 use super::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
+use crate::codex::{CodexClient, CodexHost, JsonRpcError, ServerReqKind, TurnEvent};
 use crate::error::{anyhow, Result};
 use crate::keep::KeptHandle;
-use crate::local::codex::{CodexClient, CodexHost, JsonRpcError, ServerReqKind, TurnEvent};
-use crate::local::native_store::{self, NativeStore};
-use crate::local::shell_env::{installs, prepare_env};
-use crate::local::usage::{
+use crate::native_store::{self, NativeStore};
+use crate::shell_env::{installs, prepare_env};
+use crate::usage::{
     remaining_percent, PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot, Unanswered,
 };
 
@@ -119,7 +119,7 @@ fn reroute_key(thread: &str, turn: &str) -> String {
     format!("codex-reroute:{thread}:{turn}")
 }
 
-pub(crate) fn capture_reroute(events: &dyn SessionEvents, models: &TurnModels, params: &Value) {
+pub fn capture_reroute(events: &dyn SessionEvents, models: &TurnModels, params: &Value) {
     let (Some(thread), Some(turn), Some(model)) = (
         params.get("threadId").and_then(Value::as_str),
         event_turn_id(params),
@@ -162,7 +162,7 @@ fn capture_token_notification(
     }
 }
 
-pub(crate) fn record_unowned(
+pub fn record_unowned(
     events: &dyn SessionEvents,
     session: &str,
     models: &TurnModels,
@@ -177,7 +177,7 @@ pub(crate) fn record_unowned(
     }
 }
 
-pub(crate) fn late_usage(
+pub fn late_usage(
     events: &dyn SessionEvents,
     session: &str,
     models: &TurnModels,
@@ -219,7 +219,7 @@ pub(crate) fn late_usage(
     })
 }
 
-pub(crate) fn close_unowned(events: &dyn SessionEvents, session: &str) {
+pub fn close_unowned(events: &dyn SessionEvents, session: &str) {
     if let Err(error) = events.late_usage(LateUsage::FinalizeAll {
         prefix: format!("codex-late:{session}:"),
         outcome: "cancelled",
@@ -228,7 +228,7 @@ pub(crate) fn close_unowned(events: &dyn SessionEvents, session: &str) {
     }
 }
 
-pub(crate) fn running_turn_identity(
+pub fn running_turn_identity(
     thread: &str,
     rerouted: impl FnOnce(&str) -> Option<InvocationIdentity>,
 ) -> Option<InvocationIdentity> {
@@ -306,10 +306,10 @@ async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<Value> {
         .cloned()
 }
 
-pub(crate) async fn codex_luna(profile: Option<&str>) -> Result<Option<(String, String)>> {
+pub async fn codex_luna(profile: Option<&str>) -> Result<Option<(String, String)>> {
     let bin = find_codex().ok_or_else(|| anyhow!("Codex is not installed"))?;
     let home = profile
-        .map(|id| crate::local::agent_profiles::prepare(id, "codex"))
+        .map(|id| crate::agent_profiles::prepare(id, "codex"))
         .transpose()?;
     let catalog = codex_model_list(&bin, home.as_deref())
         .await
@@ -317,7 +317,7 @@ pub(crate) async fn codex_luna(profile: Option<&str>) -> Result<Option<(String, 
     let mut lunas: Vec<_> = parse_model_list(&catalog, None)
         .into_iter()
         .filter(|model| {
-            crate::local::model_routes::canonical(&model.id)
+            crate::model_routes::canonical(&model.id)
                 .split('-')
                 .any(|part| part == "luna")
         })
@@ -443,7 +443,7 @@ async fn codex_rpc(
 const RATE_LIMITS: &str = "account/rateLimits/read";
 
 #[derive(Debug, PartialEq)]
-pub(crate) enum AccountError {
+pub enum AccountError {
     Unsupported,
     Rejected(String),
     Unanswered(String),
@@ -453,7 +453,7 @@ pub(crate) enum AccountError {
 /// signed in to it when there is one, since two processes refreshing the same
 /// single-use ChatGPT token can sign the user out; else of a throwaway one.
 async fn account_request(
-    codex: &crate::local::codex::CodexHost,
+    codex: &crate::codex::CodexHost,
     profile: Option<&str>,
     bin: &Path,
     home: Option<&Path>,
@@ -498,8 +498,8 @@ fn rpc_error(code: Option<i64>, message: &str) -> AccountError {
     }
 }
 
-pub(crate) async fn read_plan(
-    codex: &crate::local::codex::CodexHost,
+pub async fn read_plan(
+    codex: &crate::codex::CodexHost,
     profile: Option<&str>,
     bin: &Path,
     home: Option<&Path>,
@@ -520,15 +520,15 @@ fn plan_read(answer: std::result::Result<Value, AccountError>) -> Read {
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) enum ResetOutcome {
+pub enum ResetOutcome {
     Reset,
     NothingToReset,
     NoCredit,
     AlreadyRedeemed,
 }
 
-pub(crate) async fn consume_reset(
-    codex: &crate::local::codex::CodexHost,
+pub async fn consume_reset(
+    codex: &crate::codex::CodexHost,
     profile: Option<&str>,
     bin: &Path,
     home: Option<&Path>,
@@ -788,7 +788,7 @@ impl CustomProvider {
     }
 }
 
-pub(super) fn provider_env_key(config: &Path) -> Option<String> {
+pub fn provider_env_key(config: &Path) -> Option<String> {
     parse_custom_provider(&std::fs::read_to_string(config).ok()?)?.env_key
 }
 
@@ -806,7 +806,7 @@ fn parse_custom_provider(raw: &str) -> Option<CustomProvider> {
     })
 }
 
-pub(super) fn codex_candidates() -> Vec<PathBuf> {
+pub fn codex_candidates() -> Vec<PathBuf> {
     installs(
         "codex",
         codex_install_dirs(crate::config::home_dir().as_deref()),
@@ -840,11 +840,11 @@ pub fn find_codex() -> Option<PathBuf> {
     super::detect::selected_bin("codex", codex_candidates())
 }
 
-pub(super) async fn find_codex_working() -> Option<(PathBuf, super::detect::BinProbe)> {
+pub async fn find_codex_working() -> Option<(PathBuf, super::detect::BinProbe)> {
     super::detect::select_working("codex", codex_candidates(), None).await
 }
 
-pub(crate) fn find_codex_required() -> Result<PathBuf> {
+pub fn find_codex_required() -> Result<PathBuf> {
     find_codex().ok_or_else(|| {
         anyhow!("codex not found on PATH — install Codex and run `codex login` first")
     })
@@ -873,7 +873,7 @@ fn read_auth(home: &Path, info: &mut HarnessInfo) {
     }
 }
 
-pub(crate) async fn profile_auth(bin: Option<&Path>, home: &Path, version: Option<&str>) -> Value {
+pub async fn profile_auth(bin: Option<&Path>, home: &Path, version: Option<&str>) -> Value {
     let mut info = HarnessInfo::new("codex", "OpenAI Codex");
     read_auth(home, &mut info);
     let state = if info.authenticated {
@@ -964,7 +964,7 @@ async fn codex_exec_one_shot(
         .current_dir(std::env::temp_dir());
     prepare_env(&mut cmd);
     let (home, name) = match request.profile {
-        Some(id) => (crate::local::agent_profiles::prepare(id, "codex")?, id),
+        Some(id) => (crate::agent_profiles::prepare(id, "codex")?, id),
         None => (native_store::prepare_codex(NativeStore::Isolated)?, "codex"),
     };
     let sqlite = native_store::codex_home(NativeStore::Isolated);
@@ -1111,7 +1111,7 @@ fn codex_plan_label(plan: &str) -> String {
 }
 
 impl Codex {
-    async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
+    pub async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
         let mut info = HarnessInfo::new(SPEC.id, SPEC.name);
         let home = native_store::codex_home(NativeStore::Legacy);
         let config_raw = std::fs::read_to_string(home.join("config.toml")).ok();
@@ -1403,7 +1403,7 @@ impl Agent for Codex {
             return Ok(CompactOutcome::Fallback);
         }
         if let Some(profile) = &ctx.profile {
-            crate::local::agent_profiles::prepare(profile, "codex")?;
+            crate::agent_profiles::prepare(profile, "codex")?;
         }
         let live = CodexHost::shared().client_for(&ctx.session_id).await;
         let client = match live {
@@ -2920,7 +2920,7 @@ fn codex_thread_setup(
         "approvalPolicy": approval_policy,
         "approvalsReviewer": approvals_reviewer,
         "developerInstructions": playbook_md,
-        "config":{"mcp_servers":crate::local::codex::alphaxiv_config(&config["config"]["mcp_servers"])?},
+        "config":{"mcp_servers":crate::codex::alphaxiv_config(&config["config"]["mcp_servers"])?},
     });
     if let Some(service_tier) = service_tier {
         setup["serviceTier"] = Value::String(service_tier.to_string());
@@ -3346,7 +3346,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 }
             }
             TurnEvent::Request { id, method, params } => {
-                let kind = crate::local::codex::server_req_kind(&method);
+                let kind = crate::codex::server_req_kind(&method);
                 if event_turn_mismatch(turn_id.as_deref(), &params) {
                     settle_request(&client, &id, kind).await;
                 } else {
@@ -3919,7 +3919,7 @@ fn absolute_git_dir(workspace: &Path, dir: &Path) -> Option<PathBuf> {
     crate::paths::canonicalize(workspace.join(dir)).ok()
 }
 
-pub(crate) fn ensure_orx_data_dir() -> Option<PathBuf> {
+pub fn ensure_orx_data_dir() -> Option<PathBuf> {
     let dir = crate::data_dir::data_dir();
     std::fs::create_dir_all(&dir).ok()?;
     crate::paths::canonicalize(&dir).ok()

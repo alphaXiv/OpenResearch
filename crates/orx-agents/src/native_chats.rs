@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::error::{anyhow, Context, Result};
-use crate::local::native_store::{self, NativeStore};
+use crate::native_store::{self, NativeStore};
 
 const PROBE_BYTES: u64 = 16 * 1024;
 
@@ -49,16 +49,14 @@ pub fn list(owned: &HashSet<String>, limit: usize) -> Vec<NativeChat> {
     chats
 }
 
-pub(crate) fn selection_model(
+pub fn selection_model(
     catalog: &Value,
     harness: &str,
     profile: Option<&str>,
     native_id: &str,
 ) -> Result<Option<String>> {
     if harness == "claude-code" {
-        return Ok(crate::local::harness::catalog_default(
-            catalog, harness, profile,
-        ));
+        return Ok(crate::harness::catalog_default(catalog, harness, profile));
     }
     if harness != "codex" {
         return Ok(None);
@@ -83,7 +81,7 @@ pub(crate) fn selection_model(
         }
         if let Some(model) = record["payload"]["model"]
             .as_str()
-            .filter(|model| crate::local::harness::concrete_model(model) && *model != "<synthetic>")
+            .filter(|model| crate::harness::concrete_model(model) && *model != "<synthetic>")
         {
             native = Some(model.to_owned());
         }
@@ -91,7 +89,7 @@ pub(crate) fn selection_model(
     let Some(native) = native else {
         return Ok(None);
     };
-    let models = crate::local::harness::catalog_entry(catalog, harness, profile)
+    let models = crate::harness::catalog_entry(catalog, harness, profile)
         .and_then(|entry| entry["models"].as_array());
     let mut matches = models
         .into_iter()

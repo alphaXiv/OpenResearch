@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) const AGENTS: &[(&str, &str, &str)] = &[
+pub const AGENTS: &[(&str, &str, &str)] = &[
     ("dsh", "registry.npmjs.org", "@deepseek-ai/dsh"),
     ("mcode", "registry.npmjs.org", "@minimax-ai/code"),
     ("pi-acp", "registry.npmjs.org", "pi-acp"),
@@ -24,15 +24,15 @@ pub(super) const AGENTS: &[(&str, &str, &str)] = &[
     ("node", "nodejs.org", ""),
 ];
 
-pub(crate) fn key(harness: &str) -> String {
-    crate::local::acp::presets()
+pub fn key(harness: &str) -> String {
+    crate::acp::presets()
         .into_iter()
         .find(|preset| preset.launch.id == harness)
         .map(|preset| preset.launch.executable)
         .unwrap_or_else(|| harness.to_string())
 }
 
-pub(super) fn package(harness: &str) -> Option<&'static str> {
+pub fn package(harness: &str) -> Option<&'static str> {
     AGENTS
         .iter()
         .find(|(id, _, _)| *id == harness)
@@ -40,7 +40,7 @@ pub(super) fn package(harness: &str) -> Option<&'static str> {
         .filter(|package| !package.is_empty())
 }
 
-pub(crate) fn supported(harness: &str) -> bool {
+pub fn supported(harness: &str) -> bool {
     supported_on(&key(harness), std::env::consts::OS, std::env::consts::ARCH)
 }
 
@@ -98,7 +98,7 @@ fn target(harness: &str, os: &str, arch: &str) -> String {
     }
 }
 
-pub(super) fn executable(harness: &str, release: &Path) -> PathBuf {
+pub fn executable(harness: &str, release: &Path) -> PathBuf {
     if package(harness).is_some() {
         let directory = release.join("node_modules").join(package(harness).unwrap());
         let entry = std::fs::read(directory.join("package.json"))
@@ -182,7 +182,7 @@ fn checksum(text: &str, filename: &str) -> Result<String> {
         .ok_or_else(|| anyhow!("No SHA-256 published for {filename}."))
 }
 
-pub(super) async fn latest(client: &reqwest::Client, harness: &str) -> Result<Release> {
+pub async fn latest(client: &reqwest::Client, harness: &str) -> Result<Release> {
     if !supported(harness) {
         bail!("{harness} has no release for this platform.");
     }
@@ -370,25 +370,23 @@ pub(super) async fn latest(client: &reqwest::Client, harness: &str) -> Result<Re
     })
 }
 
-pub(crate) fn preferred(harness: &str, own: Option<PathBuf>) -> Option<PathBuf> {
+pub fn preferred(harness: &str, own: Option<PathBuf>) -> Option<PathBuf> {
     super::super::detect::selected_bin(harness, own.into_iter().collect())
 }
 
-pub(crate) async fn select(harness: &str) {
+pub async fn select(harness: &str) {
     let key = key(harness);
     if let Some((key, _, _)) = AGENTS.iter().find(|(id, _, _)| *id == key) {
-        let candidates = crate::local::acp::user_executable_path(key)
-            .into_iter()
-            .collect();
+        let candidates = crate::acp::user_executable_path(key).into_iter().collect();
         super::super::detect::select_working(key, candidates, None).await;
     }
 }
 
-pub(crate) fn node() -> Option<PathBuf> {
+pub fn node() -> Option<PathBuf> {
     installed("node").map(|(bin, _)| bin)
 }
 
-pub(crate) fn command(bin: &Path) -> tokio::process::Command {
+pub fn command(bin: &Path) -> tokio::process::Command {
     let mut command = if version_of(bin).is_some()
         && bin.components().any(|c| c.as_os_str() == "node_modules")
     {
@@ -399,12 +397,12 @@ pub(crate) fn command(bin: &Path) -> tokio::process::Command {
     } else {
         crate::process::tokio_command(bin)
     };
-    crate::local::shell_env::prepare_env(&mut command);
+    crate::shell_env::prepare_env(&mut command);
     environment(&mut command, bin);
     command
 }
 
-pub(crate) fn environment(command: &mut tokio::process::Command, bin: &Path) {
+pub fn environment(command: &mut tokio::process::Command, bin: &Path) {
     if version_of(bin).is_none() {
         return;
     }
@@ -433,7 +431,7 @@ pub(crate) fn environment(command: &mut tokio::process::Command, bin: &Path) {
         .get_envs()
         .find(|(name, _)| *name == "PATH")
         .and_then(|(_, value)| value.map(ToOwned::to_owned))
-        .or_else(|| crate::local::shell_env::var("PATH"));
+        .or_else(|| crate::shell_env::var("PATH"));
     if let Some(path) = prepared {
         paths.extend(std::env::split_paths(&path));
     }
@@ -443,7 +441,7 @@ pub(crate) fn environment(command: &mut tokio::process::Command, bin: &Path) {
     command.env_remove("NODE_OPTIONS").env_remove("NODE_PATH");
 }
 
-pub(super) async fn npm_install(
+pub async fn npm_install(
     harness: &str,
     release: &Release,
     into: &Path,
@@ -461,10 +459,10 @@ pub(super) async fn npm_install(
         "lib/node_modules/npm/bin/npm-cli.js"
     });
     let mut command = crate::process::tokio_command(&node);
-    crate::local::shell_env::prepare_env(&mut command);
+    crate::shell_env::prepare_env(&mut command);
     let path = std::env::join_paths(
         std::iter::once(node.parent().unwrap().to_path_buf()).chain(
-            crate::local::shell_env::var("PATH")
+            crate::shell_env::var("PATH")
                 .into_iter()
                 .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>()),
         ),

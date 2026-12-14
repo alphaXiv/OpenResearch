@@ -1,28 +1,28 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
-pub(crate) const REAPER_INTERVAL: Duration = Duration::from_secs(30);
+pub const REAPER_INTERVAL: Duration = Duration::from_secs(30);
 
 const LOW_MEMORY_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-pub(crate) const MIN_IDLE_BEFORE_LIMIT: Duration = Duration::from_secs(30);
+pub const MIN_IDLE_BEFORE_LIMIT: Duration = Duration::from_secs(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct IdlePolicy {
+pub struct IdlePolicy {
     pub idle_timeout: Duration,
     pub max_idle: Option<usize>,
 }
 
 impl IdlePolicy {
-    pub(crate) const DEFAULT: Self = Self {
+    pub const DEFAULT: Self = Self {
         idle_timeout: Duration::from_secs(15 * 60),
         max_idle: None,
     };
-    pub(crate) const LOW_MEMORY: Self = Self {
+    pub const LOW_MEMORY: Self = Self {
         idle_timeout: Duration::from_secs(2 * 60),
         max_idle: Some(1),
     };
 
-    pub(crate) fn current() -> Self {
+    pub fn current() -> Self {
         static POLICY: LazyLock<IdlePolicy> =
             LazyLock::new(|| IdlePolicy::for_total_memory(total_memory_bytes()));
         *POLICY
@@ -35,7 +35,7 @@ impl IdlePolicy {
         }
     }
 
-    pub(crate) fn over_limit(&self, idle: &[Duration]) -> Vec<usize> {
+    pub fn over_limit(&self, idle: &[Duration]) -> Vec<usize> {
         let Some(max_idle) = self.max_idle else {
             return Vec::new();
         };

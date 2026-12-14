@@ -350,4 +350,12 @@ impl SessionEvents for ChatEvents {
     fn resolve_zombie_prompt(&self, session_id: &str, prompt_id: &str) {
         self.0.resolve_zombie_prompt(session_id, prompt_id);
     }
+
+    fn alphaxiv_signed_in(&self) -> bool {
+        crate::alphaxiv::signed_in()
+    }
+
+    fn skills_fingerprint(&self, harness: &str) -> Option<u64> {
+        crate::local::user_skills::fingerprint(harness)
+    }
 }

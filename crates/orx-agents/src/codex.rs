@@ -10,13 +10,13 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
+use crate::agent_lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::error::{anyhow, Result};
-use crate::local::agent_lifecycle::{IdlePolicy, REAPER_INTERVAL};
-use crate::local::harness::api::{Adoption, SessionEvents, SetupFailure};
-use crate::local::harness::codex::{
+use crate::harness::api::{Adoption, SessionEvents, SetupFailure};
+use crate::harness::codex::{
     capture_reroute, close_unowned, find_codex, find_codex_required, late_usage,
 };
-use crate::local::native_store::{self, NativeStore};
+use crate::native_store::{self, NativeStore};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
 const HISTORY_READ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -152,7 +152,7 @@ pub struct CodexClient {
     thread_model: std::sync::Mutex<Option<String>>,
     last_collab_mode: std::sync::Mutex<Option<&'static str>>,
     native_store: NativeStore,
-    pub(crate) profile: Option<String>,
+    pub profile: Option<String>,
     alphaxiv_signed_in: bool,
     skills: Option<u64>,
     bin: PathBuf,
@@ -825,7 +825,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
     close_unowned(&*client.events, &client.session_id);
 }
 
-pub(crate) fn alphaxiv_config(servers: &Value) -> Result<Value> {
+pub fn alphaxiv_config(servers: &Value) -> Result<Value> {
     let name = if servers.get("alphaxiv").is_some() {
         "orx_alphaxiv"
     } else {
@@ -838,7 +838,7 @@ pub(crate) fn alphaxiv_config(servers: &Value) -> Result<Value> {
     if name == "orx_alphaxiv" {
         overrides["alphaxiv"] = json!({"enabled":false});
     }
-    let tools: serde_json::Map<_, _> = crate::commands::alphaxiv_mcp::WRITE_TOOLS
+    let tools: serde_json::Map<_, _> = crate::alphaxiv_tools::WRITE_TOOLS
         .iter()
         .map(|name| ((*name).to_owned(), json!({"approval_mode":"prompt"})))
         .collect();
@@ -869,14 +869,14 @@ async fn spawn_client(
         cmd.args(["-c", &override_arg]);
     }
 
-    crate::local::shell_env::prepare_env(&mut cmd);
+    crate::shell_env::prepare_env(&mut cmd);
     cmd.env("CODEX_HOME", codex_home);
     events.agent_env(&mut cmd, session_id, "codex")?;
     let state = ClientState {
         legacy: native_store == NativeStore::Legacy,
         profile: profile.clone(),
         bin: bin.clone(),
-        alphaxiv_signed_in: crate::alphaxiv::signed_in(),
+        alphaxiv_signed_in: events.alphaxiv_signed_in(),
         skills,
         next_id: 1,
         ..Default::default()
@@ -1067,10 +1067,11 @@ impl CodexHost {
     ) -> Result<Arc<CodexClient>> {
         let profile = profile.map(str::to_string);
         let preparing_profile = profile.clone();
+        let preparing_events = events.clone();
         let (codex_home, skills) = tokio::task::spawn_blocking(move || {
-            let skills = crate::local::user_skills::fingerprint("codex");
+            let skills = preparing_events.skills_fingerprint("codex");
             match preparing_profile {
-                Some(id) => crate::local::agent_profiles::prepare(&id, "codex"),
+                Some(id) => crate::agent_profiles::prepare(&id, "codex"),
                 None => native_store::prepare_codex(native_store),
             }
             .map(|home| (home, skills))
@@ -1078,48 +1079,7 @@ impl CodexHost {
         .await
         .map_err(|error| anyhow!("Codex config preparation failed: {error}"))?
         .map_err(|e| SetupFailure::tag("codex_setup_agent_home", e))?;
-        let session = session_id.to_string();
-        let spawn_profile = profile.clone();
-        let selected = find_codex();
-        self.ensure_with_spawn(
-            session_id,
-            native_store,
-            profile,
-            selected,
-            skills,
-            async move {
-                let bin = find_codex_required()
-                    .map_err(|e| SetupFailure::tag("codex_setup_binary", e))?;
-                Ok(move || async move {
-                    spawn_client(
-                        &session,
-                        native_store,
-                        spawn_profile,
-                        bin,
-                        codex_home,
-                        skills,
-                        events,
-                    )
-                    .await
-                })
-            },
-        )
-        .await
-    }
-
-    async fn ensure_with_spawn<F, Fut>(
-        self: &Arc<Self>,
-        session_id: &str,
-        native_store: NativeStore,
-        profile: Option<String>,
-        bin: Option<PathBuf>,
-        skills: Option<u64>,
-        prepare: impl std::future::Future<Output = Result<F>>,
-    ) -> Result<Arc<CodexClient>>
-    where
-        F: FnOnce() -> Fut + Send + 'static,
-        Fut: std::future::Future<Output = Result<Arc<CodexClient>>> + Send,
-    {
+        let bin = find_codex();
         {
             let _spawning = self.spawn_lock.lock().await;
             if let Some(existing) = self
@@ -1129,13 +1089,32 @@ impl CodexHost {
                     profile.as_deref(),
                     bin.as_deref(),
                     skills,
+                    events.alphaxiv_signed_in(),
                 )
                 .await
             {
                 return Ok(existing);
             }
         }
-        let spawn = prepare.await?;
+        let spawn = {
+            let session = session_id.to_string();
+            let spawn_profile = profile.clone();
+            let events = events.clone();
+            let required =
+                find_codex_required().map_err(|e| SetupFailure::tag("codex_setup_binary", e))?;
+            move || async move {
+                spawn_client(
+                    &session,
+                    native_store,
+                    spawn_profile,
+                    required,
+                    codex_home,
+                    skills,
+                    events,
+                )
+                .await
+            }
+        };
         let host = self.clone();
         let session = session_id.to_string();
         let (ready_tx, ready_rx) = oneshot::channel();
@@ -1152,6 +1131,7 @@ impl CodexHost {
                     profile.as_deref(),
                     bin.as_deref(),
                     skills,
+                    events.alphaxiv_signed_in(),
                 )
                 .await
             {
@@ -1209,13 +1189,14 @@ impl CodexHost {
         profile: Option<&str>,
         bin: Option<&Path>,
         skills: Option<u64>,
+        alphaxiv_signed_in: bool,
     ) -> Option<Arc<CodexClient>> {
         let client = self.inner.lock().await.get(session_id)?.clone();
         if client.native_store() == native_store
             && client.profile.as_deref() == profile
             && bin.is_none_or(|bin| bin == client.bin)
-            && client.alphaxiv_signed_in == crate::alphaxiv::signed_in()
-            && (!crate::local::user_skills::changed(client.skills, skills)
+            && client.alphaxiv_signed_in == alphaxiv_signed_in
+            && (!crate::api::skills_changed(client.skills, skills)
                 || client.running_a_command().await)
             && client.child.try_wait().is_none()
         {

@@ -1,10 +1,12 @@
 use super::super::detect::{detect_spawn_output_timed, HarnessAuthState};
 use super::super::HarnessInfo;
-use crate::local::acp::{executable_path, Definition};
+use crate::acp::{executable_path, Definition};
 use serde_json::Value;
 use std::time::Duration;
 
 mod config_auth;
+
+pub const ZCODE_RUNTIME: &str = include_str!("zcode-runtime.cjs");
 use config_auth::Context;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,11 +19,11 @@ enum Status {
     Keyring,
 }
 
-pub(super) async fn detect(definition: &Definition, info: &mut HarnessInfo) {
+pub async fn detect(definition: &Definition, info: &mut HarnessInfo) {
     let logo = info.logo.clone().unwrap_or_default();
     let context = Context::current();
     let custom_arguments = logo != "dsh"
-        && crate::local::acp::presets()
+        && crate::acp::presets()
             .iter()
             .find(|preset| preset.launch.executable == logo)
             .is_some_and(|preset| preset.launch.arguments != definition.arguments);
@@ -131,7 +133,7 @@ async fn deepseek(definition: &Definition) -> Status {
         .arg(&executable)
         .arg(serde_json::to_string(&definition.arguments).unwrap_or_default());
     command.stdin(std::process::Stdio::null());
-    crate::local::shell_env::prepare_env(&mut command);
+    crate::shell_env::prepare_env(&mut command);
     super::super::managed::environment(&mut command, &executable);
     match detect_spawn_output_timed(command, Duration::from_secs(15)).await {
         Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
@@ -153,12 +155,12 @@ async fn zcode(definition: &Definition) -> Status {
     let mut command = crate::process::tokio_command(node);
     let script = format!(
         "{{ {} }}\n{}",
-        include_str!("../../acp/zcode-runtime.cjs"),
+        ZCODE_RUNTIME,
         include_str!("zcode-auth.cjs")
     );
     command.args(["-e", &script]).arg(&executable);
     command.stdin(std::process::Stdio::null());
-    crate::local::shell_env::prepare_env(&mut command);
+    crate::shell_env::prepare_env(&mut command);
     super::super::managed::environment(&mut command, &executable);
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
         Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
@@ -194,7 +196,7 @@ async fn kimi_keyring(definition: &Definition, context: &Context) -> Status {
     let mut command = crate::process::tokio_command(interpreter);
     command.args(["-c", "import json,keyring,sys; from kimi_cli.auth.oauth import KEYRING_SERVICE; raw=keyring.get_password(KEYRING_SERVICE,sys.argv[1]); print(json.dumps(json.loads(raw) if raw else {}))"]);
     command.arg(key).stdin(std::process::Stdio::null());
-    crate::local::shell_env::prepare_env(&mut command);
+    crate::shell_env::prepare_env(&mut command);
     match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
         Some(Ok(output)) if output.status.success() => serde_json::from_slice(&output.stdout)
             .map(|token| config_auth::oauth_status(&token))

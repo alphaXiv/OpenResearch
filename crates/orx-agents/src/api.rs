@@ -8,9 +8,9 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub use super::detect::HarnessInfo;
-pub use super::options::{HarnessOptions, PermissionMode};
 use crate::error::{anyhow, Error, Result};
+pub use crate::harness::detect::HarnessInfo;
+pub use crate::harness::options::{HarnessOptions, PermissionMode};
 use crate::keep::KeptHandle;
 pub use orx_system::usage::{InvocationIdentity, TokenUsage};
 
@@ -290,7 +290,7 @@ pub struct TextAnnotation {
 
 pub const ORX_MESSAGE_PREFIX: &str = "[orx] ";
 
-pub(crate) fn with_selected_chat_context(text: String, annotations: &[TextAnnotation]) -> String {
+pub fn with_selected_chat_context(text: String, annotations: &[TextAnnotation]) -> String {
     let selections = annotations
         .iter()
         .map(|annotation| annotation.text.trim())
@@ -355,7 +355,7 @@ pub enum DeliveryState {
 }
 
 impl DeliveryState {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::NotSent => "not_sent",
             Self::Rejected => "rejected",
@@ -364,7 +364,7 @@ impl DeliveryState {
         }
     }
 
-    pub(crate) fn recovery_action(self) -> &'static str {
+    pub fn recovery_action(self) -> &'static str {
         match self {
             Self::NotSent | Self::Rejected => "retry",
             Self::Accepted | Self::Unknown => "continue",
@@ -394,7 +394,7 @@ pub struct PromptAnswer {
 }
 
 impl PromptAnswer {
-    pub(crate) fn as_written(&self, text: String) -> (String, Option<OrxDisplay>) {
+    pub fn as_written(&self, text: String) -> (String, Option<OrxDisplay>) {
         let Some(from) = &self.from else {
             return (text, None);
         };
@@ -413,7 +413,7 @@ impl PromptAnswer {
         )
     }
 
-    pub(crate) fn plain_answer_text(&self) -> String {
+    pub fn plain_answer_text(&self) -> String {
         let note = self.note.as_deref().filter(|note| !note.trim().is_empty());
         let mut text = if self.answers.is_empty() {
             note.unwrap_or_default().to_string()
@@ -428,12 +428,12 @@ impl PromptAnswer {
         text
     }
 
-    pub(crate) fn contextualized_answer(&self, text: String) -> String {
+    pub fn contextualized_answer(&self, text: String) -> String {
         with_selected_chat_context(text, &self.annotations)
     }
 }
 
-pub(crate) fn default_true() -> bool {
+pub fn default_true() -> bool {
     true
 }
 
@@ -479,10 +479,7 @@ impl std::fmt::Debug for EnvAnswer {
     }
 }
 
-pub(crate) fn synthesize_resume(
-    kind: &str,
-    req: &PromptAnswer,
-) -> (String, Option<PermissionMode>) {
+pub fn synthesize_resume(kind: &str, req: &PromptAnswer) -> (String, Option<PermissionMode>) {
     let note = req.note.as_deref().filter(|s| !s.trim().is_empty());
     let chosen = req.resume_mode.as_deref().and_then(PermissionMode::from_id);
     match kind {
@@ -520,7 +517,7 @@ pub(crate) fn synthesize_resume(
     }
 }
 
-pub(crate) fn should_synthesize_plan(
+pub fn should_synthesize_plan(
     plan_mode: bool,
     saw_prompt: bool,
     errored: bool,
@@ -529,15 +526,15 @@ pub(crate) fn should_synthesize_plan(
     plan_mode && !saw_prompt && !errored && !final_text.trim().is_empty()
 }
 
-pub(crate) const SKIPPED_QUESTION_MESSAGE: &str =
+pub const SKIPPED_QUESTION_MESSAGE: &str =
     "The user skipped this question. Do not retry it or treat it as answered.";
 
-pub(crate) const TURN_WATCHDOG: Duration = Duration::from_secs(30 * 60);
+pub const TURN_WATCHDOG: Duration = Duration::from_secs(30 * 60);
 
-pub(crate) const ORX_MAX_RETRIES: u32 = 3;
-pub(crate) const ORX_MAX_ATTEMPTS: u32 = ORX_MAX_RETRIES + 1;
-pub(crate) const ORX_RETRY_BUDGET: Duration = Duration::from_secs(15);
-pub(crate) fn orx_retry_delay(
+pub const ORX_MAX_RETRIES: u32 = 3;
+pub const ORX_MAX_ATTEMPTS: u32 = ORX_MAX_RETRIES + 1;
+pub const ORX_RETRY_BUDGET: Duration = Duration::from_secs(15);
+pub fn orx_retry_delay(
     turn_id: &str,
     retry_number: u32,
     explicit: Option<Duration>,
@@ -561,13 +558,13 @@ pub enum TurnOutcome {
 }
 
 #[derive(Debug)]
-pub(crate) struct SetupFailure {
+pub struct SetupFailure {
     pub reason: &'static str,
     message: String,
 }
 
 impl SetupFailure {
-    pub(crate) fn tag(reason: &'static str, error: crate::error::Error) -> crate::error::Error {
+    pub fn tag(reason: &'static str, error: crate::error::Error) -> crate::error::Error {
         let message = error.to_string();
         error.context(Self { reason, message })
     }
@@ -627,7 +624,7 @@ pub struct Adoption {
     pub commands: Vec<(String, String, serde_json::Value)>,
 }
 
-pub(crate) enum Waited<T> {
+pub enum Waited<T> {
     Event(T),
     Steer(SteerMessage),
     Flush,
@@ -658,7 +655,7 @@ pub struct OneShotUsage {
 }
 
 #[derive(Debug)]
-pub(crate) struct OneShotAuthError;
+pub struct OneShotAuthError;
 
 impl std::fmt::Display for OneShotAuthError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -668,7 +665,7 @@ impl std::fmt::Display for OneShotAuthError {
 
 impl std::error::Error for OneShotAuthError {}
 
-pub(crate) fn one_shot_request_error(detail: &str) -> Error {
+pub fn one_shot_request_error(detail: &str) -> Error {
     let lower = detail.trim().to_ascii_lowercase();
     if lower.starts_with("not logged in")
         || lower.starts_with("invalid api key")
@@ -682,7 +679,7 @@ pub(crate) fn one_shot_request_error(detail: &str) -> Error {
     }
 }
 
-pub(crate) fn one_shot_exit_error(status: std::process::ExitStatus, outputs: &[&[u8]]) -> Error {
+pub fn one_shot_exit_error(status: std::process::ExitStatus, outputs: &[&[u8]]) -> Error {
     outputs
         .iter()
         .map(|bytes| one_line(&String::from_utf8_lossy(bytes), 300))
@@ -690,7 +687,7 @@ pub(crate) fn one_shot_exit_error(status: std::process::ExitStatus, outputs: &[&
         .map_or_else(|| anyhow!("{status}"), |text| anyhow!("{text}"))
 }
 
-pub(crate) fn one_line(text: &str, max_chars: usize) -> String {
+pub fn one_line(text: &str, max_chars: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     match flat.char_indices().nth(max_chars) {
         Some((end, _)) => format!("{}…", &flat[..end]),
@@ -947,4 +944,12 @@ pub trait SessionEvents: Send + Sync {
     async fn is_busy(&self, session_id: &str) -> bool;
 
     fn resolve_zombie_prompt(&self, session_id: &str, prompt_id: &str);
+
+    fn alphaxiv_signed_in(&self) -> bool;
+
+    fn skills_fingerprint(&self, harness: &str) -> Option<u64>;
+}
+
+pub fn skills_changed(started: Option<u64>, current: Option<u64>) -> bool {
+    current.is_some() && current != started
 }

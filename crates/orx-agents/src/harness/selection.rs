@@ -4,7 +4,7 @@ use super::{HarnessInfo, ModelInfo};
 use crate::error::Result;
 
 #[derive(Debug)]
-pub(crate) struct ModelSelectionError(String);
+pub struct ModelSelectionError(String);
 
 impl std::fmt::Display for ModelSelectionError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -14,11 +14,11 @@ impl std::fmt::Display for ModelSelectionError {
 
 impl std::error::Error for ModelSelectionError {}
 
-pub(crate) fn concrete_model(model: &str) -> bool {
+pub fn concrete_model(model: &str) -> bool {
     !model.trim().is_empty() && !matches!(model, "default" | "opusplan")
 }
 
-pub(crate) fn resolve_models(
+pub fn resolve_models(
     harness: &str,
     models: &mut Vec<ModelInfo>,
     configured: Option<&str>,
@@ -43,7 +43,7 @@ pub(crate) fn resolve_models(
     let ranked: Vec<_> = models
         .iter()
         .map(|model| {
-            let name = crate::local::model_routes::parse(
+            let name = crate::model_routes::parse(
                 harness,
                 &model.id,
                 model.display_name.as_deref(),
@@ -74,7 +74,7 @@ pub(crate) fn resolve_models(
         .into_iter()
         .filter(|row| !has_preferred || row.1 == preferred)
         .max_by(|a, b| {
-            let plain = |name: &crate::local::model_routes::ModelName| {
+            let plain = |name: &crate::model_routes::ModelName| {
                 (name.variant_rank, name.family != name.series)
             };
             a.2.cmp(&b.2)
@@ -86,12 +86,12 @@ pub(crate) fn resolve_models(
         .map(|row| row.0.id.clone())
 }
 
-pub(crate) fn resolve_model(info: &mut HarnessInfo, configured: Option<&str>) {
+pub fn resolve_model(info: &mut HarnessInfo, configured: Option<&str>) {
     info.default_model = resolve_models(&info.id, &mut info.models, configured)
         .filter(|_| info.agent_ready && !info.catalog_pending);
 }
 
-pub(crate) fn resolve_entry(entry: &mut Value, configured: Option<&str>) -> Result<()> {
+pub fn resolve_entry(entry: &mut Value, configured: Option<&str>) -> Result<()> {
     let mut models: Vec<ModelInfo> = match entry.get("models") {
         Some(models) => serde_json::from_value(models.clone())?,
         None => Vec::new(),
@@ -110,7 +110,7 @@ pub(crate) fn resolve_entry(entry: &mut Value, configured: Option<&str>) -> Resu
     Ok(())
 }
 
-pub(crate) fn catalog_entry<'a>(
+pub fn catalog_entry<'a>(
     payload: &'a Value,
     harness: &str,
     profile: Option<&str>,
@@ -120,11 +120,7 @@ pub(crate) fn catalog_entry<'a>(
     })
 }
 
-pub(crate) fn catalog_default(
-    payload: &Value,
-    harness: &str,
-    profile: Option<&str>,
-) -> Option<String> {
+pub fn catalog_default(payload: &Value, harness: &str, profile: Option<&str>) -> Option<String> {
     let entry = catalog_entry(payload, harness, profile)?;
     (entry["agentReady"] == true && entry["catalogPending"] != true)
         .then(|| {
@@ -136,7 +132,7 @@ pub(crate) fn catalog_default(
         .flatten()
 }
 
-pub(crate) fn selected_model(
+pub fn selected_model(
     payload: &Value,
     harness: &str,
     profile: Option<&str>,

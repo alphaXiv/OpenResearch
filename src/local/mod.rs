@@ -1,13 +1,14 @@
 pub mod acp;
-pub mod agent_lifecycle;
-pub mod agent_profiles;
 pub mod agent_skills;
+pub use orx_agents::{
+    agent_lifecycle, alphaxiv_tools, browser_cookies, codex, model_routes, native_chats,
+    native_store,
+};
+pub mod agent_profiles;
 pub(crate) mod agent_surface;
 pub use orx_system::bash;
-pub mod browser_cookies;
 pub mod chat;
 pub mod claude;
-pub mod codex;
 pub mod datadir;
 pub mod demo;
 pub mod experiments;
@@ -20,9 +21,6 @@ pub mod latex;
 pub mod latex_templates;
 pub mod local_models;
 pub use orx_store::model;
-pub mod model_routes;
-pub mod native_chats;
-pub mod native_store;
 pub mod opencode;
 pub mod opencode_signin;
 pub mod overleaf;

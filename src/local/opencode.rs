@@ -1,76 +1,42 @@
+pub use orx_agents::opencode::*;
+
+pub(super) const CHAT_FORMAT: &str = include_str!("../../agent-playbook/chat-format.md");
+const SYSTEM_PROMPT: &str = include_str!("../../SYSTEM_PROMPT.md");
+const SWARM_DIRECTOR_SKILL: &str = include_str!("../../agent-skills/orx-swarm-director/SKILL.md");
 use crate::store::StoreExt;
+
 use std::collections::HashMap;
+
 use std::path::{Path, PathBuf};
+
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+
 use serde_json::{json, Value};
+
 use tokio::sync::Mutex;
 
 use crate::keep::KeptHandle;
 
 use crate::error::{anyhow, Context, Result};
+
 use crate::local::git;
+
 use crate::local::harness::PermissionMode;
+
 use crate::local::model::LocalProject;
+
 use crate::local::native_store::{self, NativeStore};
+
 use crate::store;
 
 #[path = "opencode_runtime.rs"]
 mod runtime;
+
 pub(crate) use runtime::{
-    prepare_database, resolve_binary, resolve_binary_at, start_server, user_binary, AgentEndpoint,
-    ResolvedBinary, ServerChild,
+    prepare_database, resolve_binary, start_server, AgentEndpoint, ResolvedBinary, ServerChild,
 };
-
-const HARNESS: &str = "opencode";
-
-pub(crate) const PLAYBOOK_REL: &str = ".openresearch/agent/autoresearch-local.md";
-
-const CHAT_FORMAT_REL: &str = ".openresearch/agent/chat-format.md";
-pub(super) const CHAT_FORMAT: &str = include_str!("../../agent-playbook/chat-format.md");
-
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
-const COMPACTION_TIMEOUT: Duration = Duration::from_secs(300);
-const ADOPT_TIMEOUT: Duration = Duration::from_secs(10);
-
-pub(crate) struct ResolvedRuntime {
-    pub binary: ResolvedBinary,
-    pub database: PathBuf,
-    pub store: NativeStore,
-}
-
-pub(crate) fn opencode_candidates() -> Vec<PathBuf> {
-    let own = crate::config::home_dir().map(|home| home.join(".opencode").join("bin"));
-    crate::local::harness::unique_bins(
-        crate::local::shell_env::installs("opencode", own)
-            .into_iter()
-            .map(|path| crate::paths::canonicalize(&path).unwrap_or(path))
-            .collect(),
-    )
-}
-
-pub(crate) fn steer_inbox_id(steer_id: &str) -> String {
-    format!("msg_{}", steer_id.trim_start_matches("q_").replace('-', ""))
-}
-
-pub(crate) fn not_found() -> crate::error::Error {
-    anyhow!(
-        "opencode not found (checked PATH and ~/.opencode/bin/opencode). \
-         Install OpenCode from OpenResearch's coding agent settings."
-    )
-}
-
-pub fn find_opencode() -> Result<PathBuf> {
-    crate::local::harness::managed::installed("opencode")
-        .map(|(bin, _)| bin)
-        .or_else(|| opencode_candidates().into_iter().next())
-        .ok_or_else(not_found)
-}
-
-pub fn agent_log_path() -> PathBuf {
-    store::data_dir().join("agent-opencode.log")
-}
 
 fn opencode_config_json(
     model: Option<&str>,
@@ -100,7 +66,7 @@ fn opencode_config_json(
         cfg["model"] = json!(model);
     }
     cfg["permission"]["orx_alphaxiv_*"] = json!("allow");
-    for tool in crate::commands::alphaxiv_mcp::WRITE_TOOLS {
+    for tool in crate::local::alphaxiv_tools::WRITE_TOOLS {
         cfg["permission"][format!("orx_alphaxiv_{tool}")] = json!("ask");
     }
     if let Some(server) = mcp {
@@ -120,9 +86,6 @@ fn opencode_config_json(
     }
     Ok(serde_json::to_string_pretty(&cfg)?)
 }
-
-const SYSTEM_PROMPT: &str = include_str!("../../SYSTEM_PROMPT.md");
-const SWARM_DIRECTOR_SKILL: &str = include_str!("../../agent-skills/orx-swarm-director/SKILL.md");
 
 #[derive(Default)]
 pub(super) struct ProjectState {
@@ -151,10 +114,6 @@ impl ProjectState {
                 .content,
         })
     }
-}
-
-fn plural(count: usize, singular: &str, plural: &str) -> String {
-    format!("{count} {}", if count == 1 { singular } else { plural })
 }
 
 fn project_state_md(project: &LocalProject, state: &ProjectState) -> String {
@@ -412,102 +371,6 @@ fn write_agent_files(
     Ok((repo, config_override))
 }
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentStatus {
-    pub running: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub port: Option<u16>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub session_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Resident {
-    project_id: String,
-    model: Option<String>,
-    config: Option<String>,
-    native_store: NativeStore,
-    alphaxiv_signed_in: bool,
-    #[serde(default)]
-    skills: Option<u64>,
-    binary: ResolvedBinary,
-    database: PathBuf,
-    base_url: String,
-    legacy_v2_api: bool,
-    password: String,
-}
-
-impl Resident {
-    fn endpoint(&self) -> Result<AgentEndpoint> {
-        Ok(AgentEndpoint {
-            base_url: self.base_url.clone(),
-            client: runtime::server_client(&self.password)?,
-            legacy_v2_api: self.legacy_v2_api,
-        })
-    }
-
-    fn owner(&self, session_id: &str) -> Result<Value> {
-        Ok(crate::keep::Owner::Agent {
-            harness: HARNESS.into(),
-            session_id: session_id.into(),
-            state: serde_json::to_value(self)?,
-        }
-        .to_value())
-    }
-}
-
-struct AgentChild {
-    keeper: KeptHandle,
-    session_id: String,
-    resident: Resident,
-    endpoint: AgentEndpoint,
-    database: native_store::opencode_database::DatabaseLease,
-    resuming: Option<tokio::sync::RwLockReadGuard<'static, ()>>,
-    last_used: std::time::Instant,
-}
-
-impl AgentChild {
-    fn status(&self) -> AgentStatus {
-        AgentStatus {
-            running: true,
-            port: self.endpoint.port().ok(),
-            project_id: Some(self.resident.project_id.clone()),
-            session_id: Some(self.session_id.clone()),
-            model: self.resident.model.clone(),
-        }
-    }
-
-    fn alive(&self) -> bool {
-        self.keeper.try_wait().is_none()
-    }
-
-    async fn stop(&self) -> Result<()> {
-        runtime::stop_kept(&self.keeper).await
-    }
-}
-
-async fn sessions_at_work(endpoint: &AgentEndpoint) -> std::result::Result<bool, ()> {
-    let active: Value = endpoint
-        .client
-        .get(format!("{}/api/session/active", endpoint.base_url))
-        .timeout(Duration::from_secs(5))
-        .send()
-        .await
-        .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| ())?
-        .json()
-        .await
-        .map_err(|_| ())?;
-    let sessions = active["data"].as_object().ok_or(())?;
-    Ok(!sessions.is_empty())
-}
-
 #[expect(clippy::too_many_arguments)]
 async fn spawn_agent(
     project: &LocalProject,
@@ -591,20 +454,6 @@ async fn spawn_agent(
     })
 }
 
-fn asks(mode: PermissionMode) -> &'static [&'static str] {
-    match mode {
-        PermissionMode::Ask => &[
-            "edit",
-            "bash",
-            "webfetch",
-            "websearch",
-            "external_directory",
-        ],
-        PermissionMode::Auto => &["bash", "external_directory"],
-        _ => &[],
-    }
-}
-
 fn prepare_chat_env(
     cmd: &mut tokio::process::Command,
     model: Option<&str>,
@@ -619,124 +468,6 @@ fn prepare_chat_env(
         .and_then(|id| permission_mode_for("opencode", &id))
         .unwrap_or(PermissionMode::Bypass);
     crate::local::local_models::merge_permission_asks(cmd, asks(mode))
-}
-
-fn launch_config(cmd: &tokio::process::Command) -> Option<String> {
-    use sha2::{Digest, Sha256};
-    cmd.as_std()
-        .get_envs()
-        .find(|(name, _)| *name == "OPENCODE_CONFIG_CONTENT")
-        .and_then(|(_, value)| value)
-        .map(|value| format!("{:x}", Sha256::digest(value.as_encoded_bytes())))
-}
-
-pub(crate) async fn verify_generation_models(endpoint: &AgentEndpoint, model: &str) -> Result<()> {
-    verify_generation_models_with_timeout(endpoint, model, Duration::from_secs(30)).await
-}
-
-async fn verify_generation_models_with_timeout(
-    endpoint: &AgentEndpoint,
-    model: &str,
-    timeout: Duration,
-) -> Result<()> {
-    let path = "/api/agent";
-    let mut mismatch = None;
-    tokio::time::timeout(timeout, async {
-        loop {
-            let response: Value = endpoint.client.get(format!("{}{path}", endpoint.base_url))
-                .send().await?.error_for_status()?.json().await?;
-            let agents = response.get("data").and_then(Value::as_array)
-                .ok_or_else(|| anyhow!("OpenCode returned no effective agent configuration"))?;
-            if agents.is_empty() {
-                tokio::time::sleep(Duration::from_millis(100)).await;
-                continue;
-            }
-            mismatch = None;
-            for name in ["title", "compaction"] {
-                let Some(agent) = agents.iter().find(|agent| agent["id"] == name) else {
-                    continue;
-                };
-                let configured = agent.get("model");
-                let actual = configured.and_then(|value| Some(format!("{}/{}",
-                    value.get("providerID")?.as_str()?, value.get("id")?.as_str()?)));
-                if actual.as_deref() != Some(model) {
-                    mismatch = Some(name);
-                    break;
-                }
-            }
-            if mismatch.is_none() {
-                return Ok(());
-            }
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }).await.map_err(|_| match mismatch {
-        Some(name) => anyhow!("OpenCode's effective {name} model does not match the selected model. Check managed OpenCode settings."),
-        None => anyhow!("OpenCode agent configuration timed out"),
-    })?
-}
-
-async fn compact_v2(
-    endpoint: &AgentEndpoint,
-    native_id: &str,
-    provider: &str,
-    model: &str,
-) -> Result<()> {
-    let base = format!("{}/api/session/{native_id}", endpoint.base_url);
-    endpoint
-        .client
-        .post(format!("{base}/model"))
-        .json(&json!({"model":{"providerID":provider,"id":model}}))
-        .send()
-        .await?
-        .error_for_status()?;
-    let admitted: Value = endpoint
-        .client
-        .post(format!("{base}/compact"))
-        .json(&json!({}))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?;
-    let id = admitted
-        .pointer("/data/id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("OpenCode compaction response has no id"))?;
-    tokio::time::timeout(COMPACTION_TIMEOUT, async {
-        loop {
-            let response = endpoint
-                .client
-                .get(format!("{base}/message/{id}"))
-                .send()
-                .await?;
-            if response.status() != reqwest::StatusCode::NOT_FOUND {
-                let message: Value = response.error_for_status()?.json().await?;
-                match message.pointer("/data/status").and_then(Value::as_str) {
-                    Some("completed") => return Ok(()),
-                    Some("failed") => {
-                        return Err(anyhow!(
-                            "OpenCode compaction failed: {}",
-                            message
-                                .pointer("/data/error/message")
-                                .and_then(Value::as_str)
-                                .unwrap_or("unknown error")
-                        ))
-                    }
-                    _ => {}
-                }
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
-    })
-    .await
-    .map_err(|_| anyhow!("OpenCode compaction timed out"))?
-}
-
-pub(crate) enum SummarizeOutcome {
-    Compacted,
-    NoServer,
-    NoModel,
-    ModelChanged,
 }
 
 pub struct AgentHost {
@@ -759,14 +490,6 @@ impl Drop for StartupRegistration<'_> {
             starting.remove(self.session);
         }
     }
-}
-
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct InterruptedSteers {
-    pub read: Vec<String>,
-    pub retained: Vec<String>,
-    pub unknown: Vec<String>,
-    pub unknown_reason: Option<String>,
 }
 
 impl AgentHost {
@@ -1245,7 +968,7 @@ impl AgentHost {
                 let resident = &agent.resident;
                 if resident.project_id == project.id
                     && resident.alphaxiv_signed_in == crate::alphaxiv::signed_in()
-                    && !crate::local::user_skills::changed(resident.skills, skills)
+                    && !crate::local::harness::api::skills_changed(resident.skills, skills)
                     && resident.native_store == native_store
                     && resident.binary == binary
                     && agent.database.path() == database_path
@@ -1402,4 +1125,93 @@ impl AgentHost {
             }
         }
     }
+}
+
+#[async_trait::async_trait]
+impl crate::local::harness::managed::IdleAgents for AgentHost {
+    async fn retire_idle_children(&self) -> Result<()> {
+        AgentHost::retire_idle_children(self).await
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Resident {
+    project_id: String,
+    model: Option<String>,
+    config: Option<String>,
+    native_store: NativeStore,
+    alphaxiv_signed_in: bool,
+    #[serde(default)]
+    skills: Option<u64>,
+    binary: ResolvedBinary,
+    database: PathBuf,
+    base_url: String,
+    legacy_v2_api: bool,
+    password: String,
+}
+
+impl Resident {
+    fn endpoint(&self) -> Result<AgentEndpoint> {
+        Ok(AgentEndpoint {
+            base_url: self.base_url.clone(),
+            client: runtime::server_client(&self.password)?,
+            legacy_v2_api: self.legacy_v2_api,
+        })
+    }
+
+    fn owner(&self, session_id: &str) -> Result<Value> {
+        Ok(crate::keep::Owner::Agent {
+            harness: HARNESS.into(),
+            session_id: session_id.into(),
+            state: serde_json::to_value(self)?,
+        }
+        .to_value())
+    }
+}
+
+pub struct AgentChild {
+    keeper: KeptHandle,
+    session_id: String,
+    resident: Resident,
+    endpoint: AgentEndpoint,
+    database: native_store::opencode_database::DatabaseLease,
+    resuming: Option<tokio::sync::RwLockReadGuard<'static, ()>>,
+    last_used: std::time::Instant,
+}
+
+impl AgentChild {
+    fn status(&self) -> AgentStatus {
+        AgentStatus {
+            running: true,
+            port: self.endpoint.port().ok(),
+            project_id: Some(self.resident.project_id.clone()),
+            session_id: Some(self.session_id.clone()),
+            model: self.resident.model.clone(),
+        }
+    }
+
+    fn alive(&self) -> bool {
+        self.keeper.try_wait().is_none()
+    }
+
+    async fn stop(&self) -> Result<()> {
+        runtime::stop_kept(&self.keeper).await
+    }
+}
+
+async fn sessions_at_work(endpoint: &AgentEndpoint) -> std::result::Result<bool, ()> {
+    let active: Value = endpoint
+        .client
+        .get(format!("{}/api/session/active", endpoint.base_url))
+        .timeout(Duration::from_secs(5))
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|_| ())?
+        .json()
+        .await
+        .map_err(|_| ())?;
+    let sessions = active["data"].as_object().ok_or(())?;
+    Ok(!sessions.is_empty())
 }

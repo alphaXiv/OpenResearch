@@ -643,7 +643,7 @@ impl Host {
         if let Some(client) = saved.as_ref().filter(|client| {
             client.closed.borrow().is_none()
                 && client.alphaxiv_signed_in == crate::alphaxiv::signed_in()
-                && (!crate::local::user_skills::changed(client.skills, skills)
+                && (!crate::local::harness::api::skills_changed(client.skills, skills)
                     || client.running_a_command())
                 && client.launch == *definition
         }) {
@@ -1000,7 +1000,7 @@ fn command(
             .ok_or_else(|| anyhow!("ZCode ACP requires Node.js on PATH"))?;
         let mut command = crate::process::tokio_command(node);
         command
-            .args(["-e", include_str!("zcode-runtime.cjs")])
+            .args(["-e", orx_agents::harness::acp::auth::ZCODE_RUNTIME])
             .arg(&executable)
             .arg("--orx-launch");
         crate::local::shell_env::prepare_env(&mut command);

@@ -631,7 +631,12 @@ async fn install_with_progress(
     let mut progress = move |done: u64, total: Option<u64>| {
         let _ = sender.send((done, total));
     };
-    let install = managed::install(harness, release, &mut progress, opencode_host);
+    let install = managed::install(
+        harness,
+        release,
+        &mut progress,
+        opencode_host.map(|host| host as &dyn managed::IdleAgents),
+    );
     tokio::pin!(install);
     let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
     loop {
@@ -813,7 +818,7 @@ pub(super) async fn keep_current(
         harness,
         &release,
         &mut |_, _| {},
-        (harness == "opencode").then_some(opencode_host),
+        (harness == "opencode").then_some(opencode_host as &dyn managed::IdleAgents),
     )
     .await?;
     Ok(true)

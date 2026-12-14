@@ -24,7 +24,7 @@ pub struct NativeSessionLocation {
 static LINK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn user_env(key: &str) -> Option<OsString> {
-    crate::local::shell_env::var(key)
+    crate::shell_env::var(key)
         .or_else(|| crate::config::synced_env_var(key).map(|value| value.trim().into()))
 }
 
@@ -121,7 +121,7 @@ pub fn opencode_session(native_id: &str) -> Result<Option<NativeSessionLocation>
     Ok(None)
 }
 
-pub(crate) struct OpenCodeRelocation {
+pub struct OpenCodeRelocation {
     database: PathBuf,
     sessions: Vec<(String, String)>,
     v2_sessions: Vec<(String, String)>,
@@ -129,7 +129,7 @@ pub(crate) struct OpenCodeRelocation {
 }
 
 impl OpenCodeRelocation {
-    pub(crate) fn apply(self) -> Result<()> {
+    pub fn apply(self) -> Result<()> {
         let mut connection = rusqlite::Connection::open_with_flags(
             &self.database,
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE,
@@ -153,7 +153,7 @@ impl OpenCodeRelocation {
     }
 }
 
-pub(crate) fn opencode_relocation(
+pub fn opencode_relocation(
     database: &Path,
     relocate: impl Fn(&Path) -> PathBuf,
 ) -> Result<Option<OpenCodeRelocation>> {
@@ -198,7 +198,7 @@ pub(crate) fn opencode_relocation(
     .then_some(changes))
 }
 
-pub(crate) fn opencode_has_session(db: &Path, native_id: &str) -> Result<bool> {
+pub fn opencode_has_session(db: &Path, native_id: &str) -> Result<bool> {
     opencode_database::has_session(db, native_id)
 }
 
@@ -281,7 +281,7 @@ const SWEEP_ORDER: [SweepTarget; 4] = [
 
 static NEXT_SWEEP_TARGET: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-pub(crate) fn sweep_isolated_sessions(
+pub fn sweep_isolated_sessions(
     agents: &Path,
     mut referenced: std::collections::HashSet<String>,
     settle: std::time::Duration,
@@ -704,7 +704,7 @@ pub fn prepare_claude(store: NativeStore) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub(crate) fn claude_config_file() -> PathBuf {
+pub fn claude_config_file() -> PathBuf {
     if user_env_path("CLAUDE_CONFIG_DIR").is_some() {
         claude_home(NativeStore::Legacy).join(".claude.json")
     } else {
@@ -756,11 +756,7 @@ pub fn prepare_codex_one_shot(home: &Path, name: &str) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub(crate) fn prepare_claude_links(
-    root: &Path,
-    legacy: &Path,
-    config: Option<&Path>,
-) -> Result<()> {
+pub fn prepare_claude_links(root: &Path, legacy: &Path, config: Option<&Path>) -> Result<()> {
     let mut sources = [
         "settings.json",
         "settings.local.json",
@@ -787,7 +783,7 @@ pub fn prepare_codex(store: NativeStore) -> Result<PathBuf> {
     Ok(crate::paths::canonicalize(&root).unwrap_or(root))
 }
 
-pub(crate) fn prepare_codex_links(root: &Path, legacy: &Path, share_auth: bool) -> Result<()> {
+pub fn prepare_codex_links(root: &Path, legacy: &Path, share_auth: bool) -> Result<()> {
     std::fs::create_dir_all(root)?;
     let isolated = crate::paths::canonicalize(root)?;
     let mut sources = child_paths(legacy)?;
@@ -865,7 +861,7 @@ pub fn prepare_cursor(store: NativeStore) -> Result<PathBuf> {
     Ok(root)
 }
 
-pub(crate) fn prepare_links(root: &Path, lock_root: &Path, sources: &[PathBuf]) -> Result<()> {
+pub fn prepare_links(root: &Path, lock_root: &Path, sources: &[PathBuf]) -> Result<()> {
     let _guard = LINK_LOCK
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1125,11 +1121,11 @@ fn remove_link(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(unix)]
-pub(crate) fn create_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub fn create_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
     std::os::unix::fs::symlink(source, destination)
 }
 
-pub(crate) fn copy_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub fn copy_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
     let target = std::fs::read_link(source)?;
     #[cfg(unix)]
     return std::os::unix::fs::symlink(target, destination);
@@ -1144,7 +1140,7 @@ pub(crate) fn copy_symlink(source: &Path, destination: &Path) -> std::io::Result
 /// Without Developer Mode, Windows refuses symlinks; a junction reads back like one,
 /// a hard link does not (see `reconcile_link`).
 #[cfg(windows)]
-pub(crate) fn create_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
+pub fn create_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
     let directory = source.is_dir();
     let attempt = if directory {
         std::os::windows::fs::symlink_dir(source, destination)

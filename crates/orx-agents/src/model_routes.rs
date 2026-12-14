@@ -633,7 +633,7 @@ pub fn models(catalog: &Value, hidden: &[String]) -> Vec<Model> {
             let Some(native) = entry.get("id").and_then(Value::as_str) else {
                 continue;
             };
-            if !crate::local::harness::concrete_model(native) {
+            if !crate::harness::concrete_model(native) {
                 continue;
             }
             let display_name = entry.get("displayName").and_then(Value::as_str);
@@ -653,7 +653,7 @@ pub fn models(catalog: &Value, hidden: &[String]) -> Vec<Model> {
                 .into_iter()
                 .flatten()
                 .filter_map(|level| level.get("id").and_then(Value::as_str))
-                .filter(|id| *id != crate::local::harness::REASONING_DEFAULT_ID)
+                .filter(|id| *id != crate::harness::REASONING_DEFAULT_ID)
                 .map(str::to_string)
                 .collect();
             let route = Route {
