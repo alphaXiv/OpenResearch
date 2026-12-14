@@ -386,13 +386,18 @@ pub fn registry() -> Vec<Box<dyn Harness>> {
 }
 
 fn registry_with_acp(definitions: Vec<crate::local::acp::Definition>) -> Vec<Box<dyn Harness>> {
-    let mut harnesses: Vec<Box<dyn Harness>> = vec![
-        Box::new(claude::ClaudeCode),
-        Box::new(Bridged(&codex::Codex)),
-        Box::new(opencode::OpenCode),
-        Box::new(cursor::Cursor),
-        Box::new(antigravity::Antigravity),
-    ];
+    let mut harnesses: Vec<Box<dyn Harness>> = Builtin::ALL
+        .into_iter()
+        .map(|agent| -> Box<dyn Harness> {
+            match agent {
+                Builtin::Claude => Box::new(claude::ClaudeCode),
+                Builtin::Codex => Box::new(Bridged(&codex::Codex)),
+                Builtin::OpenCode => Box::new(opencode::OpenCode),
+                Builtin::Cursor => Box::new(cursor::Cursor),
+                Builtin::Antigravity => Box::new(antigravity::Antigravity),
+            }
+        })
+        .collect();
     harnesses.extend(
         definitions
             .into_iter()

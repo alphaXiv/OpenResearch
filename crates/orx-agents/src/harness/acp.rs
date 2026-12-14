@@ -14,6 +14,15 @@ pub mod auth;
 
 pub const SESSION_SKILLS_DIR: &str = ".agents/skills";
 
+pub const CAPS: crate::api::Caps = crate::api::Caps {
+    chat: true,
+    steering: false,
+    resume: true,
+    compaction: false,
+    one_shot_honours_model: true,
+    runs_without_tools: false,
+};
+
 pub static DISCOVERY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 pub fn approval_options() -> HarnessOptions {

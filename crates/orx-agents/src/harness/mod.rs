@@ -40,26 +40,43 @@ pub struct ChatAgent {
     pub caps: api::Caps,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub enum Builtin {
+    Claude,
+    Codex,
+    OpenCode,
+    Cursor,
+    Antigravity,
+}
+
+impl Builtin {
+    pub const ALL: [Builtin; 5] = [
+        Builtin::Claude,
+        Builtin::Codex,
+        Builtin::OpenCode,
+        Builtin::Cursor,
+        Builtin::Antigravity,
+    ];
+
+    pub fn spec(self) -> &'static api::AgentSpec {
+        match self {
+            Builtin::Claude => claude::ClaudeCode.spec(),
+            Builtin::Codex => codex::Codex.spec(),
+            Builtin::OpenCode => opencode::OpenCode.spec(),
+            Builtin::Cursor => cursor::Cursor.spec(),
+            Builtin::Antigravity => antigravity::Antigravity.spec(),
+        }
+    }
+}
+
 pub fn chat_agent(id: &str) -> Option<ChatAgent> {
-    let builtin = [
-        claude::ClaudeCode.spec(),
-        codex::Codex.spec(),
-        opencode::OpenCode.spec(),
-        cursor::Cursor.spec(),
-        antigravity::Antigravity.spec(),
-    ]
-    .into_iter()
-    .map(|spec| (spec.id.to_owned(), spec.name.to_owned(), spec.caps));
+    let builtin = Builtin::ALL
+        .into_iter()
+        .map(Builtin::spec)
+        .map(|spec| (spec.id.to_owned(), spec.name.to_owned(), spec.caps));
     let registered = crate::acp::registered_definitions()
         .into_iter()
-        .map(|definition| {
-            let caps = api::Caps {
-                chat: true,
-                one_shot_honours_model: true,
-                ..Default::default()
-            };
-            (definition.id, definition.name, caps)
-        });
+        .map(|definition| (definition.id, definition.name, acp::CAPS));
     builtin
         .chain(registered)
         .find(|(agent, _, caps)| agent == id && caps.chat)

@@ -49,7 +49,23 @@ impl Harness for Acp {
         &self.0.name
     }
     fn supports_chat(&self) -> bool {
-        true
+        CAPS.chat
+    }
+
+    fn supports_steering(&self) -> bool {
+        CAPS.steering
+    }
+
+    fn supports_compaction(&self) -> bool {
+        CAPS.compaction
+    }
+
+    fn one_shot_honours_model(&self) -> bool {
+        CAPS.one_shot_honours_model
+    }
+
+    fn runs_without_tools(&self) -> bool {
+        CAPS.runs_without_tools
     }
 
     fn options(&self) -> HarnessOptions {
@@ -107,7 +123,7 @@ impl Harness for Acp {
     }
 
     fn supports_resume(&self) -> bool {
-        true
+        CAPS.resume
     }
 
     async fn adopt(
