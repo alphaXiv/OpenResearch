@@ -97,7 +97,7 @@ pub enum UiEvent {
     #[serde(rename = "overleaf.live")]
     OverleafLive {
         key: String,
-        status: crate::local::overleaf_live::Status,
+        status: projects::overleaf_live::Status,
     },
     #[serde(rename = "overleaf.pulled", rename_all = "camelCase")]
     OverleafPulled {

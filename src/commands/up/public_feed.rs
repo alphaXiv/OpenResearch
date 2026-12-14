@@ -21,7 +21,7 @@ pub(super) struct PublicFeed {
 
 impl PublicFeed {
     pub(super) fn cache_path(&self) -> PathBuf {
-        crate::local::git::cache_root().join(self.file)
+        projects::git::cache_root().join(self.file)
     }
 
     pub(super) fn read<T: DeserializeOwned + Default>(&self) -> Result<T> {
@@ -47,7 +47,7 @@ impl PublicFeed {
         serde_json::from_str::<T>(&body)
             .with_context(|| format!("{api}{} did not answer with {}", self.path, self.what))?;
 
-        let cache = crate::local::git::cache_root();
+        let cache = projects::git::cache_root();
         std::fs::create_dir_all(&cache)
             .with_context(|| format!("Could not create {}", cache.display()))?;
         let path = self.cache_path();

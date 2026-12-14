@@ -790,7 +790,7 @@ fn compaction_outcome(result: &Value, answer: &str, cause: impl FnOnce() -> Stri
 
 fn write_hooks(repo: &Path) -> Result<()> {
     std::fs::create_dir_all(repo)?;
-    let tracked = crate::local::git::git_command()
+    let tracked = projects::git::git_command()
         .args(["ls-files", "--error-unmatch", ".agents/hooks.json"])
         .current_dir(repo)
         .stdout(Stdio::null())

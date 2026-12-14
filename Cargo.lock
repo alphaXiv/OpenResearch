@@ -2881,14 +2881,12 @@ name = "openresearch-cli"
 version = "0.2.32"
 dependencies = [
  "account",
- "aes",
  "agent-client-protocol",
  "anyhow",
  "async-trait",
  "axum",
  "base64 0.22.1",
  "block2",
- "cbc",
  "clap",
  "diesel",
  "dirs 5.0.1",
@@ -2914,9 +2912,9 @@ dependencies = [
  "orx-keep",
  "orx-signals",
  "orx-test-support",
- "pbkdf2",
  "png",
  "portable-pty",
+ "projects",
  "raw-window-handle",
  "regex",
  "remote",
@@ -2931,14 +2929,12 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha1",
  "sha2",
  "store",
  "system",
  "tao",
  "tar",
  "tokio",
- "tokio-tungstenite",
  "tokio-util",
  "toml 0.8.2",
  "tower",
@@ -3379,6 +3375,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "projects"
+version = "0.2.32"
+dependencies = [
+ "aes",
+ "anyhow",
+ "base64 0.22.1",
+ "cbc",
+ "futures",
+ "libc",
+ "pbkdf2",
+ "reqwest",
+ "rusqlite",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "store",
+ "system",
+ "tokio",
+ "tokio-tungstenite",
+ "urlencoding",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::local::agent_skills::SkillSet;
+use crate::agent_skills::SkillSet;
 use system::error::{anyhow, Result};
 
 const MAX_FILES: usize = 500;
@@ -188,13 +188,13 @@ pub(crate) fn is_valid_slug(name: &str) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SkillSelection {
+pub enum SkillSelection {
     Auto,
     Personal,
     Project,
 }
 
-pub(crate) fn parse_selection(token: &str) -> Option<(&str, SkillSelection)> {
+pub fn parse_selection(token: &str) -> Option<(&str, SkillSelection)> {
     let (name, source) = if let Some(name) = token.strip_suffix('^') {
         (name, SkillSelection::Personal)
     } else if let Some(name) = token.strip_suffix('~') {
@@ -213,9 +213,9 @@ pub(crate) fn parse_selection(token: &str) -> Option<(&str, SkillSelection)> {
 fn is_reserved(name: &str) -> bool {
     name == "plan"
         || name.starts_with("orx-")
-        || crate::local::agent_skills::find(name, SkillSet::Full).is_some()
-        || crate::local::agent_skills::find(name, SkillSet::Local).is_some()
-        || crate::local::skills::CATALOG.iter().any(|s| s.name == name)
+        || crate::agent_skills::find(name, SkillSet::Full).is_some()
+        || crate::agent_skills::find(name, SkillSet::Local).is_some()
+        || crate::skills::CATALOG.iter().any(|s| s.name == name)
 }
 
 fn validate_name(name: &str) -> Result<()> {
@@ -419,7 +419,7 @@ impl SkillDiscovery {
 fn discover_mirrored() -> (Vec<Mirrored>, Vec<SkillDiscovery>) {
     let mut out = Vec::new();
     let mut reports = Vec::new();
-    for harness in super::hooks::hooks().skill_agents() {
+    for harness in crate::hooks::hooks().skill_agents() {
         if harness.session_skills_dir().is_none() {
             continue;
         }
@@ -595,7 +595,7 @@ pub fn list_for_harness(harness: Option<&str>) -> Vec<UserSkill> {
 }
 
 pub fn fingerprint(harness: &str) -> Option<u64> {
-    let roots = super::hooks::hooks()
+    let roots = crate::hooks::hooks()
         .chat_skill_agent(harness)
         .map(|agent| agent.native_skill_roots())
         .unwrap_or_default();
@@ -633,7 +633,7 @@ pub fn changed(started: Option<u64>, current: Option<u64>) -> bool {
 
 pub fn list_project_skills(repo: &Path, harness: Option<&str>) -> Vec<UserSkill> {
     let Some(dir) = harness
-        .and_then(|harness| super::hooks::hooks().chat_skill_agent(harness))
+        .and_then(|harness| crate::hooks::hooks().chat_skill_agent(harness))
         .and_then(|agent| agent.session_skills_dir())
     else {
         return Vec::new();
@@ -749,7 +749,7 @@ fn source_dirs(root: &Path, mirrored: &[Mirrored]) -> Vec<(String, PathBuf)> {
 pub fn content(name: &str, harness: Option<&str>, project_repo: Option<&Path>) -> Option<String> {
     let (name, selection) = parse_selection(name)?;
     let project_file = harness
-        .and_then(|harness| super::hooks::hooks().chat_skill_agent(harness))
+        .and_then(|harness| crate::hooks::hooks().chat_skill_agent(harness))
         .and_then(|agent| agent.session_skills_dir())
         .and_then(|dir| project_repo.map(|repo| repo.join(dir).join(name).join("SKILL.md")));
     content_selected_in(
@@ -780,7 +780,7 @@ fn content_selected_in(
     strip_frontmatter(&content).map(str::to_string)
 }
 
-pub(crate) fn strip_frontmatter(content: &str) -> Option<&str> {
+pub fn strip_frontmatter(content: &str) -> Option<&str> {
     let content = content.strip_prefix('\u{feff}').unwrap_or(content);
     let after_open = content
         .strip_prefix("---\n")
@@ -840,7 +840,7 @@ fn update_markdown_in(root: &Path, name: &str, content: &str) -> Result<UserSkil
             "the `name:` in SKILL.md must stay `{name}`; duplicate the skill to rename it"
         ));
     }
-    super::git::atomic_write(&md_path, content.as_bytes())?;
+    crate::git::atomic_write(&md_path, content.as_bytes())?;
     read_uploaded_at(&dir)
 }
 
@@ -979,7 +979,7 @@ pub fn instructions(
 ) -> Option<String> {
     let (skill_name, selection) = parse_selection(name)?;
     let skills_dir = harness
-        .and_then(|harness| super::hooks::hooks().chat_skill_agent(harness))
+        .and_then(|harness| crate::hooks::hooks().chat_skill_agent(harness))
         .and_then(|agent| agent.session_skills_dir());
     let session_file = skills_dir.and_then(|dir| {
         worktree.map(|worktree| worktree.join(dir).join(skill_name).join("SKILL.md"))
@@ -1015,7 +1015,7 @@ fn instructions_selected_in(
                     .strip_prefix(worktree)
                     .ok()
                     .and_then(|path| path.to_str())
-                    .is_some_and(|path| super::git::is_tracked(worktree, path));
+                    .is_some_and(|path| crate::git::is_tracked(worktree, path));
                 let matches_project = project_file.is_some_and(|project| {
                     fs::read(file)
                         .ok()

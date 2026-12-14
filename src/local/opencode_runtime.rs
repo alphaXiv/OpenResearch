@@ -31,11 +31,11 @@ impl ResolvedBinary {
     }
 }
 
-pub(crate) struct ProbeEnvironment(crate::local::git::TemporaryDirectory);
+pub(crate) struct ProbeEnvironment(projects::git::TemporaryDirectory);
 
 impl ProbeEnvironment {
     pub fn new() -> Result<Self> {
-        Ok(Self(crate::local::git::TemporaryDirectory::new(
+        Ok(Self(projects::git::TemporaryDirectory::new(
             "orx-opencode-probe",
         )?))
     }

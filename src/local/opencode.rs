@@ -10,10 +10,10 @@ use std::sync::Arc;
 
 use crate::keep::KeptHandle;
 
-use crate::local::git;
 use crate::local::harness::api::{InterruptOutcome, OrxTools, SessionEvents};
 use crate::local::harness::PermissionMode;
 use crate::local::native_store::{self, NativeStore};
+use projects::git;
 use store::LocalProject;
 use system::error::{anyhow, Context, Result};
 
@@ -216,7 +216,7 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
     } else {
         "- GitHub publication: disabled"
     };
-    let artifacts = super::files::files_dir(project)
+    let artifacts = projects::files::files_dir(project)
         .to_string_lossy()
         .into_owned();
     let paper_line = project.paper_id.as_deref().map_or(String::new(), |p| {
@@ -306,7 +306,7 @@ fn append_director_playbook(playbook: String, swarm: &store::StoredSwarm) -> Str
     if let Some(usd) = swarm.config.compute_spend_limit_usd {
         facts.push(format!("- Compute spend limit: ${usd:.2}"));
     }
-    let body = super::user_skills::strip_frontmatter(SWARM_DIRECTOR_SKILL)
+    let body = projects::user_skills::strip_frontmatter(SWARM_DIRECTOR_SKILL)
         .unwrap_or(SWARM_DIRECTOR_SKILL)
         .trim();
     format!(
@@ -376,12 +376,12 @@ pub fn ensure_playbook(
     std::fs::write(&chat_format, CHAT_FORMAT)
         .map_err(|e| anyhow!("Could not write {}: {}", chat_format.display(), e))?;
     if let Some(dir) = session_skills_dir {
-        super::agent_skills::ensure_session_skills(&workdir, dir)?;
-        super::user_skills::write_into_session(&workdir, dir)?;
+        projects::agent_skills::ensure_session_skills(&workdir, dir)?;
+        projects::user_skills::write_into_session(&workdir, dir)?;
     }
-    super::latex_templates::write_into_session(&workdir)?;
+    projects::latex_templates::write_into_session(&workdir)?;
     exclude_agent_files(Path::new(&project.repo_path));
-    let _ = super::files::ensure_dir(project);
+    let _ = projects::files::ensure_dir(project);
     Ok((workdir, playbook))
 }
 
@@ -1240,7 +1240,7 @@ impl AgentHost {
         let config = launch_config(&current);
         let skills = tokio::task::spawn_blocking(|| {
             use crate::local::harness::Harness;
-            crate::local::user_skills::fingerprint(crate::local::harness::opencode::OpenCode.id())
+            projects::user_skills::fingerprint(crate::local::harness::opencode::OpenCode.id())
         })
         .await
         .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
@@ -1251,7 +1251,7 @@ impl AgentHost {
                 let resident = &agent.resident;
                 if resident.project_id == launch.project_id
                     && resident.alphaxiv_signed_in == account::alphaxiv::signed_in()
-                    && !crate::local::user_skills::changed(resident.skills, skills)
+                    && !projects::user_skills::changed(resident.skills, skills)
                     && resident.native_store == native_store
                     && resident.binary == binary
                     && agent.database.path() == database_path

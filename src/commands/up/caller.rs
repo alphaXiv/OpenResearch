@@ -55,7 +55,7 @@ impl Caller {
         if !trimmed.is_empty() && !trimmed.starts_with('~') && Path::new(trimmed).is_relative() {
             return Ok(self.cwd()?.join(trimmed));
         }
-        crate::local::projects::expand_path(trimmed)
+        projects::expand_path(trimmed)
     }
 }
 

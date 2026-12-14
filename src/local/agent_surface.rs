@@ -2,8 +2,8 @@ use anyhow::Context;
 use clap::CommandFactory;
 use serde_json::{json, Value};
 
-use super::agent_skills::{self, SkillSet};
 use super::opencode::{playbook_md, ProjectState};
+use projects::agent_skills::{self, SkillSet};
 use store::LocalProject;
 
 fn sample_project() -> LocalProject {
@@ -162,13 +162,13 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     let playbook = playbook_md(&sample_project(), &ProjectState::default());
     let mut prompts = vec![json!({ "label": "playbook", "content": playbook })];
     let mut texts = vec![("playbook".to_owned(), playbook)];
-    for slash in super::skills::CATALOG {
+    for slash in projects::skills::CATALOG {
         let label = format!("/{}", slash.name);
         if let Some(skill) = full.iter().find(|skill| skill.content == slash.template) {
             prompts.push(json!({ "label": label, "expands": skill.name }));
             continue;
         }
-        let text = super::skills::instructions(slash.name, true, true)
+        let text = projects::skills::instructions(slash.name, true, true)
             .with_context(|| format!("/{} has no instructions", slash.name))?;
         prompts.push(json!({ "label": label, "content": text }));
         texts.push((label, text));

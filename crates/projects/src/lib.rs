@@ -1,3 +1,18 @@
+pub mod agent_skills;
+pub mod browser_cookies;
+pub mod files;
+pub mod git;
+pub mod github;
+mod hooks;
+pub mod latex;
+pub mod latex_templates;
+pub mod overleaf;
+mod overleaf_credentials;
+pub mod overleaf_live;
+pub mod portable_git;
+pub mod skills;
+pub mod user_skills;
+
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -5,7 +20,25 @@ use store::{scratch_root, ChatProjectMove, LocalProject, Store, UNNAMED_SCRATCH}
 use system::error::Result;
 use system::now_ms;
 
-use super::{git, slugify};
+pub use hooks::{install_hooks, Hooks, SkillAgent};
+
+pub fn slugify(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars().flat_map(char::to_lowercase) {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    let out: String = out.trim_matches('-').chars().take(48).collect();
+    let out = out.trim_matches('-').to_string();
+    if out.is_empty() {
+        "experiment".to_string()
+    } else {
+        out
+    }
+}
 
 fn unique_project_slug(store: &Store, base: &str) -> Result<String> {
     let taken: HashSet<String> = store
@@ -13,7 +46,7 @@ fn unique_project_slug(store: &Store, base: &str) -> Result<String> {
         .into_iter()
         .map(|p| p.slug)
         .collect();
-    if base != super::hooks::hooks().demo_slug() && !taken.contains(base) {
+    if base != crate::hooks::hooks().demo_slug() && !taken.contains(base) {
         return Ok(base.to_string());
     }
     let mut n = 2;
@@ -30,7 +63,7 @@ pub fn project_slug_preview(store: &Store, name: &str) -> Result<String> {
     unique_project_slug(store, &slugify(name))
 }
 
-pub(crate) fn expand_path(path: &str) -> Result<PathBuf> {
+pub fn expand_path(path: &str) -> Result<PathBuf> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err(system::error::anyhow!("project path is required"));
@@ -616,7 +649,7 @@ pub fn split_chat_project(
 
         unmark(&target, &id);
         if has_worktree {
-            super::hooks::hooks().relocate_agent_sessions(&worktree, &moved);
+            crate::hooks::hooks().relocate_agent_sessions(&worktree, &moved);
             if let Err(error) = git::git(
                 Some(Path::new(&project.repo_path)),
                 &["worktree", "remove", "--force", &worktree.to_string_lossy()],
@@ -698,7 +731,7 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
             old_link,
         } => {
             if store.get_local_project(project_id)?.is_some() {
-                super::hooks::hooks().relocate_agent_sessions(&worktree, &moved);
+                crate::hooks::hooks().relocate_agent_sessions(&worktree, &moved);
                 git::git(Some(&source_repo), &["worktree", "prune"])?;
                 unmark(&target, project_id);
                 return Ok(());

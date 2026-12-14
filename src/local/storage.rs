@@ -5,7 +5,7 @@ use store::Store;
 use system::error::{anyhow, Context, Result};
 use system::paths::{copy_verified, sync_directory};
 
-use super::git;
+use projects::git;
 
 pub async fn prepare() -> Result<()> {
     tokio::task::spawn_blocking(|| {

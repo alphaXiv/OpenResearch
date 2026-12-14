@@ -84,12 +84,12 @@ pub fn write(
 }
 
 fn diff(old: &str, new: &str) -> Result<String> {
-    let dir = crate::local::git::TemporaryDirectory::new("orx-instructions-diff")?;
+    let dir = projects::git::TemporaryDirectory::new("orx-instructions-diff")?;
     for (side, content) in [("a", old), ("b", new)] {
         std::fs::create_dir(dir.path().join(side))?;
         std::fs::write(dir.path().join(side).join("AGENTS.md"), content)?;
     }
-    let out = crate::local::git::git_command()
+    let out = projects::git::git_command()
         .current_dir(dir.path())
         .args([
             "diff",

@@ -6,7 +6,7 @@ use std::sync::LazyLock;
 use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
-use super::git;
+use projects::git;
 use store::{log_path, Store, StoredChatMessage, StoredChatSession, StoredRun};
 use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
@@ -158,7 +158,7 @@ pub fn export(
     options: &ShareOptions,
     out: &Path,
 ) -> Result<Manifest> {
-    let artifacts = super::files::files_dir(project);
+    let artifacts = projects::files::files_dir(project);
     export_from(
         store,
         &system::data_dir::data_dir(),
@@ -469,7 +469,7 @@ fn files_under(root: &Path) -> Result<Vec<String>> {
         for entry in std::fs::read_dir(root.join(&relative))? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            if super::files::is_ignored(&name) {
+            if projects::files::is_ignored(&name) {
                 continue;
             }
             let kind = entry.file_type()?;
@@ -582,7 +582,7 @@ pub fn import(
     target: &Path,
     on_progress: &mut dyn FnMut(ImportProgress),
 ) -> Result<Imported> {
-    let artifacts_root = super::files::files_root();
+    let artifacts_root = projects::files::files_root();
     import_into(
         store,
         &system::data_dir::data_dir(),
@@ -766,11 +766,11 @@ fn import_staged(
         .unwrap_or_else(|| "claude-code".to_string());
 
     let tx = store.begin_immediate()?;
-    let project = super::projects::create_project(
+    let project = projects::create_project(
         store,
         &manifest.project.name,
         &target.to_string_lossy(),
-        super::projects::CreateProjectOptions {
+        projects::CreateProjectOptions {
             run_command: manifest.project.run_command.clone(),
             paper_id: manifest.project.paper_id.clone(),
             ..Default::default()

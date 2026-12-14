@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::local::harness::Harness;
-use crate::local::hooks::{Hooks, SkillAgent};
+use projects::{Hooks, SkillAgent};
 
 pub(crate) struct Orx;
 

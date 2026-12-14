@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::local::files::{self, artifact_version};
+use projects::files::{self, artifact_version};
 use store::{Store, StoredRun};
 use system::error::{anyhow, Context as _, Error, Result};
 

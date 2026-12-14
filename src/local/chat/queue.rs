@@ -729,7 +729,7 @@ impl ChatHost {
         let worktree = project
             .as_ref()
             .map(|project| {
-                crate::local::git::existing_session_worktree_path(&store, project, session_id)
+                projects::git::existing_session_worktree_path(&store, project, session_id)
             })
             .transpose()?;
         let orx = item.orx.first().cloned();

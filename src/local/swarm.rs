@@ -436,7 +436,7 @@ pub async fn start_swarm(
     let project = store
         .get_local_project(&req.project_id)?
         .ok_or_else(|| anyhow!("Project `{}` was not found.", req.project_id))?;
-    if !crate::local::git::is_repository(std::path::Path::new(&project.repo_path)) {
+    if !projects::git::is_repository(std::path::Path::new(&project.repo_path)) {
         bail!("Initialize Git in this project before starting a swarm so each agent gets an isolated worktree.");
     }
 
@@ -650,7 +650,7 @@ pub async fn start_swarm(
                 let sid_for_wt = member.session_id.clone();
                 if let Err(err) = tokio::task::spawn_blocking(move || match Store::open() {
                     Ok(wt_store) => {
-                        if let Err(err) = crate::local::git::ensure_session_worktree(
+                        if let Err(err) = projects::git::ensure_session_worktree(
                             &wt_store,
                             &project_for_wt,
                             &sid_for_wt,

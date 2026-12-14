@@ -443,7 +443,7 @@ where
     })
     .await?;
     if project.github_enabled() {
-        if let Err(error) = crate::local::git::spawn_branch_publication(
+        if let Err(error) = projects::git::spawn_branch_publication(
             Path::new(&project.repo_path),
             &branch,
             &project.github_owner,

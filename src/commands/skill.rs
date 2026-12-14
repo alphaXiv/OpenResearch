@@ -1,4 +1,4 @@
-use crate::local::agent_skills::{self, SkillSet};
+use projects::agent_skills::{self, SkillSet};
 use system::error::{anyhow, Result};
 
 pub(crate) const SKILL_MD: &str = include_str!("../../SKILL.md");

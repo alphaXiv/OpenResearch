@@ -11,7 +11,7 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::local::overleaf::{
+use crate::overleaf::{
     confined_path, hash, text_doc, to_checkout, write_pulled, Baseline, Project, CLOUD_HOST,
 };
 use system::error::{anyhow, Result};
@@ -30,7 +30,7 @@ const MAX_BACKOFF: Duration = Duration::from_secs(60);
 const RETRY_AFTER_NETWORK_ERROR: Duration = Duration::from_secs(5);
 
 pub fn session() -> Option<(String, String)> {
-    super::overleaf_credentials::session()
+    crate::overleaf_credentials::session()
 }
 
 pub fn set_session(host: &str, raw: &str) -> Result<()> {
@@ -44,13 +44,13 @@ pub fn set_session(host: &str, raw: &str) -> Result<()> {
     } else {
         host
     };
-    super::overleaf_credentials::set_session(&host, &normalized)?;
+    crate::overleaf_credentials::set_session(&host, &normalized)?;
     stop_all();
     Ok(())
 }
 
 pub fn clear_session() -> Result<()> {
-    super::overleaf_credentials::clear_session()?;
+    crate::overleaf_credentials::clear_session()?;
     stop_all();
     Ok(())
 }

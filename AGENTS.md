@@ -5,13 +5,14 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 | Path | Owns |
 | --- | --- |
 | `src/commands/` | One module per `orx` command; `up` is the server and its API, `app` the window. |
-| `src/local/` | Projects and Git, chats (`chat/`), agent harnesses (`harness/`), skills, papers. |
+| `src/local/` | Chats (`chat/`), agent harnesses (`harness/`), papers. |
+| `crates/projects/` | Projects and Git, worktrees, artifacts, skills, LaTeX and Overleaf, GitHub. |
 | `src/engine/`, `crates/orx-host*` | The run engine in `orx up` and the `orx-host` binary that runs jobs on hosts. |
 | `src/jobs/`, `src/compute/` | Backend clients, the backend contract and its adapters. |
 | `crates/remote/` | SSH transport and the auth breaker, saved hosts, connection sharing, the SSH service, the remote workspace gateway. |
 | `crates/store/` | The SQLite store, its migrations and the Diesel schema generated from them. |
 | `crates/account/` | Everything sent to openresearch.sh, alphaXiv and paper APIs: credentials, the clients, telemetry, update checks and downloads. |
-| `src/config.rs` | Settings, the synced environment and Overleaf credentials. |
+| `src/config.rs` | Settings and the synced environment. |
 | `src/updates*` | Applying self-updates for the CLI and the desktop apps. |
 | `ui/` | The dashboard: React, TanStack Router and Query, Paraglide messages. |
 | `agent-skills/`, `agent-playbook/`, `SKILL.md`, `SYSTEM_PROMPT.md` | What orx tells agents, compiled into the binary; `node scripts/agent-surface.mjs` maps it. |

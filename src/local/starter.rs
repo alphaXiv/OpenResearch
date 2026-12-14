@@ -142,7 +142,7 @@ pub fn prewarm(
             let paper_id = paper_id.clone();
             move || match path {
                 Some(path) => {
-                    let repo = super::git::repository_root(Path::new(&path)).ok()?;
+                    let repo = projects::git::repository_root(Path::new(&path)).ok()?;
                     let files = list_files(&repo);
                     if is_blank(paper_id.as_deref(), &files) {
                         return None;
@@ -616,7 +616,7 @@ async fn paper_text(paper_id: &str) -> Option<String> {
 }
 
 fn list_files(repo: &Path) -> Vec<String> {
-    let mut files = match super::git::list_worktree_files(repo) {
+    let mut files = match projects::git::list_worktree_files(repo) {
         Ok(files) if !files.is_empty() => files,
         _ => walk(repo),
     };

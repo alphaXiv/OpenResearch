@@ -1,5 +1,5 @@
-use crate::local::{latex_templates, user_skills};
 use crate::{LibraryArgs, LibraryCommand};
+use projects::{latex_templates, user_skills};
 use system::error::{anyhow, Result};
 
 pub fn skills(args: LibraryArgs) -> Result<()> {

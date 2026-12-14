@@ -4,7 +4,6 @@ use std::sync::Arc;
 use super::ORX_MESSAGE_PREFIX;
 use crate::local::chat::{session_json, ChatHost};
 use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource};
-use crate::local::projects;
 use crate::local::turns::ctx::TurnOverrides;
 use crate::local::turns::slot::{TurnGuard, TurnState};
 use crate::ui_event::UiEvent;
@@ -240,7 +239,7 @@ impl ChatHost {
                         return Err(anyhow!(CHANGED));
                     }
                     let created = if project.is_scratch() {
-                        let worktree = crate::local::git::existing_session_worktree_path(
+                        let worktree = projects::git::existing_session_worktree_path(
                             &store, &project, &owner,
                         )?;
                         projects::promote_scratch_project(

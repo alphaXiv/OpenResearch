@@ -4,7 +4,7 @@ use std::process::Output;
 
 use base64::Engine as _;
 
-use crate::local::git::TemporaryDirectory;
+use crate::git::TemporaryDirectory;
 use system::error::{anyhow, Result};
 
 const TOKEN_ENV: &str = "ORX_OVERLEAF_TOKEN";
@@ -27,15 +27,15 @@ const MAX_UPLOAD_BYTES: u64 = 8 * 1024 * 1024;
 const STDERR_TAIL_BYTES: usize = 2 * 1024;
 
 pub fn token() -> Option<String> {
-    super::overleaf_credentials::token()
+    crate::overleaf_credentials::token()
 }
 
 pub fn set_token(token: &str) -> Result<()> {
-    super::overleaf_credentials::set_token(token)
+    crate::overleaf_credentials::set_token(token)
 }
 
 pub fn clear_token() -> Result<()> {
-    super::overleaf_credentials::clear_token()
+    crate::overleaf_credentials::clear_token()
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -386,7 +386,7 @@ struct Auth<'a> {
 const CREDENTIAL_HELPER: &str = "!f() { host=; while IFS='=' read key value; do [ \"$key\" = host ] && host=$value; done; [ \"$host\" = \"$ORX_OVERLEAF_HOST\" ] || exit 0; echo username=git; echo \"password=$ORX_OVERLEAF_TOKEN\"; }; f";
 
 fn git(dir: Option<&Path>, auth: Option<Auth>, args: &[&str]) -> Result<Output> {
-    let mut command = super::git::git_command();
+    let mut command = crate::git::git_command();
     if let Some(dir) = dir {
         command.current_dir(dir);
     }
@@ -981,8 +981,8 @@ pub fn upload_form_html(payload: &Payload) -> Result<String> {
         .files
         .get(&payload.main)
         .and_then(|path| std::fs::read_to_string(path).ok())
-        .and_then(|source| crate::local::latex::program_from_source(&source))
-        .map(super::latex::Program::binary);
+        .and_then(|source| crate::latex::program_from_source(&source))
+        .map(crate::latex::Program::binary);
     let mut fields = String::new();
     for (rel, path) in &payload.files {
         let bytes = std::fs::read(path)?;
@@ -1012,7 +1012,7 @@ fn hidden(name: &str, value: &str) -> String {
     )
 }
 
-pub(crate) fn escape(value: &str) -> String {
+pub fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")

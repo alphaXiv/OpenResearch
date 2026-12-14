@@ -1418,7 +1418,7 @@ fn main() {
     store::install_hooks(&store_hooks::Orx);
     account::telemetry::install_hooks(&telemetry::Orx);
     remote::gateway::install_hooks(&commands::up_remote::Orx);
-    local::hooks::install_hooks(&project_hooks::Orx);
+    projects::install_hooks(&project_hooks::Orx);
     run_cli();
     commands::up::flush_stderr();
 }
@@ -1583,7 +1583,7 @@ async fn run_cli() {
         let publish = || -> system::error::Result<()> {
             let lock = system::data_dir::open_lifecycle_lock()?;
             let _guard = lock.read()?;
-            local::git::push_branch(&args.repo_path, &args.branch, &args.owner, &args.repo)
+            projects::git::push_branch(&args.repo_path, &args.branch, &args.owner, &args.repo)
         };
         if let Err(err) = publish() {
             eprintln!("orx publish-branch: {err}");

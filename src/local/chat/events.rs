@@ -289,11 +289,7 @@ impl SessionEvents for ChatEvents {
 
     fn workdir(&self) -> Result<PathBuf> {
         let project = self.project()?;
-        crate::local::git::existing_session_worktree_path(
-            &Store::open()?,
-            &project,
-            &self.session_id,
-        )
+        projects::git::existing_session_worktree_path(&Store::open()?, &project, &self.session_id)
     }
 
     fn saved_parts(&self) -> Result<Vec<WirePart>> {

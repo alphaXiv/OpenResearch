@@ -217,7 +217,7 @@ async fn unpack(archive: &Path, staging: &Path) -> Result<()> {
 #[cfg(windows)]
 fn client() -> Result<reqwest::Client> {
     system::net::remote_client()
-        .user_agent(super::github::UA)
+        .user_agent(crate::github::UA)
         .connect_timeout(std::time::Duration::from_secs(20))
         .read_timeout(std::time::Duration::from_secs(60))
         .build()

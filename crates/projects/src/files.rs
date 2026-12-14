@@ -14,7 +14,7 @@ const IGNORED: &[&str] = &[".DS_Store", "Thumbs.db"];
 
 const MAX_ENTRIES: usize = 2000;
 
-pub(super) fn files_root() -> PathBuf {
+pub fn files_root() -> PathBuf {
     let root = data_dir().join("files");
     let legacy = data_dir().join("artifacts");
     if !root.exists() && legacy.is_dir() {
@@ -150,7 +150,7 @@ fn followed_metadata(
     }
 }
 
-pub(crate) fn resolve_contained(base: &Path, rel_path: &str) -> Result<PathBuf> {
+pub fn resolve_contained(base: &Path, rel_path: &str) -> Result<PathBuf> {
     if !is_safe_rel_path(rel_path) {
         return Err(anyhow!("invalid file path: {rel_path}"));
     }
@@ -359,7 +359,7 @@ fn mtime_ms(md: &std::fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-pub(super) fn is_ignored(name: &str) -> bool {
+pub fn is_ignored(name: &str) -> bool {
     name.starts_with('.') || IGNORED.contains(&name)
 }
 
@@ -437,7 +437,7 @@ pub fn file_path(project: &LocalProject, rel_path: &str) -> Result<PathBuf> {
     resolve_contained(&files_dir(project), rel_path)
 }
 
-pub(crate) fn artifact_version(size: u64, modified: SystemTime) -> String {
+pub fn artifact_version(size: u64, modified: SystemTime) -> String {
     let nanos = match modified.duration_since(UNIX_EPOCH) {
         Ok(after) => after.as_nanos() as i128,
         Err(before) => -(before.duration().as_nanos() as i128),

@@ -5,8 +5,8 @@ use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
-use super::git;
-use super::slugify;
+use projects::git;
+use projects::slugify;
 use store::{LocalExperiment, LocalProject};
 
 fn unique_slug(store: &Store, project: &LocalProject, base: &str) -> Result<String> {

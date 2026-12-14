@@ -50,7 +50,7 @@ pub fn clone_path(owner: &str, repo: &str) -> PathBuf {
     clones_root().join(owner).join(repo)
 }
 
-pub(crate) fn cache_root() -> PathBuf {
+pub fn cache_root() -> PathBuf {
     system::shell_env::var("ORX_CACHE_DIR")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
@@ -170,7 +170,7 @@ pub fn git_command() -> Command {
 /// Run git with `args`, returning trimmed stdout; failures carry git's stderr.
 /// Headless: git must fail fast rather than prompt on /dev/tty (these calls
 /// run under a server, where a prompt would hang a worker forever).
-pub(super) fn git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
+pub fn git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
     let mut cmd = git_command();
     if let Some(dir) = dir {
         cmd.current_dir(dir);
@@ -194,7 +194,7 @@ pub(super) fn git(dir: Option<&Path>, args: &[&str]) -> Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
-pub(crate) fn failure_detail(output: &Output) -> String {
+pub fn failure_detail(output: &Output) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
     if stderr.is_empty() {
         output.status.to_string()
@@ -268,17 +268,17 @@ pub fn common_git_dir(path: &Path) -> Result<PathBuf> {
     system::paths::canonicalize(resolved).map_err(Into::into)
 }
 
-pub(crate) struct TemporaryDirectory(PathBuf);
+pub struct TemporaryDirectory(PathBuf);
 
 impl TemporaryDirectory {
-    pub(crate) fn new(prefix: &str) -> Result<Self> {
+    pub fn new(prefix: &str) -> Result<Self> {
         let base = std::env::temp_dir();
         let path = base.join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&path)?;
         Ok(Self(path))
     }
 
-    pub(crate) fn path(&self) -> &Path {
+    pub fn path(&self) -> &Path {
         &self.0
     }
 }
@@ -491,7 +491,7 @@ fn file_backup(path: &Path) -> Result<FileBackup> {
     }
 }
 
-pub(super) fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
+pub fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
     system::atomic_write_with_mode(path, contents, None)
 }
 
@@ -1127,7 +1127,7 @@ pub fn ensure_clone(owner: &str, repo: &str, baseline_branch: &str) -> Result<Pa
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
     }
-    if let Some(origin) = super::hooks::hooks().demo_origin(owner, repo) {
+    if let Some(origin) = crate::hooks::hooks().demo_origin(owner, repo) {
         restore_local_repository(&dir, &origin, baseline_branch)?;
         assert_branch_exists(&dir, owner, repo, baseline_branch)?;
         return Ok(dir);
@@ -1152,11 +1152,7 @@ pub fn ensure_clone(owner: &str, repo: &str, baseline_branch: &str) -> Result<Pa
     Ok(dir)
 }
 
-pub(crate) fn restore_local_repository(
-    dir: &Path,
-    origin: &Path,
-    baseline_branch: &str,
-) -> Result<()> {
+pub fn restore_local_repository(dir: &Path, origin: &Path, baseline_branch: &str) -> Result<()> {
     if dir.exists() {
         return Err(anyhow!(
             "Refusing to overwrite the invalid repository cache at {}.",
@@ -1225,25 +1221,11 @@ pub fn ensure_session_worktree(
     }
     let owner = store.chat_worktree_owner(session_id)?;
     let dir = owner_worktree_path(project, &owner);
-    let start_ref = super::hooks::hooks()
+    let start_ref = crate::hooks::hooks()
         .demo_start_ref(&project.github_owner, &project.github_repo, &owner)
         .unwrap_or(&project.baseline_branch);
     git(Some(repo_path), &["rev-parse", "--verify", start_ref])?;
     ensure_worktree_from(repo_path, dir, start_ref, true)
-}
-
-pub(crate) fn ensure_session_worktree_in(
-    repo: &Path,
-    dir: &Path,
-    owner: &str,
-    repo_name: &str,
-    baseline_branch: &str,
-    session_id: &str,
-) -> Result<PathBuf> {
-    let start_ref = super::hooks::hooks()
-        .demo_start_ref(owner, repo_name, session_id)
-        .unwrap_or(baseline_branch);
-    ensure_worktree_from(repo, dir.to_path_buf(), start_ref, true)
 }
 
 pub fn ensure_worktree_at(repo: &Path, dir: &Path, start_ref: &str) -> Result<PathBuf> {
@@ -1583,7 +1565,7 @@ pub(crate) const NULL_DEVICE: &str = "/dev/null";
 pub(crate) const NULL_DEVICE: &str = "NUL";
 
 /// Not `NUL`: Windows git fails "unable to access 'NUL'" instead of reading it as empty.
-pub(crate) fn empty_config_file() -> PathBuf {
+pub fn empty_config_file() -> PathBuf {
     static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
         let path = system::config::config_dir().join("empty.gitconfig");

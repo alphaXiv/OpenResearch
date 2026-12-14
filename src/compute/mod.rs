@@ -34,7 +34,7 @@ impl SourceSnapshot {
         include_ray_package: bool,
     ) -> Result<Self> {
         let repo = Path::new(&project.repo_path);
-        let revision = crate::local::git::local_head_sha(repo, &experiment.branch_name)?;
+        let revision = projects::git::local_head_sha(repo, &experiment.branch_name)?;
         let dir = system::data_dir::data_dir().join("source-snapshots");
         prepare_snapshot_dir(&dir)?;
 
@@ -126,7 +126,7 @@ fn archive(repo: &Path, revision: &str, format: &str, destination: &Path) -> Res
     #[cfg(unix)]
     options.mode(0o600);
     let file = options.open(destination)?;
-    let output = crate::local::git::git_command()
+    let output = projects::git::git_command()
         .current_dir(repo)
         // Snapshots carry committed blob bytes; Git for Windows' system autocrlf would add CRs.
         .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf"])
@@ -142,7 +142,7 @@ fn archive(repo: &Path, revision: &str, format: &str, destination: &Path) -> Res
     Err(anyhow!(
         "git archive failed for {}: {}",
         revision,
-        crate::local::git::failure_detail(&output)
+        projects::git::failure_detail(&output)
     ))
 }
 

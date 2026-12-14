@@ -15,7 +15,7 @@ pub struct AgentSkill {
 
 impl AgentSkill {
     pub fn description(&self) -> String {
-        super::user_skills::parse_frontmatter(self.content)
+        crate::user_skills::parse_frontmatter(self.content)
             .map(|frontmatter| frontmatter.description)
             .unwrap_or_default()
     }

@@ -114,7 +114,7 @@ impl Command for CreateExperiment {
             .map_err(refused)?;
             let mut warnings = Vec::new();
             if project.github_enabled() {
-                if let Err(error) = local::git::spawn_branch_publication(
+                if let Err(error) = projects::git::spawn_branch_publication(
                     std::path::Path::new(&project.repo_path),
                     &experiment.branch_name,
                     &project.github_owner,
@@ -690,12 +690,12 @@ pub(super) struct DiffView {
     byte_limit: usize,
 }
 
-pub(super) fn diff_view(d: local::git::DiffPayload) -> DiffView {
+pub(super) fn diff_view(d: projects::git::DiffPayload) -> DiffView {
     DiffView {
         diff: d.diff,
         truncated: d.truncated,
         bytes_read: d.bytes_read,
-        byte_limit: local::git::MAX_DIFF_BYTES,
+        byte_limit: projects::git::MAX_DIFF_BYTES,
     }
 }
 
@@ -727,7 +727,7 @@ impl Command for RunDiff {
                 None => project.baseline_branch.clone(),
             };
             let repo = std::path::Path::new(&project.repo_path);
-            Ok(diff_view(local::git::diff_range(repo, &base, &sha)?))
+            Ok(diff_view(projects::git::diff_range(repo, &base, &sha)?))
         })
         .await
     }
@@ -756,7 +756,7 @@ impl Command for ExperimentDiff {
                 None => project.baseline_branch.clone(),
             };
             let repo = std::path::Path::new(&project.repo_path);
-            Ok(diff_view(local::git::diff_range(
+            Ok(diff_view(projects::git::diff_range(
                 repo,
                 &base,
                 &exp.branch_name,
@@ -799,7 +799,7 @@ impl Command for ExperimentCommits {
             let commits = match &exp.parent_experiment_id {
                 Some(pid) => {
                     let parent = local::resolve::resolve_experiment(&store, pid)?;
-                    local::git::list_commits_between(
+                    projects::git::list_commits_between(
                         repo,
                         &parent.branch_name,
                         &exp.branch_name,
@@ -807,14 +807,14 @@ impl Command for ExperimentCommits {
                     )?
                 }
                 None if exp.branch_name != project.baseline_branch => {
-                    local::git::list_commits_between(
+                    projects::git::list_commits_between(
                         repo,
                         &project.baseline_branch,
                         &exp.branch_name,
                         100,
                     )?
                 }
-                None => local::git::list_commits(repo, &exp.branch_name, 25)?,
+                None => projects::git::list_commits(repo, &exp.branch_name, 25)?,
             };
             Ok(CommitList {
                 commits: commits
@@ -851,7 +851,7 @@ impl Command for ExperimentCommitDiff {
             let exp = local::resolve::resolve_experiment(&store, &id)?;
             let project = local::resolve::resolve_project(&store, &exp.project_id)?;
             let repo = std::path::Path::new(&project.repo_path);
-            Ok(diff_view(local::git::commit_diff(repo, &sha)?))
+            Ok(diff_view(projects::git::commit_diff(repo, &sha)?))
         })
         .await
     }

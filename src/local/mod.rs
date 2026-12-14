@@ -1,38 +1,24 @@
 pub mod acp;
 pub mod agent_lifecycle;
 pub mod agent_profiles;
-pub mod agent_skills;
 pub(crate) mod agent_surface;
-pub mod browser_cookies;
 pub mod chat;
 pub mod claude;
 pub mod codex;
 pub mod datadir;
 pub mod demo;
 pub mod experiments;
-pub mod files;
-pub mod git;
-pub mod github;
 pub mod harness;
-pub mod hooks;
-pub mod latex;
-pub mod latex_templates;
 pub mod local_models;
 pub mod model_routes;
 pub mod native_chats;
 pub mod native_store;
 pub mod opencode;
 pub mod opencode_signin;
-pub mod overleaf;
-pub mod overleaf_credentials;
-pub mod overleaf_live;
-pub mod portable_git;
 pub mod prices;
-pub mod projects;
 pub mod remote_cleanup;
 pub mod resolve;
 pub mod share;
-pub mod skills;
 pub mod spend;
 pub mod ssh_identity;
 pub mod starter;
@@ -41,7 +27,6 @@ pub mod swarm;
 pub mod trackio;
 pub mod turns;
 pub mod usage;
-pub mod user_skills;
 
 use store::{Store, StoredRun};
 use system::error::{anyhow, Result};
@@ -51,24 +36,6 @@ pub fn local_run(store: &Store, run_id: &str) -> Result<Option<StoredRun>> {
     match store.get_run(run_id)? {
         Some(run) => Ok(store.get_local_experiment(&run.experiment_id)?.map(|_| run)),
         None => Ok(None),
-    }
-}
-
-pub fn slugify(text: &str) -> String {
-    let mut out = String::new();
-    for c in text.chars().flat_map(char::to_lowercase) {
-        if c.is_ascii_alphanumeric() {
-            out.push(c);
-        } else if !out.is_empty() && !out.ends_with('-') {
-            out.push('-');
-        }
-    }
-    let out: String = out.trim_matches('-').chars().take(48).collect();
-    let out = out.trim_matches('-').to_string();
-    if out.is_empty() {
-        "experiment".to_string()
-    } else {
-        out
     }
 }
 

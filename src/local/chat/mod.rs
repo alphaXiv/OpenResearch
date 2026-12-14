@@ -529,8 +529,8 @@ async fn prepare_project_slash_worktree(
         .filter_map(slash_skill_name)
         .any(|name| {
             matches!(
-                crate::local::user_skills::parse_selection(&name),
-                Some((_, crate::local::user_skills::SkillSelection::Project))
+                projects::user_skills::parse_selection(&name),
+                Some((_, projects::user_skills::SkillSelection::Project))
             )
         });
     if !has_project_skill || worktree.exists() {
@@ -539,7 +539,7 @@ async fn prepare_project_slash_worktree(
     let project = project.clone();
     let session_id = session_id.to_string();
     let _ = tokio::task::spawn_blocking(move || {
-        crate::local::git::ensure_session_worktree(&Store::open()?, &project, &session_id)
+        projects::git::ensure_session_worktree(&Store::open()?, &project, &session_id)
     })
     .await;
 }
@@ -563,15 +563,13 @@ fn selected_slash_skills(
         if seen.contains(&name) {
             continue;
         }
-        if let Some(skill) = crate::local::skills::CATALOG
+        if let Some(skill) = projects::skills::CATALOG
             .iter()
             .find(|skill| skill.name.eq_ignore_ascii_case(&name))
         {
-            if let Some(instructions) = crate::local::skills::instructions(
-                skill.name,
-                has_request,
-                project.github_enabled(),
-            ) {
+            if let Some(instructions) =
+                projects::skills::instructions(skill.name, has_request, project.github_enabled())
+            {
                 seen.insert(name);
                 selected.push(SelectedSlashSkill::Builtin {
                     name: skill.name,
@@ -579,7 +577,7 @@ fn selected_slash_skills(
                 });
             }
         } else if let Some(skill) =
-            crate::local::agent_skills::skills(crate::local::agent_skills::SkillSet::Local)
+            projects::agent_skills::skills(projects::agent_skills::SkillSet::Local)
                 .into_iter()
                 .find(|skill| skill.name == name)
         {
@@ -591,7 +589,7 @@ fn selected_slash_skills(
                     skill.name
                 ),
             });
-        } else if let Some(instructions) = crate::local::user_skills::instructions(
+        } else if let Some(instructions) = projects::user_skills::instructions(
             &name,
             harness,
             worktree,
@@ -962,9 +960,7 @@ impl ChatHost {
                 let worktree = project
                     .as_ref()
                     .map(|project| {
-                        crate::local::git::existing_session_worktree_path(
-                            &store, project, session_id,
-                        )
+                        projects::git::existing_session_worktree_path(&store, project, session_id)
                     })
                     .transpose()?;
                 if let (Some(project), Some(worktree)) = (&project, &worktree) {
@@ -2012,7 +2008,7 @@ impl ChatHost {
             session.active_leaf_id.as_deref(),
         )?);
         let worktree =
-            crate::local::git::existing_session_worktree_path(&store, &project, &session.id)?;
+            projects::git::existing_session_worktree_path(&store, &project, &session.id)?;
         if prepared_input.is_none() && orx.is_empty() {
             for message in &messages {
                 prepare_project_slash_worktree(&project, &message.text, &session.id, &worktree)
@@ -2600,7 +2596,7 @@ pub fn cleanup_session_worktree(project: &LocalProject, session_id: &str) {
     let project = project.clone();
     let session_id = session_id.to_string();
     tokio::task::spawn_blocking(move || {
-        crate::local::git::remove_session_worktree(&project, &session_id);
+        projects::git::remove_session_worktree(&project, &session_id);
     });
 }
 
