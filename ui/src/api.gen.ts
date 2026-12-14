@@ -39,7 +39,7 @@ export type AgentIcon = { color?: AgentIconColor; } & ({ brand: true; } | { glyp
 export type AgentIconColor = "gray" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "indigo" | "purple" | "pink";
 
 export interface AgentSpend {
-  harness: HarnessId;
+  harness: string;
   currency: string;
   dayMicros: number[];
   unpriced: number;
@@ -726,6 +726,19 @@ export interface ModelNudge {
 export interface Money {
   micros: number;
   currency: string;
+}
+
+export interface MoveOutcome {
+  path: string;
+  oldPathLeft?: string;
+}
+
+export type MovePhase = "preparing" | "copying" | "verifying" | "finalizing";
+
+export interface MoveProgress {
+  phase: MovePhase;
+  copiedBytes: number;
+  totalBytes: number;
 }
 
 export interface MovedChat {
@@ -1662,19 +1675,19 @@ export type UiEvent =
   | { event: "chat.sidebar"; data: unknown; }
   | { event: "chat.runs"; data: Record<string, never>; }
   | { event: "swarm.updated"; data: { swarmId: string; sessionId: string; projectId: string; status: string; }; }
-  | { event: "harness.auth"; data: { harness: string; authState: HarnessAuthState; }; }
+  | { event: "harness.auth"; data: { harness: HarnessId; authState: HarnessAuthState; }; }
   | { event: "harness.catalog"; data: Record<string, never>; }
   | { event: "usage.changed"; data: Record<string, never>; }
   | { event: "resync.required"; data: Record<string, never>; }
-  | { event: "datadir.move.progress"; data: unknown; }
-  | { event: "datadir.move.done"; data: unknown; }
+  | { event: "datadir.move.progress"; data: MoveProgress; }
+  | { event: "datadir.move.done"; data: MoveOutcome; }
   | { event: "datadir.move.error"; data: { error: string; }; }
   | { event: "overleaf.pulled"; data: { key: string; projectId: string; sessionId: string | null; paths: string[]; }; }
   | { event: "overleaf.live"; data: { key: string; status: OverleafLiveStatus; }; }
-  | { event: "update.status"; data: unknown; }
-  | { event: "project.updated"; data: { project: unknown; }; }
+  | { event: "update.status"; data: UpdateStatus; }
+  | { event: "project.updated"; data: { project: Project; }; }
   | { event: "files.updated"; data: { projectId: string; }; }
-  | { event: "experiment.updated"; data: { experiment: unknown; }; }
+  | { event: "experiment.updated"; data: { experiment: LocalExperiment; }; }
   | { event: "run.updated"; data: { run: unknown; }; }
   | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string; }; }
   | { event: "run.monitor"; data: unknown; }

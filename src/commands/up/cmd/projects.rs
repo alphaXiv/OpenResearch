@@ -16,7 +16,7 @@ use crate::store::Store;
 
 commands!(List, Activity, Create, Scratch, Get, Update, Delete, Open);
 
-#[derive(Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Project {
     #[serde(flatten)]

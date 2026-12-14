@@ -6088,7 +6088,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
         })
         .filter(|update| cursor.update.as_ref() != Some(update));
     if let Some(update) = &sampled_update {
-        out.push(ui_event(UiEvent::UpdateStatus(json!(update))));
+        out.push(ui_event(UiEvent::UpdateStatus(update.clone())));
     }
 
     for project in store.list_local_projects()? {
@@ -6097,7 +6097,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
                 .projects
                 .insert(project.id.clone(), project.updated_at);
             out.push(ui_event(UiEvent::ProjectUpdated {
-                project: project_json(&project),
+                project: cmd::projects::Project::of(&project),
             }));
         }
         push_experiment_events(store, &project.id, cursor, &mut out)?;
@@ -6216,9 +6216,7 @@ fn push_experiment_events(
     for exp in store.list_experiments_by_project(project_id)? {
         if cursor.experiments.get(&exp.id) != Some(&exp.updated_at) {
             cursor.experiments.insert(exp.id.clone(), exp.updated_at);
-            out.push(ui_event(UiEvent::ExperimentUpdated {
-                experiment: json!(exp),
-            }));
+            out.push(ui_event(UiEvent::ExperimentUpdated { experiment: exp }));
         }
     }
     Ok(())

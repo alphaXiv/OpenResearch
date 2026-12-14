@@ -41,6 +41,7 @@ pub(crate) enum UiEvent {
     },
     #[serde(rename = "harness.auth", rename_all = "camelCase")]
     HarnessAuth {
+        #[schemars(with = "crate::local::harness::HarnessId")]
         harness: &'static str,
         auth_state: HarnessAuthState,
     },
@@ -51,9 +52,9 @@ pub(crate) enum UiEvent {
     #[serde(rename = "resync.required")]
     ResyncRequired {},
     #[serde(rename = "datadir.move.progress")]
-    DataDirMoveProgress(Value),
+    DataDirMoveProgress(crate::local::datadir::MoveProgress),
     #[serde(rename = "datadir.move.done")]
-    DataDirMoveDone(Value),
+    DataDirMoveDone(crate::local::datadir::MoveOutcome),
     #[serde(rename = "datadir.move.error")]
     DataDirMoveError { error: String },
     #[serde(rename = "overleaf.pulled", rename_all = "camelCase")]
@@ -69,13 +70,17 @@ pub(crate) enum UiEvent {
         status: crate::local::overleaf_live::Status,
     },
     #[serde(rename = "update.status")]
-    UpdateStatus(Value),
+    UpdateStatus(crate::updates::UpdateStatus),
     #[serde(rename = "project.updated")]
-    ProjectUpdated { project: Value },
+    ProjectUpdated {
+        project: crate::commands::up::cmd::projects::Project,
+    },
     #[serde(rename = "files.updated", rename_all = "camelCase")]
     FilesUpdated { project_id: String },
     #[serde(rename = "experiment.updated")]
-    ExperimentUpdated { experiment: Value },
+    ExperimentUpdated {
+        experiment: crate::local::model::LocalExperiment,
+    },
     #[serde(rename = "run.updated")]
     RunUpdated { run: Value },
     #[serde(rename = "run.log", rename_all = "camelCase")]

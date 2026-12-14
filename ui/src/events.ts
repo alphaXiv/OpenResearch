@@ -6,50 +6,44 @@ import type {
   ChatReport,
   ChatSession,
   ContextUsage,
-  Experiment,
   HarnessId,
-  OverleafLiveStatus,
-  Project,
-  EngineHost,
   QueuedMessage,
   Run,
   SidebarCard,
   SidebarChatTotals,
-  UpdateStatus,
 } from "./api";
+import type { UiEvent } from "./api.gen";
 import type { RunMonitorEvent } from "./runMonitor/types";
 import type { SettingsSection } from "./workspaceState";
 
-export interface RunLogEvent {
-  generation?: string;
-  runId: string;
-  dataBase64: string;
-  offset: number;
-}
+type EventName = UiEvent["event"];
+type Data<E extends EventName> = Extract<UiEvent, { event: E }>["data"];
+
+export type RunLogEvent = Data<"run.log">;
 
 type LogListener = (ev: RunLogEvent) => void;
 
-type HostListener = (host: EngineHost) => void;
+type HostListener = (host: Data<"host.updated">) => void;
 export type ChatEvent =
   | { type: "runsChanged" }
   | { type: "session"; session: ChatSession }
-  | { type: "sessionDeleted"; sessionId: string }
+  | ({ type: "sessionDeleted" } & Data<"chat.session.deleted">)
   | { type: "sidebar"; cards: SidebarCard[]; totals: SidebarChatTotals }
   | { type: "message"; sessionId: string; message: ChatMessage }
-  | { type: "busy"; sessionId: string; busy: boolean }
-  | { type: "background"; sessionId: string }
+  | ({ type: "busy" } & Data<"chat.busy">)
+  | ({ type: "background" } & Data<"chat.background">)
   | { type: "usage"; sessionId: string; usage: ContextUsage | null }
   | { type: "queued"; sessionId: string; items: QueuedMessage[] }
-  | { type: "branch"; sessionId: string; activeLeafId: string | null }
+  | ({ type: "branch" } & Data<"chat.branch">)
   | { type: "report"; sessionId: string; report: ChatReport | null }
-  | { type: "swarmUpdated"; swarmId: string; sessionId: string; projectId: string; status: string }
+  | ({ type: "swarmUpdated" } & Data<"swarm.updated">)
   | { type: "reconnected" };
 
 type ChatListener = (ev: ChatEvent) => void;
 
 export interface HarnessAuthEvent {
   harness: HarnessId | "*";
-  authState: string;
+  authState: Data<"harness.auth">["authState"];
 }
 
 type HarnessAuthListener = (ev: HarnessAuthEvent) => void;
@@ -57,27 +51,27 @@ type HarnessAuthListener = (ev: HarnessAuthEvent) => void;
 type HarnessCatalogListener = () => void;
 
 export type DataDirMoveEvent =
-  | { type: "progress"; phase: string; copiedBytes: number; totalBytes: number }
-  | { type: "done"; path: string; oldPathLeft?: string }
-  | { type: "error"; error: string };
+  | ({ type: "progress" } & Data<"datadir.move.progress">)
+  | ({ type: "done" } & Data<"datadir.move.done">)
+  | ({ type: "error" } & Data<"datadir.move.error">);
 
 type DataDirMoveListener = (ev: DataDirMoveEvent) => void;
 
 export type OverleafEvent =
-  | { type: "live"; key: string; status: OverleafLiveStatus }
-  | { type: "pulled"; key: string; paths: string[] };
+  | ({ type: "live" } & Data<"overleaf.live">)
+  | ({ type: "pulled" } & Data<"overleaf.pulled">);
 
 type OverleafListener = (ev: OverleafEvent) => void;
 
-type UpdateStatusListener = (status: UpdateStatus) => void;
+type UpdateStatusListener = (status: Data<"update.status">) => void;
 type ConnectionListener = () => void;
 
 export interface OrxEventHandlers {
   onRun: (run: Run) => void;
   onRunLog?: (event: RunLogEvent) => void;
   onRunMonitor?: (event: RunMonitorEvent) => void;
-  onExperiment?: (experiment: Experiment) => void;
-  onProject?: (project: Project) => void;
+  onExperiment?: (experiment: Data<"experiment.updated">["experiment"]) => void;
+  onProject?: (project: Data<"project.updated">["project"]) => void;
   onReconnect?: () => void;
   onArtifacts?: (projectId: string) => void;
   onUsageChanged?: () => void;
@@ -241,7 +235,7 @@ export function createEvents(client: WorkspaceClient) {
     };
   }
 
-  function emitUpdateStatus(status: UpdateStatus) {
+  function emitUpdateStatus(status: Data<"update.status">) {
     updateStatusListeners.forEach((fn) => fn(status));
   }
 
@@ -316,151 +310,87 @@ export function createEvents(client: WorkspaceClient) {
           hasOpened.current = true;
           needsRepair = true;
         };
-        const parse = <T>(e: MessageEvent): T | null => {
-          try {
-            return JSON.parse(e.data as string) as T;
-          } catch {
-            return null;
-          }
+        const on = <E extends EventName>(name: E, fn: (data: Data<E>) => void) => {
+          es.addEventListener(name, (e) => {
+            let data: Data<E>;
+            try {
+              data = JSON.parse(e.data as string) as Data<E>;
+            } catch {
+              return;
+            }
+            fn(data);
+          });
         };
-        es.addEventListener("resync.required", () => {
+        on("resync.required", () => {
           ref.current.onReconnect?.();
           emitChat({ type: "reconnected" });
           emitProjectActivityEvent();
         });
-        es.addEventListener("run.updated", (e) => {
-          const d = parse<{ run: Run }>(e);
-          if (d?.run) {
-            emitProjectActivityEvent();
-            ref.current.onRun(d.run);
-          }
+        on("run.updated", (d) => {
+          emitProjectActivityEvent();
+          ref.current.onRun(d.run as Run);
         });
-        es.addEventListener("run.monitor", (e) => {
-          const d = parse<RunMonitorEvent>(e);
-          if (d?.runId) ref.current.onRunMonitor?.(d);
+        on("run.monitor", (d) => {
+          const event = d as RunMonitorEvent;
+          if (event.runId) ref.current.onRunMonitor?.(event);
         });
-        es.addEventListener("experiment.updated", (e) => {
-          const d = parse<{ experiment: Experiment }>(e);
-          if (d?.experiment) {
-            emitProjectActivityEvent();
-            ref.current.onExperiment?.(d.experiment);
-          }
+        on("experiment.updated", (d) => {
+          emitProjectActivityEvent();
+          ref.current.onExperiment?.(d.experiment);
         });
-        es.addEventListener("project.updated", (e) => {
-          const d = parse<{ project: Project }>(e);
-          if (d?.project) {
-            emitProjectActivityEvent();
-            ref.current.onProject?.(d.project);
-          }
+        on("project.updated", (d) => {
+          emitProjectActivityEvent();
+          ref.current.onProject?.(d.project);
         });
-        es.addEventListener("files.updated", (e) => {
-          const d = parse<{ projectId: string }>(e);
-          if (d?.projectId) ref.current.onArtifacts?.(d.projectId);
+        on("files.updated", (d) => ref.current.onArtifacts?.(d.projectId));
+        on("run.log", (d) => {
+          emitRunLog(d);
+          emitEntity.onRunLog(d);
         });
-        es.addEventListener("run.log", (e) => {
-          const d = parse<RunLogEvent>(e);
-          if (d?.runId) {
-            emitRunLog(d);
-            emitEntity.onRunLog(d);
-          }
+        on("host.updated", (host) => hostListeners.forEach((fn) => fn(host)));
+        on("chat.runs", () => emitChat({ type: "runsChanged" }));
+        on("chat.session", (d) => {
+          emitProjectActivityEvent();
+          emitChat({ type: "session", session: d.session as ChatSession });
         });
-        es.addEventListener("host.updated", (e) => {
-          const host = parse<EngineHost>(e);
-          if (host?.alias) hostListeners.forEach((fn) => fn(host));
+        on("chat.sidebar", (d) => {
+          const batch = d as { cards: SidebarCard[]; totals: SidebarChatTotals };
+          emitChat({ type: "sidebar", cards: batch.cards, totals: batch.totals });
         });
-        es.addEventListener("chat.runs", () => emitChat({ type: "runsChanged" }));
-        es.addEventListener("chat.session", (e) => {
-          const d = parse<{ session: ChatSession }>(e);
-          if (d?.session) {
-            emitProjectActivityEvent();
-            emitChat({ type: "session", session: d.session });
-          }
+        on("chat.session.deleted", (d) => {
+          emitProjectActivityEvent();
+          emitChat({ type: "sessionDeleted", ...d });
         });
-        es.addEventListener("chat.sidebar", (e) => {
-          const d = parse<{ cards: SidebarCard[]; totals?: SidebarChatTotals }>(e);
-          if (Array.isArray(d?.cards) && d.totals) emitChat({ type: "sidebar", cards: d.cards, totals: d.totals });
+        on("chat.message", (d) => {
+          const { sessionId, message } = d as { sessionId: string; message: ChatMessage };
+          emitProjectActivityEvent();
+          emitChat({ type: "message", sessionId, message });
         });
-        es.addEventListener("chat.session.deleted", (e) => {
-          const d = parse<{ sessionId: string }>(e);
-          if (d?.sessionId) {
-            emitProjectActivityEvent();
-            emitChat({ type: "sessionDeleted", sessionId: d.sessionId });
-          }
+        on("chat.busy", (d) => {
+          emitProjectActivityEvent();
+          emitChat({ type: "busy", ...d });
         });
-        es.addEventListener("chat.message", (e) => {
-          const d = parse<{ sessionId: string; message: ChatMessage }>(e);
-          if (d?.message) {
-            emitProjectActivityEvent();
-            emitChat({ type: "message", sessionId: d.sessionId, message: d.message });
-          }
+        on("chat.background", (d) => emitChat({ type: "background", ...d }));
+        on("chat.usage", (d) => emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage as ContextUsage | null }));
+        on("chat.queued", (d) => {
+          const { sessionId, items } = d as { sessionId: string; items: QueuedMessage[] };
+          emitChat({ type: "queued", sessionId, items });
         });
-        es.addEventListener("chat.busy", (e) => {
-          const d = parse<{ sessionId: string; busy: boolean }>(e);
-          if (d?.sessionId) {
-            emitProjectActivityEvent();
-            emitChat({ type: "busy", sessionId: d.sessionId, busy: d.busy });
-          }
+        on("chat.branch", (d) => emitChat({ type: "branch", ...d }));
+        on("chat.report", (d) => emitChat({ type: "report", sessionId: d.sessionId, report: d.report as ChatReport | null }));
+        on("swarm.updated", (d) => {
+          emitProjectActivityEvent();
+          emitChat({ type: "swarmUpdated", ...d });
         });
-        es.addEventListener("chat.background", (e) => {
-          const d = parse<{ sessionId: string }>(e);
-          if (d?.sessionId) emitChat({ type: "background", sessionId: d.sessionId });
-        });
-        es.addEventListener("chat.usage", (e) => {
-          const d = parse<{ sessionId: string; usage?: ContextUsage | null }>(e);
-          if (d?.sessionId && d.usage !== undefined) emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage });
-        });
-        es.addEventListener("chat.queued", (e) => {
-          const d = parse<{ sessionId: string; items?: QueuedMessage[] }>(e);
-          if (d?.sessionId) emitChat({ type: "queued", sessionId: d.sessionId, items: d.items ?? [] });
-        });
-        es.addEventListener("chat.branch", (e) => {
-          const d = parse<{ sessionId: string; activeLeafId: string | null }>(e);
-          if (d?.sessionId)
-            emitChat({ type: "branch", sessionId: d.sessionId, activeLeafId: d.activeLeafId ?? null });
-        });
-        es.addEventListener("chat.report", (e) => {
-          const d = parse<{ sessionId: string; report?: ChatReport | null }>(e);
-          if (d?.sessionId && d.report !== undefined) emitChat({ type: "report", sessionId: d.sessionId, report: d.report });
-        });
-        es.addEventListener("swarm.updated", (e) => {
-          const d = parse<{ swarmId: string; sessionId: string; projectId: string; status: string }>(e);
-          if (d?.swarmId) {
-            emitProjectActivityEvent();
-            emitChat({ type: "swarmUpdated", ...d });
-          }
-        });
-        es.addEventListener("harness.auth", (e) => {
-          const d = parse<HarnessAuthEvent>(e);
-          if (d?.harness && d.authState) emitHarnessAuth(d);
-        });
-        es.addEventListener("harness.catalog", () => emitHarnessCatalog());
-        es.addEventListener("usage.changed", () => ref.current.onUsageChanged?.());
-        es.addEventListener("datadir.move.progress", (e) => {
-          const d = parse<{ phase: string; copiedBytes: number; totalBytes: number }>(
-            e,
-          );
-          if (d) emitDataDirMove({ type: "progress", ...d });
-        });
-        es.addEventListener("datadir.move.done", (e) => {
-          const d = parse<{ path: string; oldPathLeft?: string }>(e);
-          if (d) emitDataDirMove({ type: "done", path: d.path, oldPathLeft: d.oldPathLeft });
-        });
-        es.addEventListener("datadir.move.error", (e) => {
-          const d = parse<{ error: string }>(e);
-          if (d) emitDataDirMove({ type: "error", error: d.error });
-        });
-        es.addEventListener("update.status", (e) => {
-          const d = parse<UpdateStatus>(e);
-          if (d) emitUpdateStatus(d);
-        });
-        es.addEventListener("overleaf.live", (e) => {
-          const d = parse<{ key: string; status?: OverleafLiveStatus }>(e);
-          if (d?.key && d.status) emitOverleaf({ type: "live", key: d.key, status: d.status });
-        });
-        es.addEventListener("overleaf.pulled", (e) => {
-          const d = parse<{ key: string; paths: string[] }>(e);
-          if (d?.key && Array.isArray(d.paths)) emitOverleaf({ type: "pulled", key: d.key, paths: d.paths });
-        });
+        on("harness.auth", (d) => emitHarnessAuth(d));
+        on("harness.catalog", () => emitHarnessCatalog());
+        on("usage.changed", () => ref.current.onUsageChanged?.());
+        on("datadir.move.progress", (d) => emitDataDirMove({ type: "progress", ...d }));
+        on("datadir.move.done", (d) => emitDataDirMove({ type: "done", ...d }));
+        on("datadir.move.error", (d) => emitDataDirMove({ type: "error", ...d }));
+        on("update.status", emitUpdateStatus);
+        on("overleaf.live", (d) => emitOverleaf({ type: "live", ...d }));
+        on("overleaf.pulled", (d) => emitOverleaf({ type: "pulled", ...d }));
       };
       connect();
       return () => {

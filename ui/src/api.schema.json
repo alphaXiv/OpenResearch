@@ -5519,7 +5519,7 @@
       "type": "object",
       "properties": {
         "harness": {
-          "$ref": "#/outputs/HarnessId"
+          "type": "string"
         },
         "currency": {
           "type": "string"
@@ -8437,6 +8437,55 @@
       "required": [
         "micros",
         "currency"
+      ]
+    },
+    "MoveOutcome": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "oldPathLeft": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "MovePhase": {
+      "type": "string",
+      "enum": [
+        "preparing",
+        "copying",
+        "verifying",
+        "finalizing"
+      ]
+    },
+    "MoveProgress": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "$ref": "#/outputs/MovePhase"
+        },
+        "copiedBytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "totalBytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "phase",
+        "copiedBytes",
+        "totalBytes"
       ]
     },
     "MovedChat": {
@@ -12705,7 +12754,7 @@
               "type": "object",
               "properties": {
                 "harness": {
-                  "type": "string"
+                  "$ref": "#/outputs/HarnessId"
                 },
                 "authState": {
                   "$ref": "#/outputs/HarnessAuthState"
@@ -12777,7 +12826,9 @@
               "type": "string",
               "const": "datadir.move.progress"
             },
-            "data": true
+            "data": {
+              "$ref": "#/outputs/MoveProgress"
+            }
           },
           "required": [
             "event",
@@ -12791,7 +12842,9 @@
               "type": "string",
               "const": "datadir.move.done"
             },
-            "data": true
+            "data": {
+              "$ref": "#/outputs/MoveOutcome"
+            }
           },
           "required": [
             "event",
@@ -12899,7 +12952,9 @@
               "type": "string",
               "const": "update.status"
             },
-            "data": true
+            "data": {
+              "$ref": "#/outputs/UpdateStatus"
+            }
           },
           "required": [
             "event",
@@ -12916,7 +12971,9 @@
             "data": {
               "type": "object",
               "properties": {
-                "project": true
+                "project": {
+                  "$ref": "#/outputs/Project"
+                }
               },
               "required": [
                 "project"
@@ -12962,7 +13019,9 @@
             "data": {
               "type": "object",
               "properties": {
-                "experiment": true
+                "experiment": {
+                  "$ref": "#/outputs/LocalExperiment"
+                }
               },
               "required": [
                 "experiment"

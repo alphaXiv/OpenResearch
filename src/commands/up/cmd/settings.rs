@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::{Command, Cx, Method};
 use crate::commands::remote_host::DashboardLock;
@@ -618,7 +618,7 @@ impl Command for MoveDataDir {
                 let is_edge = p.copied_bytes == 0 || p.copied_bytes >= p.total_bytes;
                 if is_edge || now - *guard >= 120 {
                     *guard = now;
-                    chat_for_progress.emit_event(UiEvent::DataDirMoveProgress(json!(p)));
+                    chat_for_progress.emit_event(UiEvent::DataDirMoveProgress(p));
                 }
             };
             let target_for_move = target.clone();
@@ -631,7 +631,7 @@ impl Command for MoveDataDir {
                 Ok(Ok(outcome)) => {
                     dashboard_locks.lock().unwrap().push(next_lock);
                     chat.shutdown_harnesses().await;
-                    chat.emit_event(UiEvent::DataDirMoveDone(json!(outcome)));
+                    chat.emit_event(UiEvent::DataDirMoveDone(outcome));
                     reopen.store(true, Ordering::SeqCst);
                 }
                 Ok(Err(e)) => chat.emit_event(UiEvent::DataDirMoveError {
