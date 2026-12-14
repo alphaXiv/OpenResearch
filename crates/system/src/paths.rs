@@ -158,3 +158,24 @@ pub fn copy_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
         std::os::windows::fs::symlink_file(target, destination)
     }
 }
+
+pub struct TemporaryDirectory(PathBuf);
+
+impl TemporaryDirectory {
+    pub fn new(prefix: &str) -> crate::error::Result<Self> {
+        let base = std::env::temp_dir();
+        let path = base.join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TemporaryDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

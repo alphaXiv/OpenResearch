@@ -17,6 +17,7 @@ pub mod settings;
 pub mod shell_env;
 pub mod ssh_session;
 pub mod synced_env;
+pub mod usage;
 
 use std::io::Write as _;
 use std::path::Path;

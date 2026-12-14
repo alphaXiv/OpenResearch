@@ -6,9 +6,11 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::{ffi::OsStrExt, process::CommandExt};
 
+pub use system::config::cache_root;
 use system::error::{anyhow, Result};
 pub use system::git::{command as git_command, failure_detail, run as git};
 use system::git::{local_head_sha, long_paths, ssh_command as git_ssh_command};
+pub use system::paths::TemporaryDirectory;
 
 pub const GITHUB_REMOTE: &str = "github";
 pub const INITIAL_SNAPSHOT_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
@@ -50,19 +52,6 @@ pub fn clones_root() -> PathBuf {
 
 pub fn clone_path(owner: &str, repo: &str) -> PathBuf {
     clones_root().join(owner).join(repo)
-}
-
-pub fn cache_root() -> PathBuf {
-    system::shell_env::var("ORX_CACHE_DIR")
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| system::settings::persisted_cache_dir().map(PathBuf::from))
-        .unwrap_or_else(|| {
-            system::config::home_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".cache")
-                .join("openresearch")
-        })
 }
 
 pub fn worktrees_root(project_id: &str) -> PathBuf {
@@ -210,27 +199,6 @@ pub fn common_git_dir(path: &Path) -> Result<PathBuf> {
     system::paths::canonicalize(resolved).map_err(Into::into)
 }
 
-pub struct TemporaryDirectory(PathBuf);
-
-impl TemporaryDirectory {
-    pub fn new(prefix: &str) -> Result<Self> {
-        let base = std::env::temp_dir();
-        let path = base.join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&path)?;
-        Ok(Self(path))
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TemporaryDirectory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 fn repository_git_dir(path: &Path) -> Result<PathBuf> {
     let value = PathBuf::from(git(Some(path), &["rev-parse", "--git-dir"])?);
     let resolved = if value.is_absolute() {
@@ -270,7 +238,7 @@ fn scan_git_dir(work_tree: &Path, operation: &TemporaryDirectory) -> Result<Path
     if is_repository_root(work_tree) {
         return repository_git_dir(work_tree);
     }
-    let git_dir = operation.0.join("scan.git");
+    let git_dir = operation.path().join("scan.git");
     let git_dir_arg = git_dir
         .to_str()
         .ok_or_else(|| anyhow!("Temporary Git path is not valid UTF-8."))?;
@@ -300,7 +268,7 @@ fn path_from_git_bytes(path: &[u8]) -> Result<PathBuf> {
 fn initial_snapshot(path: &Path) -> Result<InitialSnapshot> {
     let operation = TemporaryDirectory::new("orx-initial-snapshot-scan")?;
     let git_dir = scan_git_dir(path, &operation)?;
-    let index_file = operation.0.join("index");
+    let index_file = operation.path().join("index");
     git_context_bytes(path, &git_dir, &index_file, &["read-tree", "--empty"])?;
     let bytes = git_context_bytes(
         path,
@@ -637,7 +605,7 @@ fn create_initial_commit(
     excluded_paths: &[Vec<u8>],
 ) -> Result<()> {
     let operation = TemporaryDirectory::new("orx-initial-snapshot-commit")?;
-    let hooks_dir = operation.0.join("hooks");
+    let hooks_dir = operation.path().join("hooks");
     std::fs::create_dir(&hooks_dir)?;
     let index_path = repository_index_path(path)?;
     let index_backup = file_backup(&index_path)?;
