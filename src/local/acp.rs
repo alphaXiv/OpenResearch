@@ -27,7 +27,7 @@ pub fn definitions() -> Vec<Definition> {
         .unwrap_or_default()
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Preset {
     #[serde(flatten)]
@@ -246,7 +246,44 @@ pub fn remove(id: &str) -> Result<()> {
     Ok(())
 }
 
-pub async fn test_connection(definition: &Definition) -> Result<serde_json::Value> {
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TestStatus {
+    Connected,
+}
+
+pub enum AgentInfo {}
+
+impl schemars::JsonSchema for AgentInfo {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "AcpAgentInfo".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string" },
+                "title": { "type": ["string", "null"] },
+                "version": { "type": "string" },
+            },
+        })
+    }
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TestResult {
+    pub status: TestStatus,
+    #[schemars(with = "Option<AgentInfo>")]
+    pub agent_info: serde_json::Value,
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
+    pub capabilities: serde_json::Value,
+    #[schemars(with = "Option<String>", regex(pattern = "^acp:"))]
+    pub harness_id: Option<String>,
+}
+
+pub async fn test_connection(definition: &Definition) -> Result<TestResult> {
     definition.validate()?;
     let cwd = std::env::current_dir().map_err(|error| {
         system::error::anyhow!(
@@ -255,11 +292,12 @@ pub async fn test_connection(definition: &Definition) -> Result<serde_json::Valu
         )
     })?;
     let client = host::spawn_here(definition, &cwd, &definition.id).await?;
-    let result = serde_json::json!({
-        "status": "connected",
-        "agentInfo": client.initialized["agentInfo"],
-        "capabilities": client.initialized["agentCapabilities"],
-    });
+    let result = TestResult {
+        status: TestStatus::Connected,
+        agent_info: client.initialized["agentInfo"].clone(),
+        capabilities: client.initialized["agentCapabilities"].clone(),
+        harness_id: None,
+    };
     client.shutdown().await;
     Ok(result)
 }

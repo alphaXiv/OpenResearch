@@ -714,7 +714,14 @@ async fn profile(id: &str) -> Result<Profile> {
     Ok(profile)
 }
 
-pub async fn me() -> Result<Value> {
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Me {
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
+    avatar_url: Option<String>,
+}
+
+pub async fn me() -> Result<Me> {
     let Profile { user, card } = profile(&user_id().await?).await?;
 
     let photo = card
@@ -734,7 +741,9 @@ pub async fn me() -> Result<Value> {
     let avatar_url = photo
         .or_else(|| url("thumbnail"))
         .or_else(|| url("full_size"));
-    Ok(serde_json::json!({ "avatarUrl": avatar_url }))
+    Ok(Me {
+        avatar_url: avatar_url.map(str::to_owned),
+    })
 }
 
 pub async fn research_profile() -> Result<system::settings::ResearchProfile> {

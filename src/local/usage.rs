@@ -12,6 +12,7 @@ use crate::ui_event::UiEvent;
 #[derive(Debug, Clone, Default, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UsageReport {
+    #[schemars(schema_with = "system::schema::nullable::<Vec<PlanUsage>>")]
     pub plans: Option<Vec<PlanUsage>>,
     pub days: Vec<String>,
     pub agents: Vec<AgentSpend>,
@@ -24,10 +25,13 @@ pub struct UsageReport {
 #[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanUsage {
+    #[schemars(with = "system::settings::HarnessId")]
     pub harness: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub plan: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub account: Option<String>,
     pub windows: Vec<PlanWindow>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -36,6 +40,7 @@ pub struct PlanUsage {
     pub extra_usage: Option<PlanExtraUsage>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resets: Option<PlanResets>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub read_at: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<PlanError>,
@@ -64,6 +69,7 @@ pub struct PlanCredits {
 #[serde(rename_all = "camelCase")]
 pub struct PlanExtraUsage {
     pub used_micros: u64,
+    #[schemars(schema_with = "system::schema::nullable::<u64>")]
     pub limit_micros: Option<u64>,
     pub currency: String,
 }
@@ -98,6 +104,7 @@ pub enum PlanError {
 #[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSpend {
+    #[schemars(with = "system::settings::HarnessId")]
     pub harness: String,
     pub currency: String,
     pub day_micros: Vec<u64>,

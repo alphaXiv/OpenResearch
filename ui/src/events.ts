@@ -337,7 +337,7 @@ export function createEvents(client: WorkspaceClient) {
         });
         listen("experiment.updated", (d) => {
           emitProjectActivityEvent();
-          ref.current.onExperiment?.(d.experiment as LocalExperiment);
+          ref.current.onExperiment?.(d.experiment);
         });
         listen("project.updated", (d) => {
           emitProjectActivityEvent();
@@ -372,7 +372,7 @@ export function createEvents(client: WorkspaceClient) {
         });
         listen("chat.background", (d) => emitChat({ type: "background", sessionId: d.sessionId }));
         listen("chat.usage", (d) => emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage as ContextUsage | null }));
-        listen("chat.queued", (d) => emitChat({ type: "queued", sessionId: d.sessionId, items: d.items as QueuedMessage[] }));
+        listen("chat.queued", (d) => emitChat({ type: "queued", sessionId: d.sessionId, items: d.items }));
         listen("chat.branch", (d) => emitChat({ type: "branch", sessionId: d.sessionId, activeLeafId: d.activeLeafId ?? null }));
         listen("chat.report", (d) => emitChat({ type: "report", sessionId: d.sessionId, report: d.report as ChatReport | null }));
         listen("swarm.updated", (d) => {

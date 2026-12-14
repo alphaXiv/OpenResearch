@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use serde_json::Value;
 use tokio::sync::mpsc;
 
 use crate::local::harness::api::DeliveryState;
@@ -272,7 +271,7 @@ impl Turns {
             let next = self.pass_slot(&mut turns, session_id, drains, held.as_deref());
             let busy = next != SlotHolder::None;
             if let Some(mut session) = session {
-                session["busy"] = Value::Bool(busy);
+                session.busy = busy;
                 self.emit(UiEvent::ChatSession { session });
             }
             self.emit_busy(session_id, busy, delegator);

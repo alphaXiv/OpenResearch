@@ -122,39 +122,59 @@ fn read_providers(path: &Path) -> Result<BTreeMap<String, Provider>> {
     Ok(records)
 }
 
-pub fn provider_list() -> Result<Value> {
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ProviderKind {
+    Key,
+    Oauth,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProviderView {
+    id: String,
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<crate::local::agent_profiles::Icon>")]
+    icon: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    logo: Option<Value>,
+    kind: ProviderKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_ending: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    canonical: Option<String>,
+}
+
+pub fn provider_list() -> Result<Vec<ProviderView>> {
     let labels = crate::local::agent_profiles::labels()?;
-    Ok(Value::Array(
-        providers()?
-            .into_iter()
-            .map(|(id, provider)| {
-                let mut item = json!({"id": id, "name": provider.name});
-                if let Some(icon) = provider.icon {
-                    item["icon"] = icon;
-                }
-                if let Some(logo) =
-                    crate::local::agent_profiles::logo(&labels, &format!("opencode:{id}"))
-                {
-                    item["logo"] = logo;
-                }
-                match provider.credential {
-                    ProviderCredential::Key { key, canonical, .. } => {
-                        item["kind"] = json!("key");
-                        let ending: String = key
-                            .chars()
+    Ok(providers()?
+        .into_iter()
+        .map(|(id, provider)| {
+            let (kind, key_ending, canonical) = match provider.credential {
+                ProviderCredential::Key { key, canonical, .. } => (
+                    ProviderKind::Key,
+                    Some(
+                        key.chars()
                             .skip(key.chars().count().saturating_sub(4))
-                            .collect();
-                        item["keyEnding"] = json!(ending);
-                        if let Some(canonical) = canonical {
-                            item["canonical"] = json!(canonical);
-                        }
-                    }
-                    ProviderCredential::Oauth => item["kind"] = json!("oauth"),
-                }
-                item
-            })
-            .collect(),
-    ))
+                            .collect(),
+                    ),
+                    canonical,
+                ),
+                ProviderCredential::Oauth => (ProviderKind::Oauth, None, None),
+            };
+            ProviderView {
+                logo: crate::local::agent_profiles::logo(&labels, &format!("opencode:{id}")),
+                id,
+                name: provider.name,
+                icon: provider.icon,
+                kind,
+                key_ending,
+                canonical,
+            }
+        })
+        .collect())
 }
 
 pub fn configures_remote() -> bool {
@@ -381,23 +401,35 @@ pub fn read() -> Result<BTreeMap<String, Connection>> {
     }
 }
 
-pub fn list() -> Result<Value> {
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionView {
+    id: String,
+    name: String,
+    base_url: String,
+    models: BTreeMap<String, usize>,
+    has_api_key: bool,
+    #[schemars(schema_with = "system::schema::nullable::<crate::local::agent_profiles::Icon>")]
+    icon: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    logo: Option<Value>,
+}
+
+pub fn list() -> Result<Vec<ConnectionView>> {
     let labels = crate::local::agent_profiles::labels()?;
-    Ok(json!(read()?
+    Ok(read()?
         .into_iter()
-        .map(|(id, c)| {
-            let mut item = json!({
-                "id": id, "name": c.name, "baseUrl": c.base_url,
-                "models": c.models, "hasApiKey": !c.api_key.is_empty(), "icon": c.icon
-            });
-            if let Some(logo) =
-                crate::local::agent_profiles::logo(&labels, &format!("opencode:{id}"))
-            {
-                item["logo"] = logo;
-            }
-            item
+        .map(|(id, c)| ConnectionView {
+            logo: crate::local::agent_profiles::logo(&labels, &format!("opencode:{id}")),
+            id,
+            name: c.name,
+            base_url: c.base_url,
+            models: c.models,
+            has_api_key: !c.api_key.is_empty(),
+            icon: c.icon,
         })
-        .collect::<Vec<_>>()))
+        .collect())
 }
 
 fn is_remote_url(value: &str) -> bool {

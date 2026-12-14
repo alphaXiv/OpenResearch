@@ -98,6 +98,36 @@ pub enum HarnessAuthState {
     Unsupported,
 }
 
+pub enum ModelView {}
+
+impl schemars::JsonSchema for ModelView {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "HarnessModel".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let choices = generator.subschema_for::<Vec<super::options::OptionChoice>>();
+        schemars::json_schema!({
+            "type": "object",
+            "properties": {
+                "id": { "type": "string" },
+                "contextWindow": { "type": "integer" },
+                "reasoningLevels": choices,
+                "displayName": { "type": "string" },
+                "description": { "type": "string" },
+                "defaultReasoningLevel": { "type": "string" },
+                "serviceTiers": choices,
+                "imageInput": { "type": "boolean" },
+                "resolvedModel": { "type": "string" },
+                "free": { "type": "boolean" },
+                "icon": generator.subschema_for::<crate::local::agent_profiles::IconImage>(),
+                "parsed": generator.subschema_for::<crate::local::model_routes::ModelName>(),
+            },
+            "required": ["id", "parsed"],
+        })
+    }
+}
+
 #[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(remote = "Self", rename_all = "camelCase")]
 pub struct ModelInfo {

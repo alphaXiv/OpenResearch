@@ -1310,12 +1310,13 @@ fn not_found(what: &str) -> ApiError {
 
 type ApiResult = std::result::Result<Json<Value>, ApiError>;
 
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ApiRun {
     #[serde(flatten)]
     pub(crate) run: crate::plane::Run,
     project_id: String,
+    #[schemars(with = "Option<serde_json::Map<String, Value>>")]
     pub(crate) backend: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     command: Option<String>,
@@ -1328,7 +1329,17 @@ pub(crate) struct ApiRun {
     #[serde(skip_serializing_if = "Option::is_none")]
     log_collection_error: Option<String>,
     monitor: Option<Value>,
-    outcome: Option<Value>,
+    outcome: Option<RunOutcome>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+pub(crate) struct RunOutcome {
+    by: store::StopBy,
+    at: i64,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rule: Option<Value>,
 }
 
 pub(crate) fn run_host(store: &Store, run: &StoredRun) -> Result<Option<String>> {
@@ -1383,7 +1394,7 @@ impl ApiRun {
     }
 }
 
-fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
+fn run_outcome(store: &Store, run: &StoredRun) -> Option<RunOutcome> {
     if run.status != "cancelled" {
         return None;
     }
@@ -1394,14 +1405,17 @@ fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
             return None;
         }
     };
-    let mut outcome = json!({"by": stop.by, "at": stop.at, "reason": stop.reason});
-    if let Some(rule) = stop.rule {
-        outcome["rule"] = match crate::engine::rules::parse_rule(&rule) {
-            Ok(rule) => rule.shown(),
-            Err(_) => rule,
-        };
-    }
-    Some(outcome)
+    Some(RunOutcome {
+        by: stop.by,
+        at: stop.at,
+        reason: stop.reason,
+        rule: stop
+            .rule
+            .map(|rule| match crate::engine::rules::parse_rule(&rule) {
+                Ok(rule) => rule.shown(),
+                Err(_) => rule,
+            }),
+    })
 }
 
 fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Value> {
@@ -1555,7 +1569,7 @@ struct CompleteOnboarding;
 
 #[derive(Serialize, schemars::JsonSchema)]
 struct OnboardingCompletion {
-    project: Value,
+    project: ProjectView,
     selection: local::demo::DemoSelection,
 }
 
@@ -1649,7 +1663,7 @@ impl command::Command for CompleteOnboarding {
             }
         }
         Ok(OnboardingCompletion {
-            project: project_json(&completion.project),
+            project: ProjectView::of(completion.project),
             selection: completion.selection,
         })
     }
@@ -2197,7 +2211,7 @@ pub(crate) struct ProjectView {
 }
 
 impl ProjectView {
-    fn of(project: store::LocalProject) -> Self {
+    pub(crate) fn of(project: store::LocalProject) -> Self {
         let dir = projects::files::files_dir_display(&project);
         Self {
             artifacts_dir: dir.clone(),
@@ -2726,8 +2740,13 @@ struct ChatProjectReq {
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
 enum ChatProjectMove {
-    Moved { project: Value, pending: bool },
-    Pending { pending: bool },
+    Moved {
+        project: Box<ProjectView>,
+        pending: bool,
+    },
+    Pending {
+        pending: bool,
+    },
 }
 
 struct MoveChatToProject;
@@ -2761,7 +2780,7 @@ impl command::Command for MoveChatToProject {
             .map_err(bad_request)?;
         Ok(match moved {
             Some(project) => ChatProjectMove::Moved {
-                project: project_json(&project),
+                project: Box::new(ProjectView::of(project)),
                 pending: false,
             },
             None => ChatProjectMove::Pending { pending: true },
@@ -4418,11 +4437,12 @@ impl command::Command for ProjectWorkingTree {
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct WorktreeChanges {
+    #[schemars(schema_with = "system::schema::always_true")]
     exists: bool,
     branch: Option<String>,
     baseline_branch: String,
     base_sha: String,
-    files: Value,
+    files: Vec<projects::git::ChangedFile>,
     diff: runs::DiffView,
 }
 
@@ -4430,7 +4450,10 @@ struct WorktreeChanges {
 #[serde(untagged)]
 enum SessionWorktree {
     Found(Box<WorktreeChanges>),
-    Missing { exists: bool },
+    Missing {
+        #[schemars(schema_with = "system::schema::always_false")]
+        exists: bool,
+    },
 }
 
 struct ChatWorktree;
@@ -4470,7 +4493,7 @@ impl command::Command for ChatWorktree {
                 branch,
                 baseline_branch: baseline.clone(),
                 base_sha: base,
-                files: json!(files),
+                files,
                 diff: runs::diff_view(payload),
             })))
         })
@@ -8476,14 +8499,14 @@ impl command::Command for GetUiState {
     const AGENT: command::Agent = command::Agent::CLI;
     type Path = ();
     type Input = ();
-    type Output = store::StoredUiState;
+    type Output = crate::workspace_state::UiState;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         (): (),
         (): (),
-    ) -> std::result::Result<store::StoredUiState, ApiError> {
+    ) -> std::result::Result<crate::workspace_state::UiState, ApiError> {
         let state = cx.state;
         let mut preferences = Store::open()?.ui_state()?;
         if let Some(selection) = preferences.preferred_agent.as_mut() {
@@ -8501,7 +8524,7 @@ impl command::Command for GetUiState {
                 }
             }
         }
-        Ok(preferences)
+        Ok(crate::workspace_state::UiState(preferences))
     }
 }
 
@@ -8645,14 +8668,14 @@ impl command::Command for SetUiState {
     const PATH: &'static str = "/api/settings/ui-state";
     type Path = ();
     type Input = SetUiStateReq;
-    type Output = store::StoredUiState;
+    type Output = crate::workspace_state::UiState;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         (): (),
         mut req: SetUiStateReq,
-    ) -> std::result::Result<store::StoredUiState, ApiError> {
+    ) -> std::result::Result<crate::workspace_state::UiState, ApiError> {
         let state = cx.state;
         let run_banner = req
             .run_banner
@@ -8771,7 +8794,7 @@ impl command::Command for SetUiState {
         if switched {
             state.chat.emit(UiEvent::HarnessCatalog {});
         }
-        Ok(saved)
+        Ok(crate::workspace_state::UiState(saved))
     }
 }
 
@@ -9681,16 +9704,83 @@ impl command::Command for AlphaXivMe {
     const PATH: &'static str = "/api/alphaxiv/me";
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = account::alphaxiv::Me;
     type Error = ApiError;
 
-    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Value, ApiError> {
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<account::alphaxiv::Me, ApiError> {
         account::alphaxiv::me().await.map_err(alphaxiv_error)
     }
 }
 
-pub(crate) async fn alphaxiv_folders() -> std::result::Result<Value, ApiError> {
-    account::alphaxiv::folders().await.map_err(alphaxiv_error)
+#[derive(Serialize)]
+#[serde(transparent)]
+pub(crate) struct AlphaXivFolderList(Value);
+
+impl schemars::JsonSchema for AlphaXivFolderList {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "AlphaXivFolders".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "parentId": { "type": ["string", "null"] },
+                    "paperCount": { "type": "integer" },
+                },
+                "required": ["id", "name", "parentId", "paperCount"],
+            },
+        })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(transparent)]
+pub(crate) struct AlphaXivPage(Value);
+
+impl schemars::JsonSchema for AlphaXivPage {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "AlphaXivPage".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "object",
+            "properties": {
+                "papers": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "paperGroupId": { "type": "string" },
+                            "title": { "type": "string" },
+                            "authors": { "type": "array", "items": { "type": "string" } },
+                            "authorCount": { "type": "integer" },
+                            "url": { "type": "string" },
+                        },
+                        "required": ["paperGroupId", "title", "authors", "authorCount", "url"],
+                    },
+                },
+                "nextCursor": { "type": ["string", "null"] },
+            },
+            "required": ["papers", "nextCursor"],
+        })
+    }
+}
+
+pub(crate) async fn alphaxiv_folders() -> std::result::Result<AlphaXivFolderList, ApiError> {
+    account::alphaxiv::folders()
+        .await
+        .map(AlphaXivFolderList)
+        .map_err(alphaxiv_error)
 }
 
 struct AlphaXivFolders;
@@ -9701,10 +9791,14 @@ impl command::Command for AlphaXivFolders {
     const PATH: &'static str = "/api/alphaxiv/folders";
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = AlphaXivFolderList;
     type Error = ApiError;
 
-    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Value, ApiError> {
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<AlphaXivFolderList, ApiError> {
         alphaxiv_folders().await
     }
 }
@@ -9718,13 +9812,14 @@ pub(crate) struct AlphaXivPapersQuery {
 
 pub(crate) async fn alphaxiv_papers(
     query: AlphaXivPapersQuery,
-) -> std::result::Result<Value, ApiError> {
+) -> std::result::Result<AlphaXivPage, ApiError> {
     account::alphaxiv::papers(
         query.folder.as_deref(),
         query.cursor.as_deref(),
         query.search.as_deref(),
     )
     .await
+    .map(AlphaXivPage)
     .map_err(alphaxiv_error)
 }
 
@@ -9736,14 +9831,14 @@ impl command::Command for AlphaXivPapers {
     const PATH: &'static str = "/api/alphaxiv/papers";
     type Path = ();
     type Input = AlphaXivPapersQuery;
-    type Output = Value;
+    type Output = AlphaXivPage;
     type Error = ApiError;
 
     async fn handle(
         _: command::Cx,
         (): (),
         query: AlphaXivPapersQuery,
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<AlphaXivPage, ApiError> {
         alphaxiv_papers(query).await
     }
 }
@@ -10093,10 +10188,14 @@ impl command::Command for ListLocalModels {
     const AGENT: command::Agent = command::Agent::CLI;
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = Vec<local::local_models::ConnectionView>;
     type Error = OpenCodeError;
 
-    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Value, OpenCodeError> {
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<Vec<local::local_models::ConnectionView>, OpenCodeError> {
         Ok(local::local_models::list()?)
     }
 }
@@ -10267,10 +10366,14 @@ impl command::Command for ListOpenCodeProviders {
     const AGENT: command::Agent = command::Agent::CLI;
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = Vec<local::local_models::ProviderView>;
     type Error = OpenCodeError;
 
-    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Value, OpenCodeError> {
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<Vec<local::local_models::ProviderView>, OpenCodeError> {
         Ok(local::local_models::provider_list()?)
     }
 }
@@ -10449,10 +10552,14 @@ impl command::Command for ListOpenCodeIntegrations {
     const PATH: &'static str = "/api/opencode/integrations";
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = Vec<local::opencode_signin::Integration>;
     type Error = OpenCodeError;
 
-    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Value, OpenCodeError> {
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<Vec<local::opencode_signin::Integration>, OpenCodeError> {
         let binary = require_opencode().await?;
         Ok(local::opencode_signin::integrations(&binary).await?)
     }
@@ -10466,14 +10573,14 @@ impl command::Command for StartOpenCodeSignIn {
     const PATH: &'static str = "/api/opencode/sign-in";
     type Path = ();
     type Input = local::opencode_signin::SignIn;
-    type Output = Value;
+    type Output = local::opencode_signin::SignInStarted;
     type Error = OpenCodeError;
 
     async fn handle(
         cx: command::Cx,
         (): (),
         req: local::opencode_signin::SignIn,
-    ) -> std::result::Result<Value, OpenCodeError> {
+    ) -> std::result::Result<local::opencode_signin::SignInStarted, OpenCodeError> {
         let binary = require_opencode().await?;
         Ok(cx
             .state
@@ -10497,20 +10604,20 @@ impl command::Command for OpenCodeSignInStatus {
     const PATH: &'static str = "/api/opencode/sign-in/{attempt}";
     type Path = SignInPath;
     type Input = ();
-    type Output = Value;
+    type Output = local::opencode_signin::SignInStatus;
     type Error = OpenCodeError;
 
     async fn handle(
         cx: command::Cx,
         SignInPath { attempt }: SignInPath,
         (): (),
-    ) -> std::result::Result<Value, OpenCodeError> {
+    ) -> std::result::Result<local::opencode_signin::SignInStatus, OpenCodeError> {
         let status = cx
             .state
             .opencode_signins
             .status(&attempt)
             .ok_or_else(|| not_found("sign-in"))?;
-        if status["status"] == "complete" {
+        if matches!(status, local::opencode_signin::SignInStatus::Complete) {
             recheck_opencode(&cx.state).await;
         }
         Ok(status)
@@ -10817,6 +10924,112 @@ fn payload_has_ready_claude(payload: &Value) -> bool {
         == Some(true)
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct HarnessEntry(Value);
+
+impl schemars::JsonSchema for HarnessEntry {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "Harness".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let label = generator.subschema_for::<local::agent_profiles::LabelView>();
+        let strings = schemars::json_schema!({ "type": "array", "items": { "type": "string" } });
+        let found = schemars::json_schema!({
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string" },
+                    "name": { "type": "string" },
+                    "baseUrl": { "type": "string" },
+                    "npm": { "type": "string" },
+                    "env": strings,
+                    "sources": {
+                        "type": "array",
+                        "items": { "enum": ["auth", "config", "env", "catalog"] },
+                    },
+                    "configPath": { "type": "string" },
+                    "removable": { "type": "boolean" },
+                    "label": label,
+                },
+                "required": ["id", "sources", "removable"],
+            },
+        });
+        let mut properties = serde_json::json!({
+            "id": generator.subschema_for::<local::harness::HarnessId>(),
+            "profile": generator.subschema_for::<local::agent_profiles::ProfileView>(),
+            "label": label,
+            "off": { "type": "boolean" },
+            "hasChats": { "type": "boolean" },
+            "foundProviders": found,
+            "offProviders": strings,
+            "name": { "type": "string" },
+            "installed": { "type": "boolean" },
+            "installBroken": { "type": "boolean" },
+            "binPath": { "type": "string" },
+            "managed": { "type": "boolean" },
+            "version": { "type": "string" },
+            "authenticated": { "type": "boolean" },
+            "authState": generator.subschema_for::<local::harness::HarnessAuthState>(),
+            "authMethod": { "enum": ["oauth", "apiKey", "thirdParty", "local"] },
+            "authProvider": { "type": "string" },
+            "loginEligible": { "type": "boolean" },
+            "authCheckFailed": { "type": "boolean" },
+            "accountLoading": { "type": "boolean" },
+            "account": { "type": "string" },
+            "accountName": { "type": "string" },
+        });
+        let rest = serde_json::json!({
+            "org": { "type": "string" },
+            "plan": { "type": "string" },
+            "agentReady": { "type": "boolean" },
+            "agentNote": { "type": "string" },
+            "setupUrl": { "type": "string" },
+            "authEnvKey": { "type": "string" },
+            "needsConnectionAdapter": { "type": "boolean" },
+            "adapterMissing": { "type": "boolean" },
+            "logo": { "type": "string" },
+            "needsConfigRepair": { "type": "boolean" },
+            "supportsSteering": { "type": "boolean" },
+            "supportsCompaction": { "type": "boolean" },
+            "catalogPending": { "type": "boolean" },
+            "fullAccessNeedsRootConsent": { "type": "boolean" },
+            "models": {
+                "type": "array",
+                "items": generator.subschema_for::<local::harness::ModelView>(),
+            },
+            "defaultModel": { "type": "string" },
+            "options": generator.subschema_for::<local::harness::HarnessOptions>(),
+        });
+        if let (Some(properties), Value::Object(rest)) = (properties.as_object_mut(), rest) {
+            properties.extend(rest);
+        }
+        schemars::json_schema!({
+            "type": "object",
+            "properties": properties,
+            "required": [
+                "id",
+                "name",
+                "installed",
+                "installBroken",
+                "authenticated",
+                "authState",
+                "agentReady",
+                "supportsSteering",
+                "supportsCompaction",
+                "models",
+            ],
+        })
+    }
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub(crate) struct HarnessList {
+    harnesses: Vec<HarnessEntry>,
+}
+
 struct HarnessSnapshot;
 
 impl command::Command for HarnessSnapshot {
@@ -10825,18 +11038,18 @@ impl command::Command for HarnessSnapshot {
     const PATH: &'static str = "/api/harnesses/{id}/snapshot";
     type Path = EntryPath;
     type Input = ();
-    type Output = Value;
+    type Output = HarnessEntry;
     type Error = ApiError;
 
     async fn handle(
         _: command::Cx,
         EntryPath { id }: EntryPath,
         (): (),
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<HarnessEntry, ApiError> {
         let info = local::harness::detect_harness_snapshot(&id)
             .await
             .ok_or_else(|| not_found("harness"))?;
-        Ok(json!(info))
+        Ok(HarnessEntry(json!(info)))
     }
 }
 
@@ -10849,14 +11062,14 @@ impl command::Command for ListHarnesses {
     const AGENT: command::Agent = command::Agent::CLI;
     type Path = ();
     type Input = HarnessQuery;
-    type Output = Value;
+    type Output = HarnessList;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         (): (),
         q: HarnessQuery,
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<HarnessList, ApiError> {
         let mut payload = harnesses_payload(&cx.state, &q).await;
         let store = Store::open()?;
         let hidden = store.ui_state()?.hidden_agents;
@@ -10879,7 +11092,7 @@ impl command::Command for ListHarnesses {
                 );
             }
         }
-        Ok(payload)
+        Ok(serde_json::from_value(payload).map_err(system::error::Error::from)?)
     }
 }
 
@@ -11110,11 +11323,15 @@ impl command::Command for ListAcpHarnesses {
     const PATH: &'static str = "/api/harnesses/acp";
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = Vec<local::acp::Definition>;
     type Error = ApiError;
 
-    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Value, ApiError> {
-        Ok(json!(local::acp::definitions()))
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<Vec<local::acp::Definition>, ApiError> {
+        Ok(local::acp::definitions())
     }
 }
 
@@ -11126,11 +11343,15 @@ impl command::Command for ListAcpPresets {
     const PATH: &'static str = "/api/harnesses/acp/presets";
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = Vec<local::acp::Preset>;
     type Error = ApiError;
 
-    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Value, ApiError> {
-        Ok(json!(local::acp::presets()))
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<Vec<local::acp::Preset>, ApiError> {
+        Ok(local::acp::presets())
     }
 }
 
@@ -11142,18 +11363,18 @@ impl command::Command for CreateAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp";
     type Path = ();
     type Input = AcpHarnessInput;
-    type Output = Value;
+    type Output = local::acp::Definition;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         (): (),
         input: AcpHarnessInput,
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<local::acp::Definition, ApiError> {
         let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
         local::acp::save(definition.clone(), true).map_err(bad_request)?;
         *cx.state.harnesses.lock().await = None;
-        Ok(json!(definition))
+        Ok(definition)
     }
 }
 
@@ -11165,18 +11386,18 @@ impl command::Command for UpdateAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp/{id}";
     type Path = EntryPath;
     type Input = AcpHarnessInput;
-    type Output = Value;
+    type Output = local::acp::Definition;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         EntryPath { id }: EntryPath,
         input: AcpHarnessInput,
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<local::acp::Definition, ApiError> {
         let definition = input.definition(id);
         local::acp::save(definition.clone(), false).map_err(bad_request)?;
         *cx.state.harnesses.lock().await = None;
-        Ok(json!(definition))
+        Ok(definition)
     }
 }
 
@@ -11210,22 +11431,22 @@ impl command::Command for TestAcpHarness {
     const PATH: &'static str = "/api/harnesses/acp/test";
     type Path = ();
     type Input = AcpHarnessInput;
-    type Output = Value;
+    type Output = local::acp::TestResult;
     type Error = ApiError;
 
     async fn handle(
         _: command::Cx,
         (): (),
         input: AcpHarnessInput,
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<local::acp::TestResult, ApiError> {
         let definition = input.definition(format!("acp:{}", uuid::Uuid::new_v4()));
         let mut result = local::acp::test_connection(&definition)
             .await
             .map_err(bad_request)?;
-        result["harnessId"] = json!(local::acp::registered_definitions()
-            .iter()
+        result.harness_id = local::acp::registered_definitions()
+            .into_iter()
             .find(|registered| local::acp::same_launch(registered, &definition))
-            .map(|registered| &registered.id));
+            .map(|registered| registered.id);
         Ok(result)
     }
 }
@@ -11620,24 +11841,53 @@ struct SessionsQuery {
     before_id: Option<String>,
 }
 
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LastTurn {
+    state: String,
+    started_at: i64,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
+    error_kind: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
+    error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct SidebarSession {
+    #[serde(flatten)]
+    session: local::chat::ChatSessionView,
+    #[schemars(schema_with = "system::schema::nullable::<local::chat::Background>")]
+    background: Value,
+    awaiting_input: bool,
+    #[schemars(schema_with = "system::schema::nullable::<LastTurn>")]
+    last_turn: Option<LastTurn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<ApiRun>")]
+    last_run: Option<Option<ApiRun>>,
+}
+
 fn sidebar_session_json(
     store: &Store,
     session: &StoredChatSession,
     busy: bool,
     background: Option<&Value>,
     catalog: &Value,
-) -> Result<Value> {
-    let mut value = local::chat::session_json_with(Some(store), session, busy);
-    value["background"] = background.cloned().unwrap_or(Value::Null);
-    local::chat::project_model(&mut value, session, catalog);
-    value["awaitingInput"] = json!(store.chat_session_awaiting_input(&session.id, busy)?);
-    value["lastTurn"] = json!(store.latest_chat_turn(&session.id)?.map(|turn| json!({
-        "state": turn.state,
-        "startedAt": turn.created_at,
-        "errorKind": turn.error_kind,
-        "error": turn.error_message,
-    })));
-    Ok(value)
+) -> Result<SidebarSession> {
+    let mut view = local::chat::session_json_with(Some(store), session, busy);
+    local::chat::project_model(&mut view, session, catalog);
+    Ok(SidebarSession {
+        session: view,
+        background: background.cloned().unwrap_or(Value::Null),
+        awaiting_input: store.chat_session_awaiting_input(&session.id, busy)?,
+        last_turn: store.latest_chat_turn(&session.id)?.map(|turn| LastTurn {
+            state: turn.state,
+            started_at: turn.created_at,
+            error_kind: turn.error_kind,
+            error: turn.error_message,
+        }),
+        last_run: None,
+    })
 }
 
 fn sidebar_row_json(
@@ -11646,10 +11896,10 @@ fn sidebar_row_json(
     busy: bool,
     background: Option<&Value>,
     catalog: &Value,
-) -> Result<Value> {
-    let mut value = sidebar_session_json(store, session, busy, background, catalog)?;
-    value["lastRun"] = last_run_json(store, &session.id)?;
-    Ok(value)
+) -> Result<SidebarSession> {
+    let mut row = sidebar_session_json(store, session, busy, background, catalog)?;
+    row.last_run = Some(last_run_json(store, &session.id)?);
+    Ok(row)
 }
 
 fn sidebar_totals(store: &Store) -> Result<crate::ui_event::SidebarTotals> {
@@ -11661,7 +11911,7 @@ fn sidebar_totals(store: &Store) -> Result<crate::ui_event::SidebarTotals> {
 
 fn sidebar_change(event: &UiEvent) -> Option<String> {
     match event {
-        UiEvent::ChatSession { session } => session["id"].as_str().map(str::to_owned),
+        UiEvent::ChatSession { session } => Some(session.id.clone()),
         UiEvent::ChatSessionDeleted { session_id }
         | UiEvent::ChatBusy { session_id, .. }
         | UiEvent::ChatBackground { session_id }
@@ -11819,18 +12069,18 @@ async fn publish_sidebar_rows(
     }
 }
 
-fn last_run_json(store: &Store, session_id: &str) -> Result<Value> {
+fn last_run_json(store: &Store, session_id: &str) -> Result<Option<ApiRun>> {
     let Some(run) = store.latest_chat_run(session_id)? else {
-        return Ok(Value::Null);
+        return Ok(None);
     };
     Ok(match ApiRun::new(store, &run) {
-        Ok(run) => json!(run),
+        Ok(run) => Some(run),
         Err(error) => {
             eprintln!(
                 "orx up: could not show run {} on chat {session_id}'s card: {error:#}",
                 run.id
             );
-            Value::Null
+            None
         }
     })
 }
@@ -11839,8 +12089,8 @@ fn last_run_json(store: &Store, session_id: &str) -> Result<Value> {
 #[serde(rename_all = "camelCase")]
 struct ChatActiveRun {
     session_id: String,
-    #[schemars(with = "Value")]
     run: ApiRun,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     experiment_name: Option<String>,
 }
 
@@ -11879,49 +12129,76 @@ impl command::Command for ChatActiveRuns {
     }
 }
 
-fn chat_shown_runs_json(store: &Store) -> Result<Value> {
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct ChatShownRun {
+    session_id: String,
+    run: ApiRun,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
+    experiment_name: Option<String>,
+    experiment_slug: String,
+    run_no: i64,
+    run_count: i64,
+    #[schemars(schema_with = "system::schema::nullable::<crate::engine::watch::ChatWatchSummary>")]
+    watch: Option<crate::engine::watch::ChatWatchSummary>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct ChatShownRunList {
+    runs: Vec<ChatShownRun>,
+    failed_sessions: std::collections::BTreeSet<String>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+enum ShownRuns {
+    Runs(Vec<ChatShownRun>),
+    WithFailures(ChatShownRunList),
+}
+
+fn chat_shown_runs_json(store: &Store) -> Result<ChatShownRunList> {
     let mut failed_sessions = std::collections::BTreeSet::new();
-    let rows = store
-        .chat_shown_runs()?
-        .into_iter()
-        .filter_map(|item| {
-            let run = match ApiRun::new(store, &item.run) {
-                Ok(run) => run,
-                Err(error) => {
-                    eprintln!(
-                        "orx up: could not show run {} above the composer: {error:#}",
-                        item.run.id
-                    );
-                    failed_sessions.insert(item.session_id);
-                    return None;
-                }
-            };
-            Some(json!({
-                "sessionId": item.session_id,
-                "run": run,
-                "experimentName": item.experiment_name,
-                "experimentSlug": item.experiment_slug,
-                "runNo": item.run_no,
-                "runCount": item.run_count,
-            }))
-        })
-        .collect::<Vec<_>>();
     let mut watched = std::collections::HashMap::new();
-    let mut rows = rows;
-    for row in &mut rows {
-        let Some(chat) = row["sessionId"].as_str().map(str::to_owned) else {
-            continue;
+    let mut runs = Vec::new();
+    for item in store.chat_shown_runs()? {
+        let run = match ApiRun::new(store, &item.run) {
+            Ok(run) => run,
+            Err(error) => {
+                eprintln!(
+                    "orx up: could not show run {} above the composer: {error:#}",
+                    item.run.id
+                );
+                failed_sessions.insert(item.session_id);
+                continue;
+            }
         };
-        if !watched.contains_key(&chat) {
-            let watch = crate::engine::watch::chat_summary(store, &chat).unwrap_or_else(|error| {
-                eprintln!("orx up: could not read chat {chat}'s watcher summary: {error:#}");
-                Value::Null
-            });
-            watched.insert(chat.clone(), watch);
-        }
-        row["watch"] = watched[&chat].clone();
+        runs.push(ChatShownRun {
+            session_id: item.session_id,
+            run,
+            experiment_name: item.experiment_name,
+            experiment_slug: item.experiment_slug,
+            run_no: item.run_no,
+            run_count: item.run_count,
+            watch: None,
+        });
     }
-    Ok(json!({ "runs": rows, "failedSessions": failed_sessions }))
+    for row in &mut runs {
+        let watch = watched.entry(row.session_id.clone()).or_insert_with(|| {
+            crate::engine::watch::chat_summary(store, &row.session_id).unwrap_or_else(|error| {
+                eprintln!(
+                    "orx up: could not read chat {}'s watcher summary: {error:#}",
+                    row.session_id
+                );
+                None
+            })
+        });
+        row.watch = watch.clone();
+    }
+    Ok(ChatShownRunList {
+        runs,
+        failed_sessions,
+    })
 }
 
 #[derive(Default, Deserialize, schemars::JsonSchema)]
@@ -11939,20 +12216,20 @@ impl command::Command for ChatShownRuns {
     const PATH: &'static str = "/api/chat/shown-runs";
     type Path = ();
     type Input = ChatShownRunsQuery;
-    type Output = Value;
+    type Output = ShownRuns;
     type Error = ApiError;
 
     async fn handle(
         _: command::Cx,
         (): (),
         query: ChatShownRunsQuery,
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<ShownRuns, ApiError> {
         blocking_api(move || {
-            let mut projection = chat_shown_runs_json(&Store::open()?)?;
+            let projection = chat_shown_runs_json(&Store::open()?)?;
             Ok(if query.include_failures {
-                projection
+                ShownRuns::WithFailures(projection)
             } else {
-                projection["runs"].take()
+                ShownRuns::Runs(projection.runs)
             })
         })
         .await
@@ -12014,7 +12291,7 @@ pub(crate) struct SessionPath {
 
 #[derive(Serialize, schemars::JsonSchema)]
 struct SessionReply {
-    session: Value,
+    session: local::chat::ChatSessionView,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -12028,13 +12305,14 @@ struct SidebarCursor {
 #[serde(untagged)]
 enum ChatSessionList {
     Sidebar {
-        sessions: Vec<Value>,
+        sessions: Vec<SidebarSession>,
+        #[schemars(schema_with = "system::schema::nullable::<SidebarCursor>")]
         next: Option<SidebarCursor>,
         total: i64,
         totals: crate::ui_event::SidebarTotals,
     },
     Sessions {
-        sessions: Vec<Value>,
+        sessions: Vec<SidebarSession>,
     },
 }
 
@@ -12093,7 +12371,7 @@ impl command::Command for ListChatSessions {
                     }
                 }
             }
-            let sessions: Vec<Value> = sessions
+            let sessions: Vec<SidebarSession> = sessions
                 .iter()
                 .map(|session| {
                     sidebar_row_json(
@@ -12119,7 +12397,7 @@ impl command::Command for ListChatSessions {
         };
         let busy = state.chat.turns.busy_sessions().await;
         let background = state.chat.waiting_on().await?;
-        let sessions: Vec<Value> = sessions
+        let sessions: Vec<SidebarSession> = sessions
             .iter()
             .map(|s| {
                 sidebar_session_json(
@@ -12264,7 +12542,7 @@ fn new_chat_settings(
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChatSessionDetail {
-    session: Value,
+    session: local::chat::ChatSessionView,
     pub(crate) reported_model: Option<String>,
 }
 
@@ -12312,14 +12590,14 @@ impl command::Command for ChatReport {
     const PATH: &'static str = "/api/chat/sessions/{id}/report";
     type Path = SessionPath;
     type Input = ();
-    type Output = Value;
+    type Output = Option<crate::engine::watch::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         _: command::Cx,
         SessionPath { id }: SessionPath,
         (): (),
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<Option<crate::engine::watch::report::ReportView>, ApiError> {
         blocking_api(move || {
             let store = Store::open()?;
             store
@@ -12339,14 +12617,14 @@ impl command::Command for RefreshChatReport {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/refresh";
     type Path = SessionPath;
     type Input = ();
-    type Output = Value;
+    type Output = Option<crate::engine::watch::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         (): (),
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<Option<crate::engine::watch::report::ReportView>, ApiError> {
         let state = cx.state;
         blocking_api(move || {
             let store = Store::open()?;
@@ -12373,14 +12651,14 @@ impl command::Command for MarkChatReportRead {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/read";
     type Path = SessionPath;
     type Input = ReportReadReq;
-    type Output = Value;
+    type Output = Option<crate::engine::watch::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         req: ReportReadReq,
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<Option<crate::engine::watch::report::ReportView>, ApiError> {
         let state = cx.state;
         blocking_api(move || {
             let store = Store::open()?;
@@ -12407,14 +12685,14 @@ impl command::Command for SetChatReportEnabled {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/enabled";
     type Path = SessionPath;
     type Input = ReportEnabledReq;
-    type Output = Value;
+    type Output = Option<crate::engine::watch::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         req: ReportEnabledReq,
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<Option<crate::engine::watch::report::ReportView>, ApiError> {
         let state = cx.state;
         blocking_api(move || {
             let store = Store::open()?;
@@ -12430,6 +12708,7 @@ impl command::Command for SetChatReportEnabled {
 
 #[derive(Serialize, schemars::JsonSchema)]
 struct ReportRoute {
+    #[schemars(with = "system::settings::HarnessId")]
     harness: String,
     profile: Option<String>,
     model: String,
@@ -12505,14 +12784,14 @@ impl command::Command for SetChatReportModel {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/model";
     type Path = SessionPath;
     type Input = ReportModelReq;
-    type Output = Value;
+    type Output = Option<crate::engine::watch::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         req: ReportModelReq,
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<Option<crate::engine::watch::report::ReportView>, ApiError> {
         let state = cx.state;
         let pick = match (req.same, req.harness, req.model) {
             (true, None, None) => None,
@@ -12551,10 +12830,21 @@ impl command::Command for SetChatReportModel {
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct SessionExperimentRow {
-    #[schemars(with = "Value")]
     experiment: store::LocalExperiment,
     project_name: String,
-    current_run: Option<Value>,
+    #[schemars(schema_with = "system::schema::nullable::<SessionCurrentRun>")]
+    current_run: Option<SessionCurrentRun>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct SessionCurrentRun {
+    #[serde(flatten)]
+    run: ApiRun,
+    cancel_requested: bool,
+    #[serde(skip_serializing_if = "Option::is_some")]
+    #[schemars(skip)]
+    ended_at: Option<i64>,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -12589,10 +12879,11 @@ impl command::Command for ChatSessionExperiments {
                 let current_run = row
                     .current_run
                     .map(|run| {
-                        let mut value = serde_json::to_value(ApiRun::new(&store, &run)?)?;
-                        value["cancelRequested"] = json!(run.cancel_requested);
-                        value["endedAt"] = json!(run.ended_at);
-                        Ok::<_, system::error::Error>(value)
+                        Ok::<_, system::error::Error>(SessionCurrentRun {
+                            run: ApiRun::new(&store, &run)?,
+                            cancel_requested: run.cancel_requested,
+                            ended_at: run.ended_at,
+                        })
                     })
                     .transpose()?;
 
@@ -12745,6 +13036,7 @@ impl command::Command for CreateChatSession {
 #[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct NativeChatView {
+    #[schemars(with = "system::settings::HarnessId")]
     harness: &'static str,
     native_id: String,
     title: Option<String>,
@@ -13002,14 +13294,14 @@ impl command::Command for SetChatConfiguration {
     const PATH: &'static str = "/api/chat/sessions/{id}/configuration";
     type Path = SessionPath;
     type Input = NativeConfigurationInput;
-    type Output = Value;
+    type Output = local::chat::ChatSessionView;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         input: NativeConfigurationInput,
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<local::chat::ChatSessionView, ApiError> {
         let state = cx.state;
         reject_if_moving(&state)?;
         let store = Store::open()?;
@@ -13278,6 +13570,7 @@ struct CitedMessage {
     project_id: Option<String>,
     session_id: String,
     message_id: String,
+    #[schemars(with = "Option<system::settings::HarnessId>")]
     harness: Option<String>,
     preview: String,
 }
@@ -13337,6 +13630,7 @@ impl command::Command for CitedChatMessage {
 #[serde(rename_all = "camelCase")]
 struct ChatMessages {
     messages: Vec<local::harness::api::WireMessage>,
+    #[schemars(with = "Vec<local::chat::QueuedItem>")]
     queued: Vec<Value>,
     active_leaf_id: Option<String>,
 }
@@ -14007,14 +14301,14 @@ impl command::Command for StopAndArchiveChat {
     const PATH: &'static str = "/api/chat/sessions/{id}/stop-and-archive";
     type Path = SessionPath;
     type Input = ();
-    type Output = Value;
+    type Output = local::chat::ChatSessionView;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         (): (),
-    ) -> std::result::Result<Value, ApiError> {
+    ) -> std::result::Result<local::chat::ChatSessionView, ApiError> {
         let state = cx.state;
         reject_if_moving(&state)?;
         let chat = state.chat;
@@ -14612,7 +14906,7 @@ fn push_chat_run_events(
     cursor: &mut EventCursor,
     out: &mut Vec<UiEvent>,
 ) -> Result<()> {
-    let shown_runs = chat_shown_runs_json(store)?;
+    let shown_runs = serde_json::to_value(chat_shown_runs_json(store)?)?;
     if cursor.chat_shown_runs.as_ref() != Some(&shown_runs) {
         out.push(UiEvent::ChatRuns {});
         cursor.chat_shown_runs = Some(shown_runs);
@@ -14642,7 +14936,7 @@ fn run_events(
                 return Ok(Vec::new());
             };
             return Ok(vec![UiEvent::RunUpdated {
-                run: json!(ApiRun::new(store, &run)?),
+                run: ApiRun::new(store, &run)?,
             }]);
         }
         Some(RunEvent::Grew { .. } | RunEvent::Notices { .. } | RunEvent::FlagReview { .. }) => {
@@ -14678,7 +14972,7 @@ fn run_events(
             cursor.followed.remove(&run.id);
         }
         out.push(UiEvent::RunUpdated {
-            run: json!(ApiRun::new(store, &run)?),
+            run: ApiRun::new(store, &run)?,
         });
     }
     push_chat_run_events(store, cursor, &mut out)?;
@@ -14694,9 +14988,7 @@ fn push_experiment_events(
     for exp in store.list_experiments_by_project(project_id)? {
         if cursor.experiments.get(&exp.id) != Some(&exp.updated_at) {
             cursor.experiments.insert(exp.id.clone(), exp.updated_at);
-            out.push(UiEvent::ExperimentUpdated {
-                experiment: json!(exp),
-            });
+            out.push(UiEvent::ExperimentUpdated { experiment: exp });
         }
     }
     Ok(())

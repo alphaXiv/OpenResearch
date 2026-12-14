@@ -43,7 +43,7 @@ pub(crate) trait Commands: Send + Sync {
         reason: &str,
         stop: Option<&store::StopContext>,
     ) -> Result<()>;
-    async fn cleanup(&self, run: &WatchedRun) -> Result<Value>;
+    async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck>;
     async fn compute(
         &self,
         action: ComputeAction,
@@ -330,10 +330,10 @@ impl Command for Look {
     const PATH: &'static str = "/api/runs/{id}/look";
     type Path = RunPath;
     type Input = ();
-    type Output = Value;
+    type Output = crate::engine::watch::LookStarted;
     type Error = RunError;
 
-    fn status(_: &Value) -> StatusCode {
+    fn status(_: &Self::Output) -> StatusCode {
         StatusCode::ACCEPTED
     }
 
@@ -341,7 +341,7 @@ impl Command for Look {
         _: Cx,
         RunPath { id }: RunPath,
         (): (),
-    ) -> std::result::Result<Value, RunError> {
+    ) -> std::result::Result<Self::Output, RunError> {
         use crate::engine::watch::LookNow;
         let api = installed()?.clone();
         tokio::task::spawn_blocking(move || {
@@ -1516,10 +1516,10 @@ impl Command for Cleanup {
     const PATH: &'static str = "/api/runs/{id}/cleanup";
     type Path = RunPath;
     type Input = ();
-    type Output = Value;
+    type Output = CleanedUp;
     type Error = ApiError;
 
-    async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<Value> {
+    async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> ApiResult<CleanedUp> {
         let api = installed()?;
         let run = api.run(&id)?;
         if !store::is_terminal_status(&run.status) {
@@ -1545,7 +1545,23 @@ impl Command for Cleanup {
                 ),
             ));
         }
-        Ok(api.commands.cleanup(&WatchedRun { id, handle }).await?)
+        Ok(CleanedUp(
+            api.commands.cleanup(&WatchedRun { id, handle }).await?,
+        ))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct CleanedUp(orx_host_proto::CleanupAck);
+
+impl JsonSchema for CleanedUp {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "CleanupAck".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "enum": ["accepted", "nothing_lingering"] })
     }
 }
 
@@ -1594,14 +1610,14 @@ impl Command for Compute {
     const AGENT: Agent = Agent::CLI;
     type Path = ComputeActionPath;
     type Input = ComputeArgs;
-    type Output = Value;
+    type Output = ComputeCheck;
     type Error = ApiError;
 
     async fn handle(
         _: Cx,
         ComputeActionPath { action }: ComputeActionPath,
         mut args: ComputeArgs,
-    ) -> ApiResult<Value> {
+    ) -> ApiResult<ComputeCheck> {
         let action = match action.as_str() {
             "connect" => ComputeAction::Connect,
             "test" => ComputeAction::Test,
@@ -1649,7 +1665,30 @@ impl Command for Compute {
         api.commands
             .compute(action, args, prompt)
             .await
+            .map(ComputeCheck)
             .map_err(super::bad_request)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct ComputeCheck(pub(crate) Value);
+
+impl JsonSchema for ComputeCheck {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ComputeCheck".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "object",
+            "properties": {
+                "ready": { "type": "boolean" },
+                "error": { "type": "string" },
+            },
+            "required": ["ready"],
+            "additionalProperties": true,
+        })
     }
 }
 
@@ -2237,14 +2276,14 @@ impl Command for RunLog {
     const AGENT: Agent = Agent::CLI;
     type Path = RunPath;
     type Input = LogQuery;
-    type Output = Value;
+    type Output = RunLogPage;
     type Error = RunError;
 
     async fn handle(
         _: Cx,
         RunPath { id }: RunPath,
         query: LogQuery,
-    ) -> std::result::Result<Value, RunError> {
+    ) -> std::result::Result<RunLogPage, RunError> {
         let api = installed()?;
         let expected = query
             .ident
@@ -2258,16 +2297,78 @@ impl Command for RunLog {
         let page = read_log(api, &id, range, expected)
             .await?
             .map_err(RunError::Unavailable)?;
-        let mut value = serde_json::to_value(&page).map_err(system::error::Error::from)?;
-        if let LogPage::Data { ident, .. } = &page {
-            let kept: Vec<_> = kept_log(&api.data_dir, &id)?
-                .iter()
-                .filter(|range| range.ident == *ident)
-                .map(|range| [range.offset, range.offset + range.len])
-                .collect();
-            value["kept"] = json!(kept);
-        }
-        Ok(value)
+        let kept = match &page {
+            LogPage::Data { ident, .. } => Some(
+                kept_log(&api.data_dir, &id)?
+                    .iter()
+                    .filter(|range| range.ident == *ident)
+                    .map(|range| [range.offset, range.offset + range.len])
+                    .collect(),
+            ),
+            LogPage::Reset { .. } => None,
+        };
+        Ok(RunLogPage { page, kept })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(crate) struct RunLogPage {
+    #[serde(flatten)]
+    pub(crate) page: LogPage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kept: Option<Vec<[u64; 2]>>,
+}
+
+impl JsonSchema for RunLogPage {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "RunLogPage".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let offset = schemars::json_schema!({ "type": "integer", "minimum": 0 });
+        let range = schemars::json_schema!({
+            "type": "array",
+            "prefixItems": [offset, offset],
+            "minItems": 2,
+            "maxItems": 2,
+        });
+        schemars::json_schema!({
+            "oneOf": [
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": { "const": "data" },
+                        "len": { "type": ["integer", "null"], "minimum": 0 },
+                        "ident": { "type": "string" },
+                        "start": { "type": "integer", "minimum": 0 },
+                        "data": { "type": "string" },
+                        "eof": { "type": "boolean" },
+                        "kept": { "type": "array", "items": range },
+                    },
+                    "required": ["kind", "len", "ident", "start", "data", "eof", "kept"],
+                },
+                {
+                    "type": "object",
+                    "properties": {
+                        "kind": { "const": "reset" },
+                        "info": {
+                            "oneOf": [
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "ident": { "type": "string" },
+                                        "len": { "type": "integer", "minimum": 0 },
+                                    },
+                                    "required": ["ident", "len"],
+                                },
+                                { "type": "null" },
+                            ],
+                        },
+                    },
+                    "required": ["kind", "info"],
+                },
+            ],
+        })
     }
 }
 

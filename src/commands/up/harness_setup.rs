@@ -39,17 +39,71 @@ fn update_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
 
 pub(super) struct SetupCommands;
 
+#[derive(serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct SetupCommand {
+    install: &'static str,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
+    install_url: Option<String>,
+    managed_from: String,
+    login: &'static str,
+    update: &'static str,
+    requires_npm: bool,
+}
+
+impl SetupCommand {
+    fn managed(managed_from: String, login: &'static str, update: &'static str) -> Self {
+        Self {
+            install: "",
+            install_url: None,
+            managed_from,
+            login,
+            update,
+            requires_npm: false,
+        }
+    }
+}
+
+pub(super) struct SetupCommandMap(Vec<(String, SetupCommand)>);
+
+impl serde::Serialize for SetupCommandMap {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_map(self.0.iter().map(|(id, command)| (id, command)))
+    }
+}
+
+impl schemars::JsonSchema for SetupCommandMap {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SetupCommandMap".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        generator.subschema_for::<std::collections::BTreeMap<String, SetupCommand>>()
+    }
+}
+
 impl command::Command for SetupCommands {
     const NAME: &'static str = "harnesses.setup.commands";
     const METHOD: Option<Method> = Some(Method::GET);
     const PATH: &'static str = "/api/harnesses/setup/commands";
     type Path = ();
     type Input = ();
-    type Output = Value;
+    type Output = SetupCommandMap;
     type Error = ApiError;
 
-    async fn handle(_: command::Cx, (): (), (): ()) -> Result<Value, ApiError> {
-        let mut result = serde_json::Map::new();
+    async fn handle(_: command::Cx, (): (), (): ()) -> Result<SetupCommandMap, ApiError> {
+        let mut result: Vec<(String, SetupCommand)> = Vec::new();
+        let mut insert = |id: String, command: SetupCommand| match result
+            .iter_mut()
+            .find(|(known, _)| *known == id)
+        {
+            Some(slot) => slot.1 = command,
+            None => result.push((id, command)),
+        };
         for harness in crate::telemetry::harness::IDS {
             let Some(host) = managed::source(harness).filter(|_| managed::supported(harness))
             else {
@@ -61,15 +115,18 @@ impl command::Command for SetupCommands {
             let update = update_command(harness)
                 .map(|(label, _)| label)
                 .unwrap_or_default();
-            result.insert(harness.into(), json!({"install":"", "installUrl":null, "managedFrom":host, "login":login, "update":update, "requiresNpm":false}));
+            insert(
+                harness.to_string(),
+                SetupCommand::managed(host.to_string(), login, update),
+            );
         }
         for preset in crate::local::acp::presets() {
             let id = preset.launch.id;
             if let Some(host) = managed::source(&id).filter(|_| managed::supported(&id)) {
-                result.insert(id, json!({"install":"", "installUrl":null, "managedFrom":host, "login":"", "update":"", "requiresNpm":false}));
+                insert(id, SetupCommand::managed(host.to_string(), "", ""));
             }
         }
-        Ok(Value::Object(result))
+        Ok(SetupCommandMap(result))
     }
 }
 

@@ -383,17 +383,24 @@ pub(crate) fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<
     Ok(watching)
 }
 
-pub(crate) fn needs_model(store: &Store, chat: &StoredChatSession) -> Result<Value> {
+#[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct NeedsModel {
+    same: bool,
+}
+
+pub(crate) fn needs_model(store: &Store, chat: &StoredChatSession) -> Result<Option<NeedsModel>> {
     if !matches!(
         watching_model(store, chat)?,
         Watching::NeedsPick | Watching::Unavailable(_)
     ) {
-        return Ok(Value::Null);
+        return Ok(None);
     }
     let routes = known_routes()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    Ok(json!({"same": own_route(chat, routes.as_deref()).is_ok()}))
+    Ok(Some(NeedsModel {
+        same: own_route(chat, routes.as_deref()).is_ok(),
+    }))
 }
 
 pub(crate) fn check_pick(
@@ -2026,7 +2033,10 @@ fn chat_min_gap<'a>(store: &Store, runs: impl IntoIterator<Item = &'a StoredRun>
     Ok(gap)
 }
 
-pub(crate) fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<Value, LookNow> {
+pub(crate) fn look_now(
+    store: &Store,
+    run: &StoredRun,
+) -> std::result::Result<LookStarted, LookNow> {
     let (chat, watching) = match owner(store, run).map_err(LookNow::Failed)? {
         Ok(found) => found,
         Err(watching) => return Err(LookNow::NotWatched(not_watched(&watching))),
@@ -2066,14 +2076,21 @@ pub(crate) fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<Va
         .chat_watch_looks(&chat.id, now - min_gap)
         .map_err(LookNow::Failed)?;
     for look in &looks {
-        if matches!(look.state.as_str(), "prepared" | "sent")
-            && store
-                .watch_look_runs(look.id)
-                .map_err(LookNow::Failed)?
-                .iter()
-                .any(|row| row.run_id == run.id)
+        let state = match look.state.as_str() {
+            "prepared" => LookState::Prepared,
+            "sent" => LookState::Sent,
+            _ => continue,
+        };
+        if store
+            .watch_look_runs(look.id)
+            .map_err(LookNow::Failed)?
+            .iter()
+            .any(|row| row.run_id == run.id)
         {
-            return Ok(json!({"lookId": look.id, "state": look.state}));
+            return Ok(LookStarted {
+                look_id: look.id,
+                state,
+            });
         }
     }
     if let Some(floor) = looks
@@ -2089,7 +2106,24 @@ pub(crate) fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<Va
         .map_err(LookNow::Failed)?;
     tx.commit().map_err(LookNow::Failed)?;
     wake().notify_one();
-    Ok(json!({"lookId": id, "state": "prepared"}))
+    Ok(LookStarted {
+        look_id: id,
+        state: LookState::Prepared,
+    })
+}
+
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum LookState {
+    Prepared,
+    Sent,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LookStarted {
+    look_id: i64,
+    state: LookState,
 }
 
 pub(crate) enum LookNow {
@@ -3351,26 +3385,44 @@ fn far_worse(vs: &Value, spec: &Value) -> bool {
     }
 }
 
-pub(crate) fn chat_summary(store: &Store, chat: &str) -> Result<Value> {
+#[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct SummaryTemplate {
+    template: String,
+}
+
+#[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChatWatchSummary {
+    look_id: String,
+    at: i64,
+    run_ids: Vec<String>,
+    #[schemars(with = "std::collections::BTreeMap<String, String>")]
+    keys: Map<String, Value>,
+    #[schemars(schema_with = "system::schema::nullable::<SummaryTemplate>")]
+    summary: Option<SummaryTemplate>,
+}
+
+pub(crate) fn chat_summary(store: &Store, chat: &str) -> Result<Option<ChatWatchSummary>> {
     let Some(look) = store
         .chat_watch_looks(chat, 0)?
         .into_iter()
         .rev()
         .find(|look| look.state == "done")
     else {
-        return Ok(Value::Null);
+        return Ok(None);
     };
     let runs = store.watch_look_runs(look.id)?;
-    let keys: Map<String, Value> = runs
-        .iter()
-        .map(|row| (row.key.clone(), json!(row.run_id)))
-        .collect();
-    Ok(json!({
-        "lookId": look.id.to_string(),
-        "at": look.done_at.unwrap_or(look.created_at),
-        "runIds": runs.iter().map(|row| row.run_id.clone()).collect::<Vec<_>>(),
-        "keys": keys,
-        "summary": look.summary_template.map(|template| json!({"template": template})),
+    Ok(Some(ChatWatchSummary {
+        look_id: look.id.to_string(),
+        at: look.done_at.unwrap_or(look.created_at),
+        run_ids: runs.iter().map(|row| row.run_id.clone()).collect(),
+        keys: runs
+            .iter()
+            .map(|row| (row.key.clone(), json!(row.run_id)))
+            .collect(),
+        summary: look
+            .summary_template
+            .map(|template| SummaryTemplate { template }),
     }))
 }
 

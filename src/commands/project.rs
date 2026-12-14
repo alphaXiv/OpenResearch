@@ -36,7 +36,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                 project,
                 mut experiments,
             } = invoke::<ListExperiments>(&at(&project_id), &()).await?;
-            let project: LocalProject = serde_json::from_value(project)?;
+            let project = project.project;
             let id = &project.id;
             println!("{} (local)", project.name);
             println!("  id:      {id}");

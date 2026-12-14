@@ -3822,7 +3822,7 @@ function SessionRow({
     ...workspace.queries.getSessionSwarmQuery(session.id),
     enabled: Boolean(inbox && swarm && swarm.status === "running"),
   });
-  const openSwarmQuestionsCount = swarm?.status === "running" ? swarm.openOperatorQuestions : 0;
+  const openSwarmQuestionsCount = swarm?.status === "running" ? swarm.openOperatorQuestions ?? 0 : 0;
   const openSwarmQuestionsTip = openSwarmQuestionsCount > 0 ? questionsCountLabel(openSwarmQuestionsCount) : null;
   const openSwarmQuestionsBadge = openSwarmQuestionsTip ? (
     <span
@@ -3883,7 +3883,7 @@ function SessionRow({
         headline,
       };
     }
-    const totalAgents = swarm.config.agents.reduce((sum, entry) => sum + entry.count, 0);
+    const totalAgents = (swarm.config.agents ?? []).reduce((sum, entry) => sum + entry.count, 0);
     return {
       working: totalAgents,
       workingTip: m.swarm_header_active({ count: totalAgents }),
@@ -6878,7 +6878,7 @@ export function ChatPanel({
   const usage = useQuery(getUsageQuery()).data;
   const accountOf = (entry: { harness: string; profile?: string | null }) =>
     activeHarness && entry.harness === activeHarness.id && (entry.profile ?? null) === (activeHarness.profile?.id ?? null);
-  const usageLimit = usage?.limits?.find(accountOf);
+  const usageLimit = usage?.limits.find(accountOf);
   const limitTimerStopped = openSession?.limitTimerStopped ?? false;
   const limitTurn = messages.at(-1)?.parts
     .find((part) => isTurnStatusPart(part) && isUsageLimitPart(part))?.state?.input;
@@ -6891,7 +6891,7 @@ export function ChatPanel({
 
   const compaction = messages.at(-1)?.parts.find((part) => part.tool === "compacted")?.state?.status;
   const compacting = compaction === "running" || (compaction === "completed" && !usageLimit && !limitTimerStopped);
-  const sentBehindCompaction = compacting && queued[0] && (queued[0].dispatchState ?? "queued") === "queued" ? queued[0] : null;
+  const sentBehindCompaction = compacting && queued[0] && queued[0].dispatchState === "queued" ? queued[0] : null;
   const parked = sentBehindCompaction ? queued.slice(1) : queued;
   const pendingSent = sentBehindCompaction ? [sentBehindCompaction, ...unreadSteers] : unreadSteers;
   const firstBlockedQueueIndex = parked.findIndex((item) => item.dispatchState === "blocked");
@@ -8686,7 +8686,7 @@ export function ChatPanel({
                     </>
                   ) : (
                     <>
-                      {canSteerTurn && (q.dispatchState ?? "queued") === "queued" && q.canSteer === true && (
+                      {canSteerTurn && q.dispatchState === "queued" && q.canSteer === true && (
                         <Button
                           type="button"
                           size="compact"
@@ -9508,7 +9508,7 @@ export function ChatPanel({
                   }}
                 />
                 <UsageMenu
-                  usage={openSession?.contextUsage}
+                  usage={openSession?.contextUsage ?? undefined}
                   busy={busy}
                   harness={composerSelection?.harness}
                   profile={composerSelection?.profile}

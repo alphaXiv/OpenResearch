@@ -25,7 +25,7 @@ pub(crate) struct ListExperiments;
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ExperimentList {
     pub(crate) experiments: Vec<store::LocalExperiment>,
-    pub(crate) project: Value,
+    pub(crate) project: super::ProjectView,
 }
 
 impl Command for ListExperiments {
@@ -44,7 +44,7 @@ impl Command for ListExperiments {
         let experiments = store.list_experiments_by_project(&project.id)?;
         Ok(ExperimentList {
             experiments,
-            project: project_json(&project),
+            project: super::ProjectView::of(project),
         })
     }
 }

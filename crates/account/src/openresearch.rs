@@ -9,7 +9,7 @@ use serde_json::Value;
 use crate::credentials::Credentials;
 use system::error::{anyhow, Result};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Org {
     pub id: String,

@@ -14,6 +14,8 @@ pub(crate) mod settings;
 pub(crate) mod shell;
 pub(crate) mod switch;
 mod usage_hold;
+mod view;
+pub use view::{Background, ChatSessionView, DelegateLink, PendingProject, QueuedItem};
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -174,19 +176,21 @@ pub fn import_native_chat(
         .ok_or_else(|| anyhow!("chat session is gone"))
 }
 
-pub fn session_json(s: &StoredChatSession, busy: bool) -> Value {
+pub fn session_json(s: &StoredChatSession, busy: bool) -> ChatSessionView {
     session_json_with(Store::open().ok().as_ref(), s, busy)
 }
 
-pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: bool) -> Value {
-    let delegate = store
-        .map(|store| {
-            delegation::session_links(store, s).unwrap_or_else(|error| {
-                eprintln!("orx up: delegate of {}: {error}", s.id);
-                Value::Null
-            })
+pub fn session_json_with(
+    store: Option<&Store>,
+    s: &StoredChatSession,
+    busy: bool,
+) -> ChatSessionView {
+    let delegate = store.and_then(|store| {
+        delegation::session_links(store, s).unwrap_or_else(|error| {
+            eprintln!("orx up: delegate of {}: {error}", s.id);
+            None
         })
-        .unwrap_or_default();
+    });
     let native = store.and_then(|store| native_harness(store, s).ok().flatten());
     let pending_handoff = native.is_some()
         && store
@@ -213,13 +217,11 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         .filter(|models| models.as_array().is_some_and(|models| !models.is_empty()));
     let pending_project = store
         .and_then(|store| store.chat_project_move(&s.id).ok().flatten())
-        .map(|waiting| {
-            json!({
-                "name": waiting.name,
-                "path": waiting.path,
-                "proposal": waiting.proposal,
-                "requestedAt": waiting.requested_at,
-            })
+        .map(|waiting| PendingProject {
+            name: waiting.name,
+            path: waiting.path,
+            proposal: waiting.proposal,
+            requested_at: waiting.requested_at,
         });
     let swarm_id = store.and_then(|store| {
         store.swarm_id_of_session(&s.id).unwrap_or_else(|error| {
@@ -233,39 +235,45 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
             .map_err(|error| eprintln!("orx up: limit timer of {}: {error}", s.id))
             .ok()
     });
-    json!({
-        "id": s.id,
-        "projectId": s.project_id,
-        "pendingProject": pending_project,
-        "harness": s.harness,
-        "profile": s.profile_id,
-        "harnessName": native.map(|(harness, _)| harness.name()),
-        "harnessOptions": native.map(|(harness, _)| harness.options()),
-        "nativeConfiguration": native_configuration,
-        "nativeModels": native_models,
-        "title": s.title,
-        "titleSource": s.title_source,
-        "suggestedProjectName": store.and_then(|store| store.suggested_project_name(&s.id).ok().flatten()),
-        "model": native_model.or(s.model.as_deref().filter(|m| crate::local::harness::concrete_model(m))),
-        "serviceTier": s.service_tier,
-        "permissionMode": crate::local::harness::effective_permission_id(
+    ChatSessionView {
+        id: s.id.clone(),
+        project_id: s.project_id.clone(),
+        pending_project,
+        harness: s.harness.as_str().into(),
+        profile: s.profile_id.clone(),
+        harness_name: native.map(|(harness, _)| harness.name().to_owned()),
+        harness_options: native.map(|(harness, _)| harness.options()),
+        native_configuration: native_configuration.cloned(),
+        native_models,
+        title: s.title.clone(),
+        title_source: s.title_source.clone(),
+        suggested_project_name: store
+            .and_then(|store| store.suggested_project_name(&s.id).ok().flatten()),
+        model: native_model
+            .or(s
+                .model
+                .as_deref()
+                .filter(|m| crate::local::harness::concrete_model(m)))
+            .map(str::to_owned),
+        service_tier: s.service_tier.clone(),
+        permission_mode: crate::local::harness::effective_permission_id(
             &s.harness,
             s.permission_mode.as_deref(),
         ),
-        "planMode": s.plan_mode,
-        "reasoningLevel": s.reasoning_level,
-        "archived": s.archived,
-        "createdAt": s.created_at,
-        "updatedAt": s.updated_at,
-        "busy": busy,
-        "contextUsage": context_usage,
-        "activeLeafId": s.active_leaf_id,
-        "sideParentSessionId": s.side_parent_session_id,
-        "delegate": delegate,
-        "swarmId": swarm_id,
-        "goal": s.goal,
-        "limitTimerStopped": limit_timer_stopped,
-    })
+        plan_mode: s.plan_mode,
+        reasoning_level: s.reasoning_level.clone(),
+        archived: s.archived,
+        created_at: s.created_at,
+        updated_at: s.updated_at,
+        busy,
+        context_usage,
+        active_leaf_id: s.active_leaf_id.clone(),
+        side_parent_session_id: s.side_parent_session_id.clone(),
+        delegate,
+        swarm_id,
+        goal: s.goal.clone(),
+        limit_timer_stopped,
+    }
 }
 
 fn native_harness(
@@ -284,18 +292,23 @@ fn native_harness(
     )
 }
 
-pub(crate) fn project_model(value: &mut Value, session: &StoredChatSession, catalog: &Value) {
-    if value["model"]
-        .as_str()
+pub(crate) fn project_model(
+    view: &mut ChatSessionView,
+    session: &StoredChatSession,
+    catalog: &Value,
+) {
+    if view
+        .model
+        .as_deref()
         .is_some_and(crate::local::harness::concrete_model)
     {
         return;
     }
-    value["model"] = json!(crate::local::harness::catalog_default(
+    view.model = crate::local::harness::catalog_default(
         catalog,
         &session.harness,
-        session.profile_id.as_deref()
-    ));
+        session.profile_id.as_deref(),
+    );
 }
 
 fn is_initial_chat_message(transcript_text: Option<&str>, has_messages: bool) -> bool {
@@ -2453,7 +2466,11 @@ impl ChatHost {
         }
     }
 
-    pub(crate) async fn session_json(&self, session: &StoredChatSession, busy: bool) -> Value {
+    pub(crate) async fn session_json(
+        &self,
+        session: &StoredChatSession,
+        busy: bool,
+    ) -> ChatSessionView {
         let mut value = session_json(session, busy);
         if let Some((_, payload)) = self.harnesses.lock().await.as_ref() {
             project_model(&mut value, session, payload);

@@ -51,16 +51,17 @@ pub use open::{
     LEGACY_STORE_FILE, STORE_FILE,
 };
 pub use owner::{claim_owner, is_owner};
-pub use projects::{ComputeDefault, OverleafLink, ProjectSettings, SlurmDefaults};
+pub use projects::{ComputeDefault, ComputeTargetId, OverleafLink, ProjectSettings, SlurmDefaults};
 pub use report::{ChatReport, ReportOutcome, ReportTaken};
 pub use runs::{
     is_terminal_status, public_backend, Contact, EngineRunState, LaunchSpec, NotifyCursor, Phase,
-    StopBy, StopContext, StoredRun, SubmissionFence, SubmitterIdentity, SubmittingRun,
+    RunStatus, StopBy, StopContext, StoredRun, SubmissionFence, SubmitterIdentity, SubmittingRun,
 };
 pub use runs::{AfterQuit, PendingWork};
 pub use swarm::{
     StoredSwarm, StoredSwarmMember, StoredSwarmPost, StoredSwarmQuestion, SwarmAgentConfig,
-    SwarmConfig, SwarmPostMeta, SwarmProvider, SwarmQuestionOption, DIRECTOR_SUBSCRIBER_ID,
+    SwarmConfig, SwarmPostMeta, SwarmProvider, SwarmQuestionOption, SwarmQuestionStatus,
+    SwarmStatus, DIRECTOR_SUBSCRIBER_ID,
 };
 pub use telemetry::{Cost, InvocationIdentity, SampleCost, TokenUsage};
 pub use turns::QUIT_ERROR_KIND;

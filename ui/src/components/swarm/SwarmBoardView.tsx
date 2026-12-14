@@ -147,7 +147,7 @@ export function SwarmBoardView({
     [members],
   );
   const questionsById = useMemo(
-    () => new Map((detail.questions ?? []).map((item) => [item.id, item])),
+    () => new Map(detail.questions.map((item) => [item.id, item])),
     [detail.questions],
   );
   const postsById = useMemo(() => new Map(posts.map((item) => [item.id, item])), [posts]);

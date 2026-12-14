@@ -1,4 +1,3 @@
-use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
@@ -497,10 +496,13 @@ pub fn read_message(message: &StoredChatMessage) -> Result<String> {
     Ok(text)
 }
 
-pub fn session_links(store: &Store, session: &StoredChatSession) -> Result<Value> {
+pub fn session_links(
+    store: &Store,
+    session: &StoredChatSession,
+) -> Result<Option<super::DelegateLink>> {
     let delegation = store.delegation(&session.id)?;
     let Some(parent) = delegation.parent else {
-        return Ok(Value::Null);
+        return Ok(None);
     };
     let notifies = store
         .list_chat_subscriptions(Some(&parent))?
@@ -520,14 +522,14 @@ pub fn session_links(store: &Store, session: &StoredChatSession) -> Result<Value
         .and_then(|turn| turn.error_message.as_deref())
         .map(preview);
     let asking = pending_prompt(store, &session.id)?.map(|pending| pending.kind().to_string());
-    Ok(json!({
-        "parentId": parent,
-        "depth": delegation.depth,
-        "notifies": notifies,
-        "state": turn.map(|turn| turn.state),
-        "answer": answer,
-        "error": error,
-        "asking": asking,
+    Ok(Some(super::DelegateLink {
+        parent_id: parent,
+        depth: delegation.depth,
+        notifies,
+        state: turn.map(|turn| turn.state),
+        answer,
+        error,
+        asking,
     }))
 }
 

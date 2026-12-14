@@ -53,10 +53,14 @@ pub(super) struct GpuReport {
 #[schemars(rename = "GpuMachine")]
 struct Machine {
     name: String,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     model: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<u64>")]
     memory_bytes: Option<u64>,
+    #[schemars(schema_with = "system::schema::nullable::<u32>")]
     total: Option<u32>,
     runs: BTreeMap<String, u32>,
+    #[schemars(schema_with = "system::schema::nullable::<u32>")]
     others: Option<u32>,
     gpus: Vec<Gpu>,
 }
@@ -66,12 +70,19 @@ struct Machine {
 #[schemars(rename = "GpuUse")]
 struct Gpu {
     index: u32,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     run_id: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<bool>")]
     busy: Option<bool>,
+    #[schemars(schema_with = "system::schema::nullable::<f64>")]
     utilization: Option<f64>,
+    #[schemars(schema_with = "system::schema::nullable::<u64>")]
     memory_used_bytes: Option<u64>,
+    #[schemars(schema_with = "system::schema::nullable::<u64>")]
     memory_total_bytes: Option<u64>,
+    #[schemars(schema_with = "system::schema::nullable::<f64>")]
     power_watts: Option<f64>,
+    #[schemars(schema_with = "system::schema::nullable::<f64>")]
     temperature_c: Option<f64>,
 }
 

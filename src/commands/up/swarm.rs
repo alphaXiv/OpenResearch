@@ -3,7 +3,6 @@ use std::collections::{HashMap, HashSet};
 use axum::http::{Method, StatusCode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use super::{
     bad_request, check_agent, command, harnesses_payload, not_found, reject_if_moving, ApiError,
@@ -480,13 +479,16 @@ pub(super) struct SwarmMemberRow {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct MemberFailing {
+    #[schemars(schema_with = "system::schema::nullable::<FailureCause>")]
     cause: Option<FailureCause>,
+    #[schemars(schema_with = "system::schema::nullable::<i64>")]
     resets_at: Option<i64>,
 }
 
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SwarmSpendView {
+    #[schemars(schema_with = "system::schema::nullable::<f64>")]
     agents_usd: Option<f64>,
     compute_usd: f64,
     agents_billed: bool,
@@ -497,8 +499,8 @@ pub(super) struct SwarmSpendView {
 #[serde(rename_all = "camelCase")]
 pub(super) struct SwarmShownRun {
     session_id: String,
-    #[schemars(with = "Value")]
     run: ApiRun,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     experiment_name: Option<String>,
     experiment_slug: String,
     run_no: i64,

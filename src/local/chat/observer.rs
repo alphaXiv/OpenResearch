@@ -1,8 +1,6 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use serde_json::Value;
-
 use crate::local::chat::settings::stamp_turn_revisions;
 use crate::local::chat::{handoff, session_json_with, ChatHost};
 use crate::local::harness::api::{SessionEvents, SteerMessage};
@@ -149,7 +147,7 @@ impl TurnObserver for ChatHost {
         store: Option<&Store>,
         session: &StoredChatSession,
         busy: bool,
-    ) -> Value {
+    ) -> crate::local::chat::ChatSessionView {
         session_json_with(store, session, busy)
     }
 

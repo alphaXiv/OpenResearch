@@ -94,7 +94,7 @@ export function SwarmDock({
   const { portalContainer } = useContext(WorkspaceDomContext);
   const { data: harnesses = EMPTY_HARNESSES } = useQuery(workspace.queries.getHarnessesQuery());
   const { swarm, members, posts, shownRuns } = detail;
-  const spend = detail.spend ?? { agentsUsd: detail.spentUsd, computeUsd: 0, agentsBilled: false, computeBilled: false };
+  const { spend } = detail;
 
   const [now, setNow] = useState(() => Date.now());
   const [trackerOpen, setTrackerOpen] = useState(false);
@@ -193,7 +193,7 @@ export function SwarmDock({
   );
 
   const openOperatorQuestions = useMemo(
-    () => (detail.questions ?? []).filter((q) => q.status === "open" && q.audience === "operator"),
+    () => detail.questions.filter((q) => q.status === "open" && q.audience === "operator"),
     [detail.questions],
   );
 

@@ -140,8 +140,12 @@ pub(crate) trait TurnObserver: Send + Sync {
         harness: &str,
         project: Option<LocalProject>,
     ) -> Arc<dyn SessionEvents>;
-    fn session_json(&self, store: Option<&Store>, session: &StoredChatSession, busy: bool)
-        -> Value;
+    fn session_json(
+        &self,
+        store: Option<&Store>,
+        session: &StoredChatSession,
+        busy: bool,
+    ) -> crate::local::chat::ChatSessionView;
     async fn emit_session(&self, session: Option<StoredChatSession>);
     fn turn_text(
         &self,

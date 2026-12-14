@@ -45,18 +45,60 @@ macro_rules! command {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HfSettings {
     configured: bool,
-    source: Option<&'static str>,
+    source: Option<HfTokenSource>,
     masked_token: Option<String>,
-    validation_status: &'static str,
+    validation_status: HfValidationStatus,
     validation_error: Option<String>,
     username: Option<String>,
     jobs_write: Option<bool>,
     source_staging: Option<bool>,
     source_staging_error: Option<String>,
     namespace: Option<String>,
+    #[schemars(with = "Option<SyncedSource>")]
     namespace_source: Option<&'static str>,
     namespace_error: Option<String>,
     orgs: Vec<compute::jobs::huggingface::OrgSummary>,
+}
+
+#[derive(Clone, Copy, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum HfTokenSource {
+    Env,
+    OpenresearchEnv,
+    HfCache,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum HfValidationStatus {
+    Missing,
+    Valid,
+    Invalid,
+    Unreachable,
+}
+
+pub(crate) enum SyncedSource {}
+
+impl JsonSchema for SyncedSource {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SyncedSource".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "enum": ["env", "syncedEnv"] })
+    }
+}
+
+pub(crate) enum ModalTokenSource {}
+
+impl JsonSchema for ModalTokenSource {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ModalTokenSource".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({ "enum": ["env", "syncedEnv", "modalToml"] })
+    }
 }
 
 pub(super) fn mask_token(token: &str) -> String {
@@ -84,7 +126,7 @@ fn hf_missing() -> HfSettings {
         configured: false,
         source: None,
         masked_token: None,
-        validation_status: "missing",
+        validation_status: HfValidationStatus::Missing,
         validation_error: None,
         username: None,
         jobs_write: None,
@@ -106,9 +148,9 @@ async fn hf_status(
     let saved = huggingface::saved_namespace();
     let namespace_source = saved.as_ref().map(|(_, source)| *source);
     let source = match source {
-        TokenSource::Env => "env",
-        TokenSource::OpenresearchEnv => "openresearchEnv",
-        TokenSource::HfCache => "hfCache",
+        TokenSource::Env => HfTokenSource::Env,
+        TokenSource::OpenresearchEnv => HfTokenSource::OpenresearchEnv,
+        TokenSource::HfCache => HfTokenSource::HfCache,
     };
     match who {
         Ok(who) => {
@@ -129,7 +171,7 @@ async fn hf_status(
                 configured: true,
                 source: Some(source),
                 masked_token: Some(mask_token(token)),
-                validation_status: "valid",
+                validation_status: HfValidationStatus::Valid,
                 validation_error: None,
                 jobs_write: namespace.as_deref().and_then(|ns| who.jobs_write(ns)),
                 username: Some(who.name),
@@ -146,9 +188,9 @@ async fn hf_status(
                 .downcast_ref::<reqwest::Error>()
                 .is_some_and(|error| error.status() == Some(reqwest::StatusCode::UNAUTHORIZED))
             {
-                "invalid"
+                HfValidationStatus::Invalid
             } else {
-                "unreachable"
+                HfValidationStatus::Unreachable
             };
             HfSettings {
                 configured: true,
@@ -604,6 +646,7 @@ use compute::jobs::modal;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ModalSettings {
     token_configured: bool,
+    #[schemars(with = "Option<ModalTokenSource>")]
     token_source: Option<&'static str>,
     masked_token_id: Option<String>,
     masked_token_secret: Option<String>,
@@ -614,6 +657,7 @@ pub(crate) struct ModalSettings {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SavedModalToken {
     token_configured: bool,
+    #[schemars(with = "ModalTokenSource")]
     token_source: &'static str,
     process_env: bool,
     masked_token_id: String,
@@ -1087,8 +1131,39 @@ fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SshSettings {
+    #[schemars(with = "Vec<SshHost>")]
     hosts: Vec<Value>,
     default_host: Option<String>,
+}
+
+pub(crate) enum SshHost {}
+
+impl JsonSchema for SshHost {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "SshHost".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let last_test = generator.subschema_for::<store::SshHostTest>();
+        schemars::json_schema!({
+            "type": "object",
+            "properties": {
+                "host": { "type": "string" },
+                "saved": { "type": "boolean" },
+                "hostname": { "type": "string" },
+                "user": { "type": "string" },
+                "port": { "type": "string" },
+                "identityFile": { "type": "string" },
+                "command": { "type": "string" },
+                "container": { "type": ["string", "null"] },
+                "remoteRoot": { "type": ["string", "null"] },
+                "keepRemoteRuns": { "type": "boolean" },
+                "masterRunning": { "type": ["boolean", "null"] },
+                "lastTest": last_test,
+            },
+            "required": ["host"],
+        })
+    }
 }
 
 command!(
@@ -1493,6 +1568,7 @@ command!(
 
 #[derive(Serialize, JsonSchema)]
 pub(crate) struct RemoteHosts {
+    #[schemars(with = "Vec<SshHost>")]
     hosts: Vec<Value>,
 }
 
@@ -1851,6 +1927,7 @@ pub(crate) struct SlurmSettings {
     keep_remote_runs: bool,
     sbatch_args: Vec<String>,
     request_one_task: bool,
+    #[schemars(with = "Vec<SshHost>")]
     hosts: Vec<Value>,
 }
 
@@ -2468,6 +2545,7 @@ pub(super) fn openresearch_summary(logged_in: bool, ssh: &SshReadiness) -> Strin
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ComputeTarget {
+    #[schemars(with = "store::ComputeTargetId")]
     id: &'static str,
     configured: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -2497,8 +2575,10 @@ fn target(id: &'static str, configured: bool, summary: impl Into<String>) -> Com
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ComputeSettings {
+    #[schemars(with = "store::ComputeTargetId")]
     default_backend: String,
     default_flavor: Option<String>,
+    #[schemars(with = "Option<store::ComputeTargetId>")]
     configured_default_backend: Option<String>,
     configured_default_flavor: Option<String>,
     targets: Vec<ComputeTarget>,
@@ -2787,10 +2867,11 @@ pub(crate) enum OpenResearchSettings {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SignedOut {
+    #[schemars(schema_with = "system::schema::always_false")]
     logged_in: bool,
     api_url: Option<String>,
     orgs: Vec<String>,
-    organizations: Option<Vec<Value>>,
+    organizations: Option<Vec<account::openresearch::Org>>,
     ssh_key_status: &'static str,
     error: Option<String>,
 }
@@ -2798,10 +2879,10 @@ pub(crate) struct SignedOut {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SignedIn {
+    #[schemars(schema_with = "system::schema::always_true")]
     logged_in: bool,
     api_url: String,
     orgs: Vec<String>,
-    #[schemars(with = "Option<Vec<Value>>")]
     organizations: Option<Vec<account::openresearch::Org>>,
     ssh_key_status: &'static str,
     ssh_key_path: Option<String>,
@@ -3050,9 +3131,47 @@ command!(
     Agent::CLI,
     BackendPath,
     Value,
-    Value,
-    |_, BackendPath { backend }, body| configure(backend, body).await
+    ConfiguredBackend,
+    |_, BackendPath { backend }, body| configure(backend, body).await.map(ConfiguredBackend)
 );
+
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct ConfiguredBackend(pub(crate) Value);
+
+impl JsonSchema for ConfiguredBackend {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ConfiguredBackend".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let settings = [
+            generator.subschema_for::<SshSettings>(),
+            generator.subschema_for::<SlurmSettings>(),
+            generator.subschema_for::<RaySettings>(),
+            generator.subschema_for::<K8sSettings>(),
+            generator.subschema_for::<HfSettings>(),
+            generator.subschema_for::<ModalSettings>(),
+            generator.subschema_for::<SavedModalToken>(),
+            generator.subschema_for::<TinkerSettings>(),
+        ];
+        schemars::json_schema!({
+            "type": "object",
+            "properties": {
+                "clearedSavedCredentials": { "type": "boolean" },
+            },
+            "anyOf": [
+                settings[0], settings[1], settings[2], settings[3],
+                settings[4], settings[5], settings[6], settings[7],
+                {
+                    "type": "object",
+                    "properties": { "error": { "type": "string" } },
+                    "required": ["error"],
+                },
+            ],
+        })
+    }
+}
 
 async fn configure(backend: String, body: Value) -> Answer<Value> {
     let backend = backend.as_str();

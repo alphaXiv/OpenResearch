@@ -397,7 +397,7 @@ export function harnessSetupPath(h: Harness, setup: HarnessSetupCommands | undef
   // Install notes quote the vendor one-liner (`curl … | bash`) while the shown
   // setup command fetches to a temp file first, so exact equality would drop the
   // play button from every install note. The shared bootstrap URL identifies it.
-  const installsSameSource = setup.installUrl !== undefined && command.includes(setup.installUrl);
+  const installsSameSource = setup.installUrl !== null && command.includes(setup.installUrl);
   const action = command === setup.login ? "login" : command === setup.install ? "install" : command === setup.update ? "update" : installsSameSource ? "install" : null;
   if (!action) return undefined;
   if (action !== "install" && (!h.installed || h.installBroken)) return undefined;
@@ -518,7 +518,7 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
   const signInAgain = async (provider: OpenCodeProvider) => {
     const start = async () => {
       const method = (await api.getOpenCodeIntegrations()).find((item) => item.id === provider.id)?.methods.find((item) => item.type === "oauth");
-      if (!method) throw new Error(m.add_agent_oauth_unavailable({ name: provider.name }));
+      if (!method?.id) throw new Error(m.add_agent_oauth_unavailable({ name: provider.name }));
       return api.startOpenCodeSignIn({ integration: provider.id, method: method.id, name: provider.name, ...(provider.icon ? { icon: provider.icon } : {}) });
     };
     await withAlert(async () => {
@@ -685,7 +685,7 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
           {(acp || !h.managed) && (
             <>
               <span className="k">{acp ? m.acp_executable() : m.settings_page_binary()}</span>
-              <span className="v">{acp ? formatAcpCommand(acp.executable, acp.arguments) : h.binPath ?? m.settings_not_found_on_path()}</span>
+              <span className="v">{acp ? formatAcpCommand(acp.executable, acp.arguments ?? []) : h.binPath ?? m.settings_not_found_on_path()}</span>
             </>
           )}
           <span className="k">{m.settings_page_version()}</span>
@@ -760,7 +760,7 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
           {installs && <Button size="small" onClick={() => openSetup(opencode)} aria-haspopup="dialog"><SquareTerminal size={14} />{m.harness_setup_install()}</Button>}
           {agentSwitch(`opencode:${provider.id}`, provider.name)}
         </>}
-        logo={provider.logo}
+        logo={provider.logo ?? undefined}
         onRemove={remove}
         onSave={saver((changes) => api.updateAgent(`opencode:${provider.id}`, changes), providersOptions.queryKey)}
       >
@@ -1097,7 +1097,7 @@ function EndpointRow({ connection, harnessReady, availableModels, checking, unkn
       detail={[status, modelIds.join(", ")].filter(Boolean).join(" · ")}
       warn={!pending && !unknown && !connected && !row.off}
       action={action}
-      logo={connection.logo}
+      logo={connection.logo ?? undefined}
       onRemove={disabled ? undefined : onRemove}
       onSave={onSave}
     >
@@ -1218,21 +1218,19 @@ export function RunWatchingRow() {
           onClick={() => mutUpdateUiState.run(workspace, { runWatching: !uiState.runWatching })}
         />
       </div>
-      {forNewChats !== undefined && (
-        <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
-          <div>
-            <div className="project-default-title text-base font-medium">{m.settings_status_new_chats()}</div>
-            <p>{uiState.runWatching ? m.settings_status_new_chats_description() : m.settings_status_new_chats_needs_watching({ setting: m.settings_watch_runs() })}</p>
-          </div>
-          <Switch
-            type="button"
-            checked={uiState.runWatching && forNewChats}
-            disabled={!uiState.runWatching}
-            aria-label={m.settings_status_new_chats()}
-            onClick={() => mutUpdateUiState.run(workspace, { statusForNewChats: !forNewChats })}
-          />
+      <div className={cn(PROJECT_DEFAULT_ROW_CLASS_NAME, "mt-4")}>
+        <div>
+          <div className="project-default-title text-base font-medium">{m.settings_status_new_chats()}</div>
+          <p>{uiState.runWatching ? m.settings_status_new_chats_description() : m.settings_status_new_chats_needs_watching({ setting: m.settings_watch_runs() })}</p>
         </div>
-      )}
+        <Switch
+          type="button"
+          checked={uiState.runWatching && forNewChats}
+          disabled={!uiState.runWatching}
+          aria-label={m.settings_status_new_chats()}
+          onClick={() => mutUpdateUiState.run(workspace, { statusForNewChats: !forNewChats })}
+        />
+      </div>
     </>
   );
 }
@@ -2079,8 +2077,8 @@ function SlurmSection() {
     setTimeLimit(s.timeLimit ?? "");
     setCpusPerTask(s.cpusPerTask === null ? "" : String(s.cpusPerTask));
     setMem(s.mem ?? "");
-    setSbatchArgs((s.sbatchArgs ?? []).join("\n"));
-    setRequestOneTask(s.requestOneTask ?? true);
+    setSbatchArgs(s.sbatchArgs.join("\n"));
+    setRequestOneTask(s.requestOneTask);
   };
   const sbatchArgList = sbatchArgs.split("\n").map((line) => line.trim()).filter(Boolean);
   const edited = (field: string, set: (value: string) => void) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -2106,8 +2104,8 @@ function SlurmSection() {
     && timeLimit.trim() === (s.timeLimit ?? "")
     && cpusPerTask.trim() === (s.cpusPerTask === null ? "" : String(s.cpusPerTask))
     && mem.trim() === (s.mem ?? "")
-    && sbatchArgList.join("\n") === (s.sbatchArgs ?? []).join("\n")
-    && requestOneTask === (s.requestOneTask ?? true);
+    && sbatchArgList.join("\n") === s.sbatchArgs.join("\n")
+    && requestOneTask === s.requestOneTask;
   const launchOptions = settings?.sbatchArgs !== undefined;
 
   const previousSettings = useRef<SlurmSettings | null>(null);
@@ -2576,7 +2574,7 @@ function OpenResearchSection({ remote }: { remote: boolean }) {
               {m.settings_login_help({ command: ltr("orx login") })}
             </p>
           )}
-          {!remote && !signedOut && s?.sshKeyToAdd && <OpenResearchSshKey sshKey={s.sshKeyToAdd} />}
+          {!remote && !signedOut && s?.loggedIn && s.sshKeyToAdd && <OpenResearchSshKey sshKey={s.sshKeyToAdd} />}
           {remote && s?.loggedIn && s.sshKeyStatus === "none_registered" &&
             (s.sshKeyPath ? (
               <p dir="auto" className={SETTINGS_NOTE_CLASS_NAME}>
@@ -2682,7 +2680,7 @@ function isCustomFlavor(backend: string, flavor: string) {
 
 function machineDefault(settings: ComputeSettings): ComputeDefault {
   return {
-    backend: settings.configuredDefaultBackend ?? settings.defaultBackend ?? "local",
+    backend: settings.configuredDefaultBackend ?? settings.defaultBackend,
     flavor: settings.configuredDefaultFlavor ?? settings.defaultFlavor,
   };
 }
@@ -3532,7 +3530,7 @@ export function HfSection({ remote }: { remote: boolean }) {
                 {settings.username}
               </dd>
             </div>}
-            {settings.username && settings.orgs && settings.orgs.length > 0 && !(settings.namespaceError && settings.namespaceSource === "env") && (
+            {settings.username && settings.orgs.length > 0 && !(settings.namespaceError && settings.namespaceSource === "env") && (
               <div className="flex items-center justify-between gap-4">
                 <dt id={namespaceLabelId} className="font-medium text-subtext">{m.settings_hf_namespace()}</dt>
                 <dd className="m-0 min-w-0">

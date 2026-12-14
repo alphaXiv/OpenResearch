@@ -7,12 +7,12 @@ pub(crate) static LABELS: std::sync::LazyLock<std::collections::HashMap<String, 
             .expect("English message catalog")
     });
 
-#[derive(serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
     pub id: String,
     pub experiment_id: String,
-    pub status: String,
+    pub status: store::RunStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit_sha: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,7 +58,7 @@ impl Run {
         Ok(Self {
             id: run.id.clone(),
             experiment_id: run.experiment_id.clone(),
-            status: run.status.clone(),
+            status: run.status.as_str().into(),
             commit_sha: run.commit_sha.clone(),
             result_markdown: match run.result_markdown.as_deref() {
                 Some(text) if run.status == "failed" => Some(reason_words(text)),
@@ -116,7 +116,7 @@ impl Run {
 
     pub fn duration_secs(&self) -> i64 {
         crate::local::elapsed_ms(
-            &self.status,
+            self.status.as_str(),
             self.started_at.unwrap_or(self.created_at),
             self.updated_at,
             self.ended_at,
@@ -174,7 +174,7 @@ impl Run {
 
     pub fn next_step(&self) -> Option<String> {
         use store::Contact;
-        if store::is_terminal_status(&self.status) {
+        if store::is_terminal_status(self.status.as_str()) {
             return None;
         }
         let abandon = format!("if the job is gone for good, `orx exp abandon {}`", self.id);

@@ -119,29 +119,61 @@ fn unreported(store: &Store, chat: &StoredChatSession) -> Result<Option<String>>
     )
 }
 
-pub(crate) fn report_json(store: &Store, chat: &str) -> Result<Value> {
+#[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
+pub(crate) struct ReportError {
+    message: String,
+    #[schemars(schema_with = "system::schema::nullable::<i64>")]
+    at: Option<i64>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ReportView {
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
+    body: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<i64>")]
+    version: Option<i64>,
+    read: bool,
+    #[schemars(schema_with = "system::schema::nullable::<i64>")]
+    updated_at: Option<i64>,
+    enabled: bool,
+    writing: bool,
+    #[schemars(schema_with = "system::schema::nullable::<ReportError>")]
+    error: Option<ReportError>,
+    #[schemars(schema_with = "system::schema::nullable::<super::NeedsModel>")]
+    needs_model: Option<super::NeedsModel>,
+}
+
+pub(crate) fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
     let Some(report) = store.chat_report(chat)? else {
-        return Ok(Value::Null);
+        return Ok(None);
     };
     let Some(enabled) = report.enabled else {
-        return Ok(Value::Null);
+        return Ok(None);
     };
-    Ok(json!({
-        "body": report.body,
-        "version": report.version,
-        "read": report.read,
-        "updatedAt": report.updated_at,
-        "enabled": enabled,
-        "writing": is_writing(chat),
-        "error": report.error.map(|message| json!({"message": message, "at": report.failed_at})),
-        "needsModel": match store.get_chat_session(chat)? {
+    Ok(Some(ReportView {
+        body: report.body,
+        version: report.version,
+        read: report.read,
+        updated_at: report.updated_at,
+        enabled,
+        writing: is_writing(chat),
+        error: report.error.map(|message| ReportError {
+            message,
+            at: report.failed_at,
+        }),
+        needs_model: match store.get_chat_session(chat)? {
             Some(chat) => super::needs_model(store, &chat)?,
-            None => Value::Null,
+            None => None,
         },
     }))
 }
 
-pub(crate) fn picked_model(host: &ChatHost, store: &Store, chat: &str) -> Result<Value> {
+pub(crate) fn picked_model(
+    host: &ChatHost,
+    store: &Store,
+    chat: &str,
+) -> Result<Option<ReportView>> {
     store.chat_report_due(chat, None, system::now_ms())?;
     wake().notify_one();
     emit(host, chat);
@@ -152,7 +184,7 @@ fn emit(host: &ChatHost, chat: &str) {
     match Store::open().and_then(|store| report_json(&store, chat)) {
         Ok(report) => host.emit(UiEvent::ChatReport {
             session_id: chat.to_string(),
-            report: json!(report),
+            report,
         }),
         Err(error) => eprintln!("orx up: report: reading chat {chat}'s report: {error:#}"),
     }
@@ -225,7 +257,7 @@ pub(crate) fn retry(
     host: &ChatHost,
     store: &Store,
     chat: &StoredChatSession,
-) -> Result<std::result::Result<Value, String>> {
+) -> Result<std::result::Result<Option<ReportView>, String>> {
     if let Some(why) = refusal(store, chat)? {
         return Ok(Err(why));
     }
@@ -249,7 +281,7 @@ pub(crate) fn set_enabled(
     store: &Store,
     chat: &StoredChatSession,
     enabled: bool,
-) -> Result<std::result::Result<Value, String>> {
+) -> Result<std::result::Result<Option<ReportView>, String>> {
     if enabled {
         if let Some(why) = refusal(store, chat)? {
             return Ok(Err(why));
@@ -266,7 +298,7 @@ pub(crate) fn mark_read(
     store: &Store,
     chat: &str,
     version: i64,
-) -> Result<std::result::Result<Value, String>> {
+) -> Result<std::result::Result<Option<ReportView>, String>> {
     if !store.mark_chat_report_read(chat, version)? {
         return Ok(Err(
             "This chat's status has no such version. Reload the page and try again.".into(),

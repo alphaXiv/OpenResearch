@@ -385,7 +385,7 @@ function acknowledge(identity: unknown, { sessionId, session }: SidebarCard) {
 }
 
 const putCard = (identity: unknown, data: SidebarList, filter: SidebarFilter, card: SidebarCard) =>
-  putSidebarRow(data, filter, card.sessionId, card.session && withPending(identity, card.session), card.atWork);
+  putSidebarRow(data, filter, card.sessionId, card.session ? withPending(identity, card.session) : null, card.atWork);
 
 export function applySidebarCards(client: QueryClient, scope: QueryKey, { cards, totals }: Extract<ChatEvent, { type: "sidebar" }>) {
   const identity = scope[1];

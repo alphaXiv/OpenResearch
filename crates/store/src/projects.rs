@@ -69,9 +69,25 @@ impl SlurmDefaults {
     }
 }
 
+#[derive(schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ComputeTargetId {
+    Local,
+    Tinker,
+    Hf,
+    Modal,
+    K8s,
+    Ssh,
+    Slurm,
+    Ray,
+    Vercel,
+    OpenResearch,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ComputeDefault {
+    #[schemars(with = "ComputeTargetId")]
     pub backend: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flavor: Option<String>,

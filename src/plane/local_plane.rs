@@ -116,6 +116,7 @@ pub(crate) async fn connect(
         &body,
     )
     .await
+    .map(|check| check.0)
 }
 
 pub(crate) async fn refused(response: reqwest::Response) -> system::error::Error {
@@ -415,7 +416,7 @@ impl ApiClient {
                     return Ok(());
                 }
                 let run: Run = serde_json::from_value(value)?;
-                if store::is_terminal_status(&run.status) {
+                if store::is_terminal_status(run.status.as_str()) {
                     println!("{} {}", run.id, run.display_status());
                     if let Some(detail) = run.contact_detail() {
                         eprintln!("{detail}");

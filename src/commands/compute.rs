@@ -652,6 +652,7 @@ async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
         &body,
     )
     .await
+    .map(|check| check.0)
 }
 
 fn validate_check(args: &CheckArgs) -> Result<()> {

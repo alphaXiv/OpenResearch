@@ -11,10 +11,14 @@ use system::error::Result;
 #[serde(rename_all = "camelCase")]
 pub struct StoredAgentSelection {
     pub profile: Option<String>,
+    #[schemars(with = "system::settings::HarnessId")]
     pub harness: String,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub model: Option<String>,
     pub service_tier: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub permission_mode: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub reasoning_level: Option<String>,
 }
 
@@ -49,11 +53,13 @@ pub struct StoredUiState {
     pub onboarding_completed: bool,
     pub tour_completed: bool,
     #[diesel(deserialize_as = Lossy<Option<StoredAgentSelection>>)]
+    #[schemars(schema_with = "system::schema::nullable::<StoredAgentSelection>")]
     pub preferred_agent: Option<StoredAgentSelection>,
     #[diesel(column_name = workspace_state_json)]
     pub workspace: Option<serde_json::Value>,
     pub nested_delegation: bool,
     pub opencode_free_models: bool,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub opencode_review_model: Option<String>,
     #[diesel(deserialize_as = Lossy<Vec<String>>)]
     pub favorite_models: Vec<String>,

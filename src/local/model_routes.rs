@@ -99,6 +99,26 @@ pub struct Variant {
     pub context: Option<String>,
 }
 
+impl schemars::JsonSchema for Variant {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "ModelVariant".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "object",
+            "properties": {
+                "effort": { "type": ["string", "null"] },
+                "speed": { "type": ["string", "null"] },
+                "fast": { "type": "boolean" },
+                "thinking": { "type": "boolean" },
+                "context": { "type": ["string", "null"] },
+            },
+            "required": ["effort", "speed", "fast", "thinking", "context"],
+        })
+    }
+}
+
 impl Serialize for Variant {
     fn serialize<S: serde::Serializer>(
         &self,
@@ -116,12 +136,13 @@ impl Serialize for Variant {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelName {
     pub key: String,
     pub family: String,
     pub series: String,
+    #[schemars(schema_with = "system::schema::nullable::<Vec<u64>>")]
     pub version: Option<Vec<u64>>,
     pub label: String,
     pub variant: Variant,

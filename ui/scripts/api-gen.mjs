@@ -197,8 +197,10 @@ function ts(schema) {
     case "integer":
     case "number":
       return "number";
-    case "string":
-      return "string";
+    case "string": {
+      const prefix = /^\^([\w:/-]+)$/.exec(schema.pattern ?? "")?.[1];
+      return prefix ? `\`${prefix}\${string}\`` : "string";
+    }
     case "array":
       return schema.prefixItems
         ? `[${schema.prefixItems.map(ts).join(", ")}]`

@@ -25,7 +25,7 @@ impl PermissionMode {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OptionChoice {
     pub id: String,
@@ -56,7 +56,7 @@ impl OptionChoice {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum PlanActivation {
     Permission,
@@ -90,11 +90,11 @@ pub fn resolve_reasoning<'a>(level: Option<&'a str>, allowed: &[&str]) -> Option
     (level != REASONING_DEFAULT_ID && allowed.contains(&level)).then_some(level)
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessOptions {
     pub permission_modes: Vec<OptionChoice>,
-    pub default_permission_mode: Option<&'static str>,
+    pub default_permission_mode: Option<String>,
     pub plan_activation: Option<PlanActivation>,
     pub reasoning_levels: Vec<OptionChoice>,
     pub default_reasoning_level: Option<String>,
@@ -118,7 +118,7 @@ impl HarnessOptions {
         plan_activation: PlanActivation,
     ) -> Self {
         self.permission_modes = modes;
-        self.default_permission_mode = Some(default);
+        self.default_permission_mode = Some(default.into());
         self.plan_activation = Some(plan_activation);
         self
     }

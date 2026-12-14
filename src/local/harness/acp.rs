@@ -46,7 +46,7 @@ pub fn approval_options() -> HarnessOptions {
                 "Approve each request without asking, except ones that can only be allowed permanently",
             ),
         ],
-        default_permission_mode: Some("ask"),
+        default_permission_mode: Some("ask".into()),
         ..HarnessOptions::none()
     }
 }
@@ -141,11 +141,7 @@ impl Agent for Acp {
                     .as_deref()
                     .and_then(|bin| super::managed::version_of(std::path::Path::new(bin)))
                     .map(|version| version.to_string())
-                    .or_else(|| {
-                        connection["agentInfo"]["version"]
-                            .as_str()
-                            .map(str::to_owned)
-                    });
+                    .or_else(|| connection.agent_info["version"].as_str().map(str::to_owned));
                 auth::detect(&self.launch, &mut info).await;
                 match crate::local::acp::discover_models(&self.launch).await {
                     Ok(configuration) => {

@@ -152,7 +152,7 @@ async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
                 },
             )
             .await?;
-        Ok::<_, system::error::Error>(serde_json::from_value::<compute::api::LogPage>(page)?)
+        Ok::<_, system::error::Error>(page.page)
     };
     let total = match page(u64::MAX - 1, u64::MAX).await? {
         compute::api::LogPage::Reset { info: Some(info) } => info.len,

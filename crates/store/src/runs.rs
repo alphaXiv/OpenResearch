@@ -25,6 +25,7 @@ pub struct StoredRun {
     pub id: String,
     pub experiment_id: String,
     pub project_id: String,
+    #[schemars(with = "Phase")]
     pub status: String,
     #[serde(serialize_with = "serialize_public_backend")]
     #[schemars(with = "serde_json::Value")]
@@ -70,7 +71,7 @@ pub struct NotifyCursor {
     pub generation: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum StopBy {
     User,
@@ -159,6 +160,7 @@ pub struct PendingAgent {
     #[diesel(sql_type = Nullable<Text>)]
     pub side_parent_id: Option<String>,
     #[diesel(sql_type = Text)]
+    #[schemars(with = "system::settings::HarnessId")]
     pub harness: String,
     #[diesel(sql_type = Nullable<Text>)]
     pub title: Option<String>,
@@ -880,7 +882,9 @@ pub fn is_terminal_status(status: &str) -> bool {
     Phase::parse(status).is_some_and(Phase::is_terminal)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(rename = "RunStatus")]
 pub enum Phase {
     Submitting,
     Starting,
@@ -928,5 +932,53 @@ impl Phase {
 
     pub fn is_terminal(self) -> bool {
         self.rank() == 3
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum RunStatus {
+    Phase(Phase),
+    Other(String),
+}
+
+impl RunStatus {
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Phase(phase) => phase.as_str(),
+            Self::Other(status) => status,
+        }
+    }
+}
+
+impl From<&str> for RunStatus {
+    fn from(status: &str) -> Self {
+        Phase::parse(status).map_or_else(|| Self::Other(status.to_owned()), Self::Phase)
+    }
+}
+
+impl PartialEq<&str> for RunStatus {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl std::fmt::Display for RunStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl schemars::JsonSchema for RunStatus {
+    fn inline_schema() -> bool {
+        true
+    }
+
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "RunStatusOrOther".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        generator.subschema_for::<Phase>()
     }
 }

@@ -32,7 +32,7 @@ pub(crate) use claude::{
 };
 pub(crate) use codex::codex_luna;
 pub(crate) use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
-pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo};
+pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo, ModelView};
 pub use options::{HarnessOptions, PermissionMode, PlanActivation, REASONING_DEFAULT_ID};
 pub use plan_gate::command_is_readonly;
 pub use plan_gate::decide as plan_gate_decide;
@@ -41,6 +41,7 @@ pub(crate) use selection::{
     catalog_default, catalog_entry, concrete_model, resolve_entry, resolve_model, resolve_models,
     selected_model, ModelSelectionError,
 };
+pub use system::settings::HarnessId;
 
 pub(crate) const TURN_WATCHDOG: Duration = Duration::from_secs(30 * 60);
 
@@ -455,7 +456,7 @@ pub fn effective_permission_id(harness_id: &str, stored: Option<&str>) -> Option
     if let Some(id) = stored.filter(|id| options.permission_modes.iter().any(|c| c.id == *id)) {
         return Some(id.to_string());
     }
-    options.default_permission_mode.map(str::to_string)
+    options.default_permission_mode
 }
 
 pub fn service_tier_for<'a>(harness_id: &str, id: &'a str) -> Option<&'a str> {

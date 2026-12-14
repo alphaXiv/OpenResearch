@@ -16,6 +16,7 @@ use system::now_ms;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmAgentConfig {
+    #[schemars(with = "system::settings::HarnessId")]
     pub harness: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_id: Option<String>,
@@ -80,6 +81,23 @@ impl From<Lossy<Self>> for SwarmConfig {
     }
 }
 
+#[derive(schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SwarmStatus {
+    Running,
+    Paused,
+    Stopped,
+    Completed,
+}
+
+#[derive(schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SwarmQuestionStatus {
+    Open,
+    Answered,
+    Dismissed,
+}
+
 const OPEN_OPERATOR_QUESTIONS: &str = "(SELECT COUNT(*) FROM swarm_questions q \
      WHERE q.swarm_id = swarms.id AND q.status = 'open' AND q.audience = 'operator')";
 
@@ -94,13 +112,17 @@ pub struct StoredSwarm {
     pub session_id: String,
     pub title: String,
     pub goal: String,
+    #[schemars(with = "SwarmStatus")]
     pub status: String,
     #[diesel(column_name = config_json, deserialize_as = Lossy<SwarmConfig>)]
     pub config: SwarmConfig,
     pub user_last_read_post_id: i64,
     pub started_at: i64,
+    #[schemars(schema_with = "system::schema::nullable::<i64>")]
     pub ends_at: Option<i64>,
+    #[schemars(schema_with = "system::schema::nullable::<i64>")]
     pub ended_at: Option<i64>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub stop_reason: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -143,14 +165,18 @@ pub struct StoredSwarmMember {
     pub name: String,
     pub shape: String,
     pub tone: String,
+    #[schemars(with = "system::settings::HarnessId")]
     pub harness: String,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub profile_id: Option<String>,
     pub model: String,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub reasoning_level: Option<String>,
     pub status_line: String,
     pub last_read_post_id: i64,
     pub last_woken_post_id: i64,
     pub review_count: i64,
+    #[schemars(schema_with = "system::schema::nullable::<i64>")]
     pub last_reviewed_at: Option<i64>,
     pub created_at: i64,
 }
@@ -208,6 +234,7 @@ pub struct StoredSwarmQuestion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asker_member_id: Option<String>,
     pub audience: String,
+    #[schemars(with = "SwarmQuestionStatus")]
     pub status: String,
     pub title: String,
     pub body: String,
@@ -244,6 +271,7 @@ pub struct StoredSwarmQuestion {
 )]
 #[serde(rename_all = "camelCase")]
 pub struct SwarmProvider {
+    #[schemars(with = "system::settings::HarnessId")]
     pub harness: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,

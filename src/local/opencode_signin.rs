@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use reqwest::Method;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -152,24 +152,128 @@ pub(crate) async fn provider_models(
     Ok(models)
 }
 
-pub(crate) async fn integrations(binary: &ResolvedBinary) -> Result<Value> {
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum MethodKind {
+    Oauth,
+    Key,
+}
+
+pub enum FormField {}
+
+impl schemars::JsonSchema for FormField {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "OpenCodeFormField".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let answer = schemars::json_schema!({ "type": ["string", "number", "boolean"] });
+        schemars::json_schema!({
+            "type": "object",
+            "properties": {
+                "key": { "type": "string" },
+                "type": { "type": "string" },
+                "title": { "type": "string" },
+                "description": { "type": "string" },
+                "placeholder": { "type": "string" },
+                "required": { "type": "boolean" },
+                "default": answer,
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "value": { "type": "string" },
+                            "label": { "type": "string" },
+                            "description": { "type": "string" },
+                        },
+                        "required": ["value", "label"],
+                    },
+                },
+                "when": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "key": { "type": "string" },
+                            "op": { "enum": ["eq", "neq"] },
+                            "value": answer,
+                        },
+                        "required": ["key", "op", "value"],
+                    },
+                },
+            },
+            "required": ["key", "type"],
+        })
+    }
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct IntegrationMethod {
+    #[serde(rename = "type")]
+    kind: MethodKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    id: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
+    label: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<Vec<FormField>>")]
+    form: Option<Value>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct Integration {
+    #[schemars(with = "String")]
+    id: Value,
+    #[schemars(with = "String")]
+    name: Value,
+    methods: Vec<IntegrationMethod>,
+    connected: bool,
+}
+
+pub(crate) async fn integrations(binary: &ResolvedBinary) -> Result<Vec<Integration>> {
     let mut server = Server::start(binary, None).await?;
     let result = catalog(&server, "integration").await;
     server.stop().await;
-    Ok(Value::Array(result?["data"].as_array().into_iter().flatten().filter_map(|integration| {
-        let methods: Vec<Value> = integration["methods"].as_array().into_iter().flatten()
-            .filter(|method| method["type"] == "oauth" || method["type"] == "key")
-            .map(|method| {
-                let mut result = json!({"type":method["type"]});
-                if method["type"] == "oauth" { result["id"] = method["id"].clone(); }
-                if let Some(label) = method.get("label") { result["label"] = label.clone(); }
-                if method["type"] == "oauth" && method["form"].is_array() { result["form"] = method["form"].clone(); }
-                result
-            }).collect();
-        if methods.is_empty() { return None; }
-        Some(json!({"id":integration["id"], "name":integration["name"], "methods":methods,
-            "connected":integration["connections"].as_array().is_some_and(|items| !items.is_empty())}))
-    }).collect()))
+    Ok(result?["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|integration| {
+            let methods: Vec<IntegrationMethod> = integration["methods"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|method| {
+                    let kind = match method["type"].as_str() {
+                        Some("oauth") => MethodKind::Oauth,
+                        Some("key") => MethodKind::Key,
+                        _ => return None,
+                    };
+                    let oauth = matches!(kind, MethodKind::Oauth);
+                    Some(IntegrationMethod {
+                        kind,
+                        id: oauth.then(|| method["id"].clone()),
+                        label: method.get("label").cloned(),
+                        form: (oauth && method["form"].is_array()).then(|| method["form"].clone()),
+                    })
+                })
+                .collect();
+            if methods.is_empty() {
+                return None;
+            }
+            Some(Integration {
+                id: integration["id"].clone(),
+                name: integration["name"].clone(),
+                methods,
+                connected: integration["connections"]
+                    .as_array()
+                    .is_some_and(|items| !items.is_empty()),
+            })
+        })
+        .collect())
 }
 
 pub(crate) async fn sign_out(binary: &ResolvedBinary, integration: &str) -> Result<()> {
@@ -217,9 +321,33 @@ enum Command {
     Cancel(oneshot::Sender<()>),
 }
 
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+#[serde(tag = "status", rename_all = "lowercase")]
+pub enum SignInStatus {
+    Pending,
+    Complete,
+    Failed { message: String },
+    Expired,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SignInMode {
+    Auto,
+    Code,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub struct SignInStarted {
+    attempt: String,
+    url: String,
+    mode: SignInMode,
+    instructions: String,
+}
+
 struct Attempt {
     integration: String,
-    status: watch::Receiver<Value>,
+    status: watch::Receiver<SignInStatus>,
     commands: mpsc::Sender<Command>,
 }
 
@@ -238,7 +366,11 @@ impl Default for SignIns {
 }
 
 impl SignIns {
-    pub(crate) async fn start(&self, binary: &ResolvedBinary, req: SignIn) -> Result<Value> {
+    pub(crate) async fn start(
+        &self,
+        binary: &ResolvedBinary,
+        req: SignIn,
+    ) -> Result<SignInStarted> {
         if !local_models::is_provider_id(&req.integration)
             || req.method.is_empty()
             || req.method.len() > 128
@@ -269,7 +401,7 @@ impl SignIns {
         self.start_with_server(server, req).await
     }
 
-    async fn start_with_server(&self, server: Server, req: SignIn) -> Result<Value> {
+    async fn start_with_server(&self, server: Server, req: SignIn) -> Result<SignInStarted> {
         let integrations = catalog(&server, "integration").await?;
         let available = integrations["data"]
             .as_array()
@@ -305,15 +437,16 @@ impl SignIns {
         self.attach(server, req, &started["data"])
     }
 
-    fn attach(&self, server: Server, req: SignIn, started: &Value) -> Result<Value> {
+    fn attach(&self, server: Server, req: SignIn, started: &Value) -> Result<SignInStarted> {
         let remote_id = started["attemptID"]
             .as_str()
             .ok_or_else(|| anyhow!("OpenCode returned no sign-in attempt"))?
             .to_owned();
-        let mode = started["mode"]
-            .as_str()
-            .filter(|mode| ["auto", "code"].contains(mode))
-            .ok_or_else(|| anyhow!("OpenCode returned no sign-in mode"))?;
+        let mode = match started["mode"].as_str() {
+            Some("auto") => SignInMode::Auto,
+            Some("code") => SignInMode::Code,
+            _ => return Err(anyhow!("OpenCode returned no sign-in mode")),
+        };
         let url = started["url"]
             .as_str()
             .ok_or_else(|| anyhow!("OpenCode returned no sign-in URL"))?;
@@ -327,7 +460,7 @@ impl SignIns {
         let remaining = expires.saturating_sub(system::now_ms()).max(0) as u64;
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(remaining).min(ATTEMPT_TIMEOUT);
-        let (status, receiver) = watch::channel(json!({"status":"pending"}));
+        let (status, receiver) = watch::channel(SignInStatus::Pending);
         let (commands, incoming) = mpsc::channel(4);
         let id = uuid::Uuid::new_v4().to_string();
         let mut guard = self
@@ -374,9 +507,15 @@ impl SignIns {
             status,
             incoming,
         ));
-        Ok(
-            json!({"attempt":id,"url":url,"mode":mode,"instructions":started["instructions"].as_str().unwrap_or_default()}),
-        )
+        Ok(SignInStarted {
+            attempt: id,
+            url: url.to_owned(),
+            mode,
+            instructions: started["instructions"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+        })
     }
 
     pub fn in_progress(&self) -> bool {
@@ -388,7 +527,7 @@ impl SignIns {
             .any(|attempt| !attempt.commands.is_closed())
     }
 
-    pub fn status(&self, id: &str) -> Option<Value> {
+    pub fn status(&self, id: &str) -> Option<SignInStatus> {
         self.attempts
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -473,7 +612,7 @@ async fn run_attempt(
     remote_id: String,
     deadline: tokio::time::Instant,
     records: PathBuf,
-    status: watch::Sender<Value>,
+    status: watch::Sender<SignInStatus>,
     mut commands: mpsc::Receiver<Command>,
 ) {
     let path = [
@@ -486,7 +625,7 @@ async fn run_attempt(
     ];
     let mut interval = tokio::time::interval(Duration::from_millis(500));
     let mut cancelled = None;
-    let outcome: Result<Value> = tokio::time::timeout_at(deadline, async {
+    let outcome: Result<SignInStatus> = tokio::time::timeout_at(deadline, async {
         loop {
             tokio::select! {
                 command = commands.recv() => {
@@ -499,12 +638,12 @@ async fn run_attempt(
                                 Err(_) => {
                                     let message = "OpenCode could not accept the code. Start sign-in again.";
                                     let _ = reply.send(Err(anyhow!(message)));
-                                    return Ok(json!({"status":"failed","message":message}));
+                                    return Ok(SignInStatus::Failed { message: message.into() });
                                 }
                             }
                         }
-                        Some(Command::Cancel(reply)) => { cancelled = Some(reply); return Ok(json!({"status":"failed","message":"Sign-in cancelled."})); }
-                        None => return Ok(json!({"status":"failed","message":"Sign-in cancelled."})),
+                        Some(Command::Cancel(reply)) => { cancelled = Some(reply); return Ok(SignInStatus::Failed { message: "Sign-in cancelled.".into() }); }
+                        None => return Ok(SignInStatus::Failed { message: "Sign-in cancelled.".into() }),
                     }
                 }
                 _ = interval.tick() => {
@@ -514,20 +653,17 @@ async fn run_attempt(
                         Some("pending") => {}
                         Some("complete") => {
                             local_models::record_oauth(&records, &req.integration, req.name.clone(), req.icon.clone())?;
-                            return Ok(json!({"status":"complete"}));
+                            return Ok(SignInStatus::Complete);
                         }
-                        Some("failed") => return Ok(json!({"status":"failed","message":response["data"]["message"].as_str().unwrap_or("OpenCode could not sign in. Start sign-in again.")})),
-                        Some("expired") => return Ok(json!({"status":"expired"})),
+                        Some("failed") => return Ok(SignInStatus::Failed { message: response["data"]["message"].as_str().unwrap_or("OpenCode could not sign in. Start sign-in again.").into() }),
+                        Some("expired") => return Ok(SignInStatus::Expired),
                         _ => return Err(anyhow!("OpenCode returned an unknown sign-in status. Re-check OpenCode.")),
                     }
                 }
             }
         }
-    }).await.unwrap_or_else(|_| Ok(json!({"status":"expired"})));
-    if !outcome
-        .as_ref()
-        .is_ok_and(|value| value["status"] == "complete")
-    {
+    }).await.unwrap_or_else(|_| Ok(SignInStatus::Expired));
+    if !matches!(outcome, Ok(SignInStatus::Complete)) {
         let _ = server
             .request(Method::DELETE, &path)
             .timeout(Duration::from_secs(2))
@@ -536,9 +672,9 @@ async fn run_attempt(
     }
     server.stop().await;
     drop(server);
-    status.send_replace(
-        outcome.unwrap_or_else(|error| json!({"status":"failed","message":error.to_string()})),
-    );
+    status.send_replace(outcome.unwrap_or_else(|error| SignInStatus::Failed {
+        message: error.to_string(),
+    }));
     if let Some(reply) = cancelled {
         let _ = reply.send(());
     }

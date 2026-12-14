@@ -12,7 +12,7 @@ pub enum UiEvent {
     #[serde(rename = "resync.required")]
     ResyncRequired {},
     #[serde(rename = "run.updated")]
-    RunUpdated { run: Value },
+    RunUpdated { run: crate::commands::up::ApiRun },
     #[serde(rename = "run.monitor")]
     RunMonitor(Value),
     #[serde(rename = "run.log", rename_all = "camelCase")]
@@ -24,7 +24,7 @@ pub enum UiEvent {
         generation: Option<String>,
     },
     #[serde(rename = "experiment.updated")]
-    ExperimentUpdated { experiment: Value },
+    ExperimentUpdated { experiment: store::LocalExperiment },
     #[serde(rename = "project.updated")]
     ProjectUpdated {
         project: Box<crate::commands::up::ProjectView>,
@@ -36,7 +36,9 @@ pub enum UiEvent {
     #[serde(rename = "chat.runs")]
     ChatRuns {},
     #[serde(rename = "chat.session")]
-    ChatSession { session: Value },
+    ChatSession {
+        session: crate::local::chat::ChatSessionView,
+    },
     #[serde(rename = "chat.session.deleted", rename_all = "camelCase")]
     ChatSessionDeleted { session_id: String },
     #[serde(rename = "chat.message", rename_all = "camelCase")]
@@ -56,6 +58,7 @@ pub enum UiEvent {
     #[serde(rename = "chat.queued", rename_all = "camelCase")]
     ChatQueued {
         session_id: String,
+        #[schemars(with = "Vec<crate::local::chat::QueuedItem>")]
         items: Vec<Value>,
     },
     #[serde(rename = "chat.branch", rename_all = "camelCase")]
@@ -64,7 +67,10 @@ pub enum UiEvent {
         active_leaf_id: Option<String>,
     },
     #[serde(rename = "chat.report", rename_all = "camelCase")]
-    ChatReport { session_id: String, report: Value },
+    ChatReport {
+        session_id: String,
+        report: Option<crate::engine::watch::report::ReportView>,
+    },
     #[serde(rename = "chat.sidebar")]
     ChatSidebar {
         cards: Vec<SidebarCard>,
@@ -112,7 +118,7 @@ pub enum UiEvent {
 #[serde(rename_all = "camelCase")]
 pub struct SidebarCard {
     pub session_id: String,
-    pub session: Option<Value>,
+    pub session: Option<crate::commands::up::SidebarSession>,
     pub at_work: bool,
 }
 

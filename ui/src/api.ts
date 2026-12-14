@@ -16,7 +16,6 @@ import {
   type AccountFailureKind,
   type CodeTree as CodeTreeOutput,
   type Commands,
-  type DiffView,
   type CreatedProject,
   type CreateProjectReq,
   type ErrorDetail,
@@ -32,29 +31,168 @@ import {
   type SendMessageResult,
   type SidebarTotals,
   type UnlistedCode,
-  type AgentSpend,
-  type BackendSpend,
-  type ChatSpend,
   type DataDirValidation,
   type FailureCause,
-  type LocalExperiment,
-  type PlanResets,
-  type PlanWindow,
   type RemoteInstallPathsInfo,
   type RemoteSessionInfo,
   type RunBannerLevel,
-  type SshPreflight,
-  type SwarmQuestionOption,
-  type ContextUsage,
   type EnvRequestVar,
   type ImageAttachment,
   type OrxSource,
   type RespondReq,
   type SetEnvVarReq,
-  type SwarmPostMeta,
   type TextAnnotation,
 } from "./api.gen";
 
+
+import type {
+  StoredAgentSelection,
+  SidebarCard as GeneratedSidebarCard,
+  Contact,
+  SetupCommand,
+  SidebarSession,
+  SessionCurrentRun,
+  ChatActiveRun as GeneratedActiveRun,
+  ChatSession as SessionView,
+  SwarmDetail as GeneratedSwarmDetail,
+  AcpDefinition,
+  AfterQuit,
+  AgentIcon,
+  AgentIconColor,
+  AgentLabel,
+  AgentProfile,
+  AlphaXivFolders,
+  AlphaXivPage,
+  ApiRun,
+  ChangedFile,
+  ChangedStatus,
+  ComputeDefault,
+  ComputeSettings,
+  ComputeTarget,
+  ComputeTargetId,
+  ConnectionView,
+  GpuMachine,
+  GpuReport,
+  Harness,
+  HarnessId,
+  HarnessModel,
+  HarnessOptions,
+  HfSettings,
+  HfTokenSource,
+  HfValidationStatus,
+  Instructions,
+  Integration,
+  ModalSettings,
+  ModalTokenSource,
+  ModelName,
+  ModelVariant,
+  OpenCodeFormField,
+  OpenResearchSettings,
+  OptionChoice,
+  PendingAgent,
+  PendingRun,
+  PendingWork,
+  PlanUsage,
+  Preset,
+  ProcessSample,
+  ProviderView,
+  QueuedMessage,
+  ReportView,
+  RunLogPage,
+  RunStatus,
+  SessionExperimentRow,
+  SessionWorktree,
+  SidebarCursor,
+  SlurmSettings,
+  SshHost,
+  SshSettings,
+  StoredSwarm,
+  StoredSwarmPost,
+  StoredSwarmQuestion,
+  SwarmAgentConfig,
+  SwarmConfig,
+  SwarmMemberRow,
+  SwarmSpendView,
+  SystemMetrics,
+  UiState,
+  UsageLimit,
+  UsageReport,
+  Instance as GeneratedInstance,
+} from "./api.gen";
+export type {
+  AcpDefinition,
+  AfterQuit,
+  AgentIcon,
+  AgentIconColor,
+  AgentLabel,
+  AgentProfile,
+  AlphaXivPage,
+  ChangedFile,
+  ChangedStatus,
+  ComputeDefault,
+  ComputeSettings,
+  ComputeTargetId,
+  Harness,
+  HarnessId,
+  HarnessModel,
+  HarnessOptions,
+  HfSettings,
+  HfTokenSource,
+  HfValidationStatus,
+  Instructions,
+  ModalSettings,
+  ModalTokenSource,
+  ModelName,
+  ModelVariant,
+  OpenCodeFormField,
+  OpenResearchSettings,
+  OptionChoice,
+  PendingAgent,
+  PendingRun,
+  PendingWork,
+  PlanUsage,
+  QueuedMessage,
+  RunStatus,
+  SessionWorktree,
+  SlurmSettings,
+  SshHost,
+  SshSettings,
+  SwarmAgentConfig,
+  SwarmConfig,
+  SystemMetrics,
+  UiState,
+  UsageLimit,
+  UsageReport,
+};
+type RunProjections = { contact?: RunContact | null; monitor?: RunMonitorSummary | null; outcome?: RunOutcome | null };
+export type Run = Omit<ApiRun, keyof RunProjections> & RunProjections;
+export type Instance = Omit<GeneratedInstance, keyof RunProjections> & RunProjections;
+export type LogPage = RunLogPage;
+export type ChatReport = ReportView;
+export type Swarm = StoredSwarm;
+export type SwarmMember = SwarmMemberRow;
+export type SwarmQuestion = StoredSwarmQuestion;
+export type SwarmPost = StoredSwarmPost;
+export type SwarmSpend = SwarmSpendView;
+export type SystemProcessSample = ProcessSample;
+export type ComputeGpus = GpuReport;
+export type ComputeMachine = GpuMachine;
+export type LocalModelConnection = ConnectionView;
+export type OpenCodeProvider = ProviderView;
+export type OpenCodeIntegration = Integration;
+export type AcpPreset = Preset;
+export type ComputeTargetSummary = ComputeTarget;
+export type AlphaXivFolder = AlphaXivFolders[number];
+export type AlphaXivPaper = AlphaXivPage["papers"][number];
+export type SidebarChatCursor = SidebarCursor;
+export type FoundProvider = NonNullable<Harness["foundProviders"]>[number];
+export type SessionExperiment = Omit<SessionExperimentRow, "currentRun"> & {
+  currentRun: (Omit<SessionCurrentRun, keyof RunProjections> & RunProjections) | null;
+};
+export type ChatActiveRun = Omit<GeneratedActiveRun, "run"> & { run: Run };
+export type ChatSession = SessionView & Partial<Omit<SidebarSession, keyof SessionView | "lastRun">> & { lastRun?: Run | null };
+export type SwarmDetail = Omit<GeneratedSwarmDetail, "shownRuns"> & { shownRuns: ChatShownRun[] };
+export type SidebarCard = Omit<GeneratedSidebarCard, "session"> & { session?: ChatSession | null };
 
 import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
@@ -108,47 +246,10 @@ export class FileChangedError extends Error {
 export type Project = Omit<ProjectView, "icon"> & { icon?: ProjectIcon };
 
 
-export interface SessionExperiment {
-  experiment: LocalExperiment;
-  projectName: string;
-  currentRun: (Pick<Run, "status" | "createdAt" | "endedAt" | "contact" | "cancelling" | "cancelUnconfirmed" | "host" | "lostReason"> & { cancelRequested: boolean }) | null;
-}
 
-export type RunStatus = "submitting" | "starting" | "running" | "done" | "failed" | "cancelled" | "lost";
 
-export type RunContact =
-  | { type: "unreachable" | "needs_auth"; since: number; cause: string }
-  | { type: "unreconciled"; since: number; detail: string }
-  | { type: "stopping"; since: number; count: number };
+export type RunContact = Exclude<Contact, { type: "live" }>;
 
-export interface Run {
-  id: string;
-  experimentId: string;
-  projectId: string;
-  status: RunStatus;
-  backend?: Record<string, unknown> | null;
-  command?: string | null;
-  commitSha?: string | null;
-  resultMarkdown?: string | null;
-  createdAt: number;
-  updatedAt: number;
-  startedAt?: number | null;
-  endedAt?: number | null;
-  exitCode?: number | null;
-  contact: RunContact | null;
-  cancelling: boolean;
-  cancelUnconfirmed?: number[] | null;
-  waitingReason?: string | null;
-  cancelError?: string | null;
-  lostReason: string | null;
-  host: string | null;
-  noticeError?: string | null;
-  chatSessionId?: string | null;
-  logCollection?: "pending" | "failed";
-  logCollectionError?: string;
-  monitor?: RunMonitorSummary | null;
-  outcome?: RunOutcome | null;
-}
 
 export class RejectedResponseError extends Error {}
 
@@ -171,53 +272,15 @@ export class FieldErrors extends RejectedResponseError {
 }
 
 
-export interface OnboardingSelection {
-  harness: HarnessId;
-  profile?: string | null;
-  model: string | null;
-  serviceTier?: string | null;
-  permissionMode: string | null;
-  reasoningLevel: string | null;
-}
+export type OnboardingSelection = StoredAgentSelection;
 
-export type AgentSelection = OnboardingSelection;
-
-export interface UiState {
-  workspace: GlobalWorkspace | null;
-  onboardingCompleted: boolean;
-  tourCompleted: boolean;
-  preferredAgent: AgentSelection | null;
-  nestedDelegation: boolean;
-  opencodeFreeModels: boolean;
-  runWatching?: boolean;
-  statusForNewChats?: boolean;
-  opencodeReviewModel: string | null;
-  favoriteModels: string[];
-  hiddenModels: string[];
-  hiddenAgents: string[];
-  modelSectionOrder: string[];
-  collapsedModelSections: string[];
-  runBanner?: RunBannerLevel;
-  seenNudges?: string[];
-  createdAt?: number | null;
-  machineIcon?: AgentIcon | null;
-  machineNames?: Record<string, string>;
-}
+export type AgentSelection = StoredAgentSelection;
 
 
 
 
 
-export interface ChatReport {
-  body: string | null;
-  version?: number | null;
-  read?: boolean;
-  updatedAt: number | null;
-  enabled: boolean;
-  needsModel: { same: boolean } | null;
-  writing: boolean;
-  error: { message: string; at: number } | null;
-}
+
 
 export interface ChatReportRoute {
   harness: HarnessId;
@@ -236,23 +299,9 @@ export type CreateProjectResult = Omit<CreatedProject, "project"> & { project: P
 
 
 
-export interface Instance extends Run {
-  projectName?: string;
-}
 
 export type LogIdent = string;
 
-export type LogPage =
-  | {
-    kind: "data";
-    ident: LogIdent;
-    start: number;
-    data: string;
-    eof: boolean;
-    len: number | null;
-    kept: [number, number][];
-  }
-  | { kind: "reset"; info: { ident: LogIdent; len: number } | null };
 
 
 
@@ -290,22 +339,8 @@ export type OverleafResolution = "keep-local" | "take-overleaf";
 
 export type CodeTree = Omit<CodeTreeOutput, "root"> & { root: CheckoutRoot };
 
-export type ChangedStatus = "added" | "modified" | "deleted" | "renamed" | "untracked";
 
-export interface ChangedFile {
-  path: string;
-  status: ChangedStatus;
-  oldPath?: string;
-}
 
-export interface SessionWorktree {
-  exists: boolean;
-  branch?: string | null;
-  baselineBranch?: string;
-  baseSha?: string;
-  files?: ChangedFile[];
-  diff?: DiffView;
-}
 
 export const githubBranchUrl = (owner: string, repo: string, branch: string) =>
   `https://github.com/${owner}/${repo}/tree/${branch
@@ -313,24 +348,7 @@ export const githubBranchUrl = (owner: string, repo: string, branch: string) =>
     .map(encodeURIComponent)
     .join("/")}`;
 
-export type HfTokenSource = "env" | "openresearchEnv" | "hfCache";
-export type HfValidationStatus = "missing" | "valid" | "invalid" | "unreachable";
 
-export interface HfSettings {
-  configured: boolean;
-  source: HfTokenSource | null;
-  maskedToken: string | null;
-  validationStatus: HfValidationStatus;
-  validationError: string | null;
-  username: string | null;
-  jobsWrite: boolean | null;
-  sourceStaging: boolean | null;
-  sourceStagingError: string | null;
-  namespace?: string | null;
-  namespaceSource?: "env" | "syncedEnv" | null;
-  namespaceError?: string | null;
-  orgs?: { name: string; plan: string | null; canPay: boolean | null; role: string | null }[];
-}
 
 
 export type InstallChannel =
@@ -345,47 +363,6 @@ export type InstallChannel =
 
 
 
-export type AfterQuit = "reports" | "continues" | "needsApp";
-
-export interface PendingAgent {
-  projectId: string;
-  project: string | null;
-  sessionId: string;
-  sideParentId: string | null;
-  harness: HarnessId;
-  title: string | null;
-  resumesAfterRestart: boolean;
-}
-
-export interface PendingRun {
-  projectId: string;
-  project: string | null;
-  experimentId: string;
-  runId: string;
-  sessionId: string | null;
-  name: string;
-  backend: string | null;
-  afterQuit: AfterQuit;
-}
-
-export interface PendingWork {
-  agents: PendingAgent[];
-  runs: PendingRun[];
-}
-
-
-
-
-
-export type ModalTokenSource = "env" | "syncedEnv" | "modalToml";
-
-export interface ModalSettings {
-  tokenConfigured: boolean;
-  tokenSource: ModalTokenSource | null;
-  maskedTokenId: string | null;
-  maskedTokenSecret: string | null;
-  processEnv: boolean;
-}
 
 
 
@@ -396,19 +373,16 @@ export interface ModalSettings {
 
 
 
-export interface SshHost {
-  container?: string | null;
-  host: string;
-  saved?: boolean;
-  hostname?: string;
-  user?: string;
-  port?: string;
-  identityFile?: string;
-  command?: string;
-  lastTest?: Omit<SshPreflight, "container">;
-}
 
-export interface SshSettings { hosts: SshHost[]; defaultHost: string | null }
+
+
+
+
+
+
+
+
+
 
 
 
@@ -430,18 +404,6 @@ export interface RemoteStopPreview {
 }
 
 
-export interface SlurmSettings {
-  host: string | null;
-  partition: string | null;
-  account: string | null;
-  qos?: string | null;
-  timeLimit: string | null;
-  cpusPerTask: number | null;
-  mem: string | null;
-  sbatchArgs?: string[];
-  requestOneTask?: boolean;
-  hosts: SshHost[];
-}
 
 
 
@@ -451,42 +413,9 @@ export interface SlurmSettings {
 
 
 
-export type ComputeTargetId =
-  | "local"
-  | "tinker"
-  | "hf"
-  | "modal"
-  | "k8s"
-  | "ssh"
-  | "slurm"
-  | "ray"
-  | "vercel"
-  | "openresearch";
 
-export interface ComputeTargetSummary {
-  id: ComputeTargetId;
-  configured: boolean;
-  fromEnvironmentTab?: boolean;
-  unverified?: boolean;
-  signedIn?: boolean;
-  summary: string;
-  enabled: boolean;
-  disabledReason?: string | null;
-}
 
-export interface ComputeSettings {
-  defaultBackend: ComputeTargetId | null;
-  defaultFlavor: string | null;
-  targets: ComputeTargetSummary[];
-  configuredDefaultBackend?: ComputeTargetId | null;
-  configuredDefaultFlavor?: string | null;
-  projectDefault?: ComputeDefault | null;
-}
 
-export interface ComputeDefault {
-  backend: ComputeTargetId;
-  flavor?: string | null;
-}
 
 export interface ProjectSettings {
   compute?: ComputeDefault;
@@ -512,18 +441,6 @@ export class OpenResearchAccountError extends Error {
 }
 
 export class AlphaXivNotConnectedError extends Error {}
-export interface AlphaXivFolder { id: string; name: string; parentId: string | null; paperCount: number }
-export interface AlphaXivPaper { paperGroupId: string; title: string; authors: string[]; authorCount: number; url: string }
-export interface AlphaXivPage { papers: AlphaXivPaper[]; nextCursor: string | null }
-export interface OpenResearchSettings {
-  loggedIn: boolean;
-  apiUrl: string | null;
-  organizations?: { id: string; name: string; createdBy: string }[] | null;
-  sshKeyStatus?: "matched" | "no_local_match" | "none_registered" | "unknown";
-  sshKeyPath?: string | null;
-  sshKeyToAdd?: { path: string; fingerprint: string | null } | null;
-  error: string | null;
-}
 
 
 
@@ -593,45 +510,9 @@ type UiEvent =
 
 export type WorkspacePane = "search" | "files" | "artifacts" | "experiments" | "terminal" | "compute" | "side_chat" | "changes" | "subagent" | "active_experiment";
 
-export type HarnessId =
-  | "claude-code"
-  | "codex"
-  | "opencode"
-  | "cursor"
-  | "antigravity"
-  | `acp:${string}`;
 
-export interface HarnessModel {
-  id: string;
-  reasoningLevels?: OptionChoice[];
-  displayName?: string;
-  description?: string;
-  defaultReasoningLevel?: string;
-  serviceTiers?: OptionChoice[];
-  imageInput?: boolean;
-  free?: boolean;
-  icon?: { type: "image/png" | "image/webp"; data: string };
-  parsed: ModelName;
-}
 
-export interface ModelVariant {
-  effort: string | null;
-  speed: string | null;
-  fast: boolean;
-  thinking: boolean;
-  context: string | null;
-}
 
-export interface ModelName {
-  key: string;
-  family: string;
-  series: string;
-  version: number[] | null;
-  label: string;
-  variant: ModelVariant;
-  variantRank: number;
-  superseded?: boolean;
-}
 
 export function harnessModelLabel(model: HarnessModel): string {
   if (!model.id.startsWith("orx-local-")) return model.displayName ? tidyModelName(model.displayName) : modelLabel(model.id);
@@ -643,19 +524,7 @@ export function harnessModelLabel(model: HarnessModel): string {
   return endpoint ? `${label} · ${endpoint}` : label;
 }
 
-export interface OptionChoice {
-  id: string;
-  label: string;
-  description?: string;
-}
 
-export interface HarnessOptions {
-  permissionModes: OptionChoice[];
-  defaultPermissionMode?: string | null;
-  planActivation?: "permission" | "command" | null;
-  reasoningLevels: OptionChoice[];
-  defaultReasoningLevel?: string | null;
-}
 
 /**
  * Wire id for "send no explicit effort/variant — let the CLI and its own config
@@ -739,100 +608,16 @@ export function reconcileReasoning(
   return current && choices.some((c) => c.id === current) ? current : defaultId;
 }
 
-export type AgentIconColor = "gray" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "indigo" | "purple" | "pink";
 
-export type AgentIcon = { color?: AgentIconColor } & (
-  | { brand: true }
-  | { glyph: string }
-  | { emoji: string }
-  | { image: { type: "image/webp" | "image/png"; data: string } }
-);
 
 export type ProjectIcon = AgentIcon | { color?: AgentIconColor; file: string };
 
-export interface AgentProfile {
-  id: string;
-  name: string;
-  icon?: AgentIcon;
-  logo?: string;
-}
 
-export interface AgentLabel {
-  name?: string;
-  icon?: AgentIcon;
-  logo?: string;
-}
 
-export interface FoundProvider {
-  id: string;
-  name?: string;
-  baseUrl?: string;
-  npm?: string;
-  env?: string[];
-  sources: ("auth" | "config" | "env" | "catalog")[];
-  configPath?: string;
-  removable: boolean;
-  label?: AgentLabel;
-}
 
-export interface Harness {
-  id: HarnessId;
-  profile?: AgentProfile;
-  label?: AgentLabel;
-  off?: boolean;
-  hasChats?: boolean;
-  foundProviders?: FoundProvider[];
-  offProviders?: string[];
-  name: string;
-  installed: boolean;
-  installBroken: boolean;
-  binPath?: string;
-  managed?: boolean;
-  version?: string;
-  authenticated: boolean;
-  authState: "ready" | "needsLogin" | "unknown" | "unsupported";
-  authMethod?: "oauth" | "apiKey" | "thirdParty" | "local";
-  authProvider?: string;
-  loginEligible?: boolean;
-  authCheckFailed?: boolean;
-  accountLoading?: boolean;
-  account?: string;
-  accountName?: string;
-  org?: string;
-  plan?: string;
-  agentReady: boolean;
-  agentNote?: string;
-  setupUrl?: string;
-  authEnvKey?: string;
-  needsConnectionAdapter?: boolean;
-  adapterMissing?: boolean;
-  logo?: string;
-  needsConfigRepair?: boolean;
-  supportsSteering: boolean;
-  supportsCompaction: boolean;
-  catalogPending?: boolean;
-  fullAccessNeedsRootConsent?: boolean;
-  models: HarnessModel[];
-  defaultModel?: string;
-  options?: HarnessOptions;
-}
 
-export interface HarnessSetupCommands {
-  install: string;
-  installUrl?: string;
-  managedFrom?: string | null;
-  login: string;
-  update: string;
-  requiresNpm: boolean;
-}
+export type HarnessSetupCommands = SetupCommand;
 
-export interface AcpDefinition {
-  id: `acp:${string}`;
-  name: string;
-  executable: string;
-  arguments: string[];
-}
-export interface AcpPreset extends AcpDefinition { setupUrl: string; needsConnectionAdapter: boolean }
 
 export interface SkillInfo {
   name: string;
@@ -954,143 +739,17 @@ export interface SwarmSetupProposal {
   revision?: number;
 }
 
-export interface SwarmAgentConfig {
-  harness: HarnessId;
-  profileId?: string | null;
-  model: string;
-  reasoningLevel?: string | null;
-  count: number;
-}
-
-export interface SwarmConfig {
-  agents: SwarmAgentConfig[];
-  computeBackend?: string | null;
-  maxConcurrentRuns?: number | null;
-  spendLimitUsd?: number | null;
-  computeSpendLimitUsd?: number | null;
-  timeLimitMs?: number | null;
-  autoPostRuns?: boolean;
-  assignReviewers?: boolean;
-  allowModelSwap?: boolean;
-  kickoffNotes?: string | null;
-  checkinIntervalMs?: number | null;
-}
-
-export interface Swarm {
-  id: string;
-  projectId: string;
-  sessionId: string;
-  title: string;
-  goal: string;
-  status: "running" | "paused" | "stopped" | "completed" | string;
-  config: SwarmConfig;
-  userLastReadPostId: number;
-  startedAt: number;
-  endsAt: number | null;
-  endedAt: number | null;
-  stopReason: string | null;
-  createdAt: number;
-  updatedAt: number;
-  companionSessionId?: string | null;
-  companionLastReadPostId?: number;
-  checkinIntervalMs?: number | null;
-  checkinPaused?: boolean;
-  nextCheckinAt?: number | null;
-  lastCheckinAt?: number | null;
-  openOperatorQuestions: number;
-}
-
-export interface SwarmMember {
-  id: string;
-  swarmId: string;
-  sessionId: string;
-  name: string;
-  shape: "diamond" | "triangle" | "hexagon" | "circle" | "square" | "pentagon" | string;
-  tone: string;
-  harness: HarnessId;
-  profileId: string | null;
-  model: string;
-  reasoningLevel: string | null;
-  statusLine: string;
-  lastReadPostId: number;
-  lastWokenPostId: number;
-  reviewCount: number;
-  lastReviewedAt: number | null;
-  createdAt: number;
-  busy: boolean;
-  activeRuns: number;
-  failing?: { cause: FailureCause | null; resetsAt: number | null } | null;
-  pendingAgent?: AgentSelection | null;
-}
 
 
 
-export interface SwarmQuestion {
-  id: string;
-  swarmId: string;
-  askerKind: "member" | "director" | string;
-  askerMemberId?: string | null;
-  audience: "operator" | "director" | string;
-  status: "open" | "answered" | "dismissed" | string;
-  title: string;
-  body: string;
-  options?: SwarmQuestionOption[];
-  multiSelect?: boolean;
-  fallbackAction?: string | null;
-  directorNote?: string | null;
-  boardPostId?: number | null;
-  mergedIntoId?: string | null;
-  subscriberMemberIds?: string[];
-  answerOptions?: string[];
-  answerText?: string | null;
-  answeredBy?: "operator" | "director" | string | null;
-  answeredAt?: number | null;
-  answerDeliveredAt?: number | null;
-  createdAt: number;
-  updatedAt: number;
-}
 
-export interface SwarmPost {
-  id: number;
-  swarmId: string;
-  authorKind: "member" | "user" | "system" | string;
-  authorMemberId: string | null;
-  replyToPostId: number | null;
-  body: string;
-  meta: SwarmPostMeta | null;
-  mentions: string[];
-  createdAt: number;
-}
+
+
+
 
 export type { ChatShownRun as SwarmShownRun };
 
-export interface SystemProcessSample {
-  pid: number;
-  name: string;
-  cpuPercent: number;
-  memBytes: number;
-}
 
-export interface SystemMetrics {
-  cpuPercent: number;
-  cpuCores: number;
-  cpuBrand?: string | null;
-  perCoreCpu?: number[] | null;
-  loadAvg?: [number, number, number] | null;
-  memUsedBytes: number;
-  memTotalBytes: number;
-  memPercent: number;
-  memCachedBytes?: number | null;
-  memAvailableBytes?: number | null;
-  swapUsedBytes?: number | null;
-  swapTotalBytes?: number | null;
-  diskUsedBytes?: number | null;
-  diskTotalBytes?: number | null;
-  diskReadBytesPerSec?: number | null;
-  diskWriteBytesPerSec?: number | null;
-  processes: SystemProcessSample[];
-  sampledAt: number;
-}
 
 export interface ComputeGpu {
   index: number;
@@ -1103,45 +762,10 @@ export interface ComputeGpu {
   temperatureC: number | null;
 }
 
-export interface ComputeMachine {
-  name: string;
-  model: string | null;
-  memoryBytes: number | null;
-  total: number | null;
-  runs: Record<string, number>;
-  others: number | null;
-  gpus: ComputeGpu[];
-}
 
-export interface ComputeGpus {
-  sampledAt: number;
-  machines: ComputeMachine[];
-  gaps: string[];
-  flavors: Record<string, string>;
-}
 
-export interface SwarmDetail {
-  swarm: Swarm;
-  members: SwarmMember[];
-  posts: SwarmPost[];
-  questions?: SwarmQuestion[];
-  spentUsd: number | null;
-  spend?: SwarmSpend;
-  shownRuns: ChatShownRun[];
-}
 
-export interface SwarmSpend {
-  agentsUsd: number | null;
-  computeUsd: number;
-  agentsBilled: boolean;
-  computeBilled: boolean;
-}
 
-export interface Instructions {
-  content: string;
-  version: string;
-  path: string;
-}
 
 
 
@@ -1170,35 +794,6 @@ export interface ChatMessage {
 }
 
 
-export interface UsageReport {
-  plans: PlanUsage[] | null;
-  days: string[];
-  agents: AgentSpend[];
-  compute: BackendSpend[];
-  limits?: UsageLimit[];
-  chat?: ChatSpend;
-}
-
-export interface UsageLimit {
-  harness: HarnessId;
-  profile: string | null;
-  resetAt: number;
-}
-
-
-
-export interface PlanUsage {
-  harness: "claude-code" | "codex";
-  profile?: string;
-  plan: string | null;
-  account: string | null;
-  windows: PlanWindow[];
-  credits?: { balance: string | null; unlimited: boolean };
-  extraUsage?: { usedMicros: number; limitMicros: number | null; currency: string };
-  resets?: PlanResets;
-  readAt: string | null;
-  error?: { kind: "unsupported"; version: string } | { kind: "failed"; message: string };
-}
 
 
 
@@ -1207,57 +802,10 @@ export interface PlanUsage {
 
 
 
-export interface ChatSession {
-  awaitingInput?: boolean;
-  id: string;
-  projectId: string;
-  pendingProject?: { name: string; path: string; requestedAt?: number } | null;
-  suggestedProjectName?: string | null;
-  harness: HarnessId;
-  profile?: string | null;
-  harnessName?: string | null;
-  harnessOptions?: HarnessOptions | null;
-  nativeConfiguration?: unknown;
-  nativeModels?: HarnessModel[] | null;
-  title: string | null;
-  titleSource?: string | null;
-  model: string | null;
-  serviceTier: string | null;
-  permissionMode: string | null;
-  planMode: boolean;
-  goal?: string | null;
-  limitTimerStopped?: boolean | null;
-  reasoningLevel: string | null;
-  archived: boolean;
-  sideParentSessionId?: string | null;
-  delegate?: {
-    parentId: string;
-    depth: number;
-    notifies: boolean;
-    state: string | null;
-    answer: string | null;
-    error: string | null;
-    asking: "question" | "permission" | "plan" | "env" | null;
-  } | null;
-  swarmId?: string | null;
-  createdAt: number;
-  updatedAt: number;
-  busy: boolean;
-  activeLeafId: string | null;
-  contextUsage?: ContextUsage;
-  background?: {
-    count: number;
-    since: number;
-    tasks?: { id: string; name: string; chat?: boolean }[];
-  } | null;
-  lastTurn?: {
-    state: string;
-    startedAt: number;
-    errorKind: string | null;
-    error: string | null;
-  } | null;
-  lastRun?: Run | null;
-}
+
+
+
+
 
 export interface ChatSessionPatch {
   title?: string;
@@ -1283,9 +831,7 @@ export interface ChatSearchParams {
   sessionId?: string;
   projectId?: string;
 }
-export interface SidebarChatCursor { updatedAt: number; id: string }
-export interface SidebarCard { sessionId: string; session: ChatSession | null; atWork: boolean }
-export interface SidebarChatPage { sessions: ChatSession[]; next: SidebarChatCursor | null; total?: number; totals?: SidebarTotals }
+export type SidebarChatPage = { sessions: ChatSession[]; next: SidebarChatCursor | null; total?: number; totals?: SidebarTotals };
 
 export interface TurnOptions {
   agent?: AgentSelection;
@@ -1296,16 +842,6 @@ export interface TurnOptions {
   reasoningLevel?: string | null;
 }
 
-export interface QueuedMessage {
-  id: string;
-  text: string;
-  orx?: OrxSource | null;
-  planMode?: boolean;
-  canSteer?: boolean;
-  dispatchState?: "queued" | "retrying" | "blocked" | "steering";
-  nextRetryAt?: number | null;
-  error?: string | null;
-}
 
 
 
@@ -1365,46 +901,11 @@ export function backendDetail(backend: Run["backend"]): string {
   return "";
 }
 
-export interface LocalModelConnection {
-  id: string;
-  name: string;
-  icon?: AgentIcon;
-  logo?: string;
-  baseUrl: string;
-  hasApiKey: boolean;
-  models: Record<string, number>;
-}
 
-export interface OpenCodeProvider {
-  id: string;
-  kind: "key" | "oauth";
-  canonical?: string;
-  keyEnding?: string;
-  name: string;
-  icon?: AgentIcon;
-  logo?: string;
-}
 
-export interface OpenCodeIntegration {
-  id: string;
-  name: string;
-  methods: ({ type: "oauth"; id: string; label: string; form?: OpenCodeFormField[] } | { type: "key"; label?: string })[];
-  connected: boolean;
-}
 
 export type OpenCodeAnswer = string | number | boolean;
 
-export interface OpenCodeFormField {
-  key: string;
-  type: string;
-  title?: string;
-  description?: string;
-  placeholder?: string;
-  required?: boolean;
-  default?: OpenCodeAnswer;
-  options?: { value: string; label: string; description?: string }[];
-  when?: { key: string; op: "eq" | "neq"; value: OpenCodeAnswer }[];
-}
 
 export interface OpenCodeSignIn {
   attempt: string;
@@ -1415,11 +916,6 @@ export interface OpenCodeSignIn {
 
 export type CitedMessage = { projectId: string | null; sessionId: string; messageId: string; harness: HarnessId | null; preview: string };
 
-export interface ChatActiveRun {
-  sessionId: string;
-  run: Run;
-  experimentName: string | null;
-}
 
 export interface ShareChoice {
   chats: string[];
@@ -1458,7 +954,7 @@ export function createApi(
     url,
     request: fetch,
   } = client;
-  const { invalidateWrite, invalidateProject, invalidateProjects, invalidateRemote, invalidateDataDir, removeSession, removeProject } = invalidation;
+  const { invalidateWrite, invalidateProject, invalidateProjects, invalidateRemote, removeSession, removeProject } = invalidation;
 
   async function json<T>(res: Response): Promise<T> {
     if (!res.ok) {
@@ -1597,7 +1093,7 @@ export function createApi(
   const listProjectActivity = (signal?: AbortSignal) =>
     call("projects.activity", null, null, signal).then((r) => r.activity);
 
-  const getUiState = (signal?: AbortSignal) => call("settings.uiState.get", null, null, signal).then((r) => r as UiState);
+  const getUiState = (signal?: AbortSignal) => call("settings.uiState.get", null, null, signal);
 
   const getModelFeed = (signal?: AbortSignal) => call("modelFeed", null, null, signal);
 
@@ -1632,7 +1128,7 @@ export function createApi(
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
     machineNames?: Record<string, string>;
-  }) => call("settings.uiState.set", null, body).then((r) => r as UiState);
+  }) => call("settings.uiState.set", null, body);
 
   const completeOnboarding = (selection: OnboardingSelection) =>
     call("onboarding.complete", null, selection).then((r) => r as { project: Project; selection: OnboardingSelection });
@@ -1858,15 +1354,15 @@ export function createApi(
     call("overleaf.status", { id: projectId }, { path, sessionId: opts.sessionId || null }, signal);
 
   const getCodeTree = (projectId: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
-    call("projects.codeTree", { id: projectId }, checkout(opts), signal) as Promise<CodeTree>;
+    call("projects.codeTree", { id: projectId }, checkout(opts), signal);
 
   const getSessionWorktree = (sessionId: string, signal?: AbortSignal) =>
-    call("chats.worktree", { id: sessionId }, null, signal) as Promise<SessionWorktree>;
+    call("chats.worktree", { id: sessionId }, null, signal);
 
-  const getHfSettings = (signal?: AbortSignal) => call("settings.hf", null, null, signal) as Promise<HfSettings>;
+  const getHfSettings = (signal?: AbortSignal) => call("settings.hf", null, null, signal);
 
-  const saveHfToken = (token: string) => call("settings.setHf", null, { token }) as Promise<HfSettings>;
-  const saveHfNamespace = (namespace: string | null) => call("settings.setHfNamespace", null, { namespace }) as Promise<HfSettings>;
+  const saveHfToken = (token: string) => call("settings.setHf", null, { token });
+  const saveHfNamespace = (namespace: string | null) => call("settings.setHfNamespace", null, { namespace });
 
   const getTinkerSettings = (signal?: AbortSignal) => call("settings.tinker", null, null, signal);
   const saveTinkerKey = (key: string) => call("settings.setTinker", null, { key });
@@ -1884,7 +1380,7 @@ export function createApi(
   const clearUsageLimit = (body: ClearLimitRequest) =>
     call("usage.limit.clear", null, body).then(() => undefined);
 
-  const getPendingWork = (signal?: AbortSignal) => get<PendingWork>("/api/pending-work", signal);
+  const getPendingWork = (signal?: AbortSignal) => call("pendingWork.get", null, null, signal);
 
   const getBuildNotes = (signal?: AbortSignal) => call("update.notes", null, null, signal);
 
@@ -1903,9 +1399,9 @@ export function createApi(
   const saveK8sSettings = (body: SetK8sSettingsReq) =>
     call("settings.setK8s", null, body);
 
-  const getModalSettings = (signal?: AbortSignal) => call("settings.modal", null, null, signal) as Promise<ModalSettings>;
+  const getModalSettings = (signal?: AbortSignal) => call("settings.modal", null, null, signal);
   const saveModalToken = (tokenId: string, tokenSecret: string) =>
-    call("settings.setModal", null, { tokenId, tokenSecret }) as Promise<ModalSettings>;
+    call("settings.setModal", null, { tokenId, tokenSecret });
 
   const getVercelSettings = (signal?: AbortSignal) => call("settings.vercel", null, null, signal);
   const getVercelScopes = (token: string | null, teamId: string | null) =>
@@ -1928,8 +1424,8 @@ export function createApi(
     call("settings.dataDir.set", null, { path }).then((result) => { replaceWorkspace(); return result; });
 
   const moveDataDir = (path: string) =>
-    writeJson<{ started: boolean }>("POST", "/api/settings/data-dir/move", { path }, invalidateDataDir);
-  const getSshSettings = (signal?: AbortSignal) => call("settings.ssh", null, null, signal).then((r) => r as SshSettings);
+    call("settings.dataDir.move", null, { path });
+  const getSshSettings = (signal?: AbortSignal) => call("settings.ssh", null, null, signal);
   const saveSshHost = (body: SaveSshSettingsReq) =>
     call("settings.saveSsh", null, body);
   const saveSshDefault = (host: string | null) => call("settings.sshDefault", null, { host });
@@ -1947,7 +1443,7 @@ export function createApi(
   const removeComputeHost = (host: string) => call("settings.removeSshHost", { host }, null);
 
   const listRemoteHosts = (signal?: AbortSignal) =>
-    call("remote.hosts", null, null, signal).then((r) => r.hosts as SshHost[]);
+    call("remote.hosts", null, null, signal).then((r) => r.hosts);
 
   const addRemoteHost = (command: string, keepMatched: boolean) =>
     call("remote.addHost", null, { command, keepMatched }).then((r) => r.host);
@@ -2000,9 +1496,9 @@ export function createApi(
       },
     }, invalidateRemote);
 
-  const getSlurmSettings = (signal?: AbortSignal) => call("settings.slurm", null, null, signal).then((r) => r as SlurmSettings);
+  const getSlurmSettings = (signal?: AbortSignal) => call("settings.slurm", null, null, signal);
 
-  const saveSlurmSettings = (body: SetSlurmSettingsReq) => call("settings.setSlurm", null, body).then((r) => r as SlurmSettings);
+  const saveSlurmSettings = (body: SetSlurmSettingsReq) => call("settings.setSlurm", null, body);
 
   const getRaySettings = (signal?: AbortSignal) => call("settings.ray", null, null, signal);
 
@@ -2021,12 +1517,12 @@ export function createApi(
   const trackioPreflight = () => call("trackio.preflight", null, null);
 
   const getComputeSettings = (projectId?: string, signal?: AbortSignal) =>
-    call("settings.compute", null, { projectId }, signal).then((r) => r as ComputeSettings);
+    call("settings.compute", null, { projectId }, signal);
 
   const setComputeDefault = (body: {
     backend: ComputeTargetId | null;
     flavor?: string | null;
-  }) => call("settings.setComputeDefault", null, body).then((r) => r as ComputeSettings);
+  }) => call("settings.setComputeDefault", null, body);
 
   const getProjectSettings = (projectId: string, signal?: AbortSignal) =>
     call("projects.settings", { id: projectId }, null, signal) as Promise<ProjectSettings>;
@@ -2058,7 +1554,7 @@ export function createApi(
   const addOpenResearchSshKey = () => call("settings.addOpenresearchSshKey", null, null);
 
   const getOpenResearchSettings = (signal?: AbortSignal) =>
-    call("settings.openresearch", null, null, signal).then((r) => r as OpenResearchSettings);
+    call("settings.openresearch", null, null, signal);
 
   const getArtifacts = (projectId: string, signal?: AbortSignal) =>
     call("artifacts.list", { id: projectId }, null, signal);
@@ -2232,29 +1728,29 @@ export function createApi(
   const reportLocale = (locale: string, signal?: AbortSignal) => call("telemetry.locale", null, { locale }, signal);
 
   const getHarnessSetupCommands = (signal?: AbortSignal) =>
-    call("harnesses.setup.commands", null, null, signal) as Promise<Record<HarnessId, HarnessSetupCommands>>;
+    call("harnesses.setup.commands", null, null, signal);
 
   const getHarnesses = (refresh = false, retryRejected = false, signal?: AbortSignal, harness?: HarnessId) => {
     const query = { refresh: refresh ? 1 : null, retry: retryRejected ? 1 : null, harness: harness ?? null };
-    return (call("harnesses.list", null, query, signal) as Promise<{ harnesses: Harness[] }>).then((r) => {
+    return call("harnesses.list", null, query, signal).then((r) => {
       for (const model of r.harnesses.flatMap((h) => h.models)) model.parsed.variant.speed ??= model.parsed.variant.fast ? "fast" : null;
       return r.harnesses;
     });
   };
 
-  const listAcpHarnesses = () => call("harnesses.acp.list", null, null) as Promise<AcpDefinition[]>;
-  const listAcpPresets = () => call("harnesses.acp.presets", null, null) as Promise<AcpPreset[]>;
+  const listAcpHarnesses = () => call("harnesses.acp.list", null, null);
+  const listAcpPresets = () => call("harnesses.acp.presets", null, null);
   const saveAcpHarness = (definition: Omit<AcpDefinition, "id">, id?: string) => (id
     ? call("harnesses.acp.update", { id }, definition)
-    : call("harnesses.acp.create", null, definition)) as Promise<AcpDefinition>;
+    : call("harnesses.acp.create", null, definition));
   const removeAcpHarness = (id: string) => call("harnesses.acp.delete", { id }, null);
-  const removeHarnessInstall = (id: HarnessId) => write(`/api/harnesses/${encodeURIComponent(id)}/install`, { method: "DELETE" }).then(async (response) => {
+  const removeHarnessInstall = (id: HarnessId) => request("harnesses.install.remove", { id }, null).then(async (response) => {
     if (!response.ok) await json(response);
   });
   const testAcpHarness = (definition: Omit<AcpDefinition, "id">) =>
-    call("harnesses.acp.test", null, definition) as Promise<{ status: string; agentInfo?: { version?: string }; harnessId: AcpDefinition["id"] | null }>;
+    call("harnesses.acp.test", null, definition);
   const setChatConfiguration = (sessionId: string, optionId: string, value: string) =>
-    call("chats.configure", { id: sessionId }, { optionId, value }) as Promise<ChatSession>;
+    call("chats.configure", { id: sessionId }, { optionId, value });
 
   const getSkills = (signal?: AbortSignal, harness?: string, projectId?: string) =>
     call("skills.list", null, { harness: harness || null, project: projectId || null }, signal);
@@ -2283,10 +1779,10 @@ export function createApi(
   const getUserSkillContent = (name: string) =>
     call("userSkills.get", { name }, null).then((r) => r.content);
 
-  const getInstructions = (signal?: AbortSignal) => get<Instructions>("/api/settings/instructions", signal);
+  const getInstructions = (signal?: AbortSignal) => call("settings.instructions.get", null, null, signal);
 
   const saveInstructions = (content: string, baseVersion: string) =>
-    writeJson<Instructions>("PUT", "/api/settings/instructions", { content, baseVersion });
+    call("settings.instructions.save", null, { content, baseVersion });
 
   const updateUserSkill = (name: string, content: string) =>
     call("userSkills.update", { name }, { content }).then((r) => r.skill);
@@ -2303,7 +1799,7 @@ export function createApi(
       harness: chat.harness,
       nativeId: chat.nativeId,
       title: chat.title,
-    }).then((r) => r.session as ChatSession);
+    }).then((r) => r.session);
 
   const listAllChatSessions = (signal?: AbortSignal) =>
     call("chats.list", null, { scope: "all" }, signal).then((r) => r.sessions as ChatSession[]);
@@ -2327,29 +1823,28 @@ export function createApi(
     harness: HarnessId,
     opts: TurnOptions & { profile?: string | null; disabledLitSources?: LitSource[] } = {},
   ) =>
-    call("chats.create", null, { projectId, harness, ...opts }).then((r) => r.session as ChatSession);
+    call("chats.create", null, { projectId, harness, ...opts }).then((r) => r.session);
 
   const getChatSession = (sessionId: string) =>
-    call("chats.get", { id: sessionId }, null).then((r) => r.session as ChatSession);
+    call("chats.get", { id: sessionId }, null).then((r) => r.session);
 
   const closeProjectTerminal = (projectId: string, terminalId: string) =>
-    write(`/api/projects/${encodeURIComponent(projectId)}/terminals/${encodeURIComponent(terminalId)}`, { method: "DELETE" })
-      .then((r) => json<{ ok: boolean }>(r));
+    call("projects.terminals.close", { id: projectId, terminal_id: terminalId }, null);
   const deleteChatSession = (sessionId: string) =>
     call("chats.delete", { id: sessionId }, null).then((result) => { removeSession(sessionId); return result; });
 
   const patchChatSession = (sessionId: string, changes: ChatSessionPatch) =>
-    call("chats.update", { id: sessionId }, changes).then((r) => r.session as ChatSession);
+    call("chats.update", { id: sessionId }, changes).then((r) => r.session);
 
   const citedMessage = (cited: string) => call("chats.citedMessage", { cited }, null) as Promise<CitedMessage>;
 
   const openSideChat = (sessionId: string, agent?: AgentSelection) =>
-    call("chats.openSide", { id: sessionId }, { agent }).then((r) => r.session as ChatSession);
+    call("chats.openSide", { id: sessionId }, { agent }).then((r) => r.session);
 
   const getChatMessages = (sessionId: string, signal?: AbortSignal) =>
     call("chats.messages", { id: sessionId }, null, signal).then((r) => ({
       messages: r.messages as ChatMessage[],
-      queued: r.queued as QueuedMessage[],
+      queued: r.queued,
       activeLeafId: r.activeLeafId ?? null,
     }));
 
@@ -2420,14 +1915,14 @@ export function createApi(
     call("chats.setLimitTimer", { id: sessionId }, { stopped });
 
   const stopAndArchiveChat = (sessionId: string) =>
-    call("chats.stopAndArchive", { id: sessionId }, null) as Promise<ChatSession>;
+    call("chats.stopAndArchive", { id: sessionId }, null);
 
   const stopBackgroundTask = (sessionId: string, taskId: string) =>
     call("chats.stopBackground", { id: sessionId, task: taskId }, null);
 
   const respondChat = (sessionId: string, answer: RespondReq) =>
     call("chats.respond", { id: sessionId }, answer);
-  const getLocalModels = (signal?: AbortSignal) => call("localModels.list", null, null, signal) as Promise<LocalModelConnection[]>;
+  const getLocalModels = (signal?: AbortSignal) => call("localModels.list", null, null, signal);
   const discoverLocalModels = (request: Probe) => call("localModels.discover", null, request);
   const connectLocalModel = (request: Connect) => call("localModels.connect", null, request);
   const checkLocalModel = (id: string) => call("localModels.check", { id }, null);
@@ -2437,16 +1932,16 @@ export function createApi(
   const updateAgent = (key: string, body: { name?: string | null; icon?: AgentIcon | null; logo?: string | null }) => call("agents.edit", { key }, body);
   const removeAgentProfile = (id: string) => call("agentProfiles.delete", { id }, null);
 
-  const getOpenCodeProviders = (signal?: AbortSignal) => call("opencode.providers.list", null, null, signal) as Promise<OpenCodeProvider[]>;
+  const getOpenCodeProviders = (signal?: AbortSignal) => call("opencode.providers.list", null, null, signal);
   const addOpenCodeProvider = (body: { provider: string; apiKey: string; name: string; icon?: AgentIcon }) => call("opencode.providers.add", null, body);
   const replaceOpenCodeProviderKey = (id: string, apiKey: string) => call("opencode.providers.replaceKey", { id }, { apiKey });
   const removeOpenCodeProvider = (id: string) => call("opencode.providers.remove", { id }, null);
   const removeFoundProvider = (id: string) => call("opencode.foundProviders.remove", { id }, null);
-  const getOpenCodeIntegrations = (signal?: AbortSignal) => call("opencode.integrations", null, null, signal) as Promise<OpenCodeIntegration[]>;
+  const getOpenCodeIntegrations = (signal?: AbortSignal) => call("opencode.integrations", null, null, signal);
   const startOpenCodeSignIn = (body: { integration: string; method: string; name: string; icon?: AgentIcon; answer?: Record<string, OpenCodeAnswer> }) =>
-    call("opencode.signIn.start", null, body) as Promise<OpenCodeSignIn>;
+    call("opencode.signIn.start", null, body);
   const getOpenCodeSignIn = (attempt: string, signal?: AbortSignal) =>
-    call("opencode.signIn.status", { attempt }, null, signal) as Promise<{ status: "pending" | "complete" | "failed" | "expired"; message?: string }>;
+    call("opencode.signIn.status", { attempt }, null, signal);
   const sendOpenCodeSignInCode = (attempt: string, code: string) => call("opencode.signIn.code", { attempt }, { code });
   const cancelOpenCodeSignIn = (attempt: string) => call("opencode.signIn.cancel", { attempt }, null);
 
@@ -2467,19 +1962,19 @@ export function createApi(
   };
 
   const listChatReportModels = (sessionId: string, signal?: AbortSignal) =>
-    call("chats.report.models", { id: sessionId }, null, signal).then((r) => r.models as ChatReportRoute[]);
+    call("chats.report.models", { id: sessionId }, null, signal).then((r) => r.models);
 
   const chooseChatReportModel = (sessionId: string, choice: ChatReportChoice) =>
-    call("chats.report.setModel", { id: sessionId }, choice) as Promise<ChatReport>;
+    call("chats.report.setModel", { id: sessionId }, choice);
 
   const setChatReportEnabled = (sessionId: string, enabled: boolean) =>
-    call("chats.report.setEnabled", { id: sessionId }, { enabled }) as Promise<ChatReport>;
+    call("chats.report.setEnabled", { id: sessionId }, { enabled });
 
   const markChatReportRead = (sessionId: string, version: number) =>
-    call("chats.report.markRead", { id: sessionId }, { version }) as Promise<ChatReport>;
+    call("chats.report.markRead", { id: sessionId }, { version });
 
   const refreshChatReport = (sessionId: string) =>
-    call("chats.report.refresh", { id: sessionId }, null) as Promise<ChatReport>;
+    call("chats.report.refresh", { id: sessionId }, null);
 
   const getRunMonitor = (runId: string, signal?: AbortSignal) =>
     get<RunMonitor>(`/api/runs/${encodeURIComponent(runId)}/monitor`, signal);
@@ -2503,7 +1998,7 @@ export function createApi(
     call("runs.flag", { id: runId }, choice) as Promise<{ flag: Flag; run: Run }>;
 
   const lookNow = (runId: string) =>
-    call("runs.look", { id: runId }, null) as Promise<{ lookId: string; state: string }>;
+    call("runs.look", { id: runId }, null);
 
   const dismissShownRun = (sessionId: string, runId: string) =>
     call("chats.dismissShownRun", { id: sessionId, run_id: runId }, null);
@@ -2512,7 +2007,7 @@ export function createApi(
     call("chats.subagent", { id: sessionId }, { partId }, signal) as Promise<ChatPart | null>;
 
   const listProjectSwarms = (projectId: string, signal?: AbortSignal) =>
-    call("swarms.list", { id: projectId }, null, signal).then((r) => r.swarms as Swarm[]);
+    call("swarms.list", { id: projectId }, null, signal).then((r) => r.swarms);
 
   const createSwarm = (
     projectId: string,
@@ -2528,7 +2023,7 @@ export function createApi(
     );
 
   const postSwarmMessage = (swarmId: string, body: { body: string; replyTo?: number | null }) =>
-    call("swarms.post", { id: swarmId }, body).then((r) => r.post as SwarmPost);
+    call("swarms.post", { id: swarmId }, body).then((r) => r.post);
 
   const markSwarmRead = (swarmId: string, postId: number) =>
     call("swarms.markRead", { id: swarmId }, { postId });
@@ -2558,14 +2053,14 @@ export function createApi(
     questionId: string,
     body: { answers?: string[]; note?: string },
   ) =>
-    call("swarms.answerQuestion", { id: swarmId, question_id: questionId }, body).then((r) => r.question as SwarmQuestion);
+    call("swarms.answerQuestion", { id: swarmId, question_id: questionId }, body).then((r) => r.question);
 
   const getSystemMetrics = () =>
-    get<SystemMetrics>("/api/system/metrics");
+    call("system.metrics", null, null);
 
   const getComputeGpus = (backend: string, signal?: AbortSignal) =>
-    fetch(`/api/compute/gpus?${new URLSearchParams({ backend })}`, { signal })
-      .then((r) => r.status === 404 ? null : json<ComputeGpus>(r));
+    request("compute.gpus", null, { backend }, { signal })
+      .then((r) => r.status === 404 ? null : json<Commands["compute.gpus"]["output"]>(r));
 
   return {
     projectFileUrl,

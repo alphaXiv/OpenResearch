@@ -1594,25 +1594,21 @@ impl Commands for Runtime {
         Ok(())
     }
 
-    async fn cleanup(&self, run: &WatchedRun) -> Result<Value> {
+    async fn cleanup(&self, run: &WatchedRun) -> Result<orx_host_proto::CleanupAck> {
         if matches!(run.handle, Handle::Local { .. } | Handle::Tinker { .. }) {
-            return Ok(serde_json::to_value(
-                Local::new(self.data_dir.join("local-runs")).cleanup(run)?,
-            )?);
+            return Local::new(self.data_dir.join("local-runs")).cleanup(run);
         }
         if matches!(&run.handle, Handle::OpenResearch { .. }) {
             let backend = self.backend_for(&Key::of_handle(&run.handle)?)?;
             return match backend.cleanup(run).await {
-                super::CancelOutcome::Verified => Ok(serde_json::to_value(
-                    orx_host_proto::CleanupAck::NothingLingering,
-                )?),
+                super::CancelOutcome::Verified => Ok(orx_host_proto::CleanupAck::NothingLingering),
                 super::CancelOutcome::Undelivered { detail } => bail!("{detail}"),
-                _ => Ok(serde_json::to_value(orx_host_proto::CleanupAck::Accepted)?),
+                _ => Ok(orx_host_proto::CleanupAck::Accepted),
             };
         }
         let key = Key::of_handle(&run.handle)?;
         let ssh = self.ssh(&key)?;
-        Ok(serde_json::to_value(ssh.cleanup(run).await?)?)
+        ssh.cleanup(run).await
     }
 
     async fn compute(

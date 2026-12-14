@@ -456,15 +456,16 @@ function ChatBranch({ sessionId, busy, onChanges }: { sessionId: string; busy: b
     wasBusy.current = busy;
   }, [busy, refetch]);
   const wt = worktree.data;
+  const diff = wt?.exists ? wt.diff : null;
   const counts = useMemo(() => {
-    if (!wt?.diff || wt.diff.truncated) return null;
-    const parsed = parseDiffFiles(wt.diff.diff, false);
+    if (!diff || diff.truncated) return null;
+    const parsed = parseDiffFiles(diff.diff, false);
     if (parsed.failed) return null;
     return parsed.files.map(countChanges).reduce((total, file) => ({
       additions: total.additions + file.additions,
       deletions: total.deletions + file.deletions,
     }), { additions: 0, deletions: 0 });
-  }, [wt?.diff]);
+  }, [diff]);
   if (!wt?.exists) return null;
   const branch = wt.branch ?? m.settings_detached();
   return (
@@ -480,7 +481,7 @@ function ChatBranch({ sessionId, busy, onChanges }: { sessionId: string; busy: b
             <span className="text-accent-red">−{fmtNumber(counts.deletions)}</span>
           </span>
         ) : (
-          <span className="shrink-0 text-xs text-subtext">{wt.files?.length === 1 ? m.git_diff_one_changed_file() : m.git_diff_changed_file_count({ count: fmtNumber(wt.files?.length ?? 0) })}</span>
+          <span className="shrink-0 text-xs text-subtext">{wt.files.length === 1 ? m.git_diff_one_changed_file() : m.git_diff_changed_file_count({ count: fmtNumber(wt.files.length) })}</span>
         )}
       </MenuItem>
     </Tooltip>

@@ -27,7 +27,8 @@ function preferences(specimen: Specimen): UiState {
     opencodeFreeModels: false, opencodeReviewModel: null,
     favoriteModels: [], hiddenModels: [], hiddenAgents: [],
     modelSectionOrder: [], collapsedModelSections: [],
-    runBanner: specimen.level ?? "strip",
+    runBanner: specimen.level ?? "strip", runWatching: true, seenNudges: [],
+    statusForNewChats: false, machineNames: {},
   };
 }
 
