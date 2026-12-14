@@ -75,7 +75,7 @@ impl remote::gateway::Hooks for Orx {
             .route(
                 "/api/account/openresearch",
                 get(|| async {
-                    crate::commands::up::compute_settings::openresearch_account()
+                    account::commands::openresearch_account()
                         .await
                         .map(Json)
                 }),
@@ -83,7 +83,7 @@ impl remote::gateway::Hooks for Orx {
             .route(
                 "/api/settings/openresearch/logout",
                 post(|| async {
-                    crate::commands::up::compute_settings::openresearch_logout()
+                    account::commands::openresearch_logout()
                         .await
                         .map(Json)
                 }),
@@ -98,13 +98,13 @@ impl remote::gateway::Hooks for Orx {
             )
             .route(
                 "/api/alphaxiv/folders",
-                get(|| async { crate::commands::up::alphaxiv_folders().await.map(Json) }),
+                get(|| async { account::commands::alphaxiv::alphaxiv_folders().await.map(Json) }),
             )
             .route(
                 "/api/alphaxiv/papers",
                 get(
-                    |Query(query): Query<crate::commands::up::AlphaXivPapersQuery>| async move {
-                        crate::commands::up::alphaxiv_papers(query).await.map(Json)
+                    |Query(query): Query<account::commands::alphaxiv::AlphaXivPapersQuery>| async move {
+                        account::commands::alphaxiv::alphaxiv_papers(query).await.map(Json)
                     },
                 ),
             )

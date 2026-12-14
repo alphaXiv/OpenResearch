@@ -1250,3 +1250,48 @@ fn parse_pubmed_articles(xml: &str) -> Result<Vec<PubmedArticle>> {
         })
         .collect())
 }
+
+pub fn parse_paper_id(input: &str) -> String {
+    let s = input.trim();
+    let s = s.split(['?', '#']).next().unwrap_or(s).trim();
+    let s = strip_arxiv_citation_prefix(s);
+    let s = strip_arxiv_category_tag(s);
+    let s = s.trim_end_matches('/');
+    let mut segments = s.rsplit('/');
+    let last = segments.next().unwrap_or(s);
+    let id = strip_arxiv_citation_prefix(
+        last.trim_end_matches(".pdf")
+            .trim_end_matches(".html")
+            .trim_end_matches(".md"),
+    );
+    match segments.next() {
+        Some(archive) if is_old_style_number(id) && is_archive(archive) => {
+            format!("{archive}/{id}")
+        }
+        _ => id.to_string(),
+    }
+}
+
+fn strip_arxiv_citation_prefix(s: &str) -> &str {
+    s.get(..6)
+        .filter(|prefix| prefix.eq_ignore_ascii_case("arxiv:"))
+        .map(|_| s[6..].trim_start())
+        .unwrap_or(s)
+}
+
+fn strip_arxiv_category_tag(s: &str) -> &str {
+    s.split_once('[')
+        .map(|(head, _)| head.trim_end())
+        .unwrap_or(s)
+}
+
+fn is_old_style_number(s: &str) -> bool {
+    let number = versionless_id(s);
+    number.len() == 7 && number.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_archive(s: &str) -> bool {
+    s.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+        && s.bytes()
+            .all(|b| b.is_ascii_alphabetic() || b == b'-' || b == b'.')
+}

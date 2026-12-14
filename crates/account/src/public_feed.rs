@@ -5,26 +5,28 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, Deserializer};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use system::error::{anyhow, Context, Result};
 
 const FIRST_RETRY: Duration = Duration::from_secs(60);
 
-pub(super) struct PublicFeed {
-    pub(super) path: &'static str,
-    pub(super) file: &'static str,
-    pub(super) what: &'static str,
-    pub(super) every: Duration,
-    pub(super) absent: Option<&'static str>,
+pub struct PublicFeed {
+    pub path: &'static str,
+    pub file: &'static str,
+    pub what: &'static str,
+    pub every: Duration,
+    pub absent: Option<&'static str>,
 }
 
 impl PublicFeed {
-    pub(super) fn cache_path(&self) -> PathBuf {
-        projects::git::cache_root().join(self.file)
+    pub fn cache_path(&self) -> PathBuf {
+        system::config::cache_root().join(self.file)
     }
 
-    pub(super) fn read<T: DeserializeOwned + Default>(&self) -> Result<T> {
+    pub fn read<T: DeserializeOwned + Default>(&self) -> Result<T> {
         let path = self.cache_path();
         let body = match std::fs::read_to_string(&path) {
             Ok(body) => body,
@@ -35,9 +37,9 @@ impl PublicFeed {
             .map_err(|error| anyhow!("{} is not {}: {error}", path.display(), self.what))
     }
 
-    pub(super) async fn refresh<T: DeserializeOwned>(&self) -> Result<()> {
-        let api = account::credentials::openresearch_api_url().await;
-        let body = match account::openresearch::public_feed(&api, self.path).await? {
+    pub async fn refresh<T: DeserializeOwned>(&self) -> Result<()> {
+        let api = crate::credentials::openresearch_api_url().await;
+        let body = match crate::openresearch::public_feed(&api, self.path).await? {
             Some(body) => body,
             None => self
                 .absent
@@ -47,7 +49,7 @@ impl PublicFeed {
         serde_json::from_str::<T>(&body)
             .with_context(|| format!("{api}{} did not answer with {}", self.path, self.what))?;
 
-        let cache = projects::git::cache_root();
+        let cache = system::config::cache_root();
         std::fs::create_dir_all(&cache)
             .with_context(|| format!("Could not create {}", cache.display()))?;
         let path = self.cache_path();
@@ -55,7 +57,7 @@ impl PublicFeed {
             .with_context(|| format!("Could not write {}", path.display()))
     }
 
-    pub(super) fn spawn_refresh<T, F, Fut>(&'static self, mut changed: F)
+    pub fn spawn_refresh<T, F, Fut>(&'static self, mut changed: F)
     where
         T: DeserializeOwned,
         F: FnMut() -> Fut + Send + 'static,
@@ -84,4 +86,31 @@ impl PublicFeed {
             }
         });
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Day(String);
+
+impl TryFrom<String> for Day {
+    type Error = String;
+
+    fn try_from(day: String) -> std::result::Result<Self, String> {
+        let dated = day.len() == 10
+            && day.bytes().enumerate().all(|(index, byte)| match index {
+                4 | 7 => byte == b'-',
+                _ => byte.is_ascii_digit(),
+            });
+        if dated {
+            Ok(Self(day))
+        } else {
+            Err(format!("{day:?} is not a YYYY-MM-DD day"))
+        }
+    }
+}
+
+pub fn known_item<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    item: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    Ok(Option::<Value>::deserialize(item)?.and_then(|item| serde_json::from_value(item).ok()))
 }

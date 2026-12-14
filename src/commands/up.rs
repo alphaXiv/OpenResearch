@@ -38,7 +38,6 @@ use system::error::{anyhow, Context as _, Result};
 use system::now_ms;
 
 pub(crate) mod agent_tools;
-pub(crate) mod announcement;
 pub(crate) mod api_v2;
 pub(crate) mod caller;
 pub(crate) mod command;
@@ -47,7 +46,6 @@ pub(crate) mod frozen;
 mod harness_setup;
 pub(crate) mod model_feed;
 mod network;
-mod public_feed;
 mod search;
 mod system_metrics;
 mod terminals;
@@ -55,7 +53,7 @@ pub(crate) mod usage;
 use ::runs::commands::refused;
 use ::runs::run::ApiRun;
 pub(crate) use api::ProjectIdPath;
-use api::{bad_request, blocking_api, not_found, ApiError, OkReply, OK};
+use api::{bad_request, blocking_api, not_found, Acknowledged, ApiError, OkReply, OK};
 use chats::commands::{chat_shown_runs_json, sidebar_row_json, sidebar_totals, SessionPath};
 use compute_settings::*;
 use projects::commands::files::{
@@ -302,7 +300,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     spawn_agent_preflight(state.clone());
     spawn_agent_updates(state.clone());
     model_feed::spawn_refresh(state.clone());
-    announcement::spawn_refresh();
+    account::commands::announcement::spawn_refresh();
     let skip_demo_prewarm = cfg!(debug_assertions)
         && std::env::var_os("ORX_SKIP_DEMO_PREWARM")
             .is_some_and(|value| !value.is_empty() && value != "0");
@@ -1575,82 +1573,6 @@ impl command::Command for SaveInstructions {
 
 fn project_json(p: &store::LocalProject) -> Value {
     serde_json::to_value(ProjectView::of(p.clone())).expect("ProjectView serializes")
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct PaperSearchQ {
-    q: String,
-}
-
-struct SearchPapers;
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct PaperHits {
-    papers: Vec<account::papers::FastPaperHit>,
-}
-
-impl command::Command for SearchPapers {
-    const NAME: &'static str = "papers.search";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/papers/search";
-    type Path = ();
-    type Input = PaperSearchQ;
-    type Output = PaperHits;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        (): (),
-        q: PaperSearchQ,
-    ) -> std::result::Result<PaperHits, ApiError> {
-        let query = q.q.trim();
-        if query.is_empty() {
-            return Ok(PaperHits { papers: Vec::new() });
-        }
-        let papers = account::papers::search_papers_fast(query)
-            .await
-            .map_err(bad_request)?;
-        Ok(PaperHits { papers })
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct PaperResolveQ {
-    id: String,
-}
-
-struct ResolvePaper;
-
-#[derive(Serialize, schemars::JsonSchema)]
-struct ResolvedPaperOutput {
-    paper: account::papers::ResolvedPaper,
-}
-
-impl command::Command for ResolvePaper {
-    const NAME: &'static str = "papers.resolve";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/papers/resolve";
-    type Path = ();
-    type Input = PaperResolveQ;
-    type Output = ResolvedPaperOutput;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        (): (),
-        q: PaperResolveQ,
-    ) -> std::result::Result<ResolvedPaperOutput, ApiError> {
-        let id = super::paper::parse_paper_id(&q.id);
-        if id.is_empty() {
-            return Err(bad_request("paper id is required"));
-        }
-        let paper = account::papers::resolve_paper(&id)
-            .await
-            .map_err(bad_request)?;
-        Ok(ResolvedPaperOutput { paper })
-    }
 }
 
 fn default_true() -> bool {
@@ -4052,11 +3974,6 @@ impl command::Command for SetGitSettings {
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
-pub(crate) struct Acknowledged {
-    pub(super) ok: bool,
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct TelemetrySettings {
     enabled: bool,
@@ -4369,27 +4286,6 @@ impl command::Command for GetUpdateStatus {
         tokio::task::spawn_blocking(updates::status)
             .await
             .map_err(|e| ApiError::from(anyhow!("update status task failed: {e}")))
-    }
-}
-
-struct GetBuildNotes;
-
-impl command::Command for GetBuildNotes {
-    const NAME: &'static str = "update.notes";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/update/notes";
-    type Path = ();
-    type Input = ();
-    type Output = Option<account::updates::BuildNotes>;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        (): (),
-        (): (),
-    ) -> std::result::Result<Option<account::updates::BuildNotes>, ApiError> {
-        Ok(account::updates::fetch_build_notes().await?)
     }
 }
 
@@ -5954,167 +5850,6 @@ pub(crate) async fn alphaxiv_login(headers: HeaderMap, ws: WebSocketUpgrade) -> 
             close_socket(&mut socket).await;
         }
     })
-}
-
-fn alphaxiv_error(error: system::error::Error) -> ApiError {
-    let status = if error.is::<account::alphaxiv::NotConnected>() {
-        StatusCode::UNAUTHORIZED
-    } else if let Some(failure) = error.downcast_ref::<account::alphaxiv::HttpFailure>() {
-        failure.status
-    } else {
-        StatusCode::BAD_GATEWAY
-    };
-    ApiError(status, error.to_string())
-}
-
-struct AlphaXivMe;
-
-impl command::Command for AlphaXivMe {
-    const NAME: &'static str = "alphaxiv.me";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/alphaxiv/me";
-    type Path = ();
-    type Input = ();
-    type Output = account::alphaxiv::Me;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        (): (),
-        (): (),
-    ) -> std::result::Result<account::alphaxiv::Me, ApiError> {
-        account::alphaxiv::me().await.map_err(alphaxiv_error)
-    }
-}
-
-#[derive(Serialize)]
-#[serde(transparent)]
-pub(crate) struct AlphaXivFolderList(Value);
-
-impl schemars::JsonSchema for AlphaXivFolderList {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "AlphaXivFolders".into()
-    }
-
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "array",
-            "items": {
-                "type": "object",
-                "properties": {
-                    "id": { "type": "string" },
-                    "name": { "type": "string" },
-                    "parentId": { "type": ["string", "null"] },
-                    "paperCount": { "type": "integer" },
-                },
-                "required": ["id", "name", "parentId", "paperCount"],
-            },
-        })
-    }
-}
-
-#[derive(Serialize)]
-#[serde(transparent)]
-pub(crate) struct AlphaXivPage(Value);
-
-impl schemars::JsonSchema for AlphaXivPage {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "AlphaXivPage".into()
-    }
-
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "object",
-            "properties": {
-                "papers": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "paperGroupId": { "type": "string" },
-                            "title": { "type": "string" },
-                            "authors": { "type": "array", "items": { "type": "string" } },
-                            "authorCount": { "type": "integer" },
-                            "url": { "type": "string" },
-                        },
-                        "required": ["paperGroupId", "title", "authors", "authorCount", "url"],
-                    },
-                },
-                "nextCursor": { "type": ["string", "null"] },
-            },
-            "required": ["papers", "nextCursor"],
-        })
-    }
-}
-
-pub(crate) async fn alphaxiv_folders() -> std::result::Result<AlphaXivFolderList, ApiError> {
-    account::alphaxiv::folders()
-        .await
-        .map(AlphaXivFolderList)
-        .map_err(alphaxiv_error)
-}
-
-struct AlphaXivFolders;
-
-impl command::Command for AlphaXivFolders {
-    const NAME: &'static str = "alphaxiv.folders";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/alphaxiv/folders";
-    type Path = ();
-    type Input = ();
-    type Output = AlphaXivFolderList;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        (): (),
-        (): (),
-    ) -> std::result::Result<AlphaXivFolderList, ApiError> {
-        alphaxiv_folders().await
-    }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-pub(crate) struct AlphaXivPapersQuery {
-    folder: Option<String>,
-    cursor: Option<String>,
-    search: Option<String>,
-}
-
-pub(crate) async fn alphaxiv_papers(
-    query: AlphaXivPapersQuery,
-) -> std::result::Result<AlphaXivPage, ApiError> {
-    account::alphaxiv::papers(
-        query.folder.as_deref(),
-        query.cursor.as_deref(),
-        query.search.as_deref(),
-    )
-    .await
-    .map(AlphaXivPage)
-    .map_err(alphaxiv_error)
-}
-
-struct AlphaXivPapers;
-
-impl command::Command for AlphaXivPapers {
-    const NAME: &'static str = "alphaxiv.papers";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/alphaxiv/papers";
-    type Path = ();
-    type Input = AlphaXivPapersQuery;
-    type Output = AlphaXivPage;
-    type Error = ApiError;
-    type Cx = command::Cx;
-
-    async fn handle(
-        _: command::Cx,
-        (): (),
-        query: AlphaXivPapersQuery,
-    ) -> std::result::Result<AlphaXivPage, ApiError> {
-        alphaxiv_papers(query).await
-    }
 }
 
 const SETTINGS_COMMANDS: &[(&str, &[&str])] = &[

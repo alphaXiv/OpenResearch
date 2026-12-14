@@ -44,6 +44,12 @@ impl From<Cx> for chats::commands::Cx {
     }
 }
 
+impl From<Cx> for account::commands::Cx {
+    fn from(_: Cx) -> Self {
+        Self
+    }
+}
+
 #[async_trait::async_trait]
 impl chats::commands::App for AppState {
     async fn catalog(&self) -> serde_json::Value {
@@ -615,9 +621,9 @@ commands![
     compute::commands::workspaces::AddRemoteHost,
     agents::commands::AgentStatus,
     agents::commands::AllowClaudeRootFullAccess,
-    super::AlphaXivFolders,
-    super::AlphaXivMe,
-    super::AlphaXivPapers,
+    account::commands::alphaxiv::AlphaXivFolders,
+    account::commands::alphaxiv::AlphaXivMe,
+    account::commands::alphaxiv::AlphaXivPapers,
     chats::commands::swarm::AnswerSwarmQuestion,
     super::ApplyUpdate,
     runs::commands::ArchiveExperiment,
@@ -671,7 +677,7 @@ commands![
     projects::commands::git::DisableProjectGithub,
     compute::commands::workspaces::DisconnectRemoteSession,
     agents::commands::models::DiscoverLocalModels,
-    super::announcement::DismissAnnouncement,
+    account::commands::announcement::DismissAnnouncement,
     chats::commands::DismissShownRun,
     agents::commands::profiles::EditAgent,
     projects::commands::git::EnableProjectGithub,
@@ -683,9 +689,9 @@ commands![
     super::FileManager,
     chats::commands::ForkChatTurn,
     projects::commands::files::GetAbsoluteFile,
-    super::announcement::GetAnnouncement,
+    account::commands::announcement::GetAnnouncement,
     super::GetBugReportSettings,
-    super::GetBuildNotes,
+    account::commands::GetBuildNotes,
     chats::commands::GetChatLitSources,
     chats::commands::GetChatSession,
     compute::commands::GetComputeSettings,
@@ -699,7 +705,7 @@ commands![
     compute::commands::GetLocalSettings,
     compute::commands::GetModalSettings,
     agents::commands::model_feed::GetModelFeed,
-    super::compute_settings::GetOpenResearchAccount,
+    account::commands::GetOpenResearchAccount,
     super::compute_settings::GetOpenResearchSettings,
     super::GetOperation,
     projects::commands::latex::GetOverleafLink,
@@ -766,7 +772,7 @@ commands![
     runs::commands::engine::ListRuns,
     projects::commands::skills::ListSkills,
     projects::commands::skills::ListUserSkills,
-    super::compute_settings::LogoutOpenResearch,
+    account::commands::LogoutOpenResearch,
     runs::commands::engine::Look,
     projects::commands::files::ManageArtifactFile,
     projects::commands::files::ManageProjectFile,
@@ -803,7 +809,7 @@ commands![
     compute::commands::workspaces::RemoveRemoteHost,
     agents::commands::opencode::ReplaceOpenCodeKey,
     agents::commands::usage::ResetUsage,
-    super::ResolvePaper,
+    account::commands::papers::ResolvePaper,
     chats::commands::RespondChat,
     super::RestartAfterUpdate,
     runs::commands::engine::RetryHost,
@@ -821,7 +827,7 @@ commands![
     compute::commands::SaveSshDefault,
     compute::commands::SaveSshSettings,
     super::search::Search,
-    super::SearchPapers,
+    account::commands::papers::SearchPapers,
     chats::commands::SelectChatBranch,
     chats::commands::SendChatMessage,
     agents::commands::opencode::SendOpenCodeSignInCode,

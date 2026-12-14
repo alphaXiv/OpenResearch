@@ -1,15 +1,14 @@
 use std::time::Duration;
 
-use axum::http::Method;
+use api::{bad_request, Acknowledged, ApiError, Command, Method};
 use serde::{Deserialize, Serialize};
-
-use super::public_feed::PublicFeed;
-use super::{bad_request, command, Acknowledged, ApiError};
-use account::telemetry::{bounded_label, LABEL_CHARS};
-use agents::commands::model_feed::{known_item, Day};
 use store::Store;
 
-pub(super) static FEED: PublicFeed = PublicFeed {
+use super::Cx;
+use crate::public_feed::{known_item, Day, PublicFeed};
+use crate::telemetry::{bounded_label, LABEL_CHARS};
+
+pub static FEED: PublicFeed = PublicFeed {
     path: "/announcement",
     file: "announcement.json",
     what: "an announcement",
@@ -25,7 +24,7 @@ struct Feed {
 
 #[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "AnnouncementWire")]
-pub(super) struct Announcement {
+pub struct Announcement {
     id: String,
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -97,18 +96,18 @@ impl TryFrom<LinkWire> for Link {
     }
 }
 
-pub(super) fn spawn_refresh() {
+pub fn spawn_refresh() {
     FEED.spawn_refresh::<Feed, _, _>(|| async {});
 }
 
-pub(super) struct GetAnnouncement;
+pub struct GetAnnouncement;
 
 #[derive(Serialize, schemars::JsonSchema)]
-pub(super) struct AnnouncementView {
+pub struct AnnouncementView {
     announcement: Option<Announcement>,
 }
 
-impl command::Command for GetAnnouncement {
+impl Command for GetAnnouncement {
     const NAME: &'static str = "announcement.get";
     const METHOD: Option<Method> = Some(Method::GET);
     const PATH: &'static str = "/api/announcement";
@@ -116,13 +115,9 @@ impl command::Command for GetAnnouncement {
     type Input = ();
     type Output = AnnouncementView;
     type Error = ApiError;
-    type Cx = super::command::Cx;
+    type Cx = Cx;
 
-    async fn handle(
-        _: command::Cx,
-        (): (),
-        (): (),
-    ) -> std::result::Result<AnnouncementView, ApiError> {
+    async fn handle(_: Cx, (): (), (): ()) -> std::result::Result<AnnouncementView, ApiError> {
         let shown = match FEED.read::<Feed>()?.announcement {
             Some(live) if !Store::open()?.announcement_dismissed(&live.id)? => Some(live),
             _ => None,
@@ -134,13 +129,13 @@ impl command::Command for GetAnnouncement {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-pub(super) struct DismissReq {
+pub struct DismissReq {
     id: String,
 }
 
-pub(super) struct DismissAnnouncement;
+pub struct DismissAnnouncement;
 
-impl command::Command for DismissAnnouncement {
+impl Command for DismissAnnouncement {
     const NAME: &'static str = "announcement.dismiss";
     const METHOD: Option<Method> = Some(Method::POST);
     const PATH: &'static str = "/api/announcement/dismiss";
@@ -148,13 +143,9 @@ impl command::Command for DismissAnnouncement {
     type Input = DismissReq;
     type Output = Acknowledged;
     type Error = ApiError;
-    type Cx = super::command::Cx;
+    type Cx = Cx;
 
-    async fn handle(
-        _: command::Cx,
-        (): (),
-        req: DismissReq,
-    ) -> std::result::Result<Acknowledged, ApiError> {
+    async fn handle(_: Cx, (): (), req: DismissReq) -> std::result::Result<Acknowledged, ApiError> {
         let id = bounded_label(&req.id).ok_or_else(|| {
             bad_request(format!(
                 "{:?} is not an announcement id: use 1 to {LABEL_CHARS} characters.",

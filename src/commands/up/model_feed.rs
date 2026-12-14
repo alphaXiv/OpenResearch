@@ -3,7 +3,7 @@ use std::time::Duration;
 use agents::commands::model_feed::{annotate, HostedEndpoint, ModelFeed};
 use serde_json::Value;
 
-use super::public_feed::PublicFeed;
+use account::public_feed::PublicFeed;
 use system::error::{anyhow, Result};
 
 fn cached() -> Option<ModelFeed> {

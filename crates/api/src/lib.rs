@@ -254,3 +254,8 @@ pub struct Empty {}
 pub struct ProjectIdPath {
     pub id: String,
 }
+
+#[derive(Serialize, JsonSchema)]
+pub struct Acknowledged {
+    pub ok: bool,
+}

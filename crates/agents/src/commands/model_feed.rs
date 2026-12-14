@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use account::public_feed::{known_item, Day};
 use api::{ApiError, Command, Method};
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::{Deserialize, Serialize, Serializer};
@@ -107,27 +108,6 @@ struct ModelRelease {
     date: Day,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(try_from = "String")]
-pub struct Day(String);
-
-impl TryFrom<String> for Day {
-    type Error = String;
-
-    fn try_from(day: String) -> std::result::Result<Self, String> {
-        let dated = day.len() == 10
-            && day.bytes().enumerate().all(|(index, byte)| match index {
-                4 | 7 => byte == b'-',
-                _ => byte.is_ascii_digit(),
-            });
-        if dated {
-            Ok(Self(day))
-        } else {
-            Err(format!("{day:?} is not a YYYY-MM-DD day"))
-        }
-    }
-}
-
 fn release_days<S: Serializer>(
     releases: &[ModelRelease],
     serializer: S,
@@ -180,12 +160,6 @@ fn known_items<'de, D: Deserializer<'de>, T: DeserializeOwned>(
         .into_iter()
         .filter_map(|item| serde_json::from_value(item).ok())
         .collect())
-}
-
-pub fn known_item<'de, D: Deserializer<'de>, T: DeserializeOwned>(
-    item: D,
-) -> std::result::Result<Option<T>, D::Error> {
-    Ok(Option::<Value>::deserialize(item)?.and_then(|item| serde_json::from_value(item).ok()))
 }
 
 pub fn annotate(payload: &mut Value, feed: &ModelFeed) {
