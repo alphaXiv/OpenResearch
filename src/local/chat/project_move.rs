@@ -206,16 +206,14 @@ impl ChatHost {
             reserved.push(reservation.await.ok_or_else(|| anyhow!(BUSY))?);
         }
         for id in &checked {
-            if self.claude.stop_idle(id).await.is_err() {
-                return Err(anyhow!(BUSY));
+            for agent in crate::local::harness::builtin_agents() {
+                if agent.stop_idle(id).await.is_err() {
+                    return Err(anyhow!(BUSY));
+                }
             }
             self.opencode.kill_session(id).await;
-            crate::local::harness::api::Agent::end_session(
-                &crate::local::harness::codex::Codex,
-                id,
-                crate::local::harness::api::EndReason::Moved,
-            )
-            .await;
+            self.end_native_agents(id, crate::local::harness::api::EndReason::Moved)
+                .await;
             self.acp.stop(id).await;
         }
         let moving = {

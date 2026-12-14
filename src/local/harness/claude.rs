@@ -16,23 +16,28 @@ use super::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
 use super::prepare_env;
+use super::Adoption;
 use super::{
-    CompactCtx, CompactOutcome, Harness, OneShot, OneShotQuality, OneShotReply, OneShotUsage,
-    ResumeAction, TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS,
+    CompactOutcome, Harness, OneShot, OneShotQuality, OneShotReply, OneShotUsage, ResumeAction,
+    TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS,
 };
-use crate::local::chat::{ResumeCtx, TurnCtx};
+use crate::keep::KeptHandle;
+pub(crate) use crate::local::claude::{host, AuthSnapshot};
 use crate::local::claude::{
     started_command, starts_segment, steer_uuid, SpawnConfig, SpawnSpec, TurnEvent,
 };
 use crate::local::harness::api::{
-    find_part_mut, ContextUsage, DeliveryState, PromptAnswer, WirePart, WirePrompt,
-    WireQuestionOption, WireToolState,
+    find_part_mut, next_steer, upsert_preserving_children, Agent, AgentCaps, AgentSpec,
+    BackgroundTasks, CompactInput, ContextUsage, DeliveryState, EndReason, FlushDue, HeldReply,
+    HostEvents, InterruptOutcome, MessagePhase, OrxTools, PermissionDecision, PromptAnswer,
+    SessionEvents, SessionRef, SteerMessage, Steering, TokenCounts, TurnInput, TurnSink,
+    UsageSample, WirePart, WirePrompt, WireQuestionOption, WireToolState,
 };
 use crate::local::native_store::{self, NativeStore};
-use crate::local::opencode::ensure_playbook;
 use crate::local::usage::{
     remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered,
 };
+use std::sync::Arc;
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -1008,38 +1013,142 @@ impl ClaudeCode {
 
 const CLAUDE_COMPACT_TIMEOUT: Duration = Duration::from_secs(180);
 
+static SPEC: AgentSpec = AgentSpec {
+    id: "claude-code",
+    name: "Claude Code",
+    caps: AgentCaps {
+        steering: true,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: true,
+        forks_at_message: true,
+    },
+};
+
 #[async_trait]
-impl Harness for ClaudeCode {
-    fn id(&self) -> &'static str {
-        "claude-code"
+impl Agent for ClaudeCode {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
     }
 
-    fn name(&self) -> &'static str {
-        "Claude Code"
+    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo> {
+        self.detect_at(snapshot).await
     }
 
-    fn supports_chat(&self) -> bool {
-        true
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+        let steering = sink.take_steering();
+        let mut ctx = Turn {
+            input,
+            sink,
+            steering,
+        };
+        run_turn(&mut ctx)
+            .await
+            .map(|()| TurnOutcome::Completed)
+            .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()))
     }
 
-    fn supports_compaction(&self) -> bool {
-        true
-    }
-
-    fn supports_resume(&self) -> bool {
-        true
-    }
-
-    async fn adopt(
+    async fn answer(
         &self,
-        chat: &std::sync::Arc<crate::local::chat::ChatHost>,
-        adoption: super::Adoption,
-    ) -> Result<()> {
-        chat.claude.adopt(chat, adoption).await
+        session: &SessionRef,
+        prompt: &WirePrompt,
+        answer: &PromptAnswer,
+    ) -> Result<ResumeAction> {
+        let events = &session.events;
+        if let Some(native_id) = &prompt.native_id {
+            if !events.is_busy().await {
+                events.resolve_zombie_prompt(&answer.prompt_id);
+                return Err(anyhow!("this approval is no longer pending"));
+            }
+            let note = answer.note.as_deref().filter(|s| !s.trim().is_empty());
+            return match (prompt.kind.as_str(), answer.approve) {
+                ("permission", true) => {
+                    events.settle_permission(
+                        native_id,
+                        PermissionDecision::Allow {
+                            updated_input: prompt.tool_input.clone(),
+                        },
+                    )?;
+                    Ok(ResumeAction::Handled { plan_mode: None })
+                }
+                ("permission", false) => {
+                    let message = match note {
+                        Some(note) => format!(
+                            "The user denied this action: {note}. Do not retry it; adjust course."
+                        ),
+                        None => "The user denied this action. Do not retry it; adjust course."
+                            .to_string(),
+                    };
+                    events.settle_permission(native_id, PermissionDecision::Deny { message })?;
+                    Ok(ResumeAction::Handled { plan_mode: None })
+                }
+                ("plan", false) => {
+                    let (message, _) = synthesize_resume("plan", answer);
+                    events.settle_permission(native_id, PermissionDecision::Deny { message })?;
+                    Ok(ResumeAction::Handled { plan_mode: None })
+                }
+                ("plan", true) => {
+                    let (text, mode) = synthesize_resume("plan", answer);
+                    check_full_access(mode)?;
+                    Ok(ResumeAction::SendMessage {
+                        text,
+                        mode,
+                        plan_mode: None,
+                    })
+                }
+                ("question", _) => {
+                    let input = question_answer_input(prompt, answer)?;
+                    events.settle_permission(
+                        native_id,
+                        PermissionDecision::Allow {
+                            updated_input: Some(input),
+                        },
+                    )?;
+                    Ok(ResumeAction::Handled { plan_mode: None })
+                }
+                _ => Err(anyhow!("unsupported prompt kind for a bridge card")),
+            };
+        }
+
+        if prompt.kind == "permission" && !answer.approve {
+            return Ok(ResumeAction::Nothing);
+        }
+        if prompt.kind == "plan"
+            && !answer.approve
+            && answer.note.as_deref().is_none_or(|s| s.trim().is_empty())
+        {
+            return Ok(ResumeAction::Nothing);
+        }
+        let (text, mode) = synthesize_resume(&prompt.kind, answer);
+        check_full_access(match mode {
+            Some(mode) => Some(mode),
+            None => events.permission_mode()?,
+        })?;
+        if text.trim().is_empty() {
+            return Err(anyhow!("no answer provided"));
+        }
+        Ok(ResumeAction::SendMessage {
+            text,
+            mode,
+            plan_mode: None,
+        })
     }
 
-    async fn compact(&self, ctx: &CompactCtx) -> Result<CompactOutcome> {
-        let Some(native_id) = ctx.native_session_id.clone() else {
+    async fn interrupt(&self, session_id: &str, _steers: &[String]) -> InterruptOutcome {
+        host().interrupt_session(session_id).await;
+        InterruptOutcome::default()
+    }
+
+    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+        host().adopt(adoption, events).await
+    }
+
+    async fn compact(
+        &self,
+        input: CompactInput,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<CompactOutcome> {
+        let Some(native_id) = input.native_session_id.clone() else {
             return Ok(CompactOutcome::Fallback);
         };
         let lookup_id = native_id.clone();
@@ -1050,67 +1159,167 @@ impl Harness for ClaudeCode {
                 .ok_or_else(|| {
                     anyhow!("Claude Code's saved conversation is unavailable for compaction")
                 })?;
-        if ctx.profile.is_some() && native_session.store == NativeStore::Legacy {
+        if input.profile.is_some() && native_session.store == NativeStore::Legacy {
             return Ok(CompactOutcome::Fallback);
         }
-        let project = ctx.project.clone();
-        let session_id = ctx.session_id.clone();
-        let skills_dir = self.session_skills_dir();
-        let (skills, (repo, playbook)) = tokio::task::spawn_blocking(move || {
-            let skills = crate::local::user_skills::fingerprint(ClaudeCode.id());
-            ensure_playbook(&project, &session_id, skills_dir).map(|paths| (skills, paths))
-        })
-        .await
-        .map_err(|error| anyhow!("playbook task failed: {error}"))??;
+        let (skills, (repo, playbook)) = session_files(events.as_ref()).await?;
         let spec = SpawnSpec {
-            chat: ctx.host.clone(),
-            session_id: ctx.session_id.clone(),
+            session_id: input.session_id.clone(),
             repo,
             playbook,
             resume: Some(native_id),
             fork_at: None,
             config: SpawnConfig {
-                permission_mode: ctx.permission_mode,
-                effort: claude_effort(ctx.reasoning_level.as_deref()).map(str::to_string),
-                model: ctx.model.clone(),
+                permission_mode: input.permission_mode,
+                effort: claude_effort(input.reasoning_level.as_deref()).map(str::to_string),
+                model: input.model.clone(),
                 native_store: native_session.store,
-                profile: ctx.profile.clone(),
+                profile: input.profile.clone(),
                 alphaxiv_signed_in: account::alphaxiv::signed_in(),
-                bridge_active: uses_permission_bridge(ctx.permission_mode)
-                    && ctx.host.up_port().is_some(),
+                bridge_active: uses_permission_bridge(input.permission_mode)
+                    && events.up_port().is_some(),
                 bin: find_claude(),
             },
             skills,
+            tools: input.tools,
+            events,
         };
-        ctx.host
-            .claude
-            .compact_session(spec, CLAUDE_COMPACT_TIMEOUT)
-            .await?;
+        host().compact_session(spec, CLAUDE_COMPACT_TIMEOUT).await?;
         Ok(CompactOutcome::Native)
     }
 
-    fn supports_steering(&self) -> bool {
+    async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
+        let bin = find_claude().ok_or_else(|| anyhow!("{} is not installed", SPEC.name))?;
+        if tools {
+            let text = claude_one_shot(&bin, request).await?;
+            Ok(OneShotReply { text, usage: None })
+        } else {
+            claude_one_shot_reply(&bin, request).await
+        }
+    }
+
+    async fn end_session(&self, session_id: &str, why: EndReason) {
+        match why {
+            EndReason::Deleted => host().forget_session(session_id).await,
+            EndReason::Ended | EndReason::Moved => host().kill_session(session_id).await,
+        }
+    }
+
+    async fn shutdown(&self) {
+        host().shutdown().await;
+    }
+
+    fn start(&self, events: Arc<dyn HostEvents>) {
+        let claude = host().clone();
+        claude.start_reaper();
+        tokio::spawn(async move {
+            let mut delay = std::time::Duration::from_secs(5);
+            let mut observed_generation = claude.auth_snapshot().generation;
+            loop {
+                tokio::time::sleep(delay).await;
+                let before = claude.auth_snapshot();
+                if before.generation != observed_generation {
+                    observed_generation = before.generation;
+                    if claude.claim_auth_announcement(before.generation) {
+                        events.auth_changed(SPEC.id, before.state);
+                    }
+                }
+                if events.catalog_filling()
+                    || before.runtime_rejected
+                    || matches!(
+                        before.state,
+                        HarnessAuthState::Ready | HarnessAuthState::Unsupported
+                    ) && !before.auth_check_failed
+                {
+                    delay = std::time::Duration::from_secs(5);
+                    continue;
+                }
+                let probe = current_auth_state().await;
+                let changed = claude.observe_auth_probe(&probe);
+                let after = claude.auth_snapshot();
+                if after.generation != observed_generation {
+                    observed_generation = after.generation;
+                    if claude.claim_auth_announcement(after.generation) {
+                        events.auth_changed(SPEC.id, after.state);
+                    }
+                } else if changed {
+                    events.catalog_changed();
+                }
+                delay = if after.auth_check_failed {
+                    (delay * 2).min(std::time::Duration::from_secs(60))
+                } else {
+                    std::time::Duration::from_secs(5)
+                };
+            }
+        });
+    }
+
+    fn check_mode(&self, mode: PermissionMode) -> Result<()> {
+        check_full_access(Some(mode))
+    }
+
+    async fn stop_idle(&self, session_id: &str) -> Result<()> {
+        host().stop_idle(session_id).await
+    }
+
+    async fn held_reply(&self, session_id: &str) -> Option<Arc<dyn HeldReply>> {
+        let live = host().live(session_id).await?;
+        Some(live)
+    }
+
+    async fn background_tasks(&self) -> Vec<BackgroundTasks> {
+        host().background_tasks().await
+    }
+
+    async fn stop_background(&self, session_id: &str, task_id: &str) -> Result<bool> {
+        host().stop_task(session_id, task_id).await
+    }
+
+    async fn interrupt_background(&self, session_id: &str) -> bool {
+        host().interrupt_background(session_id).await
+    }
+}
+
+#[async_trait]
+impl Harness for ClaudeCode {
+    fn id(&self) -> &'static str {
+        SPEC.id
+    }
+
+    fn name(&self) -> &'static str {
+        SPEC.name
+    }
+
+    fn supports_chat(&self) -> bool {
         true
     }
 
+    fn agent(&self) -> Option<&dyn Agent> {
+        Some(self)
+    }
+
+    fn supports_compaction(&self) -> bool {
+        SPEC.caps.compaction
+    }
+
+    fn supports_resume(&self) -> bool {
+        SPEC.caps.resume
+    }
+
+    fn supports_steering(&self) -> bool {
+        SPEC.caps.steering
+    }
+
     async fn detect(&self) -> Option<HarnessInfo> {
-        self.detect_at(false).await
+        Agent::detect(self, false).await
     }
 
     async fn detect_snapshot(&self) -> Option<HarnessInfo> {
-        self.detect_at(true).await
-    }
-
-    async fn run_turn(&self, ctx: &mut TurnCtx) -> TurnResult {
-        run_turn(ctx)
-            .await
-            .map(|()| TurnOutcome::Completed)
-            .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()))
+        Agent::detect(self, true).await
     }
 
     async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
-        let bin = find_claude().ok_or_else(|| anyhow!("{} is not installed", self.name()))?;
-        claude_one_shot(&bin, request).await
+        Ok(Agent::one_shot(self, request, true).await?.text)
     }
 
     fn one_shot_honours_model(&self) -> bool {
@@ -1118,12 +1327,11 @@ impl Harness for ClaudeCode {
     }
 
     fn runs_without_tools(&self) -> bool {
-        true
+        SPEC.caps.one_shot_without_tools
     }
 
     async fn one_shot_without_tools(&self, request: OneShot<'_>) -> Result<OneShotReply> {
-        let bin = find_claude().ok_or_else(|| anyhow!("{} is not installed", self.name()))?;
-        claude_one_shot_reply(&bin, request).await
+        Agent::one_shot(self, request, false).await
     }
 
     fn options(&self) -> HarnessOptions {
@@ -1150,104 +1358,6 @@ impl Harness for ClaudeCode {
             .with_reasoning_levels(&CLAUDE_EFFORT_LEVELS)
     }
 
-    async fn resume_from_prompt(
-        &self,
-        ctx: &ResumeCtx,
-        prompt: &WirePrompt,
-        answer: &PromptAnswer,
-    ) -> Result<ResumeAction> {
-        if let Some(native_id) = &prompt.native_id {
-            if !ctx.is_busy().await {
-                ctx.host
-                    .resolve_zombie_prompt(&ctx.session_id, &answer.prompt_id);
-                return Err(anyhow!("this approval is no longer pending"));
-            }
-            let note = answer.note.as_deref().filter(|s| !s.trim().is_empty());
-            return match (prompt.kind.as_str(), answer.approve) {
-                ("permission", true) => {
-                    ctx.host.settle_permission(
-                        native_id,
-                        crate::local::harness::api::PermissionDecision::Allow {
-                            updated_input: prompt.tool_input.clone(),
-                        },
-                    )?;
-                    Ok(ResumeAction::Handled { plan_mode: None })
-                }
-                ("permission", false) => {
-                    let message = match note {
-                        Some(note) => format!(
-                            "The user denied this action: {note}. Do not retry it; adjust course."
-                        ),
-                        None => "The user denied this action. Do not retry it; adjust course."
-                            .to_string(),
-                    };
-                    ctx.host.settle_permission(
-                        native_id,
-                        crate::local::harness::api::PermissionDecision::Deny { message },
-                    )?;
-                    Ok(ResumeAction::Handled { plan_mode: None })
-                }
-                ("plan", false) => {
-                    let (message, _) = synthesize_resume("plan", answer);
-                    ctx.host.settle_permission(
-                        native_id,
-                        crate::local::harness::api::PermissionDecision::Deny { message },
-                    )?;
-                    Ok(ResumeAction::Handled { plan_mode: None })
-                }
-                ("plan", true) => {
-                    let (text, mode) = synthesize_resume("plan", answer);
-                    check_full_access(mode)?;
-                    Ok(ResumeAction::SendMessage {
-                        text,
-                        mode,
-                        plan_mode: None,
-                    })
-                }
-                ("question", _) => {
-                    let input = question_answer_input(prompt, answer)?;
-                    ctx.host.settle_permission(
-                        native_id,
-                        crate::local::harness::api::PermissionDecision::Allow {
-                            updated_input: Some(input),
-                        },
-                    )?;
-                    Ok(ResumeAction::Handled { plan_mode: None })
-                }
-                _ => Err(anyhow!("unsupported prompt kind for a bridge card")),
-            };
-        }
-
-        if prompt.kind == "permission" && !answer.approve {
-            return Ok(ResumeAction::Nothing);
-        }
-        if prompt.kind == "plan"
-            && !answer.approve
-            && answer.note.as_deref().is_none_or(|s| s.trim().is_empty())
-        {
-            return Ok(ResumeAction::Nothing);
-        }
-        let (text, mode) = synthesize_resume(&prompt.kind, answer);
-        let session_mode = || -> Result<Option<PermissionMode>> {
-            let session = store::Store::open()?.get_chat_session(&ctx.session_id)?;
-            Ok(session
-                .and_then(|session| session.permission_mode)
-                .and_then(|id| PermissionMode::from_id(&id)))
-        };
-        check_full_access(match mode {
-            Some(mode) => Some(mode),
-            None => session_mode()?,
-        })?;
-        if text.trim().is_empty() {
-            return Err(anyhow!("no answer provided"));
-        }
-        Ok(ResumeAction::SendMessage {
-            text,
-            mode,
-            plan_mode: None,
-        })
-    }
-
     fn config_home(&self) -> Option<PathBuf> {
         Some(native_store::claude_home(NativeStore::Legacy))
     }
@@ -1271,6 +1381,16 @@ impl Harness for ClaudeCode {
             .map(|home| installed_plugin_skills_dirs(&home))
             .unwrap_or_default()
     }
+}
+
+async fn session_files(events: &dyn SessionEvents) -> Result<(Option<u64>, (PathBuf, PathBuf))> {
+    let skills = tokio::task::spawn_blocking(|| crate::local::user_skills::fingerprint(SPEC.id))
+        .await
+        .map_err(|error| anyhow!("playbook task failed: {error}"))?;
+    let files = events
+        .playbook_file(ClaudeCode.session_skills_dir())
+        .await?;
+    Ok((skills, files))
 }
 
 fn installed_plugin_skills_dirs(config_home: &Path) -> Vec<(String, PathBuf)> {
@@ -1442,7 +1562,11 @@ const PLAN_SETTINGS_REL: &str = ".openresearch/agent/claude-plan-settings.json";
 
 const MCP_CONFIG_DIR_REL: &str = ".openresearch/agent";
 
-pub(crate) fn write_settings(repo: &std::path::Path, plan: bool) -> Result<PathBuf> {
+pub(crate) fn write_settings(
+    repo: &std::path::Path,
+    plan: bool,
+    tools: &OrxTools,
+) -> Result<PathBuf> {
     let orx = system::paths::spawnable_exe()
         .map_err(|e| anyhow!("cannot resolve orx binary path for native hooks: {e}"))?;
     let hook = serde_json::json!([{
@@ -1457,12 +1581,13 @@ pub(crate) fn write_settings(repo: &std::path::Path, plan: bool) -> Result<PathB
         hooks.push(serde_json::json!({"matcher":"Bash","hooks":hook}));
         hooks.push(serde_json::json!({"matcher":"ExitPlanMode","hooks":hook}));
     }
-    let allow: Vec<_> = crate::commands::alphaxiv_mcp::RESEARCH_TOOLS
+    let allow: Vec<_> = tools
+        .alphaxiv_read_tools
         .iter()
-        .chain(crate::commands::alphaxiv_mcp::LIBRARY_READ_TOOLS)
         .map(|name| format!("mcp__alphaxiv__{name}"))
         .collect();
-    let ask: Vec<_> = crate::commands::alphaxiv_mcp::WRITE_TOOLS
+    let ask: Vec<_> = tools
+        .alphaxiv_write_tools
         .iter()
         .map(|name| format!("mcp__alphaxiv__{name}"))
         .collect();
@@ -1488,6 +1613,7 @@ pub(crate) fn write_settings(repo: &std::path::Path, plan: bool) -> Result<PathB
 pub(crate) fn write_mcp_config(
     repo: &std::path::Path,
     session_id: &str,
+    agent_token: &str,
     gate: Option<(u16, &str)>,
 ) -> Result<PathBuf> {
     let orx = system::paths::spawnable_exe()
@@ -1506,7 +1632,7 @@ pub(crate) fn write_mcp_config(
                 "ORX_UP_PORT": up_port.to_string(),
                 "ORX_SESSION_ID": session_id,
                 "ORX_GATE_TOKEN": token,
-                "ORX_AGENT_TOKEN": crate::local::chat::delegation::agent_token(session_id),
+                "ORX_AGENT_TOKEN": agent_token,
             },
         });
     }
@@ -1713,12 +1839,174 @@ struct PendingTask {
     tool_use_id: Option<String>,
 }
 
+struct Turn<'a> {
+    input: TurnInput,
+    sink: &'a mut dyn TurnSink,
+    steering: Option<Steering>,
+}
+
+impl std::ops::Deref for Turn<'_> {
+    type Target = TurnInput;
+
+    fn deref(&self) -> &TurnInput {
+        &self.input
+    }
+}
+
+impl std::ops::DerefMut for Turn<'_> {
+    fn deref_mut(&mut self) -> &mut TurnInput {
+        &mut self.input
+    }
+}
+
+impl Turn<'_> {
+    fn parts(&mut self) -> &mut Vec<WirePart> {
+        self.sink.parts()
+    }
+
+    fn flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) -> Result<()> {
+        let state = serde_json::to_value(state)?;
+        self.sink.checkpoint(keeper, offset, &state)
+    }
+
+    fn maybe_flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) {
+        match serde_json::to_value(state) {
+            Ok(state) => self.sink.maybe_checkpoint(keeper, offset, &state),
+            Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id),
+        }
+    }
+
+    fn delivery_state(&self) -> DeliveryState {
+        self.sink.delivery()
+    }
+
+    fn mark_terminal_failure(&mut self, kind: &str, message: impl Into<String>) {
+        self.sink.fail(kind, message.into());
+    }
+
+    fn mark_setup_failure(&mut self, kind: &'static str, error: &system::error::Error) {
+        self.sink.fail_setup(kind, error);
+    }
+
+    fn mark_delivery(&mut self, delivery: DeliveryState) {
+        self.sink.mark_delivery(delivery);
+    }
+
+    fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()> {
+        self.sink.persist_delivery(delivery)
+    }
+
+    fn flush_due(&self) -> FlushDue {
+        self.sink.flush_due()
+    }
+
+    fn push_error(&mut self, message: String) {
+        self.sink.push_error(message);
+    }
+
+    fn report_usage(&mut self, usage: ContextUsage) {
+        self.sink.context_usage(usage);
+    }
+
+    fn mark_usage_reset_at(&mut self, reset_at: i64) {
+        self.sink.usage_reset_at(reset_at);
+    }
+
+    fn pending_steer(&self, sent: impl Fn(&SteerMessage) -> bool) -> Option<SteerMessage> {
+        self.sink.pending_steer(&sent)
+    }
+
+    fn record_steer(&mut self, steer: &SteerMessage) {
+        self.sink.record_steer(steer);
+    }
+
+    fn schedule_orx_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
+        self.sink.schedule_retry(explicit)
+    }
+
+    fn orx_retry_remaining(&self) -> Option<Duration> {
+        self.sink.retry_remaining()
+    }
+
+    fn show_retry_status(
+        &mut self,
+        owner: &str,
+        reason: &str,
+        attempt: i64,
+        max_attempts: Option<i64>,
+        next_retry_at: Option<i64>,
+    ) {
+        self.sink
+            .show_retry(owner, reason, attempt, max_attempts, next_retry_at);
+    }
+
+    fn clear_retry_status(&mut self) {
+        self.sink.clear_retry();
+    }
+
+    fn upsert_part(&mut self, part: WirePart) {
+        self.sink.upsert(part);
+    }
+
+    fn append_part_text(&mut self, part_id: &str, delta: &str) {
+        self.sink.append(part_id, delta);
+    }
+
+    fn upsert_child(&mut self, parent_id: &str, part: WirePart) {
+        self.sink.clear_retry();
+        if let Some(parent) = find_part_mut(self.parts(), parent_id) {
+            upsert_preserving_children(&mut parent.children, part);
+        }
+    }
+
+    fn append_child_text(
+        &mut self,
+        parent_id: &str,
+        child_id: &str,
+        delta: &str,
+        make: impl FnOnce() -> WirePart,
+    ) {
+        self.sink.clear_retry();
+        let Some(parent) = find_part_mut(self.parts(), parent_id) else {
+            return;
+        };
+        if !parent.children.iter().any(|p| p.id == child_id) {
+            parent.children.push(make());
+        }
+        if let Some(child) = parent.children.iter_mut().find(|p| p.id == child_id) {
+            child.text.get_or_insert_with(String::new).push_str(delta);
+        }
+    }
+
+    fn mark_final_text(&mut self, matches: impl Fn(&WirePart) -> bool) {
+        for part in self.parts() {
+            if part.kind == "text" {
+                part.phase = Some(if matches(part) {
+                    MessagePhase::FinalAnswer
+                } else {
+                    MessagePhase::Commentary
+                });
+            }
+        }
+    }
+
+    fn set_native_session_id(&mut self, native_id: &str) {
+        self.input.native_session_id = Some(native_id.to_string());
+        self.input.native_fork_at = None;
+        self.sink.native_session(Some(native_id));
+    }
+
+    fn usage_prefix(&self) -> String {
+        format!("claude-{}:", self.sink.usage_attempt())
+    }
+}
+
 fn subagent_parent(event: &Value) -> Option<&str> {
     event.get("parent_tool_use_id").and_then(Value::as_str)
 }
 
 fn apply_subagent_blocks(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     parent: &str,
     mid: &str,
     start: usize,
@@ -1774,7 +2062,7 @@ fn apply_subagent_blocks(
     }
 }
 
-fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool {
+fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) -> bool {
     let kind = event.get("type").and_then(Value::as_str);
     if matches!(kind, Some("user" | "assistant")) && subagent_parent(event).is_none() {
         if let Some(uuid) = event.get("uuid").and_then(Value::as_str) {
@@ -1846,7 +2134,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                         }
                         None => {
                             let id = format!("{mid}-{index}");
-                            if !ctx.assistant.parts.iter().any(|p| p.id == id) {
+                            if !ctx.parts().iter().any(|p| p.id == id) {
                                 ctx.upsert_part(if reasoning {
                                     WirePart::reasoning(id.clone(), "")
                                 } else {
@@ -1885,7 +2173,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     let task = state.pending_tasks.remove(id);
                     if let Some(part) = task
                         .and_then(|task| task.tool_use_id)
-                        .and_then(|tid| find_part_mut(&mut ctx.assistant.parts, &tid))
+                        .and_then(|tid| find_part_mut(ctx.parts(), &tid))
                     {
                         if let Some(part_state) = part.state.as_mut() {
                             if part_state.status == "running" {
@@ -1942,7 +2230,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     Some("model_requires_usage_credits" | "long_context_credits_required")
                 ) {
                     state.model_limited = true;
-                    ctx.usage_reset_at = None;
+                    ctx.sink.clear_usage_reset_at();
                 } else if let Some(reset_at) = event
                     .pointer("/api_error_params/rate_limit_info")
                     .and_then(rate_limit_reset_at)
@@ -2023,7 +2311,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                             state.saw_prompt = true;
                             ctx.upsert_part(WirePart::prompt(id, prompt));
                         } else {
-                            ctx.upsert_part_preserving_children(WirePart {
+                            ctx.upsert_part(WirePart {
                                 id,
                                 kind: "tool".into(),
                                 text: None,
@@ -2105,7 +2393,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                 if launch_ack {
                     continue;
                 }
-                if let Some(part) = find_part_mut(&mut ctx.assistant.parts, &part_id) {
+                if let Some(part) = find_part_mut(ctx.parts(), &part_id) {
                     if let Some(state) = part.state.as_mut() {
                         state.status = if is_error { "error" } else { "completed" }.into();
                         if is_error {
@@ -2124,16 +2412,13 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     ctx.mark_usage_reset_at(reset_at);
                 }
             }
-            crate::local::usage::observed(&ctx.host, &ctx.harness, ctx.profile.as_deref());
+            ctx.sink.plan_limits_changed();
         }
         Some("result") => {
             if let Some(scope) = event.get("session_id").and_then(Value::as_str) {
                 let samples = claude_result_usage_samples(event);
-                ctx.record_native_aggregate(
-                    &format!("claude-{}:", ctx.attempt_count_for_usage()),
-                    scope,
-                    &samples,
-                );
+                let prefix = ctx.usage_prefix();
+                ctx.sink.usage_samples(&prefix, scope, samples);
             }
             state.saw_result = true;
             if let Some(sid) = event.get("session_id").and_then(Value::as_str) {
@@ -2167,7 +2452,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                         .to_string();
                     if is_transient_api_error(event, &detail) {
                         let detail = detail.trim();
-                        ctx.assistant.parts.retain(|part| {
+                        ctx.parts().retain(|part| {
                             part.kind != "text"
                                 || part
                                     .text
@@ -2175,7 +2460,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                                     .is_none_or(|text| text.trim() != detail)
                         });
                         let mut part = WirePart::tool(
-                            format!("api-error-{}", ctx.assistant.parts.len()),
+                            format!("api-error-{}", ctx.parts().len()),
                             "api_error",
                             "error",
                             Some(detail.to_string()),
@@ -2183,7 +2468,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                         if let Some(state) = part.state.as_mut() {
                             state.title = Some("Temporary API error".into());
                         }
-                        ctx.assistant.parts.push(part);
+                        ctx.parts().push(part);
                     } else {
                         ctx.push_error(format!("claude: {detail}"));
                     }
@@ -2238,14 +2523,14 @@ fn is_transient_api_error(event: &Value, detail: &str) -> bool {
         .any(|marker| detail.contains(marker))
 }
 
-fn mark_stream_final(ctx: &mut TurnCtx, state: &TurnState) {
+fn mark_stream_final(ctx: &mut Turn<'_>, state: &TurnState) {
     if let Some(mid) = state.stream_mid.as_deref() {
         let prefix = format!("{mid}-");
         ctx.mark_final_text(|part| part.id.starts_with(&prefix));
     }
 }
 
-fn record_message(ctx: &TurnCtx, message: &Value) {
+fn record_message(ctx: &mut Turn<'_>, message: &Value) {
     let (Some(id), model, usage) = (
         message.get("id").and_then(Value::as_str),
         message.get("model").and_then(Value::as_str),
@@ -2261,11 +2546,12 @@ fn record_message(ctx: &TurnCtx, message: &Value) {
             .and_then(|usage| usage.get(key))
             .and_then(Value::as_u64)
     };
-    ctx.record_native_usage(
-        &format!("claude-{}:{id}", ctx.attempt_count_for_usage()),
-        model,
-        None,
-        store::TokenUsage {
+    let id = format!("{}{id}", ctx.usage_prefix());
+    ctx.sink.usage_sample(UsageSample {
+        id,
+        model: model.map(str::to_string),
+        provider: None,
+        tokens: TokenCounts {
             input_tokens: field("input_tokens")
                 .and_then(|input| input.checked_add(field("cache_read_input_tokens")?))
                 .and_then(|input| input.checked_add(field("cache_creation_input_tokens")?)),
@@ -2274,18 +2560,11 @@ fn record_message(ctx: &TurnCtx, message: &Value) {
             cache_write_tokens: field("cache_creation_input_tokens"),
             reasoning_tokens: None,
         },
-        None,
-    );
+        cost_usd: None,
+    });
 }
 
-fn claude_result_usage_samples(
-    event: &Value,
-) -> Vec<(
-    String,
-    Option<String>,
-    store::TokenUsage,
-    Option<store::Cost>,
-)> {
+fn claude_result_usage_samples(event: &Value) -> Vec<UsageSample> {
     event
         .get("modelUsage")
         .and_then(Value::as_object)
@@ -2293,13 +2572,14 @@ fn claude_result_usage_samples(
         .flat_map(|models| models.iter())
         .map(|(model, usage)| {
             let field = |name| usage.get(name).and_then(Value::as_u64);
-            (
-                model.clone(),
-                usage
+            UsageSample {
+                id: model.clone(),
+                model: Some(model.clone()),
+                provider: usage
                     .get("provider")
                     .and_then(Value::as_str)
                     .map(str::to_string),
-                store::TokenUsage {
+                tokens: TokenCounts {
                     input_tokens: field("inputTokens")
                         .and_then(|input| input.checked_add(field("cacheReadInputTokens")?))
                         .and_then(|input| input.checked_add(field("cacheCreationInputTokens")?)),
@@ -2308,11 +2588,8 @@ fn claude_result_usage_samples(
                     cache_write_tokens: field("cacheCreationInputTokens"),
                     reasoning_tokens: field("thinkingTokens"),
                 },
-                usage
-                    .get("costUSD")
-                    .and_then(Value::as_f64)
-                    .and_then(|dollars| store::Cost::of(dollars, "USD")),
-            )
+                cost_usd: usage.get("costUSD").and_then(Value::as_f64),
+            }
         })
         .collect()
 }
@@ -2359,7 +2636,7 @@ fn claude_cache_touched(usage: Option<&Value>) -> bool {
         })
 }
 
-fn report_result_usage(ctx: &mut TurnCtx, state: &TurnState, event: &Value) -> Option<u64> {
+fn report_result_usage(ctx: &mut Turn<'_>, state: &TurnState, event: &Value) -> Option<u64> {
     let model_usage = event.get("modelUsage").and_then(Value::as_object);
     let entry = model_usage.and_then(|map| {
         map.get(ctx.model.as_deref().unwrap_or_default())
@@ -2387,8 +2664,8 @@ fn report_result_usage(ctx: &mut TurnCtx, state: &TurnState, event: &Value) -> O
         .or_else(|| event.get("usage"));
     let event_used = last_usage.and_then(|usage| claude_used_tokens(Some(usage)));
     let used = ctx
-        .context_usage
-        .as_ref()
+        .sink
+        .current_context_usage()
         .map(|u| u.used_tokens)
         .or(event_used);
     if let Some(used) = used {
@@ -2411,18 +2688,20 @@ fn report_result_usage(ctx: &mut TurnCtx, state: &TurnState, event: &Value) -> O
     event_used
 }
 
-fn commit_attempt_session(ctx: &mut TurnCtx, state: &TurnState) {
+fn commit_attempt_session(ctx: &mut Turn<'_>, state: &TurnState) {
     if !state.auth_failed || state.had_activity {
         if let Some(sid) = state.native_session_id.as_deref() {
             ctx.set_native_session_id(sid);
         }
         if state.native_message_id.is_some() {
-            ctx.native_message_id = state.native_message_id.clone();
+            if let Some(id) = state.native_message_id.as_deref() {
+                ctx.sink.native_message(id);
+            }
         }
     }
 }
 
-fn spawn_config(ctx: &TurnCtx, native_store: NativeStore) -> SpawnConfig {
+fn spawn_config(ctx: &mut Turn<'_>, native_store: NativeStore) -> SpawnConfig {
     SpawnConfig {
         permission_mode: ctx.permission_mode,
         effort: claude_effort(ctx.reasoning_level.as_deref()).map(str::to_string),
@@ -2430,7 +2709,8 @@ fn spawn_config(ctx: &TurnCtx, native_store: NativeStore) -> SpawnConfig {
         native_store,
         profile: ctx.profile.clone(),
         alphaxiv_signed_in: account::alphaxiv::signed_in(),
-        bridge_active: uses_permission_bridge(ctx.permission_mode) && ctx.host.up_port().is_some(),
+        bridge_active: uses_permission_bridge(ctx.permission_mode)
+            && ctx.events.up_port().is_some(),
         bin: find_claude(),
     }
 }
@@ -2452,11 +2732,11 @@ struct Progress {
     prompt_uuid: Option<String>,
     finishing: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    steers: Vec<crate::local::harness::api::SteerMessage>,
+    steers: Vec<SteerMessage>,
 }
 
 fn checkpoint(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     keeper: &crate::keep::KeptHandle,
     applied: u64,
     progress: &Progress,
@@ -2466,8 +2746,8 @@ fn checkpoint(
     }
 }
 
-async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u64)> {
-    let resume = ctx.resume.take();
+async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, u64)> {
+    let resume = ctx.input.resume.take();
     let resumed_alone = ctx.continuation;
     let forking = spec.fork_at.is_some();
     let (route, mut rx, progress) = match resume {
@@ -2477,21 +2757,18 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
             })?;
             progress.accepted |= progress.prompt_uuid.is_none();
             progress.turn.last_text = ctx
-                .assistant
-                .parts
+                .parts()
                 .iter()
                 .rev()
                 .filter(|part| part.kind == "text")
                 .find_map(|part| part.text.clone().filter(|text| !text.trim().is_empty()))
                 .unwrap_or_default();
-            let (route, rx) = ctx
-                .host
-                .claude
+            let (route, rx) = host()
                 .resume_turn(&ctx.session_id, &resume.keep_id)
                 .await
                 .ok_or_else(|| anyhow!("Claude Code stopped before this turn could resume"))?;
             let sent = std::mem::take(&mut progress.steers);
-            match ctx.host.hold_steers(&ctx.session_id, sent) {
+            match ctx.sink.hold_steers(sent) {
                 Ok(held) => progress.steers = held,
                 Err(error) => eprintln!(
                     "orx up: could not hold the steers turn {} sent before the restart: {error:#}",
@@ -2502,9 +2779,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
             (route, rx, Some(progress))
         }
         None if resumed_alone => {
-            let (route, rx) = ctx
-                .host
-                .claude
+            let (route, rx) = host()
                 .take_continuation(&ctx.session_id)
                 .await
                 .ok_or_else(|| {
@@ -2514,12 +2789,10 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
         }
         None => loop {
             let settling = std::time::Instant::now();
-            ctx.host.claude.settle_auth(&spec).await;
-            if let Some(started) = ctx.orx_retry_started.as_mut() {
-                *started += settling.elapsed();
-            }
+            host().settle_auth(&spec).await;
+            ctx.sink.pause_retry_budget(settling.elapsed());
             let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-            let acquire = ctx.host.claude.acquire_turn(spec.clone(), tx);
+            let acquire = host().acquire_turn(spec.clone(), tx);
             let result = match ctx.orx_retry_remaining() {
                 Some(remaining) => tokio::time::timeout(remaining, acquire)
                     .await
@@ -2532,7 +2805,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                     break (route, rx, None);
                 }
                 Err(error) => {
-                    ctx.host.claude.kill_session(&ctx.session_id).await;
+                    host().kill_session(&ctx.session_id).await;
                     let signed_out = error.downcast_ref::<super::SignedOut>().is_some();
                     let refused = error.downcast_ref::<RootBypassUnconfirmed>().is_some();
                     let retry = (!signed_out && !refused)
@@ -2578,18 +2851,14 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
         prompt_uuid: (!resumed_alone).then(|| uuid::Uuid::new_v4().to_string()),
         ..Default::default()
     });
-    if let Some(execution) = ctx.usage_execution_id().filter(|_| !resumed) {
-        store::Store::open()?.begin_native_usage_attempt(
-            execution,
-            &format!("claude-{}:", ctx.attempt_count_for_usage()),
-            "claude-code",
-            ctx.native_session_id.as_deref(),
-        )?;
+    if !resumed {
+        let prefix = ctx.usage_prefix();
+        ctx.sink.begin_usage_attempt(&prefix)?;
     }
     if let Some(prompt_uuid) = progress.prompt_uuid.as_deref().filter(|_| !resumed) {
         ctx.persist_delivery(DeliveryState::Unknown)?;
         if let Err(e) = client.send_user_message(&ctx.text, prompt_uuid).await {
-            ctx.host.claude.kill_session(&ctx.session_id).await;
+            host().kill_session(&ctx.session_id).await;
             let log = system::data_dir::data_dir().join("agent-claude.log");
             if forking {
                 return Err(abandon_fork(ctx, &spec, &log));
@@ -2638,7 +2907,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                         applied = offset;
                     }
                     Some(TurnEvent::Closed) => {
-                        ctx.host.claude.kill_session(&ctx.session_id).await;
+                        host().kill_session(&ctx.session_id).await;
                         break None;
                     }
                     None => break None,
@@ -2657,7 +2926,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 let steering = &mut ctx.steering;
                 tokio::select! {
                     event = tokio::time::timeout_at(deadline, rx.recv()) => Waited::Event(event),
-                    steer = super::next_steer(steering) => Waited::Steer(steer),
+                    steer = next_steer(steering) => Waited::Steer(steer),
                     _ = flush_due => Waited::Flush,
                 }
             }
@@ -2668,15 +2937,14 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 continue;
             }
             Waited::Steer(steer) => {
-                if ctx.host.steer_pending(&ctx.session_id, &steer.id) {
-                    let host = ctx.host.clone();
+                if ctx.sink.steer_pending(&steer.id) {
                     progress
                         .steers
-                        .retain(|sent| host.steer_pending(&ctx.session_id, &sent.id));
+                        .retain(|sent| ctx.sink.steer_pending(&sent.id));
                     progress.steers.push(steer.clone());
                     checkpoint(ctx, keeper, applied, &progress);
                     if client.send_steer(&steer).await.is_err() {
-                        ctx.host.release_steer(&ctx.session_id, &steer.id);
+                        ctx.sink.release_steer(&steer.id);
                         progress.steers.retain(|sent| sent.id != steer.id);
                     }
                 }
@@ -2686,7 +2954,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 deadline = tokio::time::Instant::now() + super::TURN_WATCHDOG;
                 event
             }
-            Waited::Event(Err(_)) if ctx.host.has_pending_permission(&ctx.session_id) => {
+            Waited::Event(Err(_)) if ctx.sink.permission_pending() => {
                 deadline = tokio::time::Instant::now()
                     + if progress.saw_event {
                         super::TURN_WATCHDOG
@@ -2697,8 +2965,8 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
             }
             Waited::Event(Err(_)) => {
                 commit_attempt_session(ctx, &progress.turn);
-                ctx.host.claude.interrupt_session(&ctx.session_id).await;
-                let _ = ctx.flush();
+                host().interrupt_session(&ctx.session_id).await;
+                let _ = ctx.sink.save();
                 let (what, hint) = if progress.saw_event {
                     (
                         format!(
@@ -2742,7 +3010,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                     progress.turn.usage_limited = false;
                     progress.turn.model_limited = false;
                     progress.turn.auth_failed = false;
-                    ctx.terminal_error = None;
+                    ctx.sink.clear_failure();
                 }
                 let folded = progress.folds_before_start && !accepted_now;
                 progress.saw_event = true;
@@ -2760,13 +3028,13 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 if progress.turn.had_activity {
                     commit_attempt_session(ctx, &progress.turn);
                 }
-                progress.turn.saw_prompt |= ctx.host.bridge_prompted(&ctx.session_id);
+                progress.turn.saw_prompt |= ctx.sink.prompted();
                 ctx.maybe_flush_at(keeper, applied, &progress);
             }
             TurnEvent::Closed => {
                 commit_attempt_session(ctx, &progress.turn);
-                ctx.host.claude.kill_session(&ctx.session_id).await;
-                let _ = ctx.flush();
+                host().kill_session(&ctx.session_id).await;
+                let _ = ctx.sink.save();
                 let log = system::data_dir::data_dir().join("agent-claude.log");
                 if forking && !progress.accepted {
                     return Err(abandon_fork(ctx, &spec, &log));
@@ -2779,8 +3047,8 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
     let state = progress.turn;
     if !state.saw_result {
         commit_attempt_session(ctx, &state);
-        ctx.host.claude.kill_session(&ctx.session_id).await;
-        let _ = ctx.flush();
+        host().kill_session(&ctx.session_id).await;
+        let _ = ctx.sink.save();
         return Err(anyhow!(
             "claude ended the turn without a result; see {}",
             system::data_dir::data_dir()
@@ -2799,13 +3067,13 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
     Ok((state, auth_generation))
 }
 
-async fn report_compact_at(ctx: &mut TurnCtx, client: &crate::local::claude::ClaudeClient) {
+async fn report_compact_at(ctx: &mut Turn<'_>, client: &crate::local::claude::ClaudeClient) {
     let request = client.control_request(json!({ "subtype": "get_context_usage" }));
     let Ok(Ok(Ok(context))) = tokio::time::timeout(Duration::from_secs(2), request).await else {
         return;
     };
     if let Some(compact_at) = compact_at(&context) {
-        ctx.report_compact_at(compact_at);
+        ctx.sink.compact_at(compact_at);
     }
 }
 
@@ -2818,17 +3086,15 @@ fn compact_at(context: &Value) -> Option<Option<u64>> {
     )
 }
 
-fn abandon_fork(ctx: &mut TurnCtx, spec: &SpawnSpec, log: &Path) -> system::error::Error {
+fn abandon_fork(ctx: &mut Turn<'_>, spec: &SpawnSpec, log: &Path) -> system::error::Error {
     eprintln!(
         "orx up: Claude could not branch session={} native={:?} at={:?}",
         ctx.session_id, spec.resume, spec.fork_at
     );
-    ctx.mark_delivery(DeliveryState::Rejected);
-    ctx.native_session_id = None;
-    ctx.native_fork_at = None;
-    let cleared = store::Store::open()
-        .and_then(|store| store.set_chat_session_native_id(&ctx.session_id, None));
-    match cleared {
+    ctx.sink.mark_delivery(DeliveryState::Rejected);
+    ctx.input.native_session_id = None;
+    ctx.input.native_fork_at = None;
+    match ctx.sink.forget_native_session() {
         Ok(()) => anyhow!(
             "Claude Code could not resume this branch from its saved session. Retry to start \
              a new Claude session from this branch's conversation; Claude's error is in {}",
@@ -2841,21 +3107,13 @@ fn abandon_fork(ctx: &mut TurnCtx, spec: &SpawnSpec, log: &Path) -> system::erro
     }
 }
 
-async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
-    let project = ctx.project.clone();
-    let session_id = ctx.session_id.clone();
-    let skills_dir = ClaudeCode.session_skills_dir();
-    let (skills, (repo, playbook)) = tokio::task::spawn_blocking(move || {
-        let skills = crate::local::user_skills::fingerprint(ClaudeCode.id());
-        ensure_playbook(&project, &session_id, skills_dir).map(|paths| (skills, paths))
-    })
-    .await
-    .map_err(|e| anyhow!("playbook task failed: {e}"))??;
+async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
+    let (skills, (repo, playbook)) = session_files(ctx.events.as_ref()).await?;
 
     let plan_mode = ctx.permission_mode == Some(PermissionMode::Plan);
-    let _ = ctx.host.take_bridge_prompted(&ctx.session_id);
+    let _ = ctx.sink.take_prompted();
     if ctx.resume.is_none() {
-        let _ = ctx.host.resolve_stale_prompts(&ctx.session_id, true);
+        let _ = ctx.sink.resolve_stale_prompts();
     }
 
     let native_session = match ctx.native_session_id.clone() {
@@ -2876,12 +3134,12 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         .filter(|_| native_session.is_some());
     let fork_at = ctx.native_fork_at.clone().filter(|_| resume.is_some());
     if ctx.native_session_id.is_some() && resume.is_none() && ctx.resume.is_none() {
-        if let Some(recovery) = super::native_recovery_context(ctx, "Claude Code")? {
+        if let Some(recovery) = ctx.sink.recovery_context("Claude Code")? {
             ctx.text = format!("{recovery}\n\n{}", ctx.text);
         }
     }
     let base_spec = SpawnSpec {
-        chat: ctx.host.clone(),
+        events: ctx.events.clone(),
         session_id: ctx.session_id.clone(),
         repo,
         playbook,
@@ -2889,6 +3147,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         fork_at,
         config: spawn_config(ctx, native_store),
         skills,
+        tools: ctx.tools.clone(),
     };
     let mut retry_count = 0;
     let mut state;
@@ -2914,27 +3173,22 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         }
 
         let auth = if retry_count == 0 {
-            ctx.host
-                .claude
+            host()
                 .recover_auth_failure(&ctx.session_id, failed_generation)
                 .await
         } else {
-            ctx.host
-                .claude
+            host()
                 .reject_auth_generation(&ctx.session_id, failed_generation)
                 .await
         };
-        let snapshot = ctx.host.claude.auth_snapshot();
-        if ctx.host.claude.claim_auth_announcement(snapshot.generation) {
-            ctx.host.emit(crate::ui_event::UiEvent::HarnessAuth {
-                harness: "claude-code".to_string(),
-                auth_state: snapshot.state,
-            });
+        let snapshot = host().auth_snapshot();
+        if host().claim_auth_announcement(snapshot.generation) {
+            ctx.events.auth_changed(snapshot.state);
         }
         if auth == HarnessAuthState::Ready
             && !attempt.had_activity
             && retry_count == 0
-            && ctx.delivery_state() == crate::local::harness::api::DeliveryState::Rejected
+            && ctx.delivery_state() == DeliveryState::Rejected
         {
             retry_count += 1;
             let Some((retry_number, delay)) = ctx.schedule_orx_retry(None) else {
@@ -2979,10 +3233,10 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         break;
     }
 
-    let saw_prompt = state.saw_prompt || ctx.host.take_bridge_prompted(&ctx.session_id);
+    let saw_prompt = state.saw_prompt || ctx.sink.take_prompted();
     if should_synthesize_plan(plan_mode, saw_prompt, state.turn_errored, &state.last_text) {
         ctx.upsert_part(WirePart::prompt(
-            format!("plan-synth-{}", ctx.assistant.id),
+            format!("plan-synth-{}", ctx.sink.message_id()),
             WirePrompt {
                 kind: "plan".into(),
                 plan: Some(std::mem::take(&mut state.last_text)),
@@ -2993,8 +3247,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     }
     if state.turn_errored && !state.usage_limited {
         let message = ctx
-            .assistant
-            .parts
+            .parts()
             .iter()
             .rev()
             .find_map(|part| part.state.as_ref()?.error.clone())
@@ -3006,6 +3259,6 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         };
         ctx.mark_terminal_failure(kind, message);
     }
-    let _ = ctx.flush();
+    let _ = ctx.sink.save();
     Ok(())
 }

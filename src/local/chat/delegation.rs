@@ -51,27 +51,6 @@ pub fn mcp_server(session_id: &str, up_port: u16) -> Result<McpServer> {
     })
 }
 
-pub fn delegate_prompt_cache_ttl() -> Option<String> {
-    let var = |key: &str| {
-        system::shell_env::var(key)
-            .map(|value| value.to_string_lossy().into_owned())
-            .or_else(|| {
-                crate::config::list_synced_env()
-                    .into_iter()
-                    .find_map(|(name, value)| (name == key).then_some(value))
-            })
-    };
-    if var("CLAUDE_CODE_PROMPT_CACHE_TTL").is_some() {
-        return None;
-    }
-    Some(
-        var("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL").unwrap_or_else(|| {
-            let one_hour = var("ENABLE_PROMPT_CACHING_1H").is_some_and(|v| v == "1" || v == "true");
-            if one_hour { "1h" } else { "5m" }.to_string()
-        }),
-    )
-}
-
 fn permission_rank(session: &StoredChatSession) -> Option<u8> {
     let mode =
         harness::effective_permission_id(&session.harness, session.permission_mode.as_deref())
@@ -107,14 +86,16 @@ pub fn delegate_permission(parent: &StoredChatSession, harness_id: &str) -> Resu
             ))
         };
     }
-    let bypass_unconfirmed = harness_id == "claude-code"
-        && harness::claude::full_access() == harness::claude::FullAccess::NeedsRootConsent;
     choices
         .iter()
         .filter_map(|choice| {
             PermissionMode::from_id(&choice.id)
                 .filter(|mode| *mode != PermissionMode::Plan)
-                .filter(|mode| !(bypass_unconfirmed && *mode == PermissionMode::Bypass))
+                .filter(|mode| {
+                    child
+                        .agent()
+                        .is_none_or(|agent| agent.check_mode(*mode).is_ok())
+                })
                 .map(|mode| (mode_rank(mode), choice.id.clone()))
         })
         .filter(|(rank, _)| *rank <= ceiling)

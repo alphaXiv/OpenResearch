@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::{
-    Adoption, CompactOutcome, HarnessInfo, OneShot, OneShotReply, PermissionMode, ResumeAction,
-    TurnResult,
+    Adoption, CompactOutcome, HarnessAuthState, HarnessInfo, OneShot, OneShotReply, PermissionMode,
+    ResumeAction, TurnResult,
 };
 use crate::keep::KeptHandle;
 use system::error::{Error, Result};
@@ -491,6 +491,7 @@ pub struct AgentCaps {
     pub resume: bool,
     pub compaction: bool,
     pub one_shot_without_tools: bool,
+    pub forks_at_message: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -512,7 +513,10 @@ pub struct OrxMcp {
 pub struct OrxTools {
     pub mcp: Option<OrxMcp>,
     pub alphaxiv_write_tools: Vec<&'static str>,
+    pub alphaxiv_read_tools: Vec<&'static str>,
 }
+
+pub type ReadonlyCommand = fn(tokens: &[&str], stage: &str) -> bool;
 
 pub struct TurnInput {
     pub session_id: String,
@@ -520,6 +524,8 @@ pub struct TurnInput {
     pub profile: Option<String>,
     pub text: String,
     pub native_session_id: Option<String>,
+    pub native_fork_at: Option<String>,
+    pub continuation: bool,
     pub reset_native_model: bool,
     pub model: Option<String>,
     pub service_tier: Option<String>,
@@ -538,6 +544,7 @@ pub struct CompactInput {
     pub profile: Option<String>,
     pub native_session_id: Option<String>,
     pub model: Option<String>,
+    pub reasoning_level: Option<String>,
     pub permission_mode: Option<PermissionMode>,
     pub service_tier: Option<String>,
     pub tools: OrxTools,
@@ -587,6 +594,15 @@ pub enum UsageEvent {
     },
 }
 
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UsageSample {
+    pub id: String,
+    pub model: Option<String>,
+    pub provider: Option<String>,
+    pub tokens: TokenCounts,
+    pub cost_usd: Option<f64>,
+}
+
 pub type Reconcile = Box<dyn FnOnce(&mut Vec<WirePart>) + Send>;
 
 #[derive(Default)]
@@ -626,21 +642,42 @@ pub async fn next_steer(steering: &mut Option<Steering>) -> SteerMessage {
 
 pub type FlushDue = Pin<Box<dyn Future<Output = ()> + Send>>;
 
+pub trait HeldReply: Send + Sync {
+    fn claim(&self) -> bool;
+}
+
+#[derive(Debug, Clone)]
+pub struct BackgroundTasks {
+    pub session_id: String,
+    pub tasks: Vec<(String, String)>,
+    pub since: i64,
+}
+
 pub trait TurnSink: Send {
     fn message_id(&self) -> &str;
     fn parts(&mut self) -> &mut Vec<WirePart>;
     fn upsert(&mut self, part: WirePart);
     fn append(&mut self, part_id: &str, delta: &str);
     fn push_error(&mut self, message: String);
+    fn save(&mut self) -> Result<()>;
 
     fn checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) -> Result<()>;
     fn maybe_checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value);
     fn flush_due(&self) -> FlushDue;
 
     fn native_session(&mut self, id: Option<&str>);
+    fn forget_native_session(&mut self) -> Result<()>;
+    fn native_message(&mut self, id: &str);
     fn usage(&mut self, event: UsageEvent);
+    fn usage_attempt(&self) -> i64;
+    fn begin_usage_attempt(&mut self, prefix: &str) -> Result<()>;
+    fn usage_sample(&mut self, sample: UsageSample);
+    fn usage_samples(&mut self, prefix: &str, scope: &str, samples: Vec<UsageSample>);
     fn context_usage(&mut self, usage: ContextUsage);
+    fn current_context_usage(&self) -> Option<ContextUsage>;
+    fn compact_at(&mut self, compact_at: Option<u64>);
     fn usage_reset_at(&mut self, reset_at: i64);
+    fn clear_usage_reset_at(&mut self);
     fn plan_limits_changed(&mut self);
     fn plan_reset_applied(&mut self) -> Result<()>;
 
@@ -649,9 +686,11 @@ pub trait TurnSink: Send {
     fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()>;
     fn fail(&mut self, kind: &str, message: String);
     fn fail_setup(&mut self, kind: &'static str, error: &Error);
+    fn clear_failure(&mut self);
 
     fn schedule_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)>;
     fn retry_remaining(&self) -> Option<Duration>;
+    fn pause_retry_budget(&mut self, paused: Duration);
     fn show_retry(
         &mut self,
         owner: &str,
@@ -668,7 +707,12 @@ pub trait TurnSink: Send {
     fn release_steer(&mut self, steer_id: &str);
     fn release_steers(&mut self);
     fn record_steer(&mut self, steer: &SteerMessage);
+    fn pending_steer(&self, sent: &dyn Fn(&SteerMessage) -> bool) -> Option<SteerMessage>;
+    fn hold_steers(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>>;
 
+    fn permission_pending(&self) -> bool;
+    fn prompted(&self) -> bool;
+    fn take_prompted(&mut self) -> bool;
     fn resolve_stale_prompts(&mut self) -> Result<()>;
     fn recovery_context(&self, agent: &str) -> Result<Option<String>>;
 }
@@ -678,6 +722,12 @@ pub trait SessionEvents: Send + Sync {
     fn session_id(&self) -> &str;
     fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()>;
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, String)>;
+    async fn playbook_file(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)>;
+    fn up_port(&self) -> Option<u16>;
+    fn agent_token(&self) -> String;
+    fn delegated(&self) -> bool;
+    fn invocation_context(&self, model: &str) -> Result<String>;
+    async fn resolved_model(&self, profile: Option<&str>, model: &str) -> Option<String>;
     fn record_reroute(&self, key: &str, model: &str);
     fn rerouted_model(&self, key: &str) -> Option<String>;
     fn idle_usage(&self, events: &[UsageEvent]) -> Result<()>;
@@ -692,6 +742,26 @@ pub trait SessionEvents: Send + Sync {
     async fn is_busy(&self) -> bool;
     fn resolve_zombie_prompt(&self, prompt_id: &str);
     async fn steer(&self, text: String, shown: Option<OrxDisplay>) -> Result<()>;
+    fn steer_pending(&self, steer_id: &str) -> bool;
+    fn release_steer(&self, steer_id: &str);
+    fn mint_gate(&self, plan: bool, bypass: bool) -> String;
+    fn restore_gate(&self, token: &str, plan: bool, bypass: bool);
+    fn settle_permission(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()>;
+    fn permission_mode(&self) -> Result<Option<PermissionMode>>;
+    async fn permission_mode_changed(
+        &self,
+        previous: PermissionMode,
+        mode: PermissionMode,
+    ) -> Result<()>;
+    fn background_changed(&self);
+    fn continuation(&self);
+    fn auth_changed(&self, state: HarnessAuthState);
+}
+
+pub trait HostEvents: Send + Sync {
+    fn auth_changed(&self, harness: &str, state: HarnessAuthState);
+    fn catalog_changed(&self);
+    fn catalog_filling(&self) -> bool;
 }
 
 #[async_trait]
@@ -715,4 +785,30 @@ pub trait Agent: Send + Sync {
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply>;
     async fn end_session(&self, session_id: &str, why: EndReason);
     async fn shutdown(&self);
+
+    fn start(&self, _events: Arc<dyn HostEvents>) {}
+
+    fn check_mode(&self, _mode: PermissionMode) -> Result<()> {
+        Ok(())
+    }
+
+    async fn stop_idle(&self, _session_id: &str) -> Result<()> {
+        Ok(())
+    }
+
+    async fn held_reply(&self, _session_id: &str) -> Option<Arc<dyn HeldReply>> {
+        None
+    }
+
+    async fn background_tasks(&self) -> Vec<BackgroundTasks> {
+        Vec::new()
+    }
+
+    async fn stop_background(&self, _session_id: &str, _task_id: &str) -> Result<bool> {
+        Ok(false)
+    }
+
+    async fn interrupt_background(&self, _session_id: &str) -> bool {
+        false
+    }
 }

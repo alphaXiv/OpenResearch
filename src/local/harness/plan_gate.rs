@@ -1,19 +1,6 @@
 use serde_json::{json, Value};
 
-const WHOLE_VERB_READS: &[&str] = &[
-    "projects",
-    "orgs",
-    "runs",
-    "logs",
-    "tensorboard",
-    "metrics",
-    "discover",
-    "paper",
-    "skill",
-    "version",
-    "feedback",
-    "milestone",
-];
+use super::api::ReadonlyCommand;
 
 const READONLY_GLUE: &[&str] = &["echo", "true", ":"];
 
@@ -64,7 +51,7 @@ const GIT_WHOLE_VERB_READS: &[&str] = &[
 /// (the `orx mcp` bridge), which surfaces the plan card and blocks until
 /// the user answers; without a bridge configured, `ask` in headless denies —
 /// still strictly better than self-approval.
-pub fn decide(payload: &Value) -> Option<Value> {
+pub fn decide(payload: &Value, orx: ReadonlyCommand) -> Option<Value> {
     let tool_name = payload.get("tool_name").and_then(Value::as_str)?;
 
     if tool_name == "ExitPlanMode" {
@@ -85,7 +72,7 @@ pub fn decide(payload: &Value) -> Option<Value> {
         .pointer("/tool_input/command")
         .and_then(Value::as_str)?;
 
-    if !command_is_readonly(command) {
+    if !command_is_readonly(command, orx) {
         return None;
     }
 
@@ -99,7 +86,7 @@ pub fn decide(payload: &Value) -> Option<Value> {
     }))
 }
 
-pub fn command_is_readonly(command: &str) -> bool {
+pub fn command_is_readonly(command: &str, orx: ReadonlyCommand) -> bool {
     let command = command.trim();
 
     if command.contains(['`', '<', '\n']) || command.contains("$(") {
@@ -109,10 +96,10 @@ pub fn command_is_readonly(command: &str) -> bool {
     command
         .split("&&")
         .flat_map(|part| part.split(';'))
-        .all(is_readonly_segment)
+        .all(|segment| is_readonly_segment(segment, orx))
 }
 
-fn is_readonly_segment(segment: &str) -> bool {
+fn is_readonly_segment(segment: &str, orx: ReadonlyCommand) -> bool {
     let segment = segment.trim();
     if segment.is_empty() {
         return true;
@@ -120,7 +107,7 @@ fn is_readonly_segment(segment: &str) -> bool {
 
     let mut stages = segment.split('|');
     let first = stages.next().unwrap_or_default();
-    if !is_readonly_producer(first) {
+    if !is_readonly_producer(first, orx) {
         return false;
     }
     stages.all(|stage| match stage_tokens(stage) {
@@ -143,7 +130,7 @@ fn stage_tokens(stage: &str) -> Option<Vec<&str>> {
     Some(tokens)
 }
 
-fn is_readonly_producer(stage: &str) -> bool {
+fn is_readonly_producer(stage: &str, orx: ReadonlyCommand) -> bool {
     let Some(tokens) = stage_tokens(stage) else {
         return false;
     };
@@ -154,7 +141,7 @@ fn is_readonly_producer(stage: &str) -> bool {
         return true;
     }
     if program == "orx" || program.ends_with("/orx") {
-        return is_readonly_orx(&tokens, stage);
+        return orx(&tokens, stage);
     }
     if program == "git" || program.ends_with("/git") {
         return is_readonly_git(&tokens);
@@ -174,84 +161,6 @@ fn is_pure_consumer(tokens: &[&str]) -> bool {
         }),
         "uniq" => args.iter().filter(|arg| !arg.starts_with('-')).count() <= 1,
         program => PURE_CONSUMERS.contains(&program),
-    }
-}
-
-fn is_readonly_orx(tokens: &[&str], stage: &str) -> bool {
-    let mut rest = tokens.iter().skip(1).copied();
-
-    let Some(verb) = subcommand(&mut rest) else {
-        return true;
-    };
-
-    if WHOLE_VERB_READS.contains(&verb) {
-        return true;
-    }
-
-    match verb {
-        "compute" => {
-            use crate::commands::compute::{ComputeCommand, InstructionsCommand, SshConfigCommand};
-            use clap::Parser;
-            let parsed = crate::Cli::try_parse_from(tokens).map(|cli| cli.command);
-            (stage
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '\t' | '-' | '_'))
-                && matches!(
-                    &parsed,
-                    Err(error) if matches!(error.kind(), clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion)
-                ))
-                || matches!(
-                    parsed,
-                    Ok(Some(crate::Command::Compute(crate::ComputeArgs {
-                        command: None
-                            | Some(
-                                ComputeCommand::Catalog(_)
-                                    | ComputeCommand::Status
-                                    | ComputeCommand::Show { .. }
-                                    | ComputeCommand::Instructions {
-                                        command: InstructionsCommand::Show
-                                    }
-                                    | ComputeCommand::SshConfig {
-                                        command: SshConfigCommand::Show
-                                    }
-                            ),
-                        ..
-                    })))
-                )
-        }
-        "agents" => matches!(
-            <crate::Cli as clap::Parser>::try_parse_from(tokens).map(|cli| cli.command),
-            Ok(Some(crate::Command::Agents(crate::AgentsArgs {
-                command: None,
-                ..
-            })))
-        ),
-        "project" => matches!(subcommand(&mut rest), Some("view")),
-        "instructions" => matches!(subcommand(&mut rest), None | Some("show")),
-        "alphaxiv" => match subcommand(&mut rest) {
-            Some("library" | "tools") => true,
-            Some("call") => rest.next().is_some_and(|tool| {
-                use crate::commands::alphaxiv_mcp::{LIBRARY_READ_TOOLS, RESEARCH_TOOLS};
-                RESEARCH_TOOLS.contains(&tool) || LIBRARY_READ_TOOLS.contains(&tool)
-            }),
-            _ => false,
-        },
-        "exp" => match subcommand(&mut rest) {
-            Some("run") => {
-                use clap::Parser;
-                matches!(crate::Cli::try_parse_from(tokens), Ok(crate::Cli {
-                    command: Some(crate::Command::Exp(crate::ExpArgs {
-                        command: crate::ExpCommand::Run(args),
-                    })), ..
-                }) if args.estimate)
-            }
-            Some("status" | "wait") => true,
-            Some("view") => matches!(subcommand(&mut rest), Some("get" | "show" | "check")),
-            Some("desc") => !stage.contains("--set") && !stage.contains("--stdin"),
-            _ => false,
-        },
-
-        _ => false,
     }
 }
 
@@ -362,6 +271,6 @@ fn is_readonly_git(tokens: &[&str]) -> bool {
     }
 }
 
-fn subcommand<'a>(tokens: &mut impl Iterator<Item = &'a str>) -> Option<&'a str> {
+pub fn subcommand<'a>(tokens: &mut impl Iterator<Item = &'a str>) -> Option<&'a str> {
     tokens.find(|t| !t.starts_with('-'))
 }

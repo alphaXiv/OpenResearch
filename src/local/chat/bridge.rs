@@ -10,12 +10,15 @@ use super::{stored_to_wire, ChatHost, SteerReceiver, TurnCtx};
 use crate::keep::KeptHandle;
 use crate::local::harness::api::{
     CompactInput, ContextUsage, DeliveryState, FlushDue, OrxDisplay, OrxMcp, OrxTools,
-    PromptAnswer, Reconcile, SessionEvents, SessionRef, SteerMessage, SteerSource, Steering,
-    TokenCounts, TurnInput, TurnSink, UsageEvent, WireMessage, WirePart, WirePrompt,
+    PermissionDecision, PromptAnswer, Reconcile, SessionEvents, SessionRef, SteerMessage,
+    SteerSource, Steering, TokenCounts, TurnInput, TurnSink, UsageEvent, UsageSample, WireMessage,
+    WirePart, WirePrompt,
 };
 use crate::local::harness::{
-    Adoption, CompactCtx, CompactOutcome, Harness, ResumeAction, TurnFailure, TurnResult,
+    Adoption, CompactCtx, CompactOutcome, Harness, HarnessAuthState, PermissionMode, ResumeAction,
+    TurnFailure, TurnResult,
 };
+use crate::ui_event::UiEvent;
 use store::LocalProject;
 use store::{InvocationIdentity, Store, StoredChatMessage, TokenUsage};
 use system::error::{anyhow, Error, Result};
@@ -34,6 +37,8 @@ pub(super) async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnRe
         profile: ctx.profile.clone(),
         text: ctx.text.clone(),
         native_session_id: ctx.native_session_id.clone(),
+        native_fork_at: ctx.native_fork_at.clone(),
+        continuation: ctx.continuation,
         reset_native_model: ctx.reset_codex_model,
         model: ctx.model.clone(),
         service_tier: ctx.service_tier.clone(),
@@ -79,6 +84,7 @@ pub(super) async fn compact(
         profile: ctx.profile.clone(),
         native_session_id: ctx.native_session_id.clone(),
         model: ctx.model.clone(),
+        reasoning_level: ctx.reasoning_level.clone(),
         permission_mode: ctx.permission_mode,
         service_tier: ctx.service_tier.clone(),
         tools: orx_tools(&ctx.host, &ctx.session_id),
@@ -148,6 +154,11 @@ fn orx_tools(host: &ChatHost, session_id: &str) -> OrxTools {
     OrxTools {
         mcp,
         alphaxiv_write_tools: crate::commands::alphaxiv_mcp::WRITE_TOOLS.to_vec(),
+        alphaxiv_read_tools: crate::commands::alphaxiv_mcp::RESEARCH_TOOLS
+            .iter()
+            .chain(crate::commands::alphaxiv_mcp::LIBRARY_READ_TOOLS)
+            .copied()
+            .collect(),
     }
 }
 
@@ -159,6 +170,17 @@ fn token_usage(counts: &TokenCounts) -> TokenUsage {
         cache_write_tokens: counts.cache_write_tokens,
         reasoning_tokens: counts.reasoning_tokens,
     }
+}
+
+fn sample(sample: UsageSample) -> (String, Option<String>, TokenUsage, Option<store::Cost>) {
+    (
+        sample.id,
+        sample.provider,
+        token_usage(&sample.tokens),
+        sample
+            .cost_usd
+            .and_then(|dollars| store::Cost::of(dollars, "USD")),
+    )
 }
 
 fn late_execution(harness: &str, session_id: &str, scope: &str, turn: &str) -> String {
@@ -271,6 +293,52 @@ impl SessionEvents for ChatEvents {
         Ok((repo, playbook_md))
     }
 
+    async fn playbook_file(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, PathBuf)> {
+        let project = self.project()?;
+        let session_id = self.session_id.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::local::opencode::ensure_playbook(&project, &session_id, skills_dir)
+        })
+        .await
+        .map_err(|e| anyhow!("playbook task failed: {e}"))?
+    }
+
+    fn up_port(&self) -> Option<u16> {
+        self.host.upgrade().and_then(|host| host.up_port())
+    }
+
+    fn agent_token(&self) -> String {
+        super::delegation::agent_token(&self.session_id)
+    }
+
+    fn delegated(&self) -> bool {
+        Store::open()
+            .and_then(|store| store.delegation(&self.session_id))
+            .is_ok_and(|delegation| delegation.parent.is_some())
+    }
+
+    fn invocation_context(&self, model: &str) -> Result<String> {
+        let identity = InvocationIdentity {
+            harness: self.harness.clone(),
+            model: model.to_string(),
+            provider: None,
+        };
+        identity.validate()?;
+        Ok(serde_json::to_string(&identity)?)
+    }
+
+    async fn resolved_model(&self, profile: Option<&str>, model: &str) -> Option<String> {
+        let host = self.host.upgrade()?;
+        let catalog = host.harnesses.lock().await;
+        let (_, payload) = catalog.as_ref()?;
+        crate::local::harness::catalog_entry(payload, &self.harness, profile)?["models"]
+            .as_array()?
+            .iter()
+            .find(|entry| entry["id"].as_str() == Some(model))?["resolvedModel"]
+            .as_str()
+            .map(str::to_owned)
+    }
+
     fn record_reroute(&self, key: &str, model: &str) {
         let identity = InvocationIdentity {
             harness: self.harness.clone(),
@@ -351,6 +419,76 @@ impl SessionEvents for ChatEvents {
             .await?;
         Ok(())
     }
+
+    fn steer_pending(&self, steer_id: &str) -> bool {
+        self.host
+            .upgrade()
+            .is_some_and(|host| host.steer_pending(&self.session_id, steer_id))
+    }
+
+    fn release_steer(&self, steer_id: &str) {
+        if let Some(host) = self.host.upgrade() {
+            host.release_steer(&self.session_id, steer_id);
+        }
+    }
+
+    fn mint_gate(&self, plan: bool, bypass: bool) -> String {
+        match self.host.upgrade() {
+            Some(host) => host.mint_gate_token(&self.session_id, plan, bypass),
+            None => uuid::Uuid::new_v4().to_string(),
+        }
+    }
+
+    fn restore_gate(&self, token: &str, plan: bool, bypass: bool) {
+        if let Some(host) = self.host.upgrade() {
+            host.restore_gate_token(&self.session_id, token, plan, bypass);
+        }
+    }
+
+    fn settle_permission(&self, prompt_id: &str, decision: PermissionDecision) -> Result<()> {
+        self.host()?.settle_permission(prompt_id, decision)
+    }
+
+    fn permission_mode(&self) -> Result<Option<PermissionMode>> {
+        let session = Store::open()?.get_chat_session(&self.session_id)?;
+        Ok(session
+            .and_then(|session| session.permission_mode)
+            .and_then(|id| PermissionMode::from_id(&id)))
+    }
+
+    async fn permission_mode_changed(
+        &self,
+        previous: PermissionMode,
+        mode: PermissionMode,
+    ) -> Result<()> {
+        self.host()?
+            .sync_permission_mode(&self.session_id, &self.harness, previous, mode)
+            .await
+    }
+
+    fn background_changed(&self) {
+        if let Some(host) = self.host.upgrade() {
+            host.emit(UiEvent::ChatBackground {
+                session_id: self.session_id.clone(),
+            });
+        }
+    }
+
+    fn continuation(&self) {
+        if let Some(host) = self.host.upgrade() {
+            let session_id = self.session_id.clone();
+            tokio::spawn(async move { host.record_continuation(&session_id).await });
+        }
+    }
+
+    fn auth_changed(&self, state: HarnessAuthState) {
+        if let Some(host) = self.host.upgrade() {
+            host.emit(UiEvent::HarnessAuth {
+                harness: self.harness.clone(),
+                auth_state: state,
+            });
+        }
+    }
 }
 
 impl SteerSource for SteerReceiver {
@@ -380,6 +518,10 @@ impl TurnSink for TurnCtx {
         TurnCtx::push_error(self, message);
     }
 
+    fn save(&mut self) -> Result<()> {
+        self.flush()
+    }
+
     fn checkpoint(&mut self, keeper: &KeptHandle, offset: u64, state: &Value) -> Result<()> {
         self.flush_at(keeper, offset, state)
     }
@@ -397,6 +539,16 @@ impl TurnSink for TurnCtx {
             Some(id) => self.set_native_session_id(id),
             None => self.native_session_id = None,
         }
+    }
+
+    fn forget_native_session(&mut self) -> Result<()> {
+        self.native_session_id = None;
+        self.native_fork_at = None;
+        Store::open()?.set_chat_session_native_id(&self.session_id, None)
+    }
+
+    fn native_message(&mut self, id: &str) {
+        self.native_message_id = Some(id.to_string());
     }
 
     fn usage(&mut self, event: UsageEvent) {
@@ -424,12 +576,51 @@ impl TurnSink for TurnCtx {
         }
     }
 
+    fn usage_attempt(&self) -> i64 {
+        self.attempt_count_for_usage()
+    }
+
+    fn begin_usage_attempt(&mut self, prefix: &str) -> Result<()> {
+        let Some(execution) = self.usage_execution_id() else {
+            return Ok(());
+        };
+        Store::open()?.begin_native_usage_attempt(
+            execution,
+            prefix,
+            &self.harness,
+            self.native_session_id.as_deref(),
+        )
+    }
+
+    fn usage_sample(&mut self, usage: UsageSample) {
+        let model = usage.model.clone();
+        let (id, provider, tokens, cost) = sample(usage);
+        self.record_native_usage(&id, model.as_deref(), provider.as_deref(), tokens, cost);
+    }
+
+    fn usage_samples(&mut self, prefix: &str, scope: &str, samples: Vec<UsageSample>) {
+        let samples: Vec<_> = samples.into_iter().map(sample).collect();
+        self.record_native_aggregate(prefix, scope, &samples);
+    }
+
     fn context_usage(&mut self, usage: ContextUsage) {
         self.report_usage(usage);
     }
 
+    fn current_context_usage(&self) -> Option<ContextUsage> {
+        self.context_usage.clone()
+    }
+
+    fn compact_at(&mut self, compact_at: Option<u64>) {
+        self.report_compact_at(compact_at);
+    }
+
     fn usage_reset_at(&mut self, reset_at: i64) {
         self.mark_usage_reset_at(reset_at);
+    }
+
+    fn clear_usage_reset_at(&mut self) {
+        self.usage_reset_at = None;
     }
 
     fn plan_limits_changed(&mut self) {
@@ -464,12 +655,22 @@ impl TurnSink for TurnCtx {
         self.mark_setup_failure(kind, error);
     }
 
+    fn clear_failure(&mut self) {
+        self.terminal_error = None;
+    }
+
     fn schedule_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
         self.schedule_orx_retry(explicit)
     }
 
     fn retry_remaining(&self) -> Option<Duration> {
         self.orx_retry_remaining()
+    }
+
+    fn pause_retry_budget(&mut self, paused: Duration) {
+        if let Some(started) = self.orx_retry_started.as_mut() {
+            *started += paused;
+        }
     }
 
     fn show_retry(
@@ -509,6 +710,26 @@ impl TurnSink for TurnCtx {
 
     fn record_steer(&mut self, steer: &SteerMessage) {
         TurnCtx::record_steer(self, steer);
+    }
+
+    fn pending_steer(&self, sent: &dyn Fn(&SteerMessage) -> bool) -> Option<SteerMessage> {
+        TurnCtx::pending_steer(self, sent)
+    }
+
+    fn hold_steers(&mut self, steers: Vec<SteerMessage>) -> Result<Vec<SteerMessage>> {
+        self.host.hold_steers(&self.session_id, steers)
+    }
+
+    fn permission_pending(&self) -> bool {
+        self.host.has_pending_permission(&self.session_id)
+    }
+
+    fn prompted(&self) -> bool {
+        self.host.bridge_prompted(&self.session_id)
+    }
+
+    fn take_prompted(&mut self) -> bool {
+        self.host.take_bridge_prompted(&self.session_id)
     }
 
     fn resolve_stale_prompts(&mut self) -> Result<()> {

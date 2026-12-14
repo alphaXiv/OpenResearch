@@ -28,7 +28,7 @@ use crate::local::harness::api::{
     OrxDisplay, OrxKind, OrxSource, PermissionDecision, PromptAnswer, SteerMessage, TextAnnotation,
     WireMessage, WirePart, WirePrompt, WireToolState,
 };
-use crate::local::harness::api::{Agent as _, EndReason, Resume, ORX_MESSAGE_PREFIX};
+use crate::local::harness::api::{EndReason, Resume, ORX_MESSAGE_PREFIX};
 use crate::local::harness::ResumeAction;
 use crate::local::opencode::AgentHost;
 use crate::ui_event::UiEvent;
@@ -1451,12 +1451,15 @@ impl ChatHost {
                     crate::local::harness::permission_mode_for(&session.harness, mode)
                 }) == Some(crate::local::harness::PermissionMode::Plan)
             };
-        if plan_mode && agent.harness == "claude-code" {
+        if plan_mode
+            && target.options().plan_activation
+                == Some(crate::local::harness::PlanActivation::Permission)
+        {
             agent.permission_mode = Some("plan".into());
         }
         let messages = store.list_chat_messages(session_id)?;
-        let (resume, fork_at) = if agent.harness == "claude-code" {
-            claude_resume_point(&messages, session.active_leaf_id.as_deref()).unzip()
+        let (resume, fork_at) = if forks_at_message(&agent.harness) {
+            fork_point(&messages, &agent.harness, session.active_leaf_id.as_deref()).unzip()
         } else {
             let path = session
                 .active_leaf_id
@@ -2350,7 +2353,12 @@ fn plan_auto_policy(tool_name: &str, tool_input: &Value) -> Option<PermissionDec
         let readonly = tool_input
             .get("command")
             .and_then(Value::as_str)
-            .is_some_and(crate::local::harness::command_is_readonly);
+            .is_some_and(|command| {
+                crate::local::harness::command_is_readonly(
+                    command,
+                    crate::commands::plan_gate::readonly_orx,
+                )
+            });
         if readonly {
             return Some(PermissionDecision::Allow {
                 updated_input: Some(tool_input.clone()),
@@ -2457,7 +2465,6 @@ pub type SessionTeardown =
 pub struct ChatHost {
     pub(crate) harnesses: Arc<Mutex<Option<(std::time::Instant, Value)>>>,
     pub opencode: Arc<AgentHost>,
-    pub claude: Arc<crate::local::claude::ClaudeHost>,
     pub acp: Arc<crate::local::acp::host::Host>,
     http: reqwest::Client,
     events: broadcast::Sender<UiEvent>,
@@ -3289,7 +3296,7 @@ impl TurnGuard {
             return;
         }
         self.armed = false;
-        let claude = self.host.claude.live(&self.session_id).await;
+        let held = held_reply(&self.session_id).await;
         let delegator = Store::open()
             .ok()
             .and_then(|store| ChatHost::delegator(&store, &self.session_id));
@@ -3304,7 +3311,7 @@ impl TurnGuard {
             let drains = self.host.drains_queue(&self.session_id);
             let next = self
                 .host
-                .pass_slot(&mut turns, &self.session_id, drains, claude.as_deref());
+                .pass_slot(&mut turns, &self.session_id, drains, held.as_deref());
             self.host
                 .emit_busy(&self.session_id, next != SlotHolder::None, delegator);
             next
@@ -3366,7 +3373,7 @@ impl Drop for SteerRoute {
 }
 
 impl ChatHost {
-    pub fn new(opencode: Arc<AgentHost>, claude: Arc<crate::local::claude::ClaudeHost>) -> Self {
+    pub fn new(opencode: Arc<AgentHost>) -> Self {
         let (events, _) = broadcast::channel(256);
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
@@ -3382,7 +3389,6 @@ impl ChatHost {
         Self {
             harnesses: Arc::new(Mutex::new(None)),
             opencode,
-            claude,
             acp: Arc::new(crate::local::acp::host::Host::new(events.clone())),
             http: system::net::loopback_client()
                 .build()
@@ -3889,8 +3895,9 @@ impl ChatHost {
 
     pub async fn shutdown_harnesses(&self) {
         self.opencode.shutdown().await;
-        crate::local::harness::codex::Codex.shutdown().await;
-        self.claude.shutdown().await;
+        for agent in crate::local::harness::builtin_agents() {
+            agent.shutdown().await;
+        }
         self.acp.shutdown().await;
     }
 
@@ -3920,7 +3927,12 @@ impl ChatHost {
     }
 
     pub async fn waiting_on(&self) -> Result<HashMap<String, Value>> {
-        let background = self.claude.background_tasks().await;
+        let mut background: HashMap<String, (Vec<(String, String)>, i64)> = HashMap::new();
+        for agent in crate::local::harness::builtin_agents() {
+            for tasks in agent.background_tasks().await {
+                background.insert(tasks.session_id, (tasks.tasks, tasks.since));
+            }
+        }
         let busy = self.busy_sessions().await;
         let store = Store::open()?;
 
@@ -3986,13 +3998,22 @@ impl ChatHost {
     pub async fn stop_background(self: &Arc<Self>, chat_id: &str, task_id: &str) -> Result<bool> {
         let store = Store::open()?;
         if store.delegation(task_id)?.parent.as_deref() != Some(chat_id) {
-            return self.claude.stop_task(chat_id, task_id).await;
+            let Some(harness) = store
+                .get_chat_session(chat_id)?
+                .and_then(|session| crate::local::harness::chat_harness(&session.harness))
+            else {
+                return Ok(false);
+            };
+            return match harness.agent() {
+                Some(agent) => agent.stop_background(chat_id, task_id).await,
+                None => Ok(false),
+            };
         }
         let interrupted = self.interrupt_and_hold(task_id).await?;
         if interrupted {
             news::mark_told(&store, chat_id, task_id)?;
         }
-        let stopped = interrupted || self.claude.interrupt_background(task_id).await;
+        let stopped = interrupted || interrupt_background(task_id).await;
         let below = self.stop_delegates(task_id).await?;
         Ok(stopped || !below.is_empty())
     }
@@ -4152,11 +4173,27 @@ impl ChatHost {
         }
     }
 
+    pub async fn end_native_agents(&self, session_id: &str, why: EndReason) {
+        for agent in crate::local::harness::builtin_agents() {
+            agent.end_session(session_id, why).await;
+        }
+    }
+
+    pub async fn interrupt_agent(&self, session_id: &str) -> Result<()> {
+        let Some(session) = Store::open()?.get_chat_session(session_id)? else {
+            return Ok(());
+        };
+        if let Some(agent) = crate::local::harness::chat_harness(&session.harness)
+            .as_deref()
+            .and_then(|harness| harness.agent())
+        {
+            agent.interrupt(session_id, &[]).await;
+        }
+        Ok(())
+    }
+
     async fn end_agents(&self, session_id: &str) {
-        self.claude.kill_session(session_id).await;
-        crate::local::harness::codex::Codex
-            .end_session(session_id, EndReason::Ended)
-            .await;
+        self.end_native_agents(session_id, EndReason::Ended).await;
         self.opencode.kill_session(session_id).await;
         self.acp.stop(session_id).await;
     }
@@ -6094,13 +6131,13 @@ impl ChatHost {
         let session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
-        let claude = session.harness == "claude-code";
+        let forks = forks_at_message(&session.harness);
         let acp = session.harness.starts_with("acp:");
         let foreign = anchor
             .native_harness
             .as_deref()
             .is_some_and(|harness| harness != session.harness);
-        let rewind = if claude {
+        let rewind = if forks {
             None
         } else if acp || foreign {
             Some(None)
@@ -6109,8 +6146,14 @@ impl ChatHost {
         };
         self.leave_branch(&session).await?;
         store.set_chat_session_active_leaf(session_id, leaf.as_deref())?;
-        if claude {
-            fork_claude_branch(&store, session_id, &messages, leaf.as_deref())?;
+        if forks {
+            fork_branch(
+                &store,
+                session_id,
+                &session.harness,
+                &messages,
+                leaf.as_deref(),
+            )?;
         } else if let Some(native) = &rewind {
             store.set_chat_session_native_id(session_id, native.as_deref())?;
         }
@@ -6137,7 +6180,7 @@ impl ChatHost {
             .await;
         let started = matches!(&submitted, Ok(TurnSubmission::Started(_)));
         if !started {
-            if claude || rewind.is_some() {
+            if forks || rewind.is_some() {
                 let _ = store.set_chat_session_native_fork(
                     session_id,
                     session.native_session_id.as_deref(),
@@ -6170,8 +6213,14 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("chat session not found"))?;
         self.leave_branch(&session).await?;
         store.set_chat_session_active_leaf(session_id, Some(&tip.id))?;
-        if session.harness == "claude-code" {
-            fork_claude_branch(&store, session_id, &messages, Some(&tip.id))?;
+        if forks_at_message(&session.harness) {
+            fork_branch(
+                &store,
+                session_id,
+                &session.harness,
+                &messages,
+                Some(&tip.id),
+            )?;
         } else if session.harness.starts_with("acp:") {
             store.set_chat_session_native_id(session_id, None)?;
         } else {
@@ -6200,8 +6249,11 @@ impl ChatHost {
     }
 
     async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
-        if session.harness == "claude-code" {
-            self.claude.stop_idle(&session.id).await?;
+        if let Some(agent) = crate::local::harness::chat_harness(&session.harness)
+            .as_deref()
+            .and_then(|harness| harness.agent())
+        {
+            agent.stop_idle(&session.id).await?;
         } else if session.harness.starts_with("acp:") {
             self.acp.stop(&session.id).await;
         }
@@ -7199,7 +7251,7 @@ impl ChatHost {
         } else {
             (None, None)
         };
-        let claude = self.claude.live(session_id).await;
+        let held = held_reply(session_id).await;
         let next = {
             let refreshed = self.refresh_persisted_queue(session_id).is_ok();
             let mut turns = self.turns.lock().await;
@@ -7214,7 +7266,7 @@ impl ChatHost {
                 return;
             }
             let drains = to_queue && refreshed && self.drains_queue(session_id);
-            let next = self.pass_slot(&mut turns, session_id, drains, claude.as_deref());
+            let next = self.pass_slot(&mut turns, session_id, drains, held.as_deref());
             let busy = next != SlotHolder::None;
             if let Some(mut session) = session {
                 session["busy"] = Value::Bool(busy);
@@ -7239,7 +7291,10 @@ impl ChatHost {
         let Some(mut guard) = TurnGuard::claim(self, session_id, None).await else {
             return;
         };
-        if !self.claude.claim_continuation(session_id).await {
+        if !held_reply(session_id)
+            .await
+            .is_some_and(|held| held.claim())
+        {
             guard.release().await;
             return;
         }
@@ -7274,15 +7329,13 @@ impl ChatHost {
         turns: &mut HashMap<String, TurnState>,
         session_id: &str,
         drains: bool,
-        claude: Option<&crate::local::claude::ClaudeClient>,
+        held: Option<&dyn crate::local::harness::api::HeldReply>,
     ) -> SlotHolder {
         let admitting = !self.exiting.load(std::sync::atomic::Ordering::SeqCst)
             && !self.deleting_sessions.lock().unwrap().contains(session_id);
         let next = if drains {
             SlotHolder::Queue
-        } else if admitting
-            && claude.is_some_and(crate::local::claude::ClaudeClient::claim_continuation)
-        {
+        } else if admitting && held.is_some_and(crate::local::harness::api::HeldReply::claim) {
             SlotHolder::HeldReply
         } else {
             SlotHolder::None
@@ -7504,8 +7557,6 @@ impl ChatHost {
                                 .collect();
                             unknown_reason = outcome.unknown_reason;
                             return outcome.reconcile;
-                        } else if session.harness == "claude-code" {
-                            host.claude.interrupt_session(&session_id).await;
                         } else if crate::local::harness::runs_on_acp_host(&session.harness) {
                             let steers: Vec<String> = host
                                 .pending_steers
@@ -7672,7 +7723,7 @@ impl ChatHost {
                 if interrupted {
                     news::mark_told(&store, &parent, &child)?;
                 }
-                if interrupted || self.claude.interrupt_background(&child).await {
+                if interrupted || interrupt_background(&child).await {
                     stopped.push(child.clone());
                 }
                 parents.push(child);
@@ -8188,9 +8239,10 @@ impl ChatHost {
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
-    pub(crate) async fn sync_claude_permission_mode(
+    pub(crate) async fn sync_permission_mode(
         &self,
         session_id: &str,
+        harness: &str,
         previous: crate::local::harness::PermissionMode,
         mode: crate::local::harness::PermissionMode,
     ) -> Result<()> {
@@ -8206,11 +8258,12 @@ impl ChatHost {
                 .as_deref()
                 .and_then(|id| permission_mode_for(&session.harness, id))
                 .unwrap_or(PermissionMode::Auto);
-            if session.harness != "claude-code" || selected != previous {
+            if session.harness != harness || selected != previous {
                 return Ok(());
             }
-            let id = permission_id_for_mode("claude-code", mode)
-                .ok_or_else(|| anyhow!("unsupported Claude permission mode"))?;
+            let id = permission_id_for_mode(harness, mode).ok_or_else(|| {
+                anyhow!("{harness} reported a permission mode orx does not offer")
+            })?;
             store.set_chat_session_permission_mode(session_id, &id)?;
             let revision = changes
                 .get(session_id)
@@ -8391,7 +8444,7 @@ impl ChatHost {
         Self::purge_native_history(&[session_id.to_string()]).await?;
         store.delete_chat_session(session_id)?;
         drop(native_deletion);
-        self.claude.forget_session(session_id).await;
+        self.end_native_agents(session_id, EndReason::Deleted).await;
         self.emit(UiEvent::ChatSessionDeleted {
             session_id: session_id.to_string(),
         });
@@ -9967,15 +10020,41 @@ impl TurnCtx {
     }
 }
 
-fn claude_resume_point(
+fn forks_at_message(harness: &str) -> bool {
+    crate::local::harness::chat_harness(harness)
+        .as_deref()
+        .and_then(|harness| harness.agent())
+        .is_some_and(|agent| agent.spec().caps.forks_at_message)
+}
+
+async fn held_reply(session_id: &str) -> Option<Arc<dyn crate::local::harness::api::HeldReply>> {
+    for agent in crate::local::harness::builtin_agents() {
+        if let Some(held) = agent.held_reply(session_id).await {
+            return Some(held);
+        }
+    }
+    None
+}
+
+async fn interrupt_background(session_id: &str) -> bool {
+    for agent in crate::local::harness::builtin_agents() {
+        if agent.interrupt_background(session_id).await {
+            return true;
+        }
+    }
+    false
+}
+
+fn fork_point(
     messages: &[StoredChatMessage],
+    harness: &str,
     leaf: Option<&str>,
 ) -> Option<(String, String)> {
     active_path(messages, Some(leaf?))
         .into_iter()
         .rev()
         .filter(|message| {
-            message.role == "assistant" && message.native_harness.as_deref() == Some("claude-code")
+            message.role == "assistant" && message.native_harness.as_deref() == Some(harness)
         })
         .find_map(|message| {
             Some((
@@ -9985,13 +10064,14 @@ fn claude_resume_point(
         })
 }
 
-fn fork_claude_branch(
+fn fork_branch(
     store: &Store,
     session_id: &str,
+    harness: &str,
     messages: &[StoredChatMessage],
     leaf: Option<&str>,
 ) -> Result<()> {
-    let (native, at) = claude_resume_point(messages, leaf).unzip();
+    let (native, at) = fork_point(messages, harness, leaf).unzip();
     store.set_chat_session_native_fork(session_id, native.as_deref(), at.as_deref())
 }
 

@@ -178,10 +178,15 @@ pub async fn run(args: UpArgs) -> Result<()> {
 
     let agent = Arc::new(AgentHost::new(args.model.clone()));
     agent.start_reaper();
-    let claude = Arc::new(local::claude::ClaudeHost::new());
-    claude.start_reaper();
-    local::codex::host().start_reaper();
-    let chat = Arc::new(ChatHost::new(agent.clone(), claude.clone()));
+    let chat = Arc::new(ChatHost::new(agent.clone()));
+    let harness_fill_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let host_events: Arc<dyn local::harness::api::HostEvents> = Arc::new(AgentHostEvents {
+        chat: chat.clone(),
+        fill_in_flight: harness_fill_in_flight.clone(),
+    });
+    for harness in local::harness::builtin_agents() {
+        harness.start(host_events.clone());
+    }
 
     let api = Arc::new(api_v2::Api::new(
         instance.clone(),
@@ -202,13 +207,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let state = AppState {
         agent: agent.clone(),
         chat: chat.clone(),
-        claude: claude.clone(),
         harnesses: chat.harnesses.clone(),
         project_lifecycle,
         project_creation_lock: Arc::new(tokio::sync::Mutex::new(())),
         operations: Default::default(),
         publication_locks: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
-        harness_fill_in_flight: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        harness_fill_in_flight,
         claude_catalog_queue: Arc::new(std::sync::Mutex::new(ClaudeCatalogQueue::default())),
         data_dir_move_in_progress,
         data_dir_gate: Arc::new(tokio::sync::Mutex::new(())),
@@ -325,11 +329,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
-    spawn_claude_auth_monitor(
-        state.chat.clone(),
-        claude.clone(),
-        state.harness_fill_in_flight.clone(),
-    );
     spawn_background_tasks(remote_auth.is_none());
     if !persistent_host && !args.app_window {
         spawn_restart_when_idle(state.clone());
@@ -511,10 +510,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
     state.terminals.shutdown().await;
     if !hand_off {
         agent.shutdown().await;
-        tokio::join!(
-            crate::local::harness::api::Agent::shutdown(&crate::local::harness::codex::Codex),
-            claude.shutdown()
-        );
+        futures::future::join_all(
+            local::harness::builtin_agents().map(local::harness::api::Agent::shutdown),
+        )
+        .await;
         state.chat.acp.shutdown().await;
         local::chat::stop_kept(|_| true, "orx up stopped").await;
     }
@@ -897,7 +896,6 @@ async fn persistent_shutdown_signal() {
 struct AppState {
     agent: Arc<AgentHost>,
     chat: Arc<ChatHost>,
-    claude: Arc<local::claude::ClaudeHost>,
     harnesses: Arc<tokio::sync::Mutex<Option<(std::time::Instant, Value)>>>,
     project_lifecycle: Arc<ProjectLifecycle>,
     project_creation_lock: Arc<tokio::sync::Mutex<()>>,
@@ -4024,13 +4022,10 @@ async fn delete_project_inner(
         state.chat.clear_queue(&session.id)?;
         let _ = state.chat.interrupt(&session.id).await;
         state.chat.opencode.kill_session(&session.id).await;
-        crate::local::harness::api::Agent::end_session(
-            &crate::local::harness::codex::Codex,
-            &session.id,
-            crate::local::harness::api::EndReason::Deleted,
-        )
-        .await;
-        state.chat.claude.kill_session(&session.id).await;
+        state
+            .chat
+            .end_native_agents(&session.id, crate::local::harness::api::EndReason::Deleted)
+            .await;
         state.chat.acp.stop(&session.id).await;
     }
     let projects = store.list_local_projects()?;
@@ -4066,7 +4061,10 @@ async fn delete_project_inner(
         );
     }
     for session in &sessions {
-        state.chat.claude.forget_session(&session.id).await;
+        state
+            .chat
+            .end_native_agents(&session.id, crate::local::harness::api::EndReason::Deleted)
+            .await;
         local::chat::cleanup_session_transcript_artifacts(&session.id);
         local::chat::cleanup_session_worktree(&project, &session.id);
     }
@@ -6808,58 +6806,27 @@ fn spawn_agent_preflight(state: AppState) {
     });
 }
 
-fn spawn_claude_auth_monitor(
+struct AgentHostEvents {
     chat: Arc<ChatHost>,
-    claude: Arc<local::claude::ClaudeHost>,
     fill_in_flight: Arc<std::sync::atomic::AtomicBool>,
-) {
-    tokio::spawn(async move {
-        let mut delay = Duration::from_secs(5);
-        let mut observed_generation = claude.auth_snapshot().generation;
-        loop {
-            tokio::time::sleep(delay).await;
-            let before = claude.auth_snapshot();
-            if before.generation != observed_generation {
-                observed_generation = before.generation;
-                if claude.claim_auth_announcement(before.generation) {
-                    chat.emit(UiEvent::HarnessAuth {
-                        harness: "claude-code".to_string(),
-                        auth_state: before.state,
-                    });
-                }
-            }
-            if fill_in_flight.load(std::sync::atomic::Ordering::Acquire)
-                || before.runtime_rejected
-                || matches!(
-                    before.state,
-                    local::harness::HarnessAuthState::Ready
-                        | local::harness::HarnessAuthState::Unsupported
-                ) && !before.auth_check_failed
-            {
-                delay = Duration::from_secs(5);
-                continue;
-            }
-            let probe = local::harness::claude::current_auth_state().await;
-            let changed = claude.observe_auth_probe(&probe);
-            let after = claude.auth_snapshot();
-            if after.generation != observed_generation {
-                observed_generation = after.generation;
-                if claude.claim_auth_announcement(after.generation) {
-                    chat.emit(UiEvent::HarnessAuth {
-                        harness: "claude-code".to_string(),
-                        auth_state: after.state,
-                    });
-                }
-            } else if changed {
-                chat.emit(UiEvent::HarnessCatalog {});
-            }
-            delay = if after.auth_check_failed {
-                (delay * 2).min(Duration::from_secs(60))
-            } else {
-                Duration::from_secs(5)
-            };
-        }
-    });
+}
+
+impl local::harness::api::HostEvents for AgentHostEvents {
+    fn auth_changed(&self, harness: &str, auth_state: local::harness::HarnessAuthState) {
+        self.chat.emit(UiEvent::HarnessAuth {
+            harness: harness.to_string(),
+            auth_state,
+        });
+    }
+
+    fn catalog_changed(&self) {
+        self.chat.emit(UiEvent::HarnessCatalog {});
+    }
+
+    fn catalog_filling(&self) -> bool {
+        self.fill_in_flight
+            .load(std::sync::atomic::Ordering::Acquire)
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -10430,7 +10397,7 @@ struct HarnessQuery {
     harness: Option<String>,
 }
 
-fn overlay_claude_auth(payload: &mut Value, snapshot: &local::claude::AuthSnapshot) {
+fn overlay_claude_auth(payload: &mut Value, snapshot: &local::harness::claude::AuthSnapshot) {
     const FAILED_RECHECK_NOTE: &str = "Could not re-check Claude Code. The last verified configuration is still in use; re-check this agent.";
     let Some(harnesses) = payload.get_mut("harnesses").and_then(Value::as_array_mut) else {
         return;
@@ -10611,7 +10578,7 @@ fn enqueue_claude_catalog(
             if *at != cached_at {
                 continue;
             }
-            let auth = state.claude.auth_snapshot();
+            let auth = local::harness::claude::host().auth_snapshot();
             if auth.state != local::harness::HarnessAuthState::Ready
                 || auth.runtime_rejected
                 || auth.method != request.method
@@ -11064,7 +11031,7 @@ async fn harnesses_payload(state: &AppState, q: &HarnessQuery) -> Value {
 }
 
 async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
-    let retried = q.retry == Some(1) && state.claude.clear_runtime_rejection();
+    let retried = q.retry == Some(1) && local::harness::claude::host().clear_runtime_rejection();
     if let (Some(1), Some(id)) = (q.refresh, q.harness.as_deref()) {
         if !state
             .harness_fill_in_flight
@@ -11075,7 +11042,7 @@ async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
             }
         }
     } else if q.refresh == Some(1) || retried {
-        state.claude.reserve_auth_check();
+        local::harness::claude::host().reserve_auth_check();
         let harnesses = local::harness::detect_harnesses().await;
         let catalog = claude_catalog_request(&harnesses);
         let (mut payload, announce) = finish_harnesses_payload(state, harnesses, false).await;
@@ -11090,7 +11057,7 @@ async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Value {
     }
     let mut cache = state.harnesses.lock().await;
     if let Some((at, payload)) = cache.as_ref() {
-        let auth = state.claude.auth_snapshot();
+        let auth = local::harness::claude::host().auth_snapshot();
         let promotable = auth.state == local::harness::HarnessAuthState::Ready
             && !payload_has_ready_claude(payload);
         let wants_fill = payload_is_provisional(payload) || promotable;
@@ -11113,7 +11080,7 @@ async fn publish_harness(state: &AppState, info: &local::harness::HarnessInfo) {
     apply_model_override(state, &mut info);
     if info.id == "claude-code" {
         if let Some(probe) = info.auth_observation.as_ref() {
-            state.claude.observe_auth_probe(probe);
+            local::harness::claude::host().observe_auth_probe(probe);
         }
     }
     let catalog = claude_catalog_request(std::slice::from_ref(&info));
@@ -11211,14 +11178,14 @@ async fn finish_harnesses_payload(
     state: &AppState,
     harnesses: Vec<local::harness::HarnessInfo>,
     provisional: bool,
-) -> (Value, Option<local::claude::AuthSnapshot>) {
+) -> (Value, Option<local::harness::claude::AuthSnapshot>) {
     if !provisional {
         if let Some(probe) = harnesses
             .iter()
             .find(|h| h.id == "claude-code")
             .and_then(|h| h.auth_observation.as_ref())
         {
-            state.claude.observe_auth_probe(probe);
+            local::harness::claude::host().observe_auth_probe(probe);
         }
     }
     let mut harnesses = harnesses;
@@ -11226,10 +11193,10 @@ async fn finish_harnesses_payload(
         apply_model_override(state, info);
     }
     let mut payload = json!({ "harnesses": harnesses });
-    let mut snapshot = state.claude.auth_snapshot();
+    let mut snapshot = local::harness::claude::host().auth_snapshot();
     if snapshot.state == local::harness::HarnessAuthState::Ready && claude_unspawnable(&payload) {
-        state.claude.defer_auth_verification(snapshot.generation);
-        snapshot = state.claude.auth_snapshot();
+        local::harness::claude::host().defer_auth_verification(snapshot.generation);
+        snapshot = local::harness::claude::host().auth_snapshot();
     }
     let announce = (!provisional).then_some(snapshot.clone());
     overlay_claude_auth(&mut payload, &snapshot);
@@ -11253,9 +11220,12 @@ async fn finish_harnesses_payload(
     (payload, announce)
 }
 
-fn emit_auth_announcement(state: &AppState, announce: Option<local::claude::AuthSnapshot>) {
+fn emit_auth_announcement(
+    state: &AppState,
+    announce: Option<local::harness::claude::AuthSnapshot>,
+) {
     if let Some(snap) = announce {
-        if state.claude.claim_auth_announcement(snap.generation) {
+        if local::harness::claude::host().claim_auth_announcement(snap.generation) {
             state.chat.emit(UiEvent::HarnessAuth {
                 harness: "claude-code".to_string(),
                 auth_state: snap.state,
@@ -11325,7 +11295,7 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
     {
         return;
     }
-    state.claude.reserve_auth_check();
+    local::harness::claude::host().reserve_auth_check();
     tokio::spawn(async move {
         let _fill = FillGuard(state.harness_fill_in_flight.clone());
         let started = std::time::Instant::now();
@@ -11336,7 +11306,7 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
             apply_model_override(&state, &mut info);
             if info.id == "claude-code" {
                 if let Some(probe) = info.auth_observation.as_ref() {
-                    state.claude.observe_auth_probe(probe);
+                    local::harness::claude::host().observe_auth_probe(probe);
                 }
             }
             let mut published = false;
@@ -11364,7 +11334,7 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
             if first_ready_ms.is_none()
                 && info.agent_ready
                 && (info.id != "claude-code"
-                    || state.claude.auth_snapshot().state
+                    || local::harness::claude::host().auth_snapshot().state
                         == local::harness::HarnessAuthState::Ready)
             {
                 first_ready_ms = Some(started.elapsed().as_millis() as u64);
@@ -13913,7 +13883,7 @@ impl command::Command for StopAndArchiveChat {
                         "The chat took on another turn. Try marking it done again.".into(),
                     )
                 })?;
-            chat.claude.interrupt_session(&id).await;
+            chat.interrupt_agent(&id).await?;
             chat.stop_delegates(&id).await?;
 
             let mut cancel_sessions = HashSet::from([id.clone()]);

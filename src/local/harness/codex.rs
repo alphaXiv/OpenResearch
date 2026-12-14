@@ -1157,6 +1157,7 @@ static SPEC: AgentSpec = AgentSpec {
         resume: true,
         compaction: true,
         one_shot_without_tools: true,
+        forks_at_message: false,
     },
 };
 
@@ -1438,6 +1439,10 @@ impl Agent for Codex {
 
     async fn shutdown(&self) {
         host().shutdown().await;
+    }
+
+    fn start(&self, _events: Arc<dyn super::api::HostEvents>) {
+        host().start_reaper();
     }
 }
 

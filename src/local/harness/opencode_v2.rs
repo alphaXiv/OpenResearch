@@ -1054,7 +1054,12 @@ async fn review(endpoint: &AgentEndpoint, models: &[String], user: &str, request
                 .collect::<Vec<_>>()
                 .join("\n")
         });
-    if action == "shell" && super::super::plan_gate::command_is_readonly(&target) {
+    if action == "shell"
+        && super::super::plan_gate::command_is_readonly(
+            &target,
+            crate::commands::plan_gate::readonly_orx,
+        )
+    {
         return true;
     }
     if target.chars().count() > REVIEW_TARGET_LIMIT {

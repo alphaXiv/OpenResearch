@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -11,13 +11,15 @@ use tokio::sync::{mpsc, oneshot, Mutex, Notify};
 
 use crate::keep::{self, KeptHandle, KeptLines, KeptStdin};
 use crate::local::agent_lifecycle::{IdlePolicy, REAPER_INTERVAL};
+use crate::local::harness::api::{
+    BackgroundTasks, HeldReply, OrxTools, SessionEvents, SteerMessage,
+};
 use crate::local::harness::claude::{
     check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
     write_mcp_config, write_settings, FullAccess, CLAUDE_ENTRYPOINT,
 };
 use crate::local::harness::{HarnessAuthState, PermissionMode, SetupFailure};
 use crate::local::native_store::NativeStore;
-use crate::ui_event::UiEvent;
 use system::error::{anyhow, Result};
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
@@ -228,7 +230,7 @@ pub struct SpawnConfig {
 
 #[derive(Clone)]
 pub struct SpawnSpec {
-    pub chat: Arc<crate::local::chat::ChatHost>,
+    pub events: Arc<dyn SessionEvents>,
     pub session_id: String,
     pub repo: PathBuf,
     pub playbook: PathBuf,
@@ -236,6 +238,7 @@ pub struct SpawnSpec {
     pub fork_at: Option<String>,
     pub config: SpawnConfig,
     pub skills: Option<u64>,
+    pub tools: OrxTools,
 }
 
 pub type ClaudeContinuation = (TurnRoute, mpsc::UnboundedReceiver<TurnEvent>);
@@ -335,7 +338,7 @@ impl AuthIdentity {
 const UNBOUND: u64 = u64::MAX;
 
 pub struct ClaudeClient {
-    chat: Weak<crate::local::chat::ChatHost>,
+    events: Arc<dyn SessionEvents>,
     session_id: String,
     keeper: KeptHandle,
     stdin: Mutex<Option<KeptStdin>>,
@@ -357,7 +360,7 @@ pub struct ClaudeClient {
 
 impl ClaudeClient {
     fn new(
-        chat: Weak<crate::local::chat::ChatHost>,
+        events: Arc<dyn SessionEvents>,
         session_id: &str,
         mut kept: keep::Kept,
         record: Record,
@@ -385,7 +388,7 @@ impl ClaudeClient {
         }
         turn.served = record.generation > 0;
         let client = Arc::new(Self {
-            chat,
+            events,
             session_id: session_id.to_string(),
             keeper,
             stdin: Mutex::new(Some(stdin)),
@@ -476,19 +479,17 @@ impl ClaudeClient {
         self.auth_generation.load(Ordering::Acquire)
     }
 
-    pub async fn send_steer(&self, steer: &crate::local::harness::api::SteerMessage) -> Result<()> {
+    pub async fn send_steer(&self, steer: &SteerMessage) -> Result<()> {
         {
             let mut steers = self.steers.lock().unwrap();
-            if let Some(chat) = self.chat.upgrade() {
-                steers.retain(|id| chat.steer_pending(&self.session_id, id));
-            }
+            steers.retain(|id| self.events.steer_pending(id));
             steers.push(steer.id.clone());
         }
         self.send_user_message(&steer.text, &steer_uuid(steer))
             .await
     }
 
-    pub fn hold_steers(&self, steers: &[crate::local::harness::api::SteerMessage]) {
+    pub fn hold_steers(&self, steers: &[SteerMessage]) {
         let mut held = self.steers.lock().unwrap();
         held.extend(steers.iter().map(|steer| steer.id.clone()));
     }
@@ -722,7 +723,7 @@ pub(crate) fn started_command(event: &Value) -> Option<&str> {
     event.get("command_uuid").and_then(Value::as_str)
 }
 
-pub(crate) fn steer_uuid(steer: &crate::local::harness::api::SteerMessage) -> String {
+pub(crate) fn steer_uuid(steer: &SteerMessage) -> String {
     uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, steer.id.as_bytes()).to_string()
 }
 
@@ -779,13 +780,8 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
             };
             if previous != mode && !client.terminated.load(Ordering::Acquire) {
                 client.publish_record();
-                if let Some(chat) = client.chat.upgrade() {
-                    if let Err(error) = chat
-                        .sync_claude_permission_mode(&client.session_id, previous, mode)
-                        .await
-                    {
-                        eprintln!("orx up: could not synchronize Claude permission mode: {error}");
-                    }
+                if let Err(error) = client.events.permission_mode_changed(previous, mode).await {
+                    eprintln!("orx up: could not synchronize Claude permission mode: {error}");
                 }
             }
         }
@@ -799,10 +795,7 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
                 lines.push((value, offset));
                 false
             } else if turn.starts_continuation(&value, offset) {
-                if let Some(chat) = client.chat.upgrade() {
-                    let session_id = client.session_id.clone();
-                    tokio::spawn(async move { chat.record_continuation(&session_id).await });
-                }
+                client.events.continuation();
                 false
             } else {
                 true
@@ -812,11 +805,7 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
         };
         if background_changed {
             client.publish_record();
-            if let Some(chat) = client.chat.upgrade() {
-                chat.emit(UiEvent::ChatBackground {
-                    session_id: client.session_id.to_string(),
-                });
-            }
+            client.events.background_changed();
         }
         if dropped {
             client.release_output(offset);
@@ -859,10 +848,8 @@ async fn end_detached(client: &ClaudeClient, interrupt: bool) {
         turn.background_since = None;
         !std::mem::take(&mut turn.background).is_empty()
     };
-    if let Some(chat) = client.chat.upgrade().filter(|_| abandoned) {
-        chat.emit(UiEvent::ChatBackground {
-            session_id: client.session_id.to_string(),
-        });
+    if abandoned {
+        client.events.background_changed();
     }
     let input_closed = client
         .stdin
@@ -903,10 +890,8 @@ async fn stop_client_at(client: Arc<ClaudeClient>, reason: &str, now: Instant, i
 
 fn release_steers(client: &ClaudeClient) {
     let steers = std::mem::take(&mut *client.steers.lock().unwrap());
-    if let Some(chat) = client.chat.upgrade() {
-        for id in steers {
-            chat.release_steer(&client.session_id, &id);
-        }
+    for id in steers {
+        client.events.release_steer(&id);
     }
 }
 
@@ -959,12 +944,12 @@ async fn spawn_client(
     let settings = write_settings(
         &spec.repo,
         spec.config.permission_mode == Some(PermissionMode::Plan),
+        &spec.tools,
     )?;
     cmd.arg("--settings").arg(settings);
     let gate = if uses_permission_bridge(spec.config.permission_mode) {
-        spec.chat.up_port().map(|port| {
-            let token = spec.chat.mint_gate_token(
-                &spec.session_id,
+        spec.events.up_port().map(|port| {
+            let token = spec.events.mint_gate(
                 spec.config.permission_mode == Some(PermissionMode::Plan),
                 spec.config.permission_mode == Some(PermissionMode::Bypass),
             );
@@ -975,7 +960,8 @@ async fn spawn_client(
     };
     config.bridge_active = false;
     let gate_config = gate.as_ref().map(|(port, token)| (*port, token.as_str()));
-    match write_mcp_config(&spec.repo, &spec.session_id, gate_config) {
+    let agent_token = spec.events.agent_token();
+    match write_mcp_config(&spec.repo, &spec.session_id, &agent_token, gate_config) {
         Ok(path) => {
             cmd.arg("--mcp-config").arg(path);
             config.bridge_active = gate.is_some();
@@ -1007,11 +993,10 @@ async fn spawn_client(
         cmd.env("IS_SANDBOX", "1");
     }
     cmd.env("CLAUDE_CODE_ENTRYPOINT", CLAUDE_ENTRYPOINT);
-    let delegated = store::Store::open()
-        .and_then(|store| store.delegation(&spec.session_id))
-        .is_ok_and(|delegation| delegation.parent.is_some());
-    if let Some(ttl) = delegated
-        .then(crate::local::chat::delegation::delegate_prompt_cache_ttl)
+    if let Some(ttl) = spec
+        .events
+        .delegated()
+        .then(delegate_prompt_cache_ttl)
         .flatten()
     {
         cmd.env("CLAUDE_CODE_PROMPT_CACHE_TTL", ttl);
@@ -1032,20 +1017,12 @@ async fn spawn_client(
             crate::local::native_store::claude_secure_storage_config_dir(),
         );
     }
-    crate::local::chat::set_chat_session_env(
-        &mut cmd,
-        &spec.session_id,
-        "claude-code",
-        spec.chat.up_port(),
-    )?;
+    spec.events.prepare_command(&mut cmd)?;
     if let Some(model) = &invocation_model {
-        let identity = store::InvocationIdentity {
-            harness: "claude-code".into(),
-            model: model.clone(),
-            provider: None,
-        };
-        identity.validate()?;
-        cmd.env("ORX_INVOCATION_CONTEXT", serde_json::to_string(&identity)?);
+        cmd.env(
+            "ORX_INVOCATION_CONTEXT",
+            spec.events.invocation_context(model)?,
+        );
     }
     let record = Record {
         config,
@@ -1073,7 +1050,7 @@ async fn spawn_client(
         )
     })?;
     let (client, lines) = ClaudeClient::new(
-        Arc::downgrade(&spec.chat),
+        spec.events.clone(),
         &spec.session_id,
         kept,
         record,
@@ -1082,6 +1059,40 @@ async fn spawn_client(
     )?;
     tokio::spawn(read_loop(client.clone(), lines));
     Ok(client)
+}
+
+fn delegate_prompt_cache_ttl() -> Option<String> {
+    let var = |key: &str| {
+        system::shell_env::var(key)
+            .map(|value| value.to_string_lossy().into_owned())
+            .or_else(|| {
+                crate::config::list_synced_env()
+                    .into_iter()
+                    .find_map(|(name, value)| (name == key).then_some(value))
+            })
+    };
+    if var("CLAUDE_CODE_PROMPT_CACHE_TTL").is_some() {
+        return None;
+    }
+    Some(
+        var("CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL").unwrap_or_else(|| {
+            let one_hour = var("ENABLE_PROMPT_CACHING_1H").is_some_and(|v| v == "1" || v == "true");
+            if one_hour { "1h" } else { "5m" }.to_string()
+        }),
+    )
+}
+
+static HOST: std::sync::LazyLock<Arc<ClaudeHost>> =
+    std::sync::LazyLock::new(|| Arc::new(ClaudeHost::new()));
+
+pub fn host() -> &'static Arc<ClaudeHost> {
+    &HOST
+}
+
+impl HeldReply for ClaudeClient {
+    fn claim(&self) -> bool {
+        self.claim_continuation()
+    }
 }
 
 pub struct ClaudeHost {
@@ -1427,23 +1438,9 @@ impl ClaudeHost {
         let selected = spec.config.model.as_deref();
         let resolved = match selected {
             Some(selected) => {
-                let catalog = spec.chat.harnesses.lock().await;
-                let entry = catalog.as_ref().and_then(|(_, payload)| {
-                    crate::local::harness::catalog_entry(
-                        payload,
-                        "claude-code",
-                        spec.config.profile.as_deref(),
-                    )
-                });
-                entry
-                    .and_then(|entry| entry["models"].as_array())
-                    .and_then(|models| {
-                        models
-                            .iter()
-                            .find(|model| model["id"].as_str() == Some(selected))
-                    })
-                    .and_then(|model| model["resolvedModel"].as_str())
-                    .map(str::to_owned)
+                spec.events
+                    .resolved_model(spec.config.profile.as_deref(), selected)
+                    .await
             }
             None => None,
         };
@@ -1589,7 +1586,7 @@ impl ClaudeHost {
         Ok(client.register_turn(tx, self.reaper_notify.clone()))
     }
 
-    pub async fn background_tasks(&self) -> HashMap<String, (Vec<(String, String)>, i64)> {
+    pub async fn background_tasks(&self) -> Vec<BackgroundTasks> {
         let live: Vec<_> = self.inner.lock().await.values().cloned().collect();
         live.iter()
             .filter(|client| !client.terminated.load(Ordering::Acquire))
@@ -1603,7 +1600,11 @@ impl ClaudeHost {
                     .iter()
                     .map(|(id, description)| (id.clone(), description.clone()))
                     .collect();
-                Some((client.session_id.clone(), (tasks, since)))
+                Some(BackgroundTasks {
+                    session_id: client.session_id.clone(),
+                    tasks,
+                    since,
+                })
             })
             .collect()
     }
@@ -1627,12 +1628,6 @@ impl ClaudeHost {
         self.inner.lock().await.get(session_id).cloned()
     }
 
-    pub async fn claim_continuation(&self, session_id: &str) -> bool {
-        self.live(session_id)
-            .await
-            .is_some_and(|client| client.claim_continuation())
-    }
-
     pub async fn take_continuation(&self, session_id: &str) -> Option<ClaudeContinuation> {
         let live = self.inner.lock().await.get(session_id).cloned()?;
         let held = {
@@ -1648,8 +1643,8 @@ impl ClaudeHost {
 
     pub async fn adopt(
         self: &Arc<Self>,
-        chat: &Arc<crate::local::chat::ChatHost>,
         adoption: crate::local::harness::Adoption,
+        events: Arc<dyn SessionEvents>,
     ) -> Result<()> {
         let session = adoption.session_id;
         let mut record: Record = serde_json::from_value(adoption.state).map_err(|error| {
@@ -1660,7 +1655,7 @@ impl ClaudeHost {
         record.generation += 1;
         let kept = keep::attach(&adoption.keep_id).await?;
         let (client, lines) = ClaudeClient::new(
-            Arc::downgrade(chat),
+            events.clone(),
             &session,
             kept,
             record,
@@ -1670,8 +1665,7 @@ impl ClaudeHost {
         client.keeper.set_owner(&client.record())?;
         if let Some(token) = &client.gate {
             let mode = client.config().permission_mode;
-            chat.restore_gate_token(
-                &session,
+            events.restore_gate(
                 token,
                 mode == Some(PermissionMode::Plan),
                 mode == Some(PermissionMode::Bypass),

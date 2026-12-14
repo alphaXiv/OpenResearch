@@ -180,7 +180,7 @@ pub(super) async fn connect(
         let message = match result {
             Ok(harness) => {
                 if request.harness == "claude-code" && request.profile.is_none() {
-                    state.claude.clear_runtime_rejection();
+                    crate::local::harness::claude::host().clear_runtime_rejection();
                 }
                 super::publish_harness(&state, &harness).await;
                 json!({ "type": "complete" })
@@ -257,7 +257,10 @@ async fn run(
                 if request.harness == "claude-code"
                     && matches!(request.action, Action::Login)
                     && request.profile.is_none()
-                    && (!harness.login_eligible || state.claude.auth_snapshot().runtime_rejected)
+                    && (!harness.login_eligible
+                        || crate::local::harness::claude::host()
+                            .auth_snapshot()
+                            .runtime_rejected)
                 {
                     attempt.record("interrupted", "detect", Some("not_eligible"), None, None);
                     return Err("Claude Code account login is not applicable to the reported provider or auth state. Check its provider configuration and re-check the harness.".into());

@@ -328,8 +328,6 @@ fn swarm_permission_mode(harness_id: &str) -> Option<String> {
     if choices.is_empty() {
         return None;
     }
-    let bypass_unconfirmed = harness_id == "claude-code"
-        && harness::claude::full_access() == harness::claude::FullAccess::NeedsRootConsent;
     let rank = |mode: PermissionMode| match mode {
         PermissionMode::Plan | PermissionMode::Ask => 0,
         PermissionMode::AcceptEdits => 1,
@@ -341,7 +339,11 @@ fn swarm_permission_mode(harness_id: &str) -> Option<String> {
         .filter_map(|choice| {
             PermissionMode::from_id(&choice.id)
                 .filter(|mode| *mode != PermissionMode::Plan)
-                .filter(|mode| !(bypass_unconfirmed && *mode == PermissionMode::Bypass))
+                .filter(|mode| {
+                    child
+                        .agent()
+                        .is_none_or(|agent| agent.check_mode(*mode).is_ok())
+                })
                 .map(|mode| (rank(mode), choice.id.clone()))
         })
         .max_by_key(|(r, _)| *r)

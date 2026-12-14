@@ -31,9 +31,10 @@ pub(crate) use claude::{
 pub(crate) use codex::codex_luna;
 pub(crate) use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
 pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo};
-pub use options::{HarnessOptions, PermissionMode, REASONING_DEFAULT_ID};
+pub use options::{HarnessOptions, PermissionMode, PlanActivation, REASONING_DEFAULT_ID};
 pub use plan_gate::command_is_readonly;
 pub use plan_gate::decide as plan_gate_decide;
+pub use plan_gate::subcommand as plan_gate_subcommand;
 pub(crate) use selection::{
     catalog_default, catalog_entry, concrete_model, resolve_entry, resolve_model, resolve_models,
     selected_model, ModelSelectionError,
@@ -500,6 +501,10 @@ fn registry_with_acp(definitions: Vec<crate::local::acp::Definition>) -> Vec<Box
             .map(|definition| Box::new(acp::Acp(definition)) as Box<dyn Harness>),
     );
     harnesses
+}
+
+pub fn builtin_agents() -> [&'static dyn api::Agent; 2] {
+    [&claude::ClaudeCode, &codex::Codex]
 }
 
 pub static ONE_SHOTS: std::sync::LazyLock<OneShots> = std::sync::LazyLock::new(OneShots::new);
