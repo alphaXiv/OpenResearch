@@ -92,7 +92,7 @@ export type ChatSessionList = { sessions: unknown[]; next?: SidebarCursor | null
 
 export type ChatShownRunsQuery = { includeFailures?: boolean };
 
-export type ChatSpend = { agent: Cost[]; compute?: ChatCompute | null };
+export type ChatSpend = { agent: Cost[]; compute: ChatCompute | null };
 
 export type CheckedModels = { models: string[] };
 
@@ -136,7 +136,7 @@ export type ConnectedModel = { model: string; created: boolean };
 
 export type Contact = { type: "live" } | { since: number; cause: string; type: "unreachable" } | { since: number; cause: string; type: "needs_auth" } | { since: number; detail: string; type: "unreconciled" } | { since: number; count: number; type: "stopping" };
 
-export type ContainerCheck = { reference: string; ready: boolean; error?: string | null };
+export type ContainerCheck = { reference: string; ready: boolean; error: string | null };
 
 export type ContextUsage = { usedTokens: number; contextWindow?: number | null; compactAt?: number | null; cacheTtlSecs?: number | null; cacheWarmedAt?: number | null };
 
@@ -164,7 +164,7 @@ export type CreatedId = { id: string };
 
 export type CreatedProject = { project: ProjectView; githubPublicationError?: string | null };
 
-export type CurrentUser = { id: string; email: string; firstName?: string | null; lastName?: string | null; alphaxivUrl?: string | null };
+export type CurrentUser = { id: string; email: string; firstName: string | null; lastName: string | null; alphaxivUrl: string | null };
 
 export type DashboardLocale = { locale: string };
 
@@ -276,7 +276,7 @@ export type GithubRepoName = { repo: string };
 
 export type GlobalWorkspaceState = { lastLocation?: string | null; railOpen: boolean; panelWidth: number; railWidth?: number | null; experimentsView: ExperimentsView };
 
-export type Gpu = { name: string; memMib?: number | null };
+export type Gpu = { name: string; memMib: number | null };
 
 export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
 
@@ -298,7 +298,7 @@ export type HostPath = { host: string };
 
 export type HostStatus = "idle" | "connecting" | "live" | "backoff" | "needs_auth";
 
-export type HostView = { alias: string; root: string; status: HostStatus; class?: HostClassName | null; sinceMs: number; nextRetryMs?: number | null; cause?: string | null };
+export type HostView = { alias: string; root: string; status: HostStatus; class: HostClassName | null; sinceMs: number; nextRetryMs: number | null; cause: string | null };
 
 export type ImageAttachment = { mediaType: string; dataBase64: string; name?: string | null };
 
@@ -318,7 +318,7 @@ export type InstanceList = { instances: Instance[] };
 
 export type InvocationRecorded = Record<string, unknown>;
 
-export type K8sSettings = { configured: boolean; contexts: string[]; currentContext?: string | null; context?: string | null; namespace: string; preflight: Preflight };
+export type K8sSettings = { configured: boolean; contexts: string[]; currentContext: string | null; context: string | null; namespace: string; preflight: Preflight };
 
 export type KeyStatus = "missing" | "valid" | "invalid" | "billingRequired";
 
@@ -342,7 +342,7 @@ export type LitSourcesSettings = { alphaxiv: boolean; openalex: boolean; biorxiv
 
 export type LocalExperiment = { id: string; projectId: string; parentExperimentId?: string | null; slug: string; branchName: string; title?: string | null; description?: string | null; runCommand: string; agentStatus: string; createdAt: number; updatedAt: number; chatSessionId?: string | null; archived: boolean };
 
-export type LocalHardware = { hostname: string; os: string; arch: string; chip?: string | null; osName?: string | null; model?: string | null; laptop: boolean; cpuCount: number; memBytes?: number | null; gpus: Gpu[] };
+export type LocalHardware = { hostname: string; os: string; arch: string; chip: string | null; osName: string | null; model: string | null; laptop: boolean; cpuCount: number; memBytes: number | null; gpus: Gpu[] };
 
 export type LogChunk = { generation: string; offset: number; dataBase64: string; nextCursor: number; eof: boolean };
 
@@ -380,7 +380,7 @@ export type MilestoneRequest = { note: string };
 
 export type ModalSettings = { tokenConfigured: boolean; tokenSource?: string | null; maskedTokenId?: string | null; maskedTokenSecret?: string | null; processEnv: boolean };
 
-export type ModelFeed = { featured: FeaturedModel[]; nudge?: ModelNudge | null; releases?: Record<string, string> };
+export type ModelFeed = { featured: FeaturedModel[]; nudge: ModelNudge | null; releases?: Record<string, string> };
 
 export type ModelNudge = { id: string; model: string; kind: NudgeKind; until?: string | null; message?: string | null; colors: NudgeColors };
 
@@ -412,13 +412,13 @@ export type OpenCodeSignInCode = { code: string };
 
 export type OpenProjectFileReq = { path: string; sessionId?: string | null };
 
-export type OpenResearchAccount = { loggedIn: boolean; apiUrl?: string | null; user?: CurrentUser | null } | { failure: AccountFailure };
+export type OpenResearchAccount = { loggedIn: boolean; apiUrl: string | null; user: CurrentUser | null } | { failure: AccountFailure };
 
 export type OpenResearchSettings = SignedOut | SignedIn;
 
 export type OpenSideChatReq = { agent?: StoredAgentSelection | null };
 
-export type OpenedSession = { id: string; host: string; user?: string | null; status: RemoteSessionStatus; version?: string | null; buildId?: string | null; gatewayUrl: string; error?: string | null; repairCommand?: string | null; installPaths?: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean };
+export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean };
 
 export type Operation = { phase: string; bytes: number; totalBytes?: number | null; result?: unknown; error?: string | null };
 
@@ -470,11 +470,11 @@ export type PlanError = { version: string; kind: "unsupported" } | { message: st
 
 export type PlanExtraUsage = { usedMicros: number; limitMicros?: number | null; currency: string };
 
-export type PlanResets = { available: number; credits?: ResetCredit[] | null };
+export type PlanResets = { available: number; credits: ResetCredit[] | null };
 
 export type PlanUsage = { harness: string; profile?: string | null; plan?: string | null; account?: string | null; windows: PlanWindow[]; credits?: PlanCredits | null; extraUsage?: PlanExtraUsage | null; resets?: PlanResets | null; readAt?: string | null; error?: PlanError | null };
 
-export type PlanWindow = { minutes?: number | null; model?: string | null; remainingPercent: number; resetsAt?: string | null };
+export type PlanWindow = { minutes: number | null; model: string | null; remainingPercent: number; resetsAt: string | null };
 
 export type PostReply = { post: StoredSwarmPost };
 
@@ -552,11 +552,11 @@ export type QueueRetried = { ok: boolean; retried: boolean };
 
 export type QueueSteered = { ok: boolean; steered: boolean };
 
-export type RayPreflight = { reachable: boolean; address: string; rayVersion?: string | null; error?: string | null };
+export type RayPreflight = { reachable: boolean; address: string; rayVersion: string | null; error: string | null };
 
 export type RayPreflightReq = { address?: string | null };
 
-export type RaySettings = { address?: string | null; resolvedAddress: string; source: string };
+export type RaySettings = { address: string | null; resolvedAddress: string; source: string };
 
 export type RecoverChatReq = { action: string; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null };
 
@@ -568,7 +568,7 @@ export type RemoteHosts = { hosts: unknown[] };
 
 export type RemoteInstallPathsInfo = { binary: string; database: string; cache: string };
 
-export type RemoteSessionInfo = { id: string; host: string; user?: string | null; status: RemoteSessionStatus; version?: string | null; buildId?: string | null; gatewayUrl: string; error?: string | null; repairCommand?: string | null; installPaths?: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean };
+export type RemoteSessionInfo = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean };
 
 export type RemoteSessionPath = { id: string };
 
@@ -596,7 +596,7 @@ export type RepositoryState = "notRepository" | "unborn" | "ready" | "detached" 
 
 export type ResearchProfile = { researchAreas?: string[]; otherArea?: string | null; background?: string | null; papers?: ProfilePaper[] };
 
-export type ResetCredit = { id: string; title?: string | null; description?: string | null; expiresAt?: string | null };
+export type ResetCredit = { id: string; title: string | null; description: string | null; expiresAt: string | null };
 
 export type ResetOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
 
@@ -762,7 +762,7 @@ export type SlugPath = { slug: string };
 
 export type SlurmDefaults = { account?: string | null; partition?: string | null; qos?: string | null };
 
-export type SlurmPreflight = { reachable: boolean; slurmFound: boolean; toolsFound: boolean; partitions: string[]; error?: string | null };
+export type SlurmPreflight = { reachable: boolean; slurmFound: boolean; toolsFound: boolean; partitions: string[]; error: string | null };
 
 export type SlurmPreflightReq = { host: string };
 
@@ -772,7 +772,7 @@ export type SlurmSettings = { host?: string | null; partition?: string | null; a
 
 export type SshConfigFile = { path: string; content: string };
 
-export type SshPreflight = { reachable: boolean; toolsFound: boolean; missingTools: string[]; error?: string | null; testedAt: number; container?: ContainerCheck | null };
+export type SshPreflight = { reachable: boolean; toolsFound: boolean; missingTools: string[]; error: string | null; testedAt: number; container: ContainerCheck | null };
 
 export type SshPreflightReq = { host: string; container?: string | null };
 
@@ -844,7 +844,7 @@ export type TakeOverChatReq = { agent: StoredAgentSelection; text: string; clien
 
 export type TaskWorkspace = { tabs: Pane[]; active?: Pane | null; previewKey?: string | null; history: string[]; expanded: Record<string, string[]>; scroll: Record<string, ScrollPosition>; sourceModes: Record<string, boolean>; filesView: FilesView; scope: Scope; panelMax: boolean; treeViewport?: TreeViewport | null; terminalId?: string | null };
 
-export type Team = { id: string; name: string; plan?: TeamPlan | null };
+export type Team = { id: string; name: string; plan: TeamPlan | null };
 
 export type TeamPlan = "hobby" | "pro" | "enterprise";
 
@@ -852,7 +852,7 @@ export type TelemetrySettings = { enabled: boolean; preferenceEnabled: boolean; 
 
 export type TextAnnotation = { text: string };
 
-export type TinkerSettings = { validationStatus: KeyStatus; processEnv: boolean; maskedKey?: string | null };
+export type TinkerSettings = { validationStatus: KeyStatus; processEnv: boolean; maskedKey: string | null };
 
 export type TrackioPreflight = { reachable: boolean; version?: string | null; writeAccess?: boolean | null; error?: string | null; spaceStage?: string | null };
 
@@ -902,7 +902,7 @@ export type VercelScopes = { teams: Team[]; teamId: string; projects: Project[] 
 
 export type VercelScopesReq = { token?: string | null; teamId?: string | null };
 
-export type VercelSettings = { configured: boolean; processEnv: boolean; oidc: boolean; maskedToken?: string | null; projectId?: string | null; scopes?: VercelScopes | null; error?: string | null };
+export type VercelSettings = { configured: boolean; processEnv: boolean; oidc: boolean; maskedToken: string | null; projectId: string | null; scopes: VercelScopes | null; error: string | null };
 
 export type WakeOutcome = "cancelled" | "scheduled" | "queued" | "delivered";
 

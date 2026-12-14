@@ -67,8 +67,11 @@ pub struct ListCpuCatalog {
 pub struct CurrentUser {
     pub id: String,
     pub email: String,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub first_name: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub last_name: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub alphaxiv_url: Option<String>,
 }
 

@@ -138,13 +138,19 @@ impl From<&RemoteInstallPaths> for RemoteInstallPathsInfo {
 pub struct RemoteSessionInfo {
     pub id: String,
     pub host: String,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub user: Option<String>,
     pub status: RemoteSessionStatus,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub version: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub build_id: Option<String>,
     pub gateway_url: String,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub error: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub repair_command: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<RemoteInstallPathsInfo>")]
     pub install_paths: Option<RemoteInstallPathsInfo>,
     pub ui_preferences: RemoteUiPreferences,
     pub can_start_new_host: bool,

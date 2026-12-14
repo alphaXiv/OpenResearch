@@ -16,7 +16,7 @@ pub(super) struct ModelFeed {
     #[schemars(with = "Vec<FeaturedModel>")]
     featured: Vec<FeaturedModel>,
     #[serde(deserialize_with = "known_item")]
-    #[schemars(with = "Option<ModelNudge>")]
+    #[schemars(schema_with = "system::schema::nullable::<ModelNudge>")]
     nudge: Option<ModelNudge>,
     #[serde(
         default,

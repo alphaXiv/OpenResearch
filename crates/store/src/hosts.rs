@@ -76,6 +76,7 @@ pub struct SshHostTest {
     pub reachable: bool,
     pub tools_found: bool,
     pub missing_tools: Vec<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub error: Option<String>,
     pub tested_at: i64,
 }

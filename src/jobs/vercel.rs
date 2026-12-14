@@ -457,6 +457,7 @@ fn redact_token(text: &str, token: &str) -> String {
 pub struct Team {
     pub id: String,
     pub name: String,
+    #[schemars(schema_with = "system::schema::nullable::<TeamPlan>")]
     pub plan: Option<TeamPlan>,
 }
 

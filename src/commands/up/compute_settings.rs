@@ -210,6 +210,7 @@ command!(
 pub(super) struct TinkerSettings {
     validation_status: crate::jobs::tinker::KeyStatus,
     process_env: bool,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     masked_key: Option<String>,
 }
 
@@ -457,9 +458,13 @@ pub(super) struct VercelSettings {
     configured: bool,
     process_env: bool,
     oidc: bool,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     masked_token: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     project_id: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<VercelScopes>")]
     scopes: Option<VercelScopes>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     error: Option<String>,
 }
 
@@ -698,7 +703,9 @@ use crate::jobs::kubernetes as k8s;
 pub(super) struct K8sSettings {
     configured: bool,
     contexts: Vec<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     current_context: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     context: Option<String>,
     namespace: String,
     preflight: k8s::Preflight,
@@ -1371,6 +1378,7 @@ fn master_running(host: &str) -> bool {
 pub(super) struct SshPreflight {
     #[serde(flatten)]
     test: SshHostTest,
+    #[schemars(schema_with = "system::schema::nullable::<ContainerCheck>")]
     container: Option<ContainerCheck>,
 }
 
@@ -1378,6 +1386,7 @@ pub(super) struct SshPreflight {
 pub(super) struct ContainerCheck {
     reference: String,
     ready: bool,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     error: Option<String>,
 }
 
@@ -2119,6 +2128,7 @@ pub(super) struct SlurmPreflight {
     slurm_found: bool,
     tools_found: bool,
     partitions: Vec<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     error: Option<String>,
 }
 
@@ -2155,6 +2165,7 @@ use crate::jobs::ray;
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct RaySettings {
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     address: Option<String>,
     resolved_address: String,
     source: &'static str,
@@ -2245,7 +2256,9 @@ pub(super) struct RayPreflightReq {
 pub(super) struct RayPreflight {
     reachable: bool,
     address: String,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     ray_version: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     error: Option<String>,
 }
 
@@ -2901,7 +2914,9 @@ pub(crate) enum OpenResearchAccount {
     #[serde(rename_all = "camelCase")]
     Session {
         logged_in: bool,
+        #[schemars(schema_with = "system::schema::nullable::<String>")]
         api_url: Option<String>,
+        #[schemars(schema_with = "system::schema::nullable::<account::openresearch::CurrentUser>")]
         user: Option<account::openresearch::CurrentUser>,
     },
     Failure {

@@ -6969,7 +6969,8 @@
         }
       },
       "required": [
-        "agent"
+        "agent",
+        "compute"
       ]
     },
     "CheckedModels": {
@@ -7605,7 +7606,8 @@
       },
       "required": [
         "reference",
-        "ready"
+        "ready",
+        "error"
       ]
     },
     "ContextUsage": {
@@ -8076,7 +8078,10 @@
       },
       "required": [
         "id",
-        "email"
+        "email",
+        "firstName",
+        "lastName",
+        "alphaxivUrl"
       ]
     },
     "DashboardLocale": {
@@ -9299,7 +9304,8 @@
         }
       },
       "required": [
-        "name"
+        "name",
+        "memMib"
       ]
     },
     "HarnessAuthState": {
@@ -9552,7 +9558,10 @@
         "alias",
         "root",
         "status",
-        "sinceMs"
+        "class",
+        "sinceMs",
+        "nextRetryMs",
+        "cause"
       ]
     },
     "ImageAttachment": {
@@ -9883,6 +9892,8 @@
       "required": [
         "configured",
         "contexts",
+        "currentContext",
+        "context",
         "namespace",
         "preflight"
       ]
@@ -10221,8 +10232,12 @@
         "hostname",
         "os",
         "arch",
+        "chip",
+        "osName",
+        "model",
         "laptop",
         "cpuCount",
+        "memBytes",
         "gpus"
       ]
     },
@@ -10626,7 +10641,8 @@
         }
       },
       "required": [
-        "featured"
+        "featured",
+        "nudge"
       ]
     },
     "ModelNudge": {
@@ -10921,7 +10937,9 @@
             }
           },
           "required": [
-            "loggedIn"
+            "loggedIn",
+            "apiUrl",
+            "user"
           ]
         },
         {
@@ -11027,8 +11045,14 @@
       "required": [
         "id",
         "host",
+        "user",
         "status",
+        "version",
+        "buildId",
         "gatewayUrl",
+        "error",
+        "repairCommand",
+        "installPaths",
         "uiPreferences",
         "canStartNewHost"
       ]
@@ -11776,7 +11800,8 @@
         }
       },
       "required": [
-        "available"
+        "available",
+        "credits"
       ]
     },
     "PlanUsage": {
@@ -11890,7 +11915,10 @@
         }
       },
       "required": [
-        "remainingPercent"
+        "minutes",
+        "model",
+        "remainingPercent",
+        "resetsAt"
       ]
     },
     "PostReply": {
@@ -12857,7 +12885,9 @@
       },
       "required": [
         "reachable",
-        "address"
+        "address",
+        "rayVersion",
+        "error"
       ]
     },
     "RayPreflightReq": {
@@ -12888,6 +12918,7 @@
         }
       },
       "required": [
+        "address",
         "resolvedAddress",
         "source"
       ]
@@ -13055,8 +13086,14 @@
       "required": [
         "id",
         "host",
+        "user",
         "status",
+        "version",
+        "buildId",
         "gatewayUrl",
+        "error",
+        "repairCommand",
+        "installPaths",
         "uiPreferences",
         "canStartNewHost"
       ]
@@ -13297,7 +13334,10 @@
         }
       },
       "required": [
-        "id"
+        "id",
+        "title",
+        "description",
+        "expiresAt"
       ]
     },
     "ResetOutcome": {
@@ -15095,7 +15135,8 @@
         "reachable",
         "slurmFound",
         "toolsFound",
-        "partitions"
+        "partitions",
+        "error"
       ]
     },
     "SlurmPreflightReq": {
@@ -15244,7 +15285,9 @@
         "reachable",
         "toolsFound",
         "missingTools",
-        "testedAt"
+        "error",
+        "testedAt",
+        "container"
       ]
     },
     "SshPreflightReq": {
@@ -16794,7 +16837,8 @@
       },
       "required": [
         "id",
-        "name"
+        "name",
+        "plan"
       ]
     },
     "TeamPlan": {
@@ -16859,7 +16903,8 @@
       },
       "required": [
         "validationStatus",
-        "processEnv"
+        "processEnv",
+        "maskedKey"
       ]
     },
     "TrackioPreflight": {
@@ -18333,7 +18378,11 @@
       "required": [
         "configured",
         "processEnv",
-        "oidc"
+        "oidc",
+        "maskedToken",
+        "projectId",
+        "scopes",
+        "error"
       ]
     },
     "WakeOutcome": {

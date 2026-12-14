@@ -10,6 +10,7 @@ pub mod net;
 pub mod output;
 pub mod paths;
 pub mod process;
+pub mod schema;
 pub mod session;
 pub mod settings;
 pub mod shell_env;

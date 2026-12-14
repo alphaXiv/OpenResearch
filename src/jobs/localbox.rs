@@ -225,11 +225,15 @@ pub struct LocalHardware {
     pub hostname: String,
     pub os: &'static str,
     pub arch: &'static str,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub chip: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub os_name: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub model: Option<String>,
     pub laptop: bool,
     pub cpu_count: usize,
+    #[schemars(schema_with = "system::schema::nullable::<u64>")]
     pub mem_bytes: Option<u64>,
     pub gpus: Vec<Gpu>,
 }
@@ -238,6 +242,7 @@ pub struct LocalHardware {
 #[serde(rename_all = "camelCase")]
 pub struct Gpu {
     pub name: String,
+    #[schemars(schema_with = "system::schema::nullable::<u64>")]
     pub mem_mib: Option<u64>,
 }
 

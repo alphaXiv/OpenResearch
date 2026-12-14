@@ -1358,9 +1358,12 @@ pub(crate) struct HostView {
     alias: String,
     root: String,
     status: HostStatus,
+    #[schemars(schema_with = "system::schema::nullable::<HostClassName>")]
     class: Option<HostClassName>,
     since_ms: i64,
+    #[schemars(schema_with = "system::schema::nullable::<i64>")]
     next_retry_ms: Option<i64>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     cause: Option<String>,
 }
 

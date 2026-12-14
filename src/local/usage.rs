@@ -44,9 +44,12 @@ pub struct PlanUsage {
 #[derive(Debug, Clone, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlanWindow {
+    #[schemars(schema_with = "system::schema::nullable::<u64>")]
     pub minutes: Option<u64>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub model: Option<String>,
     pub remaining_percent: f64,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub resets_at: Option<String>,
 }
 
@@ -69,6 +72,7 @@ pub struct PlanExtraUsage {
 #[serde(rename_all = "camelCase")]
 pub struct PlanResets {
     pub available: u64,
+    #[schemars(schema_with = "system::schema::nullable::<Vec<ResetCredit>>")]
     pub credits: Option<Vec<ResetCredit>>,
 }
 
@@ -76,8 +80,11 @@ pub struct PlanResets {
 #[serde(rename_all = "camelCase")]
 pub struct ResetCredit {
     pub id: String,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub title: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub description: Option<String>,
+    #[schemars(schema_with = "system::schema::nullable::<String>")]
     pub expires_at: Option<String>,
 }
 
@@ -110,6 +117,7 @@ pub struct BackendSpend {
 #[serde(rename_all = "camelCase")]
 pub struct ChatSpend {
     pub agent: Vec<store::Cost>,
+    #[schemars(schema_with = "system::schema::nullable::<ChatCompute>")]
     pub compute: Option<ChatCompute>,
 }
 
