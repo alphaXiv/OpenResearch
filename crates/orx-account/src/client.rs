@@ -191,7 +191,7 @@ pub struct SshKeyEnvelope {
     pub ssh_key: SshKey,
 }
 
-pub(crate) fn transport_error(base: &str, err: reqwest::Error) -> crate::error::Error {
+pub fn transport_error(base: &str, err: reqwest::Error) -> crate::error::Error {
     let mut detail = err.to_string();
     let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(&err);
     while let Some(cause) = source {
@@ -205,7 +205,7 @@ pub(crate) fn transport_error(base: &str, err: reqwest::Error) -> crate::error::
     anyhow!("Could not reach alphaXiv at {base}: {detail}")
 }
 
-pub(crate) fn http() -> &'static Client {
+pub fn http() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     CLIENT.get_or_init(|| crate::net::remote_client().build().expect("http client"))
 }
@@ -562,7 +562,7 @@ fn transfer_stall() -> std::time::Duration {
 pub async fn publish_project(
     creds: &Credentials,
     source_project_id: &str,
-    manifest: &crate::local::share::Manifest,
+    manifest: &crate::manifest::Manifest,
     file: &std::path::Path,
     mut on_progress: impl FnMut(u64, u64) + Send + 'static,
 ) -> Result<PublishedProject> {
@@ -586,7 +586,7 @@ pub async fn publish_project(
 
     let digest_path = file.to_path_buf();
     let (sha256, byte_size) =
-        tokio::task::spawn_blocking(move || crate::compute::digest_file(&digest_path))
+        tokio::task::spawn_blocking(move || crate::paths::digest_file(&digest_path))
             .await
             .map_err(|error| anyhow!("hashing the project failed: {error}"))??;
     if byte_size > MAX_PUBLISHED_PROJECT_BYTES {
@@ -963,7 +963,7 @@ pub async fn discover_papers_by_embedding(
     discover_papers("embedding", query, options).await
 }
 
-pub(crate) fn versionless_id(paper_id: &str) -> &str {
+pub fn versionless_id(paper_id: &str) -> &str {
     paper_id
         .rfind('v')
         .filter(|&i| i > 0 && paper_id.as_bytes()[i - 1] != b'-' && !paper_id[i + 1..].is_empty())
@@ -1152,7 +1152,7 @@ fn paper_pdf_url(paper_id: &str) -> String {
     }
 }
 
-pub(crate) fn is_arxiv_id(id: &str) -> bool {
+pub fn is_arxiv_id(id: &str) -> bool {
     let digits = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
     id.contains('/')
         || id.split_once('.').is_some_and(|(month, number)| {

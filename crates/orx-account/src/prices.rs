@@ -12,8 +12,8 @@ use crate::store::{Cost, TokenUsage};
 const URL: &str = "https://models.dev/api.json";
 const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 
-pub(crate) fn path() -> PathBuf {
-    crate::local::git::cache_root().join("models.dev.json")
+pub fn path() -> PathBuf {
+    crate::config::cache_root().join("models.dev.json")
 }
 
 #[derive(Deserialize)]
@@ -30,13 +30,13 @@ struct Model {
     canonical_model_id: Value,
 }
 
-pub(crate) struct PriceList {
+pub struct PriceList {
     providers: HashMap<String, Provider>,
     makers: HashMap<String, HashSet<String>>,
 }
 
 impl PriceList {
-    pub(crate) fn parse(bytes: &[u8]) -> Result<Self> {
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
         let providers: HashMap<String, Provider> = serde_json::from_slice(bytes)?;
         let mut makers: HashMap<String, HashSet<String>> = HashMap::new();
         for model in providers
@@ -83,7 +83,7 @@ impl PriceList {
         }
     }
 
-    pub(crate) fn price(
+    pub fn price(
         &self,
         harness: &str,
         model: &str,
@@ -132,7 +132,7 @@ impl PriceList {
     }
 }
 
-pub(crate) fn current() -> Option<Arc<PriceList>> {
+pub fn current() -> Option<Arc<PriceList>> {
     static LOADED: Mutex<Option<(SystemTime, Arc<PriceList>)>> = Mutex::new(None);
     let path = path();
     let modified = std::fs::metadata(&path).and_then(|meta| meta.modified());
@@ -183,7 +183,7 @@ async fn fetch(http: &reqwest::Client, url: &str, path: &Path) -> Result<()> {
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent directory", path.display()))?;
     std::fs::create_dir_all(parent)?;
-    crate::local::git::atomic_write_with_mode(path, &bytes, None)
+    crate::paths::atomic_write_with_mode(path, &bytes, None)
 }
 
 fn stale(path: &Path) -> bool {

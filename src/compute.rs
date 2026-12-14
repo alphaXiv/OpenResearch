@@ -1,5 +1,5 @@
 use crate::store::StoreExt;
-use std::io::Read as _;
+
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -8,12 +8,12 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 use async_trait::async_trait;
 use serde::Serialize;
-use sha2::{Digest as _, Sha256};
 
 use crate::error::{anyhow, Result};
 use crate::jobs::BackendDescriptor;
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::store::{LaunchSpec, Store, StoredRun};
+pub(crate) use orx_system::paths::digest_file;
 
 #[derive(Debug, Clone)]
 pub struct SourceSnapshot {
@@ -160,22 +160,6 @@ fn prepare_snapshot_dir(path: &Path) -> Result<()> {
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
     }
     Ok(())
-}
-
-pub(crate) fn digest_file(path: &Path) -> Result<(String, u64)> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut size = 0u64;
-    let mut buf = [0u8; 128 * 1024];
-    loop {
-        let read = file.read(&mut buf)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buf[..read]);
-        size += read as u64;
-    }
-    Ok((format!("{:x}", hasher.finalize()), size))
 }
 
 fn install_content_addressed(

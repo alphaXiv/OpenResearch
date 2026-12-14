@@ -2875,7 +2875,6 @@ dependencies = [
  "gstreamer",
  "gtk",
  "hmac",
- "httpdate",
  "hyper",
  "hyper-util",
  "libc",
@@ -2885,6 +2884,7 @@ dependencies = [
  "objc2-foundation",
  "objc2-web-kit",
  "once_cell",
+ "orx-account",
  "orx-host",
  "orx-host-proto",
  "orx-keep",
@@ -2948,6 +2948,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7c26d27bb1aeab65138e4bf7666045169d1717febcc9ff870166be8348b223d0"
 dependencies = [
  "paste",
+]
+
+[[package]]
+name = "orx-account"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "futures",
+ "httpdate",
+ "libc",
+ "orx-store",
+ "orx-system",
+ "reqwest",
+ "roxmltree",
+ "schemars 1.2.2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-util",
+ "url",
+ "urlencoding",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]

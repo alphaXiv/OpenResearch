@@ -40,8 +40,6 @@ pub struct Preset {
 
 struct Builtin {
     id: &'static str,
-    /// The label telemetry sends in place of `id`; analytics rows group by it, so it never changes.
-    telemetry: &'static str,
     name: &'static str,
     executable: &'static str,
     arguments: &'static [&'static str],
@@ -51,7 +49,6 @@ struct Builtin {
 const BUILTINS: &[Builtin] = &[
     Builtin {
         id: "acp:dee4a440-fd64-4217-a4a7-1d4c148c0dd1",
-        telemetry: "acp:deepseek-harness",
         name: "DeepSeek Harness",
         executable: "dsh",
         arguments: &["--profile", "acp"],
@@ -59,7 +56,6 @@ const BUILTINS: &[Builtin] = &[
     },
     Builtin {
         id: "acp:a8b48911-e95c-42cb-bc35-bab3aa83e5e2",
-        telemetry: "acp:kimi",
         name: "Kimi Code",
         executable: "kimi",
         arguments: &["acp"],
@@ -67,7 +63,6 @@ const BUILTINS: &[Builtin] = &[
     },
     Builtin {
         id: "acp:1dba9897-707b-4cd8-b595-c8c26115f563",
-        telemetry: "acp:minimax",
         name: "MiniMax Code",
         executable: "mcode",
         arguments: &["acp"],
@@ -75,7 +70,6 @@ const BUILTINS: &[Builtin] = &[
     },
     Builtin {
         id: "acp:2f1639e0-3f0f-4594-bb5b-a4078c36d5a4",
-        telemetry: "acp:zcode",
         name: "ZCode",
         executable: "zcode-acp-server",
         arguments: &[],
@@ -83,7 +77,6 @@ const BUILTINS: &[Builtin] = &[
     },
     Builtin {
         id: "acp:467b1900-c3c3-47c1-8b87-09389e1c44b5",
-        telemetry: "acp:pi",
         name: "Pi",
         executable: "pi-acp",
         arguments: &[],
@@ -91,7 +84,6 @@ const BUILTINS: &[Builtin] = &[
     },
     Builtin {
         id: "acp:3d392186-692e-4b90-93b4-bb398f40007a",
-        telemetry: "acp:oh-my-pi",
         name: "oh-my-pi",
         executable: "omp",
         arguments: &["acp"],
@@ -99,7 +91,6 @@ const BUILTINS: &[Builtin] = &[
     },
     Builtin {
         id: "acp:565e351e-62c7-488f-a58a-914d30cc5776",
-        telemetry: "acp:devin",
         name: "Devin CLI",
         executable: "devin",
         arguments: &["acp"],
@@ -107,7 +98,6 @@ const BUILTINS: &[Builtin] = &[
     },
     Builtin {
         id: "acp:ac7f713b-b520-40d2-9b56-75deca1574c7",
-        telemetry: "acp:grok",
         name: "Grok Build",
         executable: "grok",
         arguments: &["agent", "stdio"],
@@ -115,20 +105,12 @@ const BUILTINS: &[Builtin] = &[
     },
     Builtin {
         id: "acp:c33b22bc-6d2e-44c6-a5d6-117dd6722f7f",
-        telemetry: "acp:fx",
         name: "fx",
         executable: "fx",
         arguments: &["acp"],
         setup_url: "https://fx.sh/docs/using-fx/acp",
     },
 ];
-
-pub(crate) fn telemetry_id(id: &str) -> Option<&'static str> {
-    BUILTINS
-        .iter()
-        .find(|builtin| id == builtin.id || id == builtin.telemetry)
-        .map(|builtin| builtin.telemetry)
-}
 
 pub fn presets() -> Vec<Preset> {
     BUILTINS

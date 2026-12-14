@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 use std::os::unix::{ffi::OsStrExt, process::CommandExt};
 
 use crate::error::{anyhow, Result};
+pub(crate) use orx_system::config::cache_root;
+pub(crate) use orx_system::paths::atomic_write_with_mode;
 
 pub const GITHUB_REMOTE: &str = "github";
 pub const INITIAL_SNAPSHOT_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
@@ -39,19 +41,6 @@ pub fn clones_root() -> PathBuf {
 
 pub fn clone_path(owner: &str, repo: &str) -> PathBuf {
     clones_root().join(owner).join(repo)
-}
-
-pub(crate) fn cache_root() -> PathBuf {
-    crate::local::shell_env::var("ORX_CACHE_DIR")
-        .filter(|path| !path.is_empty())
-        .map(PathBuf::from)
-        .or_else(crate::config::settings_cache_dir)
-        .unwrap_or_else(|| {
-            crate::config::home_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join(".cache")
-                .join("openresearch")
-        })
 }
 
 pub fn worktrees_root(project_id: &str) -> PathBuf {
@@ -482,48 +471,6 @@ fn file_backup(path: &Path) -> Result<FileBackup> {
 
 pub(super) fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
     atomic_write_with_mode(path, contents, None)
-}
-
-pub(crate) fn atomic_write_with_mode(
-    path: &Path,
-    contents: &[u8],
-    mode: Option<u32>,
-) -> Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| anyhow!("{} has no parent directory", path.display()))?;
-    let temporary = parent.join(format!(".openresearch-{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| -> Result<()> {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        if let Some(mode) = mode {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(mode);
-        }
-        #[cfg(not(unix))]
-        let _ = mode;
-        let mut file = options.open(&temporary)?;
-        file.write_all(contents)?;
-        file.sync_all()?;
-        if mode.is_none() {
-            if let Ok(metadata) = std::fs::metadata(path) {
-                std::fs::set_permissions(&temporary, metadata.permissions())?;
-            }
-        }
-        if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) {
-            return Err(anyhow!(
-                "Refusing to replace the symlink at {}.",
-                path.display()
-            ));
-        }
-        std::fs::rename(&temporary, path)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(temporary);
-    }
-    result
 }
 
 fn restore_file(path: &Path, backup: &FileBackup) -> Result<()> {

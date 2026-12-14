@@ -1,7 +1,4 @@
-mod alphaxiv;
 mod browser;
-#[allow(dead_code)]
-mod client;
 mod commands;
 mod compute;
 mod config;
@@ -19,11 +16,13 @@ mod ui_event;
 mod updates;
 mod workspace_state;
 
+use orx_account::{alphaxiv, client};
 use orx_system::{data_dir, editors, file_lock, invocation, keep, net, output, paths, process};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 pub use orx_system::ids::LitSource;
 use store::StoreExt;
+use telemetry::UpLaunchModeExt as _;
 
 #[derive(Parser, Debug)]
 #[command(
@@ -1530,7 +1529,12 @@ async fn run_cli() {
             | Command::Feedback(_)
             | Command::Schema(_)
     ))
-    .then(|| updates::UpdateWarning::start(!matches!(command, Command::Up(_))));
+    .then(|| {
+        updates::UpdateWarning::start(
+            !matches!(command, Command::Up(_)),
+            updates::stale_up_warning(),
+        )
+    });
 
     telemetry::set_flag(cli.no_telemetry);
     let session = telemetry::TelemetrySession::start(
@@ -1539,6 +1543,7 @@ async fn run_cli() {
             Command::Up(args) => Some(telemetry::UpLaunchMode::of(args)),
             _ => None,
         },
+        store::Store::open,
     );
 
     let result = dispatch(command).await;

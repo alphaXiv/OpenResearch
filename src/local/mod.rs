@@ -34,7 +34,7 @@ pub mod openresearch;
 pub mod overleaf;
 pub mod overleaf_live;
 pub mod portable_git;
-pub mod prices;
+pub use orx_account::prices;
 pub mod projects;
 pub mod ray;
 pub mod remote_cleanup;

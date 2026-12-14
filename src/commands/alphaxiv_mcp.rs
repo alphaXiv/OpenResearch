@@ -1,10 +1,9 @@
-use std::sync::OnceLock;
 use std::time::Duration;
 
-use futures::TryStreamExt;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+use crate::alphaxiv::forward_mcp as forward;
 use crate::error::{anyhow, Result};
 
 pub const RESEARCH_TOOLS: &[&str] = &[
@@ -263,54 +262,4 @@ fn unknown_tool(name: &str) -> anyhow::Error {
 
 fn tool_error(id: Value, text: &str) -> Value {
     json!({"jsonrpc":"2.0", "id":id, "result":{"isError":true,"content":[{"type":"text","text":text}]}})
-}
-
-async fn forward(message: &Value, signed_in: bool) -> Result<Value> {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    let client = CLIENT.get_or_init(|| {
-        crate::net::remote_client()
-            .connect_timeout(Duration::from_secs(5))
-            .build()
-            .expect("http client")
-    });
-    let request = |api: &str, path: &str| {
-        client
-            .post(format!("{api}{path}"))
-            .header("Accept", "application/json, text/event-stream")
-            .json(message)
-    };
-    let response = if signed_in {
-        crate::alphaxiv::send(|api| request(api, "/mcp/v1")).await?
-    } else {
-        request(&crate::config::alphaxiv_api_url(), "/mcp/v1/anonymous")
-            .send()
-            .await?
-            .error_for_status()?
-    };
-    if !response
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/event-stream"))
-    {
-        return Ok(response.json().await?);
-    }
-    let stream = response.bytes_stream().map_err(std::io::Error::other);
-    let mut lines = BufReader::new(tokio_util::io::StreamReader::new(stream)).lines();
-    let mut data = String::new();
-    while let Some(line) = lines.next_line().await? {
-        if line.is_empty() {
-            if !data.is_empty() {
-                let reply: Value = serde_json::from_str(&data)?;
-                if reply.get("id") == message.get("id") {
-                    return Ok(reply);
-                }
-                data.clear();
-            }
-        } else if let Some(value) = line.strip_prefix("data:") {
-            data.push_str(value.strip_prefix(' ').unwrap_or(value));
-            data.push('\n');
-        }
-    }
-    Err(anyhow!("alphaXiv closed the stream before replying."))
 }

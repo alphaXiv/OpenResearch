@@ -7,9 +7,10 @@ use super::import;
 use crate::engine::transport::{AuthState, HostState, Status};
 use crate::error::Result;
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
+pub(crate) use orx_account::reports::Reports;
 use orx_store::{
     AcpSessionState, Cost, OrphanPass, OverleafLink, RunFiles, Store, StoredChatSession,
-    StoredChatTurn, StoredUiState, TokenUsage, UsageReports, ORPHAN_PASS_BUDGET,
+    StoredChatTurn, StoredUiState, TokenUsage, ORPHAN_PASS_BUDGET,
 };
 
 const NATIVE_SESSION_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -24,34 +25,6 @@ impl RunFiles for LocalRunFiles {
     fn source_digest(&self, backend_json: &Value) -> Result<Option<String>> {
         crate::jobs::BackendDescriptor::from_value(backend_json)
             .map(|descriptor| descriptor.source_digest)
-    }
-}
-
-pub(crate) struct Reports;
-
-impl UsageReports for Reports {
-    fn enabled(&self) -> bool {
-        crate::telemetry::accounting_reports_enabled()
-    }
-
-    fn chat_ref(&self, chat_id: &str) -> Option<String> {
-        crate::telemetry::chat_ref(chat_id)
-    }
-
-    fn event(&self, name: &str, properties: Value) -> Option<(String, Value)> {
-        crate::telemetry::pending_event_payload(name, properties)
-    }
-
-    fn price(
-        &self,
-        harness: &str,
-        model: &str,
-        provider: Option<&str>,
-        usage: &TokenUsage,
-        one_request: bool,
-    ) -> Option<Cost> {
-        crate::local::prices::current()
-            .and_then(|list| list.price(harness, model, provider, usage, one_request))
     }
 }
 

@@ -173,7 +173,7 @@ pub async fn update(
     Ok(report(settled, current, background))
 }
 
-pub(super) fn report(settled: super::Settled, current: &Version, background: bool) -> Outcome {
+pub fn report(settled: super::Settled, current: &Version, background: bool) -> Outcome {
     match settled {
         super::Settled::Installed(version) => {
             if !background {
@@ -407,7 +407,7 @@ fn swap_bundle(root: &Path, staged: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn sweep_leftovers(parent: &Path, root: &Path) {
+pub fn sweep_leftovers(parent: &Path, root: &Path) {
     let bundle = root.file_name().unwrap_or_default().to_string_lossy();
     super::sweep_stale(parent, |name| is_leftover(name, &bundle));
 }

@@ -1,15 +1,8 @@
 use super::*;
 use crate::store::StoreExt;
-use serde_json::Value;
+use serde_json::{json, Value};
 
-pub(crate) use orx_system::ids::HARNESS_IDS as IDS;
-
-pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
-    if id.starts_with("acp:") {
-        return Some(crate::local::acp::telemetry_id(id).unwrap_or("acp:custom"));
-    }
-    IDS.into_iter().find(|known| *known == id)
-}
+pub(crate) use orx_account::telemetry::IDS;
 
 fn state(id: &str, h: &Value) -> Value {
     let installed = h["installed"].as_bool();

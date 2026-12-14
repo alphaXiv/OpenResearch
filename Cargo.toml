@@ -7,9 +7,9 @@ repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/orx-system", "crates/orx-store", "crates/orx-account"]
 
 [workspace.package]
 version = "0.2.32"
@@ -76,7 +76,7 @@ path = "src/main.rs"
 # The Linux desktop app: a glibc build linking WebKitGTK (see linux/). Off by
 # default so the static musl CLI builds stay free of GTK. macOS and Windows
 # always build the app.
-desktop = ["dep:tao", "dep:wry", "dep:gtk", "dep:webkit2gtk", "dep:png", "dep:gstreamer"]
+desktop = ["orx-account/desktop", "dep:tao", "dep:wry", "dep:gtk", "dep:webkit2gtk", "dep:png", "dep:gstreamer"]
 
 [dependencies]
 tower = { version = "0.5", features = ["util"] }
@@ -107,7 +107,6 @@ diesel_migrations = { version = "2.4", default-features = false, features = ["sq
 urlencoding = "2"
 # Parses openresearch: links (src/commands/app.rs); already in the tree via reqwest.
 url = "2"
-httpdate = "1"
 uuid = { version = "1", features = ["v4", "v5"] }
 semver = "1"
 fd-lock = "4"
@@ -143,6 +142,7 @@ orx-keep = { path = "crates/orx-keep" }
 orx-signals = { path = "crates/orx-signals" }
 orx-system = { path = "crates/orx-system" }
 orx-store = { path = "crates/orx-store" }
+orx-account = { path = "crates/orx-account" }
 sha2 = "0.10"
 hmac = "0.12"
 # Import the Overleaf editor session cookie from a local browser store, so the
@@ -225,6 +225,7 @@ embed-resource = "3"
 # A paused clock, so tests reach long timeouts without waiting on them.
 tokio = { version = "1", features = ["test-util"] }
 orx-system = { path = "crates/orx-system", features = ["test-hooks"] }
+orx-account = { path = "crates/orx-account", features = ["test-hooks"] }
 
 # The profile that 'dist' will build with
 [profile.dist]

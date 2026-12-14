@@ -507,3 +507,16 @@ pub fn write_synced_env_vars(values: &[(&str, &str)]) -> Result<()> {
     }
     Ok(())
 }
+
+pub fn cache_root() -> PathBuf {
+    crate::shell_env::var("ORX_CACHE_DIR")
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+        .or_else(settings_cache_dir)
+        .unwrap_or_else(|| {
+            home_dir()
+                .unwrap_or_else(|| PathBuf::from("."))
+                .join(".cache")
+                .join("openresearch")
+        })
+}

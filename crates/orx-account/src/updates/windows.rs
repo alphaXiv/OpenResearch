@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 use super::LatestRelease;
 use crate::error::{anyhow, Result};
 
-pub(crate) async fn fetch_manifest(
+pub async fn fetch_manifest(
     timeout: std::time::Duration,
 ) -> Result<Option<super::SingleAssetManifest>> {
     Ok(super::fetch_canary_manifest(timeout)
@@ -41,40 +41,9 @@ pub(crate) async fn fetch_manifest(
         }))
 }
 
-const RELAUNCH_WAIT_PID_ENV: &str = "ORX_RELAUNCH_WAIT_PID";
+pub const RELAUNCH_WAIT_PID_ENV: &str = "ORX_RELAUNCH_WAIT_PID";
 
-pub(super) fn relaunch(args: Vec<std::ffi::OsString>) -> std::io::Error {
-    let Ok(exe) = std::env::current_exe() else {
-        return std::io::Error::other("could not resolve the running executable");
-    };
-    let spawned = crate::process::command(exe)
-        .args(args)
-        .env(RELAUNCH_WAIT_PID_ENV, std::process::id().to_string())
-        .stderr(crate::commands::up::successor_stderr())
-        .spawn();
-    match spawned {
-        Ok(child) => {
-            let named = crate::commands::remote_host::canonical_data_dir().and_then(|data_dir| {
-                crate::commands::remote_host::ServerDescriptor::announce_relaunch(
-                    &data_dir,
-                    Some(child.id()),
-                )
-            });
-            if let Err(error) = named {
-                eprintln!("orx up: could not name the restarted server: {error:#}");
-            }
-            eprintln!(
-                "orx up: continuing as process {} in this console",
-                child.id()
-            );
-            crate::commands::up::flush_stderr();
-            std::process::exit(0)
-        }
-        Err(err) => err,
-    }
-}
-
-pub(super) fn await_replaced_parent() -> bool {
+pub fn await_replaced_parent() -> bool {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
         OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
@@ -105,7 +74,7 @@ const STAGED_DIR: &str = ".orx-staged";
 
 const LAUNCH_TIMEOUT: Duration = Duration::from_secs(120);
 
-pub(crate) fn install(installed: &Path, archive: &[u8]) -> Result<()> {
+pub fn install(installed: &Path, archive: &[u8]) -> Result<()> {
     let scratch = new_scratch(installed)?;
     let swapped =
         unpack(&scratch, archive).and_then(|()| swap_staged(installed, &scratch.join("orx.exe")));
@@ -113,23 +82,15 @@ pub(crate) fn install(installed: &Path, archive: &[u8]) -> Result<()> {
     swapped
 }
 
-pub(crate) fn staged_dir(installed: &Path) -> PathBuf {
+pub fn staged_dir(installed: &Path) -> PathBuf {
     installed.with_file_name(STAGED_DIR)
 }
 
-pub(crate) fn stage_archive(
-    installed: &Path,
-    release: &LatestRelease,
-    archive: &[u8],
-) -> Result<PathBuf> {
+pub fn stage_archive(installed: &Path, release: &LatestRelease, archive: &[u8]) -> Result<PathBuf> {
     stage(installed, release, |scratch| unpack(scratch, archive))
 }
 
-pub(crate) fn stage_binary(
-    installed: &Path,
-    release: &LatestRelease,
-    bytes: &[u8],
-) -> Result<PathBuf> {
+pub fn stage_binary(installed: &Path, release: &LatestRelease, bytes: &[u8]) -> Result<PathBuf> {
     if crate::telemetry::build_channel() != "production" {
         return Err(anyhow!("This OpenResearch app is not an official build."));
     }
@@ -218,7 +179,7 @@ fn unpack(scratch: &Path, archive: &[u8]) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn swap_staged(installed: &Path, staged: &Path) -> Result<()> {
+pub fn swap_staged(installed: &Path, staged: &Path) -> Result<()> {
     let retired = super::retired_path(installed);
     let moved_aside = match std::fs::rename(installed, &retired) {
         Ok(()) => true,

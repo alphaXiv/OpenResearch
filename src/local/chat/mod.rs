@@ -21,6 +21,7 @@ pub use crate::local::shell_env::prepare_env;
 use crate::store::StoreExt;
 pub use adoption::{adopt_kept_work, stop_kept};
 pub(crate) use agent_sink::{session_events, settle_interrupted};
+pub use orx_system::invocation::{in_local_session, LOCAL_SESSION_ENV};
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{Read, Seek, SeekFrom, Write};
@@ -10717,8 +10718,6 @@ pub const CHAT_SESSION_ENV: &str = "ORX_CHAT_SESSION_ID";
 
 pub const CHAT_HARNESS_ENV: &str = "ORX_CHAT_HARNESS";
 
-pub const LOCAL_SESSION_ENV: &str = "ORX_LOCAL_SESSION";
-
 pub const UP_PORT_ENV: &str = "ORX_UP_PORT";
 
 pub const UP_VERSION_ENV: &str = "ORX_UP_VERSION";
@@ -10934,10 +10933,6 @@ pub fn launching_chat_harness() -> Option<String> {
     std::env::var(CHAT_HARNESS_ENV)
         .ok()
         .filter(|harness| !harness.is_empty())
-}
-
-pub fn in_local_session() -> bool {
-    std::env::var(LOCAL_SESSION_ENV).is_ok_and(|v| !v.is_empty())
 }
 
 pub fn trusted_up_port() -> Result<Option<u16>> {

@@ -272,7 +272,9 @@ pub async fn run() {
     hydrate_shell_env().await;
     #[cfg(target_os = "linux")]
     install_desktop_entry();
-    let _telemetry = crate::telemetry::TelemetrySession::start_app();
+    let _telemetry = crate::telemetry::TelemetrySession::start_app(
+        <crate::store::Store as crate::store::StoreExt>::open,
+    );
     #[cfg(target_os = "linux")]
     let media_available = media::available().await;
     let discovered = match crate::commands::remote_host::canonical_data_dir() {

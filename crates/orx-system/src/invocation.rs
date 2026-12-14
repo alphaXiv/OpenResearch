@@ -46,3 +46,9 @@ fn quote_for_shell(path: &str) -> String {
         path.to_string()
     }
 }
+
+pub const LOCAL_SESSION_ENV: &str = "ORX_LOCAL_SESSION";
+
+pub fn in_local_session() -> bool {
+    std::env::var(LOCAL_SESSION_ENV).is_ok_and(|v| !v.is_empty())
+}

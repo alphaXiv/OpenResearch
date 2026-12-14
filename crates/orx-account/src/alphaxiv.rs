@@ -310,7 +310,7 @@ fn id_token_nonce(id_token: &str) -> Option<String> {
     jwt_claim(id_token, "nonce")
 }
 
-pub(crate) fn jwt_claim(token: &str, name: &str) -> Option<String> {
+pub fn jwt_claim(token: &str, name: &str) -> Option<String> {
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(token.split('.').nth(1)?)
         .ok()?;
@@ -370,7 +370,7 @@ fn load() -> Option<Tokens> {
 fn save(tokens: &Tokens) -> Result<()> {
     std::fs::create_dir_all(config::config_dir())?;
     let body = format!("{}\n", serde_json::to_string_pretty(tokens)?);
-    crate::local::git::atomic_write_with_mode(&tokens_path(), body.as_bytes(), Some(0o600))
+    crate::paths::atomic_write_with_mode(&tokens_path(), body.as_bytes(), Some(0o600))
 }
 
 fn remove(path: PathBuf) -> Result<()> {
@@ -460,7 +460,7 @@ pub fn keep_forwarded(body: &[u8]) -> Result<()> {
         .into());
     }
     std::fs::create_dir_all(config::config_dir())?;
-    crate::local::git::atomic_write_with_mode(&forwarded_path(), body, Some(0o600))
+    crate::paths::atomic_write_with_mode(&forwarded_path(), body, Some(0o600))
 }
 
 pub fn forget_forwarded() -> Result<()> {
@@ -870,4 +870,56 @@ pub async fn print_library(json: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub async fn forward_mcp(message: &Value, signed_in: bool) -> Result<Value> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let client = CLIENT.get_or_init(|| {
+        crate::net::remote_client()
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .expect("http client")
+    });
+    let request = |api: &str, path: &str| {
+        client
+            .post(format!("{api}{path}"))
+            .header("Accept", "application/json, text/event-stream")
+            .json(message)
+    };
+    let response = if signed_in {
+        send(|api| request(api, "/mcp/v1")).await?
+    } else {
+        request(&config::alphaxiv_api_url(), "/mcp/v1/anonymous")
+            .send()
+            .await?
+            .error_for_status()?
+    };
+    if !response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/event-stream"))
+    {
+        return Ok(response.json().await?);
+    }
+    let stream = futures::TryStreamExt::map_err(response.bytes_stream(), std::io::Error::other);
+    let mut lines = tokio::io::AsyncBufReadExt::lines(tokio::io::BufReader::new(
+        tokio_util::io::StreamReader::new(stream),
+    ));
+    let mut data = String::new();
+    while let Some(line) = lines.next_line().await? {
+        if line.is_empty() {
+            if !data.is_empty() {
+                let reply: Value = serde_json::from_str(&data)?;
+                if reply.get("id") == message.get("id") {
+                    return Ok(reply);
+                }
+                data.clear();
+            }
+        } else if let Some(value) = line.strip_prefix("data:") {
+            data.push_str(value.strip_prefix(' ').unwrap_or(value));
+            data.push('\n');
+        }
+    }
+    Err(anyhow!("alphaXiv closed the stream before replying."))
 }
