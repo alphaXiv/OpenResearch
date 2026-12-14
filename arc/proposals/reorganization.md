@@ -246,7 +246,7 @@ pub trait Command: 'static {
 
 ## Contracts that must not break
 
-Every shipped version stays out there. The reorganization moves each of these to one home, but never changes its bytes.
+Old builds keep running after an update: open dashboard tabs, desktop windows, agents' `orx mcp`, keepers from the last server, files on disk. The reorganization can move the code that reads and writes the things below anywhere, but never changes their bytes. Everything else (module paths, type and function names) is free to change. The store is the one exception: only the server opens it, so a numbered migration may reshape it, but the reorganization itself needs none.
 
 | Contract | Who still reads it |
 |---|---|
@@ -255,8 +255,7 @@ Every shipped version stays out there. The reorganization moves each of these to
 | Turn checkpoint shape `{"ctx": CtxCheckpoint, "harness": …}` | Turns resumed after an upgrade |
 | `/api/v2/hello`, `/api/v2/*`, the 409 version refusal, `/_orx/*`, `/api/health`, `/api/internal/mcp`, `/api/internal/permissions`, `/api/app-window*`, `/api/pending-work` | Older CLIs, long-lived agents' `orx mcp`, desktop shells, remote gateways |
 | Every JSON shape the dashboard reads (fields may be added, never removed, renamed or made required) | Open dashboard pages keep their old JS across a server restart |
-| `migrations/` names under `embed_migrations!`, the `orx.db` import | Every existing `store.db` |
-| Stored JSON enums: `Handle`, `Contact`, `LaunchSpec`, notices | Persisted rows |
+| Existing `migrations/` names under `embed_migrations!` (new migrations may reshape tables) | Every existing `store.db` records which ran |
 | `settings.json` (one writer), `credentials.json`, `run-logs/`, `.orx` share files | Every installed version |
 | Telemetry payloads, update manifests, `APP_NAME = "openresearch-cli"` (receipt path, installer names, User-Agent) | openresearch.sh, the release workflows, installed copies |
 | Agent-facing CLI verbs and hidden commands (`mcp`, `remote-host`, `plan-gate`, …) | Live agent sessions with loaded skills; rename only with an alias |
@@ -272,29 +271,31 @@ Moves and behaviour changes never share a PR.
 
 ```mermaid
 flowchart LR
-  A["1 · Typed commands<br/>12 PRs"] --> C["3 · Interfaces in place<br/>types down, sink traits"]
+  A["1 · Typed commands<br/>one PR"] --> C["3 · Interfaces in place<br/>types down, sink traits"]
   B["2 · Codex spike<br/>locks the agent API"] --> C
   C --> D["4 · Extract crates bottom-up<br/>system → … → chats"]
   D --> E["5 · Commands move<br/>into their crates"]
 ```
 
-### 1. Typed commands (first)
+### 1. Typed commands (first, one PR)
 
-| PR | What | Size |
+All of it lands in one PR, so `main` never has two ways to define a route. Inside the PR, commits run in this order, each one building and passing clippy:
+
+| Commit | What | Size |
 |---|---|---|
-| 1 | `Command`, the registry macro, `mount` over the legacy router, `orx schema`, `api-gen.mjs`, both generated files, CI check; converts `/api/health` and `GET /api/projects` | ~600 |
+| 1 | `Command`, the registry macro, `orx schema`, `api-gen.mjs`, both generated files, the CI check | ~600 |
 | 2 | `ErrorBody` + `ErrorDetail`; `api.ts` reads the union | ~250 |
 | 3 | `UiEvent`, 108 emit sites, typed `events.ts` | ~700, mechanical |
-| 4–9 | Handlers by area, 40–55 per PR: settings and compute, projects and files, chat, runs (`api_v2`), agents and OpenCode, swarm, usage and update | 0.8–1.5k each |
+| 4–9 | All 337 handlers, one area per commit: settings and compute, projects and files, chat, runs (`api_v2`), agents and OpenCode, swarm, usage and update | 0.8–1.5k each |
 | 10 | MCP tools onto the registry | ~900 |
 | 11 | CLI `invoke::<C>` at about 63 sites | ~500 |
-| 12 | Delete `ApiResult`/`OpenCodeResult`. Command names replace the URL matching in `invalidation.ts`. Lint `"/api/` literals out of `ui/src`, except in `api.gen.ts` | ~300 |
+| 12 | Delete `ApiResult`/`OpenCodeResult` and the hand-written `api.ts` types. Command names replace the URL matching in `invalidation.ts`. Lint `"/api/` literals out of `ui/src`, except in `api.gen.ts` | ~300 |
 
-- **While routes are half converted:**
-  - Converted and legacy routes serve side by side.
-  - A converted command's output must serialize to the same keys as today's `json!`. Watch for `null` versus a missing key, `#[serde(flatten)]` in `ApiRun`, and the untyped `backend: Value`.
-  - Each PR shows a `curl` diff of before and after, because e2e only runs in the merge queue.
-- **Generated files:** sorted by command name, so concurrent PRs usually touch different hunks; marked `linguist-generated`; conflicts resolved by regenerating, never by hand.
+About 10–12k changed lines in total.
+
+- **Same bytes.** Every converted command must serialize to the same keys as today's `json!`. Watch for `null` versus a missing key, `#[serde(flatten)]` in `ApiRun`, and the untyped `backend: Value`. The PR carries a script that records every route's response on `main` and on the branch, and shows the diff, because e2e only runs in the merge queue.
+- **Landing it.** `up.rs` and `api.ts` change in about 8 PRs a day, so the branch rebases daily, preferably with a short freeze on those two files announced a day ahead. Conflicts in the generated files are resolved by regenerating, never by hand; they are sorted by command name and marked `linguist-generated`.
+- **Review.** Reviewers read it commit by commit. The `curl` diff is the evidence that behaviour didn't change.
 
 ### 2. The Codex spike
 
@@ -374,19 +375,19 @@ With crates in place, each area's handlers move from `up.rs` into the crate that
 
 ## Failure paths
 
-- **orx restarts mid-migration.** No step changes a stored byte, so a server built from any commit adopts the previous one's keepers, turns and runs.
+- **orx restarts mid-migration.** No step changes a stored byte or needs a migration, so a server built from any commit adopts the previous one's keepers, turns and runs.
 - **Older peers.**
   - The CLI and remote workspaces are version-locked and refuse with 409.
   - The paths that bypass the lock are frozen and snapshot-checked: long-lived `orx mcp`, desktop shells, `/_orx/*`, and open dashboard pages.
   - `orx-host` speaks `orx-host-proto` over SSH, not this API, so it is unaffected.
-- **Conflicts with in-flight work.** Hot files move last. The generated client is regenerated, never merged by hand.
+- **Conflicts with in-flight work.** The typed-commands PR rebases daily behind a short freeze on `up.rs` and `api.ts`. Later, hot files move last. The generated client is regenerated, never merged by hand.
 - **A wrong interface.** The Codex spike runs before step 3. Step 3 lands in place, so it can be reverted without undoing any moves.
 
 ## Open items
 
 These don't block step 1.
 
-- **For a yes before PR 1:**
+- **For a yes before the typed-commands PR:**
   - the exact `Command` shape;
   - the JSON format of `orx schema`;
   - checking in `api.schema.json` and `api.gen.ts`;
