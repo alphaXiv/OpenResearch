@@ -88,11 +88,11 @@ pub async fn run(args: crate::ExpArgs) -> Result<()> {
             run,
             json,
         } => {
-            crate::local::chat::record_chat_target("experiments", &exp_id);
+            crate::local::turns::targets::record_chat_target("experiments", &exp_id);
             status(&exp_id, scheduler, run.as_deref(), json).await
         }
         ExpCommand::Desc { exp_id, set, stdin } => {
-            crate::local::chat::record_chat_target("experiments", &exp_id);
+            crate::local::turns::targets::record_chat_target("experiments", &exp_id);
             desc(&exp_id, set, stdin).await
         }
         ExpCommand::Cancel {

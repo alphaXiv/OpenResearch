@@ -20,8 +20,10 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::StreamExt;
 
-use crate::local::chat::{ResumeCtx, SteerReceiver, TurnCtx};
 use crate::local::harness::api::{DeliveryState, PromptAnswer, SteerMessage, WirePrompt};
+use crate::local::turns::answer::ResumeCtx;
+use crate::local::turns::ctx::TurnCtx;
+use crate::local::turns::steer::SteerReceiver;
 use store::Store;
 use system::error::{anyhow, Error, Result};
 
@@ -57,7 +59,13 @@ pub(crate) fn native_recovery_snapshot(session_id: &str, current_turn_id: &str) 
         .context_usage_json
         .as_ref()
         .and_then(|usage| usage["contextWindow"].as_u64());
-    crate::local::chat::handoff::context(&store, &session, current_user_id.as_deref(), None, window)
+    crate::local::turns::handoff::context(
+        &store,
+        &session,
+        current_user_id.as_deref(),
+        None,
+        window,
+    )
 }
 
 pub(crate) fn native_recovery_context(ctx: &TurnCtx, harness: &str) -> Result<Option<String>> {

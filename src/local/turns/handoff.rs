@@ -1,11 +1,14 @@
-use std::{collections::HashSet, fmt::Write};
+use std::collections::HashSet;
+use std::fmt::Write;
 
-use super::{active_path, delegation, stored_to_wire};
+use crate::local::chat::delegation;
+use crate::local::chat::forks::active_path;
 use crate::local::harness::api::WirePart;
+use crate::local::turns::stored_to_wire;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::Result;
 
-pub(super) const SWITCH_TOOL: &str = "provider_switch";
+pub(crate) const SWITCH_TOOL: &str = "provider_switch";
 const MAX_TOKENS: usize = 24_000;
 
 pub(crate) fn budget(context_window: Option<u64>) -> usize {
@@ -216,7 +219,7 @@ pub(crate) struct Position {
     pub switched: bool,
 }
 
-pub(super) fn position(
+pub(crate) fn position(
     session: &StoredChatSession,
     path: &[&StoredChatMessage],
     unconfirmed: &HashSet<String>,
@@ -291,13 +294,13 @@ pub(crate) fn context(
         .unwrap_or_default();
     let seen = since.and_then(|id| path.iter().position(|message| message.id == id));
     let prior = if since.is_none() {
-        super::effective_bootstrap_context(store, session)?
+        crate::local::chat::forks::effective_bootstrap_context(store, session)?
     } else {
         None
     };
     let compacted_after = if seen.is_none() && prior.is_some() {
         path.iter()
-            .rposition(|message| super::is_reseeded_compaction(message))
+            .rposition(|message| crate::local::turns::compaction::is_reseeded_compaction(message))
     } else {
         None
     };

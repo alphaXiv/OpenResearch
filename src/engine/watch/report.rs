@@ -787,7 +787,8 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
         )
     } else {
         let messages = store.list_chat_messages(&chat.id)?;
-        let path = crate::local::chat::active_path(&messages, chat.active_leaf_id.as_deref());
+        let path =
+            crate::local::chat::forks::active_path(&messages, chat.active_leaf_id.as_deref());
         let last = path.last().map(|message| message.id.clone());
         let fresh: Vec<_> = path
             .into_iter()
@@ -802,7 +803,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                 message
             })
             .collect();
-        let conversation = crate::local::chat::handoff::snapshot(&fresh, CONVERSATION_BYTES);
+        let conversation = crate::local::turns::handoff::snapshot(&fresh, CONVERSATION_BYTES);
         let mut notices: Vec<Value> = store
             .chat_report_notices(&chat.id, since, NOTICES)?
             .iter()

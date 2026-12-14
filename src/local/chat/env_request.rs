@@ -3,10 +3,12 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{mark_prompt_resolved, message_event, ChatHost};
+use crate::local::chat::ChatHost;
 use crate::local::harness::api::{
     EnvRequestVar, EnvScope, PermissionDecision, PromptAnswer, WirePrompt,
 };
+use crate::local::turns::answer::mark_prompt_resolved;
+use crate::local::turns::message_event;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Context, Result};
 
@@ -153,13 +155,14 @@ fn save(session: &StoredChatSession, prompt: &WirePrompt, req: &PromptAnswer) ->
         lines.push(line);
     }
     if !exported.is_empty() {
-        let live = super::export_to_chat_shell(&session.id, &exported).unwrap_or_else(|error| {
-            eprintln!(
-                "orx up: chat {} keeps its old environment until its agent restarts: {error:#}",
-                session.id
-            );
-            false
-        });
+        let live = crate::local::turns::env::export_to_chat_shell(&session.id, &exported)
+            .unwrap_or_else(|error| {
+                eprintln!(
+                    "orx up: chat {} keeps its old environment until its agent restarts: {error:#}",
+                    session.id
+                );
+                false
+            });
         lines.push(if live && !cfg!(windows) {
             "Your next shell command can use the saved values.".into()
         } else {

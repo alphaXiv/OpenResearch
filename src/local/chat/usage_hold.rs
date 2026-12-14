@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{session_json, ChatHost, RecoveryOverrides};
+use crate::local::chat::{session_json, ChatHost, RecoveryOverrides};
 use crate::local::harness::{failure_cause, FailureCause};
 use crate::ui_event::UiEvent;
 use store::{Store, UsageLimit};

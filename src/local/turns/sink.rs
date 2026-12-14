@@ -7,8 +7,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use super::{stored_to_wire, ChatHost, SteerReceiver, TurnCtx};
 use crate::keep::KeptHandle;
+use crate::local::chat::ChatHost;
 use crate::local::harness::api::{
     CompactInput, ContextUsage, DeliveryState, FlushDue, InterruptOutcome, NativeConfiguration,
     NativeUsage, OrxDisplay, OrxMcp, OrxTools, PermissionDecision, PromptAnswer, PromptAnswers,
@@ -19,12 +19,14 @@ use crate::local::harness::{
     Adoption, CompactCtx, CompactOutcome, Harness, HarnessAuthState, PermissionMode, ResumeAction,
     TurnFailure, TurnResult,
 };
+use crate::local::turns::ctx::TurnCtx;
+use crate::local::turns::steer::SteerReceiver;
+use crate::local::turns::stored_to_wire;
 use crate::ui_event::UiEvent;
-use store::LocalProject;
-use store::{InvocationIdentity, Store, StoredChatMessage, TokenUsage};
+use store::{InvocationIdentity, LocalProject, Store, StoredChatMessage, TokenUsage};
 use system::error::{anyhow, Error, Result};
 
-pub(super) async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnResult {
+pub(crate) async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnResult {
     let Some(agent) = harness.agent() else {
         return harness.run_turn(ctx).await;
     };
@@ -66,7 +68,7 @@ pub(super) async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnRe
     agent.run_turn(input, ctx).await
 }
 
-pub(super) async fn adopt(
+pub(crate) async fn adopt(
     harness: &dyn Harness,
     chat: &Arc<ChatHost>,
     adoption: Adoption,
@@ -78,7 +80,7 @@ pub(super) async fn adopt(
     agent.adopt(adoption, events).await
 }
 
-pub(super) async fn compact(
+pub(crate) async fn compact(
     harness: &dyn Harness,
     ctx: &CompactCtx,
     harness_id: &str,
@@ -107,9 +109,9 @@ pub(super) async fn compact(
     agent.compact(input, events).await
 }
 
-pub(super) async fn answer(
+pub(crate) async fn answer(
     harness: &dyn Harness,
-    ctx: &super::ResumeCtx,
+    ctx: &crate::local::turns::answer::ResumeCtx,
     prompt: &WirePrompt,
     answer: &PromptAnswer,
 ) -> Result<ResumeAction> {
@@ -124,7 +126,7 @@ pub(super) async fn answer(
     agent.answer(&session, prompt, answer).await
 }
 
-pub(super) async fn interrupt(
+pub(crate) async fn interrupt(
     harness: &dyn Harness,
     session_id: &str,
     native_session_id: Option<&str>,
@@ -134,7 +136,7 @@ pub(super) async fn interrupt(
     Some(agent.interrupt(session_id, native_session_id, steers).await)
 }
 
-pub(super) async fn compact_ready(
+pub(crate) async fn compact_ready(
     harness: &dyn Harness,
     session_id: &str,
     model: Option<&str>,
@@ -171,7 +173,7 @@ pub(crate) async fn configure(
         .await
 }
 
-pub(super) fn native_sessions(harness: &str) -> Result<Vec<String>> {
+pub(crate) fn native_sessions(harness: &str) -> Result<Vec<String>> {
     let store = Store::open()?;
     let mut ids = Vec::new();
     for (id, _) in store.list_chat_session_project_ids()? {
@@ -203,7 +205,7 @@ pub(crate) fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harn
     crate::local::harness::resolve(id, launch)
 }
 
-pub(super) fn reconcile_interrupted(
+pub(crate) fn reconcile_interrupted(
     session_id: &str,
     message_id: &str,
     reconcile: Reconcile,
@@ -228,7 +230,7 @@ pub(super) fn reconcile_interrupted(
 fn orx_tools(host: &ChatHost, session_id: &str) -> OrxTools {
     let mcp = host
         .up_port()
-        .and_then(|port| super::delegation::mcp_server(session_id, port).ok())
+        .and_then(|port| crate::local::chat::delegation::mcp_server(session_id, port).ok())
         .map(|server| OrxMcp {
             command: server.command,
             args: server.args.iter().map(ToString::to_string).collect(),
@@ -237,7 +239,7 @@ fn orx_tools(host: &ChatHost, session_id: &str) -> OrxTools {
                 .iter()
                 .map(|(name, value)| (name.to_string(), value.clone()))
                 .collect(),
-            tool_timeout_secs: super::delegation::TOOL_TIMEOUT_SECONDS,
+            tool_timeout_secs: crate::local::chat::delegation::TOOL_TIMEOUT_SECONDS,
         });
     OrxTools {
         mcp,
@@ -366,7 +368,12 @@ impl SessionEvents for ChatEvents {
 
     fn prepare_command(&self, command: &mut tokio::process::Command) -> Result<()> {
         let up_port = self.host.upgrade().and_then(|host| host.up_port());
-        super::set_chat_session_env(command, &self.session_id, &self.harness, up_port)
+        crate::local::turns::env::set_chat_session_env(
+            command,
+            &self.session_id,
+            &self.harness,
+            up_port,
+        )
     }
 
     async fn playbook(&self, skills_dir: Option<&'static str>) -> Result<(PathBuf, String)> {
@@ -396,7 +403,7 @@ impl SessionEvents for ChatEvents {
     }
 
     fn agent_token(&self) -> String {
-        super::delegation::agent_token(&self.session_id)
+        crate::local::chat::delegation::agent_token(&self.session_id)
     }
 
     fn delegated(&self) -> bool {
@@ -640,7 +647,7 @@ impl SessionEvents for ChatEvents {
         let session = store
             .get_chat_session(&self.session_id)?
             .ok_or_else(|| anyhow!("chat {} is gone", self.session_id))?;
-        Ok(super::handoff::position_for(&store, &session)?.switched)
+        Ok(crate::local::turns::handoff::position_for(&store, &session)?.switched)
     }
 
     fn invocation_models(&self, since: i64) -> Result<Vec<String>> {
@@ -676,11 +683,12 @@ impl SessionEvents for ChatEvents {
     }
 
     async fn reserve(&self) -> Result<Box<dyn Send>> {
-        let guard = super::TurnGuard::claim(&self.host()?, &self.session_id, None)
-            .await
-            .ok_or_else(|| {
-                anyhow!("Chat is busy; try changing the option again after the turn finishes")
-            })?;
+        let guard =
+            crate::local::turns::slot::TurnGuard::claim(&self.host()?, &self.session_id, None)
+                .await
+                .ok_or_else(|| {
+                    anyhow!("Chat is busy; try changing the option again after the turn finishes")
+                })?;
         Ok(Box::new(guard))
     }
 }
@@ -692,7 +700,7 @@ impl ChatEvents {
             store.get_chat_session(&self.session_id),
         ) {
             host.emit(crate::ui_event::UiEvent::ChatSession {
-                session: super::session_json(&session, busy),
+                session: crate::local::chat::session_json(&session, busy),
             });
         }
     }

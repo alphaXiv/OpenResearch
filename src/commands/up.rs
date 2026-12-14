@@ -161,7 +161,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         eprintln!("orx up: agents started now will not survive a restart: {error:#}");
     }
     let token = lineage.token.clone();
-    local::chat::set_up_auth_token(token.clone());
+    local::turns::env::set_up_auth_token(token.clone());
     local::chat::delegation::set_agent_key(lineage.agent_key);
     let remote_auth = persistent_host.then(|| RemoteAuth::new(&token));
     let clock: Arc<dyn system::clock::Clock> = Arc::new(system::clock::SystemClock::new());
@@ -261,7 +261,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     if let Err(error) = recovered.await {
         eprintln!("orx up: recovering interrupted project moves stopped: {error}");
     }
-    local::chat::adopt_kept_work(&state.chat, reachable).await?;
+    local::turns::adoption::adopt_kept_work(&state.chat, reachable).await?;
     state.chat.resume_quit_turns().await;
     {
         let chat = state.chat.clone();
@@ -304,12 +304,12 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.chat.subscribe(),
         engine.bus.subscribe(),
     ));
-    tokio::spawn(local::chat::keep_turn_leases(
+    tokio::spawn(local::turns::slot::keep_turn_leases(
         state.chat.clone(),
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
-    tokio::spawn(local::chat::watch_run_notices(
+    tokio::spawn(local::chat::run_notices::watch_run_notices(
         state.chat.clone(),
         engine.bus.subscribe(),
         state.data_dir_move_in_progress.clone(),
@@ -512,7 +512,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     state.terminals.shutdown().await;
     if !hand_off {
         crate::local::harness::shutdown().await;
-        local::chat::stop_kept(|_| true, "orx up stopped").await;
+        local::turns::adoption::stop_kept(|_| true, "orx up stopped").await;
     }
     state.chat.release_turn_leases();
     if let Some(server) = control_server {
@@ -4066,7 +4066,7 @@ async fn delete_project_inner(
             crate::local::harness::api::EndReason::Deleted,
         )
         .await;
-        local::chat::cleanup_session_transcript_artifacts(&session.id);
+        local::turns::targets::cleanup_session_transcript_artifacts(&session.id);
         local::chat::cleanup_session_worktree(&project, &session.id);
     }
     let _ = std::fs::remove_dir(local::git::worktrees_root(&id));
@@ -7407,7 +7407,7 @@ async fn move_data_dir(
 
     let chat = state.chat.clone();
     chat.shutdown_harnesses().await;
-    local::chat::stop_kept(
+    local::turns::adoption::stop_kept(
         |owner| !matches!(owner, Some(crate::keep::Owner::Terminal { .. })),
         "the data directory moved",
     )
@@ -12974,7 +12974,7 @@ impl command::Command for SetChatConfiguration {
         let session = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        local::chat::bridge::configure(&state.chat, &session, &input.option_id, &input.value)
+        local::turns::sink::configure(&state.chat, &session, &input.option_id, &input.value)
             .await
             .map_err(bad_request)?;
         let session = Store::open()?.get_chat_session(&id)?;
@@ -13221,7 +13221,7 @@ impl command::Command for ChatSubagent {
                 local::harness::api::find_part_mut(&mut message.parts, &query.part_id)
             })
             .ok_or_else(|| not_found("subagent"))?;
-        Ok(local::chat::subagent::snapshot(&session, spawn)?)
+        Ok(local::turns::subagent::snapshot(&session, spawn)?)
     }
 }
 
@@ -13259,7 +13259,7 @@ impl command::Command for CitedChatMessage {
         let store = Store::open()?;
         let message = local::chat::delegation::cited_message(&store, &cited)?
             .ok_or_else(|| not_found("message"))?;
-        let source = local::chat::stored_to_wire(&message)
+        let source = local::turns::stored_to_wire(&message)
             .parts
             .into_iter()
             .find_map(|part| part.orx);
@@ -13382,7 +13382,7 @@ struct SendChatReq {
     plan_mode: Option<bool>,
     reasoning_level: Option<String>,
     #[serde(default)]
-    images: Vec<local::chat::ImageAttachment>,
+    images: Vec<local::chat::attachments::ImageAttachment>,
     #[serde(default)]
     annotations: Vec<local::harness::api::TextAnnotation>,
     mode: Option<SendMode>,
@@ -13577,7 +13577,7 @@ async fn submit_chat_message(
     if text.is_empty() && req.images.is_empty() && annotations.is_empty() {
         return Err(bad_request("text is required"));
     }
-    let overrides = local::chat::TurnOverrides {
+    let overrides = local::turns::ctx::TurnOverrides {
         clear_model: req.model == Some(None),
         model: req.model.flatten(),
         service_tier: req.service_tier,
@@ -13596,7 +13596,7 @@ async fn submit_chat_message(
     };
     let (response, capture_message) = if let Some(mut agent) = takeover {
         check_agent(&agent)?;
-        local::chat::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
+        local::chat::switch::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
         let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
         agent.model = local::harness::selected_model(
             &catalog,
@@ -13816,8 +13816,8 @@ impl command::Command for ForkChatTurn {
             None
         };
         let kind = edit_text
-            .map(local::chat::ForkKind::Edit)
-            .unwrap_or(local::chat::ForkKind::Retry);
+            .map(local::chat::forks::ForkKind::Edit)
+            .unwrap_or(local::chat::forks::ForkKind::Retry);
         let started = state
             .chat
             .fork_turn(&id, &req.message_id, kind)
@@ -13873,11 +13873,14 @@ async fn chat_attachment(
     method: Method,
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
-    if !local::chat::stays_in_attachments_dir(&name) {
+    if !local::chat::attachments::stays_in_attachments_dir(&name) {
         return Err(bad_request("invalid attachment name"));
     }
     let (type_path, file) = tokio::task::spawn_blocking(move || {
-        let path = local::chat::attachment_path(&local::chat::attachments_dir()?, &name);
+        let path = local::chat::attachments::attachment_path(
+            &local::chat::attachments::attachments_dir()?,
+            &name,
+        );
         let file = std::fs::File::open(&path).map_err(|_| not_found("attachment"))?;
         let metadata = file.metadata().map_err(|_| not_found("attachment"))?;
         if !metadata.is_file() {
@@ -13985,7 +13988,7 @@ impl command::Command for StopAndArchiveChat {
                 ));
             }
             chat.interrupt(&id).await?;
-            let mut guard = local::chat::TurnGuard::claim(&chat, &id, None)
+            let mut guard = local::turns::slot::TurnGuard::claim(&chat, &id, None)
                 .await
                 .ok_or_else(|| {
                     ApiError(
@@ -14183,11 +14186,11 @@ impl command::Command for SteerQueuedChat {
         reject_if_stopping(&state)?;
         reject_if_moving(&state)?;
         match state.chat.steer_queued(&id, &item_id).await? {
-            local::chat::SteerQueuedOutcome::Steered => Ok(QueueSteered {
+            local::chat::queue::SteerQueuedOutcome::Steered => Ok(QueueSteered {
                 ok: true,
                 steered: true,
             }),
-            local::chat::SteerQueuedOutcome::Conflict(reason) => {
+            local::chat::queue::SteerQueuedOutcome::Conflict(reason) => {
                 Err(ApiError(StatusCode::CONFLICT, reason.into()))
             }
         }

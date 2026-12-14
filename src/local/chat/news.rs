@@ -6,8 +6,11 @@ use super::delegation::{
     answer, asks_agents, inline, message_ref, message_text, pending_prompt, question_body,
     question_text, PendingPrompt,
 };
-use super::{stored_to_wire, ChatHost, TurnGuard, TurnState, TurnSubmission, ORX_MESSAGE_PREFIX};
+use super::ORX_MESSAGE_PREFIX;
+use crate::local::chat::{ChatHost, TurnSubmission};
 use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource};
+use crate::local::turns::slot::{TurnGuard, TurnState};
+use crate::local::turns::stored_to_wire;
 use store::{ReadyChatSubscription, Store, ToldEvent};
 use system::error::Result;
 
@@ -337,7 +340,7 @@ async fn deliver_session_news(
     deliver_claimed_news(chat, session_id, items, guard).await
 }
 
-pub(super) async fn deliver_news(
+pub(crate) async fn deliver_news(
     chat: &Arc<ChatHost>,
     store: Store,
     data_dir_move_in_progress: Option<&Arc<AtomicBool>>,

@@ -1,12 +1,14 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use super::{session_json, ChatHost, TurnGuard, TurnOverrides, TurnState, ORX_MESSAGE_PREFIX};
+use super::ORX_MESSAGE_PREFIX;
+use crate::local::chat::{session_json, ChatHost};
 use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource};
 use crate::local::projects;
+use crate::local::turns::ctx::TurnOverrides;
+use crate::local::turns::slot::{TurnGuard, TurnState};
 use crate::ui_event::UiEvent;
-use store::LocalProject;
-use store::Store;
+use store::{LocalProject, Store};
 use system::error::{anyhow, Result};
 
 pub type ProjectChangeGuard = Box<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;

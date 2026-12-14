@@ -61,7 +61,7 @@ fn print_compact_summary(path: &std::path::Path, total_bytes: u64, preview: &str
 }
 
 pub async fn run(args: crate::LogsArgs) -> Result<()> {
-    crate::local::chat::record_chat_target("runs", &args.run_id);
+    crate::local::turns::targets::record_chat_target("runs", &args.run_id);
     let client = ApiClient::discover().await?;
     if args.follow {
         return client.logs(&args.run_id).await;
