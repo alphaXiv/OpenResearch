@@ -10,7 +10,7 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::sync::mpsc;
 
 use super::{apply_resize, close_socket, send_terminal_error, AppState, DEFAULT_PTY_SIZE};
-use crate::keep::{
+use remote::keep::{
     self, Exit, Io, Keep, Kept, KeptHandle, KeptStdin, KeptStdout, Liveness, Owner, Record, Retain,
 };
 use store::Store;

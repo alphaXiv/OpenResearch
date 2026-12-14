@@ -3646,6 +3646,7 @@ dependencies = [
  "hyper-util",
  "libc",
  "orx-host-proto",
+ "orx-keep",
  "reqwest",
  "rusqlite",
  "schemars 1.2.2",

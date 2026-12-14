@@ -137,7 +137,7 @@ impl Agent for Antigravity {
             Ok(()) => Ok(TurnOutcome::Completed),
             Err(error) => {
                 host().stop(&session_id).await;
-                if !prompted && !crate::keep::handing_off() {
+                if !prompted && !remote::keep::handing_off() {
                     ctx.sink.release_steers();
                 }
                 Err(TurnFailure::adapter(error, ctx.sink.delivery()))

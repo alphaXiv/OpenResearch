@@ -231,7 +231,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         terminals: Arc::default(),
         swarm_coordinator: local::swarm::SwarmCoordinatorHandle::new(),
     };
-    state.terminals.adopt(crate::keep::entries()?).await;
+    state.terminals.adopt(remote::keep::entries()?).await;
     if let Err(error) = state.remote_sessions.restore().await {
         eprintln!("orx up: {error:#}");
     }
@@ -597,7 +597,7 @@ struct Lineage {
 
 impl Lineage {
     fn path() -> std::path::PathBuf {
-        crate::keep::root().join("lineage.json")
+        remote::keep::root().join("lineage.json")
     }
 
     fn fresh(port: u16) -> Self {
@@ -610,8 +610,8 @@ impl Lineage {
     }
 
     fn inherited() -> Result<Option<Self>> {
-        use crate::keep::{Liveness, Owner, Record};
-        let survives = crate::keep::entries()?.into_iter().any(|entry| {
+        use remote::keep::{Liveness, Owner, Record};
+        let survives = remote::keep::entries()?.into_iter().any(|entry| {
             entry.liveness != Liveness::Dead
                 && matches!(
                     entry.owner,
@@ -649,7 +649,7 @@ impl Lineage {
 
     fn record(&self) -> Result<()> {
         let path = Self::path();
-        let dir = crate::keep::root();
+        let dir = remote::keep::root();
         std::fs::create_dir_all(&dir)
             .map_err(|error| anyhow!("Could not create {}: {error}", dir.display()))?;
         #[cfg(unix)]
@@ -7402,7 +7402,7 @@ async fn move_data_dir(
         ));
     }
 
-    let entries = match crate::keep::entries() {
+    let entries = match remote::keep::entries() {
         Ok(entries) => entries,
         Err(error) => {
             release_move_claim(&move_token);
@@ -7413,7 +7413,7 @@ async fn move_data_dir(
     let terminals = entries
         .into_iter()
         .filter(|entry| {
-            use crate::keep::{Liveness, Owner, Record};
+            use remote::keep::{Liveness, Owner, Record};
             entry.liveness != Liveness::Dead
                 && matches!(
                     entry.owner,
@@ -7473,7 +7473,7 @@ async fn move_data_dir(
     let chat = state.chat.clone();
     chat.shutdown_harnesses().await;
     local::turns::adoption::stop_kept(
-        |owner| !matches!(owner, Some(crate::keep::Owner::Terminal { .. })),
+        |owner| !matches!(owner, Some(remote::keep::Owner::Terminal { .. })),
         "the data directory moved",
     )
     .await;

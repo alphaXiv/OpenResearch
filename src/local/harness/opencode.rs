@@ -373,7 +373,7 @@ impl Ctx<'_> {
 
     fn checkpoint(
         &mut self,
-        keeper: &crate::keep::KeptHandle,
+        keeper: &remote::keep::KeptHandle,
         state: &impl serde::Serialize,
     ) -> Result<()> {
         let state = serde_json::to_value(state)?;

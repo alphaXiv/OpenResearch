@@ -81,7 +81,7 @@ impl Drop for PendingGuard {
                 return;
             }
         }
-        if crate::keep::handing_off() {
+        if remote::keep::handing_off() {
             return;
         }
         if let Ok(Some(msg)) = mark_prompt_resolved(

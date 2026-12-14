@@ -378,7 +378,7 @@ async fn keeper_program() -> Result<PathBuf> {
             }
         }
         let resolving = root.clone();
-        match tokio::task::spawn_blocking(move || remote::transport::local_binary(&resolving)).await
+        match tokio::task::spawn_blocking(move || crate::transport::local_binary(&resolving)).await
         {
             Ok(Ok(host)) => {
                 *RESOLVED.lock().unwrap() = Some((root, host.clone()));

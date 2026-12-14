@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex, Notify};
 
-use crate::keep::{self, KeptHandle, KeptLines, KeptStdin};
 use crate::local::agent_lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::local::harness::api::{
     BackgroundTasks, HeldReply, OrxTools, SessionEvents, SteerMessage,
@@ -20,6 +19,7 @@ use crate::local::harness::claude::{
 };
 use crate::local::harness::{HarnessAuthState, PermissionMode, SetupFailure};
 use crate::local::native_store::NativeStore;
+use remote::keep::{self, KeptHandle, KeptLines, KeptStdin};
 use system::error::{anyhow, Result};
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);

@@ -5,7 +5,6 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::keep::KeptHandle;
 use crate::local::harness::api::{
     CompactInput, ContextUsage, DeliveryState, FlushDue, InterruptOutcome, NativeUsage, OrxMcp,
     OrxTools, PromptAnswer, PromptAnswers, Reconcile, SessionRef, SteerMessage, SteerSource,
@@ -18,6 +17,7 @@ use crate::local::harness::{
 use crate::local::turns::ctx::TurnCtx;
 use crate::local::turns::steer::SteerReceiver;
 use crate::local::turns::{stored_to_wire, Turns};
+use remote::keep::KeptHandle;
 use store::{Store, StoredChatMessage, TokenUsage};
 use system::error::{anyhow, Error, Result};
 

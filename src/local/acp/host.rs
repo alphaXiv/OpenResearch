@@ -390,7 +390,7 @@ impl Client {
     }
 
     pub fn end_turn(&self) {
-        if crate::keep::handing_off() {
+        if remote::keep::handing_off() {
             return;
         }
         self.wire
@@ -543,7 +543,7 @@ impl Client {
     }
 
     pub(crate) async fn end(&self, stop: Stop) -> String {
-        if crate::keep::handing_off() {
+        if remote::keep::handing_off() {
             self.wire.keeper.detach();
             return format!("orx restarted while {} was working.", self.launch.name);
         }
@@ -578,7 +578,7 @@ async fn closed_reason(mut closed: tokio::sync::watch::Receiver<Option<String>>)
 
 impl Drop for Client {
     fn drop(&mut self) {
-        if !crate::keep::handing_off() {
+        if !remote::keep::handing_off() {
             self.io.cancel_permissions();
         }
         self.stop.lock().unwrap().take();
@@ -668,13 +668,13 @@ impl Host {
         }
         let definition: Definition = serde_json::from_value(adoption.state["definition"].clone())?;
         let cwd: std::path::PathBuf = serde_json::from_value(adoption.state["cwd"].clone())?;
-        let owner = crate::keep::Owner::Agent {
+        let owner = remote::keep::Owner::Agent {
             harness: definition.id.clone(),
             session_id: adoption.session_id.clone(),
             state: adoption.state,
         }
         .to_value();
-        let kept = crate::keep::attach(&adoption.keep_id).await?;
+        let kept = remote::keep::attach(&adoption.keep_id).await?;
         let offset = adoption.resume_at.unwrap_or_else(|| kept.handle().start());
         let client = connect(
             &definition,
@@ -850,12 +850,12 @@ pub(super) async fn spawn(
     events.prepare_command(&mut command)?;
     let owner = owner(definition, cwd, session_id, skills);
     let stderr = StderrLog::at(stderr_path(definition, session_id), false);
-    let kept = crate::keep::spawn(crate::keep::Keep {
+    let kept = remote::keep::spawn(remote::keep::Keep {
         command: command.as_std(),
-        io: crate::keep::Io::Pipes {
+        io: remote::keep::Io::Pipes {
             stderr: Some(stderr.path.clone()),
         },
-        retain: crate::keep::LOSSLESS,
+        retain: remote::keep::LOSSLESS,
         owner: owner.clone(),
     })
     .await
@@ -887,7 +887,7 @@ pub(super) async fn spawn_here(
         uuid::Uuid::new_v4().simple()
     ));
     let stderr = StderrLog::at(path, true);
-    let kept = crate::keep::spawn_here(&mut command, Some(&stderr.path))
+    let kept = remote::keep::spawn_here(&mut command, Some(&stderr.path))
         .map_err(|error| start_error(definition, &executable, error))?;
     let owner = owner(definition, cwd, session_id, None);
     connect(definition, cwd, session_id, None, kept, owner, None, stderr).await
@@ -957,7 +957,7 @@ impl Drop for StderrLog {
 }
 
 fn owner(definition: &Definition, cwd: &Path, session_id: &str, skills: Option<u64>) -> Value {
-    crate::keep::Owner::Agent {
+    remote::keep::Owner::Agent {
         harness: definition.id.clone(),
         session_id: session_id.to_owned(),
         state: json!({"definition": definition, "cwd": cwd, "alphaxiv_signed_in": account::alphaxiv::signed_in(), "skills": skills, "id_base": 0}),
@@ -1006,7 +1006,7 @@ async fn connect(
     cwd: &Path,
     session_id: &str,
     events: Option<Arc<dyn SessionEvents>>,
-    kept: crate::keep::Kept,
+    kept: remote::keep::Kept,
     owner: Value,
     resume_at: Option<u64>,
     stderr: StderrLog,
@@ -1223,7 +1223,7 @@ async fn connect(
                     if !requests.emit(Event::Permission {
                         id: id.clone(),
                         request: request.params,
-                    }) && !crate::keep::handing_off()
+                    }) && !remote::keep::handing_off()
                     {
                         if let Some(pending) = requests.permissions.lock().unwrap().remove(&id) {
                             let _ = pending
@@ -1308,7 +1308,7 @@ async fn connect(
             Some(error) => format!("{} {error}.", launch.name),
             None => format!("{} was stopped.", launch.name),
         }));
-        if crate::keep::handing_off() {
+        if remote::keep::handing_off() {
             task_wire.keeper.detach();
             task_wire.gate.close();
             task_io.events.lock().unwrap().take();
@@ -1317,7 +1317,7 @@ async fn connect(
         task_io.cancel_permissions();
         task_io.events.lock().unwrap().take();
         if spare_detached && cfg!(unix) {
-            task_wire.keeper.signal(crate::keep::Signal::Kill);
+            task_wire.keeper.signal(remote::keep::Signal::Kill);
             let _ =
                 tokio::time::timeout(std::time::Duration::from_secs(5), task_wire.keeper.wait())
                     .await;
@@ -1327,7 +1327,7 @@ async fn connect(
             .stop(std::time::Duration::from_secs(5))
             .await
         {
-            Some(exit) => crate::keep::describe_exit(&exit),
+            Some(exit) => remote::keep::describe_exit(&exit),
             None => "still running 5 seconds after it was stopped".to_owned(),
         };
         task_wire.gate.close();

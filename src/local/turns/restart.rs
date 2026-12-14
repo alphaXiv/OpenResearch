@@ -55,8 +55,8 @@ impl Turns {
         adoption::stop_kept(
             |owner| match owner {
                 Some(
-                    crate::keep::Owner::Agent { session_id, .. }
-                    | crate::keep::Owner::AgentCommand { session_id, .. },
+                    remote::keep::Owner::Agent { session_id, .. }
+                    | remote::keep::Owner::AgentCommand { session_id, .. },
                 ) => stopped.contains(session_id),
                 _ => false,
             },
@@ -64,7 +64,7 @@ impl Turns {
         )
         .await;
 
-        crate::keep::hand_off();
+        remote::keep::hand_off();
         for state in self.slots.lock().await.drain().map(|(_, state)| state) {
             if let TurnState::Active(active) = state {
                 active.handle.abort();

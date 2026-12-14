@@ -21,7 +21,6 @@ use super::{
     CompactOutcome, Harness, OneShot, OneShotQuality, OneShotReply, OneShotUsage, ResumeAction,
     TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS,
 };
-use crate::keep::KeptHandle;
 pub(crate) use crate::local::claude::{host, AuthSnapshot};
 use crate::local::claude::{
     started_command, starts_segment, steer_uuid, SpawnConfig, SpawnSpec, TurnEvent,
@@ -37,6 +36,7 @@ use crate::local::native_store::{self, NativeStore};
 use crate::local::usage::{
     remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered,
 };
+use remote::keep::KeptHandle;
 use std::sync::Arc;
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
@@ -2736,7 +2736,7 @@ struct Progress {
 
 fn checkpoint(
     ctx: &mut Turn<'_>,
-    keeper: &crate::keep::KeptHandle,
+    keeper: &remote::keep::KeptHandle,
     applied: u64,
     progress: &Progress,
 ) {

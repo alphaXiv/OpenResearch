@@ -20,7 +20,6 @@ use super::{
     Adoption, CompactOutcome, Harness, OneShot, OneShotQuality, OneShotReply, ResumeAction,
     TurnFailure, TurnOutcome, TurnResult, TURN_WATCHDOG,
 };
-use crate::keep::KeptHandle;
 use crate::local::harness::api::{
     find_part_mut, Agent, AgentCaps, AgentSpec, CompactInput, DeliveryState, DetectInput,
     EndReason, InterruptOutcome, MessagePhase, PromptAnswer, SessionEvents, SessionRef,
@@ -28,6 +27,7 @@ use crate::local::harness::api::{
 };
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::PLAYBOOK_REL;
+use remote::keep::KeptHandle;
 use std::sync::Arc;
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
@@ -779,7 +779,7 @@ impl Turn<'_> {
 async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (mut child, mut state, mut offset) = if let Some(resume) = &ctx.resume {
         (
-            crate::keep::attach(&resume.keep_id).await?,
+            remote::keep::attach(&resume.keep_id).await?,
             serde_json::from_value::<TurnState>(resume.state.clone())?,
             resume.offset,
         )
@@ -866,13 +866,13 @@ async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
         ctx.events.prepare_command(&mut cmd)?;
 
         ctx.sink.persist_delivery(DeliveryState::Unknown)?;
-        let mut child = crate::keep::spawn(crate::keep::Keep {
+        let mut child = remote::keep::spawn(remote::keep::Keep {
             command: cmd.as_std(),
-            io: crate::keep::Io::Pipes {
+            io: remote::keep::Io::Pipes {
                 stderr: Some(log_path.clone()),
             },
-            retain: crate::keep::LOSSLESS,
-            owner: crate::keep::Owner::Agent {
+            retain: remote::keep::LOSSLESS,
+            owner: remote::keep::Owner::Agent {
                 harness: "cursor".into(),
                 session_id: ctx.session_id.clone(),
                 state: serde_json::json!({"per_turn":true}),

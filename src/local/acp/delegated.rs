@@ -52,7 +52,7 @@ impl Output {
 
 struct Terminal {
     output: Arc<Mutex<Output>>,
-    keeper: crate::keep::KeptHandle,
+    keeper: remote::keep::KeptHandle,
     exit: watch::Receiver<Option<TerminalExitStatus>>,
 }
 
@@ -77,7 +77,7 @@ impl Terminal {
     async fn release(&self) -> Result<()> {
         let retired = self
             .keeper
-            .set_owner(&crate::keep::Owner::Unknown.to_value());
+            .set_owner(&remote::keep::Owner::Unknown.to_value());
         self.kill().await?;
         retired
     }
@@ -247,13 +247,13 @@ impl Delegated {
             .as_ref()
             .map(|(session, harness, _)| (session.clone(), harness.clone()))
             .unwrap_or_else(|| ("one-shot".into(), "acp".into()));
-        let kept = crate::keep::spawn(crate::keep::Keep {
+        let kept = remote::keep::spawn(remote::keep::Keep {
             command: command.as_std(),
-            io: crate::keep::Io::Merged,
-            retain: crate::keep::Retain::Tail {
+            io: remote::keep::Io::Merged,
+            retain: remote::keep::Retain::Tail {
                 bytes: limit.max(1) as u64,
             },
-            owner: crate::keep::Owner::AgentCommand {
+            owner: remote::keep::Owner::AgentCommand {
                 harness,
                 session_id,
                 command_id: id.clone(),
@@ -268,12 +268,12 @@ impl Delegated {
 
     pub async fn adopt(&self, keep_id: &str, id: String, state: Value) -> Result<()> {
         let limit: usize = serde_json::from_value(state["limit"].clone())?;
-        let kept = crate::keep::attach(keep_id).await?;
+        let kept = remote::keep::attach(keep_id).await?;
         self.register(id, kept, limit);
         Ok(())
     }
 
-    fn register(&self, id: String, mut kept: crate::keep::Kept, limit: usize) {
+    fn register(&self, id: String, mut kept: remote::keep::Kept, limit: usize) {
         let keeper = kept.handle();
         keeper.close_stdin();
         let output = Arc::new(Mutex::new(Output {
@@ -314,7 +314,7 @@ impl Delegated {
     }
 
     pub async fn shutdown(&self) {
-        if crate::keep::handing_off() {
+        if remote::keep::handing_off() {
             return;
         }
         let terminals = std::mem::take(&mut *self.terminals.lock().unwrap());

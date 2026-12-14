@@ -54,7 +54,7 @@ impl remote::gateway::Hooks for Orx {
     }
 
     fn handing_off(&self) -> bool {
-        crate::keep::handing_off()
+        remote::keep::handing_off()
     }
 
     fn alphaxiv_access(&self) -> BoxFuture<'static, Result<Option<serde_json::Value>>> {

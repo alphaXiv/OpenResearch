@@ -8,7 +8,7 @@ use tokio::sync::Mutex;
 
 use std::sync::Arc;
 
-use crate::keep::KeptHandle;
+use remote::keep::KeptHandle;
 
 use crate::local::harness::api::{InterruptOutcome, OrxTools, SessionEvents};
 use crate::local::harness::PermissionMode;
@@ -463,7 +463,7 @@ impl Resident {
     }
 
     fn owner(&self, session_id: &str) -> Result<Value> {
-        Ok(crate::keep::Owner::Agent {
+        Ok(remote::keep::Owner::Agent {
             harness: HARNESS.into(),
             session_id: session_id.into(),
             state: serde_json::to_value(self)?,
@@ -552,7 +552,7 @@ async fn spawn_agent(
             .env("OPENCODE_DISABLE_PROJECT_CONFIG", "1")
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1");
     }
-    let owner = crate::keep::Owner::Agent {
+    let owner = remote::keep::Owner::Agent {
         harness: HARNESS.into(),
         session_id: session_id.into(),
         state: Value::Null,
@@ -1325,7 +1325,7 @@ impl AgentHost {
         let resident: Resident = serde_json::from_value(adoption.state).map_err(|error| {
             anyhow!("The OpenCode server kept for chat {session_id} has no usable record: {error}")
         })?;
-        let mut kept = crate::keep::attach(&adoption.keep_id).await?;
+        let mut kept = remote::keep::attach(&adoption.keep_id).await?;
         drop(kept.take_stdout());
         let keeper = kept.handle();
         let mut endpoint = resident.endpoint()?;

@@ -6,12 +6,12 @@ use futures::{FutureExt, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 
 use super::*;
-use crate::keep::KeptHandle;
 use crate::local::harness::api::{
     next_steer, upsert_preserving_children, PromptAnswers, Resume, UsageSample,
 };
 use crate::local::harness::SteerMessage;
 use crate::local::opencode::{steer_inbox_id, AgentEndpoint};
+use remote::keep::KeptHandle;
 use system::error::Context;
 
 async fn get(endpoint: &AgentEndpoint, path: &str) -> Result<Value> {
@@ -209,7 +209,7 @@ pub(super) async fn run_turn(
     turn.reconcile(ctx).await?;
     let ended = admission.is_err() && turn.idle().await?;
     let outcome = turn.follow(ctx, events, answered, ended, admission).await;
-    if outcome.is_err() && !crate::keep::handing_off() {
+    if outcome.is_err() && !remote::keep::handing_off() {
         let _ = turn.settle_steers(ctx).await;
     }
     outcome
@@ -271,7 +271,7 @@ pub(super) async fn resume_turn(ctx: &mut Ctx<'_>, resume: Resume) -> Result<()>
     turn.delivered = turn.holds_prompt(&projection)?;
     let ended = turn.idle().await? && !turn.settle_steers(ctx).await?;
     let outcome = turn.follow(ctx, events, answered, ended, Ok(())).await;
-    if outcome.is_err() && !crate::keep::handing_off() {
+    if outcome.is_err() && !remote::keep::handing_off() {
         let _ = turn.settle_steers(ctx).await;
     }
     outcome

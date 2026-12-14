@@ -15,7 +15,7 @@ use super::{
     Adoption, CompactOutcome, HarnessAuthState, HarnessInfo, OneShot, OneShotReply, PermissionMode,
     ResumeAction, TurnResult,
 };
-use crate::keep::KeptHandle;
+use remote::keep::KeptHandle;
 use system::error::{Error, Result};
 
 pub fn find_part_mut<'a>(parts: &'a mut [WirePart], id: &str) -> Option<&'a mut WirePart> {

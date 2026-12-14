@@ -4,7 +4,6 @@ use std::sync::{Arc, Weak};
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::keep::KeptHandle;
 use crate::local::chat::ChatHost;
 use crate::local::harness::api::{
     NativeConfiguration, OrxDisplay, PermissionDecision, SessionEvents, UsageEvent, WirePart,
@@ -12,6 +11,7 @@ use crate::local::harness::api::{
 use crate::local::harness::{HarnessAuthState, PermissionMode};
 use crate::local::turns::sink::record_unowned;
 use crate::ui_event::UiEvent;
+use remote::keep::KeptHandle;
 use store::{InvocationIdentity, LocalProject, Store};
 use system::error::{anyhow, Result};
 

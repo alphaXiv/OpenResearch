@@ -5,7 +5,6 @@ mod config;
 mod editors;
 mod engine;
 mod folder_picker;
-mod keep;
 #[allow(dead_code)]
 mod local;
 mod plane;

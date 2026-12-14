@@ -1,5 +1,6 @@
 pub mod gateway;
 pub mod host;
+pub mod keep;
 pub mod ssh;
 pub mod transport;
 
