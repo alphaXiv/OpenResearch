@@ -6,9 +6,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
+use std::sync::Arc;
+
 use crate::keep::KeptHandle;
 
 use crate::local::git;
+use crate::local::harness::api::{InterruptOutcome, OrxTools, SessionEvents};
 use crate::local::harness::PermissionMode;
 use crate::local::native_store::{self, NativeStore};
 use store::LocalProject;
@@ -79,7 +82,7 @@ pub fn agent_log_path() -> PathBuf {
 fn opencode_config_json(
     model: Option<&str>,
     instructions: &str,
-    mcp: Option<&crate::local::chat::delegation::McpServer>,
+    tools: &OrxTools,
 ) -> Result<String> {
     let mut cfg = json!({
         "$schema": "https://opencode.ai/config.json",
@@ -104,21 +107,21 @@ fn opencode_config_json(
         cfg["model"] = json!(model);
     }
     cfg["permission"]["orx_alphaxiv_*"] = json!("allow");
-    for tool in crate::commands::alphaxiv_mcp::WRITE_TOOLS {
+    for tool in &tools.alphaxiv_write_tools {
         cfg["permission"][format!("orx_alphaxiv_{tool}")] = json!("ask");
     }
-    if let Some(server) = mcp {
+    if let Some(server) = &tools.mcp {
         let environment: serde_json::Map<String, Value> = server
             .env
             .iter()
-            .map(|(name, _)| (name.to_string(), json!(format!("{{env:{name}}}"))))
+            .map(|(name, _)| (name.clone(), json!(format!("{{env:{name}}}"))))
             .collect();
         cfg["mcp"]["orx"] = json!({
             "type": "local",
-            "command": [server.command.as_str(), server.args[0]],
+            "command": [server.command.as_str(), server.args[0].as_str()],
             "environment": environment,
             "enabled": true,
-            "timeout": crate::local::chat::delegation::TOOL_TIMEOUT_SECONDS * 1000,
+            "timeout": server.tool_timeout_secs * 1000,
         });
         cfg["permission"]["task"] = json!("deny");
     }
@@ -382,18 +385,14 @@ pub fn ensure_playbook(
     Ok((workdir, playbook))
 }
 
-fn write_agent_files(
-    project: &LocalProject,
+async fn write_agent_files(
     model: Option<&str>,
-    session_id: &str,
-    up_port: Option<u16>,
+    launch: &Launch,
 ) -> Result<(PathBuf, Option<PathBuf>)> {
     use crate::local::harness::Harness;
     let skills_dir = crate::local::harness::opencode::OpenCode.session_skills_dir();
-    let (repo, playbook) = ensure_playbook(project, session_id, skills_dir)?;
-    let mcp = up_port
-        .map(|port| crate::local::chat::delegation::mcp_server(session_id, port))
-        .transpose()?;
+    let (repo, _) = launch.events.playbook(skills_dir).await?;
+    let playbook = repo.join(PLAYBOOK_REL);
     let config_override = if git::is_tracked(&repo, "opencode.json") {
         let path = repo
             .join(".openresearch")
@@ -401,19 +400,26 @@ fn write_agent_files(
             .join("opencode.json");
         std::fs::write(
             &path,
-            opencode_config_json(model, &playbook.to_string_lossy(), mcp.as_ref())?,
+            opencode_config_json(model, &playbook.to_string_lossy(), &launch.tools)?,
         )
         .map_err(|e| anyhow!("Could not write {}: {}", path.display(), e))?;
         Some(path)
     } else {
         std::fs::write(
             repo.join("opencode.json"),
-            opencode_config_json(model, PLAYBOOK_REL, mcp.as_ref())?,
+            opencode_config_json(model, PLAYBOOK_REL, &launch.tools)?,
         )
         .map_err(|e| anyhow!("Could not write opencode.json: {e}"))?;
         None
     };
     Ok((repo, config_override))
+}
+
+pub(crate) struct Launch {
+    pub project_id: String,
+    pub events: Arc<dyn SessionEvents>,
+    pub tools: OrxTools,
+    pub permission_mode: Option<PermissionMode>,
 }
 
 #[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
@@ -469,6 +475,7 @@ impl Resident {
 struct AgentChild {
     keeper: KeptHandle,
     session_id: String,
+    events: Arc<dyn SessionEvents>,
     resident: Resident,
     endpoint: AgentEndpoint,
     database: native_store::opencode_database::DatabaseLease,
@@ -512,38 +519,28 @@ async fn sessions_at_work(endpoint: &AgentEndpoint) -> std::result::Result<bool,
     Ok(!sessions.is_empty())
 }
 
-#[expect(clippy::too_many_arguments)]
 async fn spawn_agent(
-    project: &LocalProject,
+    launch: &Launch,
     model: Option<&str>,
     session_id: &str,
-    up_port: Option<u16>,
     native_store: NativeStore,
     binary: ResolvedBinary,
     database: native_store::opencode_database::DatabaseLease,
     skills: Option<u64>,
 ) -> Result<AgentChild> {
-    let (repo, config_override) = {
-        let (project, model) = (project.clone(), model.map(str::to_string));
-        let session = session_id.to_string();
-        tokio::task::spawn_blocking(move || {
-            write_agent_files(&project, model.as_deref(), &session, up_port)
-        })
-        .await
-        .map_err(|e| anyhow!("agent file task failed: {e}"))??
-    };
-    if let Err(err) = crate::commands::install_skills::install_opencode_shim().await {
+    let (repo, config_override) = write_agent_files(model, launch).await?;
+    if let Err(err) = crate::local::harness::opencode::install_shim().await {
         eprintln!("warning: could not install the orx opencode skill: {err}");
     }
     let mut cmd = system::process::tokio_command(&binary.path);
     cmd.current_dir(&repo);
-    prepare_chat_env(&mut cmd, model, session_id)?;
+    prepare_chat_env(&mut cmd, model, launch.permission_mode)?;
     let config = launch_config(&cmd);
     cmd.env("OPENCODE_DB", database.path())
         .env("OPENCODE_DISABLE_AUTOUPDATE", "1");
-    crate::local::chat::set_chat_session_env(&mut cmd, session_id, "opencode", up_port)?;
-    if let Some(port) = up_port {
-        for (name, value) in crate::local::chat::delegation::mcp_server(session_id, port)?.env {
+    launch.events.prepare_command(&mut cmd)?;
+    if let Some(server) = &launch.tools.mcp {
+        for (name, value) in &server.env {
             cmd.env(name, value);
         }
     }
@@ -562,7 +559,7 @@ async fn spawn_agent(
     };
     let (keeper, endpoint, password) = runtime::start_kept_server(&binary, cmd, &owner).await?;
     let resident = Resident {
-        project_id: project.id.clone(),
+        project_id: launch.project_id.clone(),
         model: model.map(str::to_string),
         config,
         native_store,
@@ -587,6 +584,7 @@ async fn spawn_agent(
     Ok(AgentChild {
         keeper,
         session_id: session_id.to_string(),
+        events: launch.events.clone(),
         resident,
         endpoint,
         database,
@@ -612,17 +610,13 @@ fn asks(mode: PermissionMode) -> &'static [&'static str] {
 fn prepare_chat_env(
     cmd: &mut tokio::process::Command,
     model: Option<&str>,
-    session_id: &str,
+    mode: Option<PermissionMode>,
 ) -> Result<()> {
-    use crate::local::harness::{effective_permission_id, permission_mode_for};
     crate::local::local_models::prepare_generation_env(cmd, model)?;
-    let stored = store::Store::open()?
-        .get_chat_session(session_id)?
-        .and_then(|session| session.permission_mode);
-    let mode = effective_permission_id("opencode", stored.as_deref())
-        .and_then(|id| permission_mode_for("opencode", &id))
-        .unwrap_or(PermissionMode::Bypass);
-    crate::local::local_models::merge_permission_asks(cmd, asks(mode))
+    crate::local::local_models::merge_permission_asks(
+        cmd,
+        asks(mode.unwrap_or(PermissionMode::Bypass)),
+    )
 }
 
 fn launch_config(cmd: &tokio::process::Command) -> Option<String> {
@@ -743,11 +737,17 @@ pub(crate) enum SummarizeOutcome {
     ModelChanged,
 }
 
+static HOST: std::sync::LazyLock<Arc<AgentHost>> =
+    std::sync::LazyLock::new(|| Arc::new(AgentHost::new()));
+
+pub fn host() -> &'static Arc<AgentHost> {
+    &HOST
+}
+
 pub struct AgentHost {
-    pub(crate) model_override: Option<String>,
+    model_override: std::sync::OnceLock<String>,
     spawn_lock: Mutex<()>,
     inner: Mutex<HashMap<String, AgentChild>>,
-    up_port: std::sync::OnceLock<u16>,
     starting: std::sync::Mutex<HashMap<String, tokio::sync::watch::Sender<bool>>>,
     stopping: std::sync::atomic::AtomicBool,
 }
@@ -776,24 +776,28 @@ pub(crate) struct InterruptedSteers {
 impl AgentHost {
     fn selected_model<'a>(&'a self, model: Option<&'a str>) -> Option<&'a str> {
         model.filter(|model| !model.trim().is_empty()).or(self
-            .model_override
-            .as_deref()
+            .model_override()
             .filter(|model| !model.trim().is_empty()))
     }
 
-    pub fn new(model_override: Option<String>) -> Self {
+    fn new() -> Self {
         Self {
-            model_override,
+            model_override: std::sync::OnceLock::new(),
             spawn_lock: Mutex::new(()),
             inner: Mutex::new(HashMap::new()),
-            up_port: std::sync::OnceLock::new(),
             starting: std::sync::Mutex::new(HashMap::new()),
             stopping: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
-    pub fn set_up_port(&self, port: u16) {
-        let _ = self.up_port.set(port);
+    pub fn model_override(&self) -> Option<&str> {
+        self.model_override.get().map(String::as_str)
+    }
+
+    pub fn set_model_override(&self, model: Option<String>) {
+        if let Some(model) = model {
+            let _ = self.model_override.set(model);
+        }
     }
 
     pub async fn status(&self) -> Vec<AgentStatus> {
@@ -842,9 +846,9 @@ impl AgentHost {
         session_id: &str,
         native_id: &str,
         steers: &[String],
-    ) -> Result<InterruptedSteers> {
+    ) -> InterruptOutcome {
         let Some(endpoint) = self.endpoint_for(session_id).await else {
-            return Ok(InterruptedSteers::default());
+            return InterruptOutcome::default();
         };
         let stop = async {
             endpoint
@@ -931,7 +935,7 @@ impl AgentHost {
         }
 
         if steers.is_empty() {
-            return Ok(InterruptedSteers::default());
+            return InterruptOutcome::default();
         }
 
         let mut unknown_reason: Option<String> = None;
@@ -984,7 +988,7 @@ impl AgentHost {
         })
         .ok();
 
-        let mut outcome = InterruptedSteers::default();
+        let mut outcome = InterruptOutcome::default();
         for steer in steers {
             let inbox_id = steer_inbox_id(steer);
             if exported.as_ref().is_some_and(|ids| ids.contains(&inbox_id)) {
@@ -1015,7 +1019,7 @@ impl AgentHost {
         if !outcome.unknown.is_empty() {
             outcome.unknown_reason = unknown_reason;
         }
-        Ok(outcome)
+        outcome
     }
 
     pub fn start_reaper(self: &std::sync::Arc<Self>) {
@@ -1048,14 +1052,20 @@ impl AgentHost {
             .filter(|(_, agent)| agent.resuming.is_none() && agent.alive())
             .map(|(id, agent)| {
                 let age = now.saturating_duration_since(agent.last_used);
-                (id.clone(), agent.last_used, age, agent.endpoint.clone())
+                let events = agent.events.clone();
+                (
+                    id.clone(),
+                    agent.last_used,
+                    age,
+                    agent.endpoint.clone(),
+                    events,
+                )
             })
-            .filter(|(.., age, _)| *age >= crate::local::agent_lifecycle::MIN_IDLE_BEFORE_LIMIT)
+            .filter(|(_, _, age, ..)| *age >= crate::local::agent_lifecycle::MIN_IDLE_BEFORE_LIMIT)
             .collect();
         let mut idle = Vec::new();
-        for (id, used, age, endpoint) in candidates {
-            let turn = store::Store::open().and_then(|store| store.chat_turn_leased(&id));
-            if matches!(turn, Ok(false)) && sessions_at_work(&endpoint).await == Ok(false) {
+        for (id, used, age, endpoint, events) in candidates {
+            if !events.is_busy().await && sessions_at_work(&endpoint).await == Ok(false) {
                 idle.push((id, used, age));
             }
         }
@@ -1097,7 +1107,7 @@ impl AgentHost {
 
     pub(crate) async fn compact(
         &self,
-        project: &LocalProject,
+        launch: &Launch,
         session_id: &str,
         native_id: &str,
         model: Option<&str>,
@@ -1133,7 +1143,7 @@ impl AgentHost {
             let binary = resolve_binary().await?;
             let (progress, _) = tokio::sync::watch::channel(String::new());
             self.ensure(
-                project,
+                launch,
                 session_id,
                 Some(model),
                 ResolvedRuntime {
@@ -1189,9 +1199,9 @@ impl AgentHost {
         Ok(SummarizeOutcome::Compacted)
     }
 
-    pub async fn ensure(
+    pub(crate) async fn ensure(
         &self,
-        project: &LocalProject,
+        launch: &Launch,
         session_id: &str,
         model: Option<&str>,
         runtime: ResolvedRuntime,
@@ -1212,14 +1222,14 @@ impl AgentHost {
         };
         let cancelled = cancel.clone();
         tokio::select! {
-            result = self.ensure_started(project, session_id, model, runtime, progress, &cancelled) => result,
+            result = self.ensure_started(launch, session_id, model, runtime, progress, &cancelled) => result,
             _ = cancel.changed() => Err(anyhow!("OpenCode startup was cancelled")),
         }
     }
 
     async fn ensure_started(
         &self,
-        project: &LocalProject,
+        launch: &Launch,
         session_id: &str,
         model: Option<&str>,
         runtime: ResolvedRuntime,
@@ -1234,7 +1244,7 @@ impl AgentHost {
         let model = self.selected_model(model);
         let database_path = native_store::opencode_database::normalize_path(&database_path)?;
         let mut current = system::process::tokio_command(&binary.path);
-        prepare_chat_env(&mut current, model, session_id)?;
+        prepare_chat_env(&mut current, model, launch.permission_mode)?;
         let config = launch_config(&current);
         let skills = tokio::task::spawn_blocking(|| {
             use crate::local::harness::Harness;
@@ -1247,7 +1257,7 @@ impl AgentHost {
             if let Some(agent) = guard.get_mut(session_id) {
                 agent.last_used = std::time::Instant::now();
                 let resident = &agent.resident;
-                if resident.project_id == project.id
+                if resident.project_id == launch.project_id
                     && resident.alphaxiv_signed_in == account::alphaxiv::signed_in()
                     && !crate::local::user_skills::changed(resident.skills, skills)
                     && resident.native_store == native_store
@@ -1293,10 +1303,9 @@ impl AgentHost {
             })
             .await?;
         let agent = spawn_agent(
-            project,
+            launch,
             model,
             session_id,
-            self.up_port.get().copied(),
             native_store,
             binary,
             database,
@@ -1315,7 +1324,11 @@ impl AgentHost {
         Ok(status)
     }
 
-    pub(crate) async fn adopt(&self, adoption: crate::local::harness::Adoption) -> Result<()> {
+    pub(crate) async fn adopt(
+        &self,
+        adoption: crate::local::harness::Adoption,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<()> {
         let session_id = adoption.session_id;
         let resident: Resident = serde_json::from_value(adoption.state).map_err(|error| {
             anyhow!("The OpenCode server kept for chat {session_id} has no usable record: {error}")
@@ -1369,6 +1382,7 @@ impl AgentHost {
             AgentChild {
                 keeper,
                 session_id,
+                events,
                 resident,
                 endpoint,
                 database,

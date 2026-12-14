@@ -143,6 +143,7 @@ static SPEC: AgentSpec = AgentSpec {
         compaction: true,
         one_shot_without_tools: false,
         forks_at_message: false,
+        requires_model: false,
     },
 };
 
@@ -193,7 +194,12 @@ impl Agent for Cursor {
         })
     }
 
-    async fn interrupt(&self, _session_id: &str, _steers: &[String]) -> InterruptOutcome {
+    async fn interrupt(
+        &self,
+        _session_id: &str,
+        _native_session_id: Option<&str>,
+        _steers: &[String],
+    ) -> InterruptOutcome {
         InterruptOutcome::default()
     }
 

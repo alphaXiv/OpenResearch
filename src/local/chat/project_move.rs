@@ -211,8 +211,7 @@ impl ChatHost {
                     return Err(anyhow!(BUSY));
                 }
             }
-            self.opencode.kill_session(id).await;
-            self.end_native_agents(id, crate::local::harness::api::EndReason::Moved)
+            crate::local::harness::end_session(id, crate::local::harness::api::EndReason::Moved)
                 .await;
             self.acp.stop(id).await;
         }

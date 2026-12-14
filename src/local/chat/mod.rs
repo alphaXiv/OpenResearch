@@ -30,7 +30,6 @@ use crate::local::harness::api::{
 };
 use crate::local::harness::api::{EndReason, Resume, ORX_MESSAGE_PREFIX};
 use crate::local::harness::ResumeAction;
-use crate::local::opencode::AgentHost;
 use crate::ui_event::UiEvent;
 use store::LocalProject;
 use store::{
@@ -1533,23 +1532,18 @@ impl ChatHost {
                 .get_chat_session(session_id)?
                 .ok_or_else(|| anyhow!("chat session is gone"))?
         };
-        let harness = crate::local::harness::session_harness(&session.harness, session_id)
+        let harness = bridge::session_harness(&session.harness, session_id)
             .ok_or_else(|| anyhow!("unknown agent `{}`", session.harness))?;
         if !harness.supports_compaction() {
             return Err(anyhow!("Compaction is not supported by {}", harness.name()));
         }
-        if session.harness == "opencode"
-            && session
-                .model
-                .as_deref()
-                .is_none_or(|model| model.trim().is_empty())
-            && (session.native_session_id.is_none()
-                || self.opencode.resident_model(session_id).await.is_none())
-        {
-            return Err(anyhow!(
-                "Select an OpenCode model before compacting this chat"
-            ));
-        }
+        bridge::compact_ready(
+            harness.as_ref(),
+            session_id,
+            session.model.as_deref(),
+            session.native_session_id.as_deref(),
+        )
+        .await?;
         let snapshot = crate::local::harness::compaction_snapshot(session_id)?;
         if snapshot.trim().is_empty() {
             return Err(anyhow!("this chat has nothing to compact yet"));
@@ -1827,10 +1821,9 @@ impl ChatHost {
         swarm_title: &str,
         swarm_goal: &str,
     ) -> String {
-        let summarized = match crate::local::harness::session_harness(&session.harness, &session.id)
-        {
+        let summarized = match bridge::session_harness(&session.harness, &session.id) {
             Some(harness)
-                if !(harness.id() == "opencode"
+                if !(harness.requires_model()
                     && session
                         .model
                         .as_deref()
@@ -1910,7 +1903,7 @@ impl ChatHost {
         session: &StoredChatSession,
         snapshot: &str,
     ) -> Result<Option<String>> {
-        let harness = crate::local::harness::session_harness(&session.harness, session_id)
+        let harness = bridge::session_harness(&session.harness, session_id)
             .ok_or_else(|| anyhow!("unknown agent `{}`", session.harness))?;
         if let Some(profile) = &session.profile_id {
             crate::local::agent_profiles::home(profile, &session.harness)?;
@@ -1990,7 +1983,7 @@ impl ChatHost {
         if !crowded && !cold {
             return None;
         }
-        let supported = crate::local::harness::session_harness(&session.harness, session_id)
+        let supported = bridge::session_harness(&session.harness, session_id)
             .is_some_and(|harness| harness.supports_compaction());
         let snapshot = crate::local::harness::compaction_snapshot(session_id).unwrap_or_default();
         if !supported || snapshot.trim().is_empty() {
@@ -2127,14 +2120,15 @@ impl ChatHost {
         harness: &dyn crate::local::harness::Harness,
         snapshot: &str,
     ) -> Result<String> {
-        if harness.id() == "opencode"
+        if harness.requires_model()
             && session
                 .model
                 .as_deref()
                 .is_none_or(|model| model.trim().is_empty())
         {
             return Err(anyhow!(
-                "Select an OpenCode model before compacting this chat"
+                "Select an {} model before compacting this chat",
+                harness.name()
             ));
         }
         let prompt = format!("<orx-transcript>\n{snapshot}\n</orx-transcript>");
@@ -2464,7 +2458,6 @@ pub type SessionTeardown =
 
 pub struct ChatHost {
     pub(crate) harnesses: Arc<Mutex<Option<(std::time::Instant, Value)>>>,
-    pub opencode: Arc<AgentHost>,
     pub acp: Arc<crate::local::acp::host::Host>,
     http: reqwest::Client,
     events: broadcast::Sender<UiEvent>,
@@ -3373,7 +3366,7 @@ impl Drop for SteerRoute {
 }
 
 impl ChatHost {
-    pub fn new(opencode: Arc<AgentHost>) -> Self {
+    pub fn new() -> Self {
         let (events, _) = broadcast::channel(256);
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
@@ -3388,7 +3381,6 @@ impl ChatHost {
         }
         Self {
             harnesses: Arc::new(Mutex::new(None)),
-            opencode,
             acp: Arc::new(crate::local::acp::host::Host::new(events.clone())),
             http: system::net::loopback_client()
                 .build()
@@ -3430,7 +3422,6 @@ impl ChatHost {
 
     pub fn set_up_port(&self, port: u16) {
         let _ = self.up_port.set(port);
-        self.opencode.set_up_port(port);
         self.acp.set_up_port(port);
     }
 
@@ -3894,10 +3885,7 @@ impl ChatHost {
     }
 
     pub async fn shutdown_harnesses(&self) {
-        self.opencode.shutdown().await;
-        for agent in crate::local::harness::builtin_agents() {
-            agent.shutdown().await;
-        }
+        crate::local::harness::shutdown().await;
         self.acp.shutdown().await;
     }
 
@@ -4173,12 +4161,6 @@ impl ChatHost {
         }
     }
 
-    pub async fn end_native_agents(&self, session_id: &str, why: EndReason) {
-        for agent in crate::local::harness::builtin_agents() {
-            agent.end_session(session_id, why).await;
-        }
-    }
-
     pub async fn interrupt_agent(&self, session_id: &str) -> Result<()> {
         let Some(session) = Store::open()?.get_chat_session(session_id)? else {
             return Ok(());
@@ -4187,14 +4169,15 @@ impl ChatHost {
             .as_deref()
             .and_then(|harness| harness.agent())
         {
-            agent.interrupt(session_id, &[]).await;
+            agent
+                .interrupt(session_id, session.native_session_id.as_deref(), &[])
+                .await;
         }
         Ok(())
     }
 
     async fn end_agents(&self, session_id: &str) {
-        self.end_native_agents(session_id, EndReason::Ended).await;
-        self.opencode.kill_session(session_id).await;
+        crate::local::harness::end_session(session_id, EndReason::Ended).await;
         self.acp.stop(session_id).await;
     }
 
@@ -7098,16 +7081,14 @@ impl ChatHost {
                     message: error.to_string(),
                     delivery: DeliveryState::NotSent,
                 }),
-                Ok(_) => {
-                    match crate::local::harness::session_harness(&ctx.harness, &ctx.session_id) {
-                        Some(harness) => bridge::run_turn(harness.as_ref(), &mut ctx).await,
-                        None => Err(crate::local::harness::TurnFailure {
-                            kind: "unknown_harness",
-                            message: format!("unknown agent: {}", ctx.harness),
-                            delivery: DeliveryState::Rejected,
-                        }),
-                    }
-                }
+                Ok(_) => match bridge::session_harness(&ctx.harness, &ctx.session_id) {
+                    Some(harness) => bridge::run_turn(harness.as_ref(), &mut ctx).await,
+                    None => Err(crate::local::harness::TurnFailure {
+                        kind: "unknown_harness",
+                        message: format!("unknown agent: {}", ctx.harness),
+                        delivery: DeliveryState::Rejected,
+                    }),
+                },
             };
             drop(ctx.steering.take());
             let failure = match result {
@@ -7478,51 +7459,9 @@ impl ChatHost {
             let native_shutdown = async {
                 if let Ok(store) = Store::open() {
                     if let Ok(Some(session)) = store.get_chat_session(&session_id) {
-                        if session.harness == "opencode" {
-                            if let Some(nid) = &session.native_session_id {
-                                let steers: Vec<String> = host
-                                    .pending_steers
-                                    .lock()
-                                    .unwrap()
-                                    .get(&session_id)
-                                    .into_iter()
-                                    .flatten()
-                                    .map(|steer| steer.id.clone())
-                                    .collect();
-                                match host.opencode.interrupt(&session_id, nid, &steers).await {
-                                    Ok(outcome) => {
-                                        let pending: Vec<SteerMessage> = host
-                                            .pending_steers
-                                            .lock()
-                                            .unwrap()
-                                            .get(&session_id)
-                                            .cloned()
-                                            .unwrap_or_default();
-                                        read_steers = pending
-                                            .iter()
-                                            .filter(|steer| outcome.read.contains(&steer.id))
-                                            .cloned()
-                                            .collect();
-                                        retained_steers = pending
-                                            .iter()
-                                            .filter(|steer| outcome.retained.contains(&steer.id))
-                                            .cloned()
-                                            .collect();
-                                        unknown_steers = pending
-                                            .into_iter()
-                                            .filter(|steer| outcome.unknown.contains(&steer.id))
-                                            .collect();
-                                        unknown_reason = outcome.unknown_reason;
-                                    }
-                                    Err(error) => eprintln!(
-                                        "orx up: stopping OpenCode in chat {session_id}: {error:#}"
-                                    ),
-                                }
-                            }
-                        } else if let Some(agent) =
-                            crate::local::harness::chat_harness(&session.harness)
-                                .as_deref()
-                                .and_then(|harness| harness.agent())
+                        if let Some(harness) =
+                            bridge::session_harness(&session.harness, &session_id)
+                                .filter(|harness| harness.agent().is_some())
                         {
                             let steers: Vec<String> = host
                                 .pending_steers
@@ -7533,7 +7472,14 @@ impl ChatHost {
                                 .flatten()
                                 .map(|steer| steer.id.clone())
                                 .collect();
-                            let outcome = agent.interrupt(&session_id, &steers).await;
+                            let outcome = bridge::interrupt(
+                                harness.as_ref(),
+                                &session_id,
+                                session.native_session_id.as_deref(),
+                                &steers,
+                            )
+                            .await
+                            .unwrap_or_default();
                             let pending: Vec<SteerMessage> = host
                                 .pending_steers
                                 .lock()
@@ -7973,7 +7919,7 @@ impl ChatHost {
                 return Err(anyhow!("invalid resume mode for the selected agent"));
             }
         }
-        let harness = crate::local::harness::session_harness(&session.harness, &session.id)
+        let harness = bridge::session_harness(&session.harness, &session.id)
             .ok_or_else(|| anyhow!("unknown agent: {}", session.harness))?;
 
         let resume_ctx = ResumeCtx {
@@ -8444,7 +8390,7 @@ impl ChatHost {
         Self::purge_native_history(&[session_id.to_string()]).await?;
         store.delete_chat_session(session_id)?;
         drop(native_deletion);
-        self.end_native_agents(session_id, EndReason::Deleted).await;
+        crate::local::harness::end_session(session_id, EndReason::Deleted).await;
         self.emit(UiEvent::ChatSessionDeleted {
             session_id: session_id.to_string(),
         });

@@ -287,6 +287,11 @@ pub trait Harness: Send + Sync {
         None
     }
 
+    fn requires_model(&self) -> bool {
+        self.agent()
+            .is_some_and(|agent| agent.spec().caps.requires_model)
+    }
+
     async fn detect(&self) -> Option<HarnessInfo> {
         None
     }
@@ -337,7 +342,7 @@ pub trait Harness: Send + Sync {
         model: Option<&str>,
         profile: Option<&str>,
     ) -> Option<String> {
-        let model = if self.id() == "opencode" {
+        let model = if self.requires_model() {
             Some(model.filter(|model| !model.trim().is_empty())?)
         } else {
             None
@@ -503,8 +508,13 @@ fn registry_with_acp(definitions: Vec<crate::local::acp::Definition>) -> Vec<Box
     harnesses
 }
 
-pub fn builtin_agents() -> [&'static dyn api::Agent; 3] {
-    [&claude::ClaudeCode, &codex::Codex, &cursor::Cursor]
+pub fn builtin_agents() -> [&'static dyn api::Agent; 4] {
+    [
+        &claude::ClaudeCode,
+        &codex::Codex,
+        &cursor::Cursor,
+        &opencode::OpenCode,
+    ]
 }
 
 pub static ONE_SHOTS: std::sync::LazyLock<OneShots> = std::sync::LazyLock::new(OneShots::new);
@@ -743,16 +753,25 @@ pub fn runs_on_acp_host(id: &str) -> bool {
     id.starts_with("acp:") || id == "antigravity"
 }
 
-pub fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harness>> {
-    if id.starts_with("acp:") {
-        let state = Store::open()
-            .ok()?
-            .ensure_acp_session_state(session_id)
-            .ok()??;
-        return (state.launch.id == id)
-            .then(|| Box::new(acp::Acp(state.launch)) as Box<dyn Harness>);
+pub fn resolve(
+    id: &str,
+    launch: Option<crate::local::acp::Definition>,
+) -> Option<Box<dyn Harness>> {
+    match launch {
+        Some(launch) => (launch.id == id).then(|| Box::new(acp::Acp(launch)) as Box<dyn Harness>),
+        None if id.starts_with("acp:") => None,
+        None => chat_harness(id),
     }
-    chat_harness(id)
+}
+
+pub async fn end_session(session_id: &str, why: api::EndReason) {
+    for agent in builtin_agents() {
+        agent.end_session(session_id, why).await;
+    }
+}
+
+pub async fn shutdown() {
+    futures::future::join_all(builtin_agents().map(api::Agent::shutdown)).await;
 }
 
 pub fn is_chat_harness(id: &str) -> bool {

@@ -30,14 +30,6 @@ async fn write_shim(harness: &dyn Harness) -> Result<Vec<PathBuf>> {
     Ok(written)
 }
 
-pub(crate) async fn install_opencode_shim() -> Result<Vec<PathBuf>> {
-    let harness = registry()
-        .into_iter()
-        .find(|h| h.id() == "opencode")
-        .ok_or_else(|| anyhow!("opencode harness not registered"))?;
-    write_shim(harness.as_ref()).await
-}
-
 pub async fn run(args: crate::InstallSkillsArgs) -> Result<()> {
     let all = installable();
     let targets: Vec<&dyn Harness> = match args.agent.as_deref() {

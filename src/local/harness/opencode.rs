@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -10,17 +11,17 @@ use super::options::{
     HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
 };
 use super::{
-    Adoption, CompactCtx, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction,
-    TurnFailure, TurnOutcome, TurnResult,
+    Adoption, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction, TurnFailure,
+    TurnOutcome, TurnResult,
 };
-use crate::local::chat::{ResumeCtx, TurnCtx};
 use crate::local::harness::api::{
-    ContextUsage, DeliveryState, PromptAnswer, WirePart, WirePrompt, WireQuestionOption,
-    WireToolState,
+    Agent, AgentCaps, AgentSpec, CompactInput, ContextUsage, DeliveryState, EndReason,
+    InterruptOutcome, PromptAnswer, SessionEvents, SessionRef, Steering, TokenCounts, TurnInput,
+    TurnSink, WirePart, WirePrompt, WireQuestionOption, WireToolState,
 };
 use crate::local::local_models::is_loopback_url;
 use crate::local::native_store::{self, NativeStore};
-use crate::local::opencode::find_opencode;
+use crate::local::opencode::{find_opencode, host, Launch};
 use system::error::{anyhow, Result};
 
 #[path = "opencode_v2.rs"]
@@ -113,49 +114,102 @@ impl OpenCode {
     }
 }
 
+static SPEC: AgentSpec = AgentSpec {
+    id: "opencode",
+    name: "OpenCode",
+    caps: AgentCaps {
+        steering: true,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: true,
+        forks_at_message: false,
+        requires_model: true,
+    },
+};
+
 #[async_trait]
-impl Harness for OpenCode {
-    fn id(&self) -> &'static str {
-        "opencode"
+impl Agent for OpenCode {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
     }
 
-    fn name(&self) -> &'static str {
-        "OpenCode"
+    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo> {
+        self.detect_at(snapshot).await
     }
 
-    fn supports_chat(&self) -> bool {
-        true
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+        let steering = sink.take_steering();
+        let mut ctx = Ctx {
+            input,
+            sink,
+            steering,
+        };
+        run_turn(&mut ctx)
+            .await
+            .map(|()| TurnOutcome::Completed)
+            .map_err(|error| TurnFailure::adapter(error, ctx.sink.delivery()))
     }
 
-    fn supports_compaction(&self) -> bool {
-        true
+    async fn answer(
+        &self,
+        session: &SessionRef,
+        prompt: &WirePrompt,
+        answer: &PromptAnswer,
+    ) -> Result<ResumeAction> {
+        if let Some(plan_mode) = plan_exit_transition(prompt, answer) {
+            session.events.set_plan_mode(plan_mode).await?;
+            if let Err(err) = reply_inline(session, prompt, answer).await {
+                let _ = session.events.set_plan_mode(true).await;
+                return Err(err);
+            }
+            return Ok(ResumeAction::Handled { plan_mode: None });
+        }
+        reply_inline(session, prompt, answer).await?;
+        Ok(ResumeAction::Handled { plan_mode: None })
     }
 
-    async fn compact(&self, ctx: &CompactCtx) -> Result<CompactOutcome> {
-        let Some(native_id) = ctx.native_session_id.as_deref() else {
+    async fn interrupt(
+        &self,
+        session_id: &str,
+        native_session_id: Option<&str>,
+        steers: &[String],
+    ) -> InterruptOutcome {
+        match native_session_id {
+            Some(native_id) => host().interrupt(session_id, native_id, steers).await,
+            None => InterruptOutcome::default(),
+        }
+    }
+
+    async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+        host().adopt(adoption, events).await
+    }
+
+    async fn compact(
+        &self,
+        input: CompactInput,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<CompactOutcome> {
+        let Some(native_id) = input.native_session_id.as_deref() else {
             return Ok(CompactOutcome::Fallback);
         };
-        ctx.host
-            .opencode
+        let launch = Launch {
+            project_id: input.project_id.clone(),
+            events,
+            tools: input.tools.clone(),
+            permission_mode: input.permission_mode,
+        };
+        host()
             .compact(
-                &ctx.project,
-                &ctx.session_id,
+                &launch,
+                &input.session_id,
                 native_id,
-                ctx.model.as_deref(),
+                input.model.as_deref(),
             )
             .await?;
         Ok(CompactOutcome::Native)
     }
 
-    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
-        Ok(self.one_shot_without_tools(request).await?.text)
-    }
-
-    fn runs_without_tools(&self) -> bool {
-        true
-    }
-
-    async fn one_shot_without_tools(&self, request: OneShot<'_>) -> Result<OneShotReply> {
+    async fn one_shot(&self, request: OneShot<'_>, _tools: bool) -> Result<OneShotReply> {
         let _in_use = super::managed::OPENCODE_IN_USE.read().await;
         let model = selected_generation_model(request.model)?.to_owned();
         let binary = crate::local::opencode::resolve_binary().await?;
@@ -167,6 +221,65 @@ impl Harness for OpenCode {
         Ok(OneShotReply { text, usage: None })
     }
 
+    async fn end_session(&self, session_id: &str, _why: EndReason) {
+        host().kill_session(session_id).await;
+    }
+
+    async fn shutdown(&self) {
+        host().shutdown().await;
+    }
+
+    async fn compact_ready(
+        &self,
+        session_id: &str,
+        model: Option<&str>,
+        native_session_id: Option<&str>,
+    ) -> Result<()> {
+        if model.is_none_or(|model| model.trim().is_empty())
+            && (native_session_id.is_none() || host().resident_model(session_id).await.is_none())
+        {
+            return Err(anyhow!(
+                "Select an OpenCode model before compacting this chat"
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Harness for OpenCode {
+    fn id(&self) -> &'static str {
+        SPEC.id
+    }
+
+    fn name(&self) -> &'static str {
+        SPEC.name
+    }
+
+    fn supports_chat(&self) -> bool {
+        true
+    }
+
+    fn agent(&self) -> Option<&dyn Agent> {
+        Some(self)
+    }
+
+    fn supports_compaction(&self) -> bool {
+        SPEC.caps.compaction
+    }
+
+    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
+        Ok(Agent::one_shot(self, request, false).await?.text)
+    }
+
+    fn runs_without_tools(&self) -> bool {
+        SPEC.caps.one_shot_without_tools
+    }
+
+    async fn one_shot_without_tools(&self, request: OneShot<'_>) -> Result<OneShotReply> {
+        Agent::one_shot(self, request, false).await
+    }
+
     async fn detect(&self) -> Option<HarnessInfo> {
         self.detect_at(false).await
     }
@@ -176,26 +289,11 @@ impl Harness for OpenCode {
     }
 
     fn supports_resume(&self) -> bool {
-        true
+        SPEC.caps.resume
     }
 
     fn supports_steering(&self) -> bool {
-        true
-    }
-
-    async fn adopt(
-        &self,
-        chat: &std::sync::Arc<crate::local::chat::ChatHost>,
-        adoption: Adoption,
-    ) -> Result<()> {
-        chat.opencode.adopt(adoption).await
-    }
-
-    async fn run_turn(&self, ctx: &mut TurnCtx) -> TurnResult {
-        run_turn(ctx)
-            .await
-            .map(|()| TurnOutcome::Completed)
-            .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()))
+        SPEC.caps.steering
     }
 
     fn options(&self) -> HarnessOptions {
@@ -218,25 +316,6 @@ impl Harness for OpenCode {
         )
     }
 
-    async fn resume_from_prompt(
-        &self,
-        ctx: &ResumeCtx,
-        prompt: &WirePrompt,
-        answer: &PromptAnswer,
-    ) -> Result<ResumeAction> {
-        let plan_mode = plan_exit_transition(prompt, answer);
-        if let Some(plan_mode) = plan_mode {
-            ctx.host.set_plan_mode(&ctx.session_id, plan_mode).await?;
-            if let Err(err) = reply_inline(ctx, prompt, answer).await {
-                let _ = ctx.host.set_plan_mode(&ctx.session_id, true).await;
-                return Err(err);
-            }
-            return Ok(ResumeAction::Handled { plan_mode: None });
-        }
-        reply_inline(ctx, prompt, answer).await?;
-        Ok(ResumeAction::Handled { plan_mode: None })
-    }
-
     fn config_home(&self) -> Option<PathBuf> {
         Some(super::xdg_config_home().join("opencode"))
     }
@@ -253,6 +332,63 @@ impl Harness for OpenCode {
 
     fn session_skills_dir(&self) -> Option<&'static str> {
         Some(".opencode/skills")
+    }
+}
+
+pub(crate) async fn install_shim() -> Result<()> {
+    let target = OpenCode
+        .skill_target()
+        .ok_or_else(|| anyhow!("OpenCode has no skill folder"))?;
+    if let Some(parent) = target.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    tokio::fs::write(&target, super::CLAUDE_SKILL).await?;
+    Ok(())
+}
+
+struct Ctx<'a> {
+    input: TurnInput,
+    sink: &'a mut dyn TurnSink,
+    steering: Option<Steering>,
+}
+
+impl std::ops::Deref for Ctx<'_> {
+    type Target = TurnInput;
+
+    fn deref(&self) -> &TurnInput {
+        &self.input
+    }
+}
+
+impl std::ops::DerefMut for Ctx<'_> {
+    fn deref_mut(&mut self) -> &mut TurnInput {
+        &mut self.input
+    }
+}
+
+impl Ctx<'_> {
+    fn launch(&self) -> Launch {
+        Launch {
+            project_id: self.input.project_id.clone(),
+            events: self.input.events.clone(),
+            tools: self.input.tools.clone(),
+            permission_mode: self.input.permission_mode,
+        }
+    }
+
+    fn checkpoint(
+        &mut self,
+        keeper: &crate::keep::KeptHandle,
+        state: &impl serde::Serialize,
+    ) -> Result<()> {
+        let state = serde_json::to_value(state)?;
+        self.sink.checkpoint(keeper, keeper.start(), &state)
+    }
+
+    fn persist_native_session_id(&mut self, id: &str) -> Result<()> {
+        self.sink.persist_native_session(id)?;
+        self.input.native_session_id = Some(id.to_string());
+        Ok(())
     }
 }
 
@@ -785,25 +921,26 @@ fn submitted_answers(answers: &[String], note: Option<&String>) -> Vec<String> {
         .collect()
 }
 
-async fn reply_inline(ctx: &ResumeCtx, prompt: &WirePrompt, answer: &PromptAnswer) -> Result<()> {
+async fn reply_inline(
+    session: &SessionRef,
+    prompt: &WirePrompt,
+    answer: &PromptAnswer,
+) -> Result<()> {
     // The reply only lands if the turn is still paused waiting for it. If the
     // turn already ended (errored / interrupted), serve may still accept the
     // POST but no one is consuming the resumed stream, so the reply would be
     // lost and the card would falsely mark answered.
-    if !ctx.is_busy().await {
-        ctx.host
-            .resolve_zombie_prompt(&ctx.session_id, &answer.prompt_id);
+    if !session.events.is_busy().await {
+        session.events.resolve_zombie_prompt(&answer.prompt_id);
         return Err(anyhow!(
             "this turn is no longer running — its prompt can't be answered"
         ));
     }
-    let endpoint = ctx
-        .host
-        .opencode
-        .endpoint_for(&ctx.session_id)
+    let endpoint = host()
+        .endpoint_for(&session.session_id)
         .await
         .ok_or_else(|| anyhow!("OpenCode serve is not running"))?;
-    v2::reply(ctx, &endpoint, prompt, answer).await
+    v2::reply(session, &endpoint, prompt, answer).await
 }
 
 fn opencode_agent(plan_mode: bool) -> &'static str {
@@ -828,18 +965,17 @@ fn plan_exit_transition(prompt: &WirePrompt, answer: &PromptAnswer) -> Option<bo
 }
 
 async fn ensure_runtime(
-    ctx: &mut TurnCtx,
+    ctx: &mut Ctx<'_>,
     store: NativeStore,
     binary: crate::local::opencode::ResolvedBinary,
     database: PathBuf,
 ) -> Result<crate::local::opencode::AgentStatus> {
-    let host = ctx.host.clone();
-    let project = ctx.project.clone();
+    let launch = ctx.launch();
     let session = ctx.session_id.clone();
     let model = ctx.model.clone();
     let (sender, mut progress) = tokio::sync::watch::channel("Preparing OpenCode".to_string());
-    let setup = host.opencode.ensure(
-        &project,
+    let setup = host().ensure(
+        &launch,
         &session,
         model.as_deref(),
         crate::local::opencode::ResolvedRuntime {
@@ -858,14 +994,14 @@ async fn ensure_runtime(
                 if changed.is_err() { progress_open = false; continue; }
                 let mut part = WirePart::tool("opencode-setup", "OpenCode", "running", None);
                 if let Some(state) = &mut part.state { state.title = Some(progress.borrow().clone()); }
-                ctx.upsert_part(part);
-                ctx.flush()?;
+                ctx.sink.upsert(part);
+                ctx.sink.save()?;
             }
         }
     };
     if let Some(state) = ctx
-        .assistant
-        .parts
+        .sink
+        .parts()
         .iter_mut()
         .find(|part| part.id == "opencode-setup")
         .and_then(|part| part.state.as_mut())
@@ -873,20 +1009,17 @@ async fn ensure_runtime(
         state.status = if result.is_ok() { "completed" } else { "error" }.into();
         state.error = result.as_ref().err().map(ToString::to_string);
     }
-    ctx.flush()?;
+    ctx.sink.save()?;
     result
 }
 
-async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
+async fn run_turn(ctx: &mut Ctx<'_>) -> Result<()> {
     let _in_use = super::managed::OPENCODE_IN_USE.read().await;
-    ctx.host.opencode.release_resume(&ctx.session_id).await;
+    host().release_resume(&ctx.session_id).await;
     if let Some(resume) = ctx.resume.take() {
         return v2::resume_turn(ctx, resume).await;
     }
-    if let Some(model) = ctx.model.as_deref() {
-        crate::commands::up::model_feed::ensure_offered(model)?;
-    }
-    ctx.host.resolve_stale_prompts(&ctx.session_id, true)?;
+    ctx.sink.resolve_stale_prompts()?;
 
     let native_session = match ctx.native_session_id.clone() {
         Some(id) => tokio::task::spawn_blocking(move || native_store::opencode_session(&id))
@@ -899,7 +1032,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         .map(|session| session.store)
         .unwrap_or(NativeStore::Isolated);
     if ctx.native_session_id.is_some() && native_session.is_none() {
-        if let Some(recovery) = super::native_recovery_context(ctx, "OpenCode")? {
+        if let Some(recovery) = ctx.sink.recovery_context("OpenCode")? {
             ctx.text = format!("{recovery}\n\n{}", ctx.text);
         }
         ctx.native_session_id = None;
@@ -913,12 +1046,12 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     v2::run_turn(ctx, store, binary, database).await
 }
 
-fn opencode_native_usage(tokens: &Value) -> store::TokenUsage {
+fn opencode_native_usage(tokens: &Value) -> TokenCounts {
     let field = |name| tokens.get(name).and_then(Value::as_u64);
     let cache_read_tokens = tokens.pointer("/cache/read").and_then(Value::as_u64);
     let cache_write_tokens = tokens.pointer("/cache/write").and_then(Value::as_u64);
     let reasoning_tokens = field("reasoning");
-    store::TokenUsage {
+    TokenCounts {
         input_tokens: field("input").and_then(|input| {
             input
                 .checked_add(cache_read_tokens?)
@@ -931,11 +1064,8 @@ fn opencode_native_usage(tokens: &Value) -> store::TokenUsage {
     }
 }
 
-fn opencode_cost(value: &Value) -> Option<store::Cost> {
-    value
-        .get("cost")
-        .and_then(Value::as_f64)
-        .and_then(|dollars| store::Cost::of(dollars, "USD"))
+fn opencode_cost(value: &Value) -> Option<f64> {
+    value.get("cost").and_then(Value::as_f64)
 }
 
 fn opencode_used_tokens(tokens: Option<&Value>) -> Option<u64> {
@@ -950,10 +1080,10 @@ fn opencode_used_tokens(tokens: Option<&Value>) -> Option<u64> {
     (total > 0).then_some(total)
 }
 
-fn surface_card(ctx: &mut TurnCtx, card: WirePrompt) {
+fn surface_card(ctx: &mut Ctx<'_>, card: WirePrompt) {
     let part_id = card
         .native_id
         .clone()
-        .unwrap_or_else(|| format!("prompt-{}", ctx.assistant.parts.len()));
-    ctx.upsert_part(WirePart::prompt(part_id, card));
+        .unwrap_or_else(|| format!("prompt-{}", ctx.sink.parts().len()));
+    ctx.sink.upsert(WirePart::prompt(part_id, card));
 }

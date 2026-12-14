@@ -492,6 +492,7 @@ pub struct AgentCaps {
     pub compaction: bool,
     pub one_shot_without_tools: bool,
     pub forks_at_message: bool,
+    pub requires_model: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -520,6 +521,7 @@ pub type ReadonlyCommand = fn(tokens: &[&str], stage: &str) -> bool;
 
 pub struct TurnInput {
     pub session_id: String,
+    pub project_id: String,
     pub turn_id: String,
     pub profile: Option<String>,
     pub text: String,
@@ -541,6 +543,7 @@ pub struct TurnInput {
 
 pub struct CompactInput {
     pub session_id: String,
+    pub project_id: String,
     pub profile: Option<String>,
     pub native_session_id: Option<String>,
     pub model: Option<String>,
@@ -601,6 +604,31 @@ pub struct UsageSample {
     pub provider: Option<String>,
     pub tokens: TokenCounts,
     pub cost_usd: Option<f64>,
+}
+
+pub struct PromptAnswers {
+    session_id: String,
+    answered: tokio::sync::broadcast::Receiver<String>,
+}
+
+impl PromptAnswers {
+    pub fn new(session_id: &str, answered: tokio::sync::broadcast::Receiver<String>) -> Self {
+        Self {
+            session_id: session_id.to_string(),
+            answered,
+        }
+    }
+
+    pub async fn next(&mut self) {
+        use tokio::sync::broadcast::error::RecvError;
+        loop {
+            match self.answered.recv().await {
+                Ok(session) if session != self.session_id => continue,
+                Ok(_) | Err(RecvError::Lagged(_)) => return,
+                Err(RecvError::Closed) => std::future::pending().await,
+            }
+        }
+    }
 }
 
 pub type Reconcile = Box<dyn FnOnce(&mut Vec<WirePart>) + Send>;
@@ -715,6 +743,12 @@ pub trait TurnSink: Send {
     fn take_prompted(&mut self) -> bool;
     fn resolve_stale_prompts(&mut self) -> Result<()>;
     fn recovery_context(&self, agent: &str) -> Result<Option<String>>;
+
+    fn persist_native_session(&mut self, id: &str) -> Result<()>;
+    fn final_text_tail(&mut self);
+    fn prompt_answers(&self) -> PromptAnswers;
+    fn forget_steer(&mut self, steer_id: &str);
+    fn block_stop_steer(&mut self, steer_id: &str, reason: &str) -> bool;
 }
 
 #[async_trait]
@@ -756,6 +790,12 @@ pub trait SessionEvents: Send + Sync {
     fn background_changed(&self);
     fn continuation(&self);
     fn auth_changed(&self, state: HarnessAuthState);
+
+    fn workdir(&self) -> Result<PathBuf>;
+    fn saved_parts(&self) -> Result<Vec<WirePart>>;
+    fn resolve_stale_prompts(&self) -> Result<()>;
+    async fn set_plan_mode(&self, plan_mode: bool) -> Result<()>;
+    fn review_model(&self) -> Result<Option<String>>;
 }
 
 pub trait HostEvents: Send + Sync {
@@ -775,7 +815,12 @@ pub trait Agent: Send + Sync {
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction>;
-    async fn interrupt(&self, session_id: &str, steers: &[String]) -> InterruptOutcome;
+    async fn interrupt(
+        &self,
+        session_id: &str,
+        native_session_id: Option<&str>,
+        steers: &[String],
+    ) -> InterruptOutcome;
     async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()>;
     async fn compact(
         &self,
@@ -810,5 +855,14 @@ pub trait Agent: Send + Sync {
 
     async fn interrupt_background(&self, _session_id: &str) -> bool {
         false
+    }
+
+    async fn compact_ready(
+        &self,
+        _session_id: &str,
+        _model: Option<&str>,
+        _native_session_id: Option<&str>,
+    ) -> Result<()> {
+        Ok(())
     }
 }

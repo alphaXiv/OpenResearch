@@ -9,10 +9,10 @@ use serde_json::Value;
 use super::{stored_to_wire, ChatHost, SteerReceiver, TurnCtx};
 use crate::keep::KeptHandle;
 use crate::local::harness::api::{
-    CompactInput, ContextUsage, DeliveryState, FlushDue, OrxDisplay, OrxMcp, OrxTools,
-    PermissionDecision, PromptAnswer, Reconcile, SessionEvents, SessionRef, SteerMessage,
-    SteerSource, Steering, TokenCounts, TurnInput, TurnSink, UsageEvent, UsageSample, WireMessage,
-    WirePart, WirePrompt,
+    CompactInput, ContextUsage, DeliveryState, FlushDue, InterruptOutcome, OrxDisplay, OrxMcp,
+    OrxTools, PermissionDecision, PromptAnswer, PromptAnswers, Reconcile, SessionEvents,
+    SessionRef, SteerMessage, SteerSource, Steering, TokenCounts, TurnInput, TurnSink, UsageEvent,
+    UsageSample, WireMessage, WirePart, WirePrompt,
 };
 use crate::local::harness::{
     Adoption, CompactCtx, CompactOutcome, Harness, HarnessAuthState, PermissionMode, ResumeAction,
@@ -27,12 +27,18 @@ pub(super) async fn run_turn(harness: &dyn Harness, ctx: &mut TurnCtx) -> TurnRe
     let Some(agent) = harness.agent() else {
         return harness.run_turn(ctx).await;
     };
+    if let Some(model) = ctx.model.as_deref().filter(|_| ctx.resume.is_none()) {
+        if let Err(error) = crate::commands::up::model_feed::ensure_offered(model) {
+            return Err(TurnFailure::adapter(error, ctx.delivery_state));
+        }
+    }
     let swarm_answer = match crate::local::swarm::is_swarm_member_session(&ctx.session_id) {
         Ok(member) => member.then(|| crate::local::swarm::SWARM_MEMBER_NO_BLOCKING_QUESTION.into()),
         Err(error) => return Err(TurnFailure::adapter(error, ctx.delivery_state)),
     };
     let input = TurnInput {
         session_id: ctx.session_id.clone(),
+        project_id: ctx.project.id.clone(),
         turn_id: ctx.turn_id.clone(),
         profile: ctx.profile.clone(),
         text: ctx.text.clone(),
@@ -81,6 +87,7 @@ pub(super) async fn compact(
     };
     let input = CompactInput {
         session_id: ctx.session_id.clone(),
+        project_id: ctx.project.id.clone(),
         profile: ctx.profile.clone(),
         native_session_id: ctx.native_session_id.clone(),
         model: ctx.model.clone(),
@@ -113,6 +120,45 @@ pub(super) async fn answer(
         events: session_events(&ctx.host, &ctx.session_id, harness.id(), None),
     };
     agent.answer(&session, prompt, answer).await
+}
+
+pub(super) async fn interrupt(
+    harness: &dyn Harness,
+    session_id: &str,
+    native_session_id: Option<&str>,
+    steers: &[String],
+) -> Option<InterruptOutcome> {
+    let agent = harness.agent()?;
+    Some(agent.interrupt(session_id, native_session_id, steers).await)
+}
+
+pub(super) async fn compact_ready(
+    harness: &dyn Harness,
+    session_id: &str,
+    model: Option<&str>,
+    native_session_id: Option<&str>,
+) -> Result<()> {
+    match harness.agent() {
+        Some(agent) => {
+            agent
+                .compact_ready(session_id, model, native_session_id)
+                .await
+        }
+        None => Ok(()),
+    }
+}
+
+pub(crate) fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harness>> {
+    let launch = if id.starts_with("acp:") {
+        let state = Store::open()
+            .ok()?
+            .ensure_acp_session_state(session_id)
+            .ok()??;
+        Some(state.launch)
+    } else {
+        None
+    };
+    crate::local::harness::resolve(id, launch)
 }
 
 pub(super) fn reconcile_interrupted(
@@ -489,6 +535,38 @@ impl SessionEvents for ChatEvents {
             });
         }
     }
+
+    fn workdir(&self) -> Result<PathBuf> {
+        let project = self.project()?;
+        crate::local::git::existing_session_worktree_path(
+            &Store::open()?,
+            &project,
+            &self.session_id,
+        )
+    }
+
+    fn saved_parts(&self) -> Result<Vec<WirePart>> {
+        let mut parts = Vec::new();
+        for message in Store::open()?.list_chat_messages(&self.session_id)? {
+            parts.extend(serde_json::from_value::<Vec<WirePart>>(message.parts_json)?);
+        }
+        Ok(parts)
+    }
+
+    fn resolve_stale_prompts(&self) -> Result<()> {
+        self.host()?.resolve_stale_prompts(&self.session_id, true)
+    }
+
+    async fn set_plan_mode(&self, plan_mode: bool) -> Result<()> {
+        self.host()?
+            .set_plan_mode(&self.session_id, plan_mode)
+            .await?;
+        Ok(())
+    }
+
+    fn review_model(&self) -> Result<Option<String>> {
+        Ok(Store::open()?.ui_state()?.opencode_review_model)
+    }
 }
 
 impl SteerSource for SteerReceiver {
@@ -738,5 +816,26 @@ impl TurnSink for TurnCtx {
 
     fn recovery_context(&self, agent: &str) -> Result<Option<String>> {
         crate::local::harness::native_recovery_context(self, agent)
+    }
+
+    fn persist_native_session(&mut self, id: &str) -> Result<()> {
+        self.persist_native_session_id(id)
+    }
+
+    fn final_text_tail(&mut self) {
+        self.mark_final_text_tail();
+    }
+
+    fn prompt_answers(&self) -> PromptAnswers {
+        PromptAnswers::new(&self.session_id, self.host.prompt_answered.subscribe())
+    }
+
+    fn forget_steer(&mut self, steer_id: &str) {
+        self.host.forget_steer(&self.session_id, steer_id);
+    }
+
+    fn block_stop_steer(&mut self, steer_id: &str, reason: &str) -> bool {
+        self.host
+            .block_stop_steer(&self.session_id, steer_id, reason)
     }
 }

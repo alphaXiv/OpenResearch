@@ -176,9 +176,10 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let data_dir_move_in_progress = Arc::new(AtomicBool::new(false));
     let stopping = Arc::new(AtomicBool::new(false));
 
-    let agent = Arc::new(AgentHost::new(args.model.clone()));
+    let agent = local::opencode::host().clone();
+    agent.set_model_override(args.model.clone());
     agent.start_reaper();
-    let chat = Arc::new(ChatHost::new(agent.clone()));
+    let chat = Arc::new(ChatHost::new());
     let harness_fill_in_flight = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let host_events: Arc<dyn local::harness::api::HostEvents> = Arc::new(AgentHostEvents {
         chat: chat.clone(),
@@ -509,11 +510,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     state.remote_sessions.shutdown().await;
     state.terminals.shutdown().await;
     if !hand_off {
-        agent.shutdown().await;
-        futures::future::join_all(
-            local::harness::builtin_agents().map(local::harness::api::Agent::shutdown),
-        )
-        .await;
+        crate::local::harness::shutdown().await;
         state.chat.acp.shutdown().await;
         local::chat::stop_kept(|_| true, "orx up stopped").await;
     }
@@ -4021,11 +4018,11 @@ async fn delete_project_inner(
     for session in &sessions {
         state.chat.clear_queue(&session.id)?;
         let _ = state.chat.interrupt(&session.id).await;
-        state.chat.opencode.kill_session(&session.id).await;
-        state
-            .chat
-            .end_native_agents(&session.id, crate::local::harness::api::EndReason::Deleted)
-            .await;
+        crate::local::harness::end_session(
+            &session.id,
+            crate::local::harness::api::EndReason::Deleted,
+        )
+        .await;
         state.chat.acp.stop(&session.id).await;
     }
     let projects = store.list_local_projects()?;
@@ -4061,10 +4058,11 @@ async fn delete_project_inner(
         );
     }
     for session in &sessions {
-        state
-            .chat
-            .end_native_agents(&session.id, crate::local::harness::api::EndReason::Deleted)
-            .await;
+        crate::local::harness::end_session(
+            &session.id,
+            crate::local::harness::api::EndReason::Deleted,
+        )
+        .await;
         local::chat::cleanup_session_transcript_artifacts(&session.id);
         local::chat::cleanup_session_worktree(&project, &session.id);
     }
@@ -11168,7 +11166,7 @@ async fn seed_harnesses_locked(
 
 fn apply_model_override(state: &AppState, info: &mut local::harness::HarnessInfo) {
     if info.id == "opencode" {
-        if let Some(model) = state.agent.model_override.as_deref() {
+        if let Some(model) = state.agent.model_override() {
             local::harness::resolve_model(info, Some(model));
         }
     }
