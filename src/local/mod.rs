@@ -86,20 +86,6 @@ pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel"
 
 pub const FLAVOR_REQUIRED_BACKENDS: &[&str] = &["hf", "modal", "openresearch"];
 
-pub fn run_labels(
-    experiment_id: &str,
-    run_id: &str,
-) -> Result<std::collections::HashMap<String, String>> {
-    let experiment = store::Store::open()?
-        .get_local_experiment(experiment_id)?
-        .ok_or_else(|| anyhow!("Local experiment {experiment_id} not found."))?;
-    Ok(std::collections::HashMap::from([
-        ("or_run".to_string(), run_id.to_string()),
-        ("or_experiment".to_string(), experiment.id),
-        ("or_project".to_string(), experiment.project_id),
-    ]))
-}
-
 pub fn apply_compute_default(
     store: &Store,
     project_id: &str,

@@ -922,6 +922,7 @@ impl ExpRunArgs {
             exclude: self.exclude.clone(),
             sbatch_args: self.sbatch_args.clone(),
             caller_python_overrides: self.caller_python_overrides.clone(),
+            project: Default::default(),
         }
     }
 

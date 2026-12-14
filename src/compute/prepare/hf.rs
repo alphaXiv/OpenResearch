@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 
 use crate::commands::exp::default_hf_image;
-use crate::compute::api::RunSpec;
+use crate::compute::api::{LaunchSpec, RunSpec};
 use crate::compute::SourceSnapshot;
 use crate::jobs::huggingface as hf;
-use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub async fn launch_spec(
@@ -29,7 +28,7 @@ pub async fn launch_spec(
         .image
         .clone()
         .unwrap_or_else(|| default_hf_image(&flavor));
-    let labels = crate::local::run_labels(&spec.exp_id, run_id)?;
+    let labels = super::run_labels(spec, run_id);
     let submission = hf::JobSubmission {
         command: vec![
             "bash".to_string(),

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::managed_env::ManagedEnv;
+use crate::compute::api::{Per, Quote};
 use system::error::{anyhow, Result};
 
 const LAUNCHER: &str = r#"
@@ -459,13 +460,13 @@ pub async fn inspect_job(sandbox_id: &str) -> Result<Option<JobState>> {
     }))
 }
 
-pub async fn hourly_price(resources: &ModalResources) -> Result<store::Quote> {
+pub async fn hourly_price(resources: &ModalResources) -> Result<Quote> {
     let out = launcher_capture(&["rates"], None, Some(Duration::from_secs(60)), None).await?;
     let rates: HashMap<String, String> =
         serde_json::from_slice(&out).map_err(|e| anyhow!("Unreadable modal rates output: {e}"))?;
-    Ok(store::Quote {
+    Ok(Quote {
         amount_micros: sandbox_hourly_micros(&rates, resources)?,
-        per: store::Per::Hour,
+        per: Per::Hour,
         currency: "USD".into(),
         source: "modal.com".into(),
         quoted_at: system::now_ms(),

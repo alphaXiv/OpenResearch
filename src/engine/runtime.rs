@@ -17,6 +17,7 @@ use super::{
 };
 use crate::commands::up::api_v2::{Commands, ComputeAction, ComputeArgs, KeptRange};
 use crate::compute::adapters::openresearch::LegacyTransport;
+use crate::compute::adapters::ssh::{engine_root, DEFAULT_ROOT};
 use crate::compute::adapters::{api, local::Local, openresearch, slurm::Slurm, ssh::Ssh};
 use crate::compute::api::PREPARATION_BUDGET;
 use crate::compute::handle::ApiAccount;
@@ -30,16 +31,11 @@ use store::{
 use system::clock::Clock;
 use system::error::{anyhow, bail, Result};
 
-const DEFAULT_ROOT: &str = "~/.orx/engine";
 const KEEP_WHOLE: u64 = 1 << 30;
 const KEEP_HEAD: u64 = 64 << 20;
 const KEEP_TAIL: u64 = 256 << 20;
 const COLLECTION_BUDGET: Duration = Duration::from_secs(120);
 const EARLY_COLLECTION_BUDGET: Duration = Duration::from_secs(3);
-
-pub fn engine_root(remote_root: Option<&str>) -> String {
-    remote_root.map_or_else(|| DEFAULT_ROOT.into(), |root| format!("{root}/engine"))
-}
 
 fn box_alias(target: &SshTarget) -> Result<String> {
     let identity =
@@ -1510,7 +1506,7 @@ impl Commands for Runtime {
     async fn run(&self, args: crate::ExpRunArgs, admission: Box<dyn Send>) -> Result<String> {
         let chat_session = args.chat_session_id.clone();
         let (durable, inserted) = tokio::sync::oneshot::channel::<()>();
-        let submitted = crate::compute::submit(&args, |mut submission| async move {
+        let submitted = super::submit::submit(&args, |mut submission| async move {
             if submission.launch.kind == "ssh_job" {
                 let mut options: crate::compute::adapters::ssh::LaunchOptions =
                     serde_json::from_value(submission.launch.options.clone())?;

@@ -7,3 +7,13 @@ pub mod ray;
 pub mod slurm;
 pub mod ssh;
 pub mod vercel;
+
+use crate::compute::api::RunSpec;
+
+fn run_labels(spec: &RunSpec, run_id: &str) -> std::collections::HashMap<String, String> {
+    std::collections::HashMap::from([
+        ("or_run".to_string(), run_id.to_string()),
+        ("or_experiment".to_string(), spec.exp_id.clone()),
+        ("or_project".to_string(), spec.project.id.clone()),
+    ])
+}

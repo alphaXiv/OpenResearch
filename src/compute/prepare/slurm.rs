@@ -1,7 +1,6 @@
-use crate::compute::api::RunSpec;
+use crate::compute::api::{LaunchSpec, RunSpec};
 use crate::jobs::{slurm, BackendDescriptor};
 use std::collections::BTreeMap;
-use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub fn requested_resources(backend: &BackendDescriptor) -> Option<String> {
@@ -46,7 +45,7 @@ pub fn launch_spec(spec: &RunSpec, command: &str) -> Result<LaunchSpec> {
     }
 
     let mut settings = slurm::load_settings()?.unwrap_or_default();
-    let own = crate::local::experiment_project_settings(&spec.exp_id)?.slurm;
+    let own = spec.project.slurm.clone();
     settings.account = own.account.or(settings.account);
     settings.partition = own.partition.or(settings.partition);
     settings.qos = own.qos.or(settings.qos);
@@ -70,7 +69,7 @@ pub fn launch_spec(spec: &RunSpec, command: &str) -> Result<LaunchSpec> {
             crate::compute::TENSORBOARD_LOGDIR_EXPORT,
             crate::compute::staged_script(command)
         )),
-        root: Some(crate::engine::runtime::engine_root(
+        root: Some(crate::compute::adapters::ssh::engine_root(
             settings.remote_root.as_deref(),
         )),
         ..Default::default()

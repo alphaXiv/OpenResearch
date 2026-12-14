@@ -11,7 +11,7 @@ use super::SourceSnapshot;
 pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 pub use store::{
     Contact, EngineRunState, LaunchSpec, LocalExperiment, LocalProject, Per, Phase, Quote,
-    StoredRun,
+    SlurmDefaults, StoredRun, SOURCE_IDLE_MINUTES,
 };
 use system::error::{anyhow, Result};
 
@@ -38,6 +38,15 @@ pub struct RunSpec {
     pub exclude: Option<String>,
     pub sbatch_args: Vec<String>,
     pub caller_python_overrides: BTreeMap<String, String>,
+    pub project: RunProject,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RunProject {
+    pub id: String,
+    pub repo_path: String,
+    pub k8s_namespace: Option<String>,
+    pub slurm: SlurmDefaults,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,13 +139,12 @@ pub enum CancelOutcome {
 #[derive(Debug)]
 pub enum LaunchError {
     Rejected { reason: String },
-    Blocked { contact: store::Contact },
+    Blocked { contact: Contact },
     Interrupted { detail: String },
 }
 
 impl std::fmt::Display for LaunchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use store::Contact;
         match self {
             Self::Rejected { reason: text } | Self::Interrupted { detail: text } => {
                 f.write_str(text)

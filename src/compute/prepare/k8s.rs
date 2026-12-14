@@ -1,18 +1,16 @@
 use std::collections::HashMap;
 
-use crate::compute::api::RunSpec;
+use crate::compute::api::{LaunchSpec, RunSpec};
 use crate::compute::SourceSnapshot;
 use crate::jobs::{huggingface as hf, kubernetes as k8s};
 use crate::local::git;
-use store::{LaunchSpec, Store};
 use system::error::{anyhow, Result};
 
 const DEFAULT_MANIFEST: &str = ".orx/k8s.yaml";
 
 pub fn settings_for(spec: &RunSpec) -> Result<k8s::K8sSettings> {
     let mut settings = k8s::load_settings()?.unwrap_or_default();
-    if let Some(namespace) = crate::local::experiment_project_settings(&spec.exp_id)?.k8s_namespace
-    {
+    if let Some(namespace) = spec.project.k8s_namespace.clone() {
         settings.namespace = namespace;
     }
     Ok(settings)
@@ -44,15 +42,8 @@ pub async fn launch_spec(
         Some(t) => hf::parse_timeout(t)?,
         None => 4 * 3600,
     };
-    let store = Store::open()?;
-    let experiment = store
-        .get_local_experiment(&spec.exp_id)?
-        .ok_or_else(|| anyhow!("Local experiment {} not found.", spec.exp_id))?;
-    let project = store
-        .get_local_project(&experiment.project_id)?
-        .ok_or_else(|| anyhow!("Local project {} not found.", experiment.project_id))?;
     let manifest = {
-        let repo_path = project.repo_path.clone();
+        let repo_path = spec.project.repo_path.clone();
         let revision = source.revision.clone();
         let path = manifest_path.clone();
         tokio::task::spawn_blocking(move || -> Result<String> {
@@ -77,7 +68,7 @@ pub async fn launch_spec(
         run_token,
         env: HashMap::new(),
         timeout_seconds,
-        labels: crate::local::run_labels(&spec.exp_id, run_id)?,
+        labels: super::run_labels(spec, run_id),
         pod_env: Vec::new(),
         source_archive: source.path.clone(),
     };

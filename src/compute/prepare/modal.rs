@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 
-use crate::compute::api::RunSpec;
+use crate::compute::api::{LaunchSpec, RunSpec};
 use crate::compute::SourceSnapshot;
 use crate::jobs::{huggingface as hf, modal};
-use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub fn launch_spec(
@@ -37,7 +36,7 @@ pub fn launch_spec(
         env: HashMap::new(),
         timeout_seconds,
         app: modal::run_app(run_id),
-        tags: crate::local::run_labels(&spec.exp_id, run_id)?,
+        tags: super::run_labels(spec, run_id),
         source_archive: Some(source.path.clone()),
     };
     Ok(LaunchSpec {

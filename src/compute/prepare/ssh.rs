@@ -1,5 +1,4 @@
-use crate::compute::api::RunSpec;
-use store::LaunchSpec;
+use crate::compute::api::{LaunchSpec, RunSpec};
 use system::error::Result;
 
 pub fn launch_spec(spec: &RunSpec, command: &str) -> Result<LaunchSpec> {
@@ -12,7 +11,7 @@ pub fn launch_spec(spec: &RunSpec, command: &str) -> Result<LaunchSpec> {
             crate::compute::staged_script(command)
         )),
         container_reference: options.container,
-        root: Some(crate::engine::runtime::engine_root(
+        root: Some(crate::compute::adapters::ssh::engine_root(
             options.remote_root.as_deref(),
         )),
         ..Default::default()

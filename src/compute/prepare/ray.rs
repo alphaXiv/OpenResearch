@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 
-use crate::compute::api::RunSpec;
+use crate::compute::api::{LaunchSpec, RunSpec};
 use crate::compute::SourceSnapshot;
 use crate::jobs::ray;
 use remote::ssh::sh_quote;
-use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub async fn launch_spec(
@@ -46,7 +45,7 @@ pub async fn launch_spec(
         submission_id: run_id.to_string(),
         resources,
         env: HashMap::new(),
-        metadata: crate::local::run_labels(&spec.exp_id, run_id)?,
+        metadata: super::run_labels(spec, run_id),
         working_dir: Some(working_dir),
     };
     Ok(LaunchSpec {

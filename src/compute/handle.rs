@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use super::api::StoredRun;
 use crate::jobs::BackendDescriptor;
-use store::StoredRun;
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]

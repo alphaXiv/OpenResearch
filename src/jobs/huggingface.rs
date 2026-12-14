@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::managed_env::ManagedEnv;
+use crate::compute::api::{Per, Quote};
 use system::error::{anyhow, Result};
 
 const SOURCE_LAUNCHER: &str = r#"
@@ -113,13 +114,11 @@ fn http() -> &'static Client {
     })
 }
 
-pub async fn hardware_price(endpoint: &str, flavor: &str) -> Result<store::Quote> {
+pub async fn hardware_price(endpoint: &str, flavor: &str) -> Result<Quote> {
     hardware_price_with(http(), endpoint, flavor).await
 }
 
-async fn hardware_price_with(http: &Client, endpoint: &str, flavor: &str) -> Result<store::Quote> {
-    use store::Per;
-
+async fn hardware_price_with(http: &Client, endpoint: &str, flavor: &str) -> Result<Quote> {
     let url = format!("{}/api/jobs/hardware", endpoint.trim_end_matches('/'));
     let response = http.get(&url).send().await?;
     let status = response.status();
@@ -148,7 +147,7 @@ async fn hardware_price_with(http: &Client, endpoint: &str, flavor: &str) -> Res
             ))
         }
     };
-    Ok(store::Quote {
+    Ok(Quote {
         amount_micros: amount.round() as u64,
         per,
         currency: "USD".into(),

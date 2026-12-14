@@ -11,14 +11,19 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::api::interrupted;
 use crate::compute::api::{
-    Backend, CancelOutcome, Fence, Handle, LaunchError, Observation, Recovery, RunIntent,
+    Backend, CancelOutcome, Contact, Fence, Handle, LaunchError, Observation, Recovery, RunIntent,
     WatchedRun,
 };
 use crate::jobs::BackendDescriptor;
 use remote::ssh::sh_quote;
 use remote::transport::{HostConn, Status, Unavailable, Unsupported};
-use store::Contact;
 use system::error::{anyhow, bail, Result};
+
+pub const DEFAULT_ROOT: &str = "~/.orx/engine";
+
+pub fn engine_root(remote_root: Option<&str>) -> String {
+    remote_root.map_or_else(|| DEFAULT_ROOT.into(), |root| format!("{root}/engine"))
+}
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct LaunchOptions {
@@ -180,13 +185,13 @@ impl Ssh {
                 code: ErrorCode::Busy,
                 ..
             }) if !submitting => Err(LaunchError::Blocked {
-                contact: store::Contact::Live,
+                contact: Contact::Live,
             }),
             Ok(Response::Error {
                 code: ErrorCode::NotFound,
                 ..
             }) if pinning => Err(LaunchError::Blocked {
-                contact: store::Contact::Live,
+                contact: Contact::Live,
             }),
             Ok(Response::Error { message, .. }) if !submitting => Err(rejected(format!(
                 "Couldn't stage the source on {}: {message}",
