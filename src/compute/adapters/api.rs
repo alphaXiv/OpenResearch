@@ -70,7 +70,7 @@ pub fn id<'a>(
 #[async_trait]
 pub trait Api: Send + Sync {
     type Cursor: Clone + Default + Send + Serialize + DeserializeOwned + 'static;
-    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError>;
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError>;
     async fn recover(&self, intent: &RunIntent) -> Recovery;
     async fn inspect(&self, run: &WatchedRun) -> Result<Observation>;
     async fn cancel(&self, run: &WatchedRun) -> Result<()>;
@@ -283,7 +283,7 @@ impl<A: Api + 'static> Adapter<A> {
 
 #[async_trait]
 impl<A: Api + 'static> Backend for Adapter<A> {
-    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError> {
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         self.account.launch(intent, fence).await
     }
 

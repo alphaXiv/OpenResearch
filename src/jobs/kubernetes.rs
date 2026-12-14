@@ -80,7 +80,7 @@ async fn kubectl_fenced(
     context: Option<&str>,
     args: &[&str],
     stdin: Option<&str>,
-    fence: Option<&crate::engine::Fence<'_>>,
+    fence: Option<&dyn crate::compute::api::Fence>,
 ) -> Result<String> {
     let mut cmd = system::process::tokio_command("kubectl");
     if let Some(ctx) = context {
@@ -215,7 +215,7 @@ pub(crate) async fn run_manifest(
     context: Option<&str>,
     namespace: &str,
     spec: &ManifestSpec,
-    fence: Option<&crate::engine::Fence<'_>>,
+    fence: Option<&dyn crate::compute::api::Fence>,
 ) -> Result<Submitted> {
     if !spec.env.is_empty() {
         let secret = json!({

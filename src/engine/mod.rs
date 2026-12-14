@@ -21,8 +21,8 @@ use std::time::Duration;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::compute::api::{
-    Backend, ByteRange, CancelOutcome, FileIdent, LaunchError, LogFile, LogPage, Observation,
-    Recovery, RunIntent, WatchedRun,
+    Backend, ByteRange, CancelOutcome, Fence, FileIdent, LaunchError, LogFile, LogPage,
+    Observation, Recovery, RunIntent, WatchedRun,
 };
 use crate::compute::handle::{handle_of, is_engine_row, Handle};
 use bus::Bus;
@@ -31,15 +31,15 @@ use store::{Contact, EngineRunState, Store, StoredRun, SubmissionFence};
 use system::clock::Clock;
 use system::error::{anyhow, Result};
 
-pub struct Fence<'a> {
+pub(crate) struct StoreFence<'a> {
     store: &'a Mutex<Store>,
     run_id: &'a str,
     attempt: u32,
     taken_at: i64,
 }
 
-impl Fence<'_> {
-    pub fn cancelled(&self) -> bool {
+impl Fence for StoreFence<'_> {
+    fn cancelled(&self) -> bool {
         lock(self.store)
             .engine_run_state(self.run_id)
             .ok()
@@ -47,9 +47,7 @@ impl Fence<'_> {
             .is_some_and(|state| state.cancel_accepted_at.is_some())
     }
 
-    /// For a launch done by a child process. Record it before the child can act (e.g. have it
-    /// wait on stdin), so recovery after a crash waits for it instead of racing it.
-    pub fn record_submitter(&self, pid: u32) -> Result<()> {
+    fn record_submitter(&self, pid: u32) -> Result<()> {
         let submitter = process::identity(pid)
             .ok_or_else(|| anyhow!("Could not read submitter {pid}'s identity"))?;
         let fence = SubmissionFence {
@@ -65,18 +63,6 @@ impl Fence<'_> {
                 self.attempt
             ))
         }
-    }
-
-    pub async fn record_child(&self, child: &mut tokio::process::Child) -> Result<()> {
-        let recorded = match child.id() {
-            Some(pid) => self.record_submitter(pid),
-            None => Err(anyhow!("The launcher exited before it could be fenced")),
-        };
-        if recorded.is_err() {
-            let _ = child.kill().await;
-            let _ = child.wait().await;
-        }
-        recorded
     }
 }
 

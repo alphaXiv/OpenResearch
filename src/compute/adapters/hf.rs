@@ -38,7 +38,7 @@ impl HfAccount {
 impl Api for HfAccount {
     type Cursor = hf::LogResume;
 
-    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError> {
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let mut spec: hf::JobSubmission =
             serde_json::from_value(intent.launch.options.clone()).map_err(api::rejected)?;
         let token = hf::resolve_token().map_err(api::rejected)?;

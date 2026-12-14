@@ -6,7 +6,6 @@ use serde::Serialize;
 
 pub use super::handle::Handle;
 use super::SourceSnapshot;
-pub use crate::engine::Fence;
 pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
 pub use store::{
     Contact, EngineRunState, LaunchSpec, LocalExperiment, LocalProject, Quote, StoredRun,
@@ -174,9 +173,31 @@ pub struct WatchedRun {
     pub handle: Handle,
 }
 
+pub trait Fence: Send + Sync {
+    fn cancelled(&self) -> bool;
+
+    /// For a launch done by a child process. Record it before the child can act (e.g. have it
+    /// wait on stdin), so recovery after a crash waits for it instead of racing it.
+    fn record_submitter(&self, pid: u32) -> Result<()>;
+}
+
+impl dyn Fence + '_ {
+    pub async fn record_child(&self, child: &mut tokio::process::Child) -> Result<()> {
+        let recorded = match child.id() {
+            Some(pid) => self.record_submitter(pid),
+            None => Err(anyhow!("The launcher exited before it could be fenced")),
+        };
+        if recorded.is_err() {
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+        }
+        recorded
+    }
+}
+
 #[async_trait]
 pub trait Backend: Send + Sync {
-    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError>;
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError>;
     async fn recover(&self, intent: &RunIntent) -> Recovery;
     async fn recover_with_cancel(
         &self,

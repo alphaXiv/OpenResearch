@@ -81,7 +81,7 @@ impl K8sAccount {
 impl Api for K8sAccount {
     type Cursor = k8s::LogResume;
 
-    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError> {
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let spec = self.spec(intent).map_err(api::rejected)?;
         let submitted = k8s::run_manifest(self.context.as_deref(), &self.namespace, &spec, Some(fence))
             .await

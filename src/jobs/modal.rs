@@ -291,7 +291,7 @@ async fn launcher_capture(
     args: &[&str],
     stdin: Option<&str>,
     limit: Option<Duration>,
-    fence: Option<&crate::engine::Fence<'_>>,
+    fence: Option<&dyn crate::compute::api::Fence>,
 ) -> Result<Vec<u8>> {
     let mut cmd = system::process::tokio_command(MODAL_ENV.interpreter());
     cmd.arg("-c")
@@ -399,7 +399,7 @@ pub struct ModalJobSpec {
 
 pub async fn run_job(
     spec: &ModalJobSpec,
-    fence: Option<&crate::engine::Fence<'_>>,
+    fence: Option<&dyn crate::compute::api::Fence>,
 ) -> Result<String> {
     let env = super::default_python_env(&spec.env);
     let body = json!({

@@ -420,7 +420,7 @@ pub async fn run_job_with_source(
     spec: &JobSubmission,
     archive: &Path,
     digest: &str,
-    fence: Option<&crate::engine::Fence<'_>>,
+    fence: Option<&dyn crate::compute::api::Fence>,
 ) -> Result<JobInfo> {
     let python = CLIENT_ENV.ensure().await?;
     let source_dir = archive

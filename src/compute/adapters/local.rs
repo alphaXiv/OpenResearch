@@ -337,7 +337,7 @@ impl Local {
 
 #[async_trait]
 impl Backend for Local {
-    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError> {
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         self.directory(intent)
             .map_err(|error| LaunchError::Rejected {
                 reason: error.to_string(),

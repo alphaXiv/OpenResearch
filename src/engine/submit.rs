@@ -1,7 +1,7 @@
 use super::reconcile::{is_tombstone, Change, ABANDONED};
 use super::{
     handle_of, phase_of, process, Backend, Engine, Fence, Handle, LaunchError, Phase, Recovery,
-    RunIntent,
+    RunIntent, StoreFence,
 };
 use store::{Contact, EngineRunState, SubmissionFence, SubmittingRun};
 use system::clock::backoff;
@@ -67,7 +67,7 @@ impl Engine {
         }
         let (run, state) = self.load(run_id)?;
         let intent = RunIntent::new(run, &state)?;
-        let fence = Fence {
+        let fence = StoreFence {
             store: &self.store,
             run_id,
             attempt,
@@ -164,7 +164,7 @@ impl Engine {
                 }
             }
             let intent = RunIntent::new(run, &state)?;
-            let recovery_fence = Fence {
+            let recovery_fence = StoreFence {
                 store: &self.store,
                 run_id,
                 attempt,

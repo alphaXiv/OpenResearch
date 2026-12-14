@@ -812,7 +812,7 @@ fn plan_limit_hint(stderr: &str) -> Option<&'static str> {
 async fn launcher_capture(
     args: &[&str],
     stdin: Option<&str>,
-    fence: Option<&crate::engine::Fence<'_>>,
+    fence: Option<&dyn crate::compute::api::Fence>,
 ) -> Result<Vec<u8>> {
     let mut cmd = system::process::tokio_command(VERCEL_ENV.interpreter());
     cmd.arg("-c")
@@ -910,7 +910,7 @@ pub struct Submitted {
 
 pub async fn run_job(
     spec: &VercelJobSpec,
-    fence: Option<&crate::engine::Fence<'_>>,
+    fence: Option<&dyn crate::compute::api::Fence>,
 ) -> Result<Submitted> {
     let env = super::default_python_env(&spec.env);
     let body = json!({

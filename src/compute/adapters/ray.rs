@@ -17,7 +17,7 @@ impl RayAccount {
 impl Api for RayAccount {
     type Cursor = usize;
 
-    async fn launch(&self, intent: &RunIntent, _fence: &Fence<'_>) -> Result<Handle, LaunchError> {
+    async fn launch(&self, intent: &RunIntent, _fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let mut spec: ray::JobSubmission =
             serde_json::from_value(intent.launch.options.clone()).map_err(api::rejected)?;
         spec.submission_id = intent.run.id.clone();

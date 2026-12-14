@@ -18,7 +18,7 @@ fn unseen(sandbox: &str) -> String {
 impl Api for ModalAccount {
     type Cursor = modal::LogResume;
 
-    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError> {
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let mut spec: modal::ModalJobSpec =
             serde_json::from_value(intent.launch.options.clone()).map_err(api::rejected)?;
         spec.tags.insert("or_run".into(), intent.run.id.clone());

@@ -607,7 +607,7 @@ impl OpenResearch {
 
 #[async_trait]
 impl Backend for OpenResearch {
-    async fn launch(&self, intent: &RunIntent, _fence: &Fence<'_>) -> Result<Handle, LaunchError> {
+    async fn launch(&self, intent: &RunIntent, _fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let mut descriptor = BackendDescriptor::from_value(&intent.run.backend_json)
             .map_err(super::api::rejected)?;
         descriptor.kind = "openresearch_job".into();

@@ -53,7 +53,7 @@ impl Slurm {
         }
     }
 
-    async fn submit(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError> {
+    async fn submit(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let payload_options: LaunchOptions = serde_json::from_value(intent.launch.options.clone())
             .map_err(|error| LaunchError::Rejected {
                 reason: error.to_string(),
@@ -137,7 +137,7 @@ impl Slurm {
 
 #[async_trait]
 impl Backend for Slurm {
-    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError> {
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         self.submit(intent, fence).await
     }
 

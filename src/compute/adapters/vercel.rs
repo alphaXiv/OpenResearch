@@ -33,7 +33,7 @@ fn unseen(sandbox: &str) -> String {
 impl Api for VercelAccount {
     type Cursor = u64;
 
-    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError> {
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let mut spec: vercel::VercelJobSpec =
             serde_json::from_value(intent.launch.options.clone()).map_err(api::rejected)?;
         spec.name = vercel::sandbox_name(&intent.run.id);

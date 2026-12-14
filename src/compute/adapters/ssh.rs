@@ -613,7 +613,7 @@ pub(super) fn observations(run: String, summary: &Summary) -> Vec<(String, Obser
 
 #[async_trait]
 impl Backend for Ssh {
-    async fn launch(&self, intent: &RunIntent, fence: &Fence<'_>) -> Result<Handle, LaunchError> {
+    async fn launch(&self, intent: &RunIntent, fence: &dyn Fence) -> Result<Handle, LaunchError> {
         let payload = self.payload(intent, &|| fence.cancelled()).await?;
         if fence.cancelled() {
             return Err(interrupted(CANCELLED));
