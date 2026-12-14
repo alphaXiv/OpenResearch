@@ -3,12 +3,14 @@ use std::fmt::Write as _;
 use crate::local::trackio::{self, MetricSummary, Point, RunMetrics};
 use system::error::{anyhow, Result};
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "MetricsAnswer")]
 pub(crate) struct Answer {
     pub runs: Vec<RunReport>,
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "MetricsRunReport")]
 pub(crate) struct RunReport {
     pub report: RunMetrics,
     pub target: trackio::Target,

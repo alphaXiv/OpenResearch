@@ -8,7 +8,7 @@ use super::rows::IdRow;
 use super::Store;
 use system::error::{anyhow, Result};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum SearchScope {
     Chat,
@@ -16,7 +16,7 @@ enum SearchScope {
     All,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchRequest {
     q: String,
@@ -78,7 +78,7 @@ impl SearchRequest {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchPage {
     pub hits: Vec<SearchHit>,
@@ -86,7 +86,7 @@ pub struct SearchPage {
     pub requires_longer_query: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchHit {
     pub session_id: String,

@@ -28,7 +28,7 @@ const MAX_CONCURRENT: usize = 2;
 const STARTER_TITLE_CHARS: usize = 60;
 const STARTER_PROMPT_CHARS: usize = 600;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct StarterPrompt {
     pub title: String,
     pub prompt: String,
@@ -63,7 +63,8 @@ const ENTRYPOINT_PREFIXES: &[&str] = &[
     "eval",
 ];
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "StarterAgent")]
 pub struct Agent {
     pub profile: Option<String>,
     pub harness: String,

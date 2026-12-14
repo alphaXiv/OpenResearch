@@ -203,7 +203,7 @@ pub fn versionless_id(paper_id: &str) -> &str {
         .map_or(paper_id, |i| &paper_id[..i])
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct FastPaperHit {
     pub paper_id: String,
@@ -237,12 +237,12 @@ pub async fn search_papers_fast(query: &str) -> Result<Vec<FastPaperHit>> {
     Ok(res.json::<Vec<FastPaperHit>>().await?)
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedPaper {
     pub paper_id: String,
     pub title: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub published_at: Option<i64>,

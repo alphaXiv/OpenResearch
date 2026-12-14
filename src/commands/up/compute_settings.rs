@@ -1579,85 +1579,143 @@ pub(super) async fn ray_preflight(Json(req): Json<RayPreflightReq>) -> ApiResult
     }
 }
 
-pub(super) async fn trackio_project_runs(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> ApiResult {
-    let project = {
-        let store = Store::open()?;
-        let project = crate::local::resolve::resolve_project(&store, &id)?;
-        crate::local::trackio::project_for(&store, project)?
-    };
-    let mut runs = crate::local::trackio::project_runs(&state.trackio, project)
-        .await
-        .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
-    if state.remote_instance_id.is_some()
-        && runs
-            .dashboard_url
-            .as_deref()
-            .is_some_and(crate::local::trackio::is_local_only)
-    {
-        runs.dashboard_url = None;
+pub(super) struct TrackioProjectRuns;
+pub(super) struct TrackioRunMetrics;
+pub(super) struct TrackioMetrics;
+pub(super) struct TrackioPreflight;
+
+impl command::Command for TrackioProjectRuns {
+    const NAME: &'static str = "trackio.projectRuns";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/trackio/projects/{id}/runs";
+    type Path = ProjectIdPath;
+    type Input = ();
+    type Output = crate::local::trackio::ProjectRuns;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        ProjectIdPath { id }: ProjectIdPath,
+        (): (),
+    ) -> std::result::Result<crate::local::trackio::ProjectRuns, ApiError> {
+        let project = {
+            let store = Store::open()?;
+            let project = crate::local::resolve::resolve_project(&store, &id)?;
+            crate::local::trackio::project_for(&store, project)?
+        };
+        let mut runs = crate::local::trackio::project_runs(&cx.state.trackio, project)
+            .await
+            .map_err(|error| ApiError(StatusCode::BAD_GATEWAY, error))?;
+        if cx.state.remote_instance_id.is_some()
+            && runs
+                .dashboard_url
+                .as_deref()
+                .is_some_and(crate::local::trackio::is_local_only)
+        {
+            runs.dashboard_url = None;
+        }
+        Ok(runs)
     }
-    Ok(Json(json!(runs)))
 }
 
-pub(super) async fn trackio_run_metrics(
-    State(state): State<AppState>,
-    Path((id, run)): Path<(String, String)>,
-) -> ApiResult {
-    let project = {
-        let store = Store::open()?;
-        let project = crate::local::resolve::resolve_project(&store, &id)?;
-        crate::local::trackio::project_for(&store, project)?
-    };
-    let metrics = crate::local::trackio::run_metrics(&state.trackio, &project, run, &[], 48).await;
-    Ok(Json(json!(metrics)))
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(super) struct TrackioRunPath {
+    id: String,
+    run: String,
 }
 
-#[derive(Deserialize)]
+impl command::Command for TrackioRunMetrics {
+    const NAME: &'static str = "trackio.runMetrics";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/trackio/projects/{id}/runs/{run}/metrics";
+    type Path = TrackioRunPath;
+    type Input = ();
+    type Output = crate::local::trackio::RunMetrics;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        TrackioRunPath { id, run }: TrackioRunPath,
+        (): (),
+    ) -> std::result::Result<crate::local::trackio::RunMetrics, ApiError> {
+        let project = {
+            let store = Store::open()?;
+            let project = crate::local::resolve::resolve_project(&store, &id)?;
+            crate::local::trackio::project_for(&store, project)?
+        };
+        Ok(crate::local::trackio::run_metrics(&cx.state.trackio, &project, run, &[], 48).await)
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct MetricsRequest {
     runs: Vec<String>,
     metrics: Vec<String>,
     points: usize,
 }
 
-pub(super) async fn trackio_metrics(
-    State(state): State<AppState>,
-    Json(request): Json<MetricsRequest>,
-) -> ApiResult {
-    let MetricsRequest {
-        runs: ids,
-        metrics,
-        points,
-    } = request;
-    let trackers = blocking_api(move || {
-        let store = Store::open()?;
-        let mut trackers = Vec::new();
-        for id in &ids {
-            let run = crate::local::resolve::resolve_run(&store, id)?;
-            let project = crate::local::resolve::resolve_project(&store, &run.project_id)?;
-            trackers.push((run.id, crate::local::trackio::project_for(&store, project)?));
+impl command::Command for TrackioMetrics {
+    const NAME: &'static str = "trackio.metrics";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/trackio/metrics";
+    const AGENT: command::Agent = command::Agent::CLI;
+    type Path = ();
+    type Input = MetricsRequest;
+    type Output = crate::commands::metrics::Answer;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        request: MetricsRequest,
+    ) -> std::result::Result<crate::commands::metrics::Answer, ApiError> {
+        let state = cx.state;
+        let MetricsRequest {
+            runs: ids,
+            metrics,
+            points,
+        } = request;
+        let trackers = blocking_api(move || {
+            let store = Store::open()?;
+            let mut trackers = Vec::new();
+            for id in &ids {
+                let run = crate::local::resolve::resolve_run(&store, id)?;
+                let project = crate::local::resolve::resolve_project(&store, &run.project_id)?;
+                trackers.push((run.id, crate::local::trackio::project_for(&store, project)?));
+            }
+            Ok(trackers)
+        })
+        .await?;
+        let mut runs = Vec::new();
+        for (run, tracker) in trackers {
+            let report =
+                crate::local::trackio::run_metrics(&state.trackio, &tracker, run, &metrics, points)
+                    .await;
+            runs.push(crate::commands::metrics::RunReport {
+                report,
+                target: tracker.target,
+            });
         }
-        Ok(trackers)
-    })
-    .await?;
-    let mut runs = Vec::new();
-    for (run, tracker) in trackers {
-        let report =
-            crate::local::trackio::run_metrics(&state.trackio, &tracker, run, &metrics, points)
-                .await;
-        runs.push(crate::commands::metrics::RunReport {
-            report,
-            target: tracker.target,
-        });
+        Ok(crate::commands::metrics::Answer { runs })
     }
-    Ok(Json(json!(crate::commands::metrics::Answer { runs })))
 }
 
-pub(super) async fn trackio_preflight() -> ApiResult {
-    let preflight = crate::local::trackio::check().await.map_err(bad_request)?;
-    Ok(Json(json!(preflight)))
+impl command::Command for TrackioPreflight {
+    const NAME: &'static str = "trackio.preflight";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/trackio/preflight";
+    type Path = ();
+    type Input = ();
+    type Output = crate::local::trackio::Preflight;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<crate::local::trackio::Preflight, ApiError> {
+        crate::local::trackio::check().await.map_err(bad_request)
+    }
 }
 
 #[derive(Clone, PartialEq)]

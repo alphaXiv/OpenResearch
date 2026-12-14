@@ -500,7 +500,7 @@ pub async fn create_ssh_key(
 
 const MAX_PUBLISHED_PROJECT_BYTES: u64 = 1024 * 1024 * 1024;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishedProject {
     pub id: String,
@@ -512,7 +512,7 @@ pub struct PublishedProject {
     pub published_at: String,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicProject {
     pub slug: String,

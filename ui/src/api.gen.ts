@@ -1,3 +1,5 @@
+export type AbsoluteFileQuery = { path: string };
+
 export type AccountFailure = { kind: AccountFailureKind; apiUrl: string; status?: number | null };
 
 export type AccountFailureKind = "offline" | "server";
@@ -29,6 +31,14 @@ export type AnsweredQuestion = { question: StoredSwarmQuestion };
 export type AntigravityInvocation = { payload: unknown; executionId?: string | null };
 
 export type ApiError = { error: string };
+
+export type ArtifactEntry = { name: string; path: string; isDir: boolean; size: number; modifiedAt: number; presentation?: FilePresentation | null; children?: ArtifactEntry[] };
+
+export type ArtifactPathQuery = { path: string };
+
+export type ArtifactRevealReq = { path: string };
+
+export type ArtifactsListing = { dir: string; entries: ArtifactEntry[]; truncated: boolean };
 
 export type BackendSpend = { backend: string; currency: string; dayMicros: number[]; unpriced: number };
 
@@ -72,7 +82,15 @@ export type CitedPath = { cited: string };
 
 export type ClearLimitRequest = { harness: string; profile?: string | null };
 
+export type CodeTree = { root: string; path?: string | null; branch?: string | null; entries: string[]; truncated: boolean };
+
+export type CodeTreeQuery = { ref?: string | null; sessionId?: string | null };
+
+export type CompileLatexReq = { path: string; sessionId?: string | null };
+
 export type CompleteOnboardingReq = { profile?: string | null; harness: string; model?: string | null; permissionMode?: string | null; reasoningLevel?: string | null; researchAreas?: string[]; otherArea?: string | null; background?: string | null; papers?: ProfilePaper[] };
+
+export type ComputeDefault = { backend: string; flavor?: string | null };
 
 export type Connect = { name: string; icon?: unknown; baseUrl: string; apiKey?: string; model: string; contextWindow: number };
 
@@ -90,9 +108,13 @@ export type CreateChatSessionReq = { profile?: string | null; projectId: string;
 
 export type CreatePostBody = { body: string; replyTo?: number | null };
 
+export type CreateProjectReq = { creationMode?: ProjectCreationMode | null; name: string; path: string; runCommand?: string | null; paperId?: string | null; cloneUrl?: string | null; createFolder?: boolean; requireNewFolder?: boolean; initializeGit?: boolean; githubSyncEnabled?: boolean | null; locale?: string | null; starterAgent?: StarterAgent | null };
+
 export type CreateSwarmBody = { sessionId?: string | null; sourceSessionId?: string | null; title?: string | null; goal: string; config?: SwarmConfig; launchTurns?: boolean };
 
 export type CreatedId = { id: string };
+
+export type CreatedProject = { project: ProjectView; githubPublicationError?: string | null };
 
 export type CurrentUser = { id: string; email: string; firstName?: string | null; lastName?: string | null; alphaxivUrl?: string | null };
 
@@ -106,6 +128,10 @@ export type DataDirSource = "env" | "config" | "xdg" | "default";
 
 export type DataDirValidation = { ok: boolean; treeBytes: number; freeBytes?: number | null; sameFilesystem: boolean } | { ok: boolean; error: string };
 
+export type DeleteByNameQ = { name: string };
+
+export type DeleteProjectQuery = { deleteArtifacts?: boolean };
+
 export type DemoSelection = { profile?: string | null; harness: string; model?: string | null; permissionMode?: string | null; reasoningLevel?: string | null };
 
 export type DiscoveredModels = { models: string[]; ownedBy?: string | null };
@@ -114,9 +140,13 @@ export type DismissReq = { id: string };
 
 export type Dismissed = { dismissed: boolean };
 
+export type Done = { ok: boolean };
+
 export type Edit = { name?: string | null; icon?: unknown; logo?: string | null };
 
 export type Empty = Record<string, unknown>;
+
+export type EnableProjectGithubReq = { organization?: string | null };
 
 export type EntryPath = { id: string };
 
@@ -142,9 +172,19 @@ export type ExperimentsView = "tree" | "table";
 
 export type FailureCause = "sign_in" | "usage_limit" | "credits" | "model_unavailable" | "context_full" | "overloaded" | "network";
 
+export type FastPaperHit = { paperId: string; title: string; snippet?: string | null };
+
 export type FeaturedModel = { model: string };
 
+export type FileAction = "rename" | "duplicate" | "delete";
+
 export type FileChangedCode = "fileChanged";
+
+export type FileManagerInput = { locale?: string | null };
+
+export type FileManagerOutput = { os: string; name?: string | null };
+
+export type FilePresentation = "image" | "audio" | "video" | "pdf" | "text" | "unknown" | "download";
 
 export type FileSource = "repo" | "artifacts" | "abs";
 
@@ -152,7 +192,19 @@ export type FilesView = "files" | "changes";
 
 export type ForkChatReq = { messageId: string; text?: string | null };
 
+export type GitIdentity = { name?: string | null; email?: string | null; nameSource?: string | null; emailSource?: string | null };
+
+export type GitRemote = { name: string; url: string };
+
 export type GitSettings = { gitVersion?: string | null; userName?: string | null; userEmail?: string | null; ghInstalled: boolean; githubAuthenticated: boolean };
+
+export type GithubAccess = { canPush: boolean };
+
+export type GithubLogin = { login?: string | null };
+
+export type GithubOrganizationList = { organizations: string[] };
+
+export type GithubRepoName = { repo: string };
 
 export type GlobalWorkspaceState = { lastLocation?: string | null; railOpen: boolean; panelWidth: number; railWidth?: number | null; experimentsView: ExperimentsView };
 
@@ -168,17 +220,33 @@ export type ImageAttachment = { mediaType: string; dataBase64: string; name?: st
 
 export type ImportNativeChatReq = { projectId: string; harness: string; nativeId: string; title?: string | null };
 
+export type ImportOverleafSessionReq = { host?: string | null };
+
+export type ImportedOverleafSession = { hasSession: boolean; source: string };
+
 export type InstallCliReq = { force?: boolean };
 
 export type InstalledCli = { link: string; dir: string; target: string; onPath: boolean; alreadyCurrent: boolean };
 
 export type InvocationRecorded = Record<string, unknown>;
 
+export type LatexCompiled = { ok: boolean; pdfPath?: string | null; engine: string; note?: string | null; hadErrors: boolean; log: string };
+
+export type LatexEngineOutput = { engine?: string | null; hint?: string | null; installCommand?: string | null };
+
+export type LatexTemplate = { name: string; entry: string; supportFiles: string[]; bytes: number; updatedAt: number };
+
+export type LatexTemplateList = { templates: LatexTemplate[] };
+
 export type LimitTimerReq = { stopped: boolean };
 
 export type Link = { label: string; url: string };
 
 export type LitSourcesSettings = { alphaxiv: boolean; openalex: boolean; biorxiv: boolean; pubmed: boolean };
+
+export type ManageFileReq = { path: string; action: FileAction; newName?: string | null; sessionId?: string | null };
+
+export type ManagedFile = { ok: boolean; path: string };
 
 export type MarkReadBody = { postId: number };
 
@@ -187,6 +255,16 @@ export type MemberFailing = { cause?: FailureCause | null; resetsAt?: number | n
 export type MessagePhase = "commentary" | "final_answer";
 
 export type MessageReply = { message: WireMessage };
+
+export type MetricPoint = { step: number; value: number };
+
+export type MetricSummary = { name: string; points: number; first: MetricPoint; last: MetricPoint; min: MetricPoint; max: MetricPoint; tailMean: number; series: MetricPoint[] };
+
+export type MetricsAnswer = { runs: MetricsRunReport[] };
+
+export type MetricsRequest = { runs: string[]; metrics: string[]; points: number };
+
+export type MetricsRunReport = { report: RunMetrics; target: TrackioTarget };
 
 export type ModelFeed = { featured: FeaturedModel[]; nudge?: ModelNudge | null; releases?: Record<string, string> };
 
@@ -218,15 +296,53 @@ export type OpenCodeError = { error: string; code: UnlistedCode } | ApiError;
 
 export type OpenCodeSignInCode = { code: string };
 
+export type OpenProjectFileReq = { path: string; sessionId?: string | null };
+
 export type OpenResearchAccount = { loggedIn: boolean; apiUrl?: string | null; user?: CurrentUser | null } | { failure: AccountFailure };
 
 export type OpenSideChatReq = { agent?: StoredAgentSelection | null };
+
+export type Operation = { phase: string; bytes: number; totalBytes?: number | null; result?: unknown; error?: string | null };
 
 export type OrxKind = "task" | "message" | "answer" | "question" | "run" | "other";
 
 export type OrxSource = { kind: OrxKind; from?: string | null; status?: string | null; postIds?: number[] };
 
+export type OverleafFileQ = { path: string; sessionId?: string | null };
+
+export type OverleafFileReq = { path: string; sessionId?: string | null; project?: string | null; resolve?: Record<string, string>; retry?: boolean };
+
+export type OverleafLinkView = { projectId: string; host: string; url: string };
+
+export type OverleafLive = { key: string; status?: OverleafLiveStatus | null };
+
+export type OverleafLiveState = "connecting" | "live" | "stopped";
+
+export type OverleafLiveStatus = { state: OverleafLiveState; error?: string | null; needsSession: boolean; note?: string | null };
+
+export type OverleafRemote = { remoteChanged: boolean };
+
+export type OverleafSession = { hasSession: boolean };
+
+export type OverleafSettings = { hasToken: boolean; hasSession: boolean };
+
+export type OverleafState = { hasToken: boolean; hasSession: boolean; link?: OverleafLinkView | null };
+
+export type OverleafSynced = { ok: boolean; pulled: string[]; pushed: string[]; conflicts: string[]; note?: string | null };
+
+export type OverleafToken = { hasToken: boolean };
+
 export type Pane = { view: HomeView; kind: "home" } | { experimentId: string; view: ExperimentView; runId?: string | null; kind: "experiment" } | { path: string; source?: FileSource | null; sessionId?: string | null; ref?: string | null; line?: number | null; branchLabel?: string | null; kind: "file" } | { experimentId: string; branch: string; view: FilesView; kind: "code" } | { sessionId: string; promptId: string; kind: "plan" } | { sessionId: string; spawnPartId: string; kind: "subagent" } | { sessionId?: string | null; kind: "side" };
+
+export type PaperHits = { papers: FastPaperHit[] };
+
+export type PaperResolveQ = { id: string };
+
+export type PaperSearchQ = { q: string };
+
+export type PathStatus = { gitVersion?: string | null; gitInstallable?: boolean | null; resolvedPath?: string | null; exists?: boolean | null; directory?: boolean | null; empty?: boolean | null; initialized?: boolean | null; gitState?: RepositoryState | null; githubOwner?: string | null; githubRepo?: string | null };
+
+export type PickedFolder = { path?: string | null };
 
 export type PlanCredits = { balance?: string | null; unlimited: boolean };
 
@@ -242,17 +358,59 @@ export type PlanWindow = { minutes?: number | null; model?: string | null; remai
 
 export type PostReply = { post: StoredSwarmPost };
 
+export type PrewarmStarterPromptsReq = { name: string; paperId?: string | null; path?: string | null; locale?: string | null; starterAgent?: StarterAgent | null };
+
 export type Probe = { baseUrl: string; apiKey?: string };
 
 export type ProfilePaper = { paperId: string; title?: string | null };
 
+export type ProjectActivity = { projectId: string; activeAgents: number; totalAgents: number; runningExperiments: number; totalExperiments: number; lastMessageAt?: number | null; lastActivityAt: number };
+
+export type ProjectActivityList = { activity: ProjectActivity[] };
+
+export type ProjectCreationMode = "blank" | "folder" | "paper";
+
 export type ProjectDefaultsSettings = { githubForNewProjects: boolean; githubDefaultPromptSeen: boolean; ghInstalled: boolean; githubAuthenticated: boolean };
+
+export type ProjectDeleted = { ok: boolean; artifactsError?: string | null };
+
+export type ProjectFileQuery = { path: string; sessionId?: string | null; ref?: string | null };
+
+export type ProjectFileResponse = { path: string; content: string; truncated: boolean; binary: boolean; notFound: boolean; root: string; presentation: FilePresentation; version?: string | null };
+
+export type ProjectGit = { path: string; gitVersion?: string | null; initialized: boolean; baselineBranch: string; currentBranch?: string | null; clean?: boolean | null; remotes: GitRemote[]; identity: GitIdentity; github: ProjectGithub };
+
+export type ProjectGithub = { ghInstalled: boolean; authenticated: boolean; enabled: boolean; owner: string; repo: string; url?: string | null; syncStatus?: string | null };
+
+export type ProjectIdPath = { id: string };
+
+export type ProjectLink = { signedIn: boolean; sharedProject?: PublishedProject | null };
 
 export type ProjectList = { projects: ProjectView[] };
 
+export type ProjectOutput = { project: ProjectView };
+
+export type ProjectPathStatusQ = { path?: string | null };
+
+export type ProjectRepoPreviewQuery = { name: string };
+
+export type ProjectRuns = { dashboardUrl?: string | null; project: string; runs: string[]; dashboardSign?: string | null };
+
+export type ProjectSettings = { compute?: ComputeDefault | null; agent?: StoredAgentSelection | null; disabledLitSources?: string[] | null; slurm?: SlurmDefaults; k8sNamespace?: string | null };
+
+export type ProjectSettingsEdit = { compute?: ComputeDefault | null; agent?: StoredAgentSelectionReq | null; disabledLitSources?: string[] | null; slurm?: SlurmDefaults | null; k8sNamespace?: string | null };
+
 export type ProjectView = { id: string; name: string; slug: string; githubOwner: string; githubRepo: string; githubSyncEnabled: boolean; baselineBranch: string; repoPath: string; runCommand?: string | null; paperId?: string | null; icon?: unknown; proposal?: string | null; createdAt: number; updatedAt: number; artifactsDir: string; filesDir: string; path: string; githubEnabled: boolean; scratch: boolean; unnamed: boolean; githubUrl?: string | null };
 
+export type ProjectWithGit = { project: ProjectView; git: ProjectGit };
+
 export type PublicNetwork = { ip: string; isDatacenter?: boolean | null };
+
+export type PublicProject = { slug: string; url: string; name: string; byteSize: number; publisher?: string | null };
+
+export type PublishedProject = { id: string; slug: string; url: string; sourceProjectId: string; name: string; byteSize: number; publishedAt: string };
+
+export type PublishedProjectOutput = { sharedProject: PublicProject };
 
 export type QueueItemPath = { id: string; itemId: string };
 
@@ -268,6 +426,8 @@ export type ReleaseChannel = "stable" | "canary";
 
 export type RemoveLocalModelQuery = { model?: string | null };
 
+export type RepoAccessQuery = { owner: string; repo: string };
+
 export type ReportEnabledReq = { enabled: boolean };
 
 export type ReportModelReq = { same?: boolean; harness?: string | null; profile?: string | null; model?: string | null };
@@ -278,6 +438,8 @@ export type ReportRoute = { harness: string; profile?: string | null; model: str
 
 export type ReportRoutes = { models: ReportRoute[] };
 
+export type RepositoryState = "notRepository" | "unborn" | "ready" | "detached" | "invalid";
+
 export type ResearchProfile = { researchAreas?: string[]; otherArea?: string | null; background?: string | null; papers?: ProfilePaper[] };
 
 export type ResetCredit = { id: string; title?: string | null; description?: string | null; expiresAt?: string | null };
@@ -285,6 +447,10 @@ export type ResetCredit = { id: string; title?: string | null; description?: str
 export type ResetOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
 
 export type ResetRequest = { profile?: string | null; creditId?: string | null; attempt: string };
+
+export type ResolvedPaper = { paperId: string; title?: string | null; authors?: string[]; publishedAt?: number | null; repoUrl?: string | null; repoStars?: number | null };
+
+export type ResolvedPaperOutput = { paper: ResolvedPaper };
 
 export type RespondReq = { promptId: string; approve?: boolean; resumeMode?: string | null; answers?: string[]; note?: string | null; annotations?: TextAnnotation[]; env?: EnvAnswer[] };
 
@@ -294,11 +460,29 @@ export type Restarting = { restarting: boolean; version: string };
 
 export type RunBannerLevel = "line" | "strip";
 
+export type RunMetrics = { run: string; project: string; dashboardUrl?: string | null; loggedSteps?: number | null; lastStep?: number | null; group?: string | null; config?: Record<string, unknown> | null; alerts: unknown[]; metrics: MetricSummary[]; otherMetrics: string[]; errors: string[] };
+
+export type SaveFileError = ErrorDetail;
+
 export type SaveOpenCodeKeyReq = { apiKey: string };
+
+export type SavedLatexTemplate = { template: LatexTemplate };
+
+export type SavedProjectFile = { ok: boolean; root: string; bytesWritten: number; version: string };
+
+export type SavedUserSkill = { skill: UserSkillView };
 
 export type Scope = "agent" | "project";
 
 export type ScrollPosition = { top: number; left: number };
+
+export type SearchHit = { sessionId: string; projectId: string; messageId: string; partId?: string | null; spawnPartId?: string | null; role: string; createdAt: number; chatTitle?: string | null; archived: boolean; onActiveBranch: boolean; snippet: string };
+
+export type SearchPage = { hits: SearchHit[]; cursor?: string | null; requiresLongerQuery: boolean };
+
+export type SearchRequest = { q: string; scope: SearchScope; sessionId?: string | null; projectId?: string | null; limit?: number | null; cursor?: string | null };
+
+export type SearchScope = "chat" | "project" | "all";
 
 export type SelectBranchReq = { leafId: string };
 
@@ -328,6 +512,10 @@ export type SetEnvVarReq = { key: string; value?: string | null; description?: s
 
 export type SetGitSettingsReq = { userName?: string | null; userEmail?: string | null };
 
+export type SetOverleafSessionReq = { session: string; host?: string | null };
+
+export type SetOverleafTokenReq = { token: string };
+
 export type SetProfileReq = { researchAreas?: string[]; otherArea?: string | null; background?: string | null; papers?: ProfilePaper[] };
 
 export type SetProjectDefaultsReq = { githubForNewProjects: boolean; githubDefaultPromptSeen?: boolean | null };
@@ -351,6 +539,36 @@ export type SidebarTotals = { active: number; archived: number };
 export type SignIn = { integration: string; method: string; name: string; icon?: unknown; answer?: Record<string, unknown> | null };
 
 export type SignInPath = { attempt: string };
+
+export type SkillContent = { name: string; content: string };
+
+export type SkillDiscovery = { agent: string; origin: string; path: string; status: SkillRootStatus; accepted: number; skipped: SkippedSkill[] };
+
+export type SkillEntry = { name: string; description: string; source: SkillSource; plugin?: string | null; harness?: string | null };
+
+export type SkillList = { skills: SkillEntry[] };
+
+export type SkillNamePath = { name: string };
+
+export type SkillRootStatus = "scanned" | "missing" | "unreadable";
+
+export type SkillSource = "builtin" | "user" | "project";
+
+export type SkillsQ = { harness?: string | null; project?: string | null };
+
+export type SkippedSkill = { path: string; reason: string };
+
+export type SlugPath = { slug: string };
+
+export type SlurmDefaults = { account?: string | null; partition?: string | null; qos?: string | null };
+
+export type StarterAgent = { profile?: string | null; harness: string; model?: string | null };
+
+export type StarterPrompt = { title: string; prompt: string };
+
+export type StarterPrompts = { prompts?: StarterPrompt[] | null; blank: boolean };
+
+export type StarterPromptsQuery = { profile?: string | null; harness?: string | null; model?: string | null; locale?: string | null };
 
 export type StoredAgentSelection = { profile?: string | null; harness: string; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; reasoningLevel?: string | null };
 
@@ -408,11 +626,17 @@ export type TelemetrySettings = { enabled: boolean; preferenceEnabled: boolean; 
 
 export type TextAnnotation = { text: string };
 
+export type TrackioPreflight = { reachable: boolean; version?: string | null; writeAccess?: boolean | null; error?: string | null; spaceStage?: string | null };
+
+export type TrackioRunPath = { id: string; run: string };
+
+export type TrackioTarget = "Local" | { Space: string } | { Server: string };
+
 export type TreeViewport = { x: number; y: number; zoom: number };
 
 export type TurnPath = { id: string; turnId: string };
 
-export type UiEvent = { event: "resync.required"; data: Record<string, unknown> } | { event: "run.updated"; data: { run: unknown } } | { event: "run.monitor"; data: unknown } | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string | null } } | { event: "experiment.updated"; data: { experiment: unknown } } | { event: "project.updated"; data: { project: unknown } } | { event: "files.updated"; data: { projectId: string } } | { event: "host.updated"; data: unknown } | { event: "chat.runs"; data: Record<string, unknown> } | { event: "chat.session"; data: { session: unknown } } | { event: "chat.session.deleted"; data: { sessionId: string } } | { event: "chat.message"; data: { sessionId: string; message: WireMessage } } | { event: "chat.busy"; data: { sessionId: string; busy: boolean } } | { event: "chat.background"; data: { sessionId: string } } | { event: "chat.usage"; data: { sessionId: string; usage?: ContextUsage | null } } | { event: "chat.queued"; data: { sessionId: string; items: unknown[] } } | { event: "chat.branch"; data: { sessionId: string; activeLeafId?: string | null } } | { event: "chat.report"; data: { sessionId: string; report: unknown } } | { event: "chat.sidebar"; data: { cards: SidebarCard[]; totals: SidebarTotals } } | { event: "swarm.updated"; data: { swarmId: string; sessionId: string; projectId: string; status: string } } | { event: "harness.auth"; data: { harness: string; authState: HarnessAuthState } } | { event: "harness.catalog"; data: Record<string, unknown> } | { event: "usage.changed"; data: Record<string, unknown> } | { event: "datadir.move.progress"; data: MoveProgress } | { event: "datadir.move.done"; data: MoveOutcome } | { event: "datadir.move.error"; data: { error: string } } | { event: "update.status"; data: UpdateStatus } | { event: "overleaf.live"; data: { key: string; status: unknown } } | { event: "overleaf.pulled"; data: { key: string; projectId: string; sessionId?: string | null; paths: string[] } };
+export type UiEvent = { event: "resync.required"; data: Record<string, unknown> } | { event: "run.updated"; data: { run: unknown } } | { event: "run.monitor"; data: unknown } | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string | null } } | { event: "experiment.updated"; data: { experiment: unknown } } | { event: "project.updated"; data: { project: ProjectView } } | { event: "files.updated"; data: { projectId: string } } | { event: "host.updated"; data: unknown } | { event: "chat.runs"; data: Record<string, unknown> } | { event: "chat.session"; data: { session: unknown } } | { event: "chat.session.deleted"; data: { sessionId: string } } | { event: "chat.message"; data: { sessionId: string; message: WireMessage } } | { event: "chat.busy"; data: { sessionId: string; busy: boolean } } | { event: "chat.background"; data: { sessionId: string } } | { event: "chat.usage"; data: { sessionId: string; usage?: ContextUsage | null } } | { event: "chat.queued"; data: { sessionId: string; items: unknown[] } } | { event: "chat.branch"; data: { sessionId: string; activeLeafId?: string | null } } | { event: "chat.report"; data: { sessionId: string; report: unknown } } | { event: "chat.sidebar"; data: { cards: SidebarCard[]; totals: SidebarTotals } } | { event: "swarm.updated"; data: { swarmId: string; sessionId: string; projectId: string; status: string } } | { event: "harness.auth"; data: { harness: string; authState: HarnessAuthState } } | { event: "harness.catalog"; data: Record<string, unknown> } | { event: "usage.changed"; data: Record<string, unknown> } | { event: "datadir.move.progress"; data: MoveProgress } | { event: "datadir.move.done"; data: MoveOutcome } | { event: "datadir.move.error"; data: { error: string } } | { event: "update.status"; data: UpdateStatus } | { event: "overleaf.live"; data: { key: string; status: OverleafLiveStatus } } | { event: "overleaf.pulled"; data: { key: string; projectId: string; sessionId?: string | null; paths: string[] } };
 
 export type UiEventReq = { name: string; choice?: string | null; step?: string | null; kind?: string | null; experiment?: string | null; slot?: number | null; surface?: string | null; action?: string | null; model?: string | null; harness?: string | null; section?: string | null; new?: boolean | null; free?: boolean | null; pane?: string | null; announcement?: string | null };
 
@@ -422,7 +646,13 @@ export type UnlistedCode = "unreachable" | "needsKey" | "noModels";
 
 export type UpdateChatSessionReq = { agent?: StoredAgentSelection | null; harness?: string | null; profile?: string | null; model?: string | null; serviceTier?: string | null; reasoningLevel?: string | null; archived?: boolean | null; title?: string | null; planMode?: boolean | null; permissionMode?: string | null; goal?: string | null; autonomy?: unknown; notifyParent?: boolean | null };
 
+export type UpdateProjectReq = { name?: string | null; runCommand?: string | null; icon?: unknown };
+
+export type UpdateSkillReq = { content: string };
+
 export type UpdateStatus = { current: string; latest?: string | null; latestTag?: string | null; channel: "installer" | "app-bundle" | "appimage" | "portable" | "cargo" | "homebrew" | "nix" | "unknown"; releaseChannel: ReleaseChannel; releaseChannelsAvailable: boolean; waitingForStable: boolean; waitingForCanary: boolean; selfUpdates: boolean; autoUpdate: boolean; envDisabled: boolean; updateAvailable: boolean; changes?: Changes | null; installedVersion?: string | null; installedTag?: string | null; restartRequired: boolean; canRestart: boolean; instance: string; build: string };
+
+export type UploadSkillReq = { filename: string; contentBase64: string };
 
 export type UsageLimit = { harness: string; profile?: string | null; resetAt: number };
 
@@ -431,6 +661,10 @@ export type UsageQuery = { chat?: string | null };
 export type UsageReport = { plans?: PlanUsage[] | null; days: string[]; agents: AgentSpend[]; compute: BackendSpend[]; limits: UsageLimit[]; chat?: ChatSpend | null };
 
 export type UsageReset = { outcome: ResetOutcome };
+
+export type UserSkillList = { skills: UserSkillView[]; discovery: SkillDiscovery[] };
+
+export type UserSkillView = { name: string; origin?: string | null; bytes: number; updatedAt: number };
 
 export type WireMessage = { id: string; role: string; parts: WirePart[]; createdAt: number; completedAt?: number | null; parentId?: string | null };
 
@@ -442,9 +676,13 @@ export type WireQuestionOption = { label: string; description?: string | null };
 
 export type WireToolState = { status: string; input?: unknown; output?: string | null; error?: string | null; title?: string | null };
 
+export type WorkingTree = { branch?: string | null; experimentId?: string | null; diff: string; truncated: boolean };
+
 export type WorkspaceState = { version: number; lastTaskId?: string | null; lastLocation?: string | null; tasks: Record<string, TaskWorkspace> };
 
 export type WorktreeChanges = { exists: boolean; branch?: string | null; baselineBranch: string; baseSha: string; files: unknown; diff: unknown };
+
+export type WriteProjectFileReq = { path: string; content: string; sessionId?: string | null; expectedVersion?: string | null };
 
 export interface Commands {
   "account.openresearch": {
@@ -511,6 +749,30 @@ export interface Commands {
     params: null;
     input: null;
     output: AnnouncementView;
+    error: ApiError;
+  };
+  "artifacts.delete": {
+    params: ProjectIdPath;
+    input: ArtifactPathQuery;
+    output: Done;
+    error: ApiError;
+  };
+  "artifacts.list": {
+    params: ProjectIdPath;
+    input: null;
+    output: ArtifactsListing;
+    error: ApiError;
+  };
+  "artifacts.manage": {
+    params: ProjectIdPath;
+    input: ManageFileReq;
+    output: ManagedFile;
+    error: ApiError;
+  };
+  "artifacts.reveal": {
+    params: ProjectIdPath;
+    input: ArtifactRevealReq;
+    output: Done;
     error: ApiError;
   };
   "chats.activeRuns": {
@@ -777,6 +1039,78 @@ export interface Commands {
     output: SessionWorktree;
     error: ApiError;
   };
+  "fileManager": {
+    params: null;
+    input: FileManagerInput;
+    output: FileManagerOutput;
+    error: ApiError;
+  };
+  "files.absolute": {
+    params: null;
+    input: AbsoluteFileQuery;
+    output: ProjectFileResponse;
+    error: ApiError;
+  };
+  "files.get": {
+    params: ProjectIdPath;
+    input: ProjectFileQuery;
+    output: ProjectFileResponse;
+    error: ApiError;
+  };
+  "files.manage": {
+    params: ProjectIdPath;
+    input: ManageFileReq;
+    output: ManagedFile;
+    error: ApiError;
+  };
+  "files.open": {
+    params: ProjectIdPath;
+    input: OpenProjectFileReq;
+    output: Done;
+    error: ApiError;
+  };
+  "files.reveal": {
+    params: ProjectIdPath;
+    input: OpenProjectFileReq;
+    output: Done;
+    error: ApiError;
+  };
+  "files.write": {
+    params: ProjectIdPath;
+    input: WriteProjectFileReq;
+    output: SavedProjectFile;
+    error: SaveFileError;
+  };
+  "git.install": {
+    params: null;
+    input: null;
+    output: Empty;
+    error: ApiError;
+  };
+  "github.account": {
+    params: null;
+    input: null;
+    output: GithubLogin;
+    error: ApiError;
+  };
+  "github.organizations": {
+    params: null;
+    input: null;
+    output: GithubOrganizationList;
+    error: ApiError;
+  };
+  "github.projectRepoPreview": {
+    params: null;
+    input: ProjectRepoPreviewQuery;
+    output: GithubRepoName;
+    error: ApiError;
+  };
+  "github.repoAccess": {
+    params: null;
+    input: RepoAccessQuery;
+    output: GithubAccess;
+    error: ApiError;
+  };
   "harnesses.acp.create": {
     params: null;
     input: AcpHarnessInput;
@@ -841,6 +1175,36 @@ export interface Commands {
     params: null;
     input: null;
     output: HealthOutput;
+    error: ApiError;
+  };
+  "latex.compile": {
+    params: ProjectIdPath;
+    input: CompileLatexReq;
+    output: LatexCompiled;
+    error: ApiError;
+  };
+  "latex.engine": {
+    params: null;
+    input: null;
+    output: LatexEngineOutput;
+    error: ApiError;
+  };
+  "latexTemplates.delete": {
+    params: null;
+    input: DeleteByNameQ;
+    output: Done;
+    error: ApiError;
+  };
+  "latexTemplates.list": {
+    params: null;
+    input: null;
+    output: LatexTemplateList;
+    error: ApiError;
+  };
+  "latexTemplates.upload": {
+    params: null;
+    input: UploadSkillReq;
+    output: SavedLatexTemplate;
     error: ApiError;
   };
   "localModels.check": {
@@ -945,10 +1309,214 @@ export interface Commands {
     output: unknown;
     error: OpenCodeError;
   };
+  "operations.get": {
+    params: ProjectIdPath;
+    input: null;
+    output: Operation;
+    error: ApiError;
+  };
+  "overleaf.deleteSession": {
+    params: null;
+    input: null;
+    output: OverleafSession;
+    error: ApiError;
+  };
+  "overleaf.deleteToken": {
+    params: null;
+    input: null;
+    output: OverleafToken;
+    error: ApiError;
+  };
+  "overleaf.importSession": {
+    params: null;
+    input: ImportOverleafSessionReq;
+    output: ImportedOverleafSession;
+    error: ApiError;
+  };
+  "overleaf.link": {
+    params: ProjectIdPath;
+    input: OverleafFileQ;
+    output: OverleafState;
+    error: ApiError;
+  };
+  "overleaf.linkProject": {
+    params: ProjectIdPath;
+    input: OverleafFileReq;
+    output: OverleafState;
+    error: ApiError;
+  };
+  "overleaf.setSession": {
+    params: null;
+    input: SetOverleafSessionReq;
+    output: OverleafSession;
+    error: ApiError;
+  };
+  "overleaf.setToken": {
+    params: null;
+    input: SetOverleafTokenReq;
+    output: OverleafToken;
+    error: ApiError;
+  };
+  "overleaf.settings": {
+    params: null;
+    input: null;
+    output: OverleafSettings;
+    error: ApiError;
+  };
+  "overleaf.startLive": {
+    params: ProjectIdPath;
+    input: OverleafFileReq;
+    output: OverleafLive;
+    error: ApiError;
+  };
+  "overleaf.status": {
+    params: ProjectIdPath;
+    input: OverleafFileQ;
+    output: OverleafRemote;
+    error: ApiError;
+  };
+  "overleaf.stopLive": {
+    params: ProjectIdPath;
+    input: OverleafFileQ;
+    output: OverleafLive;
+    error: ApiError;
+  };
+  "overleaf.sync": {
+    params: ProjectIdPath;
+    input: OverleafFileReq;
+    output: OverleafSynced;
+    error: ApiError;
+  };
+  "overleaf.unlink": {
+    params: ProjectIdPath;
+    input: OverleafFileQ;
+    output: OverleafState;
+    error: ApiError;
+  };
+  "papers.resolve": {
+    params: null;
+    input: PaperResolveQ;
+    output: ResolvedPaperOutput;
+    error: ApiError;
+  };
+  "papers.search": {
+    params: null;
+    input: PaperSearchQ;
+    output: PaperHits;
+    error: ApiError;
+  };
+  "projectPath.pick": {
+    params: null;
+    input: null;
+    output: PickedFolder;
+    error: ApiError;
+  };
+  "projectPath.status": {
+    params: null;
+    input: ProjectPathStatusQ;
+    output: PathStatus;
+    error: ApiError;
+  };
+  "projects.activity": {
+    params: null;
+    input: null;
+    output: ProjectActivityList;
+    error: ApiError;
+  };
+  "projects.codeTree": {
+    params: ProjectIdPath;
+    input: CodeTreeQuery;
+    output: CodeTree;
+    error: ApiError;
+  };
+  "projects.create": {
+    params: null;
+    input: CreateProjectReq;
+    output: CreatedProject;
+    error: ApiError;
+  };
+  "projects.createScratch": {
+    params: null;
+    input: null;
+    output: ProjectOutput;
+    error: ApiError;
+  };
+  "projects.delete": {
+    params: ProjectIdPath;
+    input: DeleteProjectQuery;
+    output: ProjectDeleted;
+    error: ApiError;
+  };
+  "projects.get": {
+    params: ProjectIdPath;
+    input: null;
+    output: ProjectOutput;
+    error: ApiError;
+  };
+  "projects.git": {
+    params: ProjectIdPath;
+    input: null;
+    output: ProjectGit;
+    error: ApiError;
+  };
+  "projects.github.disable": {
+    params: ProjectIdPath;
+    input: null;
+    output: ProjectWithGit;
+    error: ApiError;
+  };
+  "projects.github.enable": {
+    params: ProjectIdPath;
+    input: EnableProjectGithubReq;
+    output: ProjectWithGit;
+    error: ApiError;
+  };
+  "projects.github.push": {
+    params: ProjectIdPath;
+    input: null;
+    output: ProjectWithGit;
+    error: ApiError;
+  };
+  "projects.initGit": {
+    params: ProjectIdPath;
+    input: null;
+    output: ProjectGit;
+    error: ApiError;
+  };
+  "projects.link": {
+    params: ProjectIdPath;
+    input: null;
+    output: ProjectLink;
+    error: ApiError;
+  };
   "projects.list": {
     params: null;
     input: null;
     output: ProjectList;
+    error: ApiError;
+  };
+  "projects.open": {
+    params: ProjectIdPath;
+    input: null;
+    output: ProjectOutput;
+    error: ApiError;
+  };
+  "projects.prewarmStarterPrompts": {
+    params: null;
+    input: PrewarmStarterPromptsReq;
+    output: Done;
+    error: ApiError;
+  };
+  "projects.settings": {
+    params: ProjectIdPath;
+    input: null;
+    output: ProjectSettings;
+    error: ApiError;
+  };
+  "projects.starterPrompts": {
+    params: ProjectIdPath;
+    input: StarterPromptsQuery;
+    output: StarterPrompts;
     error: ApiError;
   };
   "projects.uiState.get": {
@@ -961,6 +1529,30 @@ export interface Commands {
     params: UiStateProject;
     input: WorkspaceState;
     output: WorkspaceState;
+    error: ApiError;
+  };
+  "projects.update": {
+    params: ProjectIdPath;
+    input: UpdateProjectReq;
+    output: ProjectOutput;
+    error: ApiError;
+  };
+  "projects.updateSettings": {
+    params: ProjectIdPath;
+    input: ProjectSettingsEdit;
+    output: ProjectSettings;
+    error: ApiError;
+  };
+  "projects.workingTree": {
+    params: ProjectIdPath;
+    input: null;
+    output: WorkingTree;
+    error: ApiError;
+  };
+  "search": {
+    params: null;
+    input: SearchRequest;
+    output: SearchPage;
     error: ApiError;
   };
   "settings.bugReports.get": {
@@ -1089,6 +1681,24 @@ export interface Commands {
     output: StoredUiState;
     error: ApiError;
   };
+  "sharedProjects.get": {
+    params: SlugPath;
+    input: null;
+    output: PublishedProjectOutput;
+    error: ApiError;
+  };
+  "skills.get": {
+    params: SkillNamePath;
+    input: SkillsQ;
+    output: SkillContent;
+    error: ApiError;
+  };
+  "skills.list": {
+    params: null;
+    input: SkillsQ;
+    output: SkillList;
+    error: ApiError;
+  };
   "swarms.answerQuestion": {
     params: SwarmQuestionPath;
     input: AnswerQuestionBody;
@@ -1153,6 +1763,30 @@ export interface Commands {
     params: null;
     input: DashboardLocale;
     output: DashboardLocale;
+    error: ApiError;
+  };
+  "trackio.metrics": {
+    params: null;
+    input: MetricsRequest;
+    output: MetricsAnswer;
+    error: ApiError;
+  };
+  "trackio.preflight": {
+    params: null;
+    input: null;
+    output: TrackioPreflight;
+    error: ApiError;
+  };
+  "trackio.projectRuns": {
+    params: ProjectIdPath;
+    input: null;
+    output: ProjectRuns;
+    error: ApiError;
+  };
+  "trackio.runMetrics": {
+    params: TrackioRunPath;
+    input: null;
+    output: RunMetrics;
     error: ApiError;
   };
   "update.apply": {
@@ -1227,6 +1861,36 @@ export interface Commands {
     output: UsageReset;
     error: ApiError;
   };
+  "userSkills.delete": {
+    params: null;
+    input: DeleteByNameQ;
+    output: Done;
+    error: ApiError;
+  };
+  "userSkills.get": {
+    params: SkillNamePath;
+    input: null;
+    output: SkillContent;
+    error: ApiError;
+  };
+  "userSkills.list": {
+    params: null;
+    input: null;
+    output: UserSkillList;
+    error: ApiError;
+  };
+  "userSkills.update": {
+    params: SkillNamePath;
+    input: UpdateSkillReq;
+    output: SavedUserSkill;
+    error: ApiError;
+  };
+  "userSkills.upload": {
+    params: null;
+    input: UploadSkillReq;
+    output: SavedUserSkill;
+    error: ApiError;
+  };
 }
 
 export const commands = {
@@ -1241,6 +1905,10 @@ export const commands = {
   "alphaxiv.papers": { method: "GET", path: "/api/alphaxiv/papers" },
   "announcement.dismiss": { method: "POST", path: "/api/announcement/dismiss" },
   "announcement.get": { method: "GET", path: "/api/announcement" },
+  "artifacts.delete": { method: "DELETE", path: "/api/projects/{id}/files" },
+  "artifacts.list": { method: "GET", path: "/api/projects/{id}/files" },
+  "artifacts.manage": { method: "PATCH", path: "/api/projects/{id}/files" },
+  "artifacts.reveal": { method: "POST", path: "/api/projects/{id}/files/reveal" },
   "chats.activeRuns": { method: "GET", path: "/api/chat/active-runs" },
   "chats.cancelProjectMove": { method: "DELETE", path: "/api/chat/sessions/{id}/project" },
   "chats.citedMessage": { method: "GET", path: "/api/chat/messages/{cited}" },
@@ -1285,6 +1953,18 @@ export const commands = {
   "chats.takeOver": { method: "POST", path: "/api/chat/sessions/{id}/takeover" },
   "chats.update": { method: "PATCH", path: "/api/chat/sessions/{id}" },
   "chats.worktree": { method: "GET", path: "/api/chat/sessions/{id}/worktree" },
+  "fileManager": { method: "GET", path: "/api/file-manager" },
+  "files.absolute": { method: "GET", path: "/api/files/abs" },
+  "files.get": { method: "GET", path: "/api/projects/{id}/file" },
+  "files.manage": { method: "PATCH", path: "/api/projects/{id}/file" },
+  "files.open": { method: "POST", path: "/api/projects/{id}/file/open" },
+  "files.reveal": { method: "POST", path: "/api/projects/{id}/file/reveal" },
+  "files.write": { method: "PUT", path: "/api/projects/{id}/file" },
+  "git.install": { method: "POST", path: "/api/git/install" },
+  "github.account": { method: "GET", path: "/api/github/account" },
+  "github.organizations": { method: "GET", path: "/api/github/organizations" },
+  "github.projectRepoPreview": { method: "GET", path: "/api/github/project-repo-preview" },
+  "github.repoAccess": { method: "GET", path: "/api/github/repo-access" },
   "harnesses.acp.create": { method: "POST", path: "/api/harnesses/acp" },
   "harnesses.acp.delete": { method: "DELETE", path: "/api/harnesses/acp/{id}" },
   "harnesses.acp.list": { method: "GET", path: "/api/harnesses/acp" },
@@ -1296,6 +1976,11 @@ export const commands = {
   "harnesses.setup.commands": { method: "GET", path: "/api/harnesses/setup/commands" },
   "harnesses.snapshot": { method: "GET", path: "/api/harnesses/{id}/snapshot" },
   "health": { method: "GET", path: "/api/health" },
+  "latex.compile": { method: "POST", path: "/api/projects/{id}/file/latex" },
+  "latex.engine": { method: "GET", path: "/api/latex/engine" },
+  "latexTemplates.delete": { method: "DELETE", path: "/api/latex-templates" },
+  "latexTemplates.list": { method: "GET", path: "/api/latex-templates" },
+  "latexTemplates.upload": { method: "POST", path: "/api/latex-templates" },
   "localModels.check": { method: "POST", path: "/api/local-models/{id}/check" },
   "localModels.connect": { method: "POST", path: "/api/local-models" },
   "localModels.discover": { method: "POST", path: "/api/local-models/discover" },
@@ -1313,9 +1998,47 @@ export const commands = {
   "opencode.signIn.code": { method: "POST", path: "/api/opencode/sign-in/{attempt}/code" },
   "opencode.signIn.start": { method: "POST", path: "/api/opencode/sign-in" },
   "opencode.signIn.status": { method: "GET", path: "/api/opencode/sign-in/{attempt}" },
+  "operations.get": { method: "GET", path: "/api/operations/{id}" },
+  "overleaf.deleteSession": { method: "DELETE", path: "/api/overleaf/session" },
+  "overleaf.deleteToken": { method: "DELETE", path: "/api/overleaf/token" },
+  "overleaf.importSession": { method: "POST", path: "/api/overleaf/session/import" },
+  "overleaf.link": { method: "GET", path: "/api/projects/{id}/file/overleaf" },
+  "overleaf.linkProject": { method: "POST", path: "/api/projects/{id}/file/overleaf" },
+  "overleaf.setSession": { method: "POST", path: "/api/overleaf/session" },
+  "overleaf.setToken": { method: "POST", path: "/api/overleaf/token" },
+  "overleaf.settings": { method: "GET", path: "/api/overleaf/settings" },
+  "overleaf.startLive": { method: "POST", path: "/api/projects/{id}/file/overleaf/live" },
+  "overleaf.status": { method: "GET", path: "/api/projects/{id}/file/overleaf/status" },
+  "overleaf.stopLive": { method: "DELETE", path: "/api/projects/{id}/file/overleaf/live" },
+  "overleaf.sync": { method: "POST", path: "/api/projects/{id}/file/overleaf/sync" },
+  "overleaf.unlink": { method: "DELETE", path: "/api/projects/{id}/file/overleaf" },
+  "papers.resolve": { method: "GET", path: "/api/papers/resolve" },
+  "papers.search": { method: "GET", path: "/api/papers/search" },
+  "projectPath.pick": { method: "POST", path: "/api/project-path/pick" },
+  "projectPath.status": { method: "GET", path: "/api/project-path/status" },
+  "projects.activity": { method: "GET", path: "/api/projects/activity" },
+  "projects.codeTree": { method: "GET", path: "/api/projects/{id}/code-tree" },
+  "projects.create": { method: "POST", path: "/api/projects" },
+  "projects.createScratch": { method: "POST", path: "/api/projects/scratch" },
+  "projects.delete": { method: "DELETE", path: "/api/projects/{id}" },
+  "projects.get": { method: "GET", path: "/api/projects/{id}" },
+  "projects.git": { method: "GET", path: "/api/projects/{id}/git" },
+  "projects.github.disable": { method: "POST", path: "/api/projects/{id}/github/disable" },
+  "projects.github.enable": { method: "POST", path: "/api/projects/{id}/github" },
+  "projects.github.push": { method: "POST", path: "/api/projects/{id}/github/push" },
+  "projects.initGit": { method: "POST", path: "/api/projects/{id}/git/init" },
+  "projects.link": { method: "GET", path: "/api/projects/{id}/publish" },
   "projects.list": { method: "GET", path: "/api/projects" },
+  "projects.open": { method: "POST", path: "/api/projects/{id}/open" },
+  "projects.prewarmStarterPrompts": { method: "POST", path: "/api/projects/starter-prompts/prewarm" },
+  "projects.settings": { method: "GET", path: "/api/projects/{id}/settings" },
+  "projects.starterPrompts": { method: "GET", path: "/api/projects/{id}/starter-prompts" },
   "projects.uiState.get": { method: "GET", path: "/api/projects/{id}/ui-state" },
   "projects.uiState.set": { method: "POST", path: "/api/projects/{id}/ui-state" },
+  "projects.update": { method: "PATCH", path: "/api/projects/{id}" },
+  "projects.updateSettings": { method: "PATCH", path: "/api/projects/{id}/settings" },
+  "projects.workingTree": { method: "GET", path: "/api/projects/{id}/working-tree" },
+  "search": { method: "GET", path: "/api/search" },
   "settings.bugReports.get": { method: "GET", path: "/api/settings/bug-reports" },
   "settings.bugReports.set": { method: "POST", path: "/api/settings/bug-reports" },
   "settings.dataDir.get": { method: "GET", path: "/api/settings/data-dir" },
@@ -1337,6 +2060,9 @@ export const commands = {
   "settings.telemetry.set": { method: "POST", path: "/api/settings/telemetry" },
   "settings.uiState.get": { method: "GET", path: "/api/settings/ui-state" },
   "settings.uiState.set": { method: "POST", path: "/api/settings/ui-state" },
+  "sharedProjects.get": { method: "GET", path: "/api/shared-projects/{slug}" },
+  "skills.get": { method: "GET", path: "/api/skills/{name}" },
+  "skills.list": { method: "GET", path: "/api/skills" },
   "swarms.answerQuestion": { method: "POST", path: "/api/swarms/{id}/questions/{question_id}/answer" },
   "swarms.checkin": { method: "POST", path: "/api/swarms/{id}/checkin" },
   "swarms.control": { method: "POST", path: "/api/swarms/{id}/control" },
@@ -1348,6 +2074,10 @@ export const commands = {
   "swarms.switchMemberAgent": { method: "POST", path: "/api/swarms/{id}/members/{member_id}/agent" },
   "telemetry.event": { method: "POST", path: "/api/telemetry/event" },
   "telemetry.locale": { method: "POST", path: "/api/telemetry/locale" },
+  "trackio.metrics": { method: "POST", path: "/api/trackio/metrics" },
+  "trackio.preflight": { method: "POST", path: "/api/settings/trackio/preflight" },
+  "trackio.projectRuns": { method: "GET", path: "/api/trackio/projects/{id}/runs" },
+  "trackio.runMetrics": { method: "GET", path: "/api/trackio/projects/{id}/runs/{run}/metrics" },
   "update.apply": { method: "POST", path: "/api/update/apply" },
   "update.auto": { method: "POST", path: "/api/update/auto" },
   "update.channel": { method: "POST", path: "/api/update/channel" },
@@ -1360,6 +2090,11 @@ export const commands = {
   "usage.limit.clear": { method: "POST", path: "/api/usage/limit/clear" },
   "usage.refresh": { method: "POST", path: "/api/usage/refresh", query: true },
   "usage.reset": { method: "POST", path: "/api/usage/reset" },
+  "userSkills.delete": { method: "DELETE", path: "/api/user-skills" },
+  "userSkills.get": { method: "GET", path: "/api/user-skills/{name}" },
+  "userSkills.list": { method: "GET", path: "/api/user-skills" },
+  "userSkills.update": { method: "PUT", path: "/api/user-skills/{name}" },
+  "userSkills.upload": { method: "POST", path: "/api/user-skills" },
 } as const;
 
 export interface UiEventMap {
@@ -1368,7 +2103,7 @@ export interface UiEventMap {
   "run.monitor": unknown;
   "run.log": { runId: string; dataBase64: string; offset: number; generation?: string | null };
   "experiment.updated": { experiment: unknown };
-  "project.updated": { project: unknown };
+  "project.updated": { project: ProjectView };
   "files.updated": { projectId: string };
   "host.updated": unknown;
   "chat.runs": Record<string, unknown>;
@@ -1390,6 +2125,6 @@ export interface UiEventMap {
   "datadir.move.done": MoveOutcome;
   "datadir.move.error": { error: string };
   "update.status": UpdateStatus;
-  "overleaf.live": { key: string; status: unknown };
+  "overleaf.live": { key: string; status: OverleafLiveStatus };
   "overleaf.pulled": { key: string; projectId: string; sessionId?: string | null; paths: string[] };
 }

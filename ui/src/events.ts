@@ -393,7 +393,7 @@ export function createEvents(client: WorkspaceClient) {
         listen("datadir.move.done", (d) => emitDataDirMove({ type: "done", path: d.path, oldPathLeft: d.oldPathLeft ?? undefined }));
         listen("datadir.move.error", (d) => emitDataDirMove({ type: "error", error: d.error }));
         listen("update.status", emitUpdateStatus);
-        listen("overleaf.live", (d) => emitOverleaf({ type: "live", key: d.key, status: d.status as OverleafLiveStatus }));
+        listen("overleaf.live", (d) => emitOverleaf({ type: "live", key: d.key, status: d.status }));
         listen("overleaf.pulled", (d) => emitOverleaf({ type: "pulled", key: d.key, paths: d.paths }));
       };
       connect();

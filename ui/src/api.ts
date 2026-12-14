@@ -2,29 +2,83 @@ import { LogPageUnavailable } from "./logWindow";
 import {
   commands,
   type Announcement as GeneratedAnnouncement,
+  type ArtifactEntry,
+  type ArtifactsListing,
   type BugReportSettings as GeneratedBugReportSettings,
   type BuildNotes as GeneratedBuildNotes,
   type Changes as GeneratedChanges,
+  type CodeTree as CodeTreeOutput,
   type Commands,
+  type CreatedProject,
+  type CreateProjectReq,
   type DataDirSettings as GeneratedDataDirSettings,
   type DataDirSource as GeneratedDataDirSource,
   type EnvSettings as GeneratedEnvSettings,
   type EnvVarView,
   type ErrorDetail,
+  type FastPaperHit,
+  type FilePresentation,
   type GitSettings as GeneratedGitSettings,
   type InstalledCli as GeneratedInstalledCli,
+  type LatexCompiled,
+  type LatexEngineOutput,
+  type LatexTemplate,
   type LitSourcesSettings as GeneratedLitSourcesSettings,
+  type ManagedFile,
+  type MetricPoint,
+  type MetricSummary,
+  type OverleafLinkView,
+  type OverleafLive,
+  type OverleafLiveStatus,
+  type OverleafSettings,
+  type OverleafState,
+  type OverleafSynced,
+  type PathStatus,
+  type ProjectActivity,
   type ProjectDefaultsSettings as GeneratedProjectDefaultsSettings,
+  type ProjectFileResponse,
+  type ProjectGit,
+  type ProjectRuns,
   type ProjectView,
+  type ProjectWithGit as ProjectWithGitOutput,
   type PublicNetwork as GeneratedPublicNetwork,
+  type PublicProject,
+  type PublishedProject,
   type ReleaseChannel as GeneratedReleaseChannel,
   type ResetOutcome as GeneratedResetOutcome,
+  type ResolvedPaper,
+  type RunMetrics,
+  type SearchHit,
+  type SearchPage,
+  type SearchScope,
   type SendMessageResult,
   type SidebarTotals,
+  type SkillDiscovery,
+  type StarterPrompt,
+  type StarterPrompts,
   type TelemetrySettings as GeneratedTelemetrySettings,
+  type TrackioPreflight,
   type UnlistedCode,
   type UpdateStatus as GeneratedUpdateStatus,
+  type UserSkillView,
 } from "./api.gen";
+
+export type {
+  ArtifactEntry,
+  FilePresentation,
+  LatexTemplate,
+  OverleafLive,
+  OverleafLiveStatus,
+  OverleafSettings,
+  OverleafState,
+  ProjectActivity,
+  PublicProject,
+  PublishedProject,
+  ResolvedPaper,
+  SkillDiscovery,
+  StarterPrompt,
+  TrackioPreflight,
+};
 
 import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
@@ -155,15 +209,6 @@ export class FieldErrors extends RejectedResponseError {
   }
 }
 
-export interface ProjectActivity {
-  projectId: string;
-  activeAgents: number;
-  totalAgents: number;
-  runningExperiments: number;
-  totalExperiments: number;
-  lastMessageAt: number | null;
-  lastActivityAt: number;
-}
 
 export interface OnboardingSelection {
   harness: HarnessId;
@@ -237,63 +282,17 @@ export interface ChatReportRoute {
 export type ChatReportChoice = { same: true } | ChatReportRoute;
 
 
-export interface ProjectPathStatus {
-  gitVersion: string | null;
-  gitInstallable?: boolean;
-  resolvedPath: string | null;
-  exists: boolean | null;
-  directory: boolean | null;
-  empty: boolean | null;
-  initialized: boolean | null;
-  gitState?: "notRepository" | "unborn" | "ready" | "detached" | "invalid" | null;
-  githubOwner?: string | null;
-  githubRepo?: string | null;
-}
+export type ProjectPathStatus = PathStatus;
 
-export interface NewProject {
-  name: string;
-  path: string;
-  runCommand?: string;
-  paperId?: string;
-  cloneUrl?: string;
-  creationMode?: "blank" | "folder" | "paper";
-  createFolder?: boolean;
-  requireNewFolder?: boolean;
-  initializeGit?: boolean;
-  githubSyncEnabled?: boolean;
-  locale?: string;
-  starterAgent?: Pick<AgentSelection, "harness" | "model" | "profile">;
-}
+export type NewProject = CreateProjectReq;
 
-export interface CreateProjectResult {
-  project: Project;
-  githubPublicationError: string | null;
-}
+export type CreateProjectResult = Omit<CreatedProject, "project"> & { project: Project };
 
-export interface PaperHit {
-  paperId: string;
-  title: string;
-  snippet?: string | null;
-}
+export type PaperHit = FastPaperHit;
 
-export interface ResolvedPaper {
-  paperId: string;
-  title?: string | null;
-  authors?: string[];
-  publishedAt?: number;
-  repoUrl?: string | null;
-  repoStars?: number | null;
-}
 
-export interface StarterPrompt {
-  title: string;
-  prompt: string;
-}
 
-export interface ProjectStarterPrompts {
-  prompts: StarterPrompt[] | null;
-  blank: boolean;
-}
+export type ProjectStarterPrompts = StarterPrompts;
 
 export interface Instance extends Run {
   projectName?: string;
@@ -345,88 +344,30 @@ const checkoutQuery = (opts: CheckoutRef, params: URLSearchParams = new URLSearc
   return params;
 };
 
-export interface ProjectFile {
-  path: string;
-  content: string;
-  truncated: boolean;
-  binary: boolean;
-  notFound: boolean;
-  root: CheckoutRoot;
-  presentation: FilePresentation;
-  version?: string | null;
-}
+export type ProjectFile = Omit<ProjectFileResponse, "root"> & { root: CheckoutRoot };
 
 export type AbsoluteFile = Omit<ProjectFile, "root">;
 
 export type FileAction =
   { action: "rename"; newName: string } | { action: "duplicate" | "delete" };
 
-export interface FileActionResult {
-  ok: boolean;
-  path: string;
-}
+export type FileActionResult = ManagedFile;
 
-export interface LatexEngine {
-  engine: string | null;
-  hint: string | null;
-  installCommand: string | null;
-}
+export type LatexEngine = LatexEngineOutput;
 
-export interface LatexCompileResult {
-  ok: boolean;
-  pdfPath: string | null;
-  engine: string;
-  note: string | null;
-  hadErrors: boolean;
-  log: string;
-}
+export type LatexCompileResult = LatexCompiled;
 
-export interface OverleafLink {
-  projectId: string;
-  host: string;
-  url: string;
-}
+export type OverleafLink = OverleafLinkView;
 
-export interface OverleafState {
-  hasToken: boolean;
-  hasSession: boolean;
-  link: OverleafLink | null;
-}
 
-export interface OverleafSettings {
-  hasToken: boolean;
-  hasSession: boolean;
-}
 
-export interface OverleafLiveStatus {
-  state: "connecting" | "live" | "stopped";
-  error: string | null;
-  needsSession: boolean;
-  note: string | null;
-}
 
-export interface OverleafLive {
-  key: string;
-  status: OverleafLiveStatus | null;
-}
 
 export type OverleafResolution = "keep-local" | "take-overleaf";
 
-export interface OverleafSyncResult {
-  ok: boolean;
-  pulled: string[];
-  pushed: string[];
-  conflicts: string[];
-  note: string | null;
-}
+export type OverleafSyncResult = OverleafSynced;
 
-export interface CodeTree {
-  root: CheckoutRoot;
-  path?: string;
-  branch: string | null;
-  entries: string[];
-  truncated: boolean;
-}
+export type CodeTree = Omit<CodeTreeOutput, "root"> & { root: CheckoutRoot };
 
 export type ChangedStatus = "added" | "modified" | "deleted" | "renamed" | "untracked";
 
@@ -702,37 +643,14 @@ export interface RayPreflight {
   error: string | null;
 }
 
-export interface TrackioRuns {
-  dashboardUrl: string | null;
-  project: string;
-  runs: string[];
-  dashboardSign: string | null;
-}
+export type TrackioRuns = ProjectRuns;
 
-export interface TrackioPoint {
-  step: number;
-  value: number;
-}
+export type TrackioPoint = MetricPoint;
 
-export interface TrackioMetric {
-  name: string;
-  first: TrackioPoint;
-  last: TrackioPoint;
-  series: TrackioPoint[];
-}
+export type TrackioMetric = MetricSummary;
 
-export interface TrackioRunMetrics {
-  metrics: TrackioMetric[];
-  errors: string[];
-}
+export type TrackioRunMetrics = RunMetrics;
 
-export interface TrackioPreflight {
-  reachable: boolean;
-  version: string | null;
-  writeAccess: boolean | null;
-  error: string | null;
-  spaceStage: string | null;
-}
 
 export type ComputeTargetId =
   | "local"
@@ -831,23 +749,9 @@ export interface OpenResearchSettings {
   error: string | null;
 }
 
-export interface ArtifactEntry {
-  name: string;
-  path: string;
-  isDir: boolean;
-  size: number;
-  modifiedAt: number;
-  presentation?: FilePresentation;
-  children?: ArtifactEntry[];
-}
 
-export type FilePresentation = "image" | "audio" | "video" | "pdf" | "text" | "unknown" | "download";
 
-export interface ProjectArtifacts {
-  dir: string;
-  entries: ArtifactEntry[];
-  truncated: boolean;
-}
+export type ProjectArtifacts = ArtifactsListing;
 
 export interface FileTextBody {
   content: string;
@@ -888,30 +792,9 @@ export type LitSourcesSettings = GeneratedLitSourcesSettings;
 
 export type ProjectDefaultsSettings = GeneratedProjectDefaultsSettings;
 
-export interface ProjectGitStatus {
-  path: string;
-  gitVersion: string | null;
-  initialized: boolean;
-  baselineBranch: string;
-  currentBranch: string | null;
-  clean: boolean | null;
-  remotes: { name: string; url: string }[];
-  identity: {
-    name: string | null;
-    email: string | null;
-    nameSource: "local" | "global" | null;
-    emailSource: "local" | "global" | null;
-  };
-  github: {
-    ghInstalled: boolean;
-    authenticated: boolean;
-    enabled: boolean;
-    owner: string;
-    repo: string;
-    url: string | null;
-    syncStatus: string | null;
-  };
-}
+export type ProjectGitStatus = ProjectGit;
+
+type ProjectWithGit = Omit<ProjectWithGitOutput, "project"> & { project: Project };
 
 export type BugReportSettings = GeneratedBugReportSettings;
 
@@ -1191,29 +1074,9 @@ export interface SkillInfo {
   source?: "builtin" | "user" | "project" | "command";
 }
 
-export interface LatexTemplate {
-  name: string;
-  entry: string;
-  supportFiles: string[];
-  bytes: number;
-  updatedAt: number;
-}
 
-export interface UserSkill {
-  name: string;
-  origin?: string | null;
-  bytes: number;
-  updatedAt: number;
-}
+export type UserSkill = UserSkillView;
 
-export interface SkillDiscovery {
-  agent: string;
-  origin: string;
-  path: string;
-  status: "scanned" | "missing" | "unreadable";
-  accepted: number;
-  skipped: { path: string; reason: string }[];
-}
 
 const MODEL_WORDS: Record<string, string> = { gpt: "GPT", glm: "GLM", oss: "OSS", deepseek: "DeepSeek", minimax: "MiniMax", longcat: "LongCat", mimo: "MiMo" };
 
@@ -1749,31 +1612,15 @@ export interface NativeChat {
   updatedAt: number;
 }
 
-export type ChatSearchScope = "chat" | "project" | "all";
+export type ChatSearchScope = SearchScope;
 export interface ChatSearchParams {
   q: string;
   scope: ChatSearchScope;
   sessionId?: string;
   projectId?: string;
 }
-export interface ChatSearchHit {
-  sessionId: string;
-  projectId: string;
-  messageId: string;
-  partId: string | null;
-  spawnPartId: string | null;
-  role: string;
-  createdAt: number;
-  chatTitle: string | null;
-  archived: boolean;
-  onActiveBranch: boolean;
-  snippet: string;
-}
-export interface ChatSearchPage {
-  hits: ChatSearchHit[];
-  cursor: string | null;
-  requiresLongerQuery: boolean;
-}
+export type ChatSearchHit = SearchHit;
+export type ChatSearchPage = SearchPage;
 export interface SidebarChatCursor { updatedAt: number; id: string }
 export type SidebarChatTotals = SidebarTotals;
 export interface SidebarCard { sessionId: string; session: ChatSession | null; atWork: boolean }
@@ -1942,22 +1789,7 @@ export interface OpenedSharedProject {
   missingBranches: string[];
 }
 
-export interface PublishedProject {
-  id: string;
-  slug: string;
-  url: string;
-  name: string;
-  byteSize: number;
-  publishedAt: string;
-}
 
-export interface PublicProject {
-  slug: string;
-  url: string;
-  name: string;
-  byteSize: number;
-  publisher: string | null;
-}
 
 export type SharedSource = File | string | { link: string };
 
@@ -2068,6 +1900,8 @@ export function createApi(
     }).then((r) => json(r));
   }
 
+  const checkout = (opts: CheckoutRef) => ({ sessionId: opts.sessionId || null, ref: opts.ref || null });
+
   const call = <K extends keyof typeof commands>(
     name: K,
     params: Commands[K]["params"],
@@ -2126,7 +1960,7 @@ export function createApi(
     call("projects.list", null, null, signal).then((r) => r.projects as Project[]);
 
   const listProjectActivity = (signal?: AbortSignal) =>
-    get<{ activity: ProjectActivity[] }>("/api/projects/activity", signal).then((r) => r.activity);
+    call("projects.activity", null, null, signal).then((r) => r.activity);
 
   const getUiState = (signal?: AbortSignal) => call("settings.uiState.get", null, null, signal).then((r) => r as UiState);
 
@@ -2168,43 +2002,34 @@ export function createApi(
   const completeOnboarding = (selection: OnboardingSelection) =>
     call("onboarding.complete", null, selection).then((r) => r as { project: Project; selection: OnboardingSelection });
 
-  const getProjectPathStatus = (path = "", signal?: AbortSignal) => {
-    const query = path ? `?path=${encodeURIComponent(path)}` : "";
-    return get<ProjectPathStatus>(`/api/project-path/status${query}`, signal);
-  };
+  const getProjectPathStatus = (path = "", signal?: AbortSignal) =>
+    call("projectPath.status", null, { path: path || null }, signal);
 
-  const installGit = () => post<Record<string, never>>("/api/git/install");
+  const installGit = () => call("git.install", null, null);
 
   const pickProjectFolder = () =>
-    post<{ path: string | null }>("/api/project-path/pick").then((result) => result.path);
+    call("projectPath.pick", null, null).then((result) => result.path ?? null);
 
   const createProject = (body: NewProject) =>
-    post<CreateProjectResult>("/api/projects", body);
+    call("projects.create", null, body) as Promise<CreateProjectResult>;
 
   const searchPapers = (q: string, signal?: AbortSignal) =>
-    get<{ papers: PaperHit[] }>(`/api/papers/search?q=${encodeURIComponent(q)}`, signal).then(
-      (r) => r.papers,
-    );
+    call("papers.search", null, { q }, signal).then((r) => r.papers);
 
-  const githubAccount = (signal?: AbortSignal) => get<{ login: string | null }>("/api/github/account", signal);
-  const githubOrganizations = (signal?: AbortSignal) => get<{ organizations: string[] }>("/api/github/organizations", signal);
+  const githubAccount = (signal?: AbortSignal) => call("github.account", null, null, signal);
+  const githubOrganizations = (signal?: AbortSignal) => call("github.organizations", null, null, signal);
 
   const githubProjectRepoPreview = (name: string, signal?: AbortSignal) =>
-    get<{ repo: string }>(`/api/github/project-repo-preview?name=${encodeURIComponent(name)}`, signal);
+    call("github.projectRepoPreview", null, { name }, signal);
 
   const repoAccess = (owner: string, repo: string, signal?: AbortSignal) =>
-    get<{ canPush: boolean }>(
-      `/api/github/repo-access?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repo)}`,
-      signal,
-    );
+    call("github.repoAccess", null, { owner, repo }, signal);
 
   const resolvePaper = (id: string, signal?: AbortSignal) =>
-    get<{ paper: ResolvedPaper }>(`/api/papers/resolve?id=${encodeURIComponent(id)}`, signal).then(
-      (r) => r.paper,
-    );
+    call("papers.resolve", null, { id }, signal).then((r) => r.paper);
 
   const createScratchProject = () =>
-    post<{ project: Project }>("/api/projects/scratch", {}).then((r) => r.project);
+    call("projects.createScratch", null, null).then((r) => r.project as Project);
 
   const moveChatToProject = (sessionId: string, body: { name: string; path: string; project?: string; scratch?: boolean }) =>
     call("chats.moveToProject", { id: sessionId }, body) as Promise<{ pending: true } | { pending: false; project: Project }>;
@@ -2213,7 +2038,7 @@ export function createApi(
     call("chats.cancelProjectMove", { id: sessionId }, { requestedAt }).then(() => undefined);
 
   const updateProject = (projectId: string, body: { runCommand?: string; name?: string; icon?: ProjectIcon | null }) =>
-    patch<{ project: Project }>(`/api/projects/${projectId}`, body).then((r) => r.project);
+    call("projects.update", { id: projectId }, body).then((r) => r.project as Project);
 
   const prewarmStarterPrompts = (body: {
     name: string;
@@ -2221,7 +2046,7 @@ export function createApi(
     path?: string;
     locale: string;
     starterAgent?: Pick<AgentSelection, "harness" | "model" | "profile">;
-  }) => post<{ ok: boolean }>("/api/projects/starter-prompts/prewarm", body);
+  }) => call("projects.prewarmStarterPrompts", null, body);
 
   const getProjectStarterPrompts = (
     projectId: string,
@@ -2231,18 +2056,12 @@ export function createApi(
     profile: string | null,
     signal?: AbortSignal,
   ) =>
-    get<ProjectStarterPrompts>(
-      `/api/projects/${projectId}/starter-prompts?${new URLSearchParams({ harness, ...(model ? { model } : {}), ...(profile ? { profile } : {}), locale })}`,
-      signal,
-    );
+    call("projects.starterPrompts", { id: projectId }, { harness, model: model || null, profile: profile || null, locale }, signal);
 
   const deleteProject = (projectId: string, deleteArtifacts = false) =>
-    writeResponse(`/api/projects/${projectId}?deleteArtifacts=${deleteArtifacts}`, { method: "DELETE" }).then(async (r) => {
-      const body: unknown = await r.json().catch(() => null);
-      const fields = typeof body === "object" && body !== null ? body : {};
-      if (!r.ok) throw new Error("error" in fields && typeof fields.error === "string" ? fields.error : `delete failed (${r.status})`);
+    call("projects.delete", { id: projectId }, { deleteArtifacts }).then((r) => {
       removeProject(projectId);
-      return "artifactsError" in fields && typeof fields.artifactsError === "string" ? fields.artifactsError : undefined;
+      return r.artifactsError ?? undefined;
     });
 
   const listExperiments = (projectId: string, signal?: AbortSignal) =>
@@ -2296,13 +2115,10 @@ export function createApi(
     get<DiffPayload>(`/api/experiments/${experimentId}/diff`, signal);
 
   const getProjectFile = (projectId: string, path: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
-    get<ProjectFile>(
-      `/api/projects/${projectId}/file?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
-      signal,
-    );
+    call("files.get", { id: projectId }, { path, ...checkout(opts) }, signal) as Promise<ProjectFile>;
 
   const getAbsoluteFile = (path: string, signal?: AbortSignal) =>
-    get<AbsoluteFile>(`/api/files/abs?path=${encodeURIComponent(path)}`, signal);
+    call("files.absolute", null, { path }, signal) as Promise<AbsoluteFile>;
 
   const saveProjectFile = (
     projectId: string,
@@ -2310,10 +2126,7 @@ export function createApi(
     content: string,
     opts: { sessionId?: string; expectedVersion: string },
   ) =>
-    put<{ ok: boolean; root: CheckoutRoot; bytesWritten: number; version: string }>(
-      `/api/projects/${projectId}/file`,
-      { path, content, sessionId: opts.sessionId, expectedVersion: opts.expectedVersion },
-    );
+    call("files.write", { id: projectId }, { path, content, sessionId: opts.sessionId, expectedVersion: opts.expectedVersion });
 
   const manageProjectFile = (
     projectId: string,
@@ -2321,123 +2134,89 @@ export function createApi(
     action: FileAction,
     opts: { sessionId?: string } = {},
   ) =>
-    patch<FileActionResult>(`/api/projects/${projectId}/file`, {
-      path,
-      ...action,
-      sessionId: opts.sessionId,
-    });
+    call("files.manage", { id: projectId }, { path, ...action, sessionId: opts.sessionId });
 
   const openFileInEditor = (
     projectId: string,
     path: string,
     opts: { sessionId?: string } = {},
   ) =>
-    post<{ ok: boolean }>(`/api/projects/${projectId}/file/open`, {
-      path,
-      sessionId: opts.sessionId,
-    });
+    call("files.open", { id: projectId }, { path, sessionId: opts.sessionId });
 
   const getFileManager = (locale: string, signal?: AbortSignal) =>
-    get<{ os: string; name: string | null }>(`/api/file-manager?locale=${encodeURIComponent(locale)}`, signal);
+    call("fileManager", null, { locale }, signal);
 
   const revealFileInManager = (
     projectId: string,
     path: string,
     opts: { sessionId?: string } = {},
   ) =>
-    post<{ ok: boolean }>(`/api/projects/${projectId}/file/reveal`, {
-      path,
-      sessionId: opts.sessionId,
-    });
+    call("files.reveal", { id: projectId }, { path, sessionId: opts.sessionId });
 
-  const getLatexEngine = (signal?: AbortSignal) => get<LatexEngine>("/api/latex/engine", signal);
+  const getLatexEngine = (signal?: AbortSignal) => call("latex.engine", null, null, signal);
 
   const compileLatex = (
     projectId: string,
     path: string,
     opts: { sessionId?: string } = {},
   ) =>
-    post<LatexCompileResult>(`/api/projects/${projectId}/file/latex`, {
-      path,
-      sessionId: opts.sessionId,
-    });
+    call("latex.compile", { id: projectId }, { path, sessionId: opts.sessionId });
 
   const getOverleafSettings = (signal?: AbortSignal) =>
-    get<OverleafSettings>("/api/overleaf/settings", signal);
+    call("overleaf.settings", null, null, signal);
 
   const saveOverleafToken = (token: string) =>
-    post<{ hasToken: boolean }>("/api/overleaf/token", { token });
+    call("overleaf.setToken", null, { token });
 
   const deleteOverleafToken = () =>
-    writeResponse("/api/overleaf/token", { method: "DELETE" }).then((r) => json<{ hasToken: boolean }>(r));
+    call("overleaf.deleteToken", null, null);
 
   const saveOverleafSession = (session: string, opts: { host?: string } = {}) =>
-    post<{ hasSession: boolean }>("/api/overleaf/session", { session, host: opts.host });
+    call("overleaf.setSession", null, { session, host: opts.host });
 
   const deleteOverleafSession = () =>
-    writeResponse("/api/overleaf/session", { method: "DELETE" }).then((r) =>
-      json<{ hasSession: boolean }>(r),
-    );
+    call("overleaf.deleteSession", null, null);
 
   const importOverleafSession = (opts: { host?: string } = {}) =>
-    post<{ hasSession: boolean; source: string }>("/api/overleaf/session/import", { host: opts.host });
+    call("overleaf.importSession", null, { host: opts.host });
 
   const startOverleafLive = (
     projectId: string,
     path: string,
     opts: { sessionId?: string; retry?: boolean } = {},
   ) =>
-    post<OverleafLive>(`/api/projects/${projectId}/file/overleaf/live`, {
-      path,
-      sessionId: opts.sessionId,
-      retry: opts.retry,
-    });
+    call("overleaf.startLive", { id: projectId }, { path, sessionId: opts.sessionId, retry: opts.retry });
 
   const stopOverleafLive = (
     projectId: string,
     path: string,
     opts: { sessionId?: string } = {},
   ) =>
-    writeResponse(
-      `/api/projects/${projectId}/file/overleaf/live?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
-      {
-        method: "DELETE",
-      },
-    ).then((r) => json<OverleafLive>(r));
+    call("overleaf.stopLive", { id: projectId }, { path, sessionId: opts.sessionId || null });
 
   const getOverleafState = (
     projectId: string,
     path: string,
     opts: { sessionId?: string } = {},
     signal?: AbortSignal,
-  ) => get<OverleafState>(`/api/projects/${projectId}/file/overleaf?${checkoutQuery(opts, new URLSearchParams({ path }))}`, signal);
+  ) => call("overleaf.link", { id: projectId }, { path, sessionId: opts.sessionId || null }, signal);
 
   const linkOverleaf = (
     projectId: string,
     path: string,
     opts: { project: string; sessionId?: string },
   ) =>
-    post<OverleafState>(`/api/projects/${projectId}/file/overleaf`, {
-      path,
-      project: opts.project,
-      sessionId: opts.sessionId,
-    });
+    call("overleaf.linkProject", { id: projectId }, { path, project: opts.project, sessionId: opts.sessionId });
 
   const unlinkOverleaf = (projectId: string, path: string, opts: { sessionId?: string } = {}) =>
-    writeResponse(`/api/projects/${projectId}/file/overleaf?${checkoutQuery(opts, new URLSearchParams({ path }))}`, {
-      method: "DELETE",
-    }).then((r) => json<OverleafState>(r));
+    call("overleaf.unlink", { id: projectId }, { path, sessionId: opts.sessionId || null });
 
   const syncOverleaf = (
     projectId: string,
     path: string,
     opts: { sessionId?: string; resolve?: Record<string, OverleafResolution> } = {},
   ) =>
-    post<OverleafSyncResult>(`/api/projects/${projectId}/file/overleaf/sync`, {
-      path,
-      sessionId: opts.sessionId,
-      resolve: opts.resolve,
-    });
+    call("overleaf.sync", { id: projectId }, { path, sessionId: opts.sessionId, resolve: opts.resolve });
 
   const getOverleafStatus = (
     projectId: string,
@@ -2445,15 +2224,10 @@ export function createApi(
     opts: { sessionId?: string } = {},
     signal?: AbortSignal,
   ) =>
-    get<{ remoteChanged: boolean }>(
-      `/api/projects/${projectId}/file/overleaf/status?${checkoutQuery(opts, new URLSearchParams({ path }))}`,
-      signal,
-    );
+    call("overleaf.status", { id: projectId }, { path, sessionId: opts.sessionId || null }, signal);
 
-  const getCodeTree = (projectId: string, opts: CheckoutRef = {}, signal?: AbortSignal) => {
-    const qs = checkoutQuery(opts).toString();
-    return get<CodeTree>(`/api/projects/${projectId}/code-tree${qs ? `?${qs}` : ""}`, signal);
-  };
+  const getCodeTree = (projectId: string, opts: CheckoutRef = {}, signal?: AbortSignal) =>
+    call("projects.codeTree", { id: projectId }, checkout(opts), signal) as Promise<CodeTree>;
 
   const getSessionWorktree = (sessionId: string, signal?: AbortSignal) =>
     call("chats.worktree", { id: sessionId }, null, signal) as Promise<SessionWorktree>;
@@ -2632,12 +2406,12 @@ export function createApi(
     post<RayPreflight>("/api/settings/ray/preflight", { address: address ?? null });
 
   const getTrackioRuns = (projectId: string, signal?: AbortSignal) =>
-    get<TrackioRuns>(`/api/trackio/projects/${encodeURIComponent(projectId)}/runs`, signal);
+    call("trackio.projectRuns", { id: projectId }, null, signal);
 
   const getTrackioRunMetrics = (projectId: string, runId: string, signal?: AbortSignal) =>
-    get<TrackioRunMetrics>(`/api/trackio/projects/${encodeURIComponent(projectId)}/runs/${encodeURIComponent(runId)}/metrics`, signal);
+    call("trackio.runMetrics", { id: projectId, run: runId }, null, signal);
 
-  const trackioPreflight = () => post<TrackioPreflight>("/api/settings/trackio/preflight", {});
+  const trackioPreflight = () => call("trackio.preflight", null, null);
 
   const getComputeSettings = (projectId?: string, signal?: AbortSignal) =>
     get<ComputeSettings>(
@@ -2651,10 +2425,10 @@ export function createApi(
   }) => post<ComputeSettings>("/api/settings/compute/default", body);
 
   const getProjectSettings = (projectId: string, signal?: AbortSignal) =>
-    get<ProjectSettings>(`/api/projects/${encodeURIComponent(projectId)}/settings`, signal);
+    call("projects.settings", { id: projectId }, null, signal) as Promise<ProjectSettings>;
 
   const updateProjectSettings = (projectId: string, edit: ProjectSettingsEdit) =>
-    patch<ProjectSettings>(`/api/projects/${encodeURIComponent(projectId)}/settings`, edit);
+    call("projects.updateSettings", { id: projectId }, edit) as Promise<ProjectSettings>;
 
   const getPublicNetwork = (signal?: AbortSignal) => call("settings.network", null, null, signal);
 
@@ -2688,18 +2462,16 @@ export function createApi(
     get<OpenResearchSettings>("/api/settings/openresearch", signal);
 
   const getArtifacts = (projectId: string, signal?: AbortSignal) =>
-    get<ProjectArtifacts>(`/api/projects/${projectId}/files`, signal);
+    call("artifacts.list", { id: projectId }, null, signal);
 
   const deleteArtifact = (projectId: string, path: string) =>
-    writeResponse(`/api/projects/${projectId}/files?path=${encodeURIComponent(path)}`, {
-      method: "DELETE",
-    }).then((r) => json<{ ok: boolean }>(r));
+    call("artifacts.delete", { id: projectId }, { path });
 
   const manageArtifactFile = (projectId: string, path: string, action: FileAction) =>
-    patch<FileActionResult>(`/api/projects/${projectId}/files`, { path, ...action });
+    call("artifacts.manage", { id: projectId }, { path, ...action });
 
   const revealArtifactInManager = (projectId: string, path: string) =>
-    post<{ ok: boolean }>(`/api/projects/${projectId}/files/reveal`, { path });
+    call("artifacts.reveal", { id: projectId }, { path });
 
   const getArtifactFileText = (
     projectId: string,
@@ -2763,21 +2535,19 @@ export function createApi(
     call("harnesses.claude.allowRootFullAccess", null, null);
 
   const getProjectGitStatus = (projectId: string, signal?: AbortSignal) =>
-    get<ProjectGitStatus>(`/api/projects/${projectId}/git`, signal);
+    call("projects.git", { id: projectId }, null, signal);
 
   const initializeProjectGit = (projectId: string) =>
-    post<ProjectGitStatus>(`/api/projects/${projectId}/git/init`);
+    call("projects.initGit", { id: projectId }, null);
 
   const enableProjectGithub = (projectId: string, organization?: string) =>
-    post<{ project: Project; git: ProjectGitStatus }>(`/api/projects/${projectId}/github`, {
-      ...(organization ? { organization } : {}),
-    });
+    call("projects.github.enable", { id: projectId }, organization ? { organization } : {}) as Promise<ProjectWithGit>;
 
   const disableProjectGithub = (projectId: string) =>
-    post<{ project: Project; git: ProjectGitStatus }>(`/api/projects/${projectId}/github/disable`);
+    call("projects.github.disable", { id: projectId }, null) as Promise<ProjectWithGit>;
 
   const pushProjectGithub = (projectId: string) =>
-    post<{ project: Project; git: ProjectGitStatus }>(`/api/projects/${projectId}/github/push`);
+    call("projects.github.push", { id: projectId }, null) as Promise<ProjectWithGit>;
 
   async function shareProject(projectId: string, options: ShareChoice) {
     const res = await writeResponse(`/api/projects/${projectId}/share`, {
@@ -2796,17 +2566,16 @@ export function createApi(
   }
 
   const getProjectLink = (projectId: string, signal?: AbortSignal) =>
-    get<{ signedIn: boolean; sharedProject: PublishedProject | null }>(`/api/projects/${projectId}/publish`, signal);
+    call("projects.link", { id: projectId }, null, signal);
 
   async function followOperation<T extends object>(started: T | { operationId: string }, invalidates: string, onProgress?: (progress: OperationProgress) => void): Promise<T> {
     if (!("operationId" in started)) return started;
     const scope = workspaceScope();
-    const path = `/api/operations/${encodeURIComponent(started.operationId)}`;
     let missed = 0;
     for (;;) {
       let status: OperationStatus<T>;
       try {
-        status = await get<OperationStatus<T>>(path);
+        status = await (call("operations.get", { id: started.operationId }, null) as Promise<OperationStatus<T>>);
         missed = 0;
       } catch (error) {
         if (!(error instanceof ConnectionLostError || error instanceof TypeError)) throw error;
@@ -2831,7 +2600,7 @@ export function createApi(
   };
 
   const getPublicProject = (slug: string, signal?: AbortSignal) =>
-    get<{ sharedProject: PublicProject }>(`/api/shared-projects/${encodeURIComponent(slug)}`, signal);
+    call("sharedProjects.get", { slug }, null, signal);
 
   const importSharedProject = async (path: string, source: SharedSource, onProgress?: (progress: OperationProgress) => void) => {
     const url = `/api/projects/import?path=${encodeURIComponent(path)}&background=true`;
@@ -2887,43 +2656,32 @@ export function createApi(
   const setChatConfiguration = (sessionId: string, optionId: string, value: string) =>
     call("chats.configure", { id: sessionId }, { optionId, value }) as Promise<ChatSession>;
 
-  const getSkills = (signal?: AbortSignal, harness?: string, projectId?: string) => {
-    const query = new URLSearchParams({ ...(harness ? { harness } : {}), ...(projectId ? { project: projectId } : {}) });
-    return get<{ skills: SkillInfo[] }>(`/api/skills${query.size ? `?${query}` : ""}`, signal);
-  };
+  const getSkills = (signal?: AbortSignal, harness?: string, projectId?: string) =>
+    call("skills.list", null, { harness: harness || null, project: projectId || null }, signal);
 
   const getSkillContent = (name: string, projectId?: string, signal?: AbortSignal, harness?: string | null) =>
-    get<{ content: string }>(
-      `/api/skills/${encodeURIComponent(name)}?${new URLSearchParams({ ...(projectId ? { project: projectId } : {}), ...(harness ? { harness } : {}) })}`,
-      signal,
-    ).then((r) => r.content);
+    call("skills.get", { name }, { project: projectId || null, harness: harness || null }, signal).then((r) => r.content);
 
   const listLatexTemplates = (signal?: AbortSignal) =>
-    get<{ templates: LatexTemplate[] }>("/api/latex-templates", signal).then((r) => r.templates);
+    call("latexTemplates.list", null, null, signal).then((r) => r.templates);
 
   const uploadLatexTemplate = (body: { filename: string; contentBase64: string }) =>
-    post<{ template: LatexTemplate }>("/api/latex-templates", body).then((r) => r.template);
+    call("latexTemplates.upload", null, body).then((r) => r.template);
 
   const deleteLatexTemplate = (name: string) =>
-    writeResponse(`/api/latex-templates?name=${encodeURIComponent(name)}`, { method: "DELETE" }).then((r) =>
-      json<{ ok: boolean }>(r),
-    );
+    call("latexTemplates.delete", null, { name });
 
   const listUserSkills = (signal?: AbortSignal) =>
-    get<{ skills: UserSkill[]; discovery?: SkillDiscovery[] }>("/api/user-skills", signal);
+    call("userSkills.list", null, null, signal);
 
   const uploadUserSkill = (req: { filename: string; contentBase64: string }) =>
-    post<{ skill: UserSkill }>("/api/user-skills", req).then((r) => r.skill);
+    call("userSkills.upload", null, req).then((r) => r.skill);
 
   const deleteUserSkill = (name: string) =>
-    writeResponse(`/api/user-skills?name=${encodeURIComponent(name)}`, { method: "DELETE" }).then((r) =>
-      json<{ ok: boolean }>(r),
-    );
+    call("userSkills.delete", null, { name });
 
   const getUserSkillContent = (name: string) =>
-    get<{ name: string; content: string }>(
-      `/api/user-skills/${encodeURIComponent(name)}`,
-    ).then((r) => r.content);
+    call("userSkills.get", { name }, null).then((r) => r.content);
 
   const getInstructions = (signal?: AbortSignal) => get<Instructions>("/api/settings/instructions", signal);
 
@@ -2931,10 +2689,7 @@ export function createApi(
     put<Instructions>("/api/settings/instructions", { content, baseVersion });
 
   const updateUserSkill = (name: string, content: string) =>
-    put<{ skill: UserSkill }>(
-      `/api/user-skills/${encodeURIComponent(name)}`,
-      { content },
-    ).then((r) => r.skill);
+    call("userSkills.update", { name }, { content }).then((r) => r.skill);
 
   const listChatSessions = (projectId: string, signal?: AbortSignal) =>
     call("chats.list", null, { projectId }, signal).then((r) => r.sessions as ChatSession[]);
@@ -2954,11 +2709,7 @@ export function createApi(
     call("chats.list", null, { scope: "all" }, signal).then((r) => r.sessions as ChatSession[]);
 
   const searchChatMessages = (query: ChatSearchParams, cursor: string | null, signal?: AbortSignal) => {
-    const params = new URLSearchParams({ q: query.q, scope: query.scope });
-    if (query.sessionId) params.set("sessionId", query.sessionId);
-    if (query.projectId) params.set("projectId", query.projectId);
-    if (cursor) params.set("cursor", cursor);
-    return get<ChatSearchPage>(`/api/search?${params}`, signal);
+    return call("search", null, { q: query.q, scope: query.scope, sessionId: query.sessionId || null, projectId: query.projectId || null, cursor: cursor || null }, signal);
   };
 
   const listSidebarChatSessions = (filter: "active" | "archived" | "all", before: SidebarChatCursor | null, signal?: AbortSignal) => {

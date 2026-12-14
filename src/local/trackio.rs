@@ -16,7 +16,8 @@ pub const WRITE_TOKEN: &str = "TRACKIO_WRITE_TOKEN";
 const DIR: &str = "TRACKIO_DIR";
 const LOCAL_REQUIREMENT: &str = "trackio>=0.43,<1";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "TrackioTarget")]
 pub enum Target {
     Space(String),
     Server(String),
@@ -190,8 +191,9 @@ async fn version(
         .ok_or_else(|| format!("{base}/version did not identify a Trackio server"))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "TrackioPreflight")]
 pub struct Preflight {
     pub reachable: bool,
     pub version: Option<String>,
@@ -555,7 +557,7 @@ async fn dashboard(
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRuns {
     pub dashboard_url: Option<String>,
@@ -591,13 +593,14 @@ pub async fn project_runs(
 
 const STATS_POINTS: usize = 2000;
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, schemars::JsonSchema)]
+#[schemars(rename = "MetricPoint")]
 pub struct Point {
     pub step: i64,
     pub value: f64,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricSummary {
     pub name: String,
@@ -610,7 +613,7 @@ pub struct MetricSummary {
     pub series: Vec<Point>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunMetrics {
     pub run: String,

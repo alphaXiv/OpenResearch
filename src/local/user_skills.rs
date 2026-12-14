@@ -382,7 +382,7 @@ fn available_mirrored(root: &Path, skills: Vec<Mirrored>, harness: Option<&str>)
         .collect()
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 pub struct SkillDiscovery {
     agent: String,
     origin: String,
@@ -394,7 +394,7 @@ pub struct SkillDiscovery {
     partial: bool,
 }
 
-#[derive(Debug, Serialize, PartialEq, Eq)]
+#[derive(Debug, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 enum SkillRootStatus {
     Scanned,
@@ -402,7 +402,7 @@ enum SkillRootStatus {
     Unreadable,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 struct SkippedSkill {
     path: String,
     reason: String,

@@ -16,7 +16,8 @@ const MANAGED_IGNORE_START: &str = "# >>> OpenResearch large-file exclusions >>>
 const MANAGED_IGNORE_END: &str = "# <<< OpenResearch large-file exclusions <<<";
 const PROJECT_TOO_LARGE: &str = "This project is too large to import. After excluding files 50 MB or larger, the remaining files exceed OpenResearch's 1 GB limit.";
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
 pub enum RepositoryState {
     NotRepository,
     Unborn,

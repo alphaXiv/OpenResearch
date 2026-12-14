@@ -550,14 +550,18 @@ impl Tree {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+#[schemars(rename = "OverleafLiveState")]
 pub enum State {
     Connecting,
     Live,
     Stopped,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(rename = "OverleafLiveStatus")]
 pub struct Status {
     pub state: State,
     pub error: Option<String>,
@@ -573,19 +577,6 @@ impl Status {
             needs_session: false,
             note: None,
         }
-    }
-
-    pub fn json(&self) -> Value {
-        json!({
-            "state": match self.state {
-                State::Connecting => "connecting",
-                State::Live => "live",
-                State::Stopped => "stopped",
-            },
-            "error": self.error,
-            "needsSession": self.needs_session,
-            "note": self.note,
-        })
     }
 }
 
@@ -1597,7 +1588,7 @@ impl Shared {
         *lock(&self.status) = status.clone();
         emit_event(UiEvent::OverleafLive {
             key: self.key.to_string(),
-            status: status.json(),
+            status,
         });
     }
 

@@ -26,7 +26,9 @@ pub enum UiEvent {
     #[serde(rename = "experiment.updated")]
     ExperimentUpdated { experiment: Value },
     #[serde(rename = "project.updated")]
-    ProjectUpdated { project: Value },
+    ProjectUpdated {
+        project: Box<crate::commands::up::ProjectView>,
+    },
     #[serde(rename = "files.updated", rename_all = "camelCase")]
     FilesUpdated { project_id: String },
     #[serde(rename = "host.updated")]
@@ -93,7 +95,10 @@ pub enum UiEvent {
     #[serde(rename = "update.status")]
     UpdateStatus(crate::updates::UpdateStatus),
     #[serde(rename = "overleaf.live")]
-    OverleafLive { key: String, status: Value },
+    OverleafLive {
+        key: String,
+        status: crate::local::overleaf_live::Status,
+    },
     #[serde(rename = "overleaf.pulled", rename_all = "camelCase")]
     OverleafPulled {
         key: String,

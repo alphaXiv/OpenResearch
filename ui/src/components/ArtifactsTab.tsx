@@ -169,7 +169,7 @@ type PreviewKind = "markdown" | MediaPreviewKind | "text" | "download";
 
 function previewKind(entry: ArtifactEntry): PreviewKind {
   if (entry.presentation === "text" && isMarkdownFile(entry.name)) return "markdown";
-  return mediaPreviewKind(entry.presentation) ??
+  return mediaPreviewKind(entry.presentation ?? undefined) ??
     (entry.presentation === "text" || entry.presentation === "unknown" ? "text" : "download");
 }
 

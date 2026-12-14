@@ -226,6 +226,90 @@
       }
     },
     {
+      "name": "artifacts.delete",
+      "method": "DELETE",
+      "path": "/api/projects/{id}/files",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ArtifactPathQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/Done"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "artifacts.list",
+      "method": "GET",
+      "path": "/api/projects/{id}/files",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ArtifactsListing"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "artifacts.manage",
+      "method": "PATCH",
+      "path": "/api/projects/{id}/files",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ManageFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/ManagedFile"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "artifacts.reveal",
+      "method": "POST",
+      "path": "/api/projects/{id}/files/reveal",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ArtifactRevealReq"
+      },
+      "output": {
+        "$ref": "#/$defs/Done"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "chats.activeRuns",
       "method": "GET",
       "path": "/api/chat/active-runs",
@@ -1144,6 +1228,258 @@
       }
     },
     {
+      "name": "fileManager",
+      "method": "GET",
+      "path": "/api/file-manager",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/FileManagerInput"
+      },
+      "output": {
+        "$ref": "#/$defs/FileManagerOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "files.absolute",
+      "method": "GET",
+      "path": "/api/files/abs",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/AbsoluteFileQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectFileResponse"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "files.get",
+      "method": "GET",
+      "path": "/api/projects/{id}/file",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ProjectFileQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectFileResponse"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "files.manage",
+      "method": "PATCH",
+      "path": "/api/projects/{id}/file",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ManageFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/ManagedFile"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "files.open",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/open",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/OpenProjectFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/Done"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "files.reveal",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/reveal",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/OpenProjectFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/Done"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "files.write",
+      "method": "PUT",
+      "path": "/api/projects/{id}/file",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/WriteProjectFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SavedProjectFile"
+      },
+      "error": {
+        "$ref": "#/$defs/SaveFileError"
+      }
+    },
+    {
+      "name": "git.install",
+      "method": "POST",
+      "path": "/api/git/install",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/Empty"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "github.account",
+      "method": "GET",
+      "path": "/api/github/account",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/GithubLogin"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "github.organizations",
+      "method": "GET",
+      "path": "/api/github/organizations",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/GithubOrganizationList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "github.projectRepoPreview",
+      "method": "GET",
+      "path": "/api/github/project-repo-preview",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/ProjectRepoPreviewQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/GithubRepoName"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "github.repoAccess",
+      "method": "GET",
+      "path": "/api/github/repo-access",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/RepoAccessQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/GithubAccess"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "harnesses.acp.create",
       "method": "POST",
       "path": "/api/harnesses/acp",
@@ -1353,6 +1689,111 @@
       },
       "output": {
         "$ref": "#/$defs/HealthOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "latex.compile",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/latex",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/CompileLatexReq"
+      },
+      "output": {
+        "$ref": "#/$defs/LatexCompiled"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "latex.engine",
+      "method": "GET",
+      "path": "/api/latex/engine",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/LatexEngineOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "latexTemplates.delete",
+      "method": "DELETE",
+      "path": "/api/latex-templates",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/DeleteByNameQ"
+      },
+      "output": {
+        "$ref": "#/$defs/Done"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "latexTemplates.list",
+      "method": "GET",
+      "path": "/api/latex-templates",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/LatexTemplateList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "latexTemplates.upload",
+      "method": "POST",
+      "path": "/api/latex-templates",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/UploadSkillReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SavedLatexTemplate"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -1706,6 +2147,636 @@
       }
     },
     {
+      "name": "operations.get",
+      "method": "GET",
+      "path": "/api/operations/{id}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/Operation"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.deleteSession",
+      "method": "DELETE",
+      "path": "/api/overleaf/session",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafSession"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.deleteToken",
+      "method": "DELETE",
+      "path": "/api/overleaf/token",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafToken"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.importSession",
+      "method": "POST",
+      "path": "/api/overleaf/session/import",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/ImportOverleafSessionReq"
+      },
+      "output": {
+        "$ref": "#/$defs/ImportedOverleafSession"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.link",
+      "method": "GET",
+      "path": "/api/projects/{id}/file/overleaf",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/OverleafFileQ"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafState"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.linkProject",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/overleaf",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/OverleafFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafState"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.setSession",
+      "method": "POST",
+      "path": "/api/overleaf/session",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetOverleafSessionReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafSession"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.setToken",
+      "method": "POST",
+      "path": "/api/overleaf/token",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetOverleafTokenReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafToken"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.settings",
+      "method": "GET",
+      "path": "/api/overleaf/settings",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.startLive",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/overleaf/live",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/OverleafFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafLive"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.status",
+      "method": "GET",
+      "path": "/api/projects/{id}/file/overleaf/status",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/OverleafFileQ"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafRemote"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.stopLive",
+      "method": "DELETE",
+      "path": "/api/projects/{id}/file/overleaf/live",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/OverleafFileQ"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafLive"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.sync",
+      "method": "POST",
+      "path": "/api/projects/{id}/file/overleaf/sync",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/OverleafFileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafSynced"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "overleaf.unlink",
+      "method": "DELETE",
+      "path": "/api/projects/{id}/file/overleaf",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/OverleafFileQ"
+      },
+      "output": {
+        "$ref": "#/$defs/OverleafState"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "papers.resolve",
+      "method": "GET",
+      "path": "/api/papers/resolve",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/PaperResolveQ"
+      },
+      "output": {
+        "$ref": "#/$defs/ResolvedPaperOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "papers.search",
+      "method": "GET",
+      "path": "/api/papers/search",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/PaperSearchQ"
+      },
+      "output": {
+        "$ref": "#/$defs/PaperHits"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projectPath.pick",
+      "method": "POST",
+      "path": "/api/project-path/pick",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/PickedFolder"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projectPath.status",
+      "method": "GET",
+      "path": "/api/project-path/status",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/ProjectPathStatusQ"
+      },
+      "output": {
+        "$ref": "#/$defs/PathStatus"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.activity",
+      "method": "GET",
+      "path": "/api/projects/activity",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectActivityList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.codeTree",
+      "method": "GET",
+      "path": "/api/projects/{id}/code-tree",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/CodeTreeQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/CodeTree"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.create",
+      "method": "POST",
+      "path": "/api/projects",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/CreateProjectReq"
+      },
+      "output": {
+        "$ref": "#/$defs/CreatedProject"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.createScratch",
+      "method": "POST",
+      "path": "/api/projects/scratch",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.delete",
+      "method": "DELETE",
+      "path": "/api/projects/{id}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/DeleteProjectQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectDeleted"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.get",
+      "method": "GET",
+      "path": "/api/projects/{id}",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.git",
+      "method": "GET",
+      "path": "/api/projects/{id}/git",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectGit"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.github.disable",
+      "method": "POST",
+      "path": "/api/projects/{id}/github/disable",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectWithGit"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.github.enable",
+      "method": "POST",
+      "path": "/api/projects/{id}/github",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/EnableProjectGithubReq"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectWithGit"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.github.push",
+      "method": "POST",
+      "path": "/api/projects/{id}/github/push",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectWithGit"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.initGit",
+      "method": "POST",
+      "path": "/api/projects/{id}/git/init",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectGit"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.link",
+      "method": "GET",
+      "path": "/api/projects/{id}/publish",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectLink"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "projects.list",
       "method": "GET",
       "path": "/api/projects",
@@ -1721,6 +2792,90 @@
       },
       "output": {
         "$ref": "#/$defs/ProjectList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.open",
+      "method": "POST",
+      "path": "/api/projects/{id}/open",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.prewarmStarterPrompts",
+      "method": "POST",
+      "path": "/api/projects/starter-prompts/prewarm",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/PrewarmStarterPromptsReq"
+      },
+      "output": {
+        "$ref": "#/$defs/Done"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.settings",
+      "method": "GET",
+      "path": "/api/projects/{id}/settings",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.starterPrompts",
+      "method": "GET",
+      "path": "/api/projects/{id}/starter-prompts",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/StarterPromptsQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/StarterPrompts"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -1770,6 +2925,90 @@
       },
       "output": {
         "$ref": "#/$defs/WorkspaceState"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.update",
+      "method": "PATCH",
+      "path": "/api/projects/{id}",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/UpdateProjectReq"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.updateSettings",
+      "method": "PATCH",
+      "path": "/api/projects/{id}/settings",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "$ref": "#/$defs/ProjectSettingsEdit"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.workingTree",
+      "method": "GET",
+      "path": "/api/projects/{id}/working-tree",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/WorkingTree"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "search",
+      "method": "GET",
+      "path": "/api/search",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SearchRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/SearchPage"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -2217,6 +3456,69 @@
       }
     },
     {
+      "name": "sharedProjects.get",
+      "method": "GET",
+      "path": "/api/shared-projects/{slug}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/SlugPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/PublishedProjectOutput"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "skills.get",
+      "method": "GET",
+      "path": "/api/skills/{name}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/SkillNamePath"
+      },
+      "input": {
+        "$ref": "#/$defs/SkillsQ"
+      },
+      "output": {
+        "$ref": "#/$defs/SkillContent"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "skills.list",
+      "method": "GET",
+      "path": "/api/skills",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SkillsQ"
+      },
+      "output": {
+        "$ref": "#/$defs/SkillList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "swarms.answerQuestion",
       "method": "POST",
       "path": "/api/swarms/{id}/questions/{question_id}/answer",
@@ -2442,6 +3744,90 @@
       },
       "output": {
         "$ref": "#/$defs/DashboardLocale"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "trackio.metrics",
+      "method": "POST",
+      "path": "/api/trackio/metrics",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/MetricsRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/MetricsAnswer"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "trackio.preflight",
+      "method": "POST",
+      "path": "/api/settings/trackio/preflight",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/TrackioPreflight"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "trackio.projectRuns",
+      "method": "GET",
+      "path": "/api/trackio/projects/{id}/runs",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectRuns"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "trackio.runMetrics",
+      "method": "GET",
+      "path": "/api/trackio/projects/{id}/runs/{run}/metrics",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/TrackioRunPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/RunMetrics"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -2713,6 +4099,111 @@
       "error": {
         "$ref": "#/$defs/ApiError"
       }
+    },
+    {
+      "name": "userSkills.delete",
+      "method": "DELETE",
+      "path": "/api/user-skills",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/DeleteByNameQ"
+      },
+      "output": {
+        "$ref": "#/$defs/Done"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "userSkills.get",
+      "method": "GET",
+      "path": "/api/user-skills/{name}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/SkillNamePath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/SkillContent"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "userSkills.list",
+      "method": "GET",
+      "path": "/api/user-skills",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/UserSkillList"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "userSkills.update",
+      "method": "PUT",
+      "path": "/api/user-skills/{name}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/SkillNamePath"
+      },
+      "input": {
+        "$ref": "#/$defs/UpdateSkillReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SavedUserSkill"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "userSkills.upload",
+      "method": "POST",
+      "path": "/api/user-skills",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/UploadSkillReq"
+      },
+      "output": {
+        "$ref": "#/$defs/SavedUserSkill"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
     }
   ],
   "errors": {
@@ -2722,6 +4213,17 @@
     "$ref": "#/$defs/UiEvent"
   },
   "$defs": {
+    "AbsoluteFileQuery": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
     "AccountFailure": {
       "type": "object",
       "properties": {
@@ -3028,6 +4530,96 @@
       },
       "required": [
         "error"
+      ]
+    },
+    "ArtifactEntry": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "isDir": {
+          "type": "boolean"
+        },
+        "size": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "modifiedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "presentation": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/FilePresentation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactEntry"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "isDir",
+        "size",
+        "modifiedAt"
+      ]
+    },
+    "ArtifactPathQuery": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "ArtifactRevealReq": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "ArtifactsListing": {
+      "type": "object",
+      "properties": {
+        "dir": {
+          "type": "string"
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ArtifactEntry"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dir",
+        "entries",
+        "truncated"
       ]
     },
     "BackendSpend": {
@@ -3480,6 +5072,74 @@
         "harness"
       ]
     },
+    "CodeTree": {
+      "type": "object",
+      "properties": {
+        "root": {
+          "type": "string"
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "entries": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "root",
+        "entries",
+        "truncated"
+      ]
+    },
+    "CodeTreeQuery": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "CompileLatexReq": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
     "CompleteOnboardingReq": {
       "type": "object",
       "properties": {
@@ -3541,6 +5201,23 @@
       },
       "required": [
         "harness"
+      ]
+    },
+    "ComputeDefault": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "flavor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "backend"
       ]
     },
     "Connect": {
@@ -3799,6 +5476,83 @@
         "body"
       ]
     },
+    "CreateProjectReq": {
+      "type": "object",
+      "properties": {
+        "creationMode": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ProjectCreationMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "runCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "paperId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cloneUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createFolder": {
+          "type": "boolean",
+          "default": false
+        },
+        "requireNewFolder": {
+          "type": "boolean",
+          "default": false
+        },
+        "initializeGit": {
+          "type": "boolean",
+          "default": false
+        },
+        "githubSyncEnabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "starterAgent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StarterAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "path"
+      ]
+    },
     "CreateSwarmBody": {
       "type": "object",
       "properties": {
@@ -3853,6 +5607,23 @@
       },
       "required": [
         "id"
+      ]
+    },
+    "CreatedProject": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/ProjectView"
+        },
+        "githubPublicationError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project"
       ]
     },
     "CurrentUser": {
@@ -3990,6 +5761,26 @@
         }
       ]
     },
+    "DeleteByNameQ": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "DeleteProjectQuery": {
+      "type": "object",
+      "properties": {
+        "deleteArtifacts": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
     "DemoSelection": {
       "type": "object",
       "properties": {
@@ -4067,6 +5858,17 @@
         "dismissed"
       ]
     },
+    "Done": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
     "Edit": {
       "type": "object",
       "properties": {
@@ -4091,6 +5893,17 @@
     },
     "Empty": {
       "type": "object"
+    },
+    "EnableProjectGithubReq": {
+      "type": "object",
+      "properties": {
+        "organization": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "EntryPath": {
       "type": "object",
@@ -4397,6 +6210,28 @@
         "network"
       ]
     },
+    "FastPaperHit": {
+      "type": "object",
+      "properties": {
+        "paperId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "snippet": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "paperId",
+        "title"
+      ]
+    },
     "FeaturedModel": {
       "type": "object",
       "properties": {
@@ -4408,10 +6243,58 @@
         "model"
       ]
     },
+    "FileAction": {
+      "type": "string",
+      "enum": [
+        "rename",
+        "duplicate",
+        "delete"
+      ]
+    },
     "FileChangedCode": {
       "type": "string",
       "enum": [
         "fileChanged"
+      ]
+    },
+    "FileManagerInput": {
+      "type": "object",
+      "properties": {
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "FileManagerOutput": {
+      "type": "object",
+      "properties": {
+        "os": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "os"
+      ]
+    },
+    "FilePresentation": {
+      "type": "string",
+      "enum": [
+        "image",
+        "audio",
+        "video",
+        "pdf",
+        "text",
+        "unknown",
+        "download"
       ]
     },
     "FileSource": {
@@ -4446,6 +6329,50 @@
         "messageId"
       ]
     },
+    "GitIdentity": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "email": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "nameSource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "emailSource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "GitRemote": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "url"
+      ]
+    },
     "GitSettings": {
       "type": "object",
       "properties": {
@@ -4477,6 +6404,53 @@
       "required": [
         "ghInstalled",
         "githubAuthenticated"
+      ]
+    },
+    "GithubAccess": {
+      "type": "object",
+      "properties": {
+        "canPush": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "canPush"
+      ]
+    },
+    "GithubLogin": {
+      "type": "object",
+      "properties": {
+        "login": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "GithubOrganizationList": {
+      "type": "object",
+      "properties": {
+        "organizations": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "organizations"
+      ]
+    },
+    "GithubRepoName": {
+      "type": "object",
+      "properties": {
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo"
       ]
     },
     "GlobalWorkspaceState": {
@@ -4634,6 +6608,33 @@
         "nativeId"
       ]
     },
+    "ImportOverleafSessionReq": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
+    },
+    "ImportedOverleafSession": {
+      "type": "object",
+      "properties": {
+        "hasSession": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hasSession",
+        "source"
+      ]
+    },
     "InstallCliReq": {
       "type": "object",
       "properties": {
@@ -4672,6 +6673,111 @@
     },
     "InvocationRecorded": {
       "type": "object"
+    },
+    "LatexCompiled": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "pdfPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "engine": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hadErrors": {
+          "type": "boolean"
+        },
+        "log": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "engine",
+        "hadErrors",
+        "log"
+      ]
+    },
+    "LatexEngineOutput": {
+      "type": "object",
+      "properties": {
+        "engine": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "LatexTemplate": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "entry": {
+          "type": "string"
+        },
+        "supportFiles": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "name",
+        "entry",
+        "supportFiles",
+        "bytes",
+        "updatedAt"
+      ]
+    },
+    "LatexTemplateList": {
+      "type": "object",
+      "properties": {
+        "templates": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LatexTemplate"
+          }
+        }
+      },
+      "required": [
+        "templates"
+      ]
     },
     "LimitTimerReq": {
       "type": "object",
@@ -4720,6 +6826,48 @@
         "openalex",
         "biorxiv",
         "pubmed"
+      ]
+    },
+    "ManageFileReq": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "action": {
+          "$ref": "#/$defs/FileAction"
+        },
+        "newName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "action"
+      ]
+    },
+    "ManagedFile": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "path"
       ]
     },
     "MarkReadBody": {
@@ -4772,6 +6920,124 @@
       },
       "required": [
         "message"
+      ]
+    },
+    "MetricPoint": {
+      "type": "object",
+      "properties": {
+        "step": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "value": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "step",
+        "value"
+      ]
+    },
+    "MetricSummary": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "points": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "first": {
+          "$ref": "#/$defs/MetricPoint"
+        },
+        "last": {
+          "$ref": "#/$defs/MetricPoint"
+        },
+        "min": {
+          "$ref": "#/$defs/MetricPoint"
+        },
+        "max": {
+          "$ref": "#/$defs/MetricPoint"
+        },
+        "tailMean": {
+          "type": "number",
+          "format": "double"
+        },
+        "series": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetricPoint"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "points",
+        "first",
+        "last",
+        "min",
+        "max",
+        "tailMean",
+        "series"
+      ]
+    },
+    "MetricsAnswer": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetricsRunReport"
+          }
+        }
+      },
+      "required": [
+        "runs"
+      ]
+    },
+    "MetricsRequest": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "points": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "runs",
+        "metrics",
+        "points"
+      ]
+    },
+    "MetricsRunReport": {
+      "type": "object",
+      "properties": {
+        "report": {
+          "$ref": "#/$defs/RunMetrics"
+        },
+        "target": {
+          "$ref": "#/$defs/TrackioTarget"
+        }
+      },
+      "required": [
+        "report",
+        "target"
       ]
     },
     "ModelFeed": {
@@ -5054,6 +7320,23 @@
         "code"
       ]
     },
+    "OpenProjectFileReq": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
     "OpenResearchAccount": {
       "anyOf": [
         {
@@ -5111,6 +7394,38 @@
         }
       }
     },
+    "Operation": {
+      "type": "object",
+      "properties": {
+        "phase": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "totalBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "result": true,
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "phase",
+        "bytes"
+      ]
+    },
     "OrxKind": {
       "type": "string",
       "enum": [
@@ -5150,6 +7465,244 @@
       },
       "required": [
         "kind"
+      ]
+    },
+    "OverleafFileQ": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "OverleafFileReq": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "resolve": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "retry": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "OverleafLinkView": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "projectId",
+        "host",
+        "url"
+      ]
+    },
+    "OverleafLive": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "status": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OverleafLiveStatus"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "OverleafLiveState": {
+      "type": "string",
+      "enum": [
+        "connecting",
+        "live",
+        "stopped"
+      ]
+    },
+    "OverleafLiveStatus": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/OverleafLiveState"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "needsSession": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "needsSession"
+      ]
+    },
+    "OverleafRemote": {
+      "type": "object",
+      "properties": {
+        "remoteChanged": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "remoteChanged"
+      ]
+    },
+    "OverleafSession": {
+      "type": "object",
+      "properties": {
+        "hasSession": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hasSession"
+      ]
+    },
+    "OverleafSettings": {
+      "type": "object",
+      "properties": {
+        "hasToken": {
+          "type": "boolean"
+        },
+        "hasSession": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hasToken",
+        "hasSession"
+      ]
+    },
+    "OverleafState": {
+      "type": "object",
+      "properties": {
+        "hasToken": {
+          "type": "boolean"
+        },
+        "hasSession": {
+          "type": "boolean"
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/OverleafLinkView"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "hasToken",
+        "hasSession"
+      ]
+    },
+    "OverleafSynced": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "pulled": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pushed": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "conflicts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok",
+        "pulled",
+        "pushed",
+        "conflicts"
+      ]
+    },
+    "OverleafToken": {
+      "type": "object",
+      "properties": {
+        "hasToken": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hasToken"
       ]
     },
     "Pane": {
@@ -5338,6 +7891,122 @@
           ]
         }
       ]
+    },
+    "PaperHits": {
+      "type": "object",
+      "properties": {
+        "papers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FastPaperHit"
+          }
+        }
+      },
+      "required": [
+        "papers"
+      ]
+    },
+    "PaperResolveQ": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "PaperSearchQ": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "q"
+      ]
+    },
+    "PathStatus": {
+      "type": "object",
+      "properties": {
+        "gitVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gitInstallable": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "resolvedPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "exists": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "directory": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "empty": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "initialized": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "gitState": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RepositoryState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "githubOwner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "githubRepo": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "PickedFolder": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "PlanCredits": {
       "type": "object",
@@ -5564,6 +8233,45 @@
         "post"
       ]
     },
+    "PrewarmStarterPromptsReq": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "paperId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "starterAgent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StarterAgent"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
     "Probe": {
       "type": "object",
       "properties": {
@@ -5598,6 +8306,72 @@
       ],
       "additionalProperties": true
     },
+    "ProjectActivity": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "activeAgents": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "totalAgents": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "runningExperiments": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "totalExperiments": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "lastMessageAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "lastActivityAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "projectId",
+        "activeAgents",
+        "totalAgents",
+        "runningExperiments",
+        "totalExperiments",
+        "lastActivityAt"
+      ]
+    },
+    "ProjectActivityList": {
+      "type": "object",
+      "properties": {
+        "activity": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProjectActivity"
+          }
+        }
+      },
+      "required": [
+        "activity"
+      ]
+    },
+    "ProjectCreationMode": {
+      "type": "string",
+      "enum": [
+        "blank",
+        "folder",
+        "paper"
+      ]
+    },
     "ProjectDefaultsSettings": {
       "type": "object",
       "properties": {
@@ -5621,6 +8395,210 @@
         "githubAuthenticated"
       ]
     },
+    "ProjectDeleted": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "artifactsError": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
+    "ProjectFileQuery": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "ProjectFileResponse": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "notFound": {
+          "type": "boolean"
+        },
+        "root": {
+          "type": "string"
+        },
+        "presentation": {
+          "$ref": "#/$defs/FilePresentation"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "content",
+        "truncated",
+        "binary",
+        "notFound",
+        "root",
+        "presentation"
+      ]
+    },
+    "ProjectGit": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "gitVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "initialized": {
+          "type": "boolean"
+        },
+        "baselineBranch": {
+          "type": "string"
+        },
+        "currentBranch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "clean": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "remotes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GitRemote"
+          }
+        },
+        "identity": {
+          "$ref": "#/$defs/GitIdentity"
+        },
+        "github": {
+          "$ref": "#/$defs/ProjectGithub"
+        }
+      },
+      "required": [
+        "path",
+        "initialized",
+        "baselineBranch",
+        "remotes",
+        "identity",
+        "github"
+      ]
+    },
+    "ProjectGithub": {
+      "type": "object",
+      "properties": {
+        "ghInstalled": {
+          "type": "boolean"
+        },
+        "authenticated": {
+          "type": "boolean"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syncStatus": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ghInstalled",
+        "authenticated",
+        "enabled",
+        "owner",
+        "repo"
+      ]
+    },
+    "ProjectIdPath": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "ProjectLink": {
+      "type": "object",
+      "properties": {
+        "signedIn": {
+          "type": "boolean"
+        },
+        "sharedProject": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PublishedProject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "signedIn"
+      ]
+    },
     "ProjectList": {
       "type": "object",
       "properties": {
@@ -5634,6 +8612,167 @@
       "required": [
         "projects"
       ]
+    },
+    "ProjectOutput": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/ProjectView"
+        }
+      },
+      "required": [
+        "project"
+      ]
+    },
+    "ProjectPathStatusQ": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "ProjectRepoPreviewQuery": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "ProjectRuns": {
+      "type": "object",
+      "properties": {
+        "dashboardUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "type": "string"
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "dashboardSign": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "project",
+        "runs"
+      ]
+    },
+    "ProjectSettings": {
+      "type": "object",
+      "properties": {
+        "compute": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComputeDefault"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoredAgentSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disabledLitSources": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "slurm": {
+          "$ref": "#/$defs/SlurmDefaults"
+        },
+        "k8sNamespace": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "additionalProperties": true
+    },
+    "ProjectSettingsEdit": {
+      "type": "object",
+      "properties": {
+        "compute": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ComputeDefault"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoredAgentSelectionReq"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "disabledLitSources": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "default": null
+        },
+        "slurm": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlurmDefaults"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "k8sNamespace": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      }
     },
     "ProjectView": {
       "type": "object",
@@ -5733,6 +8872,21 @@
         "unnamed"
       ]
     },
+    "ProjectWithGit": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/ProjectView"
+        },
+        "git": {
+          "$ref": "#/$defs/ProjectGit"
+        }
+      },
+      "required": [
+        "project",
+        "git"
+      ]
+    },
     "PublicNetwork": {
       "type": "object",
       "properties": {
@@ -5749,6 +8903,85 @@
       },
       "required": [
         "ip"
+      ]
+    },
+    "PublicProject": {
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "byteSize": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "publisher": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "slug",
+        "url",
+        "name",
+        "byteSize"
+      ]
+    },
+    "PublishedProject": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "slug": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "sourceProjectId": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "byteSize": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "publishedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "slug",
+        "url",
+        "sourceProjectId",
+        "name",
+        "byteSize",
+        "publishedAt"
+      ]
+    },
+    "PublishedProjectOutput": {
+      "type": "object",
+      "properties": {
+        "sharedProject": {
+          "$ref": "#/$defs/PublicProject"
+        }
+      },
+      "required": [
+        "sharedProject"
       ]
     },
     "QueueItemPath": {
@@ -5874,6 +9107,21 @@
         }
       }
     },
+    "RepoAccessQuery": {
+      "type": "object",
+      "properties": {
+        "owner": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner",
+        "repo"
+      ]
+    },
     "ReportEnabledReq": {
       "type": "object",
       "properties": {
@@ -5957,6 +9205,16 @@
       },
       "required": [
         "models"
+      ]
+    },
+    "RepositoryState": {
+      "type": "string",
+      "enum": [
+        "notRepository",
+        "unborn",
+        "ready",
+        "detached",
+        "invalid"
       ]
     },
     "ResearchProfile": {
@@ -6053,6 +9311,60 @@
         "attempt"
       ]
     },
+    "ResolvedPaper": {
+      "type": "object",
+      "properties": {
+        "paperId": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "authors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "publishedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "repoUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repoStars": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "required": [
+        "paperId"
+      ]
+    },
+    "ResolvedPaperOutput": {
+      "type": "object",
+      "properties": {
+        "paper": {
+          "$ref": "#/$defs/ResolvedPaper"
+        }
+      },
+      "required": [
+        "paper"
+      ]
+    },
     "RespondReq": {
       "type": "object",
       "properties": {
@@ -6135,6 +9447,84 @@
         "strip"
       ]
     },
+    "RunMetrics": {
+      "type": "object",
+      "properties": {
+        "run": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "dashboardUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "loggedSteps": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "lastStep": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "group": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "config": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "alerts": {
+          "type": "array",
+          "items": true
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MetricSummary"
+          }
+        },
+        "otherMetrics": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "run",
+        "project",
+        "alerts",
+        "metrics",
+        "otherMetrics",
+        "errors"
+      ]
+    },
+    "SaveFileError": {
+      "$ref": "#/$defs/ErrorDetail"
+    },
     "SaveOpenCodeKeyReq": {
       "type": "object",
       "properties": {
@@ -6144,6 +9534,53 @@
       },
       "required": [
         "apiKey"
+      ]
+    },
+    "SavedLatexTemplate": {
+      "type": "object",
+      "properties": {
+        "template": {
+          "$ref": "#/$defs/LatexTemplate"
+        }
+      },
+      "required": [
+        "template"
+      ]
+    },
+    "SavedProjectFile": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "root": {
+          "type": "string"
+        },
+        "bytesWritten": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ok",
+        "root",
+        "bytesWritten",
+        "version"
+      ]
+    },
+    "SavedUserSkill": {
+      "type": "object",
+      "properties": {
+        "skill": {
+          "$ref": "#/$defs/UserSkillView"
+        }
+      },
+      "required": [
+        "skill"
       ]
     },
     "Scope": {
@@ -6169,6 +9606,137 @@
       "required": [
         "top",
         "left"
+      ]
+    },
+    "SearchHit": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "partId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spawnPartId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "chatTitle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "onActiveBranch": {
+          "type": "boolean"
+        },
+        "snippet": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "projectId",
+        "messageId",
+        "role",
+        "createdAt",
+        "archived",
+        "onActiveBranch",
+        "snippet"
+      ]
+    },
+    "SearchPage": {
+      "type": "object",
+      "properties": {
+        "hits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SearchHit"
+          }
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requiresLongerQuery": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hits",
+        "requiresLongerQuery"
+      ]
+    },
+    "SearchRequest": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/$defs/SearchScope"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "q",
+        "scope"
+      ]
+    },
+    "SearchScope": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "project",
+        "all"
       ]
     },
     "SelectBranchReq": {
@@ -6455,6 +10023,35 @@
           ]
         }
       }
+    },
+    "SetOverleafSessionReq": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "host": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "session"
+      ]
+    },
+    "SetOverleafTokenReq": {
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "token"
+      ]
     },
     "SetProfileReq": {
       "type": "object",
@@ -6776,6 +10373,282 @@
       "required": [
         "attempt"
       ]
+    },
+    "SkillContent": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "content"
+      ]
+    },
+    "SkillDiscovery": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "origin": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/SkillRootStatus"
+        },
+        "accepted": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "skipped": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SkippedSkill"
+          }
+        }
+      },
+      "required": [
+        "agent",
+        "origin",
+        "path",
+        "status",
+        "accepted",
+        "skipped"
+      ]
+    },
+    "SkillEntry": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "source": {
+          "$ref": "#/$defs/SkillSource"
+        },
+        "plugin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "source"
+      ]
+    },
+    "SkillList": {
+      "type": "object",
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SkillEntry"
+          }
+        }
+      },
+      "required": [
+        "skills"
+      ]
+    },
+    "SkillNamePath": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "SkillRootStatus": {
+      "type": "string",
+      "enum": [
+        "scanned",
+        "missing",
+        "unreadable"
+      ]
+    },
+    "SkillSource": {
+      "type": "string",
+      "enum": [
+        "builtin",
+        "user",
+        "project"
+      ]
+    },
+    "SkillsQ": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SkippedSkill": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "reason"
+      ]
+    },
+    "SlugPath": {
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "slug"
+      ]
+    },
+    "SlurmDefaults": {
+      "type": "object",
+      "properties": {
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "partition": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "qos": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "StarterAgent": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "harness"
+      ]
+    },
+    "StarterPrompt": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "prompt"
+      ]
+    },
+    "StarterPrompts": {
+      "type": "object",
+      "properties": {
+        "prompts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/StarterPrompt"
+          }
+        },
+        "blank": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "blank"
+      ]
+    },
+    "StarterPromptsQuery": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "StoredAgentSelection": {
       "type": "object",
@@ -8075,6 +11948,90 @@
         "text"
       ]
     },
+    "TrackioPreflight": {
+      "type": "object",
+      "properties": {
+        "reachable": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "writeAccess": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spaceStage": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "reachable"
+      ]
+    },
+    "TrackioRunPath": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "run": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "run"
+      ]
+    },
+    "TrackioTarget": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "Local"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Space": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Space"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "Server": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "Server"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
     "TreeViewport": {
       "type": "object",
       "additionalProperties": false,
@@ -8239,7 +12196,9 @@
             "data": {
               "type": "object",
               "properties": {
-                "project": true
+                "project": {
+                  "$ref": "#/$defs/ProjectView"
+                }
               },
               "required": [
                 "project"
@@ -8762,7 +12721,9 @@
                 "key": {
                   "type": "string"
                 },
-                "status": true
+                "status": {
+                  "$ref": "#/$defs/OverleafLiveStatus"
+                }
               },
               "required": [
                 "key",
@@ -9034,6 +12995,38 @@
         }
       }
     },
+    "UpdateProjectReq": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runCommand": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "icon": {
+          "default": null
+        }
+      }
+    },
+    "UpdateSkillReq": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "content"
+      ]
+    },
     "UpdateStatus": {
       "type": "object",
       "properties": {
@@ -9141,6 +13134,21 @@
         "build"
       ]
     },
+    "UploadSkillReq": {
+      "type": "object",
+      "properties": {
+        "filename": {
+          "type": "string"
+        },
+        "contentBase64": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "filename",
+        "contentBase64"
+      ]
+    },
     "UsageLimit": {
       "type": "object",
       "properties": {
@@ -9237,6 +13245,55 @@
       },
       "required": [
         "outcome"
+      ]
+    },
+    "UserSkillList": {
+      "type": "object",
+      "properties": {
+        "skills": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UserSkillView"
+          }
+        },
+        "discovery": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SkillDiscovery"
+          }
+        }
+      },
+      "required": [
+        "skills",
+        "discovery"
+      ]
+    },
+    "UserSkillView": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "origin": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "name",
+        "bytes",
+        "updatedAt"
       ]
     },
     "WireMessage": {
@@ -9525,6 +13582,33 @@
         "status"
       ]
     },
+    "WorkingTree": {
+      "type": "object",
+      "properties": {
+        "branch": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "experimentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diff": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "diff",
+        "truncated"
+      ]
+    },
     "WorkspaceState": {
       "type": "object",
       "additionalProperties": false,
@@ -9585,6 +13669,33 @@
         "baseSha",
         "files",
         "diff"
+      ]
+    },
+    "WriteProjectFileReq": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expectedVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "content"
       ]
     }
   }

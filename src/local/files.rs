@@ -169,7 +169,7 @@ pub(crate) fn resolve_contained(base: &Path, rel_path: &str) -> Result<PathBuf> 
     Ok(canonical)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum FilePresentation {
     Image,
@@ -329,7 +329,7 @@ pub fn content_disposition_for_path(path: &str) -> &'static str {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactEntry {
     pub name: String,
@@ -339,11 +339,11 @@ pub struct ArtifactEntry {
     pub modified_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub presentation: Option<FilePresentation>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<ArtifactEntry>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactsListing {
     pub dir: String,

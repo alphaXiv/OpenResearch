@@ -166,7 +166,7 @@ export function useOverleafSync({
           .then((result) => {
             if (cancelled) return;
             if (liveKey.current === null || result.status?.state === "stopped") {
-              setLive(result.status);
+              setLive(result.status ?? null);
             }
             liveKey.current = result.key;
           })

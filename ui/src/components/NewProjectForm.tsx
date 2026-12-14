@@ -288,7 +288,7 @@ export function NewProjectForm({
           ? { paperId: paper.paperId, cloneUrl: paper.repoUrl ?? undefined }
           : {}),
       }, {});
-      onCreated(result.project, result.githubPublicationError);
+      onCreated(result.project, result.githubPublicationError ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
