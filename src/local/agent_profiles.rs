@@ -91,23 +91,27 @@ pub(crate) fn project_icon_schema(generator: &mut schemars::SchemaGenerator) -> 
     schemars::Schema::new_ref(format!("#{root}/ProjectIcon"))
 }
 
-pub(crate) fn nullable_project_icon_schema(
-    generator: &mut schemars::SchemaGenerator,
-) -> schemars::Schema {
-    let icon = project_icon_schema(generator);
-    schemars::json_schema!({ "anyOf": [icon, { "type": "null" }] })
-}
-
-pub(crate) fn nullable_agent_icon_schema(
-    generator: &mut schemars::SchemaGenerator,
-) -> schemars::Schema {
-    project_icon_schema(generator);
+pub(crate) fn agent_icon_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
     let root = generator
         .settings()
         .definitions_path
         .trim_end_matches('/')
         .to_owned();
-    let icon = json!({ "$ref": format!("#{root}/AgentIcon") });
+    project_icon_schema(generator);
+    schemars::Schema::new_ref(format!("#{root}/AgentIcon"))
+}
+
+pub(crate) fn nullable_agent_icon_schema(
+    generator: &mut schemars::SchemaGenerator,
+) -> schemars::Schema {
+    let icon = agent_icon_schema(generator);
+    schemars::json_schema!({ "anyOf": [icon, { "type": "null" }] })
+}
+
+pub(crate) fn nullable_project_icon_schema(
+    generator: &mut schemars::SchemaGenerator,
+) -> schemars::Schema {
+    let icon = project_icon_schema(generator);
     schemars::json_schema!({ "anyOf": [icon, { "type": "null" }] })
 }
 
@@ -174,14 +178,28 @@ pub fn validate_identity(name: &str, icon: Option<&Value>) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[schemars(rename = "AgentEdit")]
 pub struct Edit {
-    #[serde(default, deserialize_with = "present")]
-    name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "present")]
-    icon: Option<Option<Value>>,
-    #[serde(default, deserialize_with = "present")]
-    logo: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) name: Option<Option<String>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schemars(schema_with = "nullable_agent_icon_schema")]
+    pub(crate) icon: Option<Option<Value>>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) logo: Option<Option<String>>,
 }
 
 pub(crate) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(

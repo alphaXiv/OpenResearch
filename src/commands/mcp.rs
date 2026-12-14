@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
+use crate::commands::up::cmd::agents::{AntigravityInvocation, RecordAntigravityInvocation};
 use crate::error::{anyhow, Result};
 
 struct GateEnv {
@@ -260,13 +261,12 @@ pub async fn run_antigravity() -> Result<()> {
     tokio::io::stdin().read_to_string(&mut input).await?;
     let payload = serde_json::from_str::<Value>(&input).unwrap_or(Value::Null);
     let output = if payload.get("initialNumSteps").is_some() {
-        crate::plane::local_plane::api::<Value>(
-            reqwest::Method::POST,
-            "usage/antigravity-invocations",
-            Some(&json!({
-                "payload": payload,
-                "executionId": std::env::var("ORX_USAGE_EXECUTION_ID").ok(),
-            })),
+        crate::plane::local_plane::invoke::<RecordAntigravityInvocation>(
+            &[],
+            &AntigravityInvocation {
+                payload,
+                execution_id: std::env::var("ORX_USAGE_EXECUTION_ID").ok(),
+            },
         )
         .await?;
         json!({})

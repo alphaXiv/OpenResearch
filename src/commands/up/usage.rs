@@ -1,3 +1,4 @@
+use schemars::JsonSchema;
 use tokio::sync::broadcast::error::RecvError;
 
 use super::*;
@@ -7,24 +8,16 @@ use crate::ui_event::UiEvent;
 
 const SIGN_IN_CHECK: Duration = Duration::from_secs(120);
 
-#[derive(Deserialize)]
-pub(super) struct UsageQuery {
+#[derive(Deserialize, JsonSchema)]
+pub(crate) struct UsageQuery {
     chat: Option<String>,
 }
 
-pub(super) async fn usage(state: State<AppState>, query: Query<UsageQuery>) -> ApiResult {
-    report(state, query, false).await
-}
-
-pub(super) async fn refresh(state: State<AppState>, query: Query<UsageQuery>) -> ApiResult {
-    report(state, query, true).await
-}
-
-async fn report(
-    State(state): State<AppState>,
-    Query(query): Query<UsageQuery>,
+pub(super) async fn report(
+    state: &AppState,
+    query: UsageQuery,
     force: bool,
-) -> ApiResult {
+) -> std::result::Result<Value, ApiError> {
     if let Some(sweep) = PLANS.begin_sweep(std::time::Instant::now(), force) {
         tokio::spawn(read_plans(state.clone(), force, sweep));
     }
@@ -52,7 +45,7 @@ async fn report(
     })
     .await
     .map_err(|error| anyhow!("Reading usage stopped: {error}"))??;
-    Ok(Json(json!(report)))
+    Ok(json!(report))
 }
 
 async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
@@ -105,17 +98,17 @@ async fn readers(state: &AppState) -> Vec<Reader> {
         .collect()
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ClearLimitRequest {
+pub(crate) struct ClearLimitRequest {
     harness: String,
     profile: Option<String>,
 }
 
-pub(super) async fn clear_limit(
-    State(state): State<AppState>,
-    Json(request): Json<ClearLimitRequest>,
-) -> ApiResult {
+pub(super) fn clear_limit(
+    state: &AppState,
+    request: ClearLimitRequest,
+) -> std::result::Result<(), ApiError> {
     if request.harness.trim().is_empty() {
         return Err(bad_request("A usage limit belongs to an agent."));
     }
@@ -128,21 +121,28 @@ pub(super) async fn clear_limit(
                 request.harness
             )
         })?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct ResetRequest {
+pub(crate) struct ResetRequest {
     profile: Option<String>,
     credit_id: Option<String>,
     attempt: String,
 }
 
+#[derive(Serialize, JsonSchema)]
+#[schemars(rename = "UsageReset")]
+pub(crate) struct Reset {
+    #[schemars(with = "Value")]
+    outcome: ResetOutcome,
+}
+
 pub(super) async fn reset(
-    State(state): State<AppState>,
-    Json(request): Json<ResetRequest>,
-) -> ApiResult {
+    state: &AppState,
+    request: ResetRequest,
+) -> std::result::Result<Reset, ApiError> {
     if request.attempt.trim().is_empty() {
         return Err(bad_request("A reset needs an attempt key."));
     }
@@ -195,26 +195,5 @@ pub(super) async fn reset(
     ) {
         state.chat.lift_usage_limit(("codex", profile));
     }
-    Ok(Json(json!({ "outcome": outcome })))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct AntigravityInvocation {
-    payload: Value,
-    execution_id: Option<String>,
-}
-
-pub(super) async fn record_antigravity_invocation(
-    Json(invocation): Json<AntigravityInvocation>,
-) -> ApiResult {
-    blocking_api(move || {
-        crate::commands::mcp::record_post_invocation(
-            &Store::open()?,
-            &invocation.payload,
-            invocation.execution_id.as_deref(),
-        )?;
-        Ok(Json(json!({})))
-    })
-    .await
+    Ok(Reset { outcome })
 }

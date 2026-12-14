@@ -1,6 +1,7 @@
 use std::any::TypeId;
 use std::collections::BTreeMap;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 
 use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
@@ -46,7 +47,9 @@ areas!(
     runs,
     files,
     git,
-    chats
+    chats,
+    agents,
+    tools
 );
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -94,6 +97,20 @@ impl Method {
 #[serde(rename_all = "camelCase")]
 pub(crate) enum Agent {
     No,
+    Tool {
+        name: &'static str,
+        roles: &'static [Role],
+        aliases: &'static [&'static str],
+    },
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum Role {
+    Chat,
+    Observer,
+    Companion,
+    Member,
 }
 
 pub(crate) trait Command: 'static {
@@ -102,6 +119,7 @@ pub(crate) trait Command: 'static {
     const PATH: &'static str;
     const AGENT: Agent = Agent::No;
     const STATUS: StatusCode = StatusCode::OK;
+    const SOURCE: Option<Source> = None;
     type Path: DeserializeOwned + Send;
     type Input: DeserializeOwned + JsonSchema + Send + 'static;
     type Output: Serialize + JsonSchema + Send;
@@ -111,6 +129,9 @@ pub(crate) trait Command: 'static {
         path: Self::Path,
         input: Self::Input,
     ) -> impl Future<Output = std::result::Result<Self::Output, Self::Error>> + Send;
+    fn tool(_harness: &str, _role: Role) -> Value {
+        Value::Null
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -121,7 +142,9 @@ pub(crate) enum Source {
 }
 
 pub(crate) fn source<C: Command>() -> Source {
-    if TypeId::of::<C::Input>() == TypeId::of::<()>() {
+    if let Some(source) = C::SOURCE {
+        source
+    } else if TypeId::of::<C::Input>() == TypeId::of::<()>() {
         Source::None
     } else if matches!(C::METHOD, Method::Get | Method::Delete) {
         Source::Query
@@ -291,6 +314,96 @@ pub(super) fn routes(router: Router<AppState>) -> Router<AppState> {
     let mut routes = Routes(router);
     visit_all(&mut routes);
     routes.0
+}
+
+struct Tools<'a> {
+    harness: &'a str,
+    role: Role,
+    list: Vec<Value>,
+}
+
+impl Visit for Tools<'_> {
+    fn visit<C: Command>(&mut self) {
+        let Agent::Tool { name, roles, .. } = C::AGENT else {
+            return;
+        };
+        if !roles.contains(&self.role) {
+            return;
+        }
+        let mut tool = serde_json::Map::new();
+        tool.insert("name".into(), json!(name));
+        if let Value::Object(description) = C::tool(self.harness, self.role) {
+            tool.extend(description);
+        }
+        self.list.push(Value::Object(tool));
+    }
+}
+
+pub(crate) fn tools(harness: &str, role: Role) -> Vec<Value> {
+    let mut tools = Tools {
+        harness,
+        role,
+        list: Vec::new(),
+    };
+    visit_all(&mut tools);
+    tools.list
+}
+
+type ToolCall = Pin<Box<dyn Future<Output = std::result::Result<String, String>> + Send>>;
+
+struct FindTool<'a> {
+    name: &'a str,
+    found: Option<fn(Cx, String, Value) -> ToolCall>,
+}
+
+impl Visit for FindTool<'_> {
+    fn visit<C: Command>(&mut self) {
+        let Agent::Tool { name, aliases, .. } = C::AGENT else {
+            return;
+        };
+        if self.found.is_none() && (name == self.name || aliases.contains(&self.name)) {
+            self.found = Some(|cx, caller, args| Box::pin(call_tool::<C>(cx, caller, args)));
+        }
+    }
+}
+
+async fn call_tool<C: Command>(
+    cx: Cx,
+    caller: String,
+    args: Value,
+) -> std::result::Result<String, String> {
+    let path = serde_json::from_value(Value::String(caller)).map_err(|error| error.to_string())?;
+    let input = serde_json::from_value(args).map_err(|error| error.to_string())?;
+    match C::handle(cx, path, input).await {
+        Ok(output) => match serde_json::to_value(output) {
+            Ok(Value::String(text)) => Ok(text),
+            Ok(other) => Ok(other.to_string()),
+            Err(error) => Err(error.to_string()),
+        },
+        Err(error) => {
+            let (_, body) = error.into_error_body();
+            Err(match serde_json::to_value(body) {
+                Ok(Value::Object(mut body)) => match body.remove("error") {
+                    Some(Value::String(message)) => message,
+                    _ => Value::Object(body).to_string(),
+                },
+                Ok(other) => other.to_string(),
+                Err(error) => error.to_string(),
+            })
+        }
+    }
+}
+
+pub(super) async fn call(
+    state: &AppState,
+    caller: &str,
+    name: &str,
+    args: Value,
+) -> Option<std::result::Result<String, String>> {
+    let mut find = FindTool { name, found: None };
+    visit_all(&mut find);
+    let call = find.found?;
+    Some(call(Cx(state.clone()), caller.to_owned(), args).await)
 }
 
 struct Describe {

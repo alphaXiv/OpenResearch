@@ -203,11 +203,14 @@ async fn disconnect(server: &Server, integration: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "OpenCodeSignInRequest")]
 pub struct SignIn {
     pub integration: String,
     pub method: String,
     pub name: String,
+    #[serde(default)]
+    #[schemars(schema_with = "crate::local::agent_profiles::nullable_agent_icon_schema")]
     pub icon: Option<Value>,
     pub answer: Option<serde_json::Map<String, Value>>,
 }

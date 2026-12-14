@@ -9,9 +9,9 @@ import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
 import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
-import { commands, type SidebarCursor, type AgentIcon, type ReleaseChannel, type ComputeGpus, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
+import { commands, type SidebarCursor, type AgentIcon, type UserSkill, type ReleaseChannel, type ComputeGpus, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
 export type { LitSource };
-export type { AgentIcon, AgentIconColor, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
+export type { AgentIcon, AgentIconColor, Instructions, LatexTemplate, UserSkill, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
 export type {
   Announcement,
   BuildNotes,
@@ -872,21 +872,6 @@ export interface SkillInfo {
   source?: "builtin" | "user" | "project" | "command";
 }
 
-export interface LatexTemplate {
-  name: string;
-  entry: string;
-  supportFiles: string[];
-  bytes: number;
-  updatedAt: number;
-}
-
-export interface UserSkill {
-  name: string;
-  origin?: string | null;
-  bytes: number;
-  updatedAt: number;
-}
-
 export interface SkillDiscovery {
   agent: string;
   origin: string;
@@ -1167,12 +1152,6 @@ export interface SwarmSpend {
   computeUsd: number;
   agentsBilled: boolean;
   computeBilled: boolean;
-}
-
-export interface Instructions {
-  content: string;
-  version: string;
-  path: string;
 }
 
 export type EnvScope = "global" | "project";
@@ -2019,13 +1998,13 @@ export function createApi(
   const getUsage = (chat: string | null, signal?: AbortSignal) =>
     fetch(chat ? `/api/usage?${new URLSearchParams({ chat })}` : "/api/usage", { signal }).then((r) => r.status === 404 ? null : json<UsageReport>(r));
 
-  const refreshUsage = () => post<{ ok: boolean }>("/api/usage/refresh").then(() => undefined);
+  const refreshUsage = () => cmd.usage.refresh().then(() => undefined);
 
   const resetUsage = (body: { profile?: string; creditId?: string; attempt: string }) =>
-    post<{ outcome: ResetOutcome }>("/api/usage/reset", body).then((r) => r.outcome);
+    cmd.usage.reset(body).then((r) => r.outcome as ResetOutcome);
 
   const clearUsageLimit = (body: { harness: string; profile?: string | null }) =>
-    post<{ ok: boolean }>("/api/usage/limit/clear", body).then(() => undefined);
+    cmd.usage.clearLimit(body).then(() => undefined);
 
   const getPendingWork = (signal?: AbortSignal) => get<PendingWork>("/api/pending-work", signal);
 
@@ -2288,8 +2267,7 @@ export function createApi(
       ...(githubDefaultPromptSeen === undefined ? {} : { githubDefaultPromptSeen }),
     });
 
-  const allowClaudeRootFullAccess = () =>
-    post<Record<string, never>>("/api/harnesses/claude-code/root-full-access");
+  const allowClaudeRootFullAccess = () => cmd.harnesses.allowClaudeRootFullAccess();
 
   const getProjectGitStatus = (projectId: string, signal?: AbortSignal) =>
     cmd.git.status(projectId, signal).then((status) => status as ProjectGitStatus);
@@ -2397,80 +2375,60 @@ export function createApi(
     }).then((r) => json<{ locale: string }>(r));
 
   const getHarnessSetupCommands = (signal?: AbortSignal) =>
-    get<Record<HarnessId, HarnessSetupCommands>>("/api/harnesses/setup/commands", signal);
+    cmd.harnesses.setupCommands(signal) as Promise<Record<HarnessId, HarnessSetupCommands>>;
 
   const getHarnesses = (refresh = false, retryRejected = false, signal?: AbortSignal, harness?: HarnessId) => {
-    const params = new URLSearchParams();
-    if (refresh) params.set("refresh", "1");
-    if (retryRejected) params.set("retry", "1");
-    if (harness) params.set("harness", harness);
-    const query = params.size > 0 ? `?${params.toString()}` : "";
-    return get<{ harnesses: Harness[] }>(`/api/harnesses${query}`, signal).then((r) => {
+    const query = { refresh: refresh ? 1 : undefined, retry: retryRejected ? 1 : undefined, harness };
+    return (cmd.harnesses.list(query, signal) as Promise<{ harnesses: Harness[] }>).then((r) => {
       for (const model of r.harnesses.flatMap((h) => h.models)) model.parsed.variant.speed ??= model.parsed.variant.fast ? "fast" : null;
       return r.harnesses;
     });
   };
 
-  const listAcpHarnesses = () => get<AcpDefinition[]>("/api/harnesses/acp");
-  const listAcpPresets = () => get<AcpPreset[]>("/api/harnesses/acp/presets");
-  const saveAcpHarness = (definition: Omit<AcpDefinition, "id">, id?: string) => id
-    ? put<AcpDefinition>(`/api/harnesses/acp/${encodeURIComponent(id)}`, definition)
-    : post<AcpDefinition>("/api/harnesses/acp", definition);
-  const removeAcpHarness = (id: string) => writeResponse(`/api/harnesses/acp/${encodeURIComponent(id)}`, { method: "DELETE" }).then((response) => json<{ ok: boolean }>(response));
+  const listAcpHarnesses = () => cmd.harnesses.acp() as Promise<AcpDefinition[]>;
+  const listAcpPresets = () => cmd.harnesses.acpPresets() as Promise<AcpPreset[]>;
+  const saveAcpHarness = (definition: Omit<AcpDefinition, "id">, id?: string) => (id
+    ? cmd.harnesses.updateAcp(id, definition)
+    : cmd.harnesses.createAcp(definition)) as Promise<AcpDefinition>;
+  const removeAcpHarness = (id: string) => cmd.harnesses.deleteAcp(id);
   const removeHarnessInstall = (id: HarnessId) => writeResponse(`/api/harnesses/${encodeURIComponent(id)}/install`, { method: "DELETE" }).then(async (response) => {
     if (!response.ok) await json(response);
   });
-  const testAcpHarness = (definition: Omit<AcpDefinition, "id">) => post<{ status: string; agentInfo?: { version?: string }; harnessId: AcpDefinition["id"] | null }>("/api/harnesses/acp/test", definition);
+  const testAcpHarness = (definition: Omit<AcpDefinition, "id">) => cmd.harnesses.testAcp(definition) as Promise<{ status: string; agentInfo?: { version?: string }; harnessId: AcpDefinition["id"] | null }>;
   const setChatConfiguration = (sessionId: string, optionId: string, value: string) => cmd.chats.configure(sessionId, { optionId, value }) as Promise<ChatSession>;
 
-  const getSkills = (signal?: AbortSignal, harness?: string, projectId?: string) => {
-    const query = new URLSearchParams({ ...(harness ? { harness } : {}), ...(projectId ? { project: projectId } : {}) });
-    return get<{ skills: SkillInfo[] }>(`/api/skills${query.size ? `?${query}` : ""}`, signal);
-  };
+  const getSkills = (signal?: AbortSignal, harness?: string, projectId?: string) =>
+    cmd.skills.list({ harness: harness || undefined, project: projectId || undefined }, signal) as Promise<{ skills: SkillInfo[] }>;
 
   const getSkillContent = (name: string, projectId?: string, signal?: AbortSignal, harness?: string | null) =>
-    get<{ content: string }>(
-      `/api/skills/${encodeURIComponent(name)}?${new URLSearchParams({ ...(projectId ? { project: projectId } : {}), ...(harness ? { harness } : {}) })}`,
-      signal,
-    ).then((r) => r.content);
+    cmd.skills.get(name, { project: projectId || undefined, harness: harness || undefined }, signal).then((r) => r.content);
 
   const listLatexTemplates = (signal?: AbortSignal) =>
-    get<{ templates: LatexTemplate[] }>("/api/latex-templates", signal).then((r) => r.templates);
+    cmd.latexTemplates.list(signal).then((r) => r.templates);
 
   const uploadLatexTemplate = (body: { filename: string; contentBase64: string }) =>
-    post<{ template: LatexTemplate }>("/api/latex-templates", body).then((r) => r.template);
+    cmd.latexTemplates.upload(body).then((r) => r.template);
 
-  const deleteLatexTemplate = (name: string) =>
-    writeResponse(`/api/latex-templates?name=${encodeURIComponent(name)}`, { method: "DELETE" }).then((r) =>
-      json<{ ok: boolean }>(r),
-    );
+  const deleteLatexTemplate = (name: string) => cmd.latexTemplates.delete({ name });
 
   const listUserSkills = (signal?: AbortSignal) =>
-    get<{ skills: UserSkill[]; discovery?: SkillDiscovery[] }>("/api/user-skills", signal);
+    cmd.userSkills.list(signal) as Promise<{ skills: UserSkill[]; discovery?: SkillDiscovery[] }>;
 
   const uploadUserSkill = (req: { filename: string; contentBase64: string }) =>
-    post<{ skill: UserSkill }>("/api/user-skills", req).then((r) => r.skill);
+    cmd.userSkills.upload(req).then((r) => r.skill);
 
-  const deleteUserSkill = (name: string) =>
-    writeResponse(`/api/user-skills?name=${encodeURIComponent(name)}`, { method: "DELETE" }).then((r) =>
-      json<{ ok: boolean }>(r),
-    );
+  const deleteUserSkill = (name: string) => cmd.userSkills.delete({ name });
 
   const getUserSkillContent = (name: string) =>
-    get<{ name: string; content: string }>(
-      `/api/user-skills/${encodeURIComponent(name)}`,
-    ).then((r) => r.content);
+    cmd.userSkills.get(name).then((r) => r.content);
 
-  const getInstructions = (signal?: AbortSignal) => get<Instructions>("/api/settings/instructions", signal);
+  const getInstructions = (signal?: AbortSignal) => cmd.instructions.get(signal);
 
   const saveInstructions = (content: string, baseVersion: string) =>
-    put<Instructions>("/api/settings/instructions", { content, baseVersion });
+    cmd.instructions.save({ content, baseVersion });
 
   const updateUserSkill = (name: string, content: string) =>
-    put<{ skill: UserSkill }>(
-      `/api/user-skills/${encodeURIComponent(name)}`,
-      { content },
-    ).then((r) => r.skill);
+    cmd.userSkills.update(name, { content }).then((r) => r.skill);
 
   const listChatSessions = (projectId: string, signal?: AbortSignal) =>
     cmd.chats.list({ projectId }, signal).then((r) => r.sessions as ChatSession[]);
@@ -2599,27 +2557,27 @@ export function createApi(
 
   const respondChat = (sessionId: string, answer: PromptAnswer) =>
     cmd.chats.respond(sessionId, answer);
-  const getLocalModels = (signal?: AbortSignal) => get<LocalModelConnection[]>("/api/local-models", signal);
-  const discoverLocalModels = (request: { baseUrl: string; apiKey: string }) => post<{ models: string[]; ownedBy?: string | null }>("/api/local-models/discover", request);
-  const connectLocalModel = (request: { name: string; baseUrl: string; apiKey: string; model: string; contextWindow: number }) => post<{ model: string; created: boolean }>("/api/local-models", request);
-  const checkLocalModel = (id: string) => post<{ models: string[] }>(`/api/local-models/${encodeURIComponent(id)}/check`, {});
-  const removeLocalModel = (id: string, model?: string) => writeResponse(`/api/local-models/${encodeURIComponent(id)}${model ? `?${new URLSearchParams({ model })}` : ""}`, { method: "DELETE" }).then((r) => json<{ ok: boolean }>(r));
+  const getLocalModels = (signal?: AbortSignal) => cmd.localModels.list(signal) as Promise<LocalModelConnection[]>;
+  const discoverLocalModels = (request: { baseUrl: string; apiKey: string }) => cmd.localModels.discover(request);
+  const connectLocalModel = (request: { name: string; baseUrl: string; apiKey: string; model: string; contextWindow: number }) => cmd.localModels.connect(request);
+  const checkLocalModel = (id: string) => cmd.localModels.check(id);
+  const removeLocalModel = (id: string, model?: string) => cmd.localModels.remove(id, { model: model || undefined });
 
-  const createAgentProfile = (body: { harness: "claude-code" | "codex"; name: string; icon?: AgentIcon }) => post<{ id: string }>("/api/agent-profiles", body);
-  const updateAgent = (key: string, body: { name?: string | null; icon?: AgentIcon | null; logo?: string | null }) => patch<unknown>(`/api/agents/${encodeURIComponent(key)}`, body);
-  const removeAgentProfile = (id: string) => writeResponse(`/api/agent-profiles/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => json<unknown>(r));
+  const createAgentProfile = (body: { harness: "claude-code" | "codex"; name: string; icon?: AgentIcon }) => cmd.agents.createProfile(body);
+  const updateAgent = (key: string, body: { name?: string | null; icon?: AgentIcon | null; logo?: string | null }) => cmd.agents.edit(key, body);
+  const removeAgentProfile = (id: string) => cmd.agents.deleteProfile(id);
 
-  const getOpenCodeProviders = (signal?: AbortSignal) => get<OpenCodeProvider[]>("/api/opencode/providers", signal);
-  const addOpenCodeProvider = (body: { provider: string; apiKey: string; name: string; icon?: AgentIcon }) => post<{ id: string }>("/api/opencode/providers", body);
-  const replaceOpenCodeProviderKey = (id: string, apiKey: string) => put<unknown>(`/api/opencode/providers/${encodeURIComponent(id)}/key`, { apiKey });
-  const removeOpenCodeProvider = (id: string) => writeResponse(`/api/opencode/providers/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => json<unknown>(r));
-  const removeFoundProvider = (id: string) => writeResponse(`/api/opencode/found-providers/${encodeURIComponent(id)}`, { method: "DELETE" }).then((r) => json<unknown>(r));
-  const getOpenCodeIntegrations = (signal?: AbortSignal) => get<OpenCodeIntegration[]>("/api/opencode/integrations", signal);
-  const startOpenCodeSignIn = (body: { integration: string; method: string; name: string; icon?: AgentIcon; answer?: Record<string, OpenCodeAnswer> }) => post<OpenCodeSignIn>("/api/opencode/sign-in", body);
+  const getOpenCodeProviders = (signal?: AbortSignal) => cmd.opencode.providers(signal) as Promise<OpenCodeProvider[]>;
+  const addOpenCodeProvider = (body: { provider: string; apiKey: string; name: string; icon?: AgentIcon }) => cmd.opencode.addProvider(body);
+  const replaceOpenCodeProviderKey = (id: string, apiKey: string) => cmd.opencode.replaceKey(id, { apiKey });
+  const removeOpenCodeProvider = (id: string) => cmd.opencode.removeProvider(id);
+  const removeFoundProvider = (id: string) => cmd.opencode.removeFoundProvider(id);
+  const getOpenCodeIntegrations = (signal?: AbortSignal) => cmd.opencode.integrations(signal) as Promise<OpenCodeIntegration[]>;
+  const startOpenCodeSignIn = (body: { integration: string; method: string; name: string; icon?: AgentIcon; answer?: Record<string, OpenCodeAnswer> }) => cmd.opencode.signIn(body) as Promise<OpenCodeSignIn>;
   const getOpenCodeSignIn = (attempt: string, signal?: AbortSignal) =>
-    get<{ status: "pending" | "complete" | "failed" | "expired"; message?: string }>(`/api/opencode/sign-in/${encodeURIComponent(attempt)}`, signal);
-  const sendOpenCodeSignInCode = (attempt: string, code: string) => post<unknown>(`/api/opencode/sign-in/${encodeURIComponent(attempt)}/code`, { code });
-  const cancelOpenCodeSignIn = (attempt: string) => writeResponse(`/api/opencode/sign-in/${encodeURIComponent(attempt)}`, { method: "DELETE" }).then((r) => json<unknown>(r));
+    cmd.opencode.signInStatus(attempt, signal) as Promise<{ status: "pending" | "complete" | "failed" | "expired"; message?: string }>;
+  const sendOpenCodeSignInCode = (attempt: string, code: string) => cmd.opencode.signInCode(attempt, { code });
+  const cancelOpenCodeSignIn = (attempt: string) => cmd.opencode.cancelSignIn(attempt);
 
   const listChatActiveRuns = (signal?: AbortSignal) =>
     cmd.chats.activeRuns(signal) as Promise<ChatActiveRun[]>;

@@ -142,9 +142,9 @@ fn shell_words(line: &str) -> Vec<String> {
 
 pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     use crate::commands::alphaxiv_mcp::{LIBRARY_READ_TOOLS, RESEARCH_TOOLS, WRITE_TOOLS};
-    use crate::commands::up::agent_tools;
+    use crate::commands::up::cmd::{self, Role};
 
-    let tools = agent_tools::tools("claude");
+    let tools = Value::Array(cmd::tools("claude", Role::Chat));
     let alphaxiv: Vec<Value> = [
         ("research", RESEARCH_TOOLS),
         ("library", LIBRARY_READ_TOOLS),
@@ -239,7 +239,7 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
         "mcp": {
             "approve": crate::commands::mcp::approve_tool(),
             "tools": tools,
-            "antigravityTools": agent_tools::tools("antigravity"),
+            "antigravityTools": cmd::tools("antigravity", Role::Chat),
             "alphaxiv": alphaxiv,
         },
         "cli": command_json(&root, ""),

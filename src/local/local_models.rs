@@ -22,18 +22,22 @@ pub struct Connection {
     pub models: BTreeMap<String, usize>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "LocalModelProbe")]
 pub struct Probe {
     pub base_url: String,
     #[serde(default)]
     pub api_key: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "LocalModelConnect")]
 pub struct Connect {
     pub name: String,
+    #[serde(default)]
+    #[schemars(schema_with = "crate::local::agent_profiles::nullable_agent_icon_schema")]
     pub icon: Option<Value>,
     #[serde(flatten)]
     pub probe: Probe,
@@ -67,12 +71,15 @@ pub enum ProviderCredential {
     Oauth,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "OpenCodeProviderAdd")]
 pub struct AddProvider {
     pub provider: String,
     pub api_key: String,
     pub name: String,
+    #[serde(default)]
+    #[schemars(schema_with = "crate::local::agent_profiles::nullable_agent_icon_schema")]
     pub icon: Option<Value>,
 }
 

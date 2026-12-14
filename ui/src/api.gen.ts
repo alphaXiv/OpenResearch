@@ -167,6 +167,10 @@ export type ChatWorktree =
   | NoWorktree
   | SessionWorktree;
 
+export interface CheckedModels {
+  models: string[];
+}
+
 export interface CitedMessage {
   projectId: string | null;
   sessionId: string;
@@ -216,6 +220,11 @@ export interface ComputeMachine {
   gpus: ComputeGpu[];
 }
 
+export interface ConnectedModel {
+  model: string;
+  created: boolean;
+}
+
 export type Contact =
   | { type: "live"; }
   | { since: number; cause: string; type: "unreachable"; }
@@ -227,6 +236,10 @@ export interface ContainerCheck {
   reference: string;
   ready: boolean;
   error: string | null;
+}
+
+export interface CreatedId {
+  id: string;
 }
 
 export interface CreatedProject {
@@ -288,6 +301,11 @@ export interface DiffPayload {
   byteLimit: number;
 }
 
+export interface DiscoveredModels {
+  models: string[];
+  ownedBy: string | null;
+}
+
 export interface Dismissed {
   dismissed: boolean;
 }
@@ -295,6 +313,8 @@ export interface Dismissed {
 export interface Done {
   ok: boolean;
 }
+
+export type Done2 = Record<string, never>;
 
 export interface EnvSettings {
   vars: EnvVar[];
@@ -461,6 +481,12 @@ export interface InstanceList {
   instances: RunInstance[];
 }
 
+export interface Instructions {
+  content: string;
+  version: string;
+  path: string;
+}
+
 export interface K8sPreflight {
   kubectlFound: boolean;
   reachable: boolean;
@@ -491,6 +517,18 @@ export interface LatexEngine {
   engine: string | null;
   hint: string | null;
   installCommand: string | null;
+}
+
+export interface LatexTemplate {
+  name: string;
+  entry: string;
+  supportFiles: string[];
+  bytes: number;
+  updatedAt: number;
+}
+
+export interface LatexTemplateList {
+  templates: LatexTemplate[];
 }
 
 export interface LitSourcesSettings {
@@ -1020,11 +1058,20 @@ export interface RunReply {
   run: ApiRun;
 }
 
+export interface RunningAgents {
+  running: boolean;
+  agents: unknown[];
+}
+
 export interface SavedFile {
   ok: boolean;
   root: string;
   bytesWritten: number;
   version: string;
+}
+
+export interface SavedLatexTemplate {
+  template: LatexTemplate;
 }
 
 export interface SavedModalToken {
@@ -1033,6 +1080,10 @@ export interface SavedModalToken {
   processEnv: boolean;
   maskedTokenId: string;
   maskedTokenSecret: string;
+}
+
+export interface SavedUserSkill {
+  skill: UserSkill;
 }
 
 export interface ScrollPosition {
@@ -1094,6 +1145,15 @@ export interface SidebarPage {
   next: SidebarCursor | null;
   total: number;
   totals: unknown;
+}
+
+export interface SkillContent {
+  name: string;
+  content: string;
+}
+
+export interface SkillList {
+  skills: unknown[];
 }
 
 export interface SlurmDefaults {
@@ -1442,6 +1502,22 @@ export interface UpdatedHost {
   changed: boolean;
 }
 
+export interface UsageReset {
+  outcome: unknown;
+}
+
+export interface UserSkill {
+  name: string;
+  origin: string | null;
+  bytes: number;
+  updatedAt: number;
+}
+
+export interface UserSkillList {
+  skills: UserSkill[];
+  discovery: unknown;
+}
+
 export type VercelPlan = "hobby" | "pro" | "enterprise";
 
 export interface VercelProject {
@@ -1508,6 +1584,12 @@ export interface AbsoluteFileQuery {
   path: string;
 }
 
+export interface AcpHarnessInput {
+  name: string;
+  executable: string;
+  arguments?: string[];
+}
+
 export interface AddRemoteHostReq {
   command: string;
   keepMatched: boolean;
@@ -1515,6 +1597,12 @@ export interface AddRemoteHostReq {
 
 export interface AddSshHostReq {
   command: string;
+}
+
+export interface AgentEdit {
+  name?: string | null;
+  icon?: AgentIcon | null;
+  logo?: string | null;
 }
 
 export interface AlphaXivPapersQuery {
@@ -1526,6 +1614,11 @@ export interface AlphaXivPapersQuery {
 export interface AnswerQuestionBody {
   answers?: string[];
   note?: string | null;
+}
+
+export interface AntigravityInvocation {
+  payload: unknown;
+  executionId?: string | null;
 }
 
 export interface ArchiveRequest {
@@ -1543,6 +1636,10 @@ export interface ArtifactRevealRequest {
 
 export interface BranchPick {
   leafId: string;
+}
+
+export interface ByName {
+  name: string;
 }
 
 export interface CancelMoveQuery {
@@ -1621,6 +1718,11 @@ export interface CheckinControlBody {
 export interface CheckoutFile {
   path: string;
   sessionId?: string | null;
+}
+
+export interface ClearLimitRequest {
+  harness: string;
+  profile?: string | null;
 }
 
 export interface CodeTreeQuery {
@@ -1730,6 +1832,11 @@ export interface FileActionRequest {
   sessionId?: string | null;
 }
 
+export interface FileUpload {
+  filename: string;
+  contentBase64: string;
+}
+
 export interface ForkRequest {
   messageId: string;
   text?: string | null;
@@ -1737,6 +1844,12 @@ export interface ForkRequest {
 
 export interface GpusQuery {
   backend: string;
+}
+
+export interface HarnessQuery {
+  refresh?: number | null;
+  retry?: number | null;
+  harness?: string | null;
 }
 
 export interface ImportOverleafSessionRequest {
@@ -1747,8 +1860,27 @@ export interface InstallCliReq {
   force?: boolean;
 }
 
+export interface InstructionsEdit {
+  content: string;
+  baseVersion: string;
+}
+
 export interface LimitTimerState {
   stopped: boolean;
+}
+
+export interface LocalModelConnect {
+  name: string;
+  icon?: AgentIcon | null;
+  baseUrl: string;
+  apiKey?: string;
+  model: string;
+  contextWindow: number;
+}
+
+export interface LocalModelProbe {
+  baseUrl: string;
+  apiKey?: string;
 }
 
 export interface MarkReadBody {
@@ -1769,6 +1901,12 @@ export interface NativeImportRequest {
   harness: string;
   nativeId: string;
   title?: string | null;
+}
+
+export interface NewAgentProfile {
+  harness: string;
+  name: string;
+  icon?: AgentIcon | null;
 }
 
 export interface NewChat {
@@ -1796,6 +1934,25 @@ export interface NewProject {
   githubSyncEnabled?: boolean | null;
   locale?: string | null;
   starterAgent?: StarterAgent | null;
+}
+
+export interface OpenCodeKey {
+  apiKey: string;
+}
+
+export interface OpenCodeProviderAdd {
+  provider: string;
+  apiKey: string;
+  name: string;
+  icon?: AgentIcon | null;
+}
+
+export interface OpenCodeSignInRequest {
+  integration: string;
+  method: string;
+  name: string;
+  icon?: AgentIcon | null;
+  answer?: Record<string, unknown> | null;
 }
 
 export interface OverleafFileQuery {
@@ -1892,6 +2049,10 @@ export interface RecoverRequest {
   reasoningLevel?: string | null;
 }
 
+export interface RemoveLocalModelQuery {
+  model?: string | null;
+}
+
 export interface RepoAccessQuery {
   owner: string;
   repo: string;
@@ -1914,6 +2075,12 @@ export interface ReportModelPick {
 
 export interface ReportRead {
   version: number;
+}
+
+export interface ResetRequest {
+  profile?: string | null;
+  creditId?: string | null;
+  attempt: string;
 }
 
 export interface RunFilter {
@@ -2083,6 +2250,19 @@ export interface SideChat {
   agent?: unknown;
 }
 
+export interface SignInCode {
+  code: string;
+}
+
+export interface SkillMarkdown {
+  content: string;
+}
+
+export interface SkillsQuery {
+  harness?: string | null;
+  project?: string | null;
+}
+
 export interface SlurmPreflightReq {
   host: string;
 }
@@ -2161,6 +2341,10 @@ export interface UiEventReq {
   announcement?: string | null;
 }
 
+export interface UsageQuery {
+  chat?: string | null;
+}
+
 export interface VercelScopesReq {
   token?: string | null;
   teamId?: string | null;
@@ -2208,6 +2392,12 @@ export function commands(send: Send) {
       logout: (signal?: AbortSignal) => send<OkReply>("POST", `/api/settings/openresearch/logout`, undefined, signal),
       openresearch: (signal?: AbortSignal) => send<OpenResearchAccount>("GET", `/api/account/openresearch`, undefined, signal),
       settings: (signal?: AbortSignal) => send<OpenResearchSettings>("GET", `/api/settings/openresearch`, undefined, signal),
+    },
+    agents: {
+      createProfile: (input: NewAgentProfile, signal?: AbortSignal) => send<CreatedId>("POST", `/api/agent-profiles`, input, signal),
+      deleteProfile: (id: string, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/agent-profiles/${encodeURIComponent(id)}`, undefined, signal),
+      edit: (key: string, input: AgentEdit, signal?: AbortSignal) => send<Done2>("PATCH", `/api/agents/${encodeURIComponent(key)}`, input, signal),
+      status: (signal?: AbortSignal) => send<RunningAgents>("GET", `/api/agent/status`, undefined, signal),
     },
     alphaxiv: {
       folders: (signal?: AbortSignal) => send<unknown>("GET", `/api/alphaxiv/folders`, undefined, signal),
@@ -2358,8 +2548,49 @@ export function commands(send: Send) {
       repoAccess: (input: RepoAccessQuery, signal?: AbortSignal) => send<RepoAccess>("GET", `/api/github/repo-access${query(input)}`, undefined, signal),
       repoPreview: (input: RepoPreviewQuery, signal?: AbortSignal) => send<RepoPreview>("GET", `/api/github/project-repo-preview${query(input)}`, undefined, signal),
     },
+    harnesses: {
+      acp: (signal?: AbortSignal) => send<unknown>("GET", `/api/harnesses/acp`, undefined, signal),
+      acpPresets: (signal?: AbortSignal) => send<unknown>("GET", `/api/harnesses/acp/presets`, undefined, signal),
+      allowClaudeRootFullAccess: (signal?: AbortSignal) => send<Done2>("POST", `/api/harnesses/claude-code/root-full-access`, undefined, signal),
+      createAcp: (input: AcpHarnessInput, signal?: AbortSignal) => send<unknown>("POST", `/api/harnesses/acp`, input, signal),
+      deleteAcp: (id: string, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/harnesses/acp/${encodeURIComponent(id)}`, undefined, signal),
+      list: (input: HarnessQuery = {}, signal?: AbortSignal) => send<unknown>("GET", `/api/harnesses${query(input)}`, undefined, signal),
+      removeInstall: (id: string, signal?: AbortSignal) => send<null>("DELETE", `/api/harnesses/${encodeURIComponent(id)}/install`, undefined, signal),
+      setupCommands: (signal?: AbortSignal) => send<unknown>("GET", `/api/harnesses/setup/commands`, undefined, signal),
+      snapshot: (id: string, signal?: AbortSignal) => send<unknown>("GET", `/api/harnesses/${encodeURIComponent(id)}/snapshot`, undefined, signal),
+      testAcp: (input: AcpHarnessInput, signal?: AbortSignal) => send<unknown>("POST", `/api/harnesses/acp/test`, input, signal),
+      updateAcp: (id: string, input: AcpHarnessInput, signal?: AbortSignal) => send<unknown>("PUT", `/api/harnesses/acp/${encodeURIComponent(id)}`, input, signal),
+    },
+    instructions: {
+      get: (signal?: AbortSignal) => send<Instructions>("GET", `/api/settings/instructions`, undefined, signal),
+      save: (input: InstructionsEdit, signal?: AbortSignal) => send<Instructions>("PUT", `/api/settings/instructions`, input, signal),
+    },
     latex: {
       engine: (signal?: AbortSignal) => send<LatexEngine>("GET", `/api/latex/engine`, undefined, signal),
+    },
+    latexTemplates: {
+      delete: (input: ByName, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/latex-templates${query(input)}`, undefined, signal),
+      list: (signal?: AbortSignal) => send<LatexTemplateList>("GET", `/api/latex-templates`, undefined, signal),
+      upload: (input: FileUpload, signal?: AbortSignal) => send<SavedLatexTemplate>("POST", `/api/latex-templates`, input, signal),
+    },
+    localModels: {
+      check: (id: string, signal?: AbortSignal) => send<CheckedModels>("POST", `/api/local-models/${encodeURIComponent(id)}/check`, undefined, signal),
+      connect: (input: LocalModelConnect, signal?: AbortSignal) => send<ConnectedModel>("POST", `/api/local-models`, input, signal),
+      discover: (input: LocalModelProbe, signal?: AbortSignal) => send<DiscoveredModels>("POST", `/api/local-models/discover`, input, signal),
+      list: (signal?: AbortSignal) => send<unknown>("GET", `/api/local-models`, undefined, signal),
+      remove: (id: string, input: RemoveLocalModelQuery = {}, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/local-models/${encodeURIComponent(id)}${query(input)}`, undefined, signal),
+    },
+    opencode: {
+      addProvider: (input: OpenCodeProviderAdd, signal?: AbortSignal) => send<CreatedId>("POST", `/api/opencode/providers`, input, signal),
+      cancelSignIn: (attempt: string, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/opencode/sign-in/${encodeURIComponent(attempt)}`, undefined, signal),
+      integrations: (signal?: AbortSignal) => send<unknown>("GET", `/api/opencode/integrations`, undefined, signal),
+      providers: (signal?: AbortSignal) => send<unknown>("GET", `/api/opencode/providers`, undefined, signal),
+      removeFoundProvider: (id: string, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/opencode/found-providers/${encodeURIComponent(id)}`, undefined, signal),
+      removeProvider: (id: string, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/opencode/providers/${encodeURIComponent(id)}`, undefined, signal),
+      replaceKey: (id: string, input: OpenCodeKey, signal?: AbortSignal) => send<Acknowledged>("PUT", `/api/opencode/providers/${encodeURIComponent(id)}/key`, input, signal),
+      signIn: (input: OpenCodeSignInRequest, signal?: AbortSignal) => send<unknown>("POST", `/api/opencode/sign-in`, input, signal),
+      signInCode: (attempt: string, input: SignInCode, signal?: AbortSignal) => send<Acknowledged>("POST", `/api/opencode/sign-in/${encodeURIComponent(attempt)}/code`, input, signal),
+      signInStatus: (attempt: string, signal?: AbortSignal) => send<unknown>("GET", `/api/opencode/sign-in/${encodeURIComponent(attempt)}`, undefined, signal),
     },
     operations: {
       get: (id: string, signal?: AbortSignal) => send<Operation>("GET", `/api/operations/${encodeURIComponent(id)}`, undefined, signal),
@@ -2455,6 +2686,10 @@ export function commands(send: Send) {
       get: (slug: string, signal?: AbortSignal) => send<SharedProjectReply>("GET", `/api/shared-projects/${encodeURIComponent(slug)}`, undefined, signal),
       link: (id: string, signal?: AbortSignal) => send<ProjectLink>("GET", `/api/projects/${encodeURIComponent(id)}/publish`, undefined, signal),
     },
+    skills: {
+      get: (name: string, input: SkillsQuery = {}, signal?: AbortSignal) => send<SkillContent>("GET", `/api/skills/${encodeURIComponent(name)}${query(input)}`, undefined, signal),
+      list: (input: SkillsQuery = {}, signal?: AbortSignal) => send<SkillList>("GET", `/api/skills${query(input)}`, undefined, signal),
+    },
     starterPrompts: {
       get: (id: string, input: StarterPromptsQuery = {}, signal?: AbortSignal) => send<ProjectStarterPrompts>("GET", `/api/projects/${encodeURIComponent(id)}/starter-prompts${query(input)}`, undefined, signal),
       prewarm: (input: PrewarmRequest, signal?: AbortSignal) => send<Prewarmed>("POST", `/api/projects/starter-prompts/prewarm`, input, signal),
@@ -2473,11 +2708,53 @@ export function commands(send: Send) {
     terminals: {
       close: (id: string, terminalId: string, signal?: AbortSignal) => send<Done>("DELETE", `/api/projects/${encodeURIComponent(id)}/terminals/${encodeURIComponent(terminalId)}`, undefined, signal),
     },
+    tools: {
+      answer: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/answer`, input, signal),
+      cancel: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/cancel`, input, signal),
+      chats: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/chats`, input, signal),
+      delegate: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/delegate`, input, signal),
+      models: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/models`, input, signal),
+      propose_instructions: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/propose_instructions`, input, signal),
+      propose_swarm: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/propose_swarm`, input, signal),
+      read: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/read`, input, signal),
+      request_env: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/request_env`, input, signal),
+      send: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/send`, input, signal),
+      status: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/status`, input, signal),
+      subscribe: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/subscribe`, input, signal),
+      swarm_ask: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_ask`, input, signal),
+      swarm_post: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_post`, input, signal),
+      swarm_question_dedupe: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_question_dedupe`, input, signal),
+      swarm_question_dismiss: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_question_dismiss`, input, signal),
+      swarm_questions: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_questions`, input, signal),
+      swarm_read: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_read`, input, signal),
+      swarm_reply: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_reply`, input, signal),
+      swarm_status: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_status`, input, signal),
+      swarm_steer: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_steer`, input, signal),
+      swarm_swap_model: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_swap_model`, input, signal),
+      swarm_triage_question: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_triage_question`, input, signal),
+      swarm_who: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/swarm_who`, input, signal),
+      unsubscribe: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/unsubscribe`, input, signal),
+      wait: (id: string, input: unknown, signal?: AbortSignal) => send<string>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/tools/wait`, input, signal),
+    },
     trackio: {
       metrics: (input: TrackioMetricsRequest, signal?: AbortSignal) => send<TrackioAnswer>("POST", `/api/trackio/metrics`, input, signal),
       preflight: (signal?: AbortSignal) => send<TrackioPreflight>("POST", `/api/settings/trackio/preflight`, undefined, signal),
       projectRuns: (id: string, signal?: AbortSignal) => send<TrackioRuns>("GET", `/api/trackio/projects/${encodeURIComponent(id)}/runs`, undefined, signal),
       runMetrics: (id: string, run: string, signal?: AbortSignal) => send<TrackioRunMetrics>("GET", `/api/trackio/projects/${encodeURIComponent(id)}/runs/${encodeURIComponent(run)}/metrics`, undefined, signal),
+    },
+    usage: {
+      clearLimit: (input: ClearLimitRequest, signal?: AbortSignal) => send<Acknowledged>("POST", `/api/usage/limit/clear`, input, signal),
+      get: (input: UsageQuery = {}, signal?: AbortSignal) => send<unknown>("GET", `/api/usage${query(input)}`, undefined, signal),
+      recordAntigravityInvocation: (input: AntigravityInvocation, signal?: AbortSignal) => send<Done2>("POST", `/api/usage/antigravity-invocations`, input, signal),
+      refresh: (input: UsageQuery = {}, signal?: AbortSignal) => send<unknown>("POST", `/api/usage/refresh${query(input)}`, undefined, signal),
+      reset: (input: ResetRequest, signal?: AbortSignal) => send<UsageReset>("POST", `/api/usage/reset`, input, signal),
+    },
+    userSkills: {
+      delete: (input: ByName, signal?: AbortSignal) => send<Acknowledged>("DELETE", `/api/user-skills${query(input)}`, undefined, signal),
+      get: (name: string, signal?: AbortSignal) => send<SkillContent>("GET", `/api/user-skills/${encodeURIComponent(name)}`, undefined, signal),
+      list: (signal?: AbortSignal) => send<UserSkillList>("GET", `/api/user-skills`, undefined, signal),
+      update: (name: string, input: SkillMarkdown, signal?: AbortSignal) => send<SavedUserSkill>("PUT", `/api/user-skills/${encodeURIComponent(name)}`, input, signal),
+      upload: (input: FileUpload, signal?: AbortSignal) => send<SavedUserSkill>("POST", `/api/user-skills`, input, signal),
     },
     workspace: {
       get: (id: string, signal?: AbortSignal) => send<WorkspaceState | null>("GET", `/api/projects/${encodeURIComponent(id)}/ui-state`, undefined, signal),

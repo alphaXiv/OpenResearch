@@ -3,7 +3,6 @@ use axum::extract::Query;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use axum::Json;
 use portable_pty::PtySize;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -38,7 +37,7 @@ fn update_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
     }
 }
 
-pub(super) async fn commands() -> Json<Value> {
+pub(super) fn commands() -> Value {
     let mut result = serde_json::Map::new();
     for harness in crate::telemetry::harness::IDS {
         let Some(host) = managed::source(harness).filter(|_| managed::supported(harness)) else {
@@ -58,7 +57,7 @@ pub(super) async fn commands() -> Json<Value> {
             result.insert(id, json!({"install":"", "installUrl":null, "managedFrom":host, "login":"", "update":"", "requiresNpm":false}));
         }
     }
-    Json(Value::Object(result))
+    Value::Object(result)
 }
 
 #[derive(Clone, Copy, Deserialize)]
