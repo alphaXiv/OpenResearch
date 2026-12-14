@@ -1999,43 +1999,111 @@ pub(super) async fn add_openresearch_ssh_key() -> ApiResult {
     Ok(Json(json!({ "ok": true })))
 }
 
-pub(crate) async fn openresearch_account() -> ApiResult {
-    account_response(account::credentials::load_credentials().await?).await
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged)]
+pub(crate) enum OpenResearchAccount {
+    #[serde(rename_all = "camelCase")]
+    Session {
+        logged_in: bool,
+        api_url: Option<String>,
+        user: Option<account::openresearch::CurrentUser>,
+    },
+    Failure {
+        failure: AccountFailure,
+    },
 }
 
-async fn account_response(creds: Option<account::credentials::Credentials>) -> ApiResult {
-    let Some(creds) = creds else {
-        return Ok(Json(
-            json!({ "loggedIn": false, "apiUrl": null, "user": null }),
-        ));
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AccountFailure {
+    kind: AccountFailureKind,
+    api_url: String,
+    status: Option<u16>,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum AccountFailureKind {
+    Offline,
+    Server,
+}
+
+pub(crate) async fn openresearch_account() -> std::result::Result<OpenResearchAccount, ApiError> {
+    let signed_out = OpenResearchAccount::Session {
+        logged_in: false,
+        api_url: None,
+        user: None,
+    };
+    let Some(creds) = account::credentials::load_credentials().await? else {
+        return Ok(signed_out);
     };
     match account::openresearch::current_user(&creds).await {
-        Ok(response) => Ok(Json(
-            json!({ "loggedIn": true, "apiUrl": creds.api_url, "user": response.user }),
-        )),
-        Err(error) if error.is::<account::openresearch::Unauthorized>() => Ok(Json(
-            json!({ "loggedIn": false, "apiUrl": null, "user": null }),
-        )),
+        Ok(response) => Ok(OpenResearchAccount::Session {
+            logged_in: true,
+            api_url: Some(creds.api_url),
+            user: Some(response.user),
+        }),
+        Err(error) if error.is::<account::openresearch::Unauthorized>() => Ok(signed_out),
         Err(error) => {
             let kind = if error.is::<account::openresearch::ApiTransportError>() {
-                "offline"
+                AccountFailureKind::Offline
             } else {
-                "server"
+                AccountFailureKind::Server
             };
             let status = error
                 .downcast_ref::<account::openresearch::ApiResponseError>()
                 .map(|e| e.0);
-            Ok(Json(
-                json!({ "failure": { "kind": kind, "apiUrl": creds.api_url, "status": status } }),
-            ))
+            Ok(OpenResearchAccount::Failure {
+                failure: AccountFailure {
+                    kind,
+                    api_url: creds.api_url,
+                    status,
+                },
+            })
         }
     }
 }
 
-pub(crate) async fn openresearch_logout() -> ApiResult {
+pub(super) struct GetOpenResearchAccount;
+
+impl command::Command for GetOpenResearchAccount {
+    const NAME: &'static str = "account.openresearch";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/account/openresearch";
+    type Path = ();
+    type Input = ();
+    type Output = OpenResearchAccount;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<OpenResearchAccount, ApiError> {
+        openresearch_account().await
+    }
+}
+
+pub(crate) async fn openresearch_logout() -> std::result::Result<Acknowledged, ApiError> {
     account::credentials::clear_credentials().await?;
     account::alphaxiv::sign_out().await?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(Acknowledged { ok: true })
+}
+
+pub(super) struct LogoutOpenResearch;
+
+impl command::Command for LogoutOpenResearch {
+    const NAME: &'static str = "account.openresearch.logout";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/openresearch/logout";
+    type Path = ();
+    type Input = ();
+    type Output = Acknowledged;
+    type Error = ApiError;
+
+    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Acknowledged, ApiError> {
+        openresearch_logout().await
+    }
 }
 
 fn cli_result(result: ApiResult) -> Result<Value> {

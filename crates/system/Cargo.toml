@@ -19,6 +19,7 @@ dirs.workspace = true
 fd-lock.workspace = true
 reqwest.workspace = true
 same-file.workspace = true
+schemars.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

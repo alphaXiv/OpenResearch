@@ -276,7 +276,7 @@ export function UpdateBanner({ status, hasSidebar = false }: { status: UpdateSta
 
   // `installedVersion`, not `latest`: a release can land between the install and
   // the restart, and the banner must name what is actually on disk.
-  const version = status?.restartRequired ? status.installedVersion : null;
+  const version = status?.restartRequired ? status.installedVersion ?? null : null;
   const { restarting, error, restart } = useRestartApp(status);
   const onScreen = shown !== null && dismissed !== shown;
   if (version !== shown && (!version || !held || onScreen)) setShown(version);

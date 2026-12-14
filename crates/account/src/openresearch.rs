@@ -62,7 +62,7 @@ pub struct ListCpuCatalog {
     pub offers: Vec<CpuOffer>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentUser {
     pub id: String,

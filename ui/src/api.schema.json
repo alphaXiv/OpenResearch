@@ -1,6 +1,48 @@
 {
   "commands": [
     {
+      "name": "account.openresearch",
+      "method": "GET",
+      "path": "/api/account/openresearch",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/OpenResearchAccount"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "account.openresearch.logout",
+      "method": "POST",
+      "path": "/api/settings/openresearch/logout",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/Acknowledged"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "agent.status",
       "method": "GET",
       "path": "/api/agent/status",
@@ -79,6 +121,105 @@
       },
       "output": {
         "$ref": "#/$defs/Empty"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "alphaxiv.folders",
+      "method": "GET",
+      "path": "/api/alphaxiv/folders",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": true,
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "alphaxiv.me",
+      "method": "GET",
+      "path": "/api/alphaxiv/me",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": true,
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "alphaxiv.papers",
+      "method": "GET",
+      "path": "/api/alphaxiv/papers",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/AlphaXivPapersQuery"
+      },
+      "output": true,
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "announcement.dismiss",
+      "method": "POST",
+      "path": "/api/announcement/dismiss",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/DismissReq"
+      },
+      "output": {
+        "$ref": "#/$defs/Acknowledged"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "announcement.get",
+      "method": "GET",
+      "path": "/api/announcement",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/AnnouncementView"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -1342,6 +1483,27 @@
       }
     },
     {
+      "name": "onboarding.complete",
+      "method": "POST",
+      "path": "/api/onboarding/complete",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/CompleteOnboardingReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OnboardingCompletion"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "opencode.foundProviders.remove",
       "method": "DELETE",
       "path": "/api/opencode/found-providers/{id}",
@@ -1565,6 +1727,496 @@
       }
     },
     {
+      "name": "projects.uiState.get",
+      "method": "GET",
+      "path": "/api/projects/{id}/ui-state",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/UiStateProject"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/WorkspaceState"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.uiState.set",
+      "method": "POST",
+      "path": "/api/projects/{id}/ui-state",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/UiStateProject"
+      },
+      "input": {
+        "$ref": "#/$defs/WorkspaceState"
+      },
+      "output": {
+        "$ref": "#/$defs/WorkspaceState"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.bugReports.get",
+      "method": "GET",
+      "path": "/api/settings/bug-reports",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/BugReportSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.bugReports.set",
+      "method": "POST",
+      "path": "/api/settings/bug-reports",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/BugReportSettings"
+      },
+      "output": {
+        "$ref": "#/$defs/BugReportSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.dataDir.get",
+      "method": "GET",
+      "path": "/api/settings/data-dir",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/DataDirSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.dataDir.set",
+      "method": "POST",
+      "path": "/api/settings/data-dir",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/DataDirReq"
+      },
+      "output": {
+        "$ref": "#/$defs/DataDirSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.dataDir.validate",
+      "method": "POST",
+      "path": "/api/settings/data-dir/validate",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/DataDirReq"
+      },
+      "output": {
+        "$ref": "#/$defs/DataDirValidation"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.env.delete",
+      "method": "DELETE",
+      "path": "/api/settings/env/{key}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/EnvVarKey"
+      },
+      "input": {
+        "$ref": "#/$defs/EnvQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/EnvSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.env.get",
+      "method": "GET",
+      "path": "/api/settings/env",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/EnvQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/EnvSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.env.set",
+      "method": "POST",
+      "path": "/api/settings/env",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetEnvVarReq"
+      },
+      "output": {
+        "$ref": "#/$defs/EnvSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.git.get",
+      "method": "GET",
+      "path": "/api/settings/git",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/GitSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.git.set",
+      "method": "POST",
+      "path": "/api/settings/git",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetGitSettingsReq"
+      },
+      "output": {
+        "$ref": "#/$defs/GitSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.litSources.get",
+      "method": "GET",
+      "path": "/api/settings/lit-sources",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/LitSourcesSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.litSources.set",
+      "method": "POST",
+      "path": "/api/settings/lit-sources",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/LitSourcesSettings"
+      },
+      "output": {
+        "$ref": "#/$defs/LitSourcesSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.network",
+      "method": "GET",
+      "path": "/api/settings/network",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/PublicNetwork"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.profile.get",
+      "method": "GET",
+      "path": "/api/settings/profile",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ResearchProfile"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.profile.set",
+      "method": "POST",
+      "path": "/api/settings/profile",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetProfileReq"
+      },
+      "output": {
+        "$ref": "#/$defs/ResearchProfile"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.projects.get",
+      "method": "GET",
+      "path": "/api/settings/projects",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectDefaultsSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.projects.set",
+      "method": "POST",
+      "path": "/api/settings/projects",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetProjectDefaultsReq"
+      },
+      "output": {
+        "$ref": "#/$defs/ProjectDefaultsSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.telemetry.get",
+      "method": "GET",
+      "path": "/api/settings/telemetry",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/TelemetrySettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.telemetry.set",
+      "method": "POST",
+      "path": "/api/settings/telemetry",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetTelemetryReq"
+      },
+      "output": {
+        "$ref": "#/$defs/TelemetrySettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.uiState.get",
+      "method": "GET",
+      "path": "/api/settings/ui-state",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/StoredUiState"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.uiState.set",
+      "method": "POST",
+      "path": "/api/settings/ui-state",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetUiStateReq"
+      },
+      "output": {
+        "$ref": "#/$defs/StoredUiState"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "swarms.answerQuestion",
       "method": "POST",
       "path": "/api/swarms/{id}/questions/{question_id}/answer",
@@ -1752,6 +2404,315 @@
       "error": {
         "$ref": "#/$defs/ApiError"
       }
+    },
+    {
+      "name": "telemetry.event",
+      "method": "POST",
+      "path": "/api/telemetry/event",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/UiEventReq"
+      },
+      "output": {
+        "$ref": "#/$defs/Acknowledged"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "telemetry.locale",
+      "method": "POST",
+      "path": "/api/telemetry/locale",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/DashboardLocale"
+      },
+      "output": {
+        "$ref": "#/$defs/DashboardLocale"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "update.apply",
+      "method": "POST",
+      "path": "/api/update/apply",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/UpdateStatus"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "update.auto",
+      "method": "POST",
+      "path": "/api/update/auto",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetAutoUpdateReq"
+      },
+      "output": {
+        "$ref": "#/$defs/UpdateStatus"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "update.channel",
+      "method": "POST",
+      "path": "/api/update/channel",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SetUpdateChannelReq"
+      },
+      "output": {
+        "$ref": "#/$defs/UpdateStatus"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "update.installCli",
+      "method": "POST",
+      "path": "/api/update/install-cli",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/InstallCliReq"
+      },
+      "output": {
+        "$ref": "#/$defs/InstalledCli"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "update.notes",
+      "method": "GET",
+      "path": "/api/update/notes",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/BuildNotes"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "update.restart",
+      "method": "POST",
+      "path": "/api/update/restart",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/RestartReq"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "output": {
+        "$ref": "#/$defs/Restarting"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "update.status",
+      "method": "GET",
+      "path": "/api/update",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/UpdateStatus"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "usage.antigravityInvocation",
+      "method": "POST",
+      "path": "/api/usage/antigravity-invocations",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/AntigravityInvocation"
+      },
+      "output": {
+        "$ref": "#/$defs/InvocationRecorded"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "usage.get",
+      "method": "GET",
+      "path": "/api/usage",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/UsageQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/UsageReport"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "usage.limit.clear",
+      "method": "POST",
+      "path": "/api/usage/limit/clear",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/ClearLimitRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/Acknowledged"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "usage.refresh",
+      "method": "POST",
+      "path": "/api/usage/refresh",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "query": true,
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/UsageQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/UsageReport"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "usage.reset",
+      "method": "POST",
+      "path": "/api/usage/reset",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/ResetRequest"
+      },
+      "output": {
+        "$ref": "#/$defs/UsageReset"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
     }
   ],
   "errors": {
@@ -1761,6 +2722,48 @@
     "$ref": "#/$defs/UiEvent"
   },
   "$defs": {
+    "AccountFailure": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/AccountFailureKind"
+        },
+        "apiUrl": {
+          "type": "string"
+        },
+        "status": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "kind",
+        "apiUrl"
+      ]
+    },
+    "AccountFailureKind": {
+      "type": "string",
+      "enum": [
+        "offline",
+        "server"
+      ]
+    },
+    "Acknowledged": {
+      "type": "object",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ok"
+      ]
+    },
     "AcpHarnessInput": {
       "type": "object",
       "properties": {
@@ -1812,6 +2815,36 @@
       },
       "required": [
         "key"
+      ]
+    },
+    "AgentSpend": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "dayMicros": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "unpriced": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "harness",
+        "currency",
+        "dayMicros",
+        "unpriced"
       ]
     },
     "AgentStatus": {
@@ -1870,6 +2903,77 @@
         "agents"
       ]
     },
+    "AlphaXivPapersQuery": {
+      "type": "object",
+      "properties": {
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "search": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "Announcement": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Link"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "message"
+      ]
+    },
+    "AnnouncementView": {
+      "type": "object",
+      "properties": {
+        "announcement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Announcement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
     "AnswerQuestionBody": {
       "type": "object",
       "properties": {
@@ -1900,6 +3004,21 @@
         "question"
       ]
     },
+    "AntigravityInvocation": {
+      "type": "object",
+      "properties": {
+        "payload": true,
+        "executionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "payload"
+      ]
+    },
     "ApiError": {
       "type": "object",
       "properties": {
@@ -1909,6 +3028,36 @@
       },
       "required": [
         "error"
+      ]
+    },
+    "BackendSpend": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "dayMicros": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "unpriced": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "backend",
+        "currency",
+        "dayMicros",
+        "unpriced"
       ]
     },
     "BackgroundTaskPath": {
@@ -1926,6 +3075,35 @@
         "task"
       ]
     },
+    "BugReportSettings": {
+      "type": "object",
+      "properties": {
+        "linear": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "linear"
+      ]
+    },
+    "BuildNotes": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "commits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "base",
+        "commits"
+      ]
+    },
     "CancelChatProjectMoveQ": {
       "type": "object",
       "properties": {
@@ -1937,6 +3115,31 @@
           "format": "int64"
         }
       }
+    },
+    "Changes": {
+      "type": "object",
+      "properties": {
+        "features": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "fixes": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "other": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "features",
+        "fixes",
+        "other"
+      ]
     },
     "ChatActiveRun": {
       "type": "object",
@@ -1955,6 +3158,39 @@
       "required": [
         "sessionId",
         "run"
+      ]
+    },
+    "ChatCompute": {
+      "type": "object",
+      "properties": {
+        "runs": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "costMicros": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string"
+        },
+        "running": {
+          "type": "boolean"
+        },
+        "unpriced": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "runs",
+        "costMicros",
+        "currency",
+        "running",
+        "unpriced"
       ]
     },
     "ChatLitSources": {
@@ -2128,6 +3364,30 @@
         }
       }
     },
+    "ChatSpend": {
+      "type": "object",
+      "properties": {
+        "agent": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Cost"
+          }
+        },
+        "compute": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatCompute"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agent"
+      ]
+    },
     "CheckedModels": {
       "type": "object",
       "properties": {
@@ -2201,6 +3461,86 @@
       },
       "required": [
         "cited"
+      ]
+    },
+    "ClearLimitRequest": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "type": "string"
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "harness"
+      ]
+    },
+    "CompleteOnboardingReq": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "researchAreas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "otherArea": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "background": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "papers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfilePaper"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "harness"
       ]
     },
     "Connect": {
@@ -2344,6 +3684,23 @@
       },
       "required": [
         "action"
+      ]
+    },
+    "Cost": {
+      "type": "object",
+      "properties": {
+        "micros": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "micros",
+        "currency"
       ]
     },
     "CreateAgentProfileReq": {
@@ -2498,6 +3855,176 @@
         "id"
       ]
     },
+    "CurrentUser": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "firstName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "alphaxivUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "email"
+      ]
+    },
+    "DashboardLocale": {
+      "type": "object",
+      "properties": {
+        "locale": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "locale"
+      ]
+    },
+    "DataDirReq": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path"
+      ]
+    },
+    "DataDirSettings": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": "string"
+        },
+        "defaultPath": {
+          "type": "string"
+        },
+        "isDefault": {
+          "type": "boolean"
+        },
+        "source": {
+          "$ref": "#/$defs/DataDirSource"
+        }
+      },
+      "required": [
+        "current",
+        "defaultPath",
+        "isDefault",
+        "source"
+      ]
+    },
+    "DataDirSource": {
+      "type": "string",
+      "enum": [
+        "env",
+        "config",
+        "xdg",
+        "default"
+      ]
+    },
+    "DataDirValidation": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "treeBytes": {
+              "type": "integer",
+              "format": "uint64",
+              "minimum": 0
+            },
+            "freeBytes": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "sameFilesystem": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "ok",
+            "treeBytes",
+            "sameFilesystem"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "error": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "ok",
+            "error"
+          ]
+        }
+      ]
+    },
+    "DemoSelection": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "harness"
+      ]
+    },
     "DiscoveredModels": {
       "type": "object",
       "properties": {
@@ -2516,6 +4043,17 @@
       },
       "required": [
         "models"
+      ]
+    },
+    "DismissReq": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
       ]
     },
     "Dismissed": {
@@ -2588,6 +4126,17 @@
         "scope"
       ]
     },
+    "EnvQuery": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "EnvRequestVar": {
       "type": "object",
       "properties": {
@@ -2636,6 +4185,71 @@
       "enum": [
         "global",
         "project"
+      ]
+    },
+    "EnvSettings": {
+      "type": "object",
+      "properties": {
+        "vars": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EnvVarView"
+          }
+        },
+        "projectVars": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/EnvVarView"
+          }
+        }
+      },
+      "required": [
+        "vars"
+      ]
+    },
+    "EnvVarKey": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "EnvVarView": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "maskedValue": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inProcessEnv": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "maskedValue",
+        "inProcessEnv"
       ]
     },
     "ErrorDetail": {
@@ -2756,6 +4370,21 @@
         }
       ]
     },
+    "ExperimentView": {
+      "type": "string",
+      "enum": [
+        "overview",
+        "terminal",
+        "trackio"
+      ]
+    },
+    "ExperimentsView": {
+      "type": "string",
+      "enum": [
+        "tree",
+        "table"
+      ]
+    },
     "FailureCause": {
       "type": "string",
       "enum": [
@@ -2785,6 +4414,21 @@
         "fileChanged"
       ]
     },
+    "FileSource": {
+      "type": "string",
+      "enum": [
+        "repo",
+        "artifacts",
+        "abs"
+      ]
+    },
+    "FilesView": {
+      "type": "string",
+      "enum": [
+        "files",
+        "changes"
+      ]
+    },
     "ForkChatReq": {
       "type": "object",
       "properties": {
@@ -2800,6 +4444,73 @@
       },
       "required": [
         "messageId"
+      ]
+    },
+    "GitSettings": {
+      "type": "object",
+      "properties": {
+        "gitVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userEmail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ghInstalled": {
+          "type": "boolean"
+        },
+        "githubAuthenticated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ghInstalled",
+        "githubAuthenticated"
+      ]
+    },
+    "GlobalWorkspaceState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lastLocation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "railOpen": {
+          "type": "boolean"
+        },
+        "panelWidth": {
+          "type": "number",
+          "format": "double"
+        },
+        "railWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "experimentsView": {
+          "$ref": "#/$defs/ExperimentsView"
+        }
+      },
+      "required": [
+        "railOpen",
+        "panelWidth",
+        "experimentsView"
       ]
     },
     "HarnessAuthState": {
@@ -2867,6 +4578,15 @@
         "dashboardProtocol"
       ]
     },
+    "HomeView": {
+      "type": "string",
+      "enum": [
+        "experiments",
+        "files",
+        "artifacts",
+        "terminal"
+      ]
+    },
     "ImageAttachment": {
       "type": "object",
       "properties": {
@@ -2914,6 +4634,45 @@
         "nativeId"
       ]
     },
+    "InstallCliReq": {
+      "type": "object",
+      "properties": {
+        "force": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "InstalledCli": {
+      "type": "object",
+      "properties": {
+        "link": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "onPath": {
+          "type": "boolean"
+        },
+        "alreadyCurrent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "link",
+        "dir",
+        "target",
+        "onPath",
+        "alreadyCurrent"
+      ]
+    },
+    "InvocationRecorded": {
+      "type": "object"
+    },
     "LimitTimerReq": {
       "type": "object",
       "properties": {
@@ -2923,6 +4682,44 @@
       },
       "required": [
         "stopped"
+      ]
+    },
+    "Link": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "url"
+      ]
+    },
+    "LitSourcesSettings": {
+      "type": "object",
+      "properties": {
+        "alphaxiv": {
+          "type": "boolean"
+        },
+        "openalex": {
+          "type": "boolean"
+        },
+        "biorxiv": {
+          "type": "boolean"
+        },
+        "pubmed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "alphaxiv",
+        "openalex",
+        "biorxiv",
+        "pubmed"
       ]
     },
     "MarkReadBody": {
@@ -3211,6 +5008,19 @@
         "ok"
       ]
     },
+    "OnboardingCompletion": {
+      "type": "object",
+      "properties": {
+        "project": true,
+        "selection": {
+          "$ref": "#/$defs/DemoSelection"
+        }
+      },
+      "required": [
+        "project",
+        "selection"
+      ]
+    },
     "OpenCodeError": {
       "anyOf": [
         {
@@ -3242,6 +5052,48 @@
       },
       "required": [
         "code"
+      ]
+    },
+    "OpenResearchAccount": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "loggedIn": {
+              "type": "boolean"
+            },
+            "apiUrl": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "user": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/CurrentUser"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "loggedIn"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "failure": {
+              "$ref": "#/$defs/AccountFailure"
+            }
+          },
+          "required": [
+            "failure"
+          ]
+        }
       ]
     },
     "OpenSideChatReq": {
@@ -3300,6 +5152,407 @@
         "kind"
       ]
     },
+    "Pane": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "view": {
+              "$ref": "#/$defs/HomeView"
+            },
+            "kind": {
+              "type": "string",
+              "const": "home"
+            }
+          },
+          "required": [
+            "kind",
+            "view"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "experimentId": {
+              "type": "string"
+            },
+            "view": {
+              "$ref": "#/$defs/ExperimentView"
+            },
+            "runId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "experiment"
+            }
+          },
+          "required": [
+            "kind",
+            "experimentId",
+            "view"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "source": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FileSource"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "sessionId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "line": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint64",
+              "minimum": 0
+            },
+            "branchLabel": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "file"
+            }
+          },
+          "required": [
+            "kind",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "experimentId": {
+              "type": "string"
+            },
+            "branch": {
+              "type": "string"
+            },
+            "view": {
+              "$ref": "#/$defs/FilesView"
+            },
+            "kind": {
+              "type": "string",
+              "const": "code"
+            }
+          },
+          "required": [
+            "kind",
+            "experimentId",
+            "branch",
+            "view"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string"
+            },
+            "promptId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "plan"
+            }
+          },
+          "required": [
+            "kind",
+            "sessionId",
+            "promptId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": "string"
+            },
+            "spawnPartId": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "subagent"
+            }
+          },
+          "required": [
+            "kind",
+            "sessionId",
+            "spawnPartId"
+          ]
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "sessionId": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "type": "string",
+              "const": "side"
+            }
+          },
+          "required": [
+            "kind"
+          ]
+        }
+      ]
+    },
+    "PlanCredits": {
+      "type": "object",
+      "properties": {
+        "balance": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "unlimited": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "unlimited"
+      ]
+    },
+    "PlanError": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "version": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "unsupported"
+            }
+          },
+          "required": [
+            "kind",
+            "version"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "message": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "failed"
+            }
+          },
+          "required": [
+            "kind",
+            "message"
+          ]
+        }
+      ]
+    },
+    "PlanExtraUsage": {
+      "type": "object",
+      "properties": {
+        "usedMicros": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "limitMicros": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "usedMicros",
+        "currency"
+      ]
+    },
+    "PlanResets": {
+      "type": "object",
+      "properties": {
+        "available": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "credits": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/ResetCredit"
+          }
+        }
+      },
+      "required": [
+        "available"
+      ]
+    },
+    "PlanUsage": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "type": "string"
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "plan": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "account": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlanWindow"
+          }
+        },
+        "credits": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanCredits"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "extraUsage": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanExtraUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resets": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanResets"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "readAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PlanError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "harness",
+        "windows"
+      ]
+    },
+    "PlanWindow": {
+      "type": "object",
+      "properties": {
+        "minutes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "remainingPercent": {
+          "type": "number",
+          "format": "double"
+        },
+        "resetsAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "remainingPercent"
+      ]
+    },
     "PostReply": {
       "type": "object",
       "properties": {
@@ -3324,6 +5577,48 @@
       },
       "required": [
         "baseUrl"
+      ]
+    },
+    "ProfilePaper": {
+      "type": "object",
+      "properties": {
+        "paperId": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "paperId"
+      ],
+      "additionalProperties": true
+    },
+    "ProjectDefaultsSettings": {
+      "type": "object",
+      "properties": {
+        "githubForNewProjects": {
+          "type": "boolean"
+        },
+        "githubDefaultPromptSeen": {
+          "type": "boolean"
+        },
+        "ghInstalled": {
+          "type": "boolean"
+        },
+        "githubAuthenticated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "githubForNewProjects",
+        "githubDefaultPromptSeen",
+        "ghInstalled",
+        "githubAuthenticated"
       ]
     },
     "ProjectList": {
@@ -3438,6 +5733,24 @@
         "unnamed"
       ]
     },
+    "PublicNetwork": {
+      "type": "object",
+      "properties": {
+        "ip": {
+          "type": "string",
+          "format": "ip"
+        },
+        "isDatacenter": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "ip"
+      ]
+    },
     "QueueItemPath": {
       "type": "object",
       "properties": {
@@ -3543,6 +5856,13 @@
         "action"
       ]
     },
+    "ReleaseChannel": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "canary"
+      ]
+    },
     "RemoveLocalModelQuery": {
       "type": "object",
       "properties": {
@@ -3639,6 +5959,100 @@
         "models"
       ]
     },
+    "ResearchProfile": {
+      "type": "object",
+      "properties": {
+        "researchAreas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "otherArea": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "background": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "papers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfilePaper"
+          },
+          "default": []
+        }
+      }
+    },
+    "ResetCredit": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "expiresAt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
+    "ResetOutcome": {
+      "type": "string",
+      "enum": [
+        "reset",
+        "nothingToReset",
+        "noCredit",
+        "alreadyRedeemed"
+      ]
+    },
+    "ResetRequest": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "creditId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attempt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attempt"
+      ]
+    },
     "RespondReq": {
       "type": "object",
       "properties": {
@@ -3688,6 +6102,39 @@
         "promptId"
       ]
     },
+    "RestartReq": {
+      "type": "object",
+      "properties": {
+        "stopAgents": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stopAgents"
+      ]
+    },
+    "Restarting": {
+      "type": "object",
+      "properties": {
+        "restarting": {
+          "type": "boolean"
+        },
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "restarting",
+        "version"
+      ]
+    },
+    "RunBannerLevel": {
+      "type": "string",
+      "enum": [
+        "line",
+        "strip"
+      ]
+    },
     "SaveOpenCodeKeyReq": {
       "type": "object",
       "properties": {
@@ -3697,6 +6144,31 @@
       },
       "required": [
         "apiKey"
+      ]
+    },
+    "Scope": {
+      "type": "string",
+      "enum": [
+        "agent",
+        "project"
+      ]
+    },
+    "ScrollPosition": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "top": {
+          "type": "number",
+          "format": "double"
+        },
+        "left": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "top",
+        "left"
       ]
     },
     "SelectBranchReq": {
@@ -3927,6 +6399,271 @@
         }
       }
     },
+    "SetAutoUpdateReq": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "SetEnvVarReq": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "SetGitSettingsReq": {
+      "type": "object",
+      "properties": {
+        "userName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "userEmail": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "SetProfileReq": {
+      "type": "object",
+      "properties": {
+        "researchAreas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "otherArea": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "background": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "papers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProfilePaper"
+          },
+          "default": []
+        }
+      }
+    },
+    "SetProjectDefaultsReq": {
+      "type": "object",
+      "properties": {
+        "githubForNewProjects": {
+          "type": "boolean"
+        },
+        "githubDefaultPromptSeen": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "githubForNewProjects"
+      ]
+    },
+    "SetTelemetryReq": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ]
+    },
+    "SetUiStateReq": {
+      "type": "object",
+      "properties": {
+        "tourCompleted": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "preferredAgent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoredAgentSelectionReq"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workspace": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/GlobalWorkspaceState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nestedDelegation": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "opencodeFreeModels": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "opencodeReviewModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "favoriteModels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hiddenModels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "hiddenAgents": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "modelSectionOrder": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "collapsedModelSections": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "modelSightings": true,
+        "runBanner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runWatching": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "statusForNewChats": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "seenNudges": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "machineIcon": {
+          "default": null
+        },
+        "machineNames": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "SetUpdateChannelReq": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "$ref": "#/$defs/ReleaseChannel"
+        }
+      },
+      "required": [
+        "channel"
+      ]
+    },
     "ShellCommandReq": {
       "type": "object",
       "properties": {
@@ -4041,6 +6778,47 @@
       ]
     },
     "StoredAgentSelection": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "harness"
+      ]
+    },
+    "StoredAgentSelectionReq": {
       "type": "object",
       "properties": {
         "profile": {
@@ -4378,6 +7156,116 @@
         "body",
         "createdAt",
         "updatedAt"
+      ]
+    },
+    "StoredUiState": {
+      "type": "object",
+      "properties": {
+        "onboardingCompleted": {
+          "type": "boolean"
+        },
+        "tourCompleted": {
+          "type": "boolean"
+        },
+        "preferredAgent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StoredAgentSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "workspace": true,
+        "nestedDelegation": {
+          "type": "boolean"
+        },
+        "opencodeFreeModels": {
+          "type": "boolean"
+        },
+        "opencodeReviewModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "favoriteModels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hiddenModels": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "hiddenAgents": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "modelSectionOrder": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "collapsedModelSections": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "modelSightings": true,
+        "runBanner": {
+          "$ref": "#/$defs/RunBannerLevel"
+        },
+        "runWatching": {
+          "type": "boolean"
+        },
+        "seenNudges": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "createdAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "statusForNewChats": {
+          "type": "boolean"
+        },
+        "machineIcon": true,
+        "machineNames": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "onboardingCompleted",
+        "tourCompleted",
+        "nestedDelegation",
+        "opencodeFreeModels",
+        "favoriteModels",
+        "hiddenModels",
+        "hiddenAgents",
+        "modelSectionOrder",
+        "collapsedModelSections",
+        "runBanner",
+        "runWatching",
+        "seenNudges",
+        "statusForNewChats",
+        "machineNames"
       ]
     },
     "SubagentQuery": {
@@ -5061,6 +7949,121 @@
         "text"
       ]
     },
+    "TaskWorkspace": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tabs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Pane"
+          }
+        },
+        "active": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Pane"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "previewKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expanded": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "scroll": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/ScrollPosition"
+          }
+        },
+        "sourceModes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "filesView": {
+          "$ref": "#/$defs/FilesView"
+        },
+        "scope": {
+          "$ref": "#/$defs/Scope"
+        },
+        "panelMax": {
+          "type": "boolean"
+        },
+        "treeViewport": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TreeViewport"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "terminalId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "tabs",
+        "history",
+        "expanded",
+        "scroll",
+        "sourceModes",
+        "filesView",
+        "scope",
+        "panelMax"
+      ]
+    },
+    "TelemetrySettings": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "preferenceEnabled": {
+          "type": "boolean"
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "preferenceEnabled",
+        "locked"
+      ]
+    },
     "TextAnnotation": {
       "type": "object",
       "properties": {
@@ -5070,6 +8073,29 @@
       },
       "required": [
         "text"
+      ]
+    },
+    "TreeViewport": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x": {
+          "type": "number",
+          "format": "double"
+        },
+        "y": {
+          "type": "number",
+          "format": "double"
+        },
+        "zoom": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "x",
+        "y",
+        "zoom"
       ]
     },
     "TurnPath": {
@@ -5714,7 +8740,9 @@
               "type": "string",
               "const": "update.status"
             },
-            "data": true
+            "data": {
+              "$ref": "#/$defs/UpdateStatus"
+            }
           },
           "required": [
             "event",
@@ -5788,6 +8816,129 @@
             "data"
           ]
         }
+      ]
+    },
+    "UiEventReq": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "choice": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "experiment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "slot": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        },
+        "surface": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "action": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "section": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "new": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "free": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "pane": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "announcement": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "UiStateProject": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
       ]
     },
     "UnlistedCode": {
@@ -5882,6 +9033,211 @@
           ]
         }
       }
+    },
+    "UpdateStatus": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": "string"
+        },
+        "latest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latestTag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "installer",
+            "app-bundle",
+            "appimage",
+            "portable",
+            "cargo",
+            "homebrew",
+            "nix",
+            "unknown"
+          ]
+        },
+        "releaseChannel": {
+          "$ref": "#/$defs/ReleaseChannel"
+        },
+        "releaseChannelsAvailable": {
+          "type": "boolean"
+        },
+        "waitingForStable": {
+          "type": "boolean"
+        },
+        "waitingForCanary": {
+          "type": "boolean"
+        },
+        "selfUpdates": {
+          "type": "boolean"
+        },
+        "autoUpdate": {
+          "type": "boolean"
+        },
+        "envDisabled": {
+          "type": "boolean"
+        },
+        "updateAvailable": {
+          "type": "boolean"
+        },
+        "changes": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Changes"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "installedVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installedTag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "restartRequired": {
+          "type": "boolean"
+        },
+        "canRestart": {
+          "type": "boolean"
+        },
+        "instance": {
+          "type": "string"
+        },
+        "build": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "current",
+        "channel",
+        "releaseChannel",
+        "releaseChannelsAvailable",
+        "waitingForStable",
+        "waitingForCanary",
+        "selfUpdates",
+        "autoUpdate",
+        "envDisabled",
+        "updateAvailable",
+        "restartRequired",
+        "canRestart",
+        "instance",
+        "build"
+      ]
+    },
+    "UsageLimit": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "type": "string"
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resetAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "harness",
+        "resetAt"
+      ]
+    },
+    "UsageQuery": {
+      "type": "object",
+      "properties": {
+        "chat": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "UsageReport": {
+      "type": "object",
+      "properties": {
+        "plans": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/$defs/PlanUsage"
+          }
+        },
+        "days": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AgentSpend"
+          }
+        },
+        "compute": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BackendSpend"
+          }
+        },
+        "limits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/UsageLimit"
+          }
+        },
+        "chat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChatSpend"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "days",
+        "agents",
+        "compute",
+        "limits"
+      ]
+    },
+    "UsageReset": {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "$ref": "#/$defs/ResetOutcome"
+        }
+      },
+      "required": [
+        "outcome"
+      ]
     },
     "WireMessage": {
       "type": "object",
@@ -6167,6 +9523,39 @@
       },
       "required": [
         "status"
+      ]
+    },
+    "WorkspaceState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "lastTaskId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastLocation": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "tasks": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/TaskWorkspace"
+          }
+        }
+      },
+      "required": [
+        "version",
+        "tasks"
       ]
     },
     "WorktreeChanges": {

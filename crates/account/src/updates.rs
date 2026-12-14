@@ -97,7 +97,7 @@ fn http() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| system::net::remote_client().build().expect("http client"))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Changes {
     pub features: u32,
     pub fixes: u32,
@@ -308,7 +308,7 @@ pub async fn published_sha256(url: &str) -> Result<Option<String>> {
     Ok(Some(digest.to_ascii_lowercase()))
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct BuildNotes {
     pub base: String,
     pub commits: Vec<String>,

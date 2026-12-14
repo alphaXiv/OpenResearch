@@ -91,7 +91,7 @@ pub enum UiEvent {
     #[serde(rename = "datadir.move.error")]
     DataDirMoveError { error: String },
     #[serde(rename = "update.status")]
-    UpdateStatus(Value),
+    UpdateStatus(crate::updates::UpdateStatus),
     #[serde(rename = "overleaf.live")]
     OverleafLive { key: String, status: Value },
     #[serde(rename = "overleaf.pulled", rename_all = "camelCase")]

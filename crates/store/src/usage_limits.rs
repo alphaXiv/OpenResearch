@@ -8,7 +8,7 @@ use super::Store;
 use system::error::Result;
 use system::now_ms;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Queryable, Selectable)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Queryable, Selectable, schemars::JsonSchema)]
 #[diesel(table_name = usage_limits, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct UsageLimit {

@@ -6,24 +6,57 @@ use crate::local::usage::{ChatSpend, Reader, Sweep, UsageReport, PLANS};
 
 const SIGN_IN_CHECK: Duration = Duration::from_secs(120);
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct UsageQuery {
     chat: Option<String>,
 }
 
-pub(super) async fn usage(state: State<AppState>, query: Query<UsageQuery>) -> ApiResult {
-    report(state, query, false).await
+pub(super) struct GetUsage;
+
+impl command::Command for GetUsage {
+    const NAME: &'static str = "usage.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/usage";
+    type Path = ();
+    type Input = UsageQuery;
+    type Output = UsageReport;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        query: UsageQuery,
+    ) -> std::result::Result<UsageReport, ApiError> {
+        report(cx.state, query, false).await
+    }
 }
 
-pub(super) async fn refresh(state: State<AppState>, query: Query<UsageQuery>) -> ApiResult {
-    report(state, query, true).await
+pub(super) struct RefreshUsage;
+
+impl command::Command for RefreshUsage {
+    const NAME: &'static str = "usage.refresh";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/usage/refresh";
+    const QUERY: bool = true;
+    type Path = ();
+    type Input = UsageQuery;
+    type Output = UsageReport;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        query: UsageQuery,
+    ) -> std::result::Result<UsageReport, ApiError> {
+        report(cx.state, query, true).await
+    }
 }
 
 async fn report(
-    State(state): State<AppState>,
-    Query(query): Query<UsageQuery>,
+    state: AppState,
+    query: UsageQuery,
     force: bool,
-) -> ApiResult {
+) -> std::result::Result<UsageReport, ApiError> {
     if let Some(sweep) = PLANS.begin_sweep(std::time::Instant::now(), force) {
         tokio::spawn(read_plans(state.clone(), force, sweep));
     }
@@ -51,7 +84,7 @@ async fn report(
     })
     .await
     .map_err(|error| anyhow!("Reading usage stopped: {error}"))??;
-    Ok(Json(json!(report)))
+    Ok(report)
 }
 
 async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
@@ -104,33 +137,47 @@ async fn readers(state: &AppState) -> Vec<Reader> {
         .collect()
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ClearLimitRequest {
     harness: String,
     profile: Option<String>,
 }
 
-pub(super) async fn clear_limit(
-    State(state): State<AppState>,
-    Json(request): Json<ClearLimitRequest>,
-) -> ApiResult {
-    if request.harness.trim().is_empty() {
-        return Err(bad_request("A usage limit belongs to an agent."));
+pub(super) struct ClearUsageLimit;
+
+impl command::Command for ClearUsageLimit {
+    const NAME: &'static str = "usage.limit.clear";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/usage/limit/clear";
+    type Path = ();
+    type Input = ClearLimitRequest;
+    type Output = Acknowledged;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        request: ClearLimitRequest,
+    ) -> std::result::Result<Acknowledged, ApiError> {
+        let state = cx.state;
+        if request.harness.trim().is_empty() {
+            return Err(bad_request("A usage limit belongs to an agent."));
+        }
+        state
+            .chat
+            .clear_usage_limit((request.harness.as_str(), request.profile.as_deref()))
+            .map_err(|error| {
+                anyhow!(
+                    "Could not clear {}'s usage limit: {error:#}",
+                    request.harness
+                )
+            })?;
+        Ok(Acknowledged { ok: true })
     }
-    state
-        .chat
-        .clear_usage_limit((request.harness.as_str(), request.profile.as_deref()))
-        .map_err(|error| {
-            anyhow!(
-                "Could not clear {}'s usage limit: {error:#}",
-                request.harness
-            )
-        })?;
-    Ok(Json(json!({ "ok": true })))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ResetRequest {
     profile: Option<String>,
@@ -138,82 +185,117 @@ pub(super) struct ResetRequest {
     attempt: String,
 }
 
-pub(super) async fn reset(
-    State(state): State<AppState>,
-    Json(request): Json<ResetRequest>,
-) -> ApiResult {
-    if request.attempt.trim().is_empty() {
-        return Err(bad_request("A reset needs an attempt key."));
-    }
-    let profile = request.profile.as_deref();
-    let Some(reader) = PLANS.reader("codex", profile) else {
-        return Err(ApiError(
-            StatusCode::NOT_FOUND,
-            "This Codex account isn't signed in on this machine anymore.".into(),
-        ));
-    };
-    let home = reader.home()?;
-    let consumed = local::harness::codex::consume_reset(
-        crate::local::codex::host(),
-        profile,
-        &reader.bin,
-        home.as_deref(),
-        request.credit_id.as_deref(),
-        &request.attempt,
-    )
-    .await;
+pub(super) struct ResetUsage;
 
-    let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
-    PLANS.read(claimed, crate::local::codex::host()).await;
-    state.chat.emit(UiEvent::UsageChanged {});
-
-    let outcome = consumed.map_err(|error| match error {
-        AccountError::Unsupported => ApiError(
-            StatusCode::CONFLICT,
-            match &reader.version {
-                Some(version) => {
-                    format!("Codex {version} can't use resets. Update Codex, then try again.")
-                }
-                None => {
-                    "This version of Codex can't use resets. Update Codex, then try again.".into()
-                }
-            },
-        ),
-        AccountError::Rejected(message) => ApiError(
-            StatusCode::BAD_GATEWAY,
-            format!("Codex couldn't use the reset: {message}"),
-        ),
-        AccountError::Unanswered(message) => ApiError(
-            StatusCode::BAD_GATEWAY,
-            format!("{message} Try again; it won't use a second reset."),
-        ),
-    })?;
-    if matches!(
-        outcome,
-        ResetOutcome::Reset | ResetOutcome::NothingToReset | ResetOutcome::AlreadyRedeemed
-    ) {
-        state.chat.lift_usage_limit(("codex", profile));
-    }
-    Ok(Json(json!({ "outcome": outcome })))
+#[derive(Serialize, schemars::JsonSchema)]
+pub(super) struct UsageReset {
+    outcome: ResetOutcome,
 }
 
-#[derive(Deserialize)]
+impl command::Command for ResetUsage {
+    const NAME: &'static str = "usage.reset";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/usage/reset";
+    type Path = ();
+    type Input = ResetRequest;
+    type Output = UsageReset;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        request: ResetRequest,
+    ) -> std::result::Result<UsageReset, ApiError> {
+        let state = cx.state;
+        if request.attempt.trim().is_empty() {
+            return Err(bad_request("A reset needs an attempt key."));
+        }
+        let profile = request.profile.as_deref();
+        let Some(reader) = PLANS.reader("codex", profile) else {
+            return Err(ApiError(
+                StatusCode::NOT_FOUND,
+                "This Codex account isn't signed in on this machine anymore.".into(),
+            ));
+        };
+        let home = reader.home()?;
+        let consumed = local::harness::codex::consume_reset(
+            crate::local::codex::host(),
+            profile,
+            &reader.bin,
+            home.as_deref(),
+            request.credit_id.as_deref(),
+            &request.attempt,
+        )
+        .await;
+
+        let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
+        PLANS.read(claimed, crate::local::codex::host()).await;
+        state.chat.emit(UiEvent::UsageChanged {});
+
+        let outcome = consumed.map_err(|error| match error {
+            AccountError::Unsupported => ApiError(
+                StatusCode::CONFLICT,
+                match &reader.version {
+                    Some(version) => {
+                        format!("Codex {version} can't use resets. Update Codex, then try again.")
+                    }
+                    None => "This version of Codex can't use resets. Update Codex, then try again."
+                        .into(),
+                },
+            ),
+            AccountError::Rejected(message) => ApiError(
+                StatusCode::BAD_GATEWAY,
+                format!("Codex couldn't use the reset: {message}"),
+            ),
+            AccountError::Unanswered(message) => ApiError(
+                StatusCode::BAD_GATEWAY,
+                format!("{message} Try again; it won't use a second reset."),
+            ),
+        })?;
+        if matches!(
+            outcome,
+            ResetOutcome::Reset | ResetOutcome::NothingToReset | ResetOutcome::AlreadyRedeemed
+        ) {
+            state.chat.lift_usage_limit(("codex", profile));
+        }
+        Ok(UsageReset { outcome })
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AntigravityInvocation {
     payload: Value,
     execution_id: Option<String>,
 }
 
-pub(super) async fn record_antigravity_invocation(
-    Json(invocation): Json<AntigravityInvocation>,
-) -> ApiResult {
-    blocking_api(move || {
-        crate::commands::mcp::record_post_invocation(
-            &Store::open()?,
-            &invocation.payload,
-            invocation.execution_id.as_deref(),
-        )?;
-        Ok(Json(json!({})))
-    })
-    .await
+pub(super) struct RecordAntigravityInvocation;
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(super) struct InvocationRecorded {}
+
+impl command::Command for RecordAntigravityInvocation {
+    const NAME: &'static str = "usage.antigravityInvocation";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/usage/antigravity-invocations";
+    type Path = ();
+    type Input = AntigravityInvocation;
+    type Output = InvocationRecorded;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        invocation: AntigravityInvocation,
+    ) -> std::result::Result<InvocationRecorded, ApiError> {
+        blocking_api(move || {
+            crate::commands::mcp::record_post_invocation(
+                &Store::open()?,
+                &invocation.payload,
+                invocation.execution_id.as_deref(),
+            )?;
+            Ok(InvocationRecorded {})
+        })
+        .await
+    }
 }

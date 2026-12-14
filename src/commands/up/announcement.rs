@@ -1,12 +1,11 @@
 use std::time::Duration;
 
-use axum::Json;
+use axum::http::Method;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use super::model_feed::{known_item, Day};
 use super::public_feed::PublicFeed;
-use super::{bad_request, ApiResult};
+use super::{bad_request, command, Acknowledged, ApiError};
 use account::telemetry::{bounded_label, LABEL_CHARS};
 use store::Store;
 
@@ -24,24 +23,26 @@ struct Feed {
     announcement: Option<Announcement>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "AnnouncementWire")]
-struct Announcement {
+pub(super) struct Announcement {
     id: String,
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     link: Option<Link>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<String>")]
     until: Option<Day>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 struct AnnouncementWire {
     id: String,
     message: String,
     #[serde(default, deserialize_with = "known_item")]
     link: Option<Link>,
     #[serde(default, deserialize_with = "known_item")]
+    #[schemars(with = "Option<String>")]
     until: Option<Day>,
 }
 
@@ -64,14 +65,14 @@ impl TryFrom<AnnouncementWire> for Announcement {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "LinkWire")]
 struct Link {
     label: String,
     url: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 struct LinkWire {
     label: String,
     url: String,
@@ -100,26 +101,65 @@ pub(super) fn spawn_refresh() {
     FEED.spawn_refresh::<Feed, _, _>(|| async {});
 }
 
-pub(super) async fn announcement() -> ApiResult {
-    let shown = match FEED.read::<Feed>()?.announcement {
-        Some(live) if !Store::open()?.announcement_dismissed(&live.id)? => Some(live),
-        _ => None,
-    };
-    Ok(Json(json!({ "announcement": shown })))
+pub(super) struct GetAnnouncement;
+
+#[derive(Serialize, schemars::JsonSchema)]
+pub(super) struct AnnouncementView {
+    announcement: Option<Announcement>,
 }
 
-#[derive(Deserialize)]
+impl command::Command for GetAnnouncement {
+    const NAME: &'static str = "announcement.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/announcement";
+    type Path = ();
+    type Input = ();
+    type Output = AnnouncementView;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<AnnouncementView, ApiError> {
+        let shown = match FEED.read::<Feed>()?.announcement {
+            Some(live) if !Store::open()?.announcement_dismissed(&live.id)? => Some(live),
+            _ => None,
+        };
+        Ok(AnnouncementView {
+            announcement: shown,
+        })
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub(super) struct DismissReq {
     id: String,
 }
 
-pub(super) async fn dismiss_announcement(Json(req): Json<DismissReq>) -> ApiResult {
-    let id = bounded_label(&req.id).ok_or_else(|| {
-        bad_request(format!(
-            "{:?} is not an announcement id: use 1 to {LABEL_CHARS} characters.",
-            req.id
-        ))
-    })?;
-    Store::open()?.dismiss_announcement(id)?;
-    Ok(Json(json!({ "ok": true })))
+pub(super) struct DismissAnnouncement;
+
+impl command::Command for DismissAnnouncement {
+    const NAME: &'static str = "announcement.dismiss";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/announcement/dismiss";
+    type Path = ();
+    type Input = DismissReq;
+    type Output = Acknowledged;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: DismissReq,
+    ) -> std::result::Result<Acknowledged, ApiError> {
+        let id = bounded_label(&req.id).ok_or_else(|| {
+            bad_request(format!(
+                "{:?} is not an announcement id: use 1 to {LABEL_CHARS} characters.",
+                req.id
+            ))
+        })?;
+        Store::open()?.dismiss_announcement(id)?;
+        Ok(Acknowledged { ok: true })
+    }
 }

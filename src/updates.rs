@@ -842,12 +842,13 @@ pub fn periodic_check_interval() -> Duration {
     Duration::from_secs(minutes * 60)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
     pub current: String,
     pub latest: Option<String>,
     pub latest_tag: Option<String>,
+    #[schemars(extend("enum" = ["installer", "app-bundle", "appimage", "portable", "cargo", "homebrew", "nix", "unknown"]))]
     pub channel: &'static str,
     pub release_channel: ReleaseChannel,
     pub release_channels_available: bool,

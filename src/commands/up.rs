@@ -1056,7 +1056,6 @@ fn router(
     let app = Router::new()
         .route("/api/search", get(search::search))
         .route("/api/file-manager", get(file_manager))
-        .route("/api/onboarding/complete", post(complete_onboarding))
         .route("/api/project-path/status", get(project_path_status))
         .route("/api/project-path/pick", post(pick_project_folder))
         .route("/api/git/install", post(install_git))
@@ -1227,57 +1226,7 @@ fn router(
             get(vercel_settings).post(set_vercel),
         )
         .route("/api/settings/vercel/scopes", post(vercel_scopes_route))
-        .route("/api/settings/env", get(env_settings).post(set_env_var))
-        .route(
-            "/api/settings/env/{key}",
-            axum::routing::delete(delete_env_var),
-        )
-        .route(
-            "/api/settings/data-dir",
-            get(data_dir_settings).post(set_data_dir),
-        )
-        .route("/api/settings/data-dir/validate", post(validate_data_dir))
         .route("/api/settings/data-dir/move", post(move_data_dir))
-        .route(
-            "/api/settings/git",
-            get(git_settings).post(set_git_settings),
-        )
-        .route(
-            "/api/settings/projects",
-            get(project_defaults).post(set_project_defaults),
-        )
-        .route(
-            "/api/settings/telemetry",
-            get(telemetry_settings).post(set_telemetry_settings),
-        )
-        .route(
-            "/api/settings/bug-reports",
-            get(bug_report_settings).post(set_bug_report_settings),
-        )
-        .route("/api/telemetry/event", post(record_ui_event))
-        .route("/api/telemetry/locale", post(set_dashboard_locale))
-        .route(
-            "/api/settings/profile",
-            get(profile_settings).post(set_profile_settings),
-        )
-        .route("/api/update", get(update_status))
-        .route("/api/update/notes", get(update_notes))
-        .route("/api/update/apply", post(apply_update))
-        .route("/api/update/restart", post(restart_after_update))
-        .route("/api/update/auto", post(set_auto_update))
-        .route("/api/update/channel", post(set_update_channel))
-        .route("/api/update/install-cli", post(install_cli))
-        .route("/api/settings/ui-state", get(ui_state).post(set_ui_state))
-        .route("/api/settings/network", get(network::public_network))
-        .route("/api/announcement", get(announcement::announcement))
-        .route(
-            "/api/announcement/dismiss",
-            post(announcement::dismiss_announcement),
-        )
-        .route(
-            "/api/projects/{id}/ui-state",
-            get(project_ui_state).post(set_project_ui_state),
-        )
         .route(
             "/api/settings/ssh",
             get(ssh_settings).post(save_ssh_settings),
@@ -1344,36 +1293,16 @@ fn router(
         .route("/api/settings/compute/default", post(set_compute_default))
         .route("/api/settings/local", get(local_machine_settings))
         .route("/api/settings/openresearch", get(openresearch_settings))
-        .route("/api/account/openresearch", get(openresearch_account))
-        .route(
-            "/api/settings/openresearch/logout",
-            post(openresearch_logout),
-        )
         .route("/api/settings/openresearch/login", get(openresearch_login))
         .route("/api/settings/alphaxiv/login", get(alphaxiv_login))
-        .route("/api/alphaxiv/me", get(alphaxiv_me))
-        .route("/api/alphaxiv/folders", get(alphaxiv_folders))
-        .route("/api/alphaxiv/papers", get(alphaxiv_papers))
         .route("/api/settings/commands/run", get(run_settings_command))
         .route(
             "/api/settings/openresearch/ssh-key",
             post(add_openresearch_ssh_key),
         )
         .route(
-            "/api/settings/lit-sources",
-            get(lit_sources_settings).post(set_lit_sources_settings),
-        )
-        .route(
             "/api/settings/lit-sources/effective",
             get(effective_lit_sources),
-        )
-        .route("/api/usage", get(usage::usage))
-        .route("/api/usage/refresh", post(usage::refresh))
-        .route("/api/usage/reset", post(usage::reset))
-        .route("/api/usage/limit/clear", post(usage::clear_limit))
-        .route(
-            "/api/usage/antigravity-invocations",
-            post(usage::record_antigravity_invocation),
         )
         .route(
             "/api/harnesses/{id}/install",
@@ -1792,7 +1721,7 @@ async fn file_manager(
     Json(json!({ "os": std::env::consts::OS, "name": name }))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct CompleteOnboardingReq {
     profile: Option<String>,
@@ -1856,88 +1785,108 @@ fn normalize_research_profile(
     })
 }
 
-async fn complete_onboarding(
-    State(state): State<AppState>,
-    Json(req): Json<CompleteOnboardingReq>,
-) -> ApiResult {
-    reject_if_moving(&state)?;
-    if !local::harness::is_chat_harness(&req.harness) {
-        return Err(bad_request(format!("unknown agent: {}", req.harness)));
-    }
-    let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
-    let permission_mode = nonempty(req.permission_mode);
-    if permission_mode
-        .as_deref()
-        .is_some_and(|mode| local::harness::permission_mode_for(&req.harness, mode).is_none())
-    {
-        return Err(bad_request(
-            "invalid permission mode for the selected agent",
-        ));
-    }
-    if let Some(profile) = &req.profile {
-        local::agent_profiles::home(profile, &req.harness).map_err(bad_request)?;
-    }
-    let model = selected_chat_model(
-        &state,
-        &req.harness,
-        req.profile.as_deref(),
-        req.model.as_deref(),
-    )
-    .await
-    .map_err(bad_request)?;
-    let selection = local::demo::DemoSelection {
-        profile: req.profile,
-        harness: req.harness,
-        model,
-        permission_mode,
-        reasoning_level: nonempty(req.reasoning_level),
-    };
-    let profile = (!req.research_areas.is_empty())
-        .then(|| {
-            normalize_research_profile(
-                req.research_areas,
-                req.other_area,
-                req.background,
-                req.papers,
-            )
+struct CompleteOnboarding;
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct OnboardingCompletion {
+    project: Value,
+    selection: local::demo::DemoSelection,
+}
+
+impl command::Command for CompleteOnboarding {
+    const NAME: &'static str = "onboarding.complete";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/onboarding/complete";
+    type Path = ();
+    type Input = CompleteOnboardingReq;
+    type Output = OnboardingCompletion;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        req: CompleteOnboardingReq,
+    ) -> std::result::Result<OnboardingCompletion, ApiError> {
+        let state = cx.state;
+        reject_if_moving(&state)?;
+        if !local::harness::is_chat_harness(&req.harness) {
+            return Err(bad_request(format!("unknown agent: {}", req.harness)));
+        }
+        let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
+        let permission_mode = nonempty(req.permission_mode);
+        if permission_mode
+            .as_deref()
+            .is_some_and(|mode| local::harness::permission_mode_for(&req.harness, mode).is_none())
+        {
+            return Err(bad_request(
+                "invalid permission mode for the selected agent",
+            ));
+        }
+        if let Some(profile) = &req.profile {
+            local::agent_profiles::home(profile, &req.harness).map_err(bad_request)?;
+        }
+        let model = selected_chat_model(
+            &state,
+            &req.harness,
+            req.profile.as_deref(),
+            req.model.as_deref(),
+        )
+        .await
+        .map_err(bad_request)?;
+        let selection = local::demo::DemoSelection {
+            profile: req.profile,
+            harness: req.harness,
+            model,
+            permission_mode,
+            reasoning_level: nonempty(req.reasoning_level),
+        };
+        let profile = (!req.research_areas.is_empty())
+            .then(|| {
+                normalize_research_profile(
+                    req.research_areas,
+                    req.other_area,
+                    req.background,
+                    req.papers,
+                )
+            })
+            .transpose()?;
+        let profile_for_event = profile.clone();
+        let completion = tokio::task::spawn_blocking(move || -> Result<_> {
+            if let Some(profile) = profile {
+                let _ = system::settings::set_profile(profile);
+            }
+            let completion = local::demo::complete_onboarding(selection)?;
+            let store = Store::open()?;
+            store.update_ui_state(&UiStateChanges {
+                preferred_agent: Some(serde_json::to_value(StoredAgentSelection {
+                    profile: completion.selection.profile.clone(),
+                    harness: completion.selection.harness.clone(),
+                    model: completion.selection.model.clone(),
+                    service_tier: None,
+                    permission_mode: preferred_permission_mode(
+                        &completion.selection.harness,
+                        completion.selection.permission_mode.clone(),
+                    ),
+                    reasoning_level: completion.selection.reasoning_level.clone(),
+                })?),
+                onboarding_completed: Some(true),
+                ..Default::default()
+            })?;
+            Ok(completion)
         })
-        .transpose()?;
-    let profile_for_event = profile.clone();
-    let completion = tokio::task::spawn_blocking(move || -> Result<_> {
-        if let Some(profile) = profile {
-            let _ = system::settings::set_profile(profile);
+        .await
+        .map_err(|e| ApiError::from(anyhow!("demo seed task failed: {e}")))??;
+        if completion.newly_created {
+            account::telemetry::capture_onboarding_completed();
+            if let Some(profile) = &profile_for_event {
+                account::telemetry::capture_onboarding_research_profile(profile);
+            }
         }
-        let completion = local::demo::complete_onboarding(selection)?;
-        let store = Store::open()?;
-        store.update_ui_state(&UiStateChanges {
-            preferred_agent: Some(serde_json::to_value(StoredAgentSelection {
-                profile: completion.selection.profile.clone(),
-                harness: completion.selection.harness.clone(),
-                model: completion.selection.model.clone(),
-                service_tier: None,
-                permission_mode: preferred_permission_mode(
-                    &completion.selection.harness,
-                    completion.selection.permission_mode.clone(),
-                ),
-                reasoning_level: completion.selection.reasoning_level.clone(),
-            })?),
-            onboarding_completed: Some(true),
-            ..Default::default()
-        })?;
-        Ok(completion)
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("demo seed task failed: {e}")))??;
-    if completion.newly_created {
-        account::telemetry::capture_onboarding_completed();
-        if let Some(profile) = &profile_for_event {
-            account::telemetry::capture_onboarding_research_profile(profile);
-        }
+        Ok(OnboardingCompletion {
+            project: project_json(&completion.project),
+            selection: completion.selection,
+        })
     }
-    Ok(Json(json!({
-        "project": project_json(&completion.project),
-        "selection": completion.selection,
-    })))
 }
 
 #[derive(Deserialize)]
@@ -6303,47 +6252,83 @@ fn spawn_claude_auth_monitor(
     });
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct EnvQuery {
     project_id: Option<String>,
 }
 
-fn env_settings_json(project_id: Option<&str>) -> Result<Value> {
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct EnvVarView {
+    key: String,
+    masked_value: String,
+    value: Option<String>,
+    description: Option<String>,
+    in_process_env: bool,
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct EnvSettings {
+    vars: Vec<EnvVarView>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_vars: Option<Vec<EnvVarView>>,
+}
+
+fn env_settings_json(project_id: Option<&str>) -> Result<EnvSettings> {
     let store = Store::open()?;
     let descriptions = store.env_descriptions()?;
     let row = |key: &str, value: &str, description: Option<&String>| {
         let plain = crate::local::trackio::plain_value(key, value);
-        json!({
-            "key": key,
-            "maskedValue": mask_token(plain.as_deref().unwrap_or(value)),
-            "value": plain,
-            "description": description,
-            "inProcessEnv": std::env::var_os(key).is_some(),
-        })
+        EnvVarView {
+            key: key.to_owned(),
+            masked_value: mask_token(plain.as_deref().unwrap_or(value)),
+            value: plain,
+            description: description.cloned(),
+            in_process_env: std::env::var_os(key).is_some(),
+        }
     };
-    let vars: Vec<Value> = crate::config::list_synced_env()
+    let vars = crate::config::list_synced_env()
         .iter()
         .map(|(key, value)| row(key, value, descriptions.get(key)))
         .collect();
-    let mut body = json!({ "vars": vars });
-    if let Some(project_id) = project_id {
-        body["projectVars"] = store
-            .project_env(project_id)?
-            .iter()
-            .map(|var| row(&var.key, &var.value, var.description.as_ref()))
-            .collect();
+    let project_vars = match project_id {
+        Some(project_id) => Some(
+            store
+                .project_env(project_id)?
+                .iter()
+                .map(|var| row(&var.key, &var.value, var.description.as_ref()))
+                .collect(),
+        ),
+        None => None,
+    };
+    Ok(EnvSettings { vars, project_vars })
+}
+
+struct GetEnvSettings;
+
+impl command::Command for GetEnvSettings {
+    const NAME: &'static str = "settings.env.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/env";
+    type Path = ();
+    type Input = EnvQuery;
+    type Output = EnvSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        scope: EnvQuery,
+    ) -> std::result::Result<EnvSettings, ApiError> {
+        tokio::task::spawn_blocking(move || Ok(env_settings_json(scope.project_id.as_deref())?))
+            .await
+            .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))?
     }
-    Ok(body)
 }
 
-async fn env_settings(Query(scope): Query<EnvQuery>) -> ApiResult {
-    tokio::task::spawn_blocking(move || Ok(Json(env_settings_json(scope.project_id.as_deref())?)))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))?
-}
-
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct SetEnvVarReq {
     key: String,
@@ -6369,102 +6354,164 @@ pub(super) fn env_key_error(key: &str) -> Option<String> {
     })
 }
 
-async fn set_env_var(State(state): State<AppState>, Json(req): Json<SetEnvVarReq>) -> ApiResult {
-    let key = req.key.trim().to_string();
-    if let Some(error) = env_key_error(&key) {
-        return Err(bad_request(error));
-    }
-    let value = req.value.map(|value| value.trim().to_string());
-    if value.as_deref() == Some("") {
-        return Err(bad_request("value is required"));
-    }
-    if value.is_none() && req.description.is_none() {
-        return Err(bad_request("give a value, a description, or both"));
-    }
+struct SetEnvVar;
 
-    let rechecks = req.project_id.is_none() && value.is_some();
-    let response = tokio::task::spawn_blocking(move || -> ApiResult {
-        let store = Store::open()?;
-        let project = req.project_id.as_deref();
-        if let Some(project) = project {
-            local::resolve::resolve_project(&store, project)?;
+impl command::Command for SetEnvVar {
+    const NAME: &'static str = "settings.env.set";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/env";
+    type Path = ();
+    type Input = SetEnvVarReq;
+    type Output = EnvSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        req: SetEnvVarReq,
+    ) -> std::result::Result<EnvSettings, ApiError> {
+        let state = cx.state;
+        let key = req.key.trim().to_string();
+        if let Some(error) = env_key_error(&key) {
+            return Err(bad_request(error));
         }
-        let saved = match project {
-            Some(project) => store.project_env(project)?.iter().any(|var| var.key == key),
-            None => crate::config::synced_env_var(&key).is_some(),
-        };
-        if value.is_none() && !saved {
-            return Err(bad_request(format!("{key} has no value to describe yet")));
+        let value = req.value.map(|value| value.trim().to_string());
+        if value.as_deref() == Some("") {
+            return Err(bad_request("value is required"));
         }
-        if let Some(value) = &value {
-            match project {
-                Some(project) => store.set_project_env(project, &key, value)?,
-                None => crate::config::write_synced_env_var(&key, value)?,
-            }
+        if value.is_none() && req.description.is_none() {
+            return Err(bad_request("give a value, a description, or both"));
         }
-        if let Some(description) = &req.description {
-            store.describe_env(project, &key, description, false)?;
+
+        let rechecks = req.project_id.is_none() && value.is_some();
+        let response =
+            tokio::task::spawn_blocking(move || -> std::result::Result<EnvSettings, ApiError> {
+                let store = Store::open()?;
+                let project = req.project_id.as_deref();
+                if let Some(project) = project {
+                    local::resolve::resolve_project(&store, project)?;
+                }
+                let saved = match project {
+                    Some(project) => store.project_env(project)?.iter().any(|var| var.key == key),
+                    None => crate::config::synced_env_var(&key).is_some(),
+                };
+                if value.is_none() && !saved {
+                    return Err(bad_request(format!("{key} has no value to describe yet")));
+                }
+                if let Some(value) = &value {
+                    match project {
+                        Some(project) => store.set_project_env(project, &key, value)?,
+                        None => crate::config::write_synced_env_var(&key, value)?,
+                    }
+                }
+                if let Some(description) = &req.description {
+                    store.describe_env(project, &key, description, false)?;
+                }
+                Ok(env_settings_json(project)?)
+            })
+            .await
+            .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
+        if rechecks {
+            recheck_opencode(&state).await;
         }
-        Ok(Json(env_settings_json(project)?))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
-    if rechecks {
-        recheck_opencode(&state).await;
+        Ok(response)
     }
-    Ok(response)
 }
 
-async fn delete_env_var(
-    State(state): State<AppState>,
-    Path(key): Path<String>,
-    Query(scope): Query<EnvQuery>,
-) -> ApiResult {
-    if !valid_env_key(&key) {
-        return Err(bad_request("invalid key"));
-    }
+struct DeleteEnvVar;
 
-    let rechecks = scope.project_id.is_none();
-    let response = tokio::task::spawn_blocking(move || -> ApiResult {
-        let store = Store::open()?;
-        let project = scope.project_id.as_deref();
-        match project {
-            Some(project) => store.delete_project_env(project, &key)?,
-            None => {
-                crate::config::remove_synced_env_var(&key)?;
-                store.describe_env(None, &key, "", false)?;
-            }
-        }
-        Ok(Json(env_settings_json(project)?))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
-    if rechecks {
-        recheck_opencode(&state).await;
-    }
-    Ok(response)
+#[derive(Deserialize, schemars::JsonSchema)]
+struct EnvVarKey {
+    key: String,
 }
 
-fn data_dir_json() -> Value {
+impl command::Command for DeleteEnvVar {
+    const NAME: &'static str = "settings.env.delete";
+    const METHOD: Option<Method> = Some(Method::DELETE);
+    const PATH: &'static str = "/api/settings/env/{key}";
+    type Path = EnvVarKey;
+    type Input = EnvQuery;
+    type Output = EnvSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        EnvVarKey { key }: EnvVarKey,
+        scope: EnvQuery,
+    ) -> std::result::Result<EnvSettings, ApiError> {
+        let state = cx.state;
+        if !valid_env_key(&key) {
+            return Err(bad_request("invalid key"));
+        }
+
+        let rechecks = scope.project_id.is_none();
+        let response =
+            tokio::task::spawn_blocking(move || -> std::result::Result<EnvSettings, ApiError> {
+                let store = Store::open()?;
+                let project = scope.project_id.as_deref();
+                match project {
+                    Some(project) => store.delete_project_env(project, &key)?,
+                    None => {
+                        crate::config::remove_synced_env_var(&key)?;
+                        store.describe_env(None, &key, "", false)?;
+                    }
+                }
+                Ok(env_settings_json(project)?)
+            })
+            .await
+            .map_err(|e| ApiError::from(anyhow!("env task failed: {e}")))??;
+        if rechecks {
+            recheck_opencode(&state).await;
+        }
+        Ok(response)
+    }
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct DataDirSettings {
+    current: String,
+    default_path: String,
+    is_default: bool,
+    source: system::data_dir::DataDirSource,
+}
+
+fn data_dir_json() -> DataDirSettings {
     use system::data_dir::DataDirSource;
     let current = system::data_dir::data_dir();
     let default = system::data_dir::default_data_dir();
     let source = system::data_dir::data_dir_source();
-    json!({
-        "current": current.to_string_lossy(),
-        "defaultPath": default.to_string_lossy(),
-        "isDefault": matches!(source, DataDirSource::Xdg | DataDirSource::Default),
-        "source": source,
-    })
+    DataDirSettings {
+        current: current.to_string_lossy().into_owned(),
+        default_path: default.to_string_lossy().into_owned(),
+        is_default: matches!(source, DataDirSource::Xdg | DataDirSource::Default),
+        source,
+    }
 }
 
-async fn data_dir_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| Ok(Json(data_dir_json())))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("data-dir task failed: {e}")))?
+struct GetDataDir;
+
+impl command::Command for GetDataDir {
+    const NAME: &'static str = "settings.dataDir.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/data-dir";
+    type Path = ();
+    type Input = ();
+    type Output = DataDirSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<DataDirSettings, ApiError> {
+        tokio::task::spawn_blocking(data_dir_json)
+            .await
+            .map_err(|e| ApiError::from(anyhow!("data-dir task failed: {e}")))
+    }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 struct DataDirReq {
     path: String,
 }
@@ -6481,64 +6528,115 @@ fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
     Ok(())
 }
 
-async fn validate_data_dir(Json(req): Json<DataDirReq>) -> ApiResult {
-    use crate::local::datadir::TargetIntent;
-    let path = req.path.trim().to_string();
-    if path.is_empty() {
-        return Err(bad_request("path is required"));
-    }
-    tokio::task::spawn_blocking(move || {
-        match crate::local::datadir::validate_target(
-            std::path::Path::new(&path),
-            TargetIntent::Move,
-        ) {
-            Ok(report) => Ok(Json(json!({
-                "ok": true,
-                "treeBytes": report.tree_bytes,
-                "freeBytes": report.free_bytes,
-                "sameFilesystem": report.same_filesystem,
-            }))),
-            Err(e) => Ok(Json(json!({ "ok": false, "error": e.to_string() }))),
-        }
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("validate task failed: {e}")))?
+struct ValidateDataDir;
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+enum DataDirValidation {
+    Ready {
+        ok: bool,
+        tree_bytes: u64,
+        free_bytes: Option<u64>,
+        same_filesystem: bool,
+    },
+    Refused {
+        ok: bool,
+        error: String,
+    },
 }
 
-async fn set_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>) -> ApiResult {
-    use crate::local::datadir::TargetIntent;
-    reject_if_moving(&state)?;
-    ensure_not_env_forced()?;
-    let path = req.path.trim().to_string();
-    if path.is_empty() {
-        return Err(bad_request("path is required"));
+impl command::Command for ValidateDataDir {
+    const NAME: &'static str = "settings.dataDir.validate";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/data-dir/validate";
+    type Path = ();
+    type Input = DataDirReq;
+    type Output = DataDirValidation;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: DataDirReq,
+    ) -> std::result::Result<DataDirValidation, ApiError> {
+        use crate::local::datadir::TargetIntent;
+        let path = req.path.trim().to_string();
+        if path.is_empty() {
+            return Err(bad_request("path is required"));
+        }
+        tokio::task::spawn_blocking(move || {
+            match crate::local::datadir::validate_target(
+                std::path::Path::new(&path),
+                TargetIntent::Move,
+            ) {
+                Ok(report) => DataDirValidation::Ready {
+                    ok: true,
+                    tree_bytes: report.tree_bytes,
+                    free_bytes: report.free_bytes,
+                    same_filesystem: report.same_filesystem,
+                },
+                Err(e) => DataDirValidation::Refused {
+                    ok: false,
+                    error: e.to_string(),
+                },
+            }
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("validate task failed: {e}")))
     }
-    let validate_path = path.clone();
-    tokio::task::spawn_blocking(move || {
-        crate::local::datadir::validate_target(
-            std::path::Path::new(&validate_path),
-            TargetIntent::Set,
-        )
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("validate task failed: {e}")))?
-    .map_err(bad_request)?;
+}
 
-    let lock_path = std::path::PathBuf::from(&path);
-    let next_lock = tokio::task::spawn_blocking(move || DashboardLock::acquire(&lock_path))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("dashboard lock task failed: {e}")))?
-        .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
+struct SetDataDir;
 
-    state.chat.shutdown_harnesses().await;
-    tokio::task::spawn_blocking(move || crate::config::set_settings_data_dir(Some(path)))
+impl command::Command for SetDataDir {
+    const NAME: &'static str = "settings.dataDir.set";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/data-dir";
+    type Path = ();
+    type Input = DataDirReq;
+    type Output = DataDirSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        req: DataDirReq,
+    ) -> std::result::Result<DataDirSettings, ApiError> {
+        let state = cx.state;
+        use crate::local::datadir::TargetIntent;
+        reject_if_moving(&state)?;
+        ensure_not_env_forced()?;
+        let path = req.path.trim().to_string();
+        if path.is_empty() {
+            return Err(bad_request("path is required"));
+        }
+        let validate_path = path.clone();
+        tokio::task::spawn_blocking(move || {
+            crate::local::datadir::validate_target(
+                std::path::Path::new(&validate_path),
+                TargetIntent::Set,
+            )
+        })
         .await
-        .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
-    state.dashboard_locks.lock().unwrap().push(next_lock);
-    state.chat.shutdown_harnesses().await;
-    state.reopen.store(true, Ordering::SeqCst);
-    state.restart.notify_one();
-    Ok(Json(data_dir_json()))
+        .map_err(|e| ApiError::from(anyhow!("validate task failed: {e}")))?
+        .map_err(bad_request)?;
+
+        let lock_path = std::path::PathBuf::from(&path);
+        let next_lock = tokio::task::spawn_blocking(move || DashboardLock::acquire(&lock_path))
+            .await
+            .map_err(|e| ApiError::from(anyhow!("dashboard lock task failed: {e}")))?
+            .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
+
+        state.chat.shutdown_harnesses().await;
+        tokio::task::spawn_blocking(move || crate::config::set_settings_data_dir(Some(path)))
+            .await
+            .map_err(|e| ApiError::from(anyhow!("settings task failed: {e}")))??;
+        state.dashboard_locks.lock().unwrap().push(next_lock);
+        state.chat.shutdown_harnesses().await;
+        state.reopen.store(true, Ordering::SeqCst);
+        state.restart.notify_one();
+        Ok(data_dir_json())
+    }
 }
 
 async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>) -> Response {
@@ -6822,30 +6920,65 @@ fn git_out(args: &[&str]) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-fn git_settings_json(github_status: local::github::Status) -> Value {
-    json!({
-        "gitVersion": git_out(&["--version"]),
-        "userName": git_out(&["config", "--global", "user.name"]),
-        "userEmail": git_out(&["config", "--global", "user.email"]),
-        "ghInstalled": github_status.installed,
-        "githubAuthenticated": github_status.authenticated,
-    })
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct GitSettings {
+    git_version: Option<String>,
+    user_name: Option<String>,
+    user_email: Option<String>,
+    gh_installed: bool,
+    github_authenticated: bool,
 }
 
-fn project_defaults_json(github_status: local::github::Status) -> Value {
-    json!({
-        "githubForNewProjects": crate::config::github_for_new_projects(),
-        "githubDefaultPromptSeen": crate::config::github_default_prompt_seen(),
-        "ghInstalled": github_status.installed,
-        "githubAuthenticated": github_status.authenticated,
-    })
+fn git_settings_json(github_status: local::github::Status) -> GitSettings {
+    GitSettings {
+        git_version: git_out(&["--version"]),
+        user_name: git_out(&["config", "--global", "user.name"]),
+        user_email: git_out(&["config", "--global", "user.email"]),
+        gh_installed: github_status.installed,
+        github_authenticated: github_status.authenticated,
+    }
 }
 
-async fn project_defaults() -> ApiResult {
-    Ok(Json(project_defaults_json(local::github::status().await)))
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct ProjectDefaultsSettings {
+    github_for_new_projects: bool,
+    github_default_prompt_seen: bool,
+    gh_installed: bool,
+    github_authenticated: bool,
 }
 
-#[derive(Deserialize)]
+fn project_defaults_json(github_status: local::github::Status) -> ProjectDefaultsSettings {
+    ProjectDefaultsSettings {
+        github_for_new_projects: crate::config::github_for_new_projects(),
+        github_default_prompt_seen: crate::config::github_default_prompt_seen(),
+        gh_installed: github_status.installed,
+        github_authenticated: github_status.authenticated,
+    }
+}
+
+struct GetProjectDefaults;
+
+impl command::Command for GetProjectDefaults {
+    const NAME: &'static str = "settings.projects.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/projects";
+    type Path = ();
+    type Input = ();
+    type Output = ProjectDefaultsSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<ProjectDefaultsSettings, ApiError> {
+        Ok(project_defaults_json(local::github::status().await))
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct SetProjectDefaultsReq {
     github_for_new_projects: bool,
@@ -6853,83 +6986,161 @@ struct SetProjectDefaultsReq {
     github_default_prompt_seen: Option<bool>,
 }
 
-async fn set_project_defaults(Json(req): Json<SetProjectDefaultsReq>) -> ApiResult {
-    let github_status = local::github::status().await;
-    if req.github_for_new_projects && !github_status.authenticated {
-        return Err(bad_request(
-            "Connect GitHub before enabling it by default for new projects.",
-        ));
+struct SetProjectDefaults;
+
+impl command::Command for SetProjectDefaults {
+    const NAME: &'static str = "settings.projects.set";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/projects";
+    type Path = ();
+    type Input = SetProjectDefaultsReq;
+    type Output = ProjectDefaultsSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: SetProjectDefaultsReq,
+    ) -> std::result::Result<ProjectDefaultsSettings, ApiError> {
+        let github_status = local::github::status().await;
+        if req.github_for_new_projects && !github_status.authenticated {
+            return Err(bad_request(
+                "Connect GitHub before enabling it by default for new projects.",
+            ));
+        }
+        crate::config::set_github_for_new_projects(req.github_for_new_projects)?;
+        if let Some(seen) = req.github_default_prompt_seen {
+            crate::config::set_github_default_prompt_seen(seen)?;
+        }
+        Ok(project_defaults_json(github_status))
     }
-    crate::config::set_github_for_new_projects(req.github_for_new_projects)?;
-    if let Some(seen) = req.github_default_prompt_seen {
-        crate::config::set_github_default_prompt_seen(seen)?;
-    }
-    Ok(Json(project_defaults_json(github_status)))
 }
 
-async fn git_settings() -> ApiResult {
-    let github_status = local::github::status().await;
-    tokio::task::spawn_blocking(move || Ok(Json(git_settings_json(github_status))))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("git task failed: {e}")))?
+struct GetGitSettings;
+
+impl command::Command for GetGitSettings {
+    const NAME: &'static str = "settings.git.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/git";
+    type Path = ();
+    type Input = ();
+    type Output = GitSettings;
+    type Error = ApiError;
+
+    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<GitSettings, ApiError> {
+        let github_status = local::github::status().await;
+        tokio::task::spawn_blocking(move || git_settings_json(github_status))
+            .await
+            .map_err(|e| ApiError::from(anyhow!("git task failed: {e}")))
+    }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct SetGitSettingsReq {
     user_name: Option<String>,
     user_email: Option<String>,
 }
 
-async fn set_git_settings(Json(req): Json<SetGitSettingsReq>) -> ApiResult {
-    let name = req.user_name.map(|s| s.trim().to_string());
-    let email = req.user_email.map(|s| s.trim().to_string());
-    if name.as_deref().is_none_or(str::is_empty) && email.as_deref().is_none_or(str::is_empty) {
-        return Err(bad_request(
-            "nothing to update: pass userName and/or userEmail",
-        ));
-    }
-    let github_status = local::github::status().await;
-    tokio::task::spawn_blocking(move || {
-        for (key, value) in [("user.name", name), ("user.email", email)] {
-            if let Some(v) = value.filter(|v| !v.is_empty()) {
-                let ok = local::git::git_command()
-                    .args(["config", "--global", key, &v])
-                    .status()
-                    .map(|s| s.success())
-                    .unwrap_or(false);
-                if !ok {
-                    return Err(bad_request(format!("git config --global {key} failed")));
+struct SetGitSettings;
+
+impl command::Command for SetGitSettings {
+    const NAME: &'static str = "settings.git.set";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/git";
+    type Path = ();
+    type Input = SetGitSettingsReq;
+    type Output = GitSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: SetGitSettingsReq,
+    ) -> std::result::Result<GitSettings, ApiError> {
+        let name = req.user_name.map(|s| s.trim().to_string());
+        let email = req.user_email.map(|s| s.trim().to_string());
+        if name.as_deref().is_none_or(str::is_empty) && email.as_deref().is_none_or(str::is_empty) {
+            return Err(bad_request(
+                "nothing to update: pass userName and/or userEmail",
+            ));
+        }
+        let github_status = local::github::status().await;
+        tokio::task::spawn_blocking(move || {
+            for (key, value) in [("user.name", name), ("user.email", email)] {
+                if let Some(v) = value.filter(|v| !v.is_empty()) {
+                    let ok = local::git::git_command()
+                        .args(["config", "--global", key, &v])
+                        .status()
+                        .map(|s| s.success())
+                        .unwrap_or(false);
+                    if !ok {
+                        return Err(bad_request(format!("git config --global {key} failed")));
+                    }
                 }
             }
-        }
-        Ok(Json(git_settings_json(github_status)))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("git task failed: {e}")))?
-}
-
-fn telemetry_settings_json() -> Value {
-    let preference_enabled = account::telemetry::preference_enabled();
-    match account::telemetry::effective_disabled_reason() {
-        None => {
-            json!({ "enabled": true, "preferenceEnabled": preference_enabled, "locked": false, "reason": null })
-        }
-        Some(r) => {
-            let reason = r.as_str();
-            let locked = !matches!(r, account::telemetry::DisabledReason::Persisted);
-            json!({ "enabled": false, "preferenceEnabled": preference_enabled, "locked": locked, "reason": reason })
-        }
+            Ok(git_settings_json(github_status))
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("git task failed: {e}")))?
     }
 }
 
-async fn telemetry_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| Ok(Json(telemetry_settings_json())))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("telemetry task failed: {e}")))?
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct Acknowledged {
+    pub(super) ok: bool,
 }
 
-#[derive(Deserialize)]
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct TelemetrySettings {
+    enabled: bool,
+    preference_enabled: bool,
+    locked: bool,
+    reason: Option<&'static str>,
+}
+
+fn telemetry_settings_json() -> TelemetrySettings {
+    let preference_enabled = account::telemetry::preference_enabled();
+    match account::telemetry::effective_disabled_reason() {
+        None => TelemetrySettings {
+            enabled: true,
+            preference_enabled,
+            locked: false,
+            reason: None,
+        },
+        Some(r) => TelemetrySettings {
+            enabled: false,
+            preference_enabled,
+            locked: !matches!(r, account::telemetry::DisabledReason::Persisted),
+            reason: Some(r.as_str()),
+        },
+    }
+}
+
+struct GetTelemetrySettings;
+
+impl command::Command for GetTelemetrySettings {
+    const NAME: &'static str = "settings.telemetry.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/telemetry";
+    type Path = ();
+    type Input = ();
+    type Output = TelemetrySettings;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<TelemetrySettings, ApiError> {
+        tokio::task::spawn_blocking(telemetry_settings_json)
+            .await
+            .map_err(|e| ApiError::from(anyhow!("telemetry task failed: {e}")))
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct UiEventReq {
     name: String,
@@ -6963,206 +7174,370 @@ struct UiEventReq {
     announcement: Option<String>,
 }
 
-async fn record_ui_event(Json(req): Json<UiEventReq>) -> ApiResult {
-    match req.name.as_str() {
-        "demo_welcome_choice" => {
-            if let Some(choice) = req.choice.as_deref() {
-                account::telemetry::capture_demo_welcome_choice(choice);
+struct RecordUiEvent;
+
+impl command::Command for RecordUiEvent {
+    const NAME: &'static str = "telemetry.event";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/telemetry/event";
+    type Path = ();
+    type Input = UiEventReq;
+    type Output = Acknowledged;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: UiEventReq,
+    ) -> std::result::Result<Acknowledged, ApiError> {
+        match req.name.as_str() {
+            "demo_welcome_choice" => {
+                if let Some(choice) = req.choice.as_deref() {
+                    account::telemetry::capture_demo_welcome_choice(choice);
+                }
             }
-        }
-        "onboarding_step_viewed" => {
-            if let Some(step) = req.step.as_deref() {
-                account::telemetry::capture_onboarding_step_viewed(step);
+            "onboarding_step_viewed" => {
+                if let Some(step) = req.step.as_deref() {
+                    account::telemetry::capture_onboarding_step_viewed(step);
+                }
             }
-        }
-        "demo_experiment_started" => {
-            if let (Some(kind), Some(experiment)) = (req.kind.as_deref(), req.experiment.as_deref())
-            {
-                account::telemetry::capture_demo_experiment_started(kind, experiment);
+            "demo_experiment_started" => {
+                if let (Some(kind), Some(experiment)) =
+                    (req.kind.as_deref(), req.experiment.as_deref())
+                {
+                    account::telemetry::capture_demo_experiment_started(kind, experiment);
+                }
             }
-        }
-        "project_starter_clicked" => {
-            if let Some(slot) = req.slot {
-                account::telemetry::capture_project_starter_clicked(slot);
+            "project_starter_clicked" => {
+                if let Some(slot) = req.slot {
+                    account::telemetry::capture_project_starter_clicked(slot);
+                }
             }
-        }
-        "first_action" => {
-            if let (Some(surface), Some(action)) = (req.surface.as_deref(), req.action.as_deref()) {
-                account::telemetry::capture_first_action(surface, action);
+            "first_action" => {
+                if let (Some(surface), Some(action)) =
+                    (req.surface.as_deref(), req.action.as_deref())
+                {
+                    account::telemetry::capture_first_action(surface, action);
+                }
             }
-        }
-        "model_callout" => {
-            if let (Some(kind), Some(action), Some(model), Some(harness)) =
-                (&req.kind, &req.action, &req.model, &req.harness)
-            {
-                account::telemetry::capture_model_callout(kind, action, model, harness);
+            "model_callout" => {
+                if let (Some(kind), Some(action), Some(model), Some(harness)) =
+                    (&req.kind, &req.action, &req.model, &req.harness)
+                {
+                    account::telemetry::capture_model_callout(kind, action, model, harness);
+                }
             }
-        }
-        "model_picked" => {
-            if let (Some(section), Some(model), Some(harness), Some(new), Some(free)) =
-                (&req.section, &req.model, &req.harness, req.new, req.free)
-            {
-                account::telemetry::capture_model_picked(section, model, harness, new, free);
+            "model_picked" => {
+                if let (Some(section), Some(model), Some(harness), Some(new), Some(free)) =
+                    (&req.section, &req.model, &req.harness, req.new, req.free)
+                {
+                    account::telemetry::capture_model_picked(section, model, harness, new, free);
+                }
             }
-        }
-        "announcement" => {
-            if let (Some(id), Some(action)) = (&req.announcement, &req.action) {
-                account::telemetry::capture_announcement(id, action);
+            "announcement" => {
+                if let (Some(id), Some(action)) = (&req.announcement, &req.action) {
+                    account::telemetry::capture_announcement(id, action);
+                }
             }
-        }
-        "pane_opened" => {
-            if let Some(pane) = req.pane.as_deref() {
-                account::telemetry::capture_pane_opened(pane);
+            "pane_opened" => {
+                if let Some(pane) = req.pane.as_deref() {
+                    account::telemetry::capture_pane_opened(pane);
+                }
             }
+            _ => return Ok(Acknowledged { ok: false }),
         }
-        _ => return Ok(Json(json!({ "ok": false }))),
+        Ok(Acknowledged { ok: true })
     }
-    Ok(Json(json!({ "ok": true })))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 struct SetTelemetryReq {
     enabled: bool,
 }
 
-async fn set_telemetry_settings(Json(req): Json<SetTelemetryReq>) -> ApiResult {
-    let enabled = req.enabled;
-    account::telemetry::record_consent(enabled).await;
-    tokio::task::spawn_blocking(move || {
-        account::telemetry::set_persisted_disabled(!enabled)
-            .map_err(|e| ApiError::from(anyhow!("could not save telemetry setting: {e}")))?;
-        Ok(Json(telemetry_settings_json()))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("telemetry task failed: {e}")))?
+struct SetTelemetrySettings;
+
+impl command::Command for SetTelemetrySettings {
+    const NAME: &'static str = "settings.telemetry.set";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/telemetry";
+    type Path = ();
+    type Input = SetTelemetryReq;
+    type Output = TelemetrySettings;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: SetTelemetryReq,
+    ) -> std::result::Result<TelemetrySettings, ApiError> {
+        let enabled = req.enabled;
+        account::telemetry::record_consent(enabled).await;
+        tokio::task::spawn_blocking(move || {
+            account::telemetry::set_persisted_disabled(!enabled)
+                .map_err(|e| ApiError::from(anyhow!("could not save telemetry setting: {e}")))?;
+            Ok(telemetry_settings_json())
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("telemetry task failed: {e}")))?
+    }
 }
 
-async fn bug_report_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| {
-        let linear = crate::config::linear_bug_reports().map_err(ApiError::from)?;
-        Ok(Json(json!({ "linear": linear })))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("bug report settings task failed: {e}")))?
-}
-
-#[derive(Deserialize)]
-struct SetBugReportsReq {
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+struct BugReportSettings {
     linear: bool,
 }
 
-async fn set_bug_report_settings(Json(req): Json<SetBugReportsReq>) -> ApiResult {
-    tokio::task::spawn_blocking(move || {
-        crate::config::set_linear_bug_reports(req.linear).map_err(ApiError::from)?;
-        Ok(Json(json!({ "linear": req.linear })))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("bug report settings task failed: {e}")))?
+struct GetBugReportSettings;
+
+impl command::Command for GetBugReportSettings {
+    const NAME: &'static str = "settings.bugReports.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/bug-reports";
+    type Path = ();
+    type Input = ();
+    type Output = BugReportSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<BugReportSettings, ApiError> {
+        tokio::task::spawn_blocking(|| {
+            let linear = crate::config::linear_bug_reports().map_err(ApiError::from)?;
+            Ok(BugReportSettings { linear })
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("bug report settings task failed: {e}")))?
+    }
 }
 
-#[derive(Deserialize)]
-struct SetLocaleReq {
+struct SetBugReportSettings;
+
+impl command::Command for SetBugReportSettings {
+    const NAME: &'static str = "settings.bugReports.set";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/bug-reports";
+    type Path = ();
+    type Input = BugReportSettings;
+    type Output = BugReportSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: BugReportSettings,
+    ) -> std::result::Result<BugReportSettings, ApiError> {
+        tokio::task::spawn_blocking(move || {
+            crate::config::set_linear_bug_reports(req.linear).map_err(ApiError::from)?;
+            Ok(req)
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("bug report settings task failed: {e}")))?
+    }
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+struct DashboardLocale {
     locale: String,
 }
 
-async fn set_dashboard_locale(Json(SetLocaleReq { locale }): Json<SetLocaleReq>) -> ApiResult {
-    // Attached to every later batch, so a value the server rejects would drop them all.
-    let valid = (2..=16).contains(&locale.len())
-        && locale
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-');
-    if !valid {
-        return Err(bad_request(format!("invalid locale: {locale:?}")));
-    }
-    tokio::task::spawn_blocking(move || {
-        system::settings::set_dashboard_locale(&locale)
-            .map_err(|e| ApiError::from(anyhow!("could not save the dashboard locale: {e}")))?;
-        account::telemetry::capture("dashboard_locale", json!({}));
-        Ok(Json(json!({ "locale": locale })))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("locale task failed: {e}")))?
-}
+struct SetDashboardLocale;
 
-async fn update_status() -> ApiResult {
-    tokio::task::spawn_blocking(|| Ok(Json(json!(updates::status()))))
+impl command::Command for SetDashboardLocale {
+    const NAME: &'static str = "telemetry.locale";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/telemetry/locale";
+    type Path = ();
+    type Input = DashboardLocale;
+    type Output = DashboardLocale;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        DashboardLocale { locale }: DashboardLocale,
+    ) -> std::result::Result<DashboardLocale, ApiError> {
+        // Attached to every later batch, so a value the server rejects would drop them all.
+        let valid = (2..=16).contains(&locale.len())
+            && locale
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-');
+        if !valid {
+            return Err(bad_request(format!("invalid locale: {locale:?}")));
+        }
+        tokio::task::spawn_blocking(move || {
+            system::settings::set_dashboard_locale(&locale)
+                .map_err(|e| ApiError::from(anyhow!("could not save the dashboard locale: {e}")))?;
+            account::telemetry::capture("dashboard_locale", json!({}));
+            Ok(DashboardLocale { locale })
+        })
         .await
-        .map_err(|e| ApiError::from(anyhow!("update status task failed: {e}")))?
+        .map_err(|e| ApiError::from(anyhow!("locale task failed: {e}")))?
+    }
 }
 
-async fn update_notes() -> ApiResult {
-    Ok(Json(json!(account::updates::fetch_build_notes().await?)))
+struct GetUpdateStatus;
+
+impl command::Command for GetUpdateStatus {
+    const NAME: &'static str = "update.status";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/update";
+    type Path = ();
+    type Input = ();
+    type Output = updates::UpdateStatus;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<updates::UpdateStatus, ApiError> {
+        tokio::task::spawn_blocking(updates::status)
+            .await
+            .map_err(|e| ApiError::from(anyhow!("update status task failed: {e}")))
+    }
 }
 
-#[derive(Deserialize)]
+struct GetBuildNotes;
+
+impl command::Command for GetBuildNotes {
+    const NAME: &'static str = "update.notes";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/update/notes";
+    type Path = ();
+    type Input = ();
+    type Output = Option<account::updates::BuildNotes>;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<Option<account::updates::BuildNotes>, ApiError> {
+        Ok(account::updates::fetch_build_notes().await?)
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct SetAutoUpdateReq {
     enabled: bool,
 }
 
-async fn set_auto_update(Json(req): Json<SetAutoUpdateReq>) -> ApiResult {
-    let enabled = req.enabled;
-    tokio::task::spawn_blocking(move || {
-        crate::config::set_auto_update_enabled(enabled)
-            .map_err(|e| ApiError::from(anyhow!("could not save the auto-update setting: {e}")))?;
-        Ok(Json(json!(updates::status())))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("auto-update task failed: {e}")))?
+struct SetAutoUpdate;
+
+impl command::Command for SetAutoUpdate {
+    const NAME: &'static str = "update.auto";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/update/auto";
+    type Path = ();
+    type Input = SetAutoUpdateReq;
+    type Output = updates::UpdateStatus;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: SetAutoUpdateReq,
+    ) -> std::result::Result<updates::UpdateStatus, ApiError> {
+        let enabled = req.enabled;
+        tokio::task::spawn_blocking(move || {
+            crate::config::set_auto_update_enabled(enabled).map_err(|e| {
+                ApiError::from(anyhow!("could not save the auto-update setting: {e}"))
+            })?;
+            Ok(updates::status())
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("auto-update task failed: {e}")))?
+    }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 struct SetUpdateChannelReq {
     channel: system::settings::ReleaseChannel,
 }
 
-async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
-    if !updates::current_channel()
-        .is_ok_and(super::super::updates::InstallChannel::has_release_channels)
-    {
-        return Err(bad_request(
-            "Update channels are available for desktop apps.",
-        ));
-    }
-    tokio::task::spawn_blocking(move || {
-        let path = updates::updater_lock_path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| ApiError::from(anyhow!(e)))?;
+struct SetUpdateChannel;
+
+impl command::Command for SetUpdateChannel {
+    const NAME: &'static str = "update.channel";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/update/channel";
+    type Path = ();
+    type Input = SetUpdateChannelReq;
+    type Output = updates::UpdateStatus;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: SetUpdateChannelReq,
+    ) -> std::result::Result<updates::UpdateStatus, ApiError> {
+        if !updates::current_channel()
+            .is_ok_and(super::super::updates::InstallChannel::has_release_channels)
+        {
+            return Err(bad_request(
+                "Update channels are available for desktop apps.",
+            ));
         }
-        let file = std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(path)
-            .map_err(|e| ApiError::from(anyhow!(e)))?;
-        let mut lock = fd_lock::RwLock::new(file);
-        let _guard = lock.try_write().map_err(|_| {
-            ApiError(
-                StatusCode::CONFLICT,
-                "An update is in progress. Try again when it finishes.".into(),
-            )
-        })?;
-        if req.channel != account::updates::update_channel() {
-            if updates::channel_change_blocked_by_installed() {
-                return Err(ApiError(
+        tokio::task::spawn_blocking(move || {
+            let path = updates::updater_lock_path();
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| ApiError::from(anyhow!(e)))?;
+            }
+            let file = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .write(true)
+                .open(path)
+                .map_err(|e| ApiError::from(anyhow!(e)))?;
+            let mut lock = fd_lock::RwLock::new(file);
+            let _guard = lock.try_write().map_err(|_| {
+                ApiError(
+                    StatusCode::CONFLICT,
+                    "An update is in progress. Try again when it finishes.".into(),
+                )
+            })?;
+            if req.channel != account::updates::update_channel() {
+                if updates::channel_change_blocked_by_installed() {
+                    return Err(ApiError(
                     StatusCode::CONFLICT,
                     "An update is already installed. Restart OpenResearch before changing channels."
                         .into(),
                 ));
+                }
+                updates::clear_deferred_update();
             }
-            updates::clear_deferred_update();
-        }
-        system::settings::set_update_channel(req.channel)
-            .map_err(|e| ApiError::from(anyhow!("could not save update channel: {e}")))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("update channel task failed: {e}")))??;
-    updates::periodic_update_pass().await;
-    Ok(Json(json!(updates::status())))
+            system::settings::set_update_channel(req.channel)
+                .map_err(|e| ApiError::from(anyhow!("could not save update channel: {e}")))
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("update channel task failed: {e}")))??;
+        updates::periodic_update_pass().await;
+        Ok(updates::status())
+    }
 }
 
-async fn apply_update() -> ApiResult {
-    updates::apply_now(true).await?;
-    Ok(Json(json!(updates::status())))
+struct ApplyUpdate;
+
+impl command::Command for ApplyUpdate {
+    const NAME: &'static str = "update.apply";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/update/apply";
+    type Path = ();
+    type Input = ();
+    type Output = updates::UpdateStatus;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<updates::UpdateStatus, ApiError> {
+        updates::apply_now(true).await?;
+        Ok(updates::status())
+    }
 }
 
 async fn app_window_state() -> ApiResult {
@@ -7186,79 +7561,145 @@ async fn quit_app_window() -> StatusCode {
     StatusCode::NO_CONTENT
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct RestartReq {
     stop_agents: bool,
 }
 
-async fn restart_after_update(
-    State(state): State<AppState>,
-    req: Option<Json<RestartReq>>,
-) -> ApiResult {
-    let stop_agents = req.is_some_and(|Json(req)| req.stop_agents);
-    let status = tokio::task::spawn_blocking(updates::status)
-        .await
-        .map_err(|e| ApiError::from(anyhow!("update status task failed: {e}")))?;
-    let Some(version) = status.installed_version else {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            "no newer orx is installed to restart into".into(),
-        ));
-    };
-    let mut began = Err("");
-    for _ in 0..10 {
-        began = begin_restart(&state, 1, stop_agents).await;
-        if began.is_ok() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    if let Err(blocked) = began {
-        return Err(ApiError(
-            StatusCode::CONFLICT,
-            format!("OpenResearch can't restart yet: {blocked} Try again once it finishes."),
-        ));
-    }
-    let restart = state.restart.clone();
-    tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        restart.notify_one();
-    });
-    Ok(Json(json!({ "restarting": true, "version": version })))
+struct RestartAfterUpdate;
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct Restarting {
+    restarting: bool,
+    version: String,
 }
 
-#[derive(Deserialize)]
+impl command::Command for RestartAfterUpdate {
+    const NAME: &'static str = "update.restart";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/update/restart";
+    type Path = ();
+    type Input = Option<RestartReq>;
+    type Output = Restarting;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        req: Option<RestartReq>,
+    ) -> std::result::Result<Restarting, ApiError> {
+        let state = cx.state;
+        let stop_agents = req.is_some_and(|req| req.stop_agents);
+        let status = tokio::task::spawn_blocking(updates::status)
+            .await
+            .map_err(|e| ApiError::from(anyhow!("update status task failed: {e}")))?;
+        let Some(version) = status.installed_version else {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                "no newer orx is installed to restart into".into(),
+            ));
+        };
+        let mut began = Err("");
+        for _ in 0..10 {
+            began = begin_restart(&state, 1, stop_agents).await;
+            if began.is_ok() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        if let Err(blocked) = began {
+            return Err(ApiError(
+                StatusCode::CONFLICT,
+                format!("OpenResearch can't restart yet: {blocked} Try again once it finishes."),
+            ));
+        }
+        let restart = state.restart.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            restart.notify_one();
+        });
+        Ok(Restarting {
+            restarting: true,
+            version,
+        })
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 struct InstallCliReq {
     #[serde(default)]
     force: bool,
 }
 
-async fn install_cli(Json(req): Json<InstallCliReq>) -> ApiResult {
-    let installed =
-        tokio::task::spawn_blocking(move || crate::commands::install_cli::install(req.force))
+struct InstallCli;
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct InstalledCli {
+    link: String,
+    dir: String,
+    target: String,
+    on_path: bool,
+    already_current: bool,
+}
+
+impl command::Command for InstallCli {
+    const NAME: &'static str = "update.installCli";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/update/install-cli";
+    type Path = ();
+    type Input = InstallCliReq;
+    type Output = InstalledCli;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: InstallCliReq,
+    ) -> std::result::Result<InstalledCli, ApiError> {
+        let installed =
+            tokio::task::spawn_blocking(move || crate::commands::install_cli::install(req.force))
+                .await
+                .map_err(|e| ApiError::from(anyhow!("install-cli task failed: {e}")))??;
+        Ok(InstalledCli {
+            link: installed.link.to_string_lossy().into_owned(),
+            dir: installed
+                .link
+                .parent()
+                .unwrap_or(&installed.link)
+                .to_string_lossy()
+                .into_owned(),
+            target: installed.target.to_string_lossy().into_owned(),
+            on_path: installed.on_path,
+            already_current: installed.already_current,
+        })
+    }
+}
+
+struct GetProfile;
+
+impl command::Command for GetProfile {
+    const NAME: &'static str = "settings.profile.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/profile";
+    type Path = ();
+    type Input = ();
+    type Output = system::settings::ResearchProfile;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<system::settings::ResearchProfile, ApiError> {
+        tokio::task::spawn_blocking(system::settings::load_profile)
             .await
-            .map_err(|e| ApiError::from(anyhow!("install-cli task failed: {e}")))??;
-    Ok(Json(json!({
-        "link": installed.link.to_string_lossy(),
-        "dir": installed.link.parent().unwrap_or(&installed.link).to_string_lossy(),
-        "target": installed.target.to_string_lossy(),
-        "onPath": installed.on_path,
-        "alreadyCurrent": installed.already_current,
-    })))
+            .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))
+    }
 }
 
-fn profile_settings_json() -> Value {
-    json!(system::settings::load_profile())
-}
-
-async fn profile_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| Ok(Json(profile_settings_json())))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))?
-}
-
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct SetProfileReq {
     #[serde(default)]
@@ -7292,65 +7733,135 @@ fn profile_settings_update(
     }
 }
 
-async fn set_profile_settings(Json(req): Json<SetProfileReq>) -> ApiResult {
-    let profile = profile_settings_update(req, system::settings::load_profile())?;
-    tokio::task::spawn_blocking(move || {
-        system::settings::set_profile(profile)
-            .map_err(|e| ApiError::from(anyhow!("could not save profile: {e}")))?;
-        Ok(Json(profile_settings_json()))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))?
+struct SetProfile;
+
+impl command::Command for SetProfile {
+    const NAME: &'static str = "settings.profile.set";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/profile";
+    type Path = ();
+    type Input = SetProfileReq;
+    type Output = system::settings::ResearchProfile;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: SetProfileReq,
+    ) -> std::result::Result<system::settings::ResearchProfile, ApiError> {
+        let profile = profile_settings_update(req, system::settings::load_profile())?;
+        tokio::task::spawn_blocking(move || {
+            system::settings::set_profile(profile)
+                .map_err(|e| ApiError::from(anyhow!("could not save profile: {e}")))?;
+            Ok(system::settings::load_profile())
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("profile task failed: {e}")))?
+    }
 }
 
-async fn ui_state(State(state): State<AppState>) -> ApiResult {
-    let mut preferences = Store::open()?.ui_state()?;
-    if let Some(selection) = preferences.preferred_agent.as_mut() {
-        if selection
-            .model
-            .as_deref()
-            .is_none_or(|model| !local::harness::concrete_model(model))
-        {
-            if let Some((_, catalog)) = state.harnesses.lock().await.as_ref() {
-                selection.model = local::harness::catalog_default(
-                    catalog,
-                    &selection.harness,
-                    selection.profile.as_deref(),
-                );
+struct GetUiState;
+
+impl command::Command for GetUiState {
+    const NAME: &'static str = "settings.uiState.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/ui-state";
+    const AGENT: command::Agent = command::Agent::CLI;
+    type Path = ();
+    type Input = ();
+    type Output = store::StoredUiState;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<store::StoredUiState, ApiError> {
+        let state = cx.state;
+        let mut preferences = Store::open()?.ui_state()?;
+        if let Some(selection) = preferences.preferred_agent.as_mut() {
+            if selection
+                .model
+                .as_deref()
+                .is_none_or(|model| !local::harness::concrete_model(model))
+            {
+                if let Some((_, catalog)) = state.harnesses.lock().await.as_ref() {
+                    selection.model = local::harness::catalog_default(
+                        catalog,
+                        &selection.harness,
+                        selection.profile.as_deref(),
+                    );
+                }
             }
         }
+        Ok(preferences)
     }
-    Ok(Json(json!(preferences)))
 }
 
-async fn project_ui_state(Path(id): Path<String>) -> ApiResult {
-    tokio::task::spawn_blocking(move || -> ApiResult {
-        let store = Store::open()?;
-        local::resolve::resolve_project(&store, &id)?;
-        Ok(Json(json!(store.project_workspace_state(&id)?)))
-    })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("workspace task failed: {error}")))?
+#[derive(Deserialize, schemars::JsonSchema)]
+struct UiStateProject {
+    id: String,
 }
 
-async fn set_project_ui_state(
-    Path(id): Path<String>,
-    Json(workspace): Json<WorkspaceState>,
-) -> ApiResult {
-    workspace.validate().map_err(bad_request)?;
-    tokio::task::spawn_blocking(move || -> ApiResult {
-        let store = Store::open()?;
-        if !store.set_project_workspace_state(&id, &workspace)? {
-            local::resolve::resolve_project(&store, &id)?;
-            return Err(not_found("project"));
-        }
-        Ok(Json(json!(workspace)))
-    })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("workspace task failed: {error}")))?
+struct GetProjectUiState;
+
+impl command::Command for GetProjectUiState {
+    const NAME: &'static str = "projects.uiState.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/projects/{id}/ui-state";
+    type Path = UiStateProject;
+    type Input = ();
+    type Output = Option<WorkspaceState>;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        UiStateProject { id }: UiStateProject,
+        (): (),
+    ) -> std::result::Result<Option<WorkspaceState>, ApiError> {
+        tokio::task::spawn_blocking(
+            move || -> std::result::Result<Option<WorkspaceState>, ApiError> {
+                let store = Store::open()?;
+                local::resolve::resolve_project(&store, &id)?;
+                Ok(store.project_workspace_state(&id)?)
+            },
+        )
+        .await
+        .map_err(|error| ApiError::from(anyhow!("workspace task failed: {error}")))?
+    }
 }
 
-#[derive(Deserialize)]
+struct SetProjectUiState;
+
+impl command::Command for SetProjectUiState {
+    const NAME: &'static str = "projects.uiState.set";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/projects/{id}/ui-state";
+    type Path = UiStateProject;
+    type Input = WorkspaceState;
+    type Output = WorkspaceState;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        UiStateProject { id }: UiStateProject,
+        workspace: WorkspaceState,
+    ) -> std::result::Result<WorkspaceState, ApiError> {
+        workspace.validate().map_err(bad_request)?;
+        tokio::task::spawn_blocking(move || -> std::result::Result<WorkspaceState, ApiError> {
+            let store = Store::open()?;
+            if !store.set_project_workspace_state(&id, &workspace)? {
+                local::resolve::resolve_project(&store, &id)?;
+                return Err(not_found("project"));
+            }
+            Ok(workspace)
+        })
+        .await
+        .map_err(|error| ApiError::from(anyhow!("workspace task failed: {error}")))?
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct SetUiStateReq {
     #[serde(default)]
@@ -7376,7 +7887,7 @@ struct SetUiStateReq {
     machine_names: Option<BTreeMap<String, String>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct StoredAgentSelectionReq {
     profile: Option<String>,
@@ -7419,147 +7930,183 @@ fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAg
     })
 }
 
-async fn set_ui_state(
-    State(state): State<AppState>,
-    Json(mut req): Json<SetUiStateReq>,
-) -> ApiResult {
-    let run_banner = req
-        .run_banner
-        .as_deref()
-        .map(|level| {
-            store::RunBannerLevel::parse(level)
-                .ok_or_else(|| bad_request("Choose line or strip for the run banner."))
-        })
-        .transpose()?;
-    if let Some(selection) = req.preferred_agent.as_mut() {
-        selection.model = selected_chat_model(
-            &state,
-            &selection.harness,
-            selection.profile.as_deref(),
-            selection.model.as_deref(),
-        )
-        .await
-        .map_err(bad_request)?;
-    }
-    if let Some(workspace) = &req.workspace {
-        workspace.validate().map_err(bad_request)?;
-    }
-    if let Some(Some(icon)) = &req.machine_icon {
-        local::agent_profiles::validate_icon(icon).map_err(bad_request)?;
-    }
-    if req.machine_names.as_ref().is_some_and(|names| {
-        names.len() > 500
-            || names.iter().any(|(machine, name)| {
-                machine.trim().is_empty()
-                    || machine.len() > 300
-                    || name.trim().is_empty()
-                    || name.trim() != name
-                    || name.chars().count() > 80
+struct SetUiState;
+
+impl command::Command for SetUiState {
+    const NAME: &'static str = "settings.uiState.set";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/ui-state";
+    type Path = ();
+    type Input = SetUiStateReq;
+    type Output = store::StoredUiState;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        mut req: SetUiStateReq,
+    ) -> std::result::Result<store::StoredUiState, ApiError> {
+        let state = cx.state;
+        let run_banner = req
+            .run_banner
+            .as_deref()
+            .map(|level| {
+                store::RunBannerLevel::parse(level)
+                    .ok_or_else(|| bad_request("Choose line or strip for the run banner."))
             })
-    }) {
-        return Err(bad_request(
-            "Machine names must be up to 80 characters, without spaces at either end",
-        ));
-    }
-    let review_model = req
-        .opencode_review_model
-        .take()
-        .map(|model| model.trim().to_owned());
-    if review_model.as_deref().is_some_and(|model| {
-        !model.is_empty()
-            && (model.len() > 200
-                || model
-                    .split_once('/')
-                    .is_none_or(|(provider, id)| provider.is_empty() || id.is_empty()))
-    }) {
-        return Err(bad_request(
-            "The Auto reviewer must be a model in provider/model form",
-        ));
-    }
-    let switched = req.hidden_agents.is_some();
-    for (list, entries, chars, name) in [
-        (&req.favorite_models, 500, 200, "Favorite models"),
-        (&req.hidden_models, 2000, 200, "Hidden models"),
-        (&req.hidden_agents, 2000, 200, "Hidden agents"),
-        (&req.model_section_order, 200, 80, "Model sections"),
-        (&req.collapsed_model_sections, 200, 80, "Collapsed sections"),
-        (&req.seen_nudges, 200, 64, "Seen nudges"),
-    ] {
-        if list.as_ref().is_some_and(|list| {
-            list.len() > entries
-                || list
-                    .iter()
-                    .any(|item| item.trim().is_empty() || item.len() > chars)
-        }) {
-            return Err(bad_request(format!(
-                "{name} must be up to {entries} names of up to {chars} characters"
-            )));
-        }
-    }
-    if req
-        .model_sightings
-        .as_ref()
-        .is_some_and(|sightings| !sightings.is_object() || sightings.to_string().len() > 512 * 1024)
-    {
-        return Err(bad_request(
-            "Model sightings must be a JSON object of up to 512 KiB",
-        ));
-    }
-    let saved = tokio::task::spawn_blocking(move || -> Result<Json<Value>> {
-        let store = Store::open()?;
-        let selection = req
-            .preferred_agent
-            .map(stored_agent_selection)
             .transpose()?;
-        let list = |list: Option<Vec<String>>| list.map(serde_json::to_value).transpose();
-        store.update_ui_state(&UiStateChanges {
-            onboarding_completed: None,
-            tour_completed: req.tour_completed,
-            preferred_agent: selection.map(serde_json::to_value).transpose()?,
-            workspace: req.workspace.map(serde_json::to_value).transpose()?,
-            nested_delegation: req.nested_delegation,
-            opencode_free_models: req.opencode_free_models,
-            opencode_review_model: review_model
-                .map(|model| Some(model).filter(|model| !model.is_empty())),
-            favorite_models: list(req.favorite_models)?,
-            hidden_models: list(req.hidden_models)?,
-            hidden_agents: list(req.hidden_agents)?,
-            model_section_order: list(req.model_section_order)?,
-            collapsed_model_sections: list(req.collapsed_model_sections)?,
-            model_sightings: req.model_sightings,
-            run_banner: run_banner.map(store::RunBannerLevel::as_str),
-            run_watching: req.run_watching,
-            seen_nudges: list(req.seen_nudges)?,
-            status_for_new_chats: req.status_for_new_chats,
-            machine_icon: req.machine_icon,
-            machine_names: req.machine_names.map(serde_json::to_value).transpose()?,
-        })?;
-        Ok(Json(json!(store.ui_state()?)))
-    })
-    .await
-    .map_err(|error| ApiError::from(anyhow!("UI state task failed: {error}")))?
-    .map_err(bad_request)?;
-    if switched {
-        state.chat.emit(UiEvent::HarnessCatalog {});
+        if let Some(selection) = req.preferred_agent.as_mut() {
+            selection.model = selected_chat_model(
+                &state,
+                &selection.harness,
+                selection.profile.as_deref(),
+                selection.model.as_deref(),
+            )
+            .await
+            .map_err(bad_request)?;
+        }
+        if let Some(workspace) = &req.workspace {
+            workspace.validate().map_err(bad_request)?;
+        }
+        if let Some(Some(icon)) = &req.machine_icon {
+            local::agent_profiles::validate_icon(icon).map_err(bad_request)?;
+        }
+        if req.machine_names.as_ref().is_some_and(|names| {
+            names.len() > 500
+                || names.iter().any(|(machine, name)| {
+                    machine.trim().is_empty()
+                        || machine.len() > 300
+                        || name.trim().is_empty()
+                        || name.trim() != name
+                        || name.chars().count() > 80
+                })
+        }) {
+            return Err(bad_request(
+                "Machine names must be up to 80 characters, without spaces at either end",
+            ));
+        }
+        let review_model = req
+            .opencode_review_model
+            .take()
+            .map(|model| model.trim().to_owned());
+        if review_model.as_deref().is_some_and(|model| {
+            !model.is_empty()
+                && (model.len() > 200
+                    || model
+                        .split_once('/')
+                        .is_none_or(|(provider, id)| provider.is_empty() || id.is_empty()))
+        }) {
+            return Err(bad_request(
+                "The Auto reviewer must be a model in provider/model form",
+            ));
+        }
+        let switched = req.hidden_agents.is_some();
+        for (list, entries, chars, name) in [
+            (&req.favorite_models, 500, 200, "Favorite models"),
+            (&req.hidden_models, 2000, 200, "Hidden models"),
+            (&req.hidden_agents, 2000, 200, "Hidden agents"),
+            (&req.model_section_order, 200, 80, "Model sections"),
+            (&req.collapsed_model_sections, 200, 80, "Collapsed sections"),
+            (&req.seen_nudges, 200, 64, "Seen nudges"),
+        ] {
+            if list.as_ref().is_some_and(|list| {
+                list.len() > entries
+                    || list
+                        .iter()
+                        .any(|item| item.trim().is_empty() || item.len() > chars)
+            }) {
+                return Err(bad_request(format!(
+                    "{name} must be up to {entries} names of up to {chars} characters"
+                )));
+            }
+        }
+        if req.model_sightings.as_ref().is_some_and(|sightings| {
+            !sightings.is_object() || sightings.to_string().len() > 512 * 1024
+        }) {
+            return Err(bad_request(
+                "Model sightings must be a JSON object of up to 512 KiB",
+            ));
+        }
+        let saved = tokio::task::spawn_blocking(move || -> Result<store::StoredUiState> {
+            let store = Store::open()?;
+            let selection = req
+                .preferred_agent
+                .map(stored_agent_selection)
+                .transpose()?;
+            let list = |list: Option<Vec<String>>| list.map(serde_json::to_value).transpose();
+            store.update_ui_state(&UiStateChanges {
+                onboarding_completed: None,
+                tour_completed: req.tour_completed,
+                preferred_agent: selection.map(serde_json::to_value).transpose()?,
+                workspace: req.workspace.map(serde_json::to_value).transpose()?,
+                nested_delegation: req.nested_delegation,
+                opencode_free_models: req.opencode_free_models,
+                opencode_review_model: review_model
+                    .map(|model| Some(model).filter(|model| !model.is_empty())),
+                favorite_models: list(req.favorite_models)?,
+                hidden_models: list(req.hidden_models)?,
+                hidden_agents: list(req.hidden_agents)?,
+                model_section_order: list(req.model_section_order)?,
+                collapsed_model_sections: list(req.collapsed_model_sections)?,
+                model_sightings: req.model_sightings,
+                run_banner: run_banner.map(store::RunBannerLevel::as_str),
+                run_watching: req.run_watching,
+                seen_nudges: list(req.seen_nudges)?,
+                status_for_new_chats: req.status_for_new_chats,
+                machine_icon: req.machine_icon,
+                machine_names: req.machine_names.map(serde_json::to_value).transpose()?,
+            })?;
+            store.ui_state()
+        })
+        .await
+        .map_err(|error| ApiError::from(anyhow!("UI state task failed: {error}")))?
+        .map_err(bad_request)?;
+        if switched {
+            state.chat.emit(UiEvent::HarnessCatalog {});
+        }
+        Ok(saved)
     }
-    Ok(saved)
 }
 
-fn lit_sources_json() -> Value {
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+struct LitSourcesSettings {
+    alphaxiv: bool,
+    openalex: bool,
+    biorxiv: bool,
+    pubmed: bool,
+}
+
+fn lit_sources_json() -> LitSourcesSettings {
     let disabled = crate::config::disabled_lit_sources();
     let enabled = |name: &str| !disabled.iter().any(|d| d == name);
-    json!({
-        "alphaxiv": enabled(crate::LitSource::Alphaxiv.as_str()),
-        "openalex": enabled(crate::LitSource::Openalex.as_str()),
-        "biorxiv": enabled(crate::LitSource::Biorxiv.as_str()),
-        "pubmed": enabled(crate::LitSource::Pubmed.as_str()),
-    })
+    LitSourcesSettings {
+        alphaxiv: enabled(crate::LitSource::Alphaxiv.as_str()),
+        openalex: enabled(crate::LitSource::Openalex.as_str()),
+        biorxiv: enabled(crate::LitSource::Biorxiv.as_str()),
+        pubmed: enabled(crate::LitSource::Pubmed.as_str()),
+    }
 }
 
-async fn lit_sources_settings() -> ApiResult {
-    tokio::task::spawn_blocking(|| Ok(Json(lit_sources_json())))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
+struct GetLitSources;
+
+impl command::Command for GetLitSources {
+    const NAME: &'static str = "settings.litSources.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/lit-sources";
+    type Path = ();
+    type Input = ();
+    type Output = LitSourcesSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<LitSourcesSettings, ApiError> {
+        tokio::task::spawn_blocking(lit_sources_json)
+            .await
+            .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))
+    }
 }
 
 async fn effective_lit_sources(caller: caller::Caller) -> ApiResult {
@@ -7576,33 +8123,41 @@ async fn effective_lit_sources(caller: caller::Caller) -> ApiResult {
     .await
 }
 
-#[derive(Deserialize)]
-struct SetLitSourcesReq {
-    alphaxiv: bool,
-    openalex: bool,
-    biorxiv: bool,
-    pubmed: bool,
-}
+struct SetLitSources;
 
-async fn set_lit_sources_settings(Json(req): Json<SetLitSourcesReq>) -> ApiResult {
-    tokio::task::spawn_blocking(move || {
-        let mut disabled = Vec::new();
-        for (enabled, source) in [
-            (req.alphaxiv, crate::LitSource::Alphaxiv),
-            (req.openalex, crate::LitSource::Openalex),
-            (req.biorxiv, crate::LitSource::Biorxiv),
-            (req.pubmed, crate::LitSource::Pubmed),
-        ] {
-            if !enabled {
-                disabled.push(source.as_str().to_string());
+impl command::Command for SetLitSources {
+    const NAME: &'static str = "settings.litSources.set";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/lit-sources";
+    type Path = ();
+    type Input = LitSourcesSettings;
+    type Output = LitSourcesSettings;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: LitSourcesSettings,
+    ) -> std::result::Result<LitSourcesSettings, ApiError> {
+        tokio::task::spawn_blocking(move || {
+            let mut disabled = Vec::new();
+            for (enabled, source) in [
+                (req.alphaxiv, crate::LitSource::Alphaxiv),
+                (req.openalex, crate::LitSource::Openalex),
+                (req.biorxiv, crate::LitSource::Biorxiv),
+                (req.pubmed, crate::LitSource::Pubmed),
+            ] {
+                if !enabled {
+                    disabled.push(source.as_str().to_string());
+                }
             }
-        }
-        system::settings::set_disabled_lit_sources(disabled)
-            .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
-        Ok(Json(lit_sources_json()))
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
+            system::settings::set_disabled_lit_sources(disabled)
+                .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
+            Ok(lit_sources_json())
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!("lit-sources task failed: {e}")))?
+    }
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -8362,36 +8917,79 @@ fn alphaxiv_error(error: system::error::Error) -> ApiError {
     ApiError(status, error.to_string())
 }
 
-async fn alphaxiv_me() -> ApiResult {
-    account::alphaxiv::me()
-        .await
-        .map(Json)
-        .map_err(alphaxiv_error)
+struct AlphaXivMe;
+
+impl command::Command for AlphaXivMe {
+    const NAME: &'static str = "alphaxiv.me";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/alphaxiv/me";
+    type Path = ();
+    type Input = ();
+    type Output = Value;
+    type Error = ApiError;
+
+    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Value, ApiError> {
+        account::alphaxiv::me().await.map_err(alphaxiv_error)
+    }
 }
 
-pub(crate) async fn alphaxiv_folders() -> ApiResult {
-    account::alphaxiv::folders()
-        .await
-        .map(Json)
-        .map_err(alphaxiv_error)
+pub(crate) async fn alphaxiv_folders() -> std::result::Result<Value, ApiError> {
+    account::alphaxiv::folders().await.map_err(alphaxiv_error)
 }
 
-#[derive(Deserialize)]
+struct AlphaXivFolders;
+
+impl command::Command for AlphaXivFolders {
+    const NAME: &'static str = "alphaxiv.folders";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/alphaxiv/folders";
+    type Path = ();
+    type Input = ();
+    type Output = Value;
+    type Error = ApiError;
+
+    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Value, ApiError> {
+        alphaxiv_folders().await
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 pub(crate) struct AlphaXivPapersQuery {
     folder: Option<String>,
     cursor: Option<String>,
     search: Option<String>,
 }
 
-pub(crate) async fn alphaxiv_papers(Query(query): Query<AlphaXivPapersQuery>) -> ApiResult {
+pub(crate) async fn alphaxiv_papers(
+    query: AlphaXivPapersQuery,
+) -> std::result::Result<Value, ApiError> {
     account::alphaxiv::papers(
         query.folder.as_deref(),
         query.cursor.as_deref(),
         query.search.as_deref(),
     )
     .await
-    .map(Json)
     .map_err(alphaxiv_error)
+}
+
+struct AlphaXivPapers;
+
+impl command::Command for AlphaXivPapers {
+    const NAME: &'static str = "alphaxiv.papers";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/alphaxiv/papers";
+    type Path = ();
+    type Input = AlphaXivPapersQuery;
+    type Output = Value;
+    type Error = ApiError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        query: AlphaXivPapersQuery,
+    ) -> std::result::Result<Value, ApiError> {
+        alphaxiv_papers(query).await
+    }
 }
 
 const SETTINGS_COMMANDS: &[(&str, &[&str])] = &[
@@ -13303,7 +13901,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent
         })
         .filter(|update| cursor.update.as_ref() != Some(update));
     if let Some(update) = &sampled_update {
-        out.push(UiEvent::UpdateStatus(json!(update)));
+        out.push(UiEvent::UpdateStatus(update.clone()));
     }
 
     for project in store.list_local_projects()? {

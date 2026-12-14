@@ -701,7 +701,7 @@ export const mutDeleteEnvVar = mutations.define({
   optimistic({ args: [ws, key, projectId], onRestore, onSuccess }) {
     const views = envViews(ws);
     const before = views.map((view) => [view.key, ws.queryClient.getQueryData<api.EnvSettings>(view.key)] as const);
-    const drop = (vars: api.EnvVar[] | undefined) => vars?.filter((entry) => entry.key !== key);
+    const drop = (vars: api.EnvVar[] | null | undefined) => vars?.filter((entry) => entry.key !== key);
     for (const view of views) {
       ws.queryClient.setQueryData<api.EnvSettings>(view.key, (shown) => shown && (projectId
         ? view.projectId === projectId ? { ...shown, projectVars: drop(shown.projectVars) } : shown

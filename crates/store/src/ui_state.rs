@@ -18,7 +18,7 @@ pub struct StoredAgentSelection {
     pub reasoning_level: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum RunBannerLevel {
     Line,
@@ -42,7 +42,7 @@ impl RunBannerLevel {
     }
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Queryable, Selectable)]
+#[derive(Debug, Clone, Serialize, PartialEq, Queryable, Selectable, schemars::JsonSchema)]
 #[diesel(table_name = schema::ui_state, check_for_backend(diesel::sqlite::Sqlite))]
 #[serde(rename_all = "camelCase")]
 pub struct StoredUiState {

@@ -7,7 +7,7 @@ use axum::http::{header, HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
-use axum::Router;
+use axum::{Json, Router};
 use remote::gateway::{
     gateway_error, keeps_matched, laptop_outdated, RemoteSession, RemoteSessionManager,
     RemoteSessionStatus, RemoteUiPreferences,
@@ -74,11 +74,19 @@ impl remote::gateway::Hooks for Orx {
         Router::new()
             .route(
                 "/api/account/openresearch",
-                get(crate::commands::up::compute_settings::openresearch_account),
+                get(|| async {
+                    crate::commands::up::compute_settings::openresearch_account()
+                        .await
+                        .map(Json)
+                }),
             )
             .route(
                 "/api/settings/openresearch/logout",
-                post(crate::commands::up::compute_settings::openresearch_logout),
+                post(|| async {
+                    crate::commands::up::compute_settings::openresearch_logout()
+                        .await
+                        .map(Json)
+                }),
             )
             .route(
                 "/api/settings/openresearch/login",
@@ -90,11 +98,15 @@ impl remote::gateway::Hooks for Orx {
             )
             .route(
                 "/api/alphaxiv/folders",
-                get(crate::commands::up::alphaxiv_folders),
+                get(|| async { crate::commands::up::alphaxiv_folders().await.map(Json) }),
             )
             .route(
                 "/api/alphaxiv/papers",
-                get(crate::commands::up::alphaxiv_papers),
+                get(
+                    |Query(query): Query<crate::commands::up::AlphaXivPapersQuery>| async move {
+                        crate::commands::up::alphaxiv_papers(query).await.map(Json)
+                    },
+                ),
             )
             .route("/_orx/ssh/connect", get(gateway_ssh_connect))
             .route("/_orx/ssh/repair", get(gateway_ssh_repair))

@@ -109,7 +109,8 @@ lines.push("}", "");
 
 lines.push("export const commands = {");
 for (const command of schema.commands.filter((command) => command.method)) {
-  lines.push(`  ${JSON.stringify(command.name)}: { method: ${JSON.stringify(command.method)}, path: ${JSON.stringify(command.path)} },`);
+  const query = command.query ? ", query: true" : "";
+  lines.push(`  ${JSON.stringify(command.name)}: { method: ${JSON.stringify(command.method)}, path: ${JSON.stringify(command.path)}${query} },`);
 }
 lines.push("} as const;", "");
 

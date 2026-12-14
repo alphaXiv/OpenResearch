@@ -1,5 +1,30 @@
 import { LogPageUnavailable } from "./logWindow";
-import { commands, type Commands, type ErrorDetail, type ProjectView, type SendMessageResult, type SidebarTotals, type UnlistedCode } from "./api.gen";
+import {
+  commands,
+  type Announcement as GeneratedAnnouncement,
+  type BugReportSettings as GeneratedBugReportSettings,
+  type BuildNotes as GeneratedBuildNotes,
+  type Changes as GeneratedChanges,
+  type Commands,
+  type DataDirSettings as GeneratedDataDirSettings,
+  type DataDirSource as GeneratedDataDirSource,
+  type EnvSettings as GeneratedEnvSettings,
+  type EnvVarView,
+  type ErrorDetail,
+  type GitSettings as GeneratedGitSettings,
+  type InstalledCli as GeneratedInstalledCli,
+  type LitSourcesSettings as GeneratedLitSourcesSettings,
+  type ProjectDefaultsSettings as GeneratedProjectDefaultsSettings,
+  type ProjectView,
+  type PublicNetwork as GeneratedPublicNetwork,
+  type ReleaseChannel as GeneratedReleaseChannel,
+  type ResetOutcome as GeneratedResetOutcome,
+  type SendMessageResult,
+  type SidebarTotals,
+  type TelemetrySettings as GeneratedTelemetrySettings,
+  type UnlistedCode,
+  type UpdateStatus as GeneratedUpdateStatus,
+} from "./api.gen";
 
 import { ConnectionLostError, type WorkspaceClient } from "./queries/client";
 import type { WorkspaceInvalidation } from "./queries/invalidation";
@@ -179,12 +204,7 @@ export interface ModelFeed {
   releases?: Record<string, string>;
 }
 
-export interface Announcement {
-  id: string;
-  message: string;
-  link?: { label: string; url: string };
-  until?: string;
-}
+export type Announcement = GeneratedAnnouncement;
 
 export interface ModelNudge {
   id: string;
@@ -465,18 +485,11 @@ export type InstallChannel =
   | "homebrew"
   | "nix"
   | "unknown";
-export type ReleaseChannel = "stable" | "canary";
+export type ReleaseChannel = GeneratedReleaseChannel;
 
-export interface Changes {
-  features: number;
-  fixes: number;
-  other: number;
-}
+export type Changes = GeneratedChanges;
 
-export interface BuildNotes {
-  base: string;
-  commits: string[];
-}
+export type BuildNotes = GeneratedBuildNotes;
 
 export type AfterQuit = "reports" | "continues" | "needsApp";
 
@@ -506,35 +519,9 @@ export interface PendingWork {
   runs: PendingRun[];
 }
 
-export interface UpdateStatus {
-  current: string;
-  latest: string | null;
-  latestTag: string | null;
-  channel: InstallChannel;
-  releaseChannel: ReleaseChannel;
-  releaseChannelsAvailable: boolean;
-  waitingForStable: boolean;
-  waitingForCanary: boolean;
-  selfUpdates: boolean;
-  autoUpdate: boolean;
-  envDisabled: boolean;
-  updateAvailable: boolean;
-  changes: Changes | null;
-  installedVersion: string | null;
-  installedTag: string | null;
-  restartRequired: boolean;
-  canRestart: boolean;
-  instance: string;
-  build: string;
-}
+export type UpdateStatus = GeneratedUpdateStatus;
 
-export interface InstalledCli {
-  link: string;
-  dir: string;
-  target: string;
-  onPath: boolean;
-  alreadyCurrent: boolean;
-}
+export type InstalledCli = GeneratedInstalledCli;
 
 export interface K8sPreflight {
   kubectlFound: boolean;
@@ -581,18 +568,9 @@ export interface VercelSettings {
   error: string | null;
 }
 
-export interface EnvVar {
-  key: string;
-  maskedValue: string;
-  value?: string | null;
-  description?: string | null;
-  inProcessEnv: boolean;
-}
+export type EnvVar = EnvVarView;
 
-export interface EnvSettings {
-  vars: EnvVar[];
-  projectVars?: EnvVar[];
-}
+export type EnvSettings = GeneratedEnvSettings;
 
 export interface EnvVarChange {
   key: string;
@@ -601,20 +579,15 @@ export interface EnvVarChange {
   projectId?: string;
 }
 
-export type DataDirSource = "env" | "config" | "xdg" | "default";
+export type DataDirSource = GeneratedDataDirSource;
 
-export interface DataDirSettings {
-  current: string;
-  defaultPath: string;
-  isDefault: boolean;
-  source: DataDirSource;
-}
+export type DataDirSettings = GeneratedDataDirSettings;
 
 export interface DataDirValidation {
   ok: boolean;
   error?: string;
   treeBytes?: number;
-  freeBytes?: number;
+  freeBytes?: number | null;
   sameFilesystem?: boolean;
 }
 
@@ -819,10 +792,7 @@ export interface LocalGpu {
   memMib: number | null;
 }
 
-export interface PublicNetwork {
-  ip: string;
-  isDatacenter: boolean | null;
-}
+export type PublicNetwork = GeneratedPublicNetwork;
 
 export interface LocalMachine {
   hostname: string;
@@ -908,31 +878,15 @@ export interface ArtifactFileMetadata {
   presentation: FilePresentation;
 }
 
-export interface GitSettings {
-  gitVersion: string | null;
-  userName: string | null;
-  userEmail: string | null;
-  ghInstalled: boolean;
-  githubAuthenticated: boolean;
-}
+export type GitSettings = GeneratedGitSettings;
 
 export interface ChatLitSources {
   disabledLitSources: LitSource[] | null;
 }
 
-export interface LitSourcesSettings {
-  alphaxiv: boolean;
-  openalex: boolean;
-  biorxiv: boolean;
-  pubmed: boolean;
-}
+export type LitSourcesSettings = GeneratedLitSourcesSettings;
 
-export interface ProjectDefaultsSettings {
-  githubForNewProjects: boolean;
-  githubDefaultPromptSeen: boolean;
-  ghInstalled: boolean;
-  githubAuthenticated: boolean;
-}
+export type ProjectDefaultsSettings = GeneratedProjectDefaultsSettings;
 
 export interface ProjectGitStatus {
   path: string;
@@ -959,16 +913,9 @@ export interface ProjectGitStatus {
   };
 }
 
-export interface BugReportSettings {
-  linear: boolean;
-}
+export type BugReportSettings = GeneratedBugReportSettings;
 
-export interface TelemetrySettings {
-  enabled: boolean;
-  preferenceEnabled: boolean;
-  locked: boolean;
-  reason: string | null;
-}
+export type TelemetrySettings = GeneratedTelemetrySettings;
 
 export type OnboardingStep = "welcome" | "environment" | "profile";
 export type FirstActionSurface = "demo" | "project";
@@ -1701,7 +1648,7 @@ export interface ResetCredit {
   expiresAt: string | null;
 }
 
-export type ResetOutcome = "reset" | "nothingToReset" | "noCredit" | "alreadyRedeemed";
+export type ResetOutcome = GeneratedResetOutcome;
 
 export interface PlanWindow {
   minutes: number | null;
@@ -2096,7 +2043,7 @@ export function createApi(
       body: JSON.stringify(body),
     }).then((r) => json<T>(r));
 
-  function send(method: string, template: string, params: unknown, input: unknown, signal?: AbortSignal): Promise<unknown> {
+  function send(method: string, template: string, params: unknown, input: unknown, signal?: AbortSignal, inQuery = false): Promise<unknown> {
     const entries = (value: unknown): [string, unknown][] => (typeof value === "object" && value !== null ? Object.entries(value) : []);
     const values = new Map(entries(params));
     const path = template.replace(/\{\*?(\w+)\}/g, (_, key: string) => {
@@ -2104,7 +2051,7 @@ export function createApi(
       if (typeof value !== "string" && typeof value !== "number") throw new Error(`${template} needs ${key}`);
       return encodeURIComponent(value);
     });
-    if (method === "GET" || method === "DELETE") {
+    if (inQuery || method === "GET" || method === "DELETE") {
       const query = new URLSearchParams();
       for (const [key, value] of entries(input)) {
         if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") query.set(key, String(value));
@@ -2126,7 +2073,10 @@ export function createApi(
     params: Commands[K]["params"],
     input: Commands[K]["input"],
     signal?: AbortSignal,
-  ) => send(commands[name].method, commands[name].path, params, input, signal) as Promise<Commands[K]["output"]>;
+  ) => {
+    const command: { method: string; path: string; query?: boolean } = commands[name];
+    return send(command.method, command.path, params, input, signal, command.query) as Promise<Commands[K]["output"]>;
+  };
 
   const projectFileUrl = (
     projectId: string,
@@ -2178,17 +2128,17 @@ export function createApi(
   const listProjectActivity = (signal?: AbortSignal) =>
     get<{ activity: ProjectActivity[] }>("/api/projects/activity", signal).then((r) => r.activity);
 
-  const getUiState = (signal?: AbortSignal) => get<UiState>("/api/settings/ui-state", signal);
+  const getUiState = (signal?: AbortSignal) => call("settings.uiState.get", null, null, signal).then((r) => r as UiState);
 
   const getModelFeed = (signal?: AbortSignal) => call("modelFeed", null, null, signal) as Promise<ModelFeed>;
 
   const getAnnouncement = (signal?: AbortSignal) =>
-    get<{ announcement: Announcement | null }>("/api/announcement", signal).then(({ announcement }) => announcement);
+    call("announcement.get", null, null, signal).then(({ announcement }) => announcement ?? null);
 
-  const dismissAnnouncement = (id: string) => post<{ ok: boolean }>("/api/announcement/dismiss", { id });
+  const dismissAnnouncement = (id: string) => call("announcement.dismiss", null, { id });
 
   const getProjectUiState = (projectId: string, signal?: AbortSignal) =>
-    get<ProjectWorkspace | null>(`/api/projects/${encodeURIComponent(projectId)}/ui-state`, signal);
+    call("projects.uiState.get", { id: projectId }, null, signal).then((r) => r as ProjectWorkspace | null);
 
   const saveProjectUiState = (projectId: string, state: ProjectWorkspace, keepalive = false) =>
     post<ProjectWorkspace>(`/api/projects/${encodeURIComponent(projectId)}/ui-state`, state, keepalive);
@@ -2213,10 +2163,10 @@ export function createApi(
     seenNudges?: string[];
     machineIcon?: AgentIcon | null;
     machineNames?: Record<string, string>;
-  }) => post<UiState>("/api/settings/ui-state", body);
+  }) => call("settings.uiState.set", null, body).then((r) => r as UiState);
 
   const completeOnboarding = (selection: OnboardingSelection) =>
-    post<{ project: Project; selection: OnboardingSelection }>("/api/onboarding/complete", selection);
+    call("onboarding.complete", null, selection).then((r) => r as { project: Project; selection: OnboardingSelection });
 
   const getProjectPathStatus = (path = "", signal?: AbortSignal) => {
     const query = path ? `?path=${encodeURIComponent(path)}` : "";
@@ -2516,36 +2466,32 @@ export function createApi(
   const getTinkerSettings = (signal?: AbortSignal) => get<TinkerSettings>("/api/settings/tinker", signal);
   const saveTinkerKey = (key: string) => post<TinkerSettings>("/api/settings/tinker", { key });
 
-  const getUpdateStatus = (signal?: AbortSignal) => get<UpdateStatus>("/api/update", signal);
+  const getUpdateStatus = (signal?: AbortSignal) => call("update.status", null, null, signal);
 
   const getUsage = (chat: string | null, signal?: AbortSignal) =>
     fetch(chat ? `/api/usage?${new URLSearchParams({ chat })}` : "/api/usage", { signal }).then((r) => r.status === 404 ? null : json<UsageReport>(r));
 
-  const refreshUsage = () => post<{ ok: boolean }>("/api/usage/refresh").then(() => undefined);
+  const refreshUsage = () => call("usage.refresh", null, {}).then(() => undefined);
 
   const resetUsage = (body: { profile?: string; creditId?: string; attempt: string }) =>
-    post<{ outcome: ResetOutcome }>("/api/usage/reset", body).then((r) => r.outcome);
+    call("usage.reset", null, body).then((r) => r.outcome);
 
   const clearUsageLimit = (body: { harness: string; profile?: string | null }) =>
-    post<{ ok: boolean }>("/api/usage/limit/clear", body).then(() => undefined);
+    call("usage.limit.clear", null, body).then(() => undefined);
 
   const getPendingWork = (signal?: AbortSignal) => get<PendingWork>("/api/pending-work", signal);
 
-  const getBuildNotes = (signal?: AbortSignal) => get<BuildNotes | null>("/api/update/notes", signal);
+  const getBuildNotes = (signal?: AbortSignal) => call("update.notes", null, null, signal);
 
-  const applyUpdate = () => post<UpdateStatus>("/api/update/apply");
+  const applyUpdate = () => call("update.apply", null, null);
 
-  const restartApp = (stopAgents = false) =>
-    post<{ restarting: boolean; version: string }>("/api/update/restart", { stopAgents });
+  const restartApp = (stopAgents = false) => call("update.restart", null, { stopAgents });
 
-  const setAutoUpdate = (enabled: boolean) =>
-    post<UpdateStatus>("/api/update/auto", { enabled });
+  const setAutoUpdate = (enabled: boolean) => call("update.auto", null, { enabled });
 
-  const setReleaseChannel = (channel: ReleaseChannel) =>
-    post<UpdateStatus>("/api/update/channel", { channel });
+  const setReleaseChannel = (channel: ReleaseChannel) => call("update.channel", null, { channel });
 
-  const installCli = (force = false) =>
-    post<InstalledCli>("/api/update/install-cli", { force });
+  const installCli = (force = false) => call("update.installCli", null, { force });
 
   const getK8sSettings = (signal?: AbortSignal) => get<K8sSettings>("/api/settings/k8s", signal);
 
@@ -2562,24 +2508,19 @@ export function createApi(
   const saveVercelSetup = (setup: { token: string | null; teamId: string; projectId: string | null; newProject: string | null }) =>
     post<VercelSettings>("/api/settings/vercel", setup);
 
-  const envScope = (projectId?: string) => projectId ? `?projectId=${encodeURIComponent(projectId)}` : "";
-
   const getEnvVars = (projectId?: string, signal?: AbortSignal) =>
-    get<EnvSettings>(`/api/settings/env${envScope(projectId)}`, signal);
+    call("settings.env.get", null, { projectId }, signal);
 
-  const setEnvVar = (change: EnvVarChange) => post<EnvSettings>("/api/settings/env", change);
+  const setEnvVar = (change: EnvVarChange) => call("settings.env.set", null, change);
 
-  const deleteEnvVar = (key: string, projectId?: string) =>
-    writeResponse(`/api/settings/env/${encodeURIComponent(key)}${envScope(projectId)}`, { method: "DELETE" })
-      .then((r) => json<EnvSettings>(r));
+  const deleteEnvVar = (key: string, projectId?: string) => call("settings.env.delete", { key }, { projectId });
 
-  const getDataDir = (signal?: AbortSignal) => get<DataDirSettings>("/api/settings/data-dir", signal);
+  const getDataDir = (signal?: AbortSignal) => call("settings.dataDir.get", null, null, signal);
 
-  const validateDataDir = (path: string) =>
-    post<DataDirValidation>("/api/settings/data-dir/validate", { path });
+  const validateDataDir = (path: string): Promise<DataDirValidation> => call("settings.dataDir.validate", null, { path });
 
   const setDataDir = (path: string) =>
-    post<DataDirSettings>("/api/settings/data-dir", { path }).then((result) => { replaceWorkspace(); return result; });
+    call("settings.dataDir.set", null, { path }).then((result) => { replaceWorkspace(); return result; });
 
   const moveDataDir = (path: string) =>
     post<{ started: boolean }>("/api/settings/data-dir/move", { path });
@@ -2715,14 +2656,14 @@ export function createApi(
   const updateProjectSettings = (projectId: string, edit: ProjectSettingsEdit) =>
     patch<ProjectSettings>(`/api/projects/${encodeURIComponent(projectId)}/settings`, edit);
 
-  const getPublicNetwork = (signal?: AbortSignal) => get<PublicNetwork>("/api/settings/network", signal);
+  const getPublicNetwork = (signal?: AbortSignal) => call("settings.network", null, null, signal);
 
   const getLocalMachine = (signal?: AbortSignal) => get<LocalMachine>("/api/settings/local", signal);
 
   const getOpenResearchAccount = async (signal?: AbortSignal) => {
-    const result = await get<OpenResearchAccount | { failure: { kind: "offline" | "server"; apiUrl: string; status: number | null } }>("/api/account/openresearch", signal);
-    if ("failure" in result) throw new OpenResearchAccountError(result.failure.kind, result.failure.apiUrl, result.failure.status);
-    return result;
+    const result = await call("account.openresearch", null, null, signal);
+    if ("failure" in result) throw new OpenResearchAccountError(result.failure.kind, result.failure.apiUrl, result.failure.status ?? null);
+    return result as OpenResearchAccount;
   };
 
   async function alphaXivGet<T>(url: string, signal?: AbortSignal): Promise<T> {
@@ -2740,7 +2681,7 @@ export function createApi(
     return alphaXivGet<AlphaXivPage>(`/api/alphaxiv/papers?${params}`, signal);
   };
 
-  const logoutOpenResearch = () => post<{ ok: boolean }>("/api/settings/openresearch/logout");
+  const logoutOpenResearch = () => call("account.openresearch.logout", null, null);
   const addOpenResearchSshKey = () => post<{ ok: boolean }>("/api/settings/openresearch/ssh-key");
 
   const getOpenResearchSettings = (signal?: AbortSignal) =>
@@ -2793,16 +2734,13 @@ export function createApi(
       };
     });
 
-  const getGitSettings = () => get<GitSettings>("/api/settings/git");
+  const getGitSettings = () => call("settings.git.get", null, null);
 
-  const saveGitSettings = (body: { userName?: string; userEmail?: string }) =>
-    post<GitSettings>("/api/settings/git", body);
+  const saveGitSettings = (body: { userName?: string; userEmail?: string }) => call("settings.git.set", null, body);
 
-  const getLitSources = (signal?: AbortSignal) =>
-    get<LitSourcesSettings>("/api/settings/lit-sources", signal);
+  const getLitSources = (signal?: AbortSignal) => call("settings.litSources.get", null, null, signal);
 
-  const setLitSources = (body: LitSourcesSettings) =>
-    post<LitSourcesSettings>("/api/settings/lit-sources", body);
+  const setLitSources = (body: LitSourcesSettings) => call("settings.litSources.set", null, body);
 
   const getChatLitSources = (sessionId: string, signal?: AbortSignal) =>
     call("chats.litSources.get", { id: sessionId }, null, signal) as Promise<ChatLitSources>;
@@ -2810,14 +2748,13 @@ export function createApi(
   const setChatLitSources = (sessionId: string, disabledLitSources: LitSource[] | null) =>
     call("chats.litSources.set", { id: sessionId }, { disabledLitSources }) as Promise<ChatLitSources>;
 
-  const getProjectDefaults = (signal?: AbortSignal) =>
-    get<ProjectDefaultsSettings>("/api/settings/projects", signal);
+  const getProjectDefaults = (signal?: AbortSignal) => call("settings.projects.get", null, null, signal);
 
   const setProjectDefaults = (
     githubForNewProjects: boolean,
     githubDefaultPromptSeen?: boolean,
   ) =>
-    post<ProjectDefaultsSettings>("/api/settings/projects", {
+    call("settings.projects.set", null, {
       githubForNewProjects,
       ...(githubDefaultPromptSeen === undefined ? {} : { githubDefaultPromptSeen }),
     });
@@ -2911,26 +2848,19 @@ export function createApi(
     return followOperation(await start(), "/api/projects/import", onProgress);
   };
 
-  const getTelemetry = (signal?: AbortSignal) => get<TelemetrySettings>("/api/settings/telemetry", signal);
+  const getTelemetry = (signal?: AbortSignal) => call("settings.telemetry.get", null, null, signal);
 
-  const getBugReports = (signal?: AbortSignal) => get<BugReportSettings>("/api/settings/bug-reports", signal);
+  const getBugReports = (signal?: AbortSignal) => call("settings.bugReports.get", null, null, signal);
 
-  const setBugReports = (linear: boolean) => post<BugReportSettings>("/api/settings/bug-reports", { linear });
+  const setBugReports = (linear: boolean) => call("settings.bugReports.set", null, { linear });
 
-  const setTelemetry = (enabled: boolean) =>
-    post<TelemetrySettings>("/api/settings/telemetry", { enabled });
+  const setTelemetry = (enabled: boolean) => call("settings.telemetry.set", null, { enabled });
 
   const captureUiEvent = (event: UiEvent): void => {
-    void post<{ ok: boolean }>("/api/telemetry/event", event).catch(() => {});
+    void call("telemetry.event", null, event).catch(() => {});
   };
 
-  const reportLocale = (locale: string, signal?: AbortSignal) =>
-    writeResponse("/api/telemetry/locale", {
-      method: "POST",
-      signal,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ locale }),
-    }).then((r) => json<{ locale: string }>(r));
+  const reportLocale = (locale: string, signal?: AbortSignal) => call("telemetry.locale", null, { locale }, signal);
 
   const getHarnessSetupCommands = (signal?: AbortSignal) =>
     call("harnesses.setup.commands", null, null, signal) as Promise<Record<HarnessId, HarnessSetupCommands>>;

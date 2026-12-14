@@ -1,5 +1,5 @@
 use axum::extract::{FromRequest, Path, Query, Request, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{header, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{on, MethodFilter};
 use axum::{Json, Router};
@@ -38,6 +38,7 @@ pub(super) trait Command: 'static {
     const METHOD: Option<Method>;
     const PATH: &'static str;
     const AGENT: Agent = Agent::NO;
+    const QUERY: bool = false;
     type Path: DeserializeOwned + JsonSchema + Send;
     type Input: DeserializeOwned + JsonSchema + Send;
     type Output: Serialize + JsonSchema;
@@ -55,6 +56,8 @@ pub(super) struct Descriptor {
     method: Option<String>,
     path: &'static str,
     agent: Agent,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    query: bool,
     params: Schema,
     input: Schema,
     output: Schema,
@@ -68,6 +71,7 @@ impl Descriptor {
             method: C::METHOD.map(|method| method.to_string()),
             path: C::PATH,
             agent: C::AGENT,
+            query: C::QUERY,
             params: generator.subschema_for::<C::Path>(),
             input: generator.subschema_for::<C::Input>(),
             output: generator.subschema_for::<C::Output>(),
@@ -92,22 +96,25 @@ fn route<C: Command>(router: Router<AppState>) -> Router<AppState> {
 }
 
 async fn serve<C: Command>(cx: Cx, path: C::Path, request: Request) -> Response {
-    let read = if matches!(C::METHOD, Some(Method::GET | Method::DELETE)) {
-        Query::<C::Input>::try_from_uri(request.uri())
-            .map(|Query(input)| input)
-            .map_err(IntoResponse::into_response)
+    let unit = || C::Input::deserialize(UnitDeserializer::<ValueError>::new());
+    let input = if C::QUERY || matches!(C::METHOD, Some(Method::GET | Method::DELETE)) {
+        match Query::<C::Input>::try_from_uri(request.uri()) {
+            Ok(Query(input)) => input,
+            Err(rejection) => match unit() {
+                Ok(unit) => unit,
+                Err(_) => return rejection.into_response(),
+            },
+        }
     } else {
-        Json::<C::Input>::from_request(request, &())
-            .await
-            .map(|Json(input)| input)
-            .map_err(IntoResponse::into_response)
-    };
-    let input = match read {
-        Ok(input) => input,
-        Err(rejection) => match C::Input::deserialize(UnitDeserializer::<ValueError>::new()) {
-            Ok(unit) => unit,
-            Err(_) => return rejection,
-        },
+        let bodiless = std::any::type_name::<C::Input>() == "()"
+            || !request.headers().contains_key(header::CONTENT_TYPE);
+        match unit().ok().filter(|_| bodiless) {
+            Some(unit) => unit,
+            None => match Json::<C::Input>::from_request(request, &()).await {
+                Ok(Json(input)) => input,
+                Err(rejection) => return rejection.into_response(),
+            },
+        }
     };
     match C::handle(cx, path, input).await {
         Ok(output) => Json(output).into_response(),
@@ -191,6 +198,10 @@ commands![
     super::AddOpenCodeProvider,
     super::AgentStatus,
     super::AllowClaudeRootFullAccess,
+    super::AlphaXivFolders,
+    super::AlphaXivMe,
+    super::AlphaXivPapers,
+    super::ApplyUpdate,
     super::CancelChatProjectMove,
     super::CancelOpenCodeSignIn,
     super::CancelQueuedChat,
@@ -206,6 +217,7 @@ commands![
     super::CheckLocalModel,
     super::CitedChatMessage,
     super::CompactChatSession,
+    super::CompleteOnboarding,
     super::ConnectLocalModel,
     super::CreateAcpHarness,
     super::CreateAgentProfile,
@@ -213,14 +225,28 @@ commands![
     super::DeleteAcpHarness,
     super::DeleteAgentProfile,
     super::DeleteChatSession,
+    super::DeleteEnvVar,
     super::DiscoverLocalModels,
     super::DismissShownRun,
     super::EditAgent,
     super::ForkChatTurn,
+    super::GetBugReportSettings,
+    super::GetBuildNotes,
     super::GetChatSession,
+    super::GetDataDir,
+    super::GetEnvSettings,
+    super::GetGitSettings,
+    super::GetLitSources,
+    super::GetProfile,
+    super::GetProjectDefaults,
+    super::GetProjectUiState,
+    super::GetTelemetrySettings,
+    super::GetUiState,
+    super::GetUpdateStatus,
     super::HarnessSnapshot,
     super::Health,
     super::ImportNativeChat,
+    super::InstallCli,
     super::InterruptChat,
     super::ListAcpHarnesses,
     super::ListAcpPresets,
@@ -235,6 +261,7 @@ commands![
     super::MoveChatToProject,
     super::OpenCodeSignInStatus,
     super::OpenSideChat,
+    super::RecordUiEvent,
     super::RecoverChatTurn,
     super::RefreshChatReport,
     super::RemoveFoundProvider,
@@ -242,15 +269,29 @@ commands![
     super::RemoveOpenCodeProvider,
     super::ReplaceOpenCodeKey,
     super::RespondChat,
+    super::RestartAfterUpdate,
     super::RetryQueuedChat,
     super::RunShellCommand,
     super::SelectChatBranch,
     super::SendChatMessage,
     super::SendOpenCodeSignInCode,
+    super::SetAutoUpdate,
+    super::SetBugReportSettings,
     super::SetChatConfiguration,
     super::SetChatLimitTimer,
     super::SetChatReportEnabled,
     super::SetChatReportModel,
+    super::SetDashboardLocale,
+    super::SetDataDir,
+    super::SetEnvVar,
+    super::SetGitSettings,
+    super::SetLitSources,
+    super::SetProfile,
+    super::SetProjectDefaults,
+    super::SetProjectUiState,
+    super::SetTelemetrySettings,
+    super::SetUiState,
+    super::SetUpdateChannel,
     super::StartOpenCodeSignIn,
     super::SteerQueuedChat,
     super::StopAndArchiveChat,
@@ -259,8 +300,14 @@ commands![
     super::TestAcpHarness,
     super::UpdateAcpHarness,
     super::UpdateChatSession,
+    super::ValidateDataDir,
+    super::announcement::DismissAnnouncement,
+    super::announcement::GetAnnouncement,
+    super::compute_settings::GetOpenResearchAccount,
+    super::compute_settings::LogoutOpenResearch,
     super::harness_setup::SetupCommands,
     super::model_feed::GetModelFeed,
+    super::network::GetPublicNetwork,
     super::project_settings::GetChatLitSources,
     super::project_settings::SetChatLitSources,
     super::swarm::AnswerSwarmQuestion,
@@ -273,6 +320,11 @@ commands![
     super::swarm::MarkSwarmRead,
     super::swarm::PostSwarmMessage,
     super::swarm::SwitchMemberAgent,
+    super::usage::ClearUsageLimit,
+    super::usage::GetUsage,
+    super::usage::RecordAntigravityInvocation,
+    super::usage::RefreshUsage,
+    super::usage::ResetUsage,
 ];
 
 fn schema() -> serde_json::Value {
