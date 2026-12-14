@@ -22,12 +22,13 @@ use super::{
     OneShotQuality, OneShotReply, OneShotUsage, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
     Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG,
 };
-use crate::local::chat::{
-    find_part_mut, prepare_env, upsert_preserving_children, ContextUsage, DeliveryState,
-    MessagePhase, PromptAnswer, ResumeCtx, SteerMessage, TurnCtx, WireMessage, WirePart,
-    WirePrompt, WireQuestionOption, WireToolState,
-};
+use crate::local::chat::{prepare_env, ResumeCtx, TurnCtx};
 use crate::local::codex::{CodexClient, JsonRpcError, ServerReqKind, TurnEvent};
+use crate::local::harness::api::{
+    find_part_mut, upsert_preserving_children, ContextUsage, DeliveryState, MessagePhase,
+    PromptAnswer, SteerMessage, WireMessage, WirePart, WirePrompt, WireQuestionOption,
+    WireToolState,
+};
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::ensure_playbook;
 use crate::local::usage::{

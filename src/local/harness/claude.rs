@@ -19,12 +19,13 @@ use super::{
     CompactCtx, CompactOutcome, Harness, OneShot, OneShotQuality, OneShotReply, OneShotUsage,
     ResumeAction, TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS,
 };
-use crate::local::chat::{
-    find_part_mut, prepare_env, ContextUsage, DeliveryState, PromptAnswer, ResumeCtx, TurnCtx,
-    WirePart, WirePrompt, WireQuestionOption, WireToolState,
-};
+use crate::local::chat::{prepare_env, ResumeCtx, TurnCtx};
 use crate::local::claude::{
     started_command, starts_segment, steer_uuid, SpawnConfig, SpawnSpec, TurnEvent,
+};
+use crate::local::harness::api::{
+    find_part_mut, ContextUsage, DeliveryState, PromptAnswer, WirePart, WirePrompt,
+    WireQuestionOption, WireToolState,
 };
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::ensure_playbook;
@@ -1165,7 +1166,7 @@ impl Harness for ClaudeCode {
                 ("permission", true) => {
                     ctx.host.settle_permission(
                         native_id,
-                        crate::local::chat::PermissionDecision::Allow {
+                        crate::local::harness::api::PermissionDecision::Allow {
                             updated_input: prompt.tool_input.clone(),
                         },
                     )?;
@@ -1181,7 +1182,7 @@ impl Harness for ClaudeCode {
                     };
                     ctx.host.settle_permission(
                         native_id,
-                        crate::local::chat::PermissionDecision::Deny { message },
+                        crate::local::harness::api::PermissionDecision::Deny { message },
                     )?;
                     Ok(ResumeAction::Handled { plan_mode: None })
                 }
@@ -1189,7 +1190,7 @@ impl Harness for ClaudeCode {
                     let (message, _) = synthesize_resume("plan", answer);
                     ctx.host.settle_permission(
                         native_id,
-                        crate::local::chat::PermissionDecision::Deny { message },
+                        crate::local::harness::api::PermissionDecision::Deny { message },
                     )?;
                     Ok(ResumeAction::Handled { plan_mode: None })
                 }
@@ -1206,7 +1207,7 @@ impl Harness for ClaudeCode {
                     let input = question_answer_input(prompt, answer)?;
                     ctx.host.settle_permission(
                         native_id,
-                        crate::local::chat::PermissionDecision::Allow {
+                        crate::local::harness::api::PermissionDecision::Allow {
                             updated_input: Some(input),
                         },
                     )?;
@@ -2450,7 +2451,7 @@ struct Progress {
     prompt_uuid: Option<String>,
     finishing: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    steers: Vec<crate::local::chat::SteerMessage>,
+    steers: Vec<crate::local::harness::api::SteerMessage>,
 }
 
 fn checkpoint(
@@ -2932,7 +2933,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         if auth == HarnessAuthState::Ready
             && !attempt.had_activity
             && retry_count == 0
-            && ctx.delivery_state() == crate::local::chat::DeliveryState::Rejected
+            && ctx.delivery_state() == crate::local::harness::api::DeliveryState::Rejected
         {
             retry_count += 1;
             let Some((retry_number, delay)) = ctx.schedule_orx_retry(None) else {

@@ -3,10 +3,8 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use super::{
-    session_json, ChatHost, OrxDisplay, OrxKind, OrxSource, TurnGuard, TurnOverrides, TurnState,
-    ORX_MESSAGE_PREFIX,
-};
+use super::{session_json, ChatHost, TurnGuard, TurnOverrides, TurnState, ORX_MESSAGE_PREFIX};
+use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource};
 use crate::local::projects;
 use store::LocalProject;
 use store::Store;

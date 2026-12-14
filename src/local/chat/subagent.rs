@@ -3,7 +3,7 @@ use std::io::{BufRead, BufReader};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
-use super::{WirePart, WireToolState};
+use crate::local::harness::api::{WirePart, WireToolState};
 use crate::local::native_store;
 use store::StoredChatSession;
 use system::error::Result;

@@ -475,7 +475,7 @@ impl ClaudeClient {
         self.auth_generation.load(Ordering::Acquire)
     }
 
-    pub async fn send_steer(&self, steer: &crate::local::chat::SteerMessage) -> Result<()> {
+    pub async fn send_steer(&self, steer: &crate::local::harness::api::SteerMessage) -> Result<()> {
         {
             let mut steers = self.steers.lock().unwrap();
             if let Some(chat) = self.chat.upgrade() {
@@ -487,7 +487,7 @@ impl ClaudeClient {
             .await
     }
 
-    pub fn hold_steers(&self, steers: &[crate::local::chat::SteerMessage]) {
+    pub fn hold_steers(&self, steers: &[crate::local::harness::api::SteerMessage]) {
         let mut held = self.steers.lock().unwrap();
         held.extend(steers.iter().map(|steer| steer.id.clone()));
     }
@@ -721,7 +721,7 @@ pub(crate) fn started_command(event: &Value) -> Option<&str> {
     event.get("command_uuid").and_then(Value::as_str)
 }
 
-pub(crate) fn steer_uuid(steer: &crate::local::chat::SteerMessage) -> String {
+pub(crate) fn steer_uuid(steer: &crate::local::harness::api::SteerMessage) -> String {
     uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, steer.id.as_bytes()).to_string()
 }
 

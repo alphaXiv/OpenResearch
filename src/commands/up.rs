@@ -11166,7 +11166,7 @@ async fn chat_subagent(Path(id): Path<String>, Query(query): Query<SubagentQuery
     let mut messages = local::chat::list_messages(&id)?;
     let spawn = messages
         .iter_mut()
-        .find_map(|message| local::chat::find_part_mut(&mut message.parts, &query.part_id))
+        .find_map(|message| local::harness::api::find_part_mut(&mut message.parts, &query.part_id))
         .ok_or_else(|| not_found("subagent"))?;
     Ok(Json(json!(local::chat::subagent::snapshot(
         &session, spawn
@@ -11248,7 +11248,7 @@ struct SendChatReq {
     #[serde(default)]
     images: Vec<local::chat::ImageAttachment>,
     #[serde(default)]
-    annotations: Vec<local::chat::TextAnnotation>,
+    annotations: Vec<local::harness::api::TextAnnotation>,
     mode: Option<SendMode>,
 }
 
@@ -11793,9 +11793,9 @@ struct RespondReq {
     #[serde(default)]
     note: Option<String>,
     #[serde(default)]
-    annotations: Vec<local::chat::TextAnnotation>,
+    annotations: Vec<local::harness::api::TextAnnotation>,
     #[serde(default)]
-    env: Vec<local::chat::env_request::EnvAnswer>,
+    env: Vec<local::harness::api::EnvAnswer>,
 }
 
 fn default_true() -> bool {
@@ -11810,7 +11810,7 @@ async fn respond_chat(
     reject_if_stopping(&state)?;
     state
         .chat
-        .respond(local::chat::PromptAnswer {
+        .respond(local::harness::api::PromptAnswer {
             session_id: id,
             prompt_id: req.prompt_id,
             approve: req.approve,

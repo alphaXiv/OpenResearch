@@ -19,9 +19,9 @@ use super::{
     Harness, OneShot, OneShotQuality, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
     TURN_WATCHDOG,
 };
-use crate::local::chat::{
-    find_part_mut, prepare_env, set_chat_session_env, DeliveryState, PromptAnswer, ResumeCtx,
-    TurnCtx, WirePart, WirePrompt, WireToolState,
+use crate::local::chat::{prepare_env, set_chat_session_env, ResumeCtx, TurnCtx};
+use crate::local::harness::api::{
+    find_part_mut, DeliveryState, PromptAnswer, WirePart, WirePrompt, WireToolState,
 };
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::{ensure_playbook, PLAYBOOK_REL};

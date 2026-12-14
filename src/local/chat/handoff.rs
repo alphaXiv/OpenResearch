@@ -1,6 +1,7 @@
 use std::{collections::HashSet, fmt::Write};
 
-use super::{active_path, delegation, stored_to_wire, WirePart};
+use super::{active_path, delegation, stored_to_wire};
+use crate::local::harness::api::WirePart;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::Result;
 

@@ -20,8 +20,9 @@ use crate::local::acp::{
     host::{Client, Event, Stop},
     Definition,
 };
-use crate::local::chat::{
-    DeliveryState, NativePermissionChoice, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt,
+use crate::local::chat::{ResumeCtx, TurnCtx};
+use crate::local::harness::api::{
+    DeliveryState, NativePermissionChoice, PromptAnswer, WirePart, WirePrompt,
 };
 use store::{Store, TokenUsage};
 use system::error::{anyhow, Result};
@@ -1181,7 +1182,7 @@ fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Resu
                     tools.session_cost = Some(cost);
                 }
                 if let Some(used_tokens) = update["used"].as_u64() {
-                    ctx.report_usage(crate::local::chat::ContextUsage {
+                    ctx.report_usage(crate::local::harness::api::ContextUsage {
                         used_tokens,
                         context_window: update["size"].as_u64(),
                         ..Default::default()

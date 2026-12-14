@@ -6,10 +6,8 @@ use super::delegation::{
     answer, asks_agents, inline, message_ref, message_text, pending_prompt, question_body,
     question_text, PendingPrompt,
 };
-use super::{
-    stored_to_wire, ChatHost, OrxDisplay, OrxKind, OrxSource, TurnGuard, TurnState, TurnSubmission,
-    ORX_MESSAGE_PREFIX,
-};
+use super::{stored_to_wire, ChatHost, TurnGuard, TurnState, TurnSubmission, ORX_MESSAGE_PREFIX};
+use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource};
 use store::{ReadyChatSubscription, Store, ToldEvent};
 use system::error::Result;
 

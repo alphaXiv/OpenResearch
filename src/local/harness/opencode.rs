@@ -13,9 +13,10 @@ use super::{
     Adoption, CompactCtx, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction,
     TurnFailure, TurnOutcome, TurnResult,
 };
-use crate::local::chat::{
-    ContextUsage, DeliveryState, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt,
-    WireQuestionOption, WireToolState,
+use crate::local::chat::{ResumeCtx, TurnCtx};
+use crate::local::harness::api::{
+    ContextUsage, DeliveryState, PromptAnswer, WirePart, WirePrompt, WireQuestionOption,
+    WireToolState,
 };
 use crate::local::local_models::is_loopback_url;
 use crate::local::native_store::{self, NativeStore};

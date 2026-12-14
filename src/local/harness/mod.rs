@@ -1,5 +1,6 @@
 pub(crate) mod acp;
 pub(crate) mod antigravity;
+pub mod api;
 pub(crate) mod claude;
 pub(crate) mod codex;
 pub(crate) mod cursor;
@@ -19,9 +20,8 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::StreamExt;
 
-use crate::local::chat::{
-    DeliveryState, PromptAnswer, ResumeCtx, SteerMessage, SteerReceiver, TurnCtx, WirePrompt,
-};
+use crate::local::chat::{ResumeCtx, SteerReceiver, TurnCtx};
+use crate::local::harness::api::{DeliveryState, PromptAnswer, SteerMessage, WirePrompt};
 use store::Store;
 use system::error::{anyhow, Error, Result};
 

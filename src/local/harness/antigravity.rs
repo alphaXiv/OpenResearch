@@ -14,7 +14,8 @@ use super::{
     CompactCtx, CompactOutcome, Harness, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
 };
 use crate::local::acp::{host::Event, Definition};
-use crate::local::chat::{prepare_env, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt};
+use crate::local::chat::{prepare_env, ResumeCtx, TurnCtx};
+use crate::local::harness::api::{PromptAnswer, WirePart, WirePrompt};
 use crate::local::opencode::ensure_playbook;
 use system::error::{anyhow, Context, Result};
 use system::shell_env::installs;

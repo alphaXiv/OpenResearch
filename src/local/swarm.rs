@@ -7,9 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, Mutex, Notify};
 
-use crate::local::chat::{
-    ChatHost, OrxDisplay, OrxKind, OrxSource, TurnOverrides, WirePrompt, ORX_MESSAGE_PREFIX,
-};
+use crate::local::chat::{ChatHost, TurnOverrides, ORX_MESSAGE_PREFIX};
+use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
 use crate::local::harness::{self, FailureCause, PermissionMode};
 use store::{
     is_terminal_status, Store, StoredAgentSelection, StoredChatSession, StoredRun, StoredSwarm,

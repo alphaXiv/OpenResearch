@@ -2,10 +2,8 @@ use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use std::sync::OnceLock;
 
-use super::{
-    attachment_path, attachments_dir, stored_to_wire, MessagePhase, OrxKind, OrxSource, WirePart,
-    WirePrompt, ORX_MESSAGE_PREFIX,
-};
+use super::{attachment_path, attachments_dir, stored_to_wire, ORX_MESSAGE_PREFIX};
+use crate::local::harness::api::{MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt};
 use crate::local::harness::{self, PermissionMode};
 use crate::local::model_routes::Route;
 use store::{Store, StoredChatMessage, StoredChatSession};

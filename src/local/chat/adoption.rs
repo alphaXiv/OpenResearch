@@ -6,9 +6,10 @@ use serde_json::{json, Value};
 
 use super::{
     materialize_unfinished_turns, message_json, stored_to_wire, turn_ctx_from_stored, ChatHost,
-    TurnCtx, TurnGuard, TurnState, TurnSubmission, WireMessage,
+    TurnCtx, TurnGuard, TurnState, TurnSubmission,
 };
 use crate::keep::{self, Liveness, Owner, Record};
+use crate::local::harness::api::WireMessage;
 use crate::local::harness::{session_harness, Adoption, Harness};
 use store::{Store, StoredChatTurn};
 use system::error::{anyhow, bail, Result};
