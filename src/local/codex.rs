@@ -546,9 +546,13 @@ impl CodexClient {
     }
 
     pub async fn interrupt_active_turn(&self) {
+        let turn_id = self.active_turn.lock().unwrap().clone();
+        self.interrupt_turn(turn_id.as_deref()).await;
+    }
+
+    async fn interrupt_turn(&self, turn_id: Option<&str>) {
         self.settle_pending_requests().await;
         let thread_id = self.resumed_thread();
-        let turn_id = self.active_turn.lock().unwrap().clone();
         if let (Some(thread_id), Some(turn_id)) = (thread_id, turn_id) {
             let _ = tokio::time::timeout(
                 INTERRUPT_TIMEOUT,
@@ -1280,8 +1284,10 @@ impl CodexHost {
     pub async fn interrupt_session(&self, session_id: &str) -> Option<Vec<Value>> {
         let client = self.client_for(session_id).await?;
         let thread_id = client.resumed_thread();
-        let turn_id = client.active_turn.lock().unwrap().clone();
-        client.interrupt_active_turn().await;
+        let turn_id = client
+            .active_turn()
+            .or_else(|| client.durable.lock().unwrap().active_turn.clone());
+        client.interrupt_turn(turn_id.as_deref()).await;
         let items = match (thread_id, turn_id) {
             (Some(thread_id), Some(turn_id)) => client.read_turn_items(&thread_id, &turn_id).await,
             _ => None,
