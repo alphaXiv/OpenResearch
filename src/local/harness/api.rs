@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+use std::collections::HashSet;
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -480,8 +482,8 @@ fn default_true() -> bool {
 }
 
 pub struct AgentSpec {
-    pub id: &'static str,
-    pub name: &'static str,
+    pub id: Cow<'static, str>,
+    pub name: Cow<'static, str>,
     pub caps: AgentCaps,
 }
 
@@ -493,6 +495,7 @@ pub struct AgentCaps {
     pub one_shot_without_tools: bool,
     pub forks_at_message: bool,
     pub requires_model: bool,
+    pub fresh_branches: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -549,6 +552,7 @@ pub struct CompactInput {
     pub model: Option<String>,
     pub reasoning_level: Option<String>,
     pub permission_mode: Option<PermissionMode>,
+    pub plan_mode: bool,
     pub service_tier: Option<String>,
     pub tools: OrxTools,
 }
@@ -604,6 +608,22 @@ pub struct UsageSample {
     pub provider: Option<String>,
     pub tokens: TokenCounts,
     pub cost_usd: Option<f64>,
+}
+
+#[derive(Debug, Clone)]
+pub enum NativeUsage {
+    Prompts(Vec<(Option<String>, store::TokenUsage, bool)>),
+    SessionCost {
+        native_session: String,
+        cost: store::Cost,
+        restored: bool,
+    },
+}
+
+pub enum NativeConfiguration<'a> {
+    Replace(&'a Value),
+    Update(&'a Value),
+    Set { path: &'a str, value: &'a Value },
 }
 
 pub struct PromptAnswers {
@@ -701,6 +721,7 @@ pub trait TurnSink: Send {
     fn begin_usage_attempt(&mut self, prefix: &str) -> Result<()>;
     fn usage_sample(&mut self, sample: UsageSample);
     fn usage_samples(&mut self, prefix: &str, scope: &str, samples: Vec<UsageSample>);
+    fn native_usage(&mut self, usage: NativeUsage);
     fn context_usage(&mut self, usage: ContextUsage);
     fn current_context_usage(&self) -> Option<ContextUsage>;
     fn compact_at(&mut self, compact_at: Option<u64>);
@@ -749,6 +770,9 @@ pub trait TurnSink: Send {
     fn prompt_answers(&self) -> PromptAnswers;
     fn forget_steer(&mut self, steer_id: &str);
     fn block_stop_steer(&mut self, steer_id: &str, reason: &str) -> bool;
+    fn release_steers_except(&mut self, keep: &HashSet<String>);
+    fn record_steer_at(&mut self, steer: &SteerMessage, index: usize);
+    fn started_at(&self) -> i64;
 }
 
 #[async_trait]
@@ -796,6 +820,14 @@ pub trait SessionEvents: Send + Sync {
     fn resolve_stale_prompts(&self) -> Result<()>;
     async fn set_plan_mode(&self, plan_mode: bool) -> Result<()>;
     fn review_model(&self) -> Result<Option<String>>;
+    fn title(&self, title: &str, busy: bool);
+    fn permission_id(&self) -> Result<Option<String>>;
+    fn handed_off(&self) -> Result<bool>;
+    fn invocation_models(&self, since: i64) -> Result<Vec<String>>;
+    fn native_configuration(&self) -> Result<Option<Value>>;
+    fn configure_natively(&self, change: NativeConfiguration<'_>) -> Result<()>;
+    fn session_changed(&self, busy: bool);
+    async fn reserve(&self) -> Result<Box<dyn Send>>;
 }
 
 pub trait HostEvents: Send + Sync {
@@ -864,5 +896,17 @@ pub trait Agent: Send + Sync {
         _native_session_id: Option<&str>,
     ) -> Result<()> {
         Ok(())
+    }
+
+    async fn configure(
+        &self,
+        _session: &SessionRef,
+        _tools: OrxTools,
+        _option_id: &str,
+        _value: &str,
+    ) -> Result<()> {
+        Err(system::error::anyhow!(
+            "This agent has no options to change"
+        ))
     }
 }

@@ -765,14 +765,6 @@ impl Drop for StartupRegistration<'_> {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(crate) struct InterruptedSteers {
-    pub read: Vec<String>,
-    pub retained: Vec<String>,
-    pub unknown: Vec<String>,
-    pub unknown_reason: Option<String>,
-}
-
 impl AgentHost {
     fn selected_model<'a>(&'a self, model: Option<&'a str>) -> Option<&'a str> {
         model.filter(|model| !model.trim().is_empty()).or(self

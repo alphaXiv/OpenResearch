@@ -1,5 +1,5 @@
 mod adoption;
-mod bridge;
+pub(crate) mod bridge;
 pub mod delegation;
 pub mod env_request;
 pub(crate) mod handoff;
@@ -1364,6 +1364,11 @@ const BASH_HINT: &str = " — install Git for Windows to run shell commands.";
 #[cfg(not(windows))]
 const BASH_HINT: &str = "";
 
+fn fresh_branches(session: &StoredChatSession) -> bool {
+    bridge::session_harness(&session.harness, &session.id)
+        .is_some_and(|harness| harness.fresh_branches())
+}
+
 pub(crate) fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
     if harness.starts_with("acp:")
         && store
@@ -2458,7 +2463,6 @@ pub type SessionTeardown =
 
 pub struct ChatHost {
     pub(crate) harnesses: Arc<Mutex<Option<(std::time::Instant, Value)>>>,
-    pub acp: Arc<crate::local::acp::host::Host>,
     http: reqwest::Client,
     events: broadcast::Sender<UiEvent>,
     turns: Mutex<HashMap<String, TurnState>>,
@@ -3381,7 +3385,6 @@ impl ChatHost {
         }
         Self {
             harnesses: Arc::new(Mutex::new(None)),
-            acp: Arc::new(crate::local::acp::host::Host::new(events.clone())),
             http: system::net::loopback_client()
                 .build()
                 .expect("loopback http client"),
@@ -3422,7 +3425,6 @@ impl ChatHost {
 
     pub fn set_up_port(&self, port: u16) {
         let _ = self.up_port.set(port);
-        self.acp.set_up_port(port);
     }
 
     pub fn set_project_change_guard(&self, guard: project_move::ProjectChangeGuard) {
@@ -3886,7 +3888,6 @@ impl ChatHost {
 
     pub async fn shutdown_harnesses(&self) {
         crate::local::harness::shutdown().await;
-        self.acp.shutdown().await;
     }
 
     pub async fn remove_harness_install(
@@ -3904,7 +3905,7 @@ impl ChatHost {
             }
         }
         for session in &sessions {
-            self.acp.stop(session).await;
+            crate::local::harness::end_session(session, EndReason::Ended).await;
         }
         removal.await?;
         Ok(true)
@@ -4178,7 +4179,6 @@ impl ChatHost {
 
     async fn end_agents(&self, session_id: &str) {
         crate::local::harness::end_session(session_id, EndReason::Ended).await;
-        self.acp.stop(session_id).await;
     }
 
     pub fn stop_admitting(&self) {
@@ -6115,14 +6115,14 @@ impl ChatHost {
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let forks = forks_at_message(&session.harness);
-        let acp = session.harness.starts_with("acp:");
+        let fresh = fresh_branches(&session);
         let foreign = anchor
             .native_harness
             .as_deref()
             .is_some_and(|harness| harness != session.harness);
         let rewind = if forks {
             None
-        } else if acp || foreign {
+        } else if fresh || foreign {
             Some(None)
         } else {
             rewind_target(anchor)
@@ -6204,7 +6204,7 @@ impl ChatHost {
                 &messages,
                 Some(&tip.id),
             )?;
-        } else if session.harness.starts_with("acp:") {
+        } else if fresh_branches(&session) {
             store.set_chat_session_native_id(session_id, None)?;
         } else {
             let resume = active_path(&messages, Some(tip.id.as_str()))
@@ -6232,13 +6232,11 @@ impl ChatHost {
     }
 
     async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
-        if let Some(agent) = crate::local::harness::chat_harness(&session.harness)
+        if let Some(agent) = bridge::session_harness(&session.harness, &session.id)
             .as_deref()
             .and_then(|harness| harness.agent())
         {
             agent.stop_idle(&session.id).await?;
-        } else if session.harness.starts_with("acp:") {
-            self.acp.stop(&session.id).await;
         }
         Ok(())
     }
@@ -7503,35 +7501,6 @@ impl ChatHost {
                                 .collect();
                             unknown_reason = outcome.unknown_reason;
                             return outcome.reconcile;
-                        } else if crate::local::harness::runs_on_acp_host(&session.harness) {
-                            let steers: Vec<String> = host
-                                .pending_steers
-                                .lock()
-                                .unwrap()
-                                .get(&session_id)
-                                .into_iter()
-                                .flatten()
-                                .map(|steer| steer.id.clone())
-                                .collect();
-                            let outcome =
-                                host.acp.stop_and_settle_steers(&session_id, &steers).await;
-                            let pending: Vec<SteerMessage> = host
-                                .pending_steers
-                                .lock()
-                                .unwrap()
-                                .get(&session_id)
-                                .cloned()
-                                .unwrap_or_default();
-                            read_steers = pending
-                                .iter()
-                                .filter(|steer| outcome.read.contains(&steer.id))
-                                .cloned()
-                                .collect();
-                            unknown_steers = pending
-                                .into_iter()
-                                .filter(|steer| outcome.unknown.contains(&steer.id))
-                                .collect();
-                            unknown_reason = outcome.unknown_reason;
                         }
                     }
                 }
@@ -8421,7 +8390,8 @@ impl ChatHost {
     pub fn purge_native_history_blocking(store: &Store, session_ids: &[String]) -> Result<()> {
         let (ids, retained) = store.native_sessions_for_deletion(session_ids, &["opencode"])?;
         crate::local::native_store::delete_opencode_sessions(&ids, &retained)?;
-        let harnesses = crate::local::harness::builtin_agents().map(|agent| agent.spec().id);
+        let harnesses =
+            crate::local::harness::builtin_agents().map(|agent| agent.spec().id.as_ref());
         let (ids, _) = store.native_sessions_for_deletion(session_ids, &harnesses)?;
         crate::local::native_store::delete_isolated_sessions(
             &ids,
@@ -10409,7 +10379,7 @@ async fn send_run_notice_batch(
                 .ok_or_else(|| {
                     PermanentRunNoticeError("Chat harness is no longer configured".into())
                 })?;
-                Box::new(crate::local::harness::acp::Acp(state.launch))
+                Box::new(crate::local::harness::acp::Acp::new(state.launch))
             } else {
                 crate::local::harness::chat_harness(&session.harness).ok_or_else(|| {
                     PermanentRunNoticeError("Chat harness is no longer configured".into())
@@ -10973,26 +10943,4 @@ pub fn set_chat_session_env(
     cmd.env("ZDOTDIR", shell_dir);
     cmd.env("BASH_ENV", bash_env);
     Ok(())
-}
-
-pub fn harness_log(name: &str) -> Result<std::fs::File> {
-    let path = harness_log_path(name);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
-    }
-    let mut options = std::fs::OpenOptions::new();
-    options.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    options
-        .open(&path)
-        .map_err(|e| anyhow!("Could not open {}: {}", path.display(), e))
-}
-
-pub(crate) fn harness_log_path(name: &str) -> PathBuf {
-    system::data_dir::data_dir().join(format!("agent-{name}.log"))
 }

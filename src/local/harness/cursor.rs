@@ -135,14 +135,15 @@ impl Cursor {
 }
 
 static SPEC: AgentSpec = AgentSpec {
-    id: "cursor",
-    name: "Cursor",
+    id: std::borrow::Cow::Borrowed("cursor"),
+    name: std::borrow::Cow::Borrowed("Cursor"),
     caps: AgentCaps {
         steering: false,
         resume: true,
         compaction: true,
         one_shot_without_tools: false,
         forks_at_message: false,
+        fresh_branches: false,
         requires_model: false,
     },
 };
@@ -235,11 +236,11 @@ impl Agent for Cursor {
 #[async_trait]
 impl Harness for Cursor {
     fn id(&self) -> &'static str {
-        SPEC.id
+        &SPEC.id
     }
 
     fn name(&self) -> &'static str {
-        SPEC.name
+        &SPEC.name
     }
 
     fn supports_chat(&self) -> bool {

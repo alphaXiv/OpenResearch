@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -115,8 +116,8 @@ impl OpenCode {
 }
 
 static SPEC: AgentSpec = AgentSpec {
-    id: "opencode",
-    name: "OpenCode",
+    id: Cow::Borrowed("opencode"),
+    name: Cow::Borrowed("OpenCode"),
     caps: AgentCaps {
         steering: true,
         resume: true,
@@ -124,6 +125,7 @@ static SPEC: AgentSpec = AgentSpec {
         one_shot_without_tools: true,
         forks_at_message: false,
         requires_model: true,
+        fresh_branches: false,
     },
 };
 
@@ -249,11 +251,11 @@ impl Agent for OpenCode {
 #[async_trait]
 impl Harness for OpenCode {
     fn id(&self) -> &'static str {
-        SPEC.id
+        &SPEC.id
     }
 
     fn name(&self) -> &'static str {
-        SPEC.name
+        &SPEC.name
     }
 
     fn supports_chat(&self) -> bool {

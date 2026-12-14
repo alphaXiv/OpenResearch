@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -13,18 +14,19 @@ use serde_json::{json, Value};
 
 use super::options::OptionChoice;
 use super::{
-    next_steer, Harness, HarnessInfo, HarnessOptions, ResumeAction, SteerMessage, TurnFailure,
-    TurnOutcome, TurnResult,
+    CompactOutcome, Harness, HarnessInfo, HarnessOptions, OneShot, OneShotReply, ResumeAction,
+    SteerMessage, TurnFailure, TurnOutcome, TurnResult,
 };
 use crate::local::acp::{
-    host::{Client, Event, Stop},
+    host::{host, Client, Event, Stop},
     Definition,
 };
-use crate::local::chat::{ResumeCtx, TurnCtx};
 use crate::local::harness::api::{
-    DeliveryState, NativePermissionChoice, PromptAnswer, WirePart, WirePrompt,
+    next_steer, Agent, AgentCaps, AgentSpec, CompactInput, DeliveryState, EndReason,
+    InterruptOutcome, NativeConfiguration, NativePermissionChoice, NativeUsage, OrxTools,
+    PromptAnswer, SessionEvents, SessionRef, Steering, TurnInput, TurnSink, WirePart, WirePrompt,
 };
-use store::{Store, TokenUsage};
+use store::TokenUsage;
 use system::error::{anyhow, Result};
 
 mod auth;
@@ -48,12 +50,32 @@ pub fn approval_options() -> HarnessOptions {
     }
 }
 
-pub struct Acp(pub Definition);
+pub struct Acp {
+    launch: Definition,
+    spec: AgentSpec,
+}
 
 impl Acp {
+    pub fn new(launch: Definition) -> Self {
+        let spec = AgentSpec {
+            id: Cow::Owned(launch.id.clone()),
+            name: Cow::Owned(launch.name.clone()),
+            caps: AgentCaps {
+                steering: false,
+                resume: true,
+                compaction: false,
+                one_shot_without_tools: false,
+                requires_model: false,
+                forks_at_message: false,
+                fresh_branches: true,
+            },
+        };
+        Self { launch, spec }
+    }
+
     fn detection(&self) -> HarnessInfo {
         let mut info = HarnessInfo::new(self.id(), self.name());
-        info.bin_path = crate::local::acp::executable_path(&self.0.executable)
+        info.bin_path = crate::local::acp::executable_path(&self.launch.executable)
             .map(|path| path.to_string_lossy().into_owned());
         info.installed = info.bin_path.is_some();
         info.managed = info
@@ -61,11 +83,11 @@ impl Acp {
             .as_deref()
             .is_some_and(|bin| super::managed::version_of(std::path::Path::new(bin)).is_some());
         if let Some(preset) = crate::local::acp::presets().into_iter().find(|preset| {
-            preset.launch.id == self.0.id
-                || (std::path::Path::new(&self.0.executable)
+            preset.launch.id == self.launch.id
+                || (std::path::Path::new(&self.launch.executable)
                     .file_name()
                     .is_some_and(|name| name == preset.launch.executable.as_str())
-                    && self.0.arguments == preset.launch.arguments)
+                    && self.launch.arguments == preset.launch.arguments)
         }) {
             info.setup_url = Some(preset.setup_url);
             info.needs_connection_adapter = preset.needs_connection_adapter;
@@ -90,41 +112,26 @@ impl Acp {
 }
 
 #[async_trait]
-impl Harness for Acp {
-    fn id(&self) -> &str {
-        &self.0.id
-    }
-    fn name(&self) -> &str {
-        &self.0.name
-    }
-    fn supports_chat(&self) -> bool {
-        true
+impl Agent for Acp {
+    fn spec(&self) -> &AgentSpec {
+        &self.spec
     }
 
-    fn options(&self) -> HarnessOptions {
-        approval_options()
-    }
-
-    fn session_skills_dir(&self) -> Option<&'static str> {
-        Some(SESSION_SKILLS_DIR)
-    }
-
-    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
-        Some(self.detection())
-    }
-
-    async fn detect(&self) -> Option<HarnessInfo> {
-        super::managed::select(&self.0.id).await;
+    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo> {
+        if snapshot {
+            return Some(self.detection());
+        }
+        super::managed::select(&self.launch.id).await;
         let mut info = self.detection();
         if info.adapter_missing {
-            auth::detect(&self.0, &mut info).await;
+            auth::detect(&self.launch, &mut info).await;
             return Some(info);
         }
         if !info.installed && info.setup_url.is_some() {
             return Some(info);
         }
         let _discovery = DISCOVERY_SLOTS.acquire().await.ok()?;
-        match crate::local::acp::test_connection(&self.0).await {
+        match crate::local::acp::test_connection(&self.launch).await {
             Ok(connection) => {
                 info.installed = true;
                 info.agent_ready = true;
@@ -138,8 +145,8 @@ impl Harness for Acp {
                             .as_str()
                             .map(str::to_owned)
                     });
-                auth::detect(&self.0, &mut info).await;
-                match crate::local::acp::discover_models(&self.0).await {
+                auth::detect(&self.launch, &mut info).await;
+                match crate::local::acp::discover_models(&self.launch).await {
                     Ok(configuration) => {
                         info.configured_model = current_model(&configuration).map(str::to_owned);
                         let models = advertised_models(&configuration);
@@ -159,31 +166,27 @@ impl Harness for Acp {
         Some(info)
     }
 
-    fn supports_resume(&self) -> bool {
-        true
-    }
-
-    async fn adopt(
-        &self,
-        chat: &Arc<crate::local::chat::ChatHost>,
-        adoption: super::Adoption,
-    ) -> Result<()> {
-        chat.acp.adopt(adoption).await
-    }
-
-    async fn run_turn(&self, ctx: &mut TurnCtx) -> TurnResult {
-        match run_turn(ctx, &self.0).await {
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+        let session_id = input.session_id.clone();
+        let steering = sink.take_steering();
+        let mut turn = Turn {
+            input,
+            sink,
+            steering,
+            antigravity: false,
+        };
+        match run_turn(&mut turn, &self.launch).await {
             Ok(()) => Ok(TurnOutcome::Completed),
             Err(error) => {
-                ctx.host.acp.stop(&ctx.session_id).await;
-                Err(TurnFailure::adapter(error, ctx.delivery_state()))
+                host().stop(&session_id).await;
+                Err(TurnFailure::adapter(error, turn.sink.delivery()))
             }
         }
     }
 
-    async fn resume_from_prompt(
+    async fn answer(
         &self,
-        ctx: &ResumeCtx,
+        session: &SessionRef,
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
@@ -194,13 +197,152 @@ impl Harness for Acp {
         let [selected] = answer.answers.as_slice() else {
             return Err(anyhow!("Select an agent permission option"));
         };
-        ctx.host.acp.answer(&ctx.session_id, id, selected).await?;
+        host().answer(&session.session_id, id, selected).await?;
         Ok(ResumeAction::Handled { plan_mode: None })
     }
 
-    async fn run_one_shot(&self, request: super::OneShot<'_>) -> Result<String> {
-        crate::local::acp::one_shot(&self.0, request).await
+    async fn interrupt(
+        &self,
+        session_id: &str,
+        _native_session_id: Option<&str>,
+        steers: &[String],
+    ) -> InterruptOutcome {
+        host().stop_and_settle_steers(session_id, steers).await
     }
+
+    async fn adopt(&self, adoption: super::Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
+        host().adopt(adoption, events).await
+    }
+
+    async fn compact(
+        &self,
+        _input: CompactInput,
+        _events: Arc<dyn SessionEvents>,
+    ) -> Result<CompactOutcome> {
+        Ok(CompactOutcome::Fallback)
+    }
+
+    async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
+        if !tools {
+            return Err(anyhow!(
+                "{} cannot run a request without tools",
+                self.launch.name
+            ));
+        }
+        Ok(OneShotReply {
+            text: crate::local::acp::one_shot(&self.launch, request).await?,
+            usage: None,
+        })
+    }
+
+    async fn end_session(&self, session_id: &str, _why: EndReason) {
+        host().stop(session_id).await;
+    }
+
+    async fn shutdown(&self) {
+        host().shutdown().await;
+    }
+
+    async fn stop_idle(&self, session_id: &str) -> Result<()> {
+        host().stop(session_id).await;
+        Ok(())
+    }
+
+    async fn configure(
+        &self,
+        session: &SessionRef,
+        tools: OrxTools,
+        option_id: &str,
+        value: &str,
+    ) -> Result<()> {
+        configure(&self.launch, session, tools, option_id, value).await
+    }
+}
+
+#[async_trait]
+impl Harness for Acp {
+    fn id(&self) -> &str {
+        &self.launch.id
+    }
+    fn name(&self) -> &str {
+        &self.launch.name
+    }
+    fn supports_chat(&self) -> bool {
+        true
+    }
+
+    fn agent(&self) -> Option<&dyn Agent> {
+        Some(self)
+    }
+
+    fn options(&self) -> HarnessOptions {
+        approval_options()
+    }
+
+    fn session_skills_dir(&self) -> Option<&'static str> {
+        Some(SESSION_SKILLS_DIR)
+    }
+
+    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
+        Agent::detect(self, true).await
+    }
+
+    async fn detect(&self) -> Option<HarnessInfo> {
+        Agent::detect(self, false).await
+    }
+
+    fn supports_resume(&self) -> bool {
+        self.spec.caps.resume
+    }
+
+    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
+        Ok(Agent::one_shot(self, request, true).await?.text)
+    }
+}
+
+async fn configure(
+    launch: &Definition,
+    session: &SessionRef,
+    tools: OrxTools,
+    option_id: &str,
+    value: &str,
+) -> Result<()> {
+    let events = &session.events;
+    let session_id = &session.session_id;
+    events
+        .native_configuration()?
+        .ok_or_else(|| anyhow!("This chat is not an ACP session"))?;
+    let _reservation;
+    let client = match host().connected(session_id).await {
+        Ok(client) => {
+            _reservation = None;
+            client
+        }
+        Err(_) => {
+            _reservation = Some(events.reserve().await?);
+            let native_id = session
+                .native_session_id
+                .as_deref()
+                .ok_or_else(|| anyhow!("Start the conversation before changing agent options"))?;
+            let (cwd, _) = events.playbook(Some(SESSION_SKILLS_DIR)).await?;
+            let client = host().get(session_id, launch, &cwd, events).await?;
+            match client
+                .restore(native_id, &cwd, orx_mcp_servers(&tools)?)
+                .await
+            {
+                Ok(configuration) => {
+                    events.configure_natively(NativeConfiguration::Replace(&configuration))?
+                }
+                Err(error) => {
+                    host().stop(session_id).await;
+                    return Err(error);
+                }
+            }
+            client.end_turn();
+            client
+        }
+    };
+    client.configure(events.as_ref(), option_id, value).await
 }
 
 pub(crate) fn current_model(configuration: &Value) -> Option<&str> {
@@ -276,10 +418,24 @@ pub(crate) fn advertised_models(configuration: &Value) -> Vec<super::ModelInfo> 
         .collect()
 }
 
+pub(crate) struct Turn<'a> {
+    pub input: TurnInput,
+    pub sink: &'a mut dyn TurnSink,
+    pub steering: Option<Steering>,
+    pub antigravity: bool,
+}
+
+impl std::ops::Deref for Turn<'_> {
+    type Target = TurnInput;
+
+    fn deref(&self) -> &TurnInput {
+        &self.input
+    }
+}
+
 struct ActiveTurn {
     client: Arc<Client>,
-    host: Arc<crate::local::chat::ChatHost>,
-    session_id: String,
+    events: Arc<dyn SessionEvents>,
 }
 impl Drop for ActiveTurn {
     fn drop(&mut self) {
@@ -287,70 +443,48 @@ impl Drop for ActiveTurn {
             return;
         }
         self.client.end_turn();
-        let _ = self.host.resolve_stale_prompts(&self.session_id, true);
+        let _ = self.events.resolve_stale_prompts();
     }
 }
 
-pub(crate) fn orx_mcp_servers(
-    session_id: &str,
-    up_port: Option<u16>,
-) -> system::error::Result<Vec<McpServer>> {
+pub(crate) fn orx_mcp_servers(tools: &OrxTools) -> system::error::Result<Vec<McpServer>> {
     let mut servers = crate::local::acp::alphaxiv_mcp_servers()?;
-    let Some(server) =
-        up_port.and_then(|port| crate::local::chat::delegation::mcp_server(session_id, port).ok())
-    else {
+    let Some(server) = &tools.mcp else {
         return Ok(servers);
     };
     let env = server
         .env
         .iter()
-        .map(|(name, value)| EnvVariable::new(*name, value.clone()))
-        .collect();
-    let args = server
-        .args
-        .iter()
-        .map(std::string::ToString::to_string)
+        .map(|(name, value)| EnvVariable::new(name.as_str(), value.clone()))
         .collect();
     servers.push(McpServer::Stdio(
-        McpServerStdio::new("orx", server.command)
-            .args(args)
+        McpServerStdio::new("orx", &server.command)
+            .args(server.args.clone())
             .env(env),
     ));
     Ok(servers)
 }
 
-async fn run_turn(ctx: &mut TurnCtx, definition: &Definition) -> Result<()> {
+async fn run_turn(ctx: &mut Turn<'_>, definition: &Definition) -> Result<()> {
     if ctx.resume.is_some() {
         let session = resumed_session(ctx).await?;
         prompt_session(ctx, &session).await?;
         return Ok(());
     }
 
-    let apply_model = ctx.native_session_id.is_none() || {
-        let store = Store::open()?;
-        let session = store
-            .get_chat_session(&ctx.session_id)?
-            .ok_or_else(|| anyhow!("ACP session no longer exists"))?;
+    let apply_model = ctx.native_session_id.is_none() || ctx.events.handed_off()?;
 
-        crate::local::chat::handoff::position_for(&store, &session)?.switched
-    };
-
-    let project = ctx.project.clone();
-    let session_id = ctx.session_id.clone();
-    let (cwd, _) = tokio::task::spawn_blocking(move || {
-        crate::local::opencode::ensure_playbook(&project, &session_id, Some(SESSION_SKILLS_DIR))
-    })
-    .await??;
+    let (cwd, _) = ctx.events.playbook(Some(SESSION_SKILLS_DIR)).await?;
     let session = open_session(ctx, definition, &cwd, true).await?;
     if let Some(model) = ctx
         .model
         .as_deref()
         .filter(|model| apply_model && crate::local::harness::concrete_model(model))
     {
-        let configuration = Store::open()?
-            .acp_session_state(&ctx.session_id)?
-            .ok_or_else(|| anyhow!("ACP session no longer exists"))?
-            .configuration;
+        let configuration = ctx
+            .events
+            .native_configuration()?
+            .ok_or_else(|| anyhow!("ACP session no longer exists"))?;
         let option = configuration["configOptions"]
             .as_array()
             .and_then(|options| {
@@ -369,10 +503,11 @@ async fn run_turn(ctx: &mut TurnCtx, definition: &Definition) -> Result<()> {
         let id =
             id.ok_or_else(|| anyhow!("The selected model is no longer advertised by this agent"))?;
         if current != Some(model) {
-            session.client.configure(&ctx.session_id, id, model).await?;
-            ctx.host
-                .emit_session(Store::open()?.get_chat_session(&ctx.session_id)?)
-                .await;
+            session
+                .client
+                .configure(ctx.events.as_ref(), id, model)
+                .await?;
+            ctx.events.session_changed(true);
         }
     }
     prompt_session(ctx, &session).await?;
@@ -386,9 +521,9 @@ pub(crate) struct OpenSession {
     pub restored: bool,
 }
 
-pub(crate) async fn resumed_session(ctx: &TurnCtx) -> Result<OpenSession> {
+pub(crate) async fn resumed_session(ctx: &mut Turn<'_>) -> Result<OpenSession> {
     let resume = ctx.resume.as_ref().expect("resuming turn");
-    let client = ctx.host.acp.connected(&ctx.session_id).await?;
+    let client = host().connected(&ctx.session_id).await?;
     let native_id = client
         .native_id()
         .ok_or_else(|| anyhow!("Kept ACP agent has no native session"))?;
@@ -401,25 +536,27 @@ pub(crate) async fn resumed_session(ctx: &TurnCtx) -> Result<OpenSession> {
 }
 
 pub(crate) async fn open_session(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     definition: &Definition,
     cwd: &std::path::Path,
     persist_configuration: bool,
 ) -> Result<OpenSession> {
-    ctx.host.resolve_stale_prompts(&ctx.session_id, true)?;
-    let host = ctx.host.acp.clone();
-    let mut client = host.get(&ctx.session_id, definition, cwd).await?;
+    ctx.sink.resolve_stale_prompts()?;
+    let host = host();
+    let mut client = host
+        .get(&ctx.session_id, definition, cwd, &ctx.events)
+        .await?;
     if client.native_id().is_some() && client.native_id() != ctx.native_session_id {
         host.stop(&ctx.session_id).await;
-        client = host.get(&ctx.session_id, definition, cwd).await?;
+        client = host
+            .get(&ctx.session_id, definition, cwd, &ctx.events)
+            .await?;
     }
     let mut prompt = ctx.text.clone();
     let mut restored = false;
     if client.native_id().is_none() {
         let saved_configuration = if persist_configuration {
-            Store::open()?
-                .acp_session_state(&ctx.session_id)?
-                .map(|state| state.configuration)
+            ctx.events.native_configuration()?
         } else {
             None
         };
@@ -437,11 +574,7 @@ pub(crate) async fn open_session(
             client.set_native_id(&native_id)?;
             if method.is_some() {
                 match client
-                    .restore(
-                        &native_id,
-                        cwd,
-                        orx_mcp_servers(&ctx.session_id, ctx.host.up_port())?,
-                    )
+                    .restore(&native_id, cwd, orx_mcp_servers(&ctx.tools)?)
                     .await
                 {
                     Ok(response) => configuration = Some(response),
@@ -455,13 +588,11 @@ pub(crate) async fn open_session(
                 }
             }
             if configuration.is_none() {
-                if let Some(recovery) =
-                    super::native_recovery_context(ctx, definition.name.as_str())?
-                {
+                if let Some(recovery) = ctx.sink.recovery_context(definition.name.as_str())? {
                     prompt = format!("{recovery}\n\n{prompt}");
                 }
-                ctx.upsert_part(WirePart::annotation("acp-recovery", "The agent could not restore its native session. Continuing with the saved conversation transcript."));
-                ctx.flush()?;
+                ctx.sink.upsert(WirePart::annotation("acp-recovery", "The agent could not restore its native session. Continuing with the saved conversation transcript."));
+                ctx.sink.save()?;
             }
         }
         if configuration.is_none() {
@@ -469,15 +600,14 @@ pub(crate) async fn open_session(
             let response = client
                 .request(
                     "session/new",
-                    NewSessionRequest::new(cwd)
-                        .mcp_servers(orx_mcp_servers(&ctx.session_id, ctx.host.up_port())?),
+                    NewSessionRequest::new(cwd).mcp_servers(orx_mcp_servers(&ctx.tools)?),
                 )
                 .await?;
             let native_id = response["sessionId"]
                 .as_str()
                 .ok_or_else(|| anyhow!("ACP agent did not return a session ID"))?;
             client.set_native_id(native_id)?;
-            ctx.persist_native_session_id(native_id)?;
+            ctx.sink.persist_native_session(native_id)?;
             configuration = Some(response);
             prompt = format!(
                 "Read and follow {}.\n\n{prompt}",
@@ -486,23 +616,22 @@ pub(crate) async fn open_session(
         }
         restored = !created;
         if let Some(configuration) = configuration.filter(|_| persist_configuration) {
-            Store::open()?.set_acp_configuration(&ctx.session_id, &configuration)?;
+            ctx.events
+                .configure_natively(NativeConfiguration::Replace(&configuration))?;
             if created {
                 if let Some(saved) = saved_configuration {
                     client
-                        .apply_saved_configuration(&ctx.session_id, &saved)
+                        .apply_saved_configuration(ctx.events.as_ref(), &saved)
                         .await?;
                 }
             }
-            ctx.host
-                .emit_session(Store::open()?.get_chat_session(&ctx.session_id)?)
-                .await;
+            ctx.events.session_changed(true);
         }
     }
     let native_id = client
         .native_id()
         .ok_or_else(|| anyhow!("ACP session was not initialized"))?;
-    ctx.persist_native_session_id(&native_id)?;
+    ctx.sink.persist_native_session(&native_id)?;
     Ok(OpenSession {
         client,
         native_id,
@@ -511,7 +640,10 @@ pub(crate) async fn open_session(
     })
 }
 
-pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> Result<Vec<Value>> {
+pub(crate) async fn prompt_session(
+    ctx: &mut Turn<'_>,
+    session: &OpenSession,
+) -> Result<Vec<Value>> {
     enum Waited {
         Prompt(u64, Result<Value>),
         Steer(SteerMessage),
@@ -527,10 +659,9 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
     let mut events = client.begin_turn();
     let _active = ActiveTurn {
         client: client.clone(),
-        host: ctx.host.clone(),
-        session_id: ctx.session_id.clone(),
+        events: ctx.events.clone(),
     };
-    let resume = ctx.resume.take();
+    let resume = ctx.input.resume.take();
     let mut tools: ToolUpdates = resume
         .as_ref()
         .map(|resume| serde_json::from_value(resume.state["tools"].clone()))
@@ -553,7 +684,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                 .get("steerPositions")
                 .and_then(|value| serde_json::from_value(value.clone()).ok())
                 .unwrap_or_default();
-            let default_pos = ctx.assistant.parts.len();
+            let default_pos = ctx.sink.parts().len();
             let positions: HashMap<String, usize> = saved
                 .iter()
                 .enumerate()
@@ -564,7 +695,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                     )
                 })
                 .collect();
-            match ctx.host.hold_steers(&ctx.session_id, saved) {
+            match ctx.sink.hold_steers(saved) {
                 Ok(held) => {
                     let held_ids: HashSet<&str> = held.iter().map(|s| s.id.as_str()).collect();
                     for (req_id, steer_id) in existing.steer_requests {
@@ -594,7 +725,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
         *client.wire.state.lock().unwrap() = state;
         client.wire.advance();
     } else {
-        ctx.persist_delivery(DeliveryState::Unknown)?;
+        ctx.sink.persist_delivery(DeliveryState::Unknown)?;
     }
 
     let mut prompts: FuturesUnordered<BoxFuture<'static, (u64, Result<Value>)>> =
@@ -645,7 +776,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
             };
             match waited {
                 Waited::Steer(steer) => {
-                    if !ctx.host.steer_pending(&ctx.session_id, &steer.id) {
+                    if !ctx.sink.steer_pending(&steer.id) {
                         continue;
                     }
                     while let Ok(event) = events.try_recv() {
@@ -663,7 +794,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                     next_seq += 1;
                     let seq = next_seq;
                     tools.text_break = true;
-                    let insert_at = ctx.assistant.parts.len();
+                    let insert_at = ctx.sink.parts().len();
                     steers.push((seq, steer.clone(), insert_at));
                     in_flight.insert(seq);
                     checkpoint(ctx, session, &tools, &steers)?;
@@ -699,7 +830,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                                     if !in_flight.is_empty() || !results.is_empty() {
                                         let (_, steer, _) = steers.remove(pos);
                                         client.wire.take_steer_outcome(&steer.id);
-                                        ctx.host.release_steer(&ctx.session_id, &steer.id);
+                                        ctx.sink.release_steer(&steer.id);
                                         checkpoint(ctx, session, &tools, &steers)?;
                                         client.wire.advance();
                                         if !in_flight.is_empty() {
@@ -712,7 +843,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                             return Err(error);
                         }
                     };
-                    ctx.persist_delivery(DeliveryState::Accepted)?;
+                    ctx.sink.persist_delivery(DeliveryState::Accepted)?;
                     let mut idx = 0;
                     while idx < steers.len() {
                         if steers[idx].0 != seq {
@@ -727,29 +858,22 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                             true
                         };
                         if succeeded {
-                            ctx.record_steer_at(&steer, insert_at);
+                            ctx.sink.record_steer_at(&steer, insert_at);
                             for (_, _, other_pos) in &mut steers {
                                 if *other_pos >= insert_at {
                                     *other_pos += 1;
                                 }
                             }
                         } else {
-                            ctx.host.release_steer(&ctx.session_id, &steer.id);
+                            ctx.sink.release_steer(&steer.id);
                         }
                     }
-                    if let (Some(execution), Some(samples)) = (
-                        ctx.usage_execution_id(),
-                        prompt_token_usage(
-                            &client.initialized["agentInfo"],
-                            &result,
-                            session.restored,
-                        ),
+                    if let Some(samples) = prompt_token_usage(
+                        &client.initialized["agentInfo"],
+                        &result,
+                        session.restored,
                     ) {
-                        if let Err(error) = Store::open().and_then(|store| {
-                            store.record_acp_prompt_usage(execution, &ctx.harness, &samples)
-                        }) {
-                            eprintln!("orx up: could not persist ACP token usage: {error}");
-                        }
+                        ctx.sink.native_usage(NativeUsage::Prompts(samples));
                     }
                     results.push(result);
                     if !in_flight.is_empty() {
@@ -780,7 +904,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
                         return Err(client.connection_error().await);
                     };
                     deadline = tokio::time::Instant::now() + super::TURN_WATCHDOG;
-                    ctx.mark_delivery(DeliveryState::Accepted);
+                    ctx.sink.mark_delivery(DeliveryState::Accepted);
                     approved_permissions.extend(approve_permissions(ctx, client)?);
                     if matches!(&event, Event::Permission { id, .. } if approved_permissions.remove(id))
                     {
@@ -807,18 +931,12 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
             return Err(error);
         }
     };
-    if let (Some(execution), Some(cost)) = (ctx.usage_execution_id(), &tools.session_cost) {
-        if let Err(error) = Store::open().and_then(|store| {
-            store.record_acp_cost(
-                execution,
-                &ctx.harness,
-                &session.native_id,
-                cost,
-                session.restored,
-            )
-        }) {
-            eprintln!("orx up: could not persist ACP cost: {error}");
-        }
+    if let Some(cost) = tools.session_cost.clone() {
+        ctx.sink.native_usage(NativeUsage::SessionCost {
+            native_session: session.native_id.clone(),
+            cost,
+            restored: session.restored,
+        });
     }
     if results
         .last()
@@ -836,7 +954,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
 }
 
 async fn settle_steers_on_error(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     client: &crate::local::acp::host::Client,
     steers: &mut Vec<(u64, SteerMessage, usize)>,
 ) {
@@ -848,7 +966,7 @@ async fn settle_steers_on_error(
         let (outcome, sent) = client.wire.settle_steer_state(&steer.id);
         match (outcome, sent) {
             (Some(true), _) => {
-                ctx.record_steer_at(&steer, insert_at);
+                ctx.sink.record_steer_at(&steer, insert_at);
                 for (_, _, other_pos) in steers.iter_mut() {
                     if *other_pos >= insert_at {
                         *other_pos += 1;
@@ -864,20 +982,20 @@ async fn settle_steers_on_error(
                 touched = true;
             }
             (Some(false), _) | (None, false) => {
-                ctx.host.release_steer(&ctx.session_id, &steer.id);
+                ctx.sink.release_steer(&steer.id);
             }
             (None, true) => {
                 let reason = format!(
                     "The agent disconnected before confirming whether this steering message was applied: \"{}\"",
                     steer.display
                 );
-                ctx.record_steer_at(&steer, insert_at);
+                ctx.sink.record_steer_at(&steer, insert_at);
                 for (_, _, other_pos) in steers.iter_mut() {
                     if *other_pos >= insert_at {
                         *other_pos += 1;
                     }
                 }
-                ctx.push_error(reason.clone());
+                ctx.sink.push_error(reason.clone());
                 uncertain_or_done.push((steer.id, reason));
                 touched = true;
             }
@@ -885,21 +1003,19 @@ async fn settle_steers_on_error(
     }
     let mut keep_held = HashSet::new();
     if touched {
-        if let Err(error) = ctx.flush() {
+        if let Err(error) = ctx.sink.save() {
             eprintln!(
                 "orx up: could not save unsettled ACP steers in chat {}: {error}",
                 ctx.session_id
             );
         }
         for (id, reason) in uncertain_or_done {
-            if ctx.host.steer_pending(&ctx.session_id, &id)
-                && !ctx.host.block_stop_steer(&ctx.session_id, &id, &reason)
-            {
+            if ctx.sink.steer_pending(&id) && !ctx.sink.block_stop_steer(&id, &reason) {
                 keep_held.insert(id);
             }
         }
     }
-    ctx.host.release_steers_except(&ctx.session_id, &keep_held);
+    ctx.sink.release_steers_except(&keep_held);
 }
 
 fn is_explicit_rpc_rejection(
@@ -922,7 +1038,7 @@ fn is_explicit_rpc_rejection(
 }
 
 fn checkpoint(
-    ctx: &mut TurnCtx,
+    ctx: &mut Turn<'_>,
     session: &OpenSession,
     tools: &ToolUpdates,
     steers: &[(u64, SteerMessage, usize)],
@@ -953,7 +1069,7 @@ fn checkpoint(
         "steerPositions": steer_positions,
     });
     let offset = client.wire.offset.load(std::sync::atomic::Ordering::SeqCst);
-    ctx.flush_at(&client.wire.keeper, offset, &state)?;
+    ctx.sink.checkpoint(&client.wire.keeper, offset, &state)?;
     {
         let mut rpc = client.wire.state.lock().unwrap();
         for id in &answered {
@@ -963,19 +1079,15 @@ fn checkpoint(
     client.wire.persist()
 }
 
-fn approve_permissions(ctx: &mut TurnCtx, client: &Client) -> Result<Vec<String>> {
-    if !ctx.harness.starts_with("acp:") || !client.awaiting_permission() {
+fn approve_permissions(ctx: &mut Turn<'_>, client: &Client) -> Result<Vec<String>> {
+    if ctx.antigravity || !client.awaiting_permission() {
         return Ok(Vec::new());
     }
-    let session = Store::open()?
-        .get_chat_session(&ctx.session_id)?
-        .ok_or_else(|| anyhow!("chat session not found"))?;
-    if session.harness != ctx.harness || session.permission_mode.as_deref() != Some("auto-approve")
-    {
+    if ctx.events.permission_id()?.as_deref() != Some("auto-approve") {
         return Ok(Vec::new());
     }
     let approved = client.approve_pending()?;
-    for part in &mut ctx.assistant.parts {
+    for part in ctx.sink.parts().iter_mut() {
         if let Some(prompt) = part.prompt.as_mut() {
             if let Some((_, choice)) = approved
                 .iter()
@@ -1072,7 +1184,7 @@ impl ToolUpdates {
     }
 }
 
-fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Result<()> {
+fn apply_event(ctx: &mut Turn<'_>, event: Event, tools: &mut ToolUpdates) -> Result<()> {
     match event {
         Event::Checkpoint => {}
         Event::TerminalOutput { id, output } => {
@@ -1100,7 +1212,7 @@ fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Resu
                     })
                 })
                 .collect();
-            ctx.upsert_part(WirePart::prompt(
+            ctx.sink.upsert(WirePart::prompt(
                 format!("acp-permission-{id}"),
                 WirePrompt {
                     kind: "permission".into(),
@@ -1127,8 +1239,8 @@ fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Resu
                         "text"
                     };
                     let id = ctx
-                        .assistant
-                        .parts
+                        .sink
+                        .parts()
                         .last()
                         .filter(|part| {
                             !tools.text_break
@@ -1138,14 +1250,14 @@ fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Resu
                         .map(|part| part.id.clone());
                     tools.text_break = false;
                     let id = id.unwrap_or_else(|| format!("acp-chunk-{}", uuid::Uuid::new_v4()));
-                    if !ctx.assistant.parts.iter().any(|part| part.id == id) {
-                        ctx.upsert_part(if kind == "agent_thought_chunk" {
+                    if !ctx.sink.parts().iter().any(|part| part.id == id) {
+                        ctx.sink.upsert(if kind == "agent_thought_chunk" {
                             WirePart::reasoning(&id, "")
                         } else {
                             WirePart::text(&id, "")
                         });
                     }
-                    ctx.append_part_text(&id, text);
+                    ctx.sink.append(&id, text);
                 }
             }
             Some("tool_call" | "tool_call_update") => {
@@ -1170,11 +1282,12 @@ fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Resu
                     .filter_map(|entry| entry["content"].as_str())
                     .collect::<Vec<_>>()
                     .join("\n- ");
-                ctx.upsert_part(WirePart::text("acp-plan", format!("- {lines}")));
+                ctx.sink
+                    .upsert(WirePart::text("acp-plan", format!("- {lines}")));
             }
             Some("session_info_update") => {
                 if let Some(title) = update["title"].as_str() {
-                    ctx.set_title(title);
+                    ctx.events.title(title, true);
                 }
             }
             Some("usage_update") => {
@@ -1182,11 +1295,12 @@ fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Resu
                     tools.session_cost = Some(cost);
                 }
                 if let Some(used_tokens) = update["used"].as_u64() {
-                    ctx.report_usage(crate::local::harness::api::ContextUsage {
-                        used_tokens,
-                        context_window: update["size"].as_u64(),
-                        ..Default::default()
-                    });
+                    ctx.sink
+                        .context_usage(crate::local::harness::api::ContextUsage {
+                            used_tokens,
+                            context_window: update["size"].as_u64(),
+                            ..Default::default()
+                        });
                 }
             }
             _ => {}
@@ -1211,14 +1325,14 @@ fn permission_input(tool: &Value) -> Option<Value> {
     })
 }
 
-fn render_tool(ctx: &mut TurnCtx, id: &str, tool: &Value, terminals: &HashMap<String, String>) {
+fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<String, String>) {
     let status = match tool["status"].as_str() {
         Some("completed") => "completed",
         Some("failed") => "error",
         _ => "running",
     };
     let raw_input = tool.get("rawInput");
-    let antigravity = ctx.harness == "antigravity";
+    let antigravity = ctx.antigravity;
     let native = tool["name"].as_str().filter(|_| antigravity);
     let (name, input) = match (tool["title"].as_str(), native) {
         (Some("subagent" | "task" | "Agent" | "Task"), _) => ("task".into(), raw_input.cloned()),
@@ -1246,7 +1360,7 @@ fn render_tool(ctx: &mut TurnCtx, id: &str, tool: &Value, terminals: &HashMap<St
             output => output,
         };
     }
-    ctx.upsert_part(part);
+    ctx.sink.upsert(part);
 }
 
 fn tool_output(tool: &Value, terminals: &HashMap<String, String>) -> Option<String> {

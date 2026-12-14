@@ -292,6 +292,11 @@ pub trait Harness: Send + Sync {
             .is_some_and(|agent| agent.spec().caps.requires_model)
     }
 
+    fn fresh_branches(&self) -> bool {
+        self.agent()
+            .is_some_and(|agent| agent.spec().caps.fresh_branches)
+    }
+
     async fn detect(&self) -> Option<HarnessInfo> {
         None
     }
@@ -503,17 +508,18 @@ fn registry_with_acp(definitions: Vec<crate::local::acp::Definition>) -> Vec<Box
     harnesses.extend(
         definitions
             .into_iter()
-            .map(|definition| Box::new(acp::Acp(definition)) as Box<dyn Harness>),
+            .map(|definition| Box::new(acp::Acp::new(definition)) as Box<dyn Harness>),
     );
     harnesses
 }
 
-pub fn builtin_agents() -> [&'static dyn api::Agent; 4] {
+pub fn builtin_agents() -> [&'static dyn api::Agent; 5] {
     [
         &claude::ClaudeCode,
         &codex::Codex,
         &cursor::Cursor,
         &opencode::OpenCode,
+        &antigravity::Antigravity,
     ]
 }
 
@@ -749,16 +755,14 @@ pub fn chat_harness(id: &str) -> Option<Box<dyn Harness>> {
         .find(|h| h.id() == id && h.supports_chat())
 }
 
-pub fn runs_on_acp_host(id: &str) -> bool {
-    id.starts_with("acp:") || id == "antigravity"
-}
-
 pub fn resolve(
     id: &str,
     launch: Option<crate::local::acp::Definition>,
 ) -> Option<Box<dyn Harness>> {
     match launch {
-        Some(launch) => (launch.id == id).then(|| Box::new(acp::Acp(launch)) as Box<dyn Harness>),
+        Some(launch) => {
+            (launch.id == id).then(|| Box::new(acp::Acp::new(launch)) as Box<dyn Harness>)
+        }
         None if id.starts_with("acp:") => None,
         None => chat_harness(id),
     }

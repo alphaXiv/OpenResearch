@@ -1014,14 +1014,15 @@ impl ClaudeCode {
 const CLAUDE_COMPACT_TIMEOUT: Duration = Duration::from_secs(180);
 
 static SPEC: AgentSpec = AgentSpec {
-    id: "claude-code",
-    name: "Claude Code",
+    id: std::borrow::Cow::Borrowed("claude-code"),
+    name: std::borrow::Cow::Borrowed("Claude Code"),
     caps: AgentCaps {
         steering: true,
         resume: true,
         compaction: true,
         one_shot_without_tools: true,
         forks_at_message: true,
+        fresh_branches: false,
         requires_model: false,
     },
 };
@@ -1227,7 +1228,7 @@ impl Agent for ClaudeCode {
                 if before.generation != observed_generation {
                     observed_generation = before.generation;
                     if claude.claim_auth_announcement(before.generation) {
-                        events.auth_changed(SPEC.id, before.state);
+                        events.auth_changed(&SPEC.id, before.state);
                     }
                 }
                 if events.catalog_filling()
@@ -1246,7 +1247,7 @@ impl Agent for ClaudeCode {
                 if after.generation != observed_generation {
                     observed_generation = after.generation;
                     if claude.claim_auth_announcement(after.generation) {
-                        events.auth_changed(SPEC.id, after.state);
+                        events.auth_changed(&SPEC.id, after.state);
                     }
                 } else if changed {
                     events.catalog_changed();
@@ -1289,11 +1290,11 @@ impl Agent for ClaudeCode {
 #[async_trait]
 impl Harness for ClaudeCode {
     fn id(&self) -> &'static str {
-        SPEC.id
+        &SPEC.id
     }
 
     fn name(&self) -> &'static str {
-        SPEC.name
+        &SPEC.name
     }
 
     fn supports_chat(&self) -> bool {
@@ -1390,7 +1391,7 @@ impl Harness for ClaudeCode {
 }
 
 async fn session_files(events: &dyn SessionEvents) -> Result<(Option<u64>, (PathBuf, PathBuf))> {
-    let skills = tokio::task::spawn_blocking(|| crate::local::user_skills::fingerprint(SPEC.id))
+    let skills = tokio::task::spawn_blocking(|| crate::local::user_skills::fingerprint(&SPEC.id))
         .await
         .map_err(|error| anyhow!("playbook task failed: {error}"))?;
     let files = events

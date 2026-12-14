@@ -213,7 +213,6 @@ impl ChatHost {
             }
             crate::local::harness::end_session(id, crate::local::harness::api::EndReason::Moved)
                 .await;
-            self.acp.stop(id).await;
         }
         let moving = {
             let (session_id, checked) = (session_id.to_string(), checked.clone());

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
 use std::task::{Context, Poll};
@@ -9,10 +10,10 @@ use serde_json::Value;
 use super::{stored_to_wire, ChatHost, SteerReceiver, TurnCtx};
 use crate::keep::KeptHandle;
 use crate::local::harness::api::{
-    CompactInput, ContextUsage, DeliveryState, FlushDue, InterruptOutcome, OrxDisplay, OrxMcp,
-    OrxTools, PermissionDecision, PromptAnswer, PromptAnswers, Reconcile, SessionEvents,
-    SessionRef, SteerMessage, SteerSource, Steering, TokenCounts, TurnInput, TurnSink, UsageEvent,
-    UsageSample, WireMessage, WirePart, WirePrompt,
+    CompactInput, ContextUsage, DeliveryState, FlushDue, InterruptOutcome, NativeConfiguration,
+    NativeUsage, OrxDisplay, OrxMcp, OrxTools, PermissionDecision, PromptAnswer, PromptAnswers,
+    Reconcile, SessionEvents, SessionRef, SteerMessage, SteerSource, Steering, TokenCounts,
+    TurnInput, TurnSink, UsageEvent, UsageSample, WireMessage, WirePart, WirePrompt,
 };
 use crate::local::harness::{
     Adoption, CompactCtx, CompactOutcome, Harness, HarnessAuthState, PermissionMode, ResumeAction,
@@ -93,6 +94,7 @@ pub(super) async fn compact(
         model: ctx.model.clone(),
         reasoning_level: ctx.reasoning_level.clone(),
         permission_mode: ctx.permission_mode,
+        plan_mode: ctx.plan_mode,
         service_tier: ctx.service_tier.clone(),
         tools: orx_tools(&ctx.host, &ctx.session_id),
     };
@@ -146,6 +148,27 @@ pub(super) async fn compact_ready(
         }
         None => Ok(()),
     }
+}
+
+pub(crate) async fn configure(
+    host: &Arc<ChatHost>,
+    session: &store::StoredChatSession,
+    option_id: &str,
+    value: &str,
+) -> Result<()> {
+    let harness = session_harness(&session.harness, &session.id)
+        .ok_or_else(|| anyhow!("This chat's agent is no longer configured"))?;
+    let agent = harness
+        .agent()
+        .ok_or_else(|| anyhow!("This agent has no options to change"))?;
+    let reference = SessionRef {
+        session_id: session.id.clone(),
+        native_session_id: session.native_session_id.clone(),
+        events: session_events(host, &session.id, &session.harness, None),
+    };
+    agent
+        .configure(&reference, orx_tools(host, &session.id), option_id, value)
+        .await
 }
 
 pub(crate) fn session_harness(id: &str, session_id: &str) -> Option<Box<dyn Harness>> {
@@ -567,6 +590,93 @@ impl SessionEvents for ChatEvents {
     fn review_model(&self) -> Result<Option<String>> {
         Ok(Store::open()?.ui_state()?.opencode_review_model)
     }
+
+    fn title(&self, title: &str, busy: bool) {
+        let title = title.trim();
+        if title.is_empty() {
+            return;
+        }
+        let Ok(store) = Store::open() else {
+            return;
+        };
+        if store
+            .set_chat_session_title_if_placeholder(&self.session_id, title)
+            .unwrap_or(false)
+        {
+            self.emit_session(&store, busy);
+        }
+    }
+
+    fn permission_id(&self) -> Result<Option<String>> {
+        let session = Store::open()?
+            .get_chat_session(&self.session_id)?
+            .ok_or_else(|| anyhow!("chat session not found"))?;
+        Ok(session
+            .permission_mode
+            .filter(|_| session.harness == self.harness))
+    }
+
+    fn handed_off(&self) -> Result<bool> {
+        let store = Store::open()?;
+        let session = store
+            .get_chat_session(&self.session_id)?
+            .ok_or_else(|| anyhow!("chat {} is gone", self.session_id))?;
+        Ok(super::handoff::position_for(&store, &session)?.switched)
+    }
+
+    fn invocation_models(&self, since: i64) -> Result<Vec<String>> {
+        Store::open()?.chat_invocation_models(&self.harness, &self.session_id, since)
+    }
+
+    fn native_configuration(&self) -> Result<Option<Value>> {
+        Ok(Store::open()?
+            .acp_session_state(&self.session_id)?
+            .map(|state| state.configuration))
+    }
+
+    fn configure_natively(&self, change: NativeConfiguration<'_>) -> Result<()> {
+        let store = Store::open()?;
+        match change {
+            NativeConfiguration::Replace(configuration) => {
+                store.set_acp_configuration(&self.session_id, configuration)?
+            }
+            NativeConfiguration::Update(update) => {
+                store.apply_acp_configuration_update(&self.session_id, update)?
+            }
+            NativeConfiguration::Set { path, value } => {
+                store.set_acp_configuration_value(&self.session_id, path, value)?
+            }
+        }
+        Ok(())
+    }
+
+    fn session_changed(&self, busy: bool) {
+        if let Ok(store) = Store::open() {
+            self.emit_session(&store, busy);
+        }
+    }
+
+    async fn reserve(&self) -> Result<Box<dyn Send>> {
+        let guard = super::TurnGuard::claim(&self.host()?, &self.session_id, None)
+            .await
+            .ok_or_else(|| {
+                anyhow!("Chat is busy; try changing the option again after the turn finishes")
+            })?;
+        Ok(Box::new(guard))
+    }
+}
+
+impl ChatEvents {
+    fn emit_session(&self, store: &Store, busy: bool) {
+        if let (Some(host), Ok(Some(session))) = (
+            self.host.upgrade(),
+            store.get_chat_session(&self.session_id),
+        ) {
+            host.emit(crate::ui_event::UiEvent::ChatSession {
+                session: super::session_json(&session, busy),
+            });
+        }
+    }
 }
 
 impl SteerSource for SteerReceiver {
@@ -822,6 +932,38 @@ impl TurnSink for TurnCtx {
         self.persist_native_session_id(id)
     }
 
+    fn native_usage(&mut self, usage: NativeUsage) {
+        let Some(execution) = self.usage_execution_id() else {
+            return;
+        };
+        match usage {
+            NativeUsage::Prompts(samples) => {
+                if let Err(error) = Store::open().and_then(|store| {
+                    store.record_acp_prompt_usage(execution, &self.harness, &samples)
+                }) {
+                    eprintln!("orx up: could not persist ACP token usage: {error}");
+                }
+            }
+            NativeUsage::SessionCost {
+                native_session,
+                cost,
+                restored,
+            } => {
+                if let Err(error) = Store::open().and_then(|store| {
+                    store.record_acp_cost(
+                        execution,
+                        &self.harness,
+                        &native_session,
+                        &cost,
+                        restored,
+                    )
+                }) {
+                    eprintln!("orx up: could not persist ACP cost: {error}");
+                }
+            }
+        }
+    }
+
     fn final_text_tail(&mut self) {
         self.mark_final_text_tail();
     }
@@ -837,5 +979,17 @@ impl TurnSink for TurnCtx {
     fn block_stop_steer(&mut self, steer_id: &str, reason: &str) -> bool {
         self.host
             .block_stop_steer(&self.session_id, steer_id, reason)
+    }
+
+    fn release_steers_except(&mut self, keep: &HashSet<String>) {
+        self.host.release_steers_except(&self.session_id, keep);
+    }
+
+    fn record_steer_at(&mut self, steer: &SteerMessage, index: usize) {
+        TurnCtx::record_steer_at(self, steer, index);
+    }
+
+    fn started_at(&self) -> i64 {
+        self.assistant.created_at
     }
 }

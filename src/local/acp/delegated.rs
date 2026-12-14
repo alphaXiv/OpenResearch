@@ -10,6 +10,7 @@ use agent_client_protocol::schema::v1::{
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
+use crate::local::harness::api::SessionEvents;
 use system::error::{anyhow, bail, Result};
 
 const MAX_OUTPUT: usize = 1024 * 1024;
@@ -86,7 +87,7 @@ pub struct Delegated {
     cwd: PathBuf,
     terminals: Mutex<HashMap<String, Arc<Terminal>>>,
     shell_commands: AtomicBool,
-    session: Option<(String, String, Option<u16>)>,
+    session: Option<(String, String, Arc<dyn SessionEvents>)>,
 }
 
 impl Delegated {
@@ -112,8 +113,8 @@ impl Delegated {
             .store(matches!(name, "affogato" | "grok"), Ordering::Relaxed);
     }
 
-    pub fn set_session(&mut self, session_id: &str, harness: &str, port: Option<u16>) {
-        self.session = Some((session_id.to_owned(), harness.to_owned(), port));
+    pub fn set_session(&mut self, session_id: &str, harness: &str, events: Arc<dyn SessionEvents>) {
+        self.session = Some((session_id.to_owned(), harness.to_owned(), events));
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
@@ -233,8 +234,8 @@ impl Delegated {
         for variable in request.env {
             command.env(variable.name, variable.value);
         }
-        if let Some((session_id, harness, port)) = &self.session {
-            crate::local::chat::set_chat_session_env(&mut command, session_id, harness, *port)?;
+        if let Some((_, _, events)) = &self.session {
+            events.prepare_command(&mut command)?;
         }
         let limit = request
             .output_byte_limit

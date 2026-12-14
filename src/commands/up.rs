@@ -511,7 +511,6 @@ pub async fn run(args: UpArgs) -> Result<()> {
     state.terminals.shutdown().await;
     if !hand_off {
         crate::local::harness::shutdown().await;
-        state.chat.acp.shutdown().await;
         local::chat::stop_kept(|_| true, "orx up stopped").await;
     }
     state.chat.release_turn_leases();
@@ -4023,7 +4022,6 @@ async fn delete_project_inner(
             crate::local::harness::api::EndReason::Deleted,
         )
         .await;
-        state.chat.acp.stop(&session.id).await;
     }
     let projects = store.list_local_projects()?;
     let artifacts =
@@ -12808,61 +12806,7 @@ impl command::Command for SetChatConfiguration {
         let session = store
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let saved = store
-            .acp_session_state(&id)?
-            .ok_or_else(|| bad_request("This chat is not an ACP session"))?;
-        let _reservation;
-        let client = match state.chat.acp.connected(&id).await {
-            Ok(client) => {
-                _reservation = None;
-                client
-            }
-            Err(_) => {
-                _reservation = Some(
-                    local::chat::TurnGuard::claim(&state.chat, &id, None)
-                        .await
-                        .ok_or_else(|| {
-                            bad_request(
-                            "Chat is busy; try changing the option again after the turn finishes",
-                        )
-                        })?,
-                );
-                let native_id = session.native_session_id.as_deref().ok_or_else(|| {
-                    bad_request("Start the conversation before changing agent options")
-                })?;
-                let project = local::resolve::resolve_project(&store, &session.project_id)?;
-                let session_id = id.clone();
-                let (cwd, _) = tokio::task::spawn_blocking(move || {
-                    local::opencode::ensure_playbook(
-                        &project,
-                        &session_id,
-                        Some(local::harness::acp::SESSION_SKILLS_DIR),
-                    )
-                })
-                .await
-                .map_err(bad_request)?
-                .map_err(bad_request)?;
-                let client = state
-                    .chat
-                    .acp
-                    .get(&id, &saved.launch, &cwd)
-                    .await
-                    .map_err(bad_request)?;
-                let mcp_servers = local::harness::acp::orx_mcp_servers(&id, state.chat.up_port())
-                    .map_err(bad_request)?;
-                match client.restore(native_id, &cwd, mcp_servers).await {
-                    Ok(configuration) => store.set_acp_configuration(&id, &configuration)?,
-                    Err(error) => {
-                        state.chat.acp.stop(&id).await;
-                        return Err(bad_request(error));
-                    }
-                }
-                client.end_turn();
-                client
-            }
-        };
-        client
-            .configure(&id, &input.option_id, &input.value)
+        local::chat::bridge::configure(&state.chat, &session, &input.option_id, &input.value)
             .await
             .map_err(bad_request)?;
         let session = Store::open()?.get_chat_session(&id)?;

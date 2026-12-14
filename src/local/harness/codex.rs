@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -1150,8 +1151,8 @@ async fn resume_for_compaction(
 }
 
 static SPEC: AgentSpec = AgentSpec {
-    id: "codex",
-    name: "OpenAI Codex",
+    id: Cow::Borrowed("codex"),
+    name: Cow::Borrowed("OpenAI Codex"),
     caps: AgentCaps {
         steering: true,
         resume: true,
@@ -1159,6 +1160,7 @@ static SPEC: AgentSpec = AgentSpec {
         one_shot_without_tools: true,
         forks_at_message: false,
         requires_model: false,
+        fresh_branches: false,
     },
 };
 
@@ -1455,11 +1457,11 @@ impl Agent for Codex {
 #[async_trait]
 impl Harness for Codex {
     fn id(&self) -> &'static str {
-        SPEC.id
+        &SPEC.id
     }
 
     fn name(&self) -> &'static str {
-        SPEC.name
+        &SPEC.name
     }
 
     fn supports_chat(&self) -> bool {

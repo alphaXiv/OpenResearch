@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 
 use agent_client_protocol::schema::{v1::RequestPermissionRequest, ProtocolVersion};
@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use super::Definition;
-use crate::ui_event::UiEvent;
+use crate::local::harness::api::{InterruptOutcome, NativeConfiguration, SessionEvents};
 use system::error::{anyhow, bail, Result};
 
 pub(super) const MAX_OUTPUT_TAIL_BYTES: usize = 8192;
@@ -132,19 +132,24 @@ impl Client {
         Ok(approved)
     }
 
-    pub async fn configure(&self, session_id: &str, option_id: &str, value: &str) -> Result<()> {
+    pub async fn configure(
+        &self,
+        events: &dyn SessionEvents,
+        option_id: &str,
+        value: &str,
+    ) -> Result<()> {
         let _lock = self.configuration_lock.lock().await;
         let _activity = ConfigurationActivity {
             client: self,
             was_idle: self.idle_since.lock().unwrap().take().is_some(),
         };
-        let state = store::Store::open()?
-            .acp_session_state(session_id)?
+        let configuration = events
+            .native_configuration()?
             .ok_or_else(|| anyhow!("ACP session no longer exists"))?;
         let native_id = self
             .native_id()
             .ok_or_else(|| anyhow!("Start the conversation before changing agent options"))?;
-        if let Some(options) = state.configuration["configOptions"].as_array() {
+        if let Some(options) = configuration["configOptions"].as_array() {
             let option = options
                 .iter()
                 .find(|option| {
@@ -164,9 +169,10 @@ impl Client {
             if !response["configOptions"].is_array() {
                 bail!("Agent did not return its updated configuration");
             }
-            store::Store::open()?.apply_acp_configuration_update(
-                session_id,
-                &json!({"sessionUpdate": "config_option_update", "configOptions": response["configOptions"]}),
+            events.configure_natively(
+                NativeConfiguration::Update(
+                    &json!({"sessionUpdate": "config_option_update", "configOptions": response["configOptions"]}),
+                ),
             )?;
         } else {
             let (section, available, current, method, key) = match option_id {
@@ -186,7 +192,7 @@ impl Client {
                 ),
                 _ => bail!("Unknown native agent option"),
             };
-            if !state.configuration[section][available]
+            if !configuration[section][available]
                 .as_array()
                 .into_iter()
                 .flatten()
@@ -199,16 +205,19 @@ impl Client {
             }
             self.request(method, json!({"sessionId": native_id, key: value}))
                 .await?;
-            store::Store::open()?.set_acp_configuration_value(
-                session_id,
-                &format!("$.{section}.{current}"),
-                &json!(value),
-            )?;
+            events.configure_natively(NativeConfiguration::Set {
+                path: &format!("$.{section}.{current}"),
+                value: &json!(value),
+            })?;
         }
         Ok(())
     }
 
-    pub async fn apply_saved_configuration(&self, session_id: &str, saved: &Value) -> Result<()> {
+    pub async fn apply_saved_configuration(
+        &self,
+        events: &dyn SessionEvents,
+        saved: &Value,
+    ) -> Result<()> {
         if let Some(options) = saved["configOptions"].as_array() {
             for option in options {
                 let (Some(id), Some(value)) =
@@ -216,10 +225,7 @@ impl Client {
                 else {
                     continue;
                 };
-                let current = store::Store::open()?
-                    .acp_session_state(session_id)?
-                    .map(|state| state.configuration)
-                    .unwrap_or_default();
+                let current = events.native_configuration()?.unwrap_or_default();
                 let available = current["configOptions"]
                     .as_array()
                     .into_iter()
@@ -229,7 +235,7 @@ impl Client {
                     if option["currentValue"].as_str() != Some(value)
                         && select_has_value(option, value)
                     {
-                        self.configure(session_id, id, value).await?;
+                        self.configure(events, id, value).await?;
                     }
                 }
             }
@@ -248,10 +254,7 @@ impl Client {
                 let Some(value) = saved[section][current].as_str() else {
                     continue;
                 };
-                let configuration = store::Store::open()?
-                    .acp_session_state(session_id)?
-                    .map(|state| state.configuration)
-                    .unwrap_or_default();
+                let configuration = events.native_configuration()?.unwrap_or_default();
                 if !configuration["configOptions"].is_array()
                     && configuration[section][current].as_str() != Some(value)
                     && configuration[section][available]
@@ -260,7 +263,7 @@ impl Client {
                         .flatten()
                         .any(|option| option[key].as_str() == Some(value))
                 {
-                    self.configure(session_id, id, value).await?;
+                    self.configure(events, id, value).await?;
                 }
             }
         }
@@ -604,27 +607,21 @@ type ClientSlot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
 pub struct Host {
     clients: Mutex<HashMap<String, ClientSlot>>,
     reaper_started: std::sync::atomic::AtomicBool,
-    events: Option<tokio::sync::broadcast::Sender<UiEvent>>,
-    up_port: std::sync::OnceLock<u16>,
+}
+
+static HOST: LazyLock<Arc<Host>> = LazyLock::new(Arc::default);
+
+pub fn host() -> &'static Arc<Host> {
+    &HOST
 }
 
 impl Host {
-    pub fn set_up_port(&self, port: u16) {
-        let _ = self.up_port.set(port);
-    }
-
-    pub fn new(events: tokio::sync::broadcast::Sender<UiEvent>) -> Self {
-        Self {
-            events: Some(events),
-            ..Self::default()
-        }
-    }
-
     pub async fn get(
         self: &Arc<Self>,
         session_id: &str,
         definition: &Definition,
         cwd: &Path,
+        events: &Arc<dyn SessionEvents>,
     ) -> Result<Arc<Client>> {
         self.start_reaper();
         let id = definition.id.clone();
@@ -653,21 +650,17 @@ impl Host {
         if let Some(client) = saved.take() {
             client.shutdown().await;
         }
-        let client = spawn(
-            definition,
-            cwd,
-            session_id,
-            self.events.clone(),
-            self.up_port.get().copied(),
-            skills,
-        )
-        .await?;
+        let client = spawn(definition, cwd, session_id, Some(events.clone()), skills).await?;
         *client.idle_since.lock().unwrap() = None;
         *saved = Some(client.clone());
         Ok(client)
     }
 
-    pub async fn adopt(self: &Arc<Self>, adoption: crate::local::harness::Adoption) -> Result<()> {
+    pub async fn adopt(
+        self: &Arc<Self>,
+        adoption: crate::local::harness::Adoption,
+        events: Arc<dyn SessionEvents>,
+    ) -> Result<()> {
         if !adoption.state["initialized"].is_object() {
             bail!(
                 "Kept ACP agent {} has no saved initialization result",
@@ -688,8 +681,7 @@ impl Host {
             &definition,
             &cwd,
             &adoption.session_id,
-            self.events.clone(),
-            self.up_port.get().copied(),
+            Some(events),
             kept,
             owner,
             Some(offset),
@@ -740,8 +732,8 @@ impl Host {
         &self,
         session_id: &str,
         steers: &[String],
-    ) -> crate::local::opencode::InterruptedSteers {
-        let mut outcome = crate::local::opencode::InterruptedSteers::default();
+    ) -> InterruptOutcome {
+        let mut outcome = InterruptOutcome::default();
         let slot = self.clients.lock().unwrap().get(session_id).cloned();
         if let Some(slot) = slot {
             let mut saved = slot.lock().await;
@@ -852,18 +844,12 @@ pub(super) async fn spawn(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
-    events: Option<tokio::sync::broadcast::Sender<UiEvent>>,
-    up_port: Option<u16>,
+    events: Option<Arc<dyn SessionEvents>>,
     skills: Option<u64>,
 ) -> Result<Arc<Client>> {
     let (mut command, executable) = command(definition, cwd)?;
-    if up_port.is_some() {
-        crate::local::chat::set_chat_session_env(
-            &mut command,
-            session_id,
-            &definition.id,
-            up_port,
-        )?;
+    if let Some(events) = &events {
+        events.prepare_command(&mut command)?;
     }
     let owner = owner(definition, cwd, session_id, skills);
     let stderr = StderrLog::at(stderr_path(definition, session_id), false);
@@ -878,7 +864,7 @@ pub(super) async fn spawn(
     .await
     .map_err(|error| start_error(definition, &executable, error))?;
     connect(
-        definition, cwd, session_id, events, up_port, kept, owner, None, stderr,
+        definition, cwd, session_id, events, kept, owner, None, stderr,
     )
     .await
 }
@@ -900,10 +886,7 @@ pub(super) async fn spawn_here(
     let kept = crate::keep::spawn_here(&mut command, Some(&stderr.path))
         .map_err(|error| start_error(definition, &executable, error))?;
     let owner = owner(definition, cwd, session_id, None);
-    connect(
-        definition, cwd, session_id, None, None, kept, owner, None, stderr,
-    )
-    .await
+    connect(definition, cwd, session_id, None, kept, owner, None, stderr).await
 }
 
 fn start_error(
@@ -1018,8 +1001,7 @@ async fn connect(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
-    events: Option<tokio::sync::broadcast::Sender<UiEvent>>,
-    up_port: Option<u16>,
+    events: Option<Arc<dyn SessionEvents>>,
     kept: crate::keep::Kept,
     owner: Value,
     resume_at: Option<u64>,
@@ -1039,7 +1021,9 @@ async fn connect(
     let (reader, writer) = tokio::io::split(transport);
     let transport = ByteStreams::new(writer.compat_write(), reader.compat());
     let mut delegated = super::delegated::Delegated::new(cwd);
-    delegated.set_session(session_id, &definition.id, up_port);
+    if let Some(events) = &events {
+        delegated.set_session(session_id, &definition.id, events.clone());
+    }
     let delegated = Arc::new(delegated);
     if Path::new(&definition.executable)
         .file_stem()
@@ -1054,7 +1038,6 @@ async fn connect(
     }
     let request_tools = delegated.clone();
     let notifications = io.clone();
-    let chat_id = session_id.to_owned();
     let requests = io.clone();
     let (ready_sender, ready_receiver) = oneshot::channel();
     let ready_sender = Arc::new(Mutex::new(Some(ready_sender)));
@@ -1087,44 +1070,23 @@ async fn connect(
                                     Some("config_option_update" | "current_mode_update")
                                 )
                             {
-                                let store = store::Store::open().map_err(|error| {
-                                    agent_client_protocol::Error::internal_error()
-                                        .data(error.to_string())
-                                })?;
-                                store
-                                    .apply_acp_configuration_update(&chat_id, update)
-                                    .map_err(|error| {
-                                        agent_client_protocol::Error::internal_error()
-                                            .data(error.to_string())
-                                    })?;
-                                if let (Some(events), Ok(Some(session))) =
-                                    (&events, store.get_chat_session(&chat_id))
-                                {
+                                if let Some(events) = &events {
                                     let busy = notifications.events.lock().unwrap().is_some();
-                                    let _ = events.send(UiEvent::ChatSession {
-                                        session: crate::local::chat::session_json(&session, busy),
-                                    });
+                                    events
+                                        .configure_natively(NativeConfiguration::Update(update))
+                                        .map_err(|error| {
+                                            agent_client_protocol::Error::internal_error()
+                                                .data(error.to_string())
+                                        })?;
+                                    events.session_changed(busy);
                                 }
                             }
                             let delivered = notifications.emit(Event::Update(update.clone()));
                             if !delivered && update["sessionUpdate"] == "session_info_update" {
-                                if let Some(title) = update["title"].as_str() {
-                                    if let Ok(store) = store::Store::open() {
-                                        if store
-                                            .set_chat_session_title_if_placeholder(&chat_id, title)
-                                            .unwrap_or(false)
-                                        {
-                                            if let (Some(events), Ok(Some(session))) =
-                                                (&events, store.get_chat_session(&chat_id))
-                                            {
-                                                let _ = events.send(UiEvent::ChatSession {
-                                                    session: crate::local::chat::session_json(
-                                                        &session, false,
-                                                    ),
-                                                });
-                                            }
-                                        }
-                                    }
+                                if let (Some(title), Some(events)) =
+                                    (update["title"].as_str(), &events)
+                                {
+                                    events.title(title, false);
                                 }
                             }
                         }
@@ -1405,14 +1367,14 @@ async fn connect(
                 "stderrReadError": stderr_read,
                 "discardedStdout": task_wire.discarded.lock().unwrap().trim_end(),
             });
-            match crate::local::chat::harness_log("acp").and_then(|mut file| {
+            match harness_log("acp").and_then(|mut file| {
                 file.write_all(format!("{record}\n").as_bytes())
                     .map_err(Into::into)
             }) {
                 Ok(()) => format!(
                     "{} {error}.{detail} See {} for details, then try again.",
                     launch.name,
-                    crate::local::chat::harness_log_path("acp").display()
+                    harness_log_path("acp").display()
                 ),
                 Err(log_error) => {
                     eprintln!("orx up: ACP failure diagnostics: {record}");
@@ -1462,4 +1424,26 @@ async fn connect(
         Ok(Err(_)) => drop(stop_sender),
     }
     bail!("{}", closed_reason(closed_receiver).await?)
+}
+
+fn harness_log(name: &str) -> Result<std::fs::File> {
+    let path = harness_log_path(name);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| anyhow!("Could not create {}: {}", parent.display(), e))?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(&path)
+        .map_err(|e| anyhow!("Could not open {}: {}", path.display(), e))
+}
+
+fn harness_log_path(name: &str) -> std::path::PathBuf {
+    system::data_dir::data_dir().join(format!("agent-{name}.log"))
 }
