@@ -60,6 +60,7 @@ export function optimisticUserMessage(
     role: "user",
     parts,
     createdAt: Date.now(),
+    completedAt: null,
     parentId,
   };
 }
@@ -106,6 +107,7 @@ export function reducer(state: ChatState, action: Exclude<Action, { type: "busy"
           { id: LOCAL_ERROR_PART_ID, type: "tool", tool: "error", state: { status: "error", error: action.text } },
         ],
         createdAt: Date.now(),
+        completedAt: null,
         parentId: state.activeLeafBySession[action.sessionId] ?? null,
       };
       return {
@@ -133,6 +135,7 @@ export function reducer(state: ChatState, action: Exclude<Action, { type: "busy"
           },
         ],
         createdAt: known?.createdAt ?? Date.now(),
+        completedAt: null,
         parentId: known ? known.parentId : state.activeLeafBySession[action.sessionId] ?? null,
       };
       return {

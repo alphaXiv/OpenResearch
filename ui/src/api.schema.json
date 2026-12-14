@@ -586,7 +586,9 @@
           "$ref": "#/inputs/NativeConfiguration"
         }
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/ChatSession"
+      }
     },
     {
       "name": "chats.create",
@@ -772,7 +774,16 @@
           "$ref": "#/inputs/ReportRead"
         }
       },
-      "output": true
+      "output": {
+        "anyOf": [
+          {
+            "$ref": "#/outputs/ChatReport"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
     },
     {
       "name": "chats.messages",
@@ -891,7 +902,16 @@
       "input": {
         "in": "none"
       },
-      "output": true
+      "output": {
+        "anyOf": [
+          {
+            "$ref": "#/outputs/ChatReport"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
     },
     {
       "name": "chats.report",
@@ -905,7 +925,16 @@
       "input": {
         "in": "none"
       },
-      "output": true
+      "output": {
+        "anyOf": [
+          {
+            "$ref": "#/outputs/ChatReport"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
     },
     {
       "name": "chats.reportModels",
@@ -1012,7 +1041,16 @@
           "$ref": "#/inputs/ReportEnabled"
         }
       },
-      "output": true
+      "output": {
+        "anyOf": [
+          {
+            "$ref": "#/outputs/ChatReport"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
     },
     {
       "name": "chats.setReportModel",
@@ -1029,7 +1067,16 @@
           "$ref": "#/inputs/ReportModelPick"
         }
       },
-      "output": true
+      "output": {
+        "anyOf": [
+          {
+            "$ref": "#/outputs/ChatReport"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
     },
     {
       "name": "chats.shell",
@@ -1115,7 +1162,9 @@
       "input": {
         "in": "none"
       },
-      "output": true
+      "output": {
+        "$ref": "#/outputs/ChatSession"
+      }
     },
     {
       "name": "chats.stopBackground",
@@ -1149,7 +1198,16 @@
           "$ref": "#/inputs/SubagentQuery"
         }
       },
-      "output": true
+      "output": {
+        "anyOf": [
+          {
+            "$ref": "#/outputs/WirePart"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
     },
     {
       "name": "chats.submission",
@@ -5947,6 +6005,52 @@
         "unpriced"
       ]
     },
+    "Background": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "since": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/BackgroundTask"
+          }
+        }
+      },
+      "required": [
+        "count",
+        "since",
+        "tasks"
+      ]
+    },
+    "BackgroundTask": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "chat": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ]
+    },
     "Better": {
       "type": "string",
       "enum": [
@@ -5998,6 +6102,37 @@
       "required": [
         "base",
         "commits"
+      ]
+    },
+    "ChangedFile": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/outputs/ChangedStatus"
+        },
+        "oldPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "status"
+      ]
+    },
+    "ChangedStatus": {
+      "type": "string",
+      "enum": [
+        "added",
+        "modified",
+        "deleted",
+        "renamed",
+        "untracked"
       ]
     },
     "ChatCompute": {
@@ -6105,11 +6240,15 @@
       "properties": {
         "messages": {
           "type": "array",
-          "items": true
+          "items": {
+            "$ref": "#/outputs/WireMessage"
+          }
         },
         "queued": {
           "type": "array",
-          "items": true
+          "items": {
+            "$ref": "#/outputs/QueuedMessage"
+          }
         },
         "activeLeafId": {
           "type": [
@@ -6137,7 +6276,9 @@
     "ChatReply": {
       "type": "object",
       "properties": {
-        "session": true,
+        "session": {
+          "$ref": "#/outputs/ChatSession"
+        },
         "reportedModel": {
           "type": [
             "string",
@@ -6148,6 +6289,70 @@
       "required": [
         "session",
         "reportedModel"
+      ]
+    },
+    "ChatReport": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "writing": {
+          "type": "boolean"
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ReportError"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "needsModel": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/NeedsModel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "body",
+        "version",
+        "read",
+        "updatedAt",
+        "enabled",
+        "writing",
+        "error",
+        "needsModel"
       ]
     },
     "ChatSearchHit": {
@@ -6236,6 +6441,203 @@
         "requiresLongerQuery"
       ]
     },
+    "ChatSession": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "pendingProject": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/PendingProject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "harness": {
+          "$ref": "#/outputs/HarnessId"
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harnessName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harnessOptions": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/HarnessOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "readOnly": true,
+          "default": null
+        },
+        "nativeConfiguration": true,
+        "nativeModels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/outputs/HarnessModel"
+          }
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleSource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "suggestedProjectName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "planMode": {
+          "type": "boolean"
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "contextUsage": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ContextUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "activeLeafId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sideParentSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "delegate": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/Delegate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "swarmId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "goal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limitTimerStopped": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "pendingProject",
+        "harness",
+        "profile",
+        "harnessName",
+        "harnessOptions",
+        "nativeConfiguration",
+        "nativeModels",
+        "title",
+        "titleSource",
+        "suggestedProjectName",
+        "model",
+        "serviceTier",
+        "permissionMode",
+        "planMode",
+        "reasoningLevel",
+        "archived",
+        "createdAt",
+        "updatedAt",
+        "busy",
+        "contextUsage",
+        "activeLeafId",
+        "sideParentSessionId",
+        "delegate",
+        "swarmId",
+        "goal",
+        "limitTimerStopped"
+      ]
+    },
     "ChatSpend": {
       "type": "object",
       "properties": {
@@ -6259,6 +6661,25 @@
       "required": [
         "agent",
         "compute"
+      ]
+    },
+    "ChatTurnResult": {
+      "type": "object",
+      "properties": {
+        "turnId": {
+          "type": "string"
+        },
+        "queued": {
+          "type": "boolean"
+        },
+        "existing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "turnId",
+        "queued",
+        "existing"
       ]
     },
     "ChatWatch": {
@@ -6351,9 +6772,13 @@
           "type": "string"
         },
         "harness": {
-          "type": [
-            "string",
-            "null"
+          "anyOf": [
+            {
+              "$ref": "#/outputs/HarnessId"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "preview": {
@@ -6726,6 +7151,50 @@
         "error"
       ]
     },
+    "ContextUsage": {
+      "type": "object",
+      "properties": {
+        "usedTokens": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "contextWindow": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "compactAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cacheTtlSecs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "cacheWarmedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "required": [
+        "usedTokens"
+      ]
+    },
     "CreatedId": {
       "type": "object",
       "properties": {
@@ -6873,6 +7342,55 @@
         "rebuilding"
       ]
     },
+    "Delegate": {
+      "type": "object",
+      "properties": {
+        "parentId": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "notifies": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "answer": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "asking": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "parentId",
+        "depth",
+        "notifies",
+        "state",
+        "answer",
+        "error",
+        "asking"
+      ]
+    },
     "DeletedExperiment": {
       "type": "object",
       "properties": {
@@ -7017,6 +7535,15 @@
         "dismissed"
       ]
     },
+    "DispatchState": {
+      "type": "string",
+      "enum": [
+        "queued",
+        "retrying",
+        "blocked",
+        "steering"
+      ]
+    },
     "Does": {
       "type": "string",
       "enum": [
@@ -7086,6 +7613,57 @@
         "sinceMs",
         "nextRetryMs",
         "cause"
+      ]
+    },
+    "EnvRequestVar": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "secret": {
+          "type": "boolean",
+          "default": true
+        },
+        "pattern": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "example": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "savedTo": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/EnvScope"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "secret"
+      ]
+    },
+    "EnvScope": {
+      "type": "string",
+      "enum": [
+        "global",
+        "project"
       ]
     },
     "EnvSettings": {
@@ -7552,6 +8130,18 @@
         "monitorError"
       ]
     },
+    "FailureCause": {
+      "type": "string",
+      "enum": [
+        "sign_in",
+        "usage_limit",
+        "credits",
+        "model_unavailable",
+        "context_full",
+        "overloaded",
+        "network"
+      ]
+    },
     "FeaturedModel": {
       "type": "object",
       "properties": {
@@ -7972,6 +8562,139 @@
         }
       ]
     },
+    "HarnessModel": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "contextWindow": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "reasoningLevels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/outputs/OptionChoice"
+          }
+        },
+        "displayName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "defaultReasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serviceTiers": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/outputs/OptionChoice"
+          }
+        },
+        "imageInput": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "resolvedModel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "free": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ModelIcon"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "parsed": {
+          "$ref": "#/outputs/ModelName"
+        }
+      },
+      "required": [
+        "id",
+        "parsed"
+      ]
+    },
+    "HarnessOptions": {
+      "type": "object",
+      "properties": {
+        "permissionModes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/OptionChoice"
+          }
+        },
+        "defaultPermissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "planActivation": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/PlanActivation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reasoningLevels": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/OptionChoice"
+          }
+        },
+        "defaultReasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "permissionModes",
+        "defaultPermissionMode",
+        "planActivation",
+        "reasoningLevels",
+        "defaultReasoningLevel"
+      ]
+    },
     "HarnessSetupCommands": {
       "type": "object",
       "properties": {
@@ -8316,6 +9039,36 @@
         "context",
         "namespace",
         "preflight"
+      ]
+    },
+    "LastTurn": {
+      "type": "object",
+      "properties": {
+        "state": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "errorKind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "state",
+        "startedAt",
+        "errorKind",
+        "error"
       ]
     },
     "LatexCompileResult": {
@@ -8753,10 +9506,34 @@
         "error"
       ]
     },
+    "MessageEvent": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "message": {
+          "$ref": "#/outputs/WireMessage"
+        }
+      },
+      "required": [
+        "sessionId",
+        "message"
+      ]
+    },
+    "MessagePhase": {
+      "type": "string",
+      "enum": [
+        "commentary",
+        "final_answer"
+      ]
+    },
     "MessageReply": {
       "type": "object",
       "properties": {
-        "message": true
+        "message": {
+          "$ref": "#/outputs/WireMessage"
+        }
       },
       "required": [
         "message"
@@ -8848,6 +9625,77 @@
         "releases"
       ]
     },
+    "ModelIcon": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "$ref": "#/outputs/ModelIconType"
+        },
+        "data": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "data"
+      ]
+    },
+    "ModelIconType": {
+      "type": "string",
+      "enum": [
+        "image/png",
+        "image/webp"
+      ]
+    },
+    "ModelName": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "family": {
+          "type": "string"
+        },
+        "series": {
+          "type": "string"
+        },
+        "version": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0
+          }
+        },
+        "label": {
+          "type": "string"
+        },
+        "variant": {
+          "$ref": "#/outputs/ModelVariant"
+        },
+        "variantRank": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "superseded": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "family",
+        "series",
+        "version",
+        "label",
+        "variant",
+        "variantRank",
+        "superseded"
+      ]
+    },
     "ModelNudge": {
       "type": "object",
       "properties": {
@@ -8881,6 +9729,42 @@
         "model",
         "kind",
         "colors"
+      ]
+    },
+    "ModelVariant": {
+      "type": "object",
+      "properties": {
+        "effort": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "speed": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fast": {
+          "type": "boolean"
+        },
+        "thinking": {
+          "type": "boolean"
+        },
+        "context": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "effort",
+        "speed",
+        "fast",
+        "thinking",
+        "context"
       ]
     },
     "Money": {
@@ -9022,6 +9906,36 @@
       },
       "required": [
         "chats"
+      ]
+    },
+    "NativePermissionChoice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "label",
+        "kind"
+      ]
+    },
+    "NeedsModel": {
+      "type": "object",
+      "properties": {
+        "same": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "same"
       ]
     },
     "NoSwarm": {
@@ -9374,6 +10288,27 @@
         "error"
       ]
     },
+    "OptionChoice": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ]
+    },
     "Org": {
       "type": "object",
       "properties": {
@@ -9391,6 +10326,47 @@
         "id",
         "name",
         "createdBy"
+      ]
+    },
+    "OrxKind": {
+      "type": "string",
+      "enum": [
+        "task",
+        "message",
+        "answer",
+        "question",
+        "run",
+        "other"
+      ]
+    },
+    "OrxSource": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/outputs/OrxKind"
+        },
+        "from": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "postIds": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "required": [
+        "kind"
       ]
     },
     "OverleafLink": {
@@ -9665,6 +10641,33 @@
         "pending"
       ]
     },
+    "PendingProject": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "proposal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requestedAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "name",
+        "path",
+        "proposal",
+        "requestedAt"
+      ]
+    },
     "PickedFolder": {
       "type": "object",
       "properties": {
@@ -9677,6 +10680,13 @@
       },
       "required": [
         "path"
+      ]
+    },
+    "PlanActivation": {
+      "type": "string",
+      "enum": [
+        "permission",
+        "command"
       ]
     },
     "PlanCredits": {
@@ -10638,6 +11648,82 @@
         "retried"
       ]
     },
+    "QueuedList": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/QueuedMessage"
+          }
+        }
+      },
+      "required": [
+        "sessionId",
+        "items"
+      ]
+    },
+    "QueuedMessage": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "orx": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/OrxSource"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-nullable": true
+        },
+        "planMode": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "x-nullable": true
+        },
+        "canSteer": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "dispatchState": {
+          "$ref": "#/outputs/DispatchState"
+        },
+        "nextRetryAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "x-nullable": true
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "text",
+        "dispatchState"
+      ]
+    },
     "RayPreflight": {
       "type": "object",
       "properties": {
@@ -10687,6 +11773,13 @@
         "address",
         "resolvedAddress",
         "source"
+      ]
+    },
+    "RecoveryAction": {
+      "type": "string",
+      "enum": [
+        "retry",
+        "continue"
       ]
     },
     "ReleaseChannel": {
@@ -10877,11 +11970,30 @@
         "repo"
       ]
     },
+    "ReportError": {
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string"
+        },
+        "at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      },
+      "required": [
+        "message",
+        "at"
+      ]
+    },
     "ReportModel": {
       "type": "object",
       "properties": {
         "harness": {
-          "type": "string"
+          "$ref": "#/outputs/HarnessId"
         },
         "profile": {
           "type": [
@@ -11048,6 +12160,13 @@
       },
       "required": [
         "paper"
+      ]
+    },
+    "RetryOwner": {
+      "type": "string",
+      "enum": [
+        "native",
+        "orx"
       ]
     },
     "RunBannerLevel": {
@@ -11670,7 +12789,9 @@
       "properties": {
         "sessions": {
           "type": "array",
-          "items": true
+          "items": {
+            "$ref": "#/outputs/SidebarChat"
+          }
         }
       },
       "required": [
@@ -11680,7 +12801,9 @@
     "SessionReply": {
       "type": "object",
       "properties": {
-        "session": true
+        "session": {
+          "$ref": "#/outputs/ChatSession"
+        }
       },
       "required": [
         "session"
@@ -11704,8 +12827,15 @@
         "baseSha": {
           "type": "string"
         },
-        "files": true,
-        "diff": true
+        "files": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/ChangedFile"
+          }
+        },
+        "diff": {
+          "$ref": "#/outputs/DiffPayload"
+        }
       },
       "required": [
         "exists",
@@ -11844,6 +12974,301 @@
         "failedSessions"
       ]
     },
+    "SidebarBatch": {
+      "type": "object",
+      "properties": {
+        "cards": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/SidebarCard"
+          }
+        },
+        "totals": {
+          "$ref": "#/outputs/SidebarChatTotals"
+        }
+      },
+      "required": [
+        "cards",
+        "totals"
+      ]
+    },
+    "SidebarCard": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SidebarChat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "atWork": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "sessionId",
+        "session",
+        "atWork"
+      ]
+    },
+    "SidebarChat": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "pendingProject": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/PendingProject"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "harness": {
+          "$ref": "#/outputs/HarnessId"
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harnessName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harnessOptions": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/HarnessOptions"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "readOnly": true,
+          "default": null
+        },
+        "nativeConfiguration": true,
+        "nativeModels": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/outputs/HarnessModel"
+          }
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "titleSource": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "suggestedProjectName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "planMode": {
+          "type": "boolean"
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "updatedAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "contextUsage": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ContextUsage"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "activeLeafId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sideParentSessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "delegate": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/Delegate"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "swarmId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "goal": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limitTimerStopped": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "background": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/Background"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "awaitingInput": {
+          "type": "boolean"
+        },
+        "lastTurn": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/LastTurn"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lastRun": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ApiRun"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-nullable": true
+        }
+      },
+      "required": [
+        "id",
+        "projectId",
+        "pendingProject",
+        "harness",
+        "profile",
+        "harnessName",
+        "harnessOptions",
+        "nativeConfiguration",
+        "nativeModels",
+        "title",
+        "titleSource",
+        "suggestedProjectName",
+        "model",
+        "serviceTier",
+        "permissionMode",
+        "planMode",
+        "reasoningLevel",
+        "archived",
+        "createdAt",
+        "updatedAt",
+        "busy",
+        "contextUsage",
+        "activeLeafId",
+        "sideParentSessionId",
+        "delegate",
+        "swarmId",
+        "goal",
+        "limitTimerStopped",
+        "background",
+        "awaitingInput",
+        "lastTurn"
+      ]
+    },
+    "SidebarChatTotals": {
+      "type": "object",
+      "properties": {
+        "active": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "archived": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "active",
+        "archived"
+      ]
+    },
     "SidebarCursor": {
       "type": "object",
       "properties": {
@@ -11865,7 +13290,9 @@
       "properties": {
         "sessions": {
           "type": "array",
-          "items": true
+          "items": {
+            "$ref": "#/outputs/SidebarChat"
+          }
         },
         "next": {
           "anyOf": [
@@ -11881,7 +13308,9 @@
           "type": "integer",
           "format": "int64"
         },
-        "totals": true
+        "totals": {
+          "$ref": "#/outputs/SidebarChatTotals"
+        }
       },
       "required": [
         "sessions",
@@ -12830,6 +14259,45 @@
         "post"
       ]
     },
+    "SwarmProposedAgent": {
+      "type": "object",
+      "properties": {
+        "harness": {
+          "$ref": "#/outputs/HarnessId"
+        },
+        "profileId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": "string"
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "count": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "role": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "harness",
+        "model",
+        "count"
+      ]
+    },
     "SwarmQuestionReply": {
       "type": "object",
       "properties": {
@@ -12837,6 +14305,85 @@
       },
       "required": [
         "question"
+      ]
+    },
+    "SwarmSetupProposal": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "kickoffNotes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/SwarmProposedAgent"
+          }
+        },
+        "computeBackend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxConcurrentRuns": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "spendLimitUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "computeSpendLimitUsd": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "timeLimitMs": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "autoPostRuns": {
+          "type": "boolean",
+          "default": true
+        },
+        "assignReviewers": {
+          "type": "boolean",
+          "default": true
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "required": [
+        "title",
+        "goal",
+        "autoPostRuns",
+        "assignReviewers",
+        "revision"
       ]
     },
     "SystemMetrics": {
@@ -13119,6 +14666,17 @@
         "connected"
       ]
     },
+    "TextAnnotation": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ]
+    },
     "TinkerKeyStatus": {
       "type": "string",
       "enum": [
@@ -13165,6 +14723,124 @@
         "error",
         "notBefore"
       ]
+    },
+    "ToolInput": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "commandArgv": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        },
+        "filePath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "retryOwner": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RetryOwner"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "attempt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "maximum": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0,
+          "x-nullable": true
+        },
+        "nextRetryAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64",
+          "x-nullable": true
+        },
+        "turnId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "errorKind": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cause": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/FailureCause"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-nullable": true
+        },
+        "harness": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/HarnessId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-nullable": true
+        },
+        "recoveryAction": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RecoveryAction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "x-open": true
     },
     "TrackioAnswer": {
       "type": "object",
@@ -13471,7 +15147,9 @@
         "ok": {
           "type": "boolean"
         },
-        "turn": true
+        "turn": {
+          "$ref": "#/outputs/ChatTurnResult"
+        }
       },
       "required": [
         "ok",
@@ -13487,7 +15165,9 @@
               "type": "string",
               "const": "chat.message"
             },
-            "data": true
+            "data": {
+              "$ref": "#/outputs/MessageEvent"
+            }
           },
           "required": [
             "event",
@@ -13504,7 +15184,9 @@
             "data": {
               "type": "object",
               "properties": {
-                "session": true
+                "session": {
+                  "$ref": "#/outputs/ChatSession"
+                }
               },
               "required": [
                 "session"
@@ -13605,7 +15287,16 @@
                 "sessionId": {
                   "type": "string"
                 },
-                "usage": true
+                "usage": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/outputs/ContextUsage"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
               },
               "required": [
                 "sessionId",
@@ -13656,7 +15347,9 @@
               "type": "string",
               "const": "chat.queued"
             },
-            "data": true
+            "data": {
+              "$ref": "#/outputs/QueuedList"
+            }
           },
           "required": [
             "event",
@@ -13676,7 +15369,16 @@
                 "sessionId": {
                   "type": "string"
                 },
-                "report": true
+                "report": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/outputs/ChatReport"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
               },
               "required": [
                 "sessionId",
@@ -13696,7 +15398,9 @@
               "type": "string",
               "const": "chat.sidebar"
             },
-            "data": true
+            "data": {
+              "$ref": "#/outputs/SidebarBatch"
+            }
           },
           "required": [
             "event",
@@ -14769,6 +16473,322 @@
         "template"
       ]
     },
+    "WireMessage": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/WirePart"
+          }
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "completedAt": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "parentId": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "id",
+        "role",
+        "parts",
+        "createdAt",
+        "completedAt",
+        "parentId"
+      ]
+    },
+    "WirePart": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "type": {
+          "type": "string"
+        },
+        "text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "phase": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/MessagePhase"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "tool": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "state": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/WireToolState"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/WirePrompt"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "children": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/WirePart"
+          }
+        },
+        "orx": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/OrxSource"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "type"
+      ]
+    },
+    "WirePrompt": {
+      "type": "object",
+      "properties": {
+        "nativeChoices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/NativePermissionChoice"
+          }
+        },
+        "kind": {
+          "type": "string"
+        },
+        "resolved": {
+          "type": "boolean",
+          "default": false
+        },
+        "plan": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "synthesized": {
+          "type": "boolean",
+          "default": false
+        },
+        "tool": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "toolInput": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": true
+        },
+        "question": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "header": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/WireQuestionOption"
+          }
+        },
+        "multiSelect": {
+          "type": "boolean",
+          "default": false
+        },
+        "planExit": {
+          "type": "boolean",
+          "default": false
+        },
+        "nativeId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "answers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "approved": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "annotations": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/TextAnnotation"
+          }
+        },
+        "answeredBy": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/EnvRequestVar"
+          }
+        },
+        "instructions": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "instructionsVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diff": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "swarmSetup": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SwarmSetupProposal"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "kind",
+        "resolved",
+        "synthesized",
+        "multiSelect",
+        "planExit"
+      ]
+    },
+    "WireQuestionOption": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "label"
+      ]
+    },
+    "WireToolState": {
+      "type": "object",
+      "properties": {
+        "status": {
+          "type": "string"
+        },
+        "input": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ToolInput"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "status"
+      ]
+    },
     "WorkingTreeDiff": {
       "type": "object",
       "properties": {
@@ -15387,7 +17407,16 @@
     "ChatEdit": {
       "type": "object",
       "properties": {
-        "agent": true,
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/StoredAgentSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "harness": {
           "type": [
             "string",
@@ -15459,6 +17488,28 @@
           ]
         }
       }
+    },
+    "ChatImageAttachment": {
+      "type": "object",
+      "properties": {
+        "mediaType": {
+          "type": "string"
+        },
+        "dataBase64": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "mediaType",
+        "dataBase64"
+      ]
     },
     "ChatLitSourceSettings": {
       "type": "object",
@@ -15593,12 +17644,16 @@
         },
         "images": {
           "type": "array",
-          "items": true,
+          "items": {
+            "$ref": "#/inputs/ChatImageAttachment"
+          },
           "default": []
         },
         "annotations": {
           "type": "array",
-          "items": true,
+          "items": {
+            "$ref": "#/inputs/TextAnnotation"
+          },
           "default": []
         },
         "mode": {
@@ -15619,7 +17674,9 @@
     "ChatTakeOver": {
       "type": "object",
       "properties": {
-        "agent": true,
+        "agent": {
+          "$ref": "#/inputs/StoredAgentSelection"
+        },
         "text": {
           "type": "string"
         },
@@ -15662,12 +17719,16 @@
         },
         "images": {
           "type": "array",
-          "items": true,
+          "items": {
+            "$ref": "#/inputs/ChatImageAttachment"
+          },
           "default": []
         },
         "annotations": {
           "type": "array",
-          "items": true,
+          "items": {
+            "$ref": "#/inputs/TextAnnotation"
+          },
           "default": []
         },
         "mode": {
@@ -15992,6 +18053,29 @@
         }
       }
     },
+    "EnvAnswer": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/inputs/EnvScope"
+        },
+        "mismatched": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "scope"
+      ]
+    },
     "EnvQuery": {
       "type": "object",
       "properties": {
@@ -16002,6 +18086,13 @@
           ]
         }
       }
+    },
+    "EnvScope": {
+      "type": "string",
+      "enum": [
+        "global",
+        "project"
+      ]
     },
     "ExpRunArgs": {
       "type": "object",
@@ -17203,12 +19294,16 @@
         },
         "annotations": {
           "type": "array",
-          "items": true,
+          "items": {
+            "$ref": "#/inputs/TextAnnotation"
+          },
           "default": []
         },
         "env": {
           "type": "array",
-          "items": true
+          "items": {
+            "$ref": "#/inputs/EnvAnswer"
+          }
         }
       },
       "required": [
@@ -18086,7 +20181,16 @@
     "SideChat": {
       "type": "object",
       "properties": {
-        "agent": true
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/inputs/StoredAgentSelection"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
       }
     },
     "SignInCode": {
@@ -18230,6 +20334,47 @@
           ]
         }
       }
+    },
+    "StoredAgentSelection": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "$ref": "#/inputs/HarnessId"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "serviceTier": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "harness"
+      ]
     },
     "StoredAgentSelectionReq": {
       "type": "object",
@@ -18380,6 +20525,17 @@
         "filesView",
         "scope",
         "panelMax"
+      ]
+    },
+    "TextAnnotation": {
+      "type": "object",
+      "properties": {
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
       ]
     },
     "TrackioMetricsRequest": {

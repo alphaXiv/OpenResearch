@@ -15,6 +15,16 @@ impl JsonSchema for Events {
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let mut events = UiEvent::json_schema(generator);
         let page = PageEvent::json_schema(generator);
+        let sidebar = generator
+            .subschema_for::<orx_chats::commands::chats::SidebarBatch>()
+            .to_value();
+        if let Some(Value::Array(all)) = events.get_mut("oneOf") {
+            for event in all {
+                if event.pointer("/properties/event/const") == Some(&Value::from("chat.sidebar")) {
+                    event["properties"]["data"] = sidebar.clone();
+                }
+            }
+        }
         if let (Some(Value::Array(all)), Some(Value::Array(more))) =
             (events.get_mut("oneOf"), page.get("oneOf"))
         {

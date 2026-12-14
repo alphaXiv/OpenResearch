@@ -1,8 +1,6 @@
 use sha2::{Digest as _, Sha256};
 use std::sync::OnceLock;
 
-use serde_json::{json, Value};
-
 use super::{stored_to_wire, MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt};
 use crate::error::{anyhow, Result};
 use crate::store::{Store, StoredChatMessage, StoredChatSession};
@@ -184,10 +182,22 @@ pub fn pending_prompt(store: &Store, session_id: &str) -> Result<Option<PendingP
     }))
 }
 
-pub fn session_links(store: &Store, session: &StoredChatSession) -> Result<Value> {
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Delegate {
+    pub parent_id: String,
+    pub depth: u32,
+    pub notifies: bool,
+    pub state: Option<String>,
+    pub answer: Option<String>,
+    pub error: Option<String>,
+    pub asking: Option<String>,
+}
+
+pub fn session_links(store: &Store, session: &StoredChatSession) -> Result<Option<Delegate>> {
     let delegation = store.delegation(&session.id)?;
     let Some(parent) = delegation.parent else {
-        return Ok(Value::Null);
+        return Ok(None);
     };
     let notifies = store
         .list_chat_subscriptions(Some(&parent))?
@@ -207,14 +217,14 @@ pub fn session_links(store: &Store, session: &StoredChatSession) -> Result<Value
         .and_then(|turn| turn.error_message.as_deref())
         .map(preview);
     let asking = pending_prompt(store, &session.id)?.map(|pending| pending.kind().to_string());
-    Ok(json!({
-        "parentId": parent,
-        "depth": delegation.depth,
-        "notifies": notifies,
-        "state": turn.map(|turn| turn.state),
-        "answer": answer,
-        "error": error,
-        "asking": asking,
+    Ok(Some(Delegate {
+        parent_id: parent,
+        depth: delegation.depth,
+        notifies,
+        state: turn.map(|turn| turn.state),
+        answer,
+        error,
+        asking,
     }))
 }
 

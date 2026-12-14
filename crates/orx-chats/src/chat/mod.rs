@@ -26,6 +26,7 @@ pub use crate::harness::api::{
 pub use crate::shell_env::prepare_env;
 
 use crate::store::{ChatStoreExt, TurnStoreExt};
+use orx_turns::event::{DispatchState, QueuedItem, QueuedList};
 
 pub use orx_system::invocation::{in_local_session, LOCAL_SESSION_ENV};
 
@@ -70,8 +71,9 @@ use crate::store::UsageReports;
 
 use futures::future::BoxFuture;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "ChatImageAttachment")]
 pub struct ImageAttachment {
     pub media_type: String,
     pub data_base64: String,
@@ -796,7 +798,7 @@ impl ChatHost {
         }
         self.emit(UiEvent::ChatUsage {
             session_id: session_id.into(),
-            usage: serde_json::Value::Null,
+            usage: None,
         });
 
         if !has_history {
@@ -1140,7 +1142,7 @@ impl ChatHost {
         self.chats.drains_queue(&self.host, session_id)
     }
 
-    pub fn queued_items(&self, session_id: &str) -> Vec<Value> {
+    pub fn queued_items(&self, session_id: &str) -> Vec<QueuedItem> {
         self.chats.queued_items(&self.host, session_id)
     }
 
@@ -1182,7 +1184,7 @@ impl Chats {
         !cancelled && !suppressed && queued && !self.holds_queue(session_id)
     }
 
-    pub fn queued_items(&self, host: &TurnHost, session_id: &str) -> Vec<Value> {
+    pub fn queued_items(&self, host: &TurnHost, session_id: &str) -> Vec<QueuedItem> {
         let settings = host
             .steering
             .lock()
@@ -1202,7 +1204,7 @@ impl Chats {
         } else {
             None
         };
-        let mut items: Vec<Value> = self
+        let mut items: Vec<QueuedItem> = self
             .queued
             .lock()
             .unwrap()
@@ -1214,36 +1216,51 @@ impl Chats {
                             cap_tool_text(&mut error);
                             error
                         });
-                        json!({
-                            "id": m.id,
-                            "text": queued_label(m),
-                            "planMode": m.overrides.plan_mode,
-                            "canSteer": queued_steer_ineligible_reason(m, session.as_ref(), settings.as_ref()).is_none(),
-                            "dispatchState": if error.is_some() {
-                                if m.next_retry_at.is_some() { "retrying" } else { "blocked" }
-                            } else { "queued" },
-                            "nextRetryAt": m.next_retry_at,
-                            "error": error,
-                        })
+                        QueuedItem {
+                            id: m.id.clone(),
+                            text: queued_label(m),
+                            orx: None,
+                            plan_mode: Some(m.overrides.plan_mode),
+                            can_steer: Some(
+                                queued_steer_ineligible_reason(
+                                    m,
+                                    session.as_ref(),
+                                    settings.as_ref(),
+                                )
+                                .is_none(),
+                            ),
+                            dispatch_state: match (&error, m.next_retry_at) {
+                                (Some(_), Some(_)) => DispatchState::Retrying,
+                                (Some(_), None) => DispatchState::Blocked,
+                                (None, _) => DispatchState::Queued,
+                            },
+                            next_retry_at: Some(m.next_retry_at),
+                            error: Some(error),
+                        }
                     })
                     .collect()
             })
             .unwrap_or_default();
         if let Some(steers) = host.pending_steers.lock().unwrap().get(session_id) {
-            items.extend(steers.iter().map(|steer| {
-                json!({
-                    "id": steer.id,
-                    "text": steer.display,
-                    "orx": steer.orx,
-                    "dispatchState": "steering",
-                })
+            items.extend(steers.iter().map(|steer| QueuedItem {
+                id: steer.id.clone(),
+                text: steer.display.clone(),
+                orx: Some(steer.orx.clone()),
+                plan_mode: None,
+                can_steer: None,
+                dispatch_state: DispatchState::Steering,
+                next_retry_at: None,
+                error: None,
             }));
         }
         items
     }
 
-    pub(crate) fn queued_json(&self, host: &TurnHost, session_id: &str) -> Value {
-        json!({ "sessionId": session_id, "items": self.queued_items(host, session_id) })
+    pub(crate) fn queued_json(&self, host: &TurnHost, session_id: &str) -> QueuedList {
+        QueuedList {
+            session_id: session_id.to_owned(),
+            items: self.queued_items(host, session_id),
+        }
     }
 
     pub fn emit_queued(&self, host: &TurnHost, session_id: &str) {
@@ -1729,8 +1746,9 @@ pub fn is_client_turn_conflict(error: &crate::error::Error) -> bool {
     error.downcast_ref::<ClientTurnConflict>().is_some()
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "ChatTurnResult")]
 pub struct SendMessageResult {
     pub turn_id: String,
     pub queued: bool,
@@ -4058,7 +4076,7 @@ impl ChatHost {
                     self.emit_queued(session_id);
                     if let Some(session) = store.get_chat_session(session_id)? {
                         self.emit(UiEvent::ChatSession {
-                            session: session_json(&session, busy),
+                            session: session_json(&session, busy).into(),
                         });
                     }
                     return Ok(TurnSubmission::Queued(client_turn_id));
@@ -4523,7 +4541,7 @@ impl ChatHost {
             .flatten()
             .unwrap_or(session);
         self.emit(UiEvent::ChatSession {
-            session: session_json(&session, true),
+            session: session_json(&session, true).into(),
         });
         self.emit_busy(session_id, true, delegator);
         self.launch_turn_ctx_locked(ctx, guard, title_seed, turns)
@@ -4755,7 +4773,7 @@ impl ChatHost {
                 self.resolve_prompt_card(&req);
                 if let Ok(Some(session)) = Store::open()?.get_chat_session(&req.session_id) {
                     self.emit(UiEvent::ChatSession {
-                        session: session_json(&session, false),
+                        session: session_json(&session, false).into(),
                     });
                 }
                 Ok(())

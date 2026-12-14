@@ -393,17 +393,17 @@ pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watchin
     Ok(watching)
 }
 
-pub fn needs_model(store: &Store, chat: &StoredChatSession) -> Result<Value> {
+pub fn needs_model(store: &Store, chat: &StoredChatSession) -> Result<Option<bool>> {
     if !matches!(
         watching_model(store, chat)?,
         Watching::NeedsPick | Watching::Unavailable(_)
     ) {
-        return Ok(Value::Null);
+        return Ok(None);
     }
     let routes = known_routes()
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    Ok(json!({"same": own_route(chat, routes.as_deref()).is_ok()}))
+    Ok(Some(own_route(chat, routes.as_deref()).is_ok()))
 }
 
 pub fn check_pick(

@@ -159,7 +159,7 @@ impl ChatHost {
             .ok_or_else(|| anyhow!("chat session not found"))?;
         store.set_chat_limit_timer_stopped(session_id, stopped)?;
         self.emit(UiEvent::ChatSession {
-            session: session_json(&session, self.is_busy(session_id).await),
+            session: session_json(&session, self.is_busy(session_id).await).into(),
         });
         let limited = store
             .usage_limit(&session.harness, session.profile_id.as_deref())?

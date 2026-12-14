@@ -88,6 +88,12 @@ export type {
   UpdateStatus,
 } from "./api.gen";
 export type { ActiveRun as ChatActiveRun, ApiRun as Run, ChatExperiment as SessionExperiment, Contact as RunContact, RunInstance as Instance, RunStatus } from "./api.gen";
+import type { ReportModel as ChatReportRoute, ChangedFile, ChangedStatus, ChatImageAttachment, ChatReport, ChatSession as GenChatSession, ChatTurnResult, CitedMessage, ContextUsage, EnvAnswer, EnvRequestVar, EnvScope, FailureCause, HarnessModel, HarnessOptions, ModelName, ModelVariant, OptionChoice, OrxSource, QueuedMessage, SidebarBatch, SidebarCard, SidebarChat, SidebarChatTotals, SidebarPage, SwarmProposedAgent, SwarmSetupProposal, TextAnnotation as ChatTextAnnotation, WireMessage, WirePart, WirePrompt as ChatPrompt, WireQuestionOption as ChatQuestionOption, WireToolState as ChatToolState } from "./api.gen";
+export type { ChatReportRoute, ChangedFile, ChangedStatus, ChatImageAttachment, ChatPrompt, ChatQuestionOption, ChatReport, ChatTextAnnotation, ChatToolState, ChatTurnResult, CitedMessage, ContextUsage, EnvAnswer, EnvRequestVar, EnvScope, FailureCause, HarnessModel, HarnessOptions, ModelName, ModelVariant, OptionChoice, OrxSource, QueuedMessage, SidebarBatch, SidebarCard, SidebarChat, SidebarChatTotals, SwarmProposedAgent, SwarmSetupProposal };
+export type ChatSession = GenChatSession & Partial<Omit<SidebarChat, keyof GenChatSession>>;
+export type SidebarChatPage = Omit<SidebarPage, "sessions"> & { sessions: ChatSession[] };
+export type ChatPart = WirePart & { name?: string };
+export type ChatMessage = Omit<WireMessage, "parts"> & { parts: ChatPart[] };
 export type { DiffPayload, LocalExperiment as Experiment, TrackioMetric, TrackioPoint, TrackioPreflight, TrackioRunMetrics, TrackioRuns } from "./api.gen";
 export type { ArtifactEntry, FileActionResult, FilePresentation, LatexCompileResult, LatexEngine, OverleafLink, OverleafSettings, OverleafState, OverleafSyncResult, PaperHit, ProjectArtifacts, ProjectStarterPrompts, PublicProject, PublishedProject, ResolvedPaper, StarterPrompt } from "./api.gen";
 
@@ -159,22 +165,6 @@ export class FieldErrors extends RejectedResponseError {
 
 
 
-export interface ChatReport {
-  body: string | null;
-  version?: number | null;
-  read?: boolean;
-  updatedAt: number | null;
-  enabled: boolean;
-  needsModel: { same: boolean } | null;
-  writing: boolean;
-  error: { message: string; at: number } | null;
-}
-
-export interface ChatReportRoute {
-  harness: HarnessId;
-  profile: string | null;
-  model: string;
-}
 
 export type ChatReportChoice = { same: true } | ChatReportRoute;
 
@@ -229,13 +219,7 @@ export type OverleafResolution = "keep-local" | "take-overleaf";
 
 
 
-export type ChangedStatus = "added" | "modified" | "deleted" | "renamed" | "untracked";
 
-export interface ChangedFile {
-  path: string;
-  status: ChangedStatus;
-  oldPath?: string;
-}
 
 export interface SessionWorktree {
   exists: boolean;
@@ -411,37 +395,8 @@ type UiEvent =
 export type WorkspacePane = "search" | "files" | "artifacts" | "experiments" | "terminal" | "compute" | "side_chat" | "changes" | "subagent" | "active_experiment";
 
 
-export interface HarnessModel {
-  id: string;
-  reasoningLevels?: OptionChoice[];
-  displayName?: string;
-  description?: string;
-  defaultReasoningLevel?: string;
-  serviceTiers?: OptionChoice[];
-  imageInput?: boolean;
-  free?: boolean;
-  icon?: { type: "image/png" | "image/webp"; data: string };
-  parsed: ModelName;
-}
 
-export interface ModelVariant {
-  effort: string | null;
-  speed: string | null;
-  fast: boolean;
-  thinking: boolean;
-  context: string | null;
-}
 
-export interface ModelName {
-  key: string;
-  family: string;
-  series: string;
-  version: number[] | null;
-  label: string;
-  variant: ModelVariant;
-  variantRank: number;
-  superseded?: boolean;
-}
 
 export function harnessModelLabel(model: HarnessModel): string {
   if (!model.id.startsWith("orx-local-")) return model.displayName ? tidyModelName(model.displayName) : modelLabel(model.id);
@@ -453,19 +408,7 @@ export function harnessModelLabel(model: HarnessModel): string {
   return endpoint ? `${label} · ${endpoint}` : label;
 }
 
-export interface OptionChoice {
-  id: string;
-  label: string;
-  description?: string;
-}
 
-export interface HarnessOptions {
-  permissionModes: OptionChoice[];
-  defaultPermissionMode?: string | null;
-  planActivation?: "permission" | "command" | null;
-  reasoningLevels: OptionChoice[];
-  defaultReasoningLevel?: string | null;
-}
 
 /**
  * Wire id for "send no explicit effort/variant — let the CLI and its own config
@@ -654,81 +597,11 @@ export function tidyModelName(name: string): string {
     .replace(/(?<![\w-])(?!(?:and|for|the|via|with)\b)[a-z]{3,}\b/g, (word) => MODEL_WORDS[word] ?? word[0].toUpperCase() + word.slice(1))).join(""), ...owner].join(" · ");
 }
 
-export type FailureCause = "sign_in" | "usage_limit" | "credits" | "model_unavailable" | "context_full" | "overloaded" | "network";
 
-export interface ChatToolState {
-  status: "running" | "completed" | "error";
-  input?: {
-    command?: string;
-    commandArgv?: string[];
-    filePath?: string;
-    description?: string;
-    retryOwner?: "native" | "orx";
-    attempt?: number;
-    maximum?: number | null;
-    nextRetryAt?: number | null;
-    turnId?: string;
-    errorKind?: string;
-    cause?: FailureCause | null;
-    harness?: HarnessId;
-    profile?: string | null;
-    recoveryAction?: "retry" | "continue";
-    [k: string]: unknown;
-  };
-  output?: string;
-  error?: string;
-  title?: string;
-}
 
-export interface ChatQuestionOption {
-  label: string;
-  description?: string;
-}
 
-export interface ChatPrompt {
-  nativeChoices?: { id: string; label: string; kind: string }[];
-  kind: "plan" | "permission" | "question" | "env" | "instructions" | "swarm_setup";
-  resolved: boolean;
-  plan?: string;
-  synthesized?: boolean;
-  tool?: string;
-  toolInput?: Record<string, unknown>;
-  question?: string;
-  header?: string;
-  options?: ChatQuestionOption[];
-  multiSelect?: boolean;
-  planExit?: boolean;
-  answers?: string[];
-  approved?: boolean;
-  note?: string;
-  annotations?: ChatTextAnnotation[];
-  answeredBy?: string;
-  nativeId?: string;
-  variables?: EnvRequestVar[];
-  instructionsVersion?: string;
-  diff?: string;
-  swarmSetup?: SwarmSetupProposal;
-}
 
-export interface SwarmProposedAgent extends SwarmAgentConfig {
-  role?: string | null;
-}
 
-export interface SwarmSetupProposal {
-  title: string;
-  goal: string;
-  kickoffNotes?: string;
-  sizingNote?: string;
-  agents?: SwarmProposedAgent[];
-  computeBackend?: string | null;
-  maxConcurrentRuns?: number | null;
-  spendLimitUsd?: number | null;
-  computeSpendLimitUsd?: number | null;
-  timeLimitMs?: number | null;
-  autoPostRuns: boolean;
-  assignReviewers: boolean;
-  revision?: number;
-}
 
 export interface SwarmAgentConfig {
   harness: HarnessId;
@@ -894,112 +767,13 @@ export interface SwarmSpend {
   computeBilled: boolean;
 }
 
-export type EnvScope = "global" | "project";
 
-export interface EnvRequestVar {
-  name: string;
-  description?: string;
-  secret: boolean;
-  pattern?: string;
-  example?: string;
-  savedTo?: EnvScope;
-}
 
-export interface EnvAnswer {
-  name: string;
-  value: string;
-  scope: EnvScope;
-  mismatched: boolean;
-}
 
-export interface ChatPart {
-  id: string;
-  type: string; // text | reasoning | tool | prompt | image | steer
-  phase?: "commentary" | "final_answer";
-  text?: string;
-  name?: string;
-  tool?: string;
-  state?: ChatToolState;
-  prompt?: ChatPrompt;
-  children?: ChatPart[];
-  orx?: OrxSource;
-}
 
-export interface OrxSource {
-  kind: "task" | "message" | "answer" | "question" | "run" | "other";
-  from?: string;
-  status?: string;
-  postIds?: number[];
-}
 
-export interface ChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  parts: ChatPart[];
-  createdAt: number;
-  completedAt?: number | null;
-  parentId?: string | null;
-}
 
-export interface ContextUsage {
-  usedTokens: number;
-  contextWindow?: number;
-  compactAt?: number;
-  cacheTtlSecs?: number;
-  cacheWarmedAt?: number;
-}
 
-export interface ChatSession {
-  awaitingInput?: boolean;
-  id: string;
-  projectId: string;
-  pendingProject?: { name: string; path: string; requestedAt?: number } | null;
-  suggestedProjectName?: string | null;
-  harness: HarnessId;
-  profile?: string | null;
-  harnessName?: string | null;
-  harnessOptions?: HarnessOptions | null;
-  nativeConfiguration?: unknown;
-  nativeModels?: HarnessModel[] | null;
-  title: string | null;
-  titleSource?: string | null;
-  model: string | null;
-  serviceTier: string | null;
-  permissionMode: string | null;
-  planMode: boolean;
-  goal?: string | null;
-  limitTimerStopped?: boolean | null;
-  reasoningLevel: string | null;
-  archived: boolean;
-  sideParentSessionId?: string | null;
-  delegate?: {
-    parentId: string;
-    depth: number;
-    notifies: boolean;
-    state: string | null;
-    answer: string | null;
-    error: string | null;
-    asking: "question" | "permission" | "plan" | "env" | null;
-  } | null;
-  swarmId?: string | null;
-  createdAt: number;
-  updatedAt: number;
-  busy: boolean;
-  activeLeafId: string | null;
-  contextUsage?: ContextUsage;
-  background?: {
-    count: number;
-    since: number;
-    tasks?: { id: string; name: string; chat?: boolean }[];
-  } | null;
-  lastTurn?: {
-    state: string;
-    startedAt: number;
-    errorKind: string | null;
-    error: string | null;
-  } | null;
-  lastRun?: Run | null;
-}
 
 export interface ChatSessionPatch {
   title?: string;
@@ -1027,9 +801,6 @@ export interface ChatSearchParams {
   projectId?: string;
 }
 export type SidebarChatCursor = SidebarCursor;
-export interface SidebarChatTotals { active: number; archived: number }
-export interface SidebarCard { sessionId: string; session: ChatSession | null; atWork: boolean }
-export interface SidebarChatPage { sessions: ChatSession[]; next: SidebarChatCursor | null; total?: number; totals?: SidebarChatTotals }
 
 export interface TurnOptions {
   agent?: AgentSelection;
@@ -1040,32 +811,9 @@ export interface TurnOptions {
   reasoningLevel?: string | null;
 }
 
-export interface QueuedMessage {
-  id: string;
-  text: string;
-  orx?: OrxSource | null;
-  planMode?: boolean;
-  canSteer?: boolean;
-  dispatchState?: "queued" | "retrying" | "blocked" | "steering";
-  nextRetryAt?: number | null;
-  error?: string | null;
-}
 
-export interface ChatImageAttachment {
-  mediaType: string;
-  dataBase64: string;
-  name?: string;
-}
 
-export interface ChatTextAnnotation {
-  text: string;
-}
 
-export interface ChatTurnResult {
-  turnId: string;
-  queued: boolean;
-  existing: boolean;
-}
 
 export interface PromptAnswer {
   promptId: string;
@@ -1152,7 +900,6 @@ export interface OpenCodeFormField {
   when?: { key: string; op: "eq" | "neq"; value: OpenCodeAnswer }[];
 }
 
-export type CitedMessage = { projectId: string | null; sessionId: string; messageId: string; harness: HarnessId | null; preview: string };
 
 export interface ShareChoice {
   chats: string[];
@@ -2012,7 +1759,7 @@ export function createApi(
   const removeHarnessInstall = (id: HarnessId) => cmd.harnesses.removeInstall(id).then(() => undefined);
   const testAcpHarness = (definition: Omit<AcpDefinition, "id">) =>
     cmd.harnesses.testAcp(definition).then((result) => ({ ...result, agentInfo: result.agentInfo as { version?: string } | null }));
-  const setChatConfiguration = (sessionId: string, optionId: string, value: string) => cmd.chats.configure(sessionId, { optionId, value }) as Promise<ChatSession>;
+  const setChatConfiguration = (sessionId: string, optionId: string, value: string) => cmd.chats.configure(sessionId, { optionId, value });
 
   const getSkills = (signal?: AbortSignal, harness?: string, projectId?: string) =>
     cmd.skills.list({ harness: harness || undefined, project: projectId || undefined }, signal);
@@ -2048,7 +1795,7 @@ export function createApi(
     cmd.userSkills.update(name, { content }).then((r) => r.skill);
 
   const listChatSessions = (projectId: string, signal?: AbortSignal) =>
-    cmd.chats.list({ projectId }, signal).then((r) => r.sessions as ChatSession[]);
+    cmd.chats.list({ projectId }, signal).then((r) => r.sessions);
 
   const listNativeChats = (signal?: AbortSignal) =>
     cmd.chats.nativeList(signal).then((r) => r.chats as NativeChat[]);
@@ -2059,17 +1806,17 @@ export function createApi(
       harness: chat.harness,
       nativeId: chat.nativeId,
       title: chat.title,
-    }).then((r) => r.session as ChatSession);
+    }).then((r) => r.session);
 
   const listAllChatSessions = (signal?: AbortSignal) =>
-    cmd.chats.list({ scope: "all" }, signal).then((r) => r.sessions as ChatSession[]);
+    cmd.chats.list({ scope: "all" }, signal).then((r) => r.sessions);
 
   const searchChatMessages = (query: ChatSearchParams, cursor: string | null, signal?: AbortSignal) =>
     cmd.app.search({ q: query.q, scope: query.scope, sessionId: query.sessionId || undefined, projectId: query.projectId || undefined, cursor: cursor || undefined }, signal);
 
   const listSidebarChatSessions = (filter: "active" | "archived" | "all", before: SidebarChatCursor | null, signal?: AbortSignal) => {
     const archived = filter === "all" ? undefined : filter === "archived";
-    return cmd.chats.list({ scope: "sidebar", archived, beforeUpdatedAt: before?.updatedAt, beforeId: before?.id }, signal) as Promise<SidebarChatPage>;
+    return cmd.chats.list({ scope: "sidebar", archived, beforeUpdatedAt: before?.updatedAt, beforeId: before?.id }, signal) as Promise<SidebarPage>;
   };
 
   const createChatSession = (
@@ -2077,10 +1824,10 @@ export function createApi(
     harness: HarnessId,
     opts: TurnOptions & { profile?: string | null; disabledLitSources?: LitSource[] } = {},
   ) =>
-    cmd.chats.create({ projectId, harness, ...opts }).then((r) => r.session as ChatSession);
+    cmd.chats.create({ projectId, harness, ...opts }).then((r) => r.session);
 
   const getChatSession = (sessionId: string) =>
-    cmd.chats.get(sessionId).then((r) => r.session as ChatSession);
+    cmd.chats.get(sessionId).then((r) => r.session);
 
   const closeProjectTerminal = (projectId: string, terminalId: string) =>
     cmd.terminals.close(projectId, terminalId);
@@ -2088,17 +1835,17 @@ export function createApi(
     cmd.chats.delete(sessionId).then((result) => { removeSession(sessionId); return result; });
 
   const patchChatSession = (sessionId: string, changes: ChatSessionPatch) =>
-    cmd.chats.update(sessionId, changes).then((r) => r.session as ChatSession);
+    cmd.chats.update(sessionId, changes).then((r) => r.session);
 
-  const citedMessage = (cited: string) => cmd.chats.cited(cited) as Promise<CitedMessage>;
+  const citedMessage = (cited: string) => cmd.chats.cited(cited);
 
   const openSideChat = (sessionId: string, agent?: AgentSelection) =>
-    cmd.chats.side(sessionId, { agent }).then((r) => r.session as ChatSession);
+    cmd.chats.side(sessionId, { agent }).then((r) => r.session);
 
   const getChatMessages = (sessionId: string, signal?: AbortSignal) =>
     cmd.chats.messages(sessionId, signal).then((r) => ({
-      messages: r.messages as ChatMessage[],
-      queued: r.queued as QueuedMessage[],
+      messages: r.messages,
+      queued: r.queued,
       activeLeafId: r.activeLeafId,
     }));
 
@@ -2167,7 +1914,7 @@ export function createApi(
     cmd.chats.limitTimer(sessionId, { stopped });
 
   const stopAndArchiveChat = (sessionId: string) =>
-    cmd.chats.stopAndArchive(sessionId) as Promise<ChatSession>;
+    cmd.chats.stopAndArchive(sessionId);
 
   const stopBackgroundTask = (sessionId: string, taskId: string) =>
     cmd.chats.stopBackground(sessionId, taskId);
@@ -2205,22 +1952,22 @@ export function createApi(
       .catch(unless(404, null));
 
   const getChatReport = (sessionId: string, signal?: AbortSignal) =>
-    (cmd.chats.report(sessionId, signal) as Promise<ChatReport | null>).catch(unless(404, false));
+    cmd.chats.report(sessionId, signal).catch(unless(404, false));
 
   const listChatReportModels = (sessionId: string, signal?: AbortSignal) =>
-    cmd.chats.reportModels(sessionId, signal).then((r) => r.models as ChatReportRoute[]);
+    cmd.chats.reportModels(sessionId, signal).then((r) => r.models);
 
   const chooseChatReportModel = (sessionId: string, choice: ChatReportChoice) =>
-    cmd.chats.setReportModel(sessionId, choice) as Promise<ChatReport>;
+    cmd.chats.setReportModel(sessionId, choice);
 
   const setChatReportEnabled = (sessionId: string, enabled: boolean) =>
-    cmd.chats.setReportEnabled(sessionId, { enabled }) as Promise<ChatReport>;
+    cmd.chats.setReportEnabled(sessionId, { enabled });
 
   const markChatReportRead = (sessionId: string, version: number) =>
-    cmd.chats.markReportRead(sessionId, { version }) as Promise<ChatReport>;
+    cmd.chats.markReportRead(sessionId, { version });
 
   const refreshChatReport = (sessionId: string) =>
-    cmd.chats.refreshReport(sessionId) as Promise<ChatReport>;
+    cmd.chats.refreshReport(sessionId);
 
   const getRunMonitor = (runId: string, signal?: AbortSignal) =>
     get<RunMonitor>(`/api/runs/${encodeURIComponent(runId)}/monitor`, signal);
@@ -2249,7 +1996,7 @@ export function createApi(
     cmd.chats.dismissShownRun(sessionId, runId);
 
   const getSubagentTranscript = (sessionId: string, partId: string, signal?: AbortSignal) =>
-    cmd.chats.subagent(sessionId, { partId }, signal) as Promise<ChatPart | null>;
+    cmd.chats.subagent(sessionId, { partId }, signal);
 
   const listProjectSwarms = (projectId: string, signal?: AbortSignal) =>
     cmd.swarms.list(projectId, signal).then((r) => r.swarms as Swarm[]);

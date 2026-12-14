@@ -126,6 +126,18 @@ export interface BackendSpend {
   unpriced: number;
 }
 
+export interface Background {
+  count: number;
+  since: number;
+  tasks: BackgroundTask[];
+}
+
+export interface BackgroundTask {
+  id: string;
+  name: string;
+  chat?: boolean;
+}
+
 export type Better = "lower" | "higher";
 
 export type Binding =
@@ -140,6 +152,14 @@ export interface BuildNotes {
   base: string;
   commits: string[];
 }
+
+export interface ChangedFile {
+  path: string;
+  status: ChangedStatus;
+  oldPath?: string;
+}
+
+export type ChangedStatus = "added" | "modified" | "deleted" | "renamed" | "untracked";
 
 export interface ChatCompute {
   runs: number;
@@ -168,8 +188,8 @@ export interface ChatLitSourceSettings {
 }
 
 export interface ChatMessages {
-  messages: unknown[];
-  queued: unknown[];
+  messages: WireMessage[];
+  queued: QueuedMessage[];
   activeLeafId: string | null;
 }
 
@@ -178,8 +198,19 @@ export type ChatMoved =
   | PendingMove;
 
 export interface ChatReply {
-  session: unknown;
+  session: ChatSession;
   reportedModel: string | null;
+}
+
+export interface ChatReport {
+  body: string | null;
+  version: number | null;
+  read: boolean;
+  updatedAt: number | null;
+  enabled: boolean;
+  writing: boolean;
+  error: ReportError | null;
+  needsModel: NeedsModel | null;
 }
 
 export interface ChatSearchHit {
@@ -202,9 +233,46 @@ export interface ChatSearchPage {
   requiresLongerQuery: boolean;
 }
 
+export interface ChatSession {
+  id: string;
+  projectId: string;
+  pendingProject: PendingProject | null;
+  harness: HarnessId;
+  profile: string | null;
+  harnessName: string | null;
+  harnessOptions: HarnessOptions | null;
+  nativeConfiguration: unknown;
+  nativeModels: HarnessModel[] | null;
+  title: string | null;
+  titleSource: string | null;
+  suggestedProjectName: string | null;
+  model: string | null;
+  serviceTier: string | null;
+  permissionMode: string | null;
+  planMode: boolean;
+  reasoningLevel: string | null;
+  archived: boolean;
+  createdAt: number;
+  updatedAt: number;
+  busy: boolean;
+  contextUsage: ContextUsage | null;
+  activeLeafId: string | null;
+  sideParentSessionId: string | null;
+  delegate: Delegate | null;
+  swarmId: string | null;
+  goal: string | null;
+  limitTimerStopped: boolean | null;
+}
+
 export interface ChatSpend {
   agent: Money[];
   compute: ChatCompute | null;
+}
+
+export interface ChatTurnResult {
+  turnId: string;
+  queued: boolean;
+  existing: boolean;
 }
 
 export interface ChatWatch {
@@ -229,7 +297,7 @@ export interface CitedMessage {
   projectId: string | null;
   sessionId: string;
   messageId: string;
-  harness: string | null;
+  harness: HarnessId | null;
   preview: string;
 }
 
@@ -293,6 +361,14 @@ export interface ContainerCheck {
   error: string | null;
 }
 
+export interface ContextUsage {
+  usedTokens: number;
+  contextWindow?: number;
+  compactAt?: number;
+  cacheTtlSecs?: number;
+  cacheWarmedAt?: number;
+}
+
 export interface CreatedId {
   id: string;
 }
@@ -331,6 +407,16 @@ export type Day = string;
 
 export type DegradedState = "stale" | "rebuilding";
 
+export interface Delegate {
+  parentId: string;
+  depth: number;
+  notifies: boolean;
+  state: string | null;
+  answer: string | null;
+  error: string | null;
+  asking: string | null;
+}
+
 export interface DeletedExperiment {
   ok: boolean;
   branchCommit: string | null;
@@ -367,6 +453,8 @@ export interface Dismissed {
   dismissed: boolean;
 }
 
+export type DispatchState = "queued" | "retrying" | "blocked" | "steering";
+
 export type Does = "stop" | "ask";
 
 export interface Done {
@@ -384,6 +472,17 @@ export interface EngineHost {
   nextRetryMs: number | null;
   cause: string | null;
 }
+
+export interface EnvRequestVar {
+  name: string;
+  description?: string;
+  secret: boolean;
+  pattern?: string;
+  example?: string;
+  savedTo?: EnvScope;
+}
+
+export type EnvScope = "global" | "project";
 
 export interface EnvSettings {
   vars: EnvVar[];
@@ -482,6 +581,8 @@ export interface ExperimentStatus {
   monitorError: string | null;
   scheduler?: unknown;
 }
+
+export type FailureCause = "sign_in" | "usage_limit" | "credits" | "model_unavailable" | "context_full" | "overloaded" | "network";
 
 export interface FeaturedModel {
   model: string;
@@ -585,6 +686,29 @@ export type HarnessId =
   | "claude-code" | "codex" | "opencode" | "cursor" | "antigravity"
   | `acp:${string}`;
 
+export interface HarnessModel {
+  id: string;
+  contextWindow?: number;
+  reasoningLevels?: OptionChoice[];
+  displayName?: string;
+  description?: string;
+  defaultReasoningLevel?: string;
+  serviceTiers?: OptionChoice[];
+  imageInput?: boolean;
+  resolvedModel?: string;
+  free?: boolean;
+  icon?: ModelIcon;
+  parsed: ModelName;
+}
+
+export interface HarnessOptions {
+  permissionModes: OptionChoice[];
+  defaultPermissionMode: string | null;
+  planActivation: PlanActivation | null;
+  reasoningLevels: OptionChoice[];
+  defaultReasoningLevel: string | null;
+}
+
 export interface HarnessSetupCommands {
   install: string;
   installUrl: string | null;
@@ -662,6 +786,13 @@ export interface K8sSettings {
   context: string | null;
   namespace: string;
   preflight: K8sPreflight;
+}
+
+export interface LastTurn {
+  state: string;
+  startedAt: number;
+  errorKind: string | null;
+  error: string | null;
 }
 
 export interface LatexCompileResult {
@@ -770,8 +901,15 @@ export interface Message {
   error: string;
 }
 
+export interface MessageEvent {
+  sessionId: string;
+  message: WireMessage;
+}
+
+export type MessagePhase = "commentary" | "final_answer";
+
 export interface MessageReply {
-  message: unknown;
+  message: WireMessage;
 }
 
 export interface MilestoneAnswer {
@@ -793,6 +931,24 @@ export interface ModelFeed {
   releases: Record<string, Day>;
 }
 
+export interface ModelIcon {
+  type: ModelIconType;
+  data: string;
+}
+
+export type ModelIconType = "image/png" | "image/webp";
+
+export interface ModelName {
+  key: string;
+  family: string;
+  series: string;
+  version: number[] | null;
+  label: string;
+  variant: ModelVariant;
+  variantRank: number;
+  superseded: boolean;
+}
+
 export interface ModelNudge {
   id: string;
   model: string;
@@ -800,6 +956,14 @@ export interface ModelNudge {
   until?: string;
   message?: string;
   colors: NudgeColors;
+}
+
+export interface ModelVariant {
+  effort: string | null;
+  speed: string | null;
+  fast: boolean;
+  thinking: boolean;
+  context: string | null;
 }
 
 export interface Money {
@@ -837,6 +1001,16 @@ export interface NativeChat {
 
 export interface NativeChats {
   chats: NativeChat[];
+}
+
+export interface NativePermissionChoice {
+  id: string;
+  label: string;
+  kind: string;
+}
+
+export interface NeedsModel {
+  same: boolean;
 }
 
 export interface NoSwarm {
@@ -912,10 +1086,25 @@ export interface Operation {
   error: string | null;
 }
 
+export interface OptionChoice {
+  id: string;
+  label: string;
+  description?: string;
+}
+
 export interface Org {
   id: string;
   name: string;
   createdBy: string;
+}
+
+export type OrxKind = "task" | "message" | "answer" | "question" | "run" | "other";
+
+export interface OrxSource {
+  kind: OrxKind;
+  from?: string;
+  status?: string;
+  postIds?: number[];
 }
 
 export interface OverleafLink {
@@ -991,9 +1180,18 @@ export interface PendingMove {
   pending: boolean;
 }
 
+export interface PendingProject {
+  name: string;
+  path: string;
+  proposal: string | null;
+  requestedAt: number;
+}
+
 export interface PickedFolder {
   path: string | null;
 }
+
+export type PlanActivation = "permission" | "command";
 
 export interface PlanCredits {
   balance: string | null;
@@ -1200,6 +1398,22 @@ export interface QueueRetried {
   retried: boolean;
 }
 
+export interface QueuedList {
+  sessionId: string;
+  items: QueuedMessage[];
+}
+
+export interface QueuedMessage {
+  id: string;
+  text: string;
+  orx?: OrxSource | null;
+  planMode?: boolean | null;
+  canSteer?: boolean;
+  dispatchState: DispatchState;
+  nextRetryAt?: number | null;
+  error?: string | null;
+}
+
 export interface RayPreflight {
   reachable: boolean;
   address: string;
@@ -1212,6 +1426,8 @@ export interface RaySettings {
   resolvedAddress: string;
   source: string;
 }
+
+export type RecoveryAction = "retry" | "continue";
 
 export type ReleaseChannel = "stable" | "canary";
 
@@ -1259,8 +1475,13 @@ export interface RepoPreview {
   repo: string;
 }
 
+export interface ReportError {
+  message: string;
+  at: number | null;
+}
+
 export interface ReportModel {
-  harness: string;
+  harness: HarnessId;
   profile: string | null;
   model: string;
 }
@@ -1297,6 +1518,8 @@ export interface ResolvedPaper {
 export interface ResolvedPaperReply {
   paper: ResolvedPaper;
 }
+
+export type RetryOwner = "native" | "orx";
 
 export type RunBannerLevel = "line" | "strip";
 
@@ -1426,11 +1649,11 @@ export interface Sentence {
 }
 
 export interface SessionList {
-  sessions: unknown[];
+  sessions: SidebarChat[];
 }
 
 export interface SessionReply {
-  session: unknown;
+  session: ChatSession;
 }
 
 export interface SessionWorktree {
@@ -1438,8 +1661,8 @@ export interface SessionWorktree {
   branch: string | null;
   baselineBranch: string;
   baseSha: string;
-  files: unknown;
-  diff: unknown;
+  files: ChangedFile[];
+  diff: DiffPayload;
 }
 
 export interface Setup {
@@ -1473,16 +1696,67 @@ export interface ShownRunsWithFailures {
   failedSessions: string[];
 }
 
+export interface SidebarBatch {
+  cards: SidebarCard[];
+  totals: SidebarChatTotals;
+}
+
+export interface SidebarCard {
+  sessionId: string;
+  session: SidebarChat | null;
+  atWork: boolean;
+}
+
+export interface SidebarChat {
+  id: string;
+  projectId: string;
+  pendingProject: PendingProject | null;
+  harness: HarnessId;
+  profile: string | null;
+  harnessName: string | null;
+  harnessOptions: HarnessOptions | null;
+  nativeConfiguration: unknown;
+  nativeModels: HarnessModel[] | null;
+  title: string | null;
+  titleSource: string | null;
+  suggestedProjectName: string | null;
+  model: string | null;
+  serviceTier: string | null;
+  permissionMode: string | null;
+  planMode: boolean;
+  reasoningLevel: string | null;
+  archived: boolean;
+  createdAt: number;
+  updatedAt: number;
+  busy: boolean;
+  contextUsage: ContextUsage | null;
+  activeLeafId: string | null;
+  sideParentSessionId: string | null;
+  delegate: Delegate | null;
+  swarmId: string | null;
+  goal: string | null;
+  limitTimerStopped: boolean | null;
+  background: Background | null;
+  awaitingInput: boolean;
+  lastTurn: LastTurn | null;
+  lastRun?: ApiRun | null;
+}
+
+export interface SidebarChatTotals {
+  active: number;
+  archived: number;
+}
+
 export interface SidebarCursor {
   updatedAt: number;
   id: string;
 }
 
 export interface SidebarPage {
-  sessions: unknown[];
+  sessions: SidebarChat[];
   next: SidebarCursor | null;
   total: number;
-  totals: unknown;
+  totals: SidebarChatTotals;
 }
 
 export type SignalFormat = "duration" | "compact";
@@ -1701,8 +1975,32 @@ export interface SwarmPostReply {
   post: unknown;
 }
 
+export interface SwarmProposedAgent {
+  harness: HarnessId;
+  profileId?: string;
+  model: string;
+  reasoningLevel?: string;
+  count: number;
+  role?: string;
+}
+
 export interface SwarmQuestionReply {
   question: unknown;
+}
+
+export interface SwarmSetupProposal {
+  title: string;
+  goal: string;
+  kickoffNotes?: string;
+  agents?: SwarmProposedAgent[];
+  computeBackend?: string;
+  maxConcurrentRuns?: number;
+  spendLimitUsd?: number;
+  computeSpendLimitUsd?: number;
+  timeLimitMs?: number;
+  autoPostRuns: boolean;
+  assignReviewers: boolean;
+  revision: number;
 }
 
 export interface SystemMetrics {
@@ -1755,6 +2053,10 @@ export interface TensorboardDir {
 
 export type TestStatus = "connected";
 
+export interface TextAnnotation {
+  text: string;
+}
+
 export type TinkerKeyStatus = "missing" | "valid" | "invalid" | "billingRequired";
 
 export interface TinkerSettings {
@@ -1767,6 +2069,8 @@ export interface TooSoon {
   error: string;
   notBefore: number;
 }
+
+export type ToolInput = { command?: string; commandArgv?: string[]; filePath?: string; description?: string; retryOwner?: RetryOwner; attempt?: number; maximum?: number | null; nextRetryAt?: number | null; turnId?: string; errorKind?: string; cause?: FailureCause | null; harness?: HarnessId; profile?: string | null; recoveryAction?: RecoveryAction; [key: string]: unknown; };
 
 export interface TrackioAnswer {
   runs: TrackioRunReport[];
@@ -1835,20 +2139,20 @@ export interface TreeViewport {
 
 export interface TurnReply {
   ok: boolean;
-  turn: unknown;
+  turn: ChatTurnResult;
 }
 
 export type UiEvent =
-  | { event: "chat.message"; data: unknown; }
-  | { event: "chat.session"; data: { session: unknown; }; }
+  | { event: "chat.message"; data: MessageEvent; }
+  | { event: "chat.session"; data: { session: ChatSession; }; }
   | { event: "chat.session.deleted"; data: { sessionId: string; }; }
   | { event: "chat.busy"; data: { sessionId: string; busy: boolean; }; }
   | { event: "chat.background"; data: { sessionId: string; }; }
-  | { event: "chat.usage"; data: { sessionId: string; usage: unknown; }; }
+  | { event: "chat.usage"; data: { sessionId: string; usage: ContextUsage | null; }; }
   | { event: "chat.branch"; data: { sessionId: string; activeLeafId: string | null; }; }
-  | { event: "chat.queued"; data: unknown; }
-  | { event: "chat.report"; data: { sessionId: string; report: unknown; }; }
-  | { event: "chat.sidebar"; data: unknown; }
+  | { event: "chat.queued"; data: QueuedList; }
+  | { event: "chat.report"; data: { sessionId: string; report: ChatReport | null; }; }
+  | { event: "chat.sidebar"; data: SidebarBatch; }
   | { event: "chat.runs"; data: Record<string, never>; }
   | { event: "swarm.updated"; data: { swarmId: string; sessionId: string; projectId: string; status: string; }; }
   | { event: "harness.auth"; data: { harness: HarnessId; authState: HarnessAuthState; }; }
@@ -2010,6 +2314,66 @@ export interface WatchSummary {
   template: string;
 }
 
+export interface WireMessage {
+  id: string;
+  role: string;
+  parts: WirePart[];
+  createdAt: number;
+  completedAt: number | null;
+  parentId: string | null;
+}
+
+export interface WirePart {
+  id: string;
+  type: string;
+  text?: string;
+  phase?: MessagePhase;
+  tool?: string;
+  state?: WireToolState;
+  prompt?: WirePrompt;
+  children?: WirePart[];
+  orx?: OrxSource;
+}
+
+export interface WirePrompt {
+  nativeChoices?: NativePermissionChoice[];
+  kind: string;
+  resolved: boolean;
+  plan?: string;
+  synthesized: boolean;
+  tool?: string;
+  toolInput?: Record<string, unknown>;
+  question?: string;
+  header?: string;
+  options?: WireQuestionOption[];
+  multiSelect: boolean;
+  planExit: boolean;
+  nativeId?: string;
+  answers?: string[];
+  approved?: boolean;
+  note?: string;
+  annotations?: TextAnnotation[];
+  answeredBy?: string;
+  variables?: EnvRequestVar[];
+  instructions?: string;
+  instructionsVersion?: string;
+  diff?: string;
+  swarmSetup?: SwarmSetupProposal;
+}
+
+export interface WireQuestionOption {
+  label: string;
+  description?: string;
+}
+
+export interface WireToolState {
+  status: string;
+  input?: ToolInput;
+  output?: string;
+  error?: string;
+  title?: string;
+}
+
 export interface WorkingTreeDiff {
   branch: string | null;
   experimentId: string | null;
@@ -2112,7 +2476,7 @@ export interface CancelMoveQuery {
 }
 
 export interface ChatEdit {
-  agent?: unknown;
+  agent?: StoredAgentSelectionInput | null;
   harness?: string | null;
   profile?: string | null;
   model?: string | null;
@@ -2125,6 +2489,12 @@ export interface ChatEdit {
   goal?: string | null;
   autonomy?: unknown;
   notifyParent?: boolean | null;
+}
+
+export interface ChatImageAttachment {
+  mediaType: string;
+  dataBase64: string;
+  name?: string | null;
 }
 
 export interface ChatLitSourceSettingsInput {
@@ -2156,13 +2526,13 @@ export interface ChatSend {
   permissionMode?: string | null;
   planMode?: boolean | null;
   reasoningLevel?: string | null;
-  images?: unknown[];
-  annotations?: unknown[];
+  images?: ChatImageAttachment[];
+  annotations?: TextAnnotation[];
   mode?: SendMode | null;
 }
 
 export interface ChatTakeOver {
-  agent: unknown;
+  agent: StoredAgentSelectionInput;
   text: string;
   clientTurnId?: string | null;
   model?: string | null;
@@ -2170,8 +2540,8 @@ export interface ChatTakeOver {
   permissionMode?: string | null;
   planMode?: boolean | null;
   reasoningLevel?: string | null;
-  images?: unknown[];
-  annotations?: unknown[];
+  images?: ChatImageAttachment[];
+  annotations?: TextAnnotation[];
   mode?: SendMode | null;
 }
 
@@ -2242,6 +2612,13 @@ export interface DismissReq {
 
 export interface EnableGithubRequest {
   organization?: string | null;
+}
+
+export interface EnvAnswer {
+  name: string;
+  value: string;
+  scope: EnvScope;
+  mismatched?: boolean;
 }
 
 export interface EnvQuery {
@@ -2505,8 +2882,8 @@ export interface PromptResponse {
   resumeMode?: string | null;
   answers?: string[];
   note?: string | null;
-  annotations?: unknown[];
-  env?: unknown[];
+  annotations?: TextAnnotation[];
+  env?: EnvAnswer[];
 }
 
 export interface RayPreflightReq {
@@ -2720,7 +3097,7 @@ export interface ShownRunsQuery {
 }
 
 export interface SideChat {
-  agent?: unknown;
+  agent?: StoredAgentSelectionInput | null;
 }
 
 export interface SignInCode {
@@ -2756,6 +3133,15 @@ export interface StarterPromptsQuery {
   harness?: string | null;
   model?: string | null;
   locale?: string | null;
+}
+
+export interface StoredAgentSelectionInput {
+  profile?: string | null;
+  harness: HarnessId;
+  model?: string | null;
+  serviceTier?: string | null;
+  permissionMode?: string | null;
+  reasoningLevel?: string | null;
 }
 
 export interface StoredAgentSelectionReq {
@@ -2908,7 +3294,7 @@ export function commands(send: Send) {
       cancelQueued: (id: string, itemId: string, init?: Init) => send<QueueRemoved>("DELETE", `/api/chat/sessions/${encodeURIComponent(id)}/queue/${encodeURIComponent(itemId)}`, undefined, init),
       cited: (cited: string, init?: Init) => send<CitedMessage>("GET", `/api/chat/messages/${encodeURIComponent(cited)}`, undefined, init),
       compact: (id: string, init?: Init) => send<MessageReply>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/compact`, undefined, init),
-      configure: (id: string, input: NativeConfiguration, init?: Init) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/configuration`, input, init),
+      configure: (id: string, input: NativeConfiguration, init?: Init) => send<ChatSession>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/configuration`, input, init),
       create: (input: NewChat, init?: Init) => send<SessionReply>("POST", `/api/chat/sessions`, input, init),
       delete: (id: string, init?: Init) => send<Acknowledged>("DELETE", `/api/chat/sessions/${encodeURIComponent(id)}`, undefined, init),
       dismissShownRun: (id: string, runId: string, init?: Init) => send<Dismissed>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/shown-runs/${encodeURIComponent(runId)}/dismiss`, undefined, init),
@@ -2919,29 +3305,29 @@ export function commands(send: Send) {
       limitTimer: (id: string, input: LimitTimerState, init?: Init) => send<Acknowledged>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/limit-timer`, input, init),
       list: (input: SessionsQuery = {}, init?: Init) => send<ChatList>("GET", `/api/chat/sessions${query(input)}`, undefined, init),
       litSources: (id: string, init?: Init) => send<ChatLitSourceSettings>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/lit-sources`, undefined, init),
-      markReportRead: (id: string, input: ReportRead, init?: Init) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/read`, input, init),
+      markReportRead: (id: string, input: ReportRead, init?: Init) => send<ChatReport | null>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/read`, input, init),
       messages: (id: string, init?: Init) => send<ChatMessages>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/messages`, undefined, init),
       milestone: (id: string, input: MilestoneNote, init?: Init) => send<MilestoneAnswer>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/milestone`, input, init),
       move: (id: string, input: ChatProjectMove, init?: Init) => send<ChatMoved>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/project`, input, init),
       nativeImport: (input: NativeImportRequest, init?: Init) => send<SessionReply>("POST", `/api/chat/native-sessions/import`, input, init),
       nativeList: (init?: Init) => send<NativeChats>("GET", `/api/chat/native-sessions`, undefined, init),
       recoverTurn: (id: string, turnId: string, input: RecoverRequest, init?: Init) => send<TurnReply>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/turns/${encodeURIComponent(turnId)}/recover`, input, init),
-      refreshReport: (id: string, init?: Init) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/refresh`, undefined, init),
-      report: (id: string, init?: Init) => send<unknown>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/report`, undefined, init),
+      refreshReport: (id: string, init?: Init) => send<ChatReport | null>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/refresh`, undefined, init),
+      report: (id: string, init?: Init) => send<ChatReport | null>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/report`, undefined, init),
       reportModels: (id: string, init?: Init) => send<ReportModelList>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/report/models`, undefined, init),
       respond: (id: string, input: PromptResponse, init?: Init) => send<Acknowledged>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/respond`, input, init),
       retryQueued: (id: string, itemId: string, init?: Init) => send<QueueRetried>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/queue/${encodeURIComponent(itemId)}`, undefined, init),
       send: (id: string, input: ChatSend, init?: Init) => send<Sent>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/message`, input, init),
       setLitSources: (id: string, input: ChatLitSourceSettingsInput, init?: Init) => send<ChatLitSourceSettings>("PUT", `/api/chat/sessions/${encodeURIComponent(id)}/lit-sources`, input, init),
-      setReportEnabled: (id: string, input: ReportEnabled, init?: Init) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/enabled`, input, init),
-      setReportModel: (id: string, input: ReportModelPick, init?: Init) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/model`, input, init),
+      setReportEnabled: (id: string, input: ReportEnabled, init?: Init) => send<ChatReport | null>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/enabled`, input, init),
+      setReportModel: (id: string, input: ReportModelPick, init?: Init) => send<ChatReport | null>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/report/model`, input, init),
       shell: (id: string, input: ShellCommand, init?: Init) => send<MessageReply>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/shell`, input, init),
       shownRuns: (input: ShownRunsQuery = {}, init?: Init) => send<ShownRunList>("GET", `/api/chat/shown-runs${query(input)}`, undefined, init),
       side: (id: string, input: SideChat, init?: Init) => send<SessionReply>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/side`, input, init),
       steerQueued: (id: string, itemId: string, init?: Init) => send<Steered>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/queue/${encodeURIComponent(itemId)}/steer`, undefined, init),
-      stopAndArchive: (id: string, init?: Init) => send<unknown>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/stop-and-archive`, undefined, init),
+      stopAndArchive: (id: string, init?: Init) => send<ChatSession>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/stop-and-archive`, undefined, init),
       stopBackground: (id: string, task: string, init?: Init) => send<Acknowledged>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/background/${encodeURIComponent(task)}/stop`, undefined, init),
-      subagent: (id: string, input: SubagentQuery, init?: Init) => send<unknown>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/subagent${query(input)}`, undefined, init),
+      subagent: (id: string, input: SubagentQuery, init?: Init) => send<WirePart | null>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/subagent${query(input)}`, undefined, init),
       submission: (id: string, clientId: string, init?: Init) => send<SubmissionState>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/submissions/${encodeURIComponent(clientId)}`, undefined, init),
       swarm: (id: string, init?: Init) => send<MaybeSwarm>("GET", `/api/chat/sessions/${encodeURIComponent(id)}/swarm`, undefined, init),
       takeOver: (id: string, input: ChatTakeOver, init?: Init) => send<Sent>("POST", `/api/chat/sessions/${encodeURIComponent(id)}/takeover`, input, init),

@@ -25,7 +25,7 @@ export function createChatQueries(
       const rows = await api.listChatSessions(projectId, signal);
       const previous = client.getQueryData<api.ChatSession[]>(queryKey);
       return rows.filter((row) => !deletedSessionIds.has(row.id)).map((row) => ({
-        ...row, contextUsage: row.contextUsage ?? previous?.find((old) => old.id === row.id)?.contextUsage,
+        ...row, contextUsage: row.contextUsage ?? previous?.find((old) => old.id === row.id)?.contextUsage ?? null,
       }));
     }, (incoming, current, changed) => {
       const summaries = new Map(incoming.map((row) => [row.id, row.awaitingInput]));
@@ -352,11 +352,8 @@ function withCounts(data: SidebarList, filter: SidebarFilter, totals: SidebarCha
 function shiftCounts(data: SidebarList, filter: SidebarFilter, archived: boolean): SidebarList {
   const first = data.pages.at(0);
   if (!first) return data;
-  const rest = data.pages.slice(1);
   const step = archived ? 1 : -1;
-  if (first.totals) return withCounts(data, filter, { active: first.totals.active - step, archived: first.totals.archived + step });
-  if (first.total === undefined || filter === "all") return data;
-  return { ...data, pages: [{ ...first, total: first.total + (filter === "archived" ? step : -step) }, ...rest] };
+  return withCounts(data, filter, { active: first.totals.active - step, archived: first.totals.archived + step });
 }
 
 export function editSidebarLists(client: QueryClient, family: QueryKey, edit: (data: SidebarList, filter: SidebarFilter) => SidebarList) {
@@ -405,7 +402,7 @@ function replaySidebarCards(client: QueryClient, queryKey: QueryKey, cards: Side
       const row = next.pages.flatMap((page) => page.sessions).find((session) => session.id === id);
       if (row) next = putSidebarRow(next, filter, id, withPending(identity, row));
     }
-    const totals = cardTotals ?? next.pages[0]?.totals;
+    const totals = cardTotals ?? next.pages.at(0)?.totals;
     return totals ? withCounts(next, filter, withPendingMoves(identity, totals)) : next;
   });
 }

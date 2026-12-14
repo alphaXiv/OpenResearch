@@ -91,7 +91,8 @@ function one(type, s) {
   if (type === "string" || type === "boolean" || type === "null") return type;
   if (type === "array") return s.prefixItems ? `[${s.prefixItems.map(ts).join(", ")}]` : `${wrap(ts(s.items))}[]`;
   const fields = fieldsOf(s);
-  if (fields.length) return `{ ${fields.join(" ")} }`;
+  const rest = s["x-open"] ? " [key: string]: unknown;" : "";
+  if (fields.length) return `{ ${fields.join(" ")}${rest} }`;
   if (s.additionalProperties !== undefined && s.additionalProperties !== false) return `Record<string, ${ts(s.additionalProperties)}>`;
   return "Record<string, never>";
 }
@@ -112,7 +113,7 @@ function fieldsOf(s) {
 }
 
 function declare(name, s) {
-  const plain = s.type === "object" && s.properties && !s.additionalProperties && !s.anyOf && !s.oneOf && !s.allOf;
+  const plain = s.type === "object" && s.properties && !s.additionalProperties && !s["x-open"] && !s.anyOf && !s.oneOf && !s.allOf;
   if (plain) return `export interface ${name} {\n${fieldsOf(s).map((field) => `  ${field}`).join("\n")}\n}\n`;
   const members = s.anyOf ?? s.oneOf;
   if (members) return `export type ${name} =\n${[...new Set(members.map(ts))].map((member) => `  | ${member}`).join("\n")};\n`;

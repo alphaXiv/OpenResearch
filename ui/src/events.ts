@@ -351,18 +351,17 @@ export function createEvents(client: WorkspaceClient) {
         on("chat.runs", () => emitChat({ type: "runsChanged" }));
         on("chat.session", (d) => {
           emitProjectActivityEvent();
-          emitChat({ type: "session", session: d.session as ChatSession });
+          emitChat({ type: "session", session: d.session });
         });
         on("chat.sidebar", (d) => {
-          const batch = d as { cards: SidebarCard[]; totals: SidebarChatTotals };
-          emitChat({ type: "sidebar", cards: batch.cards, totals: batch.totals });
+          emitChat({ type: "sidebar", cards: d.cards, totals: d.totals });
         });
         on("chat.session.deleted", (d) => {
           emitProjectActivityEvent();
           emitChat({ type: "sessionDeleted", ...d });
         });
         on("chat.message", (d) => {
-          const { sessionId, message } = d as { sessionId: string; message: ChatMessage };
+          const { sessionId, message } = d;
           emitProjectActivityEvent();
           emitChat({ type: "message", sessionId, message });
         });
@@ -371,13 +370,13 @@ export function createEvents(client: WorkspaceClient) {
           emitChat({ type: "busy", ...d });
         });
         on("chat.background", (d) => emitChat({ type: "background", ...d }));
-        on("chat.usage", (d) => emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage as ContextUsage | null }));
+        on("chat.usage", (d) => emitChat({ type: "usage", sessionId: d.sessionId, usage: d.usage }));
         on("chat.queued", (d) => {
-          const { sessionId, items } = d as { sessionId: string; items: QueuedMessage[] };
+          const { sessionId, items } = d;
           emitChat({ type: "queued", sessionId, items });
         });
         on("chat.branch", (d) => emitChat({ type: "branch", ...d }));
-        on("chat.report", (d) => emitChat({ type: "report", sessionId: d.sessionId, report: d.report as ChatReport | null }));
+        on("chat.report", (d) => emitChat({ type: "report", sessionId: d.sessionId, report: d.report }));
         on("swarm.updated", (d) => {
           emitProjectActivityEvent();
           emitChat({ type: "swarmUpdated", ...d });

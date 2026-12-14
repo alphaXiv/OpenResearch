@@ -708,19 +708,78 @@ pub fn attachments_dir() -> Result<std::path::PathBuf> {
 
 pub use crate::store::attachments::{attachment_path, stays_in_attachments_dir};
 
-pub fn session_json(s: &StoredChatSession, busy: bool) -> Value {
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSession {
+    pub id: String,
+    pub project_id: String,
+    pub pending_project: Option<PendingProject>,
+    #[schemars(with = "orx_system::ids::HarnessId")]
+    pub harness: String,
+    pub profile: Option<String>,
+    pub harness_name: Option<String>,
+    #[serde(skip_deserializing)]
+    pub harness_options: Option<crate::harness::HarnessOptions>,
+    pub native_configuration: Option<Value>,
+    #[schemars(with = "Option<Vec<crate::model_routes::HarnessModel>>")]
+    pub native_models: Option<Value>,
+    pub title: Option<String>,
+    pub title_source: Option<String>,
+    pub suggested_project_name: Option<String>,
+    pub model: Option<String>,
+    pub service_tier: Option<String>,
+    pub permission_mode: Option<String>,
+    pub plan_mode: bool,
+    pub reasoning_level: Option<String>,
+    pub archived: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub busy: bool,
+    #[schemars(with = "Option<ContextUsage>")]
+    pub context_usage: Option<Value>,
+    pub active_leaf_id: Option<String>,
+    pub side_parent_session_id: Option<String>,
+    pub delegate: Option<delegation::Delegate>,
+    pub swarm_id: Option<String>,
+    pub goal: Option<String>,
+    pub limit_timer_stopped: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+pub struct Background {
+    pub count: usize,
+    pub since: i64,
+    pub tasks: Vec<BackgroundTask>,
+}
+
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
+pub struct BackgroundTask {
+    pub id: String,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub chat: Option<bool>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingProject {
+    pub name: String,
+    pub path: String,
+    pub proposal: Option<String>,
+    pub requested_at: i64,
+}
+
+pub fn session_json(s: &StoredChatSession, busy: bool) -> ChatSession {
     session_json_with(Store::open().ok().as_ref(), s, busy)
 }
 
-pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: bool) -> Value {
-    let delegate = store
-        .map(|store| {
-            delegation::session_links(store, s).unwrap_or_else(|error| {
-                eprintln!("orx up: delegate of {}: {error}", s.id);
-                Value::Null
-            })
+pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: bool) -> ChatSession {
+    let delegate = store.and_then(|store| {
+        delegation::session_links(store, s).unwrap_or_else(|error| {
+            eprintln!("orx up: delegate of {}: {error}", s.id);
+            None
         })
-        .unwrap_or_default();
+    });
     let acp = crate::harness::caps(&s.harness)
         .acp
         .then(|| store?.acp_session_state(&s.id).ok().flatten())
@@ -733,7 +792,6 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         .as_ref()
         .filter(|_| !pending_handoff)
         .map(|state| &state.configuration);
-    let context_usage = s.context_usage_json.clone();
     let native_model = native_configuration.and_then(crate::harness::acp::current_model);
     let native_models = native_configuration
         .map(|configuration| {
@@ -744,13 +802,11 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         .filter(|models| models.as_array().is_some_and(|models| !models.is_empty()));
     let pending_project = store
         .and_then(|store| store.chat_project_move(&s.id).ok().flatten())
-        .map(|waiting| {
-            json!({
-                "name": waiting.name,
-                "path": waiting.path,
-                "proposal": waiting.proposal,
-                "requestedAt": waiting.requested_at,
-            })
+        .map(|waiting| PendingProject {
+            name: waiting.name,
+            path: waiting.path,
+            proposal: waiting.proposal,
+            requested_at: waiting.requested_at,
         });
     let swarm_id = store.and_then(|store| {
         store.swarm_id_of_session(&s.id).unwrap_or_else(|error| {
@@ -764,57 +820,66 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
             .map_err(|error| eprintln!("orx up: limit timer of {}: {error}", s.id))
             .ok()
     });
-    json!({
-        "id": s.id,
-        "projectId": s.project_id,
-        "pendingProject": pending_project,
-        "harness": s.harness,
-        "profile": s.profile_id,
-        "harnessName": acp.as_ref().map(|state| state.launch.name.as_str()),
-        "harnessOptions": acp.as_ref().map(|_| crate::harness::acp::approval_options()),
-        "nativeConfiguration": native_configuration,
-        "nativeModels": native_models,
-        "title": s.title,
-        "titleSource": s.title_source,
-        "suggestedProjectName": store.and_then(|store| store.suggested_project_name(&s.id).ok().flatten()),
-        "model": native_model.or(s.model.as_deref().filter(|m| crate::harness::concrete_model(m))),
-        "serviceTier": s.service_tier,
-        "permissionMode": crate::harness::effective_permission_id(
+    ChatSession {
+        id: s.id.clone(),
+        project_id: s.project_id.clone(),
+        pending_project,
+        harness: s.harness.clone(),
+        profile: s.profile_id.clone(),
+        harness_name: acp.as_ref().map(|state| state.launch.name.clone()),
+        harness_options: acp
+            .as_ref()
+            .map(|_| crate::harness::acp::approval_options()),
+        native_configuration: native_configuration.cloned(),
+        native_models,
+        title: s.title.clone(),
+        title_source: s.title_source.clone(),
+        suggested_project_name: store
+            .and_then(|store| store.suggested_project_name(&s.id).ok().flatten()),
+        model: native_model
+            .or(s
+                .model
+                .as_deref()
+                .filter(|m| crate::harness::concrete_model(m)))
+            .map(str::to_owned),
+        service_tier: s.service_tier.clone(),
+        permission_mode: crate::harness::effective_permission_id(
             &s.harness,
             s.permission_mode.as_deref(),
         ),
-        "planMode": s.plan_mode,
-        "reasoningLevel": s.reasoning_level,
-        "archived": s.archived,
-        "createdAt": s.created_at,
-        "updatedAt": s.updated_at,
-        "busy": busy,
-        "contextUsage": context_usage,
-        "activeLeafId": s.active_leaf_id,
-        "sideParentSessionId": s.side_parent_session_id,
-        "delegate": delegate,
-        "swarmId": swarm_id,
-        "goal": s.goal,
-        "limitTimerStopped": limit_timer_stopped,
-    })
+        plan_mode: s.plan_mode,
+        reasoning_level: s.reasoning_level.clone(),
+        archived: s.archived,
+        created_at: s.created_at,
+        updated_at: s.updated_at,
+        busy,
+        context_usage: s.context_usage_json.clone(),
+        active_leaf_id: s.active_leaf_id.clone(),
+        side_parent_session_id: s.side_parent_session_id.clone(),
+        delegate,
+        swarm_id,
+        goal: s.goal.clone(),
+        limit_timer_stopped,
+    }
 }
 
-pub fn project_model(value: &mut Value, session: &StoredChatSession, catalog: &Value) {
-    if value["model"]
-        .as_str()
+pub fn project_model(value: &mut ChatSession, session: &StoredChatSession, catalog: &Value) {
+    if value
+        .model
+        .as_deref()
         .is_some_and(crate::harness::concrete_model)
     {
         return;
     }
-    value["model"] = json!(crate::harness::catalog_default(
-        catalog,
-        &session.harness,
-        session.profile_id.as_deref()
-    ));
+    value.model =
+        crate::harness::catalog_default(catalog, &session.harness, session.profile_id.as_deref());
 }
 
-pub fn message_json(m: &WireMessage, session_id: &str) -> Value {
-    json!({ "sessionId": session_id, "message": m })
+pub fn message_json(m: &WireMessage, session_id: &str) -> crate::event::MessageEvent {
+    crate::event::MessageEvent {
+        session_id: session_id.to_owned(),
+        message: m.clone(),
+    }
 }
 
 pub fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {
@@ -1048,7 +1113,7 @@ impl TurnHost {
         store.clear_chat_session_context_usage(session_id)?;
         self.emit(UiEvent::ChatUsage {
             session_id: session_id.into(),
-            usage: serde_json::Value::Null,
+            usage: None,
         });
         Ok(())
     }
@@ -2474,7 +2539,7 @@ impl TurnHost {
         self.turns.lock().await.keys().cloned().collect()
     }
 
-    pub async fn waiting_on(&self) -> Result<HashMap<String, Value>> {
+    pub async fn waiting_on(&self) -> Result<HashMap<String, Background>> {
         let background = self.claude.background_tasks().await;
         let busy = self.busy_sessions().await;
         let store = Store::open()?;
@@ -2520,19 +2585,29 @@ impl TurnHost {
                     .get(id)
                     .map(|(tasks, _)| tasks.as_slice())
                     .unwrap_or_default();
-                let mut tasks: Vec<Value> = own
+                let mut tasks: Vec<BackgroundTask> = own
                     .iter()
-                    .map(|(task, description)| json!({ "id": task, "name": description }))
+                    .map(|(task, description)| BackgroundTask {
+                        id: task.clone(),
+                        name: description.clone(),
+                        chat: None,
+                    })
                     .collect();
                 for delegate in delegates.get(id).into_iter().flatten() {
                     let title = store
                         .get_chat_session(delegate)?
                         .and_then(|chat| chat.title);
-                    tasks.push(
-                        json!({ "id": delegate, "name": title.unwrap_or_default(), "chat": true }),
-                    );
+                    tasks.push(BackgroundTask {
+                        id: delegate.clone(),
+                        name: title.unwrap_or_default(),
+                        chat: Some(true),
+                    });
                 }
-                let entry = json!({ "count": tasks.len(), "since": active[id], "tasks": tasks });
+                let entry = Background {
+                    count: tasks.len(),
+                    since: active[id],
+                    tasks,
+                };
                 Ok((id.clone(), entry))
             })
             .collect()
@@ -3148,9 +3223,9 @@ impl TurnHost {
             let next = self.pass_slot(&mut turns, session_id, drains, claude.as_deref());
             let busy = next != SlotHolder::None;
             if let Some(mut session) = session {
-                session["busy"] = Value::Bool(busy);
+                session.busy = busy;
                 self.emit(UiEvent::ChatSession {
-                    session: json!(session),
+                    session: Box::new(session),
                 });
             }
             self.emit_busy(session_id, busy, delegator);
@@ -3712,12 +3787,12 @@ impl TurnHost {
             Store::open().and_then(|store| store.get_chat_session(&req.session_id))
         {
             self.emit(UiEvent::ChatSession {
-                session: session_json(&session, true),
+                session: session_json(&session, true).into(),
             });
         }
     }
 
-    pub async fn session_json(&self, session: &StoredChatSession, busy: bool) -> Value {
+    pub async fn session_json(&self, session: &StoredChatSession, busy: bool) -> ChatSession {
         let mut value = session_json(session, busy);
         if let Some((_, payload)) = self.harnesses.lock().await.as_ref() {
             project_model(&mut value, session, payload);
@@ -3732,7 +3807,7 @@ impl TurnHost {
         let session = session?;
         let busy = self.is_busy(&session.id).await;
         self.emit(UiEvent::ChatSession {
-            session: self.session_json(&session, busy).await,
+            session: self.session_json(&session, busy).await.into(),
         });
         if self.steering.lock().unwrap().contains_key(&session.id) && self.has_queued(&session.id) {
             self.emit_queued(&session.id);
@@ -4714,7 +4789,7 @@ impl TurnCtx {
             }
             if let Ok(Some(session)) = store.get_chat_session(&self.session_id) {
                 self.host.emit(UiEvent::ChatSession {
-                    session: session_json(&session, true),
+                    session: session_json(&session, true).into(),
                 });
             }
         }
@@ -4765,7 +4840,7 @@ impl TurnCtx {
         self.context_usage = Some(usage.clone());
         self.host.emit(UiEvent::ChatUsage {
             session_id: self.session_id.clone(),
-            usage: json!(usage),
+            usage: Some(usage),
         });
     }
 
@@ -5138,7 +5213,7 @@ impl TurnCtx {
         if asking != self.asking {
             if let Some(session) = store.get_chat_session(&self.session_id)? {
                 self.host.emit(UiEvent::ChatSession {
-                    session: session_json(&session, true),
+                    session: session_json(&session, true).into(),
                 });
             }
             self.asking = asking;

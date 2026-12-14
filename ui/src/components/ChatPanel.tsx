@@ -6034,7 +6034,7 @@ export function ChatPanel({
   const dockedSwarmProposal = !(pendingSwarmSourceSessionId && pendingSwarmSourceSessionId === activeId)
     && activeSwarmProposalPart?.prompt?.swarmSetup
     ? {
-      key: `${activeSwarmProposalPart.id}:${activeSwarmProposalPart.prompt.swarmSetup.revision ?? 0}:${JSON.stringify(activeSwarmProposalPart.prompt.swarmSetup)}`,
+      key: `${activeSwarmProposalPart.id}:${activeSwarmProposalPart.prompt.swarmSetup.revision}:${JSON.stringify(activeSwarmProposalPart.prompt.swarmSetup)}`,
       proposal: activeSwarmProposalPart.prompt.swarmSetup,
       partId: activeSwarmProposalPart.id,
     }
@@ -6897,7 +6897,7 @@ export function ChatPanel({
 
   const compaction = messages.at(-1)?.parts.find((part) => part.tool === "compacted")?.state?.status;
   const compacting = compaction === "running" || (compaction === "completed" && !usageLimit && !limitTimerStopped);
-  const sentBehindCompaction = compacting && queued[0] && (queued[0].dispatchState ?? "queued") === "queued" ? queued[0] : null;
+  const sentBehindCompaction = compacting && queued[0] && queued[0].dispatchState === "queued" ? queued[0] : null;
   const parked = sentBehindCompaction ? queued.slice(1) : queued;
   const pendingSent = sentBehindCompaction ? [sentBehindCompaction, ...unreadSteers] : unreadSteers;
   const firstBlockedQueueIndex = parked.findIndex((item) => item.dispatchState === "blocked");
@@ -7062,6 +7062,8 @@ export function ChatPanel({
         })),
         multiSelect: Boolean(activeSwarmQuestion.multiSelect),
         resolved: false,
+        synthesized: false,
+        planExit: false,
       },
     };
   }, [activeSwarmQuestion]);
@@ -8692,7 +8694,7 @@ export function ChatPanel({
                     </>
                   ) : (
                     <>
-                      {canSteerTurn && (q.dispatchState ?? "queued") === "queued" && q.canSteer === true && (
+                      {canSteerTurn && q.dispatchState === "queued" && q.canSteer === true && (
                         <Button
                           type="button"
                           size="compact"
@@ -9514,7 +9516,7 @@ export function ChatPanel({
                   }}
                 />
                 <UsageMenu
-                  usage={openSession?.contextUsage}
+                  usage={openSession?.contextUsage ?? undefined}
                   busy={busy}
                   harness={composerSelection?.harness}
                   profile={composerSelection?.profile}

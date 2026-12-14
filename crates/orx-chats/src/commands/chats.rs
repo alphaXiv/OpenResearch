@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::Cx;
+use crate::chat::ChatSession;
 use crate::error::{anyhow, Result};
 use crate::store::{now_ms, Store, StoredAgentSelection, StoredChatSession, TurnStoreExt};
 use crate::ui_event::UiEvent;
@@ -14,12 +15,13 @@ use orx_runs::commands::ApiRun;
 use orx_store::api_error::{bad_request, blocking_api, not_found, ApiError};
 use orx_system::command::{Acknowledged, Command, Method, StatusCode, ENGINE_BODY_LIMIT};
 use orx_turns::commands::harnesses::{harnesses_payload, HarnessQuery};
+use orx_turns::event::ReportView;
 
 pub const OK: Acknowledged = Acknowledged { ok: true };
 
-#[derive(Serialize, Deserialize, JsonSchema)]
+#[derive(Serialize, JsonSchema)]
 pub struct SessionReply {
-    pub session: Value,
+    pub session: ChatSession,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -41,15 +43,58 @@ pub struct SidebarCursor {
 
 #[derive(Serialize, JsonSchema)]
 pub struct SidebarPage {
-    pub sessions: Vec<Value>,
+    pub sessions: Vec<SidebarChat>,
     pub next: Option<SidebarCursor>,
     pub total: i64,
-    pub totals: Value,
+    pub totals: SidebarTotals,
 }
 
 #[derive(Serialize, JsonSchema)]
 pub struct SessionList {
-    pub sessions: Vec<Value>,
+    pub sessions: Vec<SidebarChat>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarChat {
+    #[serde(flatten)]
+    pub session: ChatSession,
+    pub background: Option<crate::chat::Background>,
+    pub awaiting_input: bool,
+    pub last_turn: Option<LastTurn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(extend("x-nullable" = true))]
+    pub last_run: Option<Option<ApiRun>>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LastTurn {
+    pub state: String,
+    pub started_at: i64,
+    pub error_kind: Option<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[schemars(rename = "SidebarChatTotals")]
+pub struct SidebarTotals {
+    pub active: i64,
+    pub archived: i64,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct SidebarCard {
+    pub session_id: String,
+    pub session: Option<SidebarChat>,
+    pub at_work: bool,
+}
+
+#[derive(Clone, Debug, Serialize, JsonSchema)]
+pub struct SidebarBatch {
+    pub cards: Vec<SidebarCard>,
+    pub totals: SidebarTotals,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -112,7 +157,7 @@ impl Command for List {
                     }
                 }
             }
-            let sessions: Vec<Value> = sessions
+            let sessions: Vec<SidebarChat> = sessions
                 .iter()
                 .map(|session| {
                     sidebar_row_json(
@@ -138,7 +183,7 @@ impl Command for List {
         };
         let busy = state.chat.busy_sessions().await;
         let background = state.chat.waiting_on().await?;
-        let sessions: Vec<Value> = sessions
+        let sessions: Vec<SidebarChat> = sessions
             .iter()
             .map(|s| {
                 sidebar_session_json(
@@ -305,7 +350,7 @@ impl Command for Create {
 #[derive(Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatReply {
-    pub session: Value,
+    pub session: ChatSession,
     pub reported_model: Option<String>,
 }
 
@@ -345,7 +390,6 @@ impl Command for Get {
 #[derive(Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatEdit {
-    #[schemars(with = "Option<Value>")]
     pub agent: Option<StoredAgentSelection>,
     pub harness: Option<String>,
     #[serde(default, deserialize_with = "present_nullable_string")]
@@ -538,9 +582,8 @@ impl Command for Update {
 #[derive(Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatMessages {
-    #[schemars(with = "Vec<Value>")]
     pub messages: Vec<crate::chat::WireMessage>,
-    pub queued: Vec<Value>,
+    pub queued: Vec<orx_turns::event::QueuedItem>,
     pub active_leaf_id: Option<String>,
 }
 
@@ -579,6 +622,7 @@ pub struct CitedMessage {
     pub project_id: Option<String>,
     pub session_id: String,
     pub message_id: String,
+    #[schemars(with = "Option<orx_system::ids::HarnessId>")]
     pub harness: Option<String>,
     pub preview: String,
 }
@@ -746,10 +790,14 @@ impl Command for Subagent {
     type Cx = Cx;
     type Path = String;
     type Input = SubagentQuery;
-    type Output = Value;
+    type Output = Option<crate::chat::WirePart>;
     type Error = ApiError;
 
-    async fn handle(_: Cx, id: String, query: SubagentQuery) -> Result<Value, ApiError> {
+    async fn handle(
+        _: Cx,
+        id: String,
+        query: SubagentQuery,
+    ) -> Result<Option<crate::chat::WirePart>, ApiError> {
         let session = Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
@@ -758,7 +806,7 @@ impl Command for Subagent {
             .iter_mut()
             .find_map(|message| crate::chat::find_part_mut(&mut message.parts, &query.part_id))
             .ok_or_else(|| not_found("subagent"))?;
-        Ok(json!(crate::chat::subagent::snapshot(&session, spawn)?))
+        Ok(crate::chat::subagent::snapshot(&session, spawn)?)
     }
 }
 
@@ -778,10 +826,14 @@ impl Command for Configure {
     type Cx = Cx;
     type Path = String;
     type Input = NativeConfiguration;
-    type Output = Value;
+    type Output = ChatSession;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, id: String, input: NativeConfiguration) -> Result<Value, ApiError> {
+    async fn handle(
+        cx: Cx,
+        id: String,
+        input: NativeConfiguration,
+    ) -> Result<ChatSession, ApiError> {
         let state = &cx;
         state.gates.reject_if_moving()?;
         let store = Store::open()?;
@@ -870,9 +922,8 @@ pub struct SessionWorktree {
     pub branch: Option<String>,
     pub baseline_branch: String,
     pub base_sha: String,
-    #[schemars(with = "Value")]
     pub files: Vec<crate::git::ChangedFile>,
-    pub diff: Value,
+    pub diff: orx_projects::commands::git::DiffReply,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -917,7 +968,7 @@ impl Command for Worktree {
                 baseline_branch: baseline,
                 base_sha: base,
                 files,
-                diff: diff_json(payload),
+                diff: orx_projects::commands::git::DiffReply::of(payload),
             }))
         })
         .await
@@ -936,17 +987,14 @@ pub struct ChatSend {
     pub plan_mode: Option<bool>,
     pub reasoning_level: Option<String>,
     #[serde(default)]
-    #[schemars(with = "Vec<Value>")]
     pub images: Vec<crate::chat::ImageAttachment>,
     #[serde(default)]
-    #[schemars(with = "Vec<Value>")]
     pub annotations: Vec<crate::chat::TextAnnotation>,
     pub mode: Option<SendMode>,
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct ChatTakeOver {
-    #[schemars(with = "Value")]
     pub agent: StoredAgentSelection,
     #[serde(flatten)]
     pub message: ChatSend,
@@ -961,7 +1009,7 @@ pub enum SendMode {
 #[derive(Serialize, JsonSchema)]
 pub struct TurnReply {
     pub ok: bool,
-    pub turn: Value,
+    pub turn: crate::chat::SendMessageResult,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -977,10 +1025,10 @@ pub enum Sent {
     Steered(Steered),
 }
 
-pub fn turn(result: impl Serialize) -> Result<Sent> {
+pub fn turn(result: crate::chat::SendMessageResult) -> Result<Sent> {
     Ok(Sent::Turn(TurnReply {
         ok: true,
-        turn: serde_json::to_value(result)?,
+        turn: result,
     }))
 }
 
@@ -1147,7 +1195,6 @@ impl Command for TakeOver {
 
 #[derive(Serialize, JsonSchema)]
 pub struct MessageReply {
-    #[schemars(with = "Value")]
     pub message: crate::chat::WireMessage,
 }
 
@@ -1335,10 +1382,10 @@ impl Command for Report {
     type Cx = Cx;
     type Path = String;
     type Input = ();
-    type Output = Value;
+    type Output = Option<ReportView>;
     type Error = ApiError;
 
-    async fn handle(_: Cx, id: String, (): ()) -> Result<Value, ApiError> {
+    async fn handle(_: Cx, id: String, (): ()) -> Result<Option<ReportView>, ApiError> {
         blocking_api(move || {
             let store = Store::open()?;
             store
@@ -1359,10 +1406,10 @@ impl Command for RefreshReport {
     type Cx = Cx;
     type Path = String;
     type Input = ();
-    type Output = Value;
+    type Output = Option<ReportView>;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, id: String, (): ()) -> Result<Value, ApiError> {
+    async fn handle(cx: Cx, id: String, (): ()) -> Result<Option<ReportView>, ApiError> {
         let state = cx.clone();
         blocking_api(move || {
             let store = Store::open()?;
@@ -1390,10 +1437,10 @@ impl Command for MarkReportRead {
     type Cx = Cx;
     type Path = String;
     type Input = ReportRead;
-    type Output = Value;
+    type Output = Option<ReportView>;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, id: String, req: ReportRead) -> Result<Value, ApiError> {
+    async fn handle(cx: Cx, id: String, req: ReportRead) -> Result<Option<ReportView>, ApiError> {
         let state = cx.clone();
         blocking_api(move || {
             let store = Store::open()?;
@@ -1421,10 +1468,14 @@ impl Command for SetReportEnabled {
     type Cx = Cx;
     type Path = String;
     type Input = ReportEnabled;
-    type Output = Value;
+    type Output = Option<ReportView>;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, id: String, req: ReportEnabled) -> Result<Value, ApiError> {
+    async fn handle(
+        cx: Cx,
+        id: String,
+        req: ReportEnabled,
+    ) -> Result<Option<ReportView>, ApiError> {
         let state = cx.clone();
         blocking_api(move || {
             let store = Store::open()?;
@@ -1440,6 +1491,7 @@ impl Command for SetReportEnabled {
 
 #[derive(Serialize, JsonSchema)]
 pub struct ReportModel {
+    #[schemars(with = "orx_system::ids::HarnessId")]
     pub harness: String,
     pub profile: Option<String>,
     pub model: String,
@@ -1501,10 +1553,14 @@ impl Command for SetReportModel {
     type Cx = Cx;
     type Path = String;
     type Input = ReportModelPick;
-    type Output = Value;
+    type Output = Option<ReportView>;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, id: String, req: ReportModelPick) -> Result<Value, ApiError> {
+    async fn handle(
+        cx: Cx,
+        id: String,
+        req: ReportModelPick,
+    ) -> Result<Option<ReportView>, ApiError> {
         let state = cx.clone();
         let pick = match (req.same, req.harness, req.model) {
             (true, None, None) => None,
@@ -1888,14 +1944,13 @@ impl Command for RecoverTurn {
             .map_err(|error| ApiError(StatusCode::CONFLICT, error.to_string()))?;
         Ok(TurnReply {
             ok: true,
-            turn: serde_json::to_value(result).map_err(crate::error::Error::from)?,
+            turn: result,
         })
     }
 }
 
 #[derive(Deserialize, JsonSchema)]
 pub struct SideChat {
-    #[schemars(with = "Option<Value>")]
     pub agent: Option<StoredAgentSelection>,
 }
 
@@ -2083,10 +2138,10 @@ impl Command for StopAndArchive {
     type Cx = Cx;
     type Path = String;
     type Input = ();
-    type Output = Value;
+    type Output = ChatSession;
     type Error = ApiError;
 
-    async fn handle(cx: Cx, id: String, (): ()) -> Result<Value, ApiError> {
+    async fn handle(cx: Cx, id: String, (): ()) -> Result<ChatSession, ApiError> {
         let state = &cx;
         state.gates.reject_if_moving()?;
         let chat = state.chat.clone();
@@ -2306,10 +2361,8 @@ pub struct PromptResponse {
     #[serde(default)]
     pub note: Option<String>,
     #[serde(default)]
-    #[schemars(with = "Vec<Value>")]
     pub annotations: Vec<crate::chat::TextAnnotation>,
     #[serde(default)]
-    #[schemars(with = "Vec<Value>")]
     pub env: Vec<crate::chat::env_request::EnvAnswer>,
 }
 
@@ -2735,66 +2788,62 @@ impl Command for AnswerSwarmQuestion {
     }
 }
 
-pub fn diff_json(d: crate::git::DiffPayload) -> Value {
-    json!(orx_projects::commands::git::DiffReply::of(d))
-}
-
 pub fn sidebar_session_json(
     store: &Store,
     session: &StoredChatSession,
     busy: bool,
-    background: Option<&Value>,
+    background: Option<&crate::chat::Background>,
     catalog: &Value,
-) -> Result<Value> {
+) -> Result<SidebarChat> {
     let mut value = crate::chat::session_json_with(Some(store), session, busy);
-    value["background"] = background.cloned().unwrap_or(Value::Null);
     crate::chat::project_model(&mut value, session, catalog);
-    value["awaitingInput"] = json!(store.chat_session_awaiting_input(&session.id, busy)?);
-    value["lastTurn"] = json!(store.latest_chat_turn(&session.id)?.map(|turn| json!({
-        "state": turn.state,
-        "startedAt": turn.created_at,
-        "errorKind": turn.error_kind,
-        "error": turn.error_message,
-    })));
-    Ok(value)
+    Ok(SidebarChat {
+        session: value,
+        background: background.cloned(),
+        awaiting_input: store.chat_session_awaiting_input(&session.id, busy)?,
+        last_turn: store.latest_chat_turn(&session.id)?.map(|turn| LastTurn {
+            state: turn.state,
+            started_at: turn.created_at,
+            error_kind: turn.error_kind,
+            error: turn.error_message,
+        }),
+        last_run: None,
+    })
 }
 
 pub fn sidebar_row_json(
     store: &Store,
     session: &StoredChatSession,
     busy: bool,
-    background: Option<&Value>,
+    background: Option<&crate::chat::Background>,
     catalog: &Value,
-) -> Result<Value> {
+) -> Result<SidebarChat> {
     let mut value = sidebar_session_json(store, session, busy, background, catalog)?;
-    value["lastRun"] = last_run_json(store, &session.id)?;
+    value.last_run = Some(last_run_json(store, &session.id)?);
     Ok(value)
 }
 
-pub fn sidebar_totals(store: &Store) -> Result<Value> {
-    Ok(json!({
-        "active": store.count_sidebar_chat_sessions(Some(false))?,
-        "archived": store.count_sidebar_chat_sessions(Some(true))?,
-    }))
+pub fn sidebar_totals(store: &Store) -> Result<SidebarTotals> {
+    Ok(SidebarTotals {
+        active: store.count_sidebar_chat_sessions(Some(false))?,
+        archived: store.count_sidebar_chat_sessions(Some(true))?,
+    })
 }
 
 pub fn sidebar_change(event: &UiEvent) -> Option<String> {
-    let id = match event {
-        UiEvent::ChatSession { session } => &session["id"],
+    match event {
+        UiEvent::ChatSession { session } => Some(session.id.clone()),
         UiEvent::ChatSessionDeleted { session_id }
         | UiEvent::ChatBusy { session_id, .. }
         | UiEvent::ChatBackground { session_id }
-        | UiEvent::ChatBranch { session_id, .. } => return Some(session_id.clone()),
+        | UiEvent::ChatBranch { session_id, .. } => Some(session_id.clone()),
         UiEvent::ChatMessage(data)
-            if data["message"]["parts"]
-                .as_array()
-                .is_some_and(|parts| parts.iter().any(|part| part["type"] == "prompt")) =>
+            if data.message.parts.iter().any(|part| part.kind == "prompt") =>
         {
-            &data["sessionId"]
+            Some(data.session_id.clone())
         }
-        _ => return None,
-    };
-    id.as_str().map(str::to_owned)
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -2884,7 +2933,7 @@ pub async fn publish_sidebar_rows(
             .as_ref()
             .map(|(_, catalog)| catalog.clone())
             .unwrap_or(Value::Null);
-        let batch = tokio::task::spawn_blocking(move || -> Result<Value> {
+        let batch = tokio::task::spawn_blocking(move || -> Result<SidebarBatch> {
             let store = Store::open()?;
             let mut chats = changes.chats;
             for run_id in &changes.runs {
@@ -2924,20 +2973,20 @@ pub async fn publish_sidebar_rows(
                             )
                         })
                         .transpose()?;
-                    Ok(json!({
-                        "sessionId": id,
-                        "session": row,
-                        "atWork": at_work.contains(&id),
-                    }))
+                    Ok(SidebarCard {
+                        at_work: at_work.contains(&id),
+                        session_id: id,
+                        session: row,
+                    })
                 })
                 .collect::<Result<Vec<_>>>()?;
-            Ok(json!({ "cards": cards, "totals": totals }))
+            Ok(SidebarBatch { cards, totals })
         })
         .await
         .map_err(anyhow::Error::from)
         .and_then(|batch| batch);
         match batch {
-            Ok(batch) => chat.emit_event(UiEvent::ChatSidebar(batch)),
+            Ok(batch) => chat.emit_event(UiEvent::ChatSidebar(json!(batch))),
             Err(error) => {
                 eprintln!("orx up: could not read changed sidebar rows: {error:#}");
                 chat.emit_event(UiEvent::ResyncRequired {});
@@ -2946,18 +2995,18 @@ pub async fn publish_sidebar_rows(
     }
 }
 
-pub fn last_run_json(store: &Store, session_id: &str) -> Result<Value> {
+pub fn last_run_json(store: &Store, session_id: &str) -> Result<Option<ApiRun>> {
     let Some(run) = store.latest_chat_run(session_id)? else {
-        return Ok(Value::Null);
+        return Ok(None);
     };
     Ok(match ApiRun::new(store, &run) {
-        Ok(run) => json!(run),
+        Ok(run) => Some(run),
         Err(error) => {
             eprintln!(
                 "orx up: could not show run {} on chat {session_id}'s card: {error:#}",
                 run.id
             );
-            Value::Null
+            None
         }
     })
 }

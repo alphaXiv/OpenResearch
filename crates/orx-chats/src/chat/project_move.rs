@@ -2,8 +2,6 @@ use crate::store::TurnStoreExt;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use serde_json::json;
-
 use super::{
     session_json, ChatHost, OrxDisplay, OrxKind, OrxSource, TurnGuard, TurnOverrides, TurnState,
     ORX_MESSAGE_PREFIX,
@@ -317,7 +315,7 @@ impl ChatHost {
             if let Ok(Some(session)) = store.get_chat_session(id) {
                 let session = session_json(&session, busy.contains(id));
                 self.emit(UiEvent::ChatSession {
-                    session: json!(session),
+                    session: Box::new(session),
                 });
             }
         }

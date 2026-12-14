@@ -44,7 +44,7 @@ export function BackgroundTaskBanner({ sessionId, background }: { sessionId: str
   }, []);
 
   if (!background) return null;
-  const tasks = background.tasks ?? [];
+  const { tasks } = background;
   const elapsed = <span className="ms-auto shrink-0 tabular-nums text-subtext">{fmtDuration(now - background.since)}</span>;
   const icon = <Hourglass size={16} className="shrink-0 text-accent-blue" aria-hidden="true" />;
   const className = "mb-2.5 rounded-lg border border-border bg-accent-blue-subtle px-3 py-2 text-sm text-text";

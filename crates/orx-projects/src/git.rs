@@ -1929,7 +1929,7 @@ pub fn merge_base(repo: &Path, a: &str, b: &str) -> Result<Option<String>> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ChangedStatus {
     Added,
@@ -1939,7 +1939,7 @@ pub enum ChangedStatus {
     Untracked,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangedFile {
     pub path: String,

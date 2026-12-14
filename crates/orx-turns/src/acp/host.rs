@@ -1098,7 +1098,7 @@ pub(crate) async fn connect(
                                 {
                                     let busy = notifications.events.lock().unwrap().is_some();
                                     let _ = events.send(crate::event::UiEvent::ChatSession {
-                                        session: crate::chat::session_json(&session, busy),
+                                        session: crate::chat::session_json(&session, busy).into(),
                                     });
                                 }
                             }
@@ -1117,7 +1117,8 @@ pub(crate) async fn connect(
                                                     crate::event::UiEvent::ChatSession {
                                                         session: crate::chat::session_json(
                                                             &session, false,
-                                                        ),
+                                                        )
+                                                        .into(),
                                                     },
                                                 );
                                             }

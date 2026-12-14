@@ -25,7 +25,7 @@ impl PermissionMode {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OptionChoice {
     pub id: String,
@@ -56,7 +56,7 @@ impl OptionChoice {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum PlanActivation {
     Permission,
@@ -90,7 +90,7 @@ pub fn resolve_reasoning<'a>(level: Option<&'a str>, allowed: &[&str]) -> Option
     (level != REASONING_DEFAULT_ID && allowed.contains(&level)).then_some(level)
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessOptions {
     pub permission_modes: Vec<OptionChoice>,

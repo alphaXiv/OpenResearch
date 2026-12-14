@@ -99,6 +99,57 @@ pub struct Variant {
     pub context: Option<String>,
 }
 
+#[derive(schemars::JsonSchema)]
+pub struct ModelVariant {
+    pub effort: Option<String>,
+    pub speed: Option<String>,
+    pub fast: bool,
+    pub thinking: bool,
+    pub context: Option<String>,
+}
+
+#[derive(schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct HarnessModel {
+    pub id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning_levels: Option<Vec<crate::harness::options::OptionChoice>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_reasoning_level: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub service_tiers: Option<Vec<crate::harness::options::OptionChoice>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub image_input: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolved_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub free: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<ModelIcon>,
+    pub parsed: ModelName,
+}
+
+#[derive(schemars::JsonSchema)]
+pub struct ModelIcon {
+    #[serde(rename = "type")]
+    pub kind: ModelIconType,
+    pub data: String,
+}
+
+#[derive(schemars::JsonSchema)]
+pub enum ModelIconType {
+    #[serde(rename = "image/png")]
+    Png,
+    #[serde(rename = "image/webp")]
+    Webp,
+}
+
 impl Serialize for Variant {
     fn serialize<S: serde::Serializer>(
         &self,
@@ -116,7 +167,7 @@ impl Serialize for Variant {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelName {
     pub key: String,
@@ -124,6 +175,7 @@ pub struct ModelName {
     pub series: String,
     pub version: Option<Vec<u64>>,
     pub label: String,
+    #[schemars(with = "ModelVariant")]
     pub variant: Variant,
     pub variant_rank: usize,
     pub superseded: bool,
