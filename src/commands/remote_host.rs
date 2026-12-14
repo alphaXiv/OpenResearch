@@ -18,8 +18,8 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 
-use crate::local::chat::ChatHost;
 use crate::{RemoteHostArgs, RemoteHostCommand};
+use chats::ChatHost;
 use remote::host::{
     ControlRequest, ControlResponse, HostDescriptor, StopPreview, StopRequest, ATTACHED_MARKER,
     HOST_MARKER, HOST_NOT_RESPONDING,

@@ -7,10 +7,10 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::sync::watch;
 
-use crate::local::chat::attachments::ImageAttachment;
-use crate::local::chat::client_turn_conflict;
-use crate::local::chat::ChatEvent;
-use crate::local::chat::{
+use crate::attachments::ImageAttachment;
+use crate::client_turn_conflict;
+use crate::ChatEvent;
+use crate::{
     delegation, expand_slash_skills, prepare_project_slash_worktree, turn_request_hash,
     AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments,
     TurnSubmission,
@@ -27,22 +27,22 @@ use turns::slot::{TurnGuard, TurnState};
 use turns::steer::TurnSettings;
 use turns::targets::cap_tool_text;
 
-pub(crate) struct PendingClientTurnGuard {
-    pub(crate) host: Arc<ChatHost>,
-    pub(crate) key: (String, String),
-    pub(crate) outcome: watch::Sender<Option<bool>>,
-    pub(crate) finished: bool,
+pub struct PendingClientTurnGuard {
+    pub host: Arc<ChatHost>,
+    pub key: (String, String),
+    pub outcome: watch::Sender<Option<bool>>,
+    pub finished: bool,
 }
 
 #[derive(Clone)]
-pub(crate) struct PendingClientTurn {
-    pub(crate) request_hash: String,
-    pub(crate) turn_id: String,
-    pub(crate) outcome: watch::Receiver<Option<bool>>,
+pub struct PendingClientTurn {
+    pub request_hash: String,
+    pub turn_id: String,
+    pub outcome: watch::Receiver<Option<bool>>,
 }
 
 impl PendingClientTurnGuard {
-    pub(crate) fn finish(mut self) {
+    pub fn finish(mut self) {
         self.finished = true;
         let _ = self.outcome.send(Some(true));
         self.host
@@ -66,15 +66,15 @@ impl Drop for PendingClientTurnGuard {
     }
 }
 
-pub(crate) struct QueueDispatchGuard {
-    pub(crate) host: Arc<ChatHost>,
-    pub(crate) session_id: String,
-    pub(crate) item_id: String,
-    pub(crate) armed: bool,
+pub struct QueueDispatchGuard {
+    pub host: Arc<ChatHost>,
+    pub session_id: String,
+    pub item_id: String,
+    pub armed: bool,
 }
 
 impl QueueDispatchGuard {
-    pub(crate) fn begin_locked(host: Arc<ChatHost>, session_id: &str, item_id: &str) -> Self {
+    pub fn begin_locked(host: Arc<ChatHost>, session_id: &str, item_id: &str) -> Self {
         host.queue_dispatch_in_flight
             .lock()
             .unwrap()
@@ -87,7 +87,7 @@ impl QueueDispatchGuard {
         }
     }
 
-    pub(crate) fn finish_locked(&mut self, clear_suppression: bool) {
+    pub fn finish_locked(&mut self, clear_suppression: bool) {
         let removed = {
             let mut in_flight = self.host.queue_dispatch_in_flight.lock().unwrap();
             if in_flight.get(&self.session_id) == Some(&self.item_id) {
@@ -128,28 +128,28 @@ impl Drop for QueueDispatchGuard {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct QueuedMessage {
-    pub(crate) id: String,
-    pub(crate) client_turn_id: String,
-    pub(crate) request_hash: String,
-    pub(crate) text: String,
-    pub(crate) transcript_text: Option<String>,
+pub struct QueuedMessage {
+    pub id: String,
+    pub client_turn_id: String,
+    pub request_hash: String,
+    pub text: String,
+    pub transcript_text: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub(crate) orx: Vec<OrxDisplay>,
-    pub(crate) overrides: TurnOverrides,
-    pub(crate) images: Vec<ImageAttachment>,
-    pub(crate) annotations: Vec<TextAnnotation>,
+    pub orx: Vec<OrxDisplay>,
+    pub overrides: TurnOverrides,
+    pub images: Vec<ImageAttachment>,
+    pub annotations: Vec<TextAnnotation>,
     #[serde(default)]
-    pub(crate) dispatch_attempts: u32,
+    pub dispatch_attempts: u32,
     #[serde(default)]
-    pub(crate) dispatch_error: Option<String>,
+    pub dispatch_error: Option<String>,
     #[serde(default)]
-    pub(crate) next_retry_at: Option<i64>,
+    pub next_retry_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) agent: Option<store::StoredAgentSelection>,
+    pub agent: Option<store::StoredAgentSelection>,
 }
 
-pub(crate) fn legacy_opening_message(
+pub fn legacy_opening_message(
     session_id: &str,
     text: String,
     created_at: i64,
@@ -198,11 +198,11 @@ pub(crate) fn legacy_opening_message(
     })
 }
 
-pub(crate) fn new_queued_id() -> String {
+pub fn new_queued_id() -> String {
     format!("q_{}", uuid::Uuid::new_v4())
 }
 
-pub(crate) fn queued_label(m: &QueuedMessage) -> String {
+pub fn queued_label(m: &QueuedMessage) -> String {
     let display_text = m
         .orx
         .first()
@@ -216,7 +216,7 @@ pub(crate) fn queued_label(m: &QueuedMessage) -> String {
     format!("{n} attachment{}", if n == 1 { "" } else { "s" })
 }
 
-pub(crate) fn queued_steer_ineligible_reason(
+pub fn queued_steer_ineligible_reason(
     m: &QueuedMessage,
     session: Option<&StoredChatSession>,
     settings: Option<&TurnSettings>,
@@ -250,7 +250,7 @@ pub enum SteerQueuedOutcome {
     Conflict(&'static str),
 }
 
-pub(crate) fn reset_exhausted_queued_message(message: &QueuedMessage) -> Option<QueuedMessage> {
+pub fn reset_exhausted_queued_message(message: &QueuedMessage) -> Option<QueuedMessage> {
     if !queued_delivery_exhausted(message) {
         return None;
     }
@@ -261,11 +261,11 @@ pub(crate) fn reset_exhausted_queued_message(message: &QueuedMessage) -> Option<
     Some(reset)
 }
 
-pub(crate) fn queued_delivery_exhausted(message: &QueuedMessage) -> bool {
+pub fn queued_delivery_exhausted(message: &QueuedMessage) -> bool {
     message.dispatch_error.is_some() && message.next_retry_at.is_none()
 }
 
-pub(crate) fn persisted_queue_delay(next_retry_at: Option<i64>, now: i64) -> Duration {
+pub fn persisted_queue_delay(next_retry_at: Option<i64>, now: i64) -> Duration {
     Duration::from_millis(
         next_retry_at
             .map(|next| next.saturating_sub(now))
@@ -284,7 +284,7 @@ impl ChatHost {
             .sum()
     }
 
-    pub(crate) fn drains_queue(&self, session_id: &str) -> bool {
+    pub fn drains_queue(&self, session_id: &str) -> bool {
         if self.turns.exiting.load(std::sync::atomic::Ordering::SeqCst) {
             return false;
         }
@@ -377,23 +377,19 @@ impl ChatHost {
         items
     }
 
-    pub(crate) fn emit_queued(&self, session_id: &str) {
+    pub fn emit_queued(&self, session_id: &str) {
         self.emit(ChatEvent::ChatQueued {
             session_id: session_id.to_string(),
             items: self.queued_items(session_id),
         });
     }
 
-    pub(crate) fn refresh_persisted_queue(&self, session_id: &str) -> Result<()> {
+    pub fn refresh_persisted_queue(&self, session_id: &str) -> Result<()> {
         let _mutation = self.queue_persistence.lock().unwrap();
         self.refresh_persisted_queue_locked(session_id, &Store::open()?)
     }
 
-    pub(crate) fn refresh_persisted_queue_locked(
-        &self,
-        session_id: &str,
-        store: &Store,
-    ) -> Result<()> {
+    pub fn refresh_persisted_queue_locked(&self, session_id: &str, store: &Store) -> Result<()> {
         if self
             .queue_dispatch_cancelled
             .lock()
@@ -483,7 +479,7 @@ impl ChatHost {
         }
     }
 
-    pub(crate) fn kick_queue(self: &Arc<Self>, session_id: String, delay: Duration) {
+    pub fn kick_queue(self: &Arc<Self>, session_id: String, delay: Duration) {
         let host = self.clone();
         tokio::spawn(async move {
             if !delay.is_zero() {
@@ -857,7 +853,7 @@ impl ChatHost {
         Ok(SteerQueuedOutcome::Steered)
     }
 
-    pub(crate) fn drain_queue<'a>(
+    pub fn drain_queue<'a>(
         self: &'a Arc<Self>,
         session_id: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
@@ -1135,7 +1131,7 @@ impl ChatHost {
 }
 
 impl ChatHost {
-    pub(crate) fn queue_steer(
+    pub fn queue_steer(
         &self,
         session_id: &str,
         message: &SteerMessage,
@@ -1239,7 +1235,7 @@ impl ChatHost {
             .is_some_and(|pending| pending.iter().any(|steer| steer.id == steer_id))
     }
 
-    pub(crate) fn hold_steers(
+    pub fn hold_steers(
         &self,
         session_id: &str,
         steers: Vec<SteerMessage>,
@@ -1300,11 +1296,7 @@ impl ChatHost {
         }
     }
 
-    pub(crate) fn release_steers_except(
-        self: &Arc<Self>,
-        session_id: &str,
-        keep: &HashSet<String>,
-    ) {
+    pub fn release_steers_except(self: &Arc<Self>, session_id: &str, keep: &HashSet<String>) {
         let to_release: Vec<String> = self
             .pending_steers
             .lock()
@@ -1332,7 +1324,7 @@ impl ChatHost {
         }
     }
 
-    pub(crate) fn take_pending_steer(&self, session_id: &str, steer_id: &str) -> bool {
+    pub fn take_pending_steer(&self, session_id: &str, steer_id: &str) -> bool {
         let mut pending = self.pending_steers.lock().unwrap();
         let Some(steers) = pending.get_mut(session_id) else {
             return false;
@@ -1346,14 +1338,14 @@ impl ChatHost {
         taken
     }
 
-    pub(crate) fn requeue_released_steers(self: &Arc<Self>, session_id: &str) {
+    pub fn requeue_released_steers(self: &Arc<Self>, session_id: &str) {
         if let Err(error) = self.refresh_persisted_queue(session_id) {
             eprintln!("orx up: could not queue unread steers in chat {session_id}: {error}");
         }
         self.resume_persisted_queues();
     }
 
-    pub(crate) fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
+    pub fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool {
         let _mutation = self.queue_persistence.lock().unwrap();
         let blocked = Store::open().and_then(|store| {
             let Some(row) = store
@@ -1386,7 +1378,7 @@ impl ChatHost {
     }
 }
 
-pub(crate) fn send_live_steer(
+pub fn send_live_steer(
     host: &Arc<ChatHost>,
     store: &Store,
     session_id: &str,
@@ -1423,7 +1415,7 @@ pub(crate) fn send_live_steer(
 }
 
 impl ChatHost {
-    pub(crate) async fn record_continuation(self: &Arc<Self>, session_id: &str) {
+    pub async fn record_continuation(self: &Arc<Self>, session_id: &str) {
         let Some(mut guard) = TurnGuard::claim(&self.turns, session_id, None).await else {
             return;
         };
@@ -1437,11 +1429,7 @@ impl ChatHost {
         self.record_claimed_continuation(session_id, guard).await;
     }
 
-    pub(crate) async fn record_claimed_continuation(
-        self: &Arc<Self>,
-        session_id: &str,
-        guard: TurnGuard,
-    ) {
+    pub async fn record_claimed_continuation(self: &Arc<Self>, session_id: &str, guard: TurnGuard) {
         let request = SendTurnRequest {
             messages: Vec::new(),
             prepared_input: Some(String::new()),
@@ -1464,7 +1452,7 @@ impl ChatHost {
         }
     }
 
-    pub(crate) async fn start_slot_holder(self: &Arc<Self>, session_id: &str, next: SlotHolder) {
+    pub async fn start_slot_holder(self: &Arc<Self>, session_id: &str, next: SlotHolder) {
         match next {
             SlotHolder::Queue => self.drain_queue(session_id).await,
             SlotHolder::HeldReply => self.record_held_continuation(session_id),
@@ -1472,7 +1460,7 @@ impl ChatHost {
         }
     }
 
-    pub(crate) fn record_held_continuation(self: &Arc<Self>, session_id: &str) {
+    pub fn record_held_continuation(self: &Arc<Self>, session_id: &str) {
         let chat = self.clone();
         let session_id = session_id.to_string();
         tokio::spawn(async move {

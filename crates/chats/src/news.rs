@@ -7,7 +7,7 @@ use super::delegation::{
     question_text, PendingPrompt,
 };
 use super::ORX_MESSAGE_PREFIX;
-use crate::local::chat::{ChatHost, TurnSubmission};
+use crate::{ChatHost, TurnSubmission};
 use agents::api::{OrxDisplay, OrxKind, OrxSource};
 use store::{ReadyChatSubscription, Store, ToldEvent};
 use system::error::Result;
@@ -340,7 +340,7 @@ async fn deliver_session_news(
     deliver_claimed_news(chat, session_id, items, guard).await
 }
 
-pub(crate) async fn deliver_news(
+pub async fn deliver_news(
     chat: &Arc<ChatHost>,
     store: Store,
     data_dir_move_in_progress: Option<&Arc<AtomicBool>>,

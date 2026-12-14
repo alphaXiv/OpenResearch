@@ -4,8 +4,8 @@ use std::sync::{Arc, Weak};
 use async_trait::async_trait;
 use serde_json::Value;
 
-use crate::local::chat::ChatEvent;
-use crate::local::chat::ChatHost;
+use crate::ChatEvent;
+use crate::ChatHost;
 use agents::api::{
     NativeConfiguration, OrxDisplay, PermissionDecision, SessionEvents, UsageEvent, WirePart,
 };
@@ -22,7 +22,7 @@ struct ChatEvents {
     project: Option<LocalProject>,
 }
 
-pub(crate) fn session_events(
+pub fn session_events(
     host: &Arc<ChatHost>,
     session_id: &str,
     harness: &str,
@@ -75,7 +75,7 @@ impl SessionEvents for ChatEvents {
         let project = self.project()?;
         let session_id = self.session_id.clone();
         let (repo, playbook) = tokio::task::spawn_blocking(move || {
-            crate::local::playbook::ensure_playbook(&project, &session_id, skills_dir)
+            crate::playbook::ensure_playbook(&project, &session_id, skills_dir)
         })
         .await
         .map_err(|e| anyhow!("playbook task failed: {e}"))??;
@@ -87,7 +87,7 @@ impl SessionEvents for ChatEvents {
         let project = self.project()?;
         let session_id = self.session_id.clone();
         tokio::task::spawn_blocking(move || {
-            crate::local::playbook::ensure_playbook(&project, &session_id, skills_dir)
+            crate::playbook::ensure_playbook(&project, &session_id, skills_dir)
         })
         .await
         .map_err(|e| anyhow!("playbook task failed: {e}"))?
@@ -342,7 +342,7 @@ impl SessionEvents for ChatEvents {
         let session = store
             .get_chat_session(&self.session_id)?
             .ok_or_else(|| anyhow!("chat {} is gone", self.session_id))?;
-        Ok(crate::local::chat::handoff::position_for(&store, &session)?.switched)
+        Ok(crate::handoff::position_for(&store, &session)?.switched)
     }
 
     fn invocation_models(&self, since: i64) -> Result<Vec<String>> {
@@ -394,7 +394,7 @@ impl ChatEvents {
             store.get_chat_session(&self.session_id),
         ) {
             host.emit(ChatEvent::ChatSession {
-                session: Box::new(crate::local::chat::session_json(&session, busy)),
+                session: Box::new(crate::session_json(&session, busy)),
             });
         }
     }

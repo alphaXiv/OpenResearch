@@ -1,19 +1,19 @@
 use std::collections::HashSet;
 use std::fmt::Write;
 
-use crate::local::chat::attachments::{attachment_path, attachments_dir, stays_in_attachments_dir};
-use crate::local::chat::delegation;
-use crate::local::chat::forks::active_path;
+use crate::attachments::{attachment_path, attachments_dir, stays_in_attachments_dir};
+use crate::delegation;
+use crate::forks::active_path;
 use agents::api::WirePart;
 use store::StoredChatTurn;
 use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::Result;
 use turns::stored_to_wire;
 
-pub(crate) const SWITCH_TOOL: &str = "provider_switch";
+pub const SWITCH_TOOL: &str = "provider_switch";
 const MAX_TOKENS: usize = 24_000;
 
-pub(crate) fn budget(context_window: Option<u64>) -> usize {
+pub fn budget(context_window: Option<u64>) -> usize {
     context_window
         .map(|window| (window / 10) as usize)
         .unwrap_or(MAX_TOKENS)
@@ -47,7 +47,7 @@ fn tool_counts(parts: &[WirePart]) -> usize {
         .sum()
 }
 
-pub(crate) fn snapshot<'a>(
+pub fn snapshot<'a>(
     messages: impl IntoIterator<Item = &'a StoredChatMessage>,
     bytes: usize,
 ) -> String {
@@ -215,13 +215,13 @@ pub(crate) fn snapshot<'a>(
 }
 
 #[derive(Default)]
-pub(crate) struct Position {
+pub struct Position {
     pub since: Option<String>,
     pub context_window: Option<u64>,
     pub switched: bool,
 }
 
-pub(crate) fn position(
+pub fn position(
     session: &StoredChatSession,
     path: &[&StoredChatMessage],
     unconfirmed: &HashSet<String>,
@@ -267,7 +267,7 @@ pub(crate) fn position(
     }
 }
 
-pub(crate) fn position_for(store: &Store, session: &StoredChatSession) -> Result<Position> {
+pub fn position_for(store: &Store, session: &StoredChatSession) -> Result<Position> {
     let Some(leaf) = session.active_leaf_id.as_deref() else {
         return Ok(Position::default());
     };
@@ -281,7 +281,7 @@ pub(crate) fn position_for(store: &Store, session: &StoredChatSession) -> Result
     ))
 }
 
-pub(crate) fn context(
+pub fn context(
     store: &Store,
     session: &StoredChatSession,
     prompt: Option<&str>,
@@ -296,7 +296,7 @@ pub(crate) fn context(
         .unwrap_or_default();
     let seen = since.and_then(|id| path.iter().position(|message| message.id == id));
     let prior = if since.is_none() {
-        crate::local::chat::forks::effective_bootstrap_context(store, session)?
+        crate::forks::effective_bootstrap_context(store, session)?
     } else {
         None
     };
@@ -420,7 +420,7 @@ pub(crate) fn context(
     ))
 }
 
-pub(crate) fn turn_text(
+pub fn turn_text(
     store: &Store,
     session: &StoredChatSession,
     turn: &StoredChatTurn,
@@ -453,7 +453,7 @@ pub(crate) fn turn_text(
     Ok(text)
 }
 
-pub(crate) fn rebase_prepared_attachment_paths(input: &str) -> String {
+pub fn rebase_prepared_attachment_paths(input: &str) -> String {
     let Ok(current_dir) = attachments_dir() else {
         return input.to_string();
     };
@@ -479,7 +479,7 @@ pub(crate) fn rebase_prepared_attachment_paths(input: &str) -> String {
         .join("\n")
 }
 
-pub(crate) fn recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<String> {
+pub fn recovery_snapshot(session_id: &str, current_turn_id: &str) -> Result<String> {
     let store = Store::open()?;
     let session = store
         .get_chat_session(session_id)?

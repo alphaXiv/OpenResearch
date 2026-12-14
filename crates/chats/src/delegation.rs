@@ -1,7 +1,7 @@
 use sha2::{Digest as _, Sha256};
 
 use super::ORX_MESSAGE_PREFIX;
-use crate::local::chat::attachments::{attachment_path, attachments_dir};
+use crate::attachments::{attachment_path, attachments_dir};
 use agents::api::{MessagePhase, OrxKind, OrxSource, WirePart, WirePrompt};
 use agents::model_routes::Route;
 use agents::PermissionMode;
@@ -429,7 +429,7 @@ pub fn transcript(
 ) -> Result<String> {
     let messages = store.list_chat_messages(session_id)?;
     let session = store.get_chat_session(session_id)?;
-    let path = crate::local::chat::forks::active_path(
+    let path = crate::forks::active_path(
         &messages,
         session
             .as_ref()
@@ -452,7 +452,7 @@ pub fn transcript(
     let recent: Vec<String> = selected
         .iter()
         .rev()
-        .map(|message| crate::local::chat::handoff::snapshot([*message], 8 * 1024))
+        .map(|message| crate::handoff::snapshot([*message], 8 * 1024))
         .collect();
     Ok(if recent.is_empty() {
         format!("Chat `{session_id}` has no messages yet.")

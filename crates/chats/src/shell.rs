@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::local::chat::ChatHost;
+use crate::ChatHost;
 use agents::api::{WireMessage, WirePart};
 use store::{Store, StoredChatMessage};
 use system::error::{anyhow, Result};
@@ -13,24 +13,24 @@ use system::process::kill_shell_group;
 use turns::targets::cap_tool_text;
 use turns::{message_event, stored_to_wire};
 
-pub(crate) const USER_SHELL_TOOL: &str = "bash";
+pub const USER_SHELL_TOOL: &str = "bash";
 
-pub(crate) const SHELL_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
-pub(crate) const SHELL_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
-pub(crate) const SHELL_STREAM_BYTES: usize = 64 * 1024;
+pub const SHELL_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+pub const SHELL_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+pub const SHELL_STREAM_BYTES: usize = 64 * 1024;
 
-pub(crate) struct ShellExchange {
-    pub(crate) command: String,
-    pub(crate) cwd: String,
-    pub(crate) exit_code: Option<i64>,
-    pub(crate) signal: Option<i64>,
-    pub(crate) timed_out: bool,
-    pub(crate) output: String,
-    pub(crate) error: String,
+pub struct ShellExchange {
+    pub command: String,
+    pub cwd: String,
+    pub exit_code: Option<i64>,
+    pub signal: Option<i64>,
+    pub timed_out: bool,
+    pub output: String,
+    pub error: String,
 }
 
 impl ShellExchange {
-    pub(crate) fn status(&self) -> String {
+    pub fn status(&self) -> String {
         if self.timed_out {
             "timed out".to_string()
         } else if let Some(code) = self.exit_code {
@@ -43,7 +43,7 @@ impl ShellExchange {
     }
 }
 
-pub(crate) fn shell_exchange(message: &WireMessage) -> Option<ShellExchange> {
+pub fn shell_exchange(message: &WireMessage) -> Option<ShellExchange> {
     if message.role != "user" {
         return None;
     }
@@ -73,10 +73,7 @@ pub(crate) fn shell_exchange(message: &WireMessage) -> Option<ShellExchange> {
     })
 }
 
-pub(crate) fn pending_shell_exchanges(
-    store: &Store,
-    leaf: Option<&str>,
-) -> Result<Vec<ShellExchange>> {
+pub fn pending_shell_exchanges(store: &Store, leaf: Option<&str>) -> Result<Vec<ShellExchange>> {
     let mut exchanges = Vec::new();
     let mut cursor = leaf.map(str::to_string);
     let mut at_leaf = true;
@@ -97,7 +94,7 @@ pub(crate) fn pending_shell_exchanges(
     Ok(exchanges)
 }
 
-pub(crate) fn shell_context(exchanges: &[ShellExchange]) -> Option<String> {
+pub fn shell_context(exchanges: &[ShellExchange]) -> Option<String> {
     if exchanges.is_empty() {
         return None;
     }
@@ -124,9 +121,9 @@ pub(crate) fn shell_context(exchanges: &[ShellExchange]) -> Option<String> {
     Some(context)
 }
 
-pub(crate) type ShellStream = Arc<std::sync::Mutex<Vec<u8>>>;
+pub type ShellStream = Arc<std::sync::Mutex<Vec<u8>>>;
 
-pub(crate) async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(
+pub async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(
     pipe: Option<R>,
     kept: ShellStream,
 ) {
@@ -145,16 +142,14 @@ pub(crate) async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(
     }
 }
 
-pub(crate) fn drain_shell_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
+pub fn drain_shell_stream<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
     pipe: Option<R>,
 ) -> (tokio::task::JoinHandle<()>, ShellStream) {
     let kept = ShellStream::default();
     (tokio::spawn(read_shell_stream(pipe, kept.clone())), kept)
 }
 
-pub(crate) async fn drained(
-    (mut handle, kept): (tokio::task::JoinHandle<()>, ShellStream),
-) -> String {
+pub async fn drained((mut handle, kept): (tokio::task::JoinHandle<()>, ShellStream)) -> String {
     if tokio::time::timeout(SHELL_DRAIN_TIMEOUT, &mut handle)
         .await
         .is_err()
@@ -166,9 +161,9 @@ pub(crate) async fn drained(
 }
 
 #[cfg(windows)]
-pub(crate) const BASH_HINT: &str = " — install Git for Windows to run shell commands.";
+pub const BASH_HINT: &str = " — install Git for Windows to run shell commands.";
 #[cfg(not(windows))]
-pub(crate) const BASH_HINT: &str = "";
+pub const BASH_HINT: &str = "";
 
 impl ChatHost {
     pub async fn run_shell_command(

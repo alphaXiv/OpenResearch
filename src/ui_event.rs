@@ -4,10 +4,10 @@ use serde_json::Value;
 
 use tokio::sync::broadcast;
 
-use crate::local::chat::ChatEvent;
 use crate::local::datadir::{MoveOutcome, MoveProgress};
 use agents::api::{ContextUsage, WireMessage};
 use agents::HarnessAuthState;
+use chats::ChatEvent;
 use turns::TurnEvent;
 
 #[derive(Clone, Debug, Serialize, JsonSchema)]
@@ -40,9 +40,7 @@ pub enum UiEvent {
     #[serde(rename = "chat.runs")]
     ChatRuns {},
     #[serde(rename = "chat.session")]
-    ChatSession {
-        session: crate::local::chat::ChatSessionView,
-    },
+    ChatSession { session: chats::ChatSessionView },
     #[serde(rename = "chat.session.deleted", rename_all = "camelCase")]
     ChatSessionDeleted { session_id: String },
     #[serde(rename = "chat.message", rename_all = "camelCase")]
@@ -62,7 +60,7 @@ pub enum UiEvent {
     #[serde(rename = "chat.queued", rename_all = "camelCase")]
     ChatQueued {
         session_id: String,
-        #[schemars(with = "Vec<crate::local::chat::QueuedItem>")]
+        #[schemars(with = "Vec<chats::QueuedItem>")]
         items: Vec<Value>,
     },
     #[serde(rename = "chat.branch", rename_all = "camelCase")]
@@ -73,7 +71,7 @@ pub enum UiEvent {
     #[serde(rename = "chat.report", rename_all = "camelCase")]
     ChatReport {
         session_id: String,
-        report: Option<crate::local::chat::report::ReportView>,
+        report: Option<chats::report::ReportView>,
     },
     #[serde(rename = "chat.sidebar")]
     ChatSidebar {

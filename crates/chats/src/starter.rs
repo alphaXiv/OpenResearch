@@ -80,7 +80,7 @@ impl Agent {
                 .is_none_or(|model| model.trim().is_empty())
     }
 
-    pub(crate) fn effective_model(&self) -> Option<&str> {
+    pub fn effective_model(&self) -> Option<&str> {
         let honours =
             agents::chat_harness(&self.harness).is_some_and(|h| h.one_shot_honours_model());
         honours.then_some(self.model.as_deref()).flatten()
@@ -251,7 +251,7 @@ async fn generate_uncached(
     parse_prompts(&raw)
 }
 
-pub(crate) fn preferred_agent() -> Option<Agent> {
+pub fn preferred_agent() -> Option<Agent> {
     store::Store::open()
         .and_then(|store| store.ui_state())
         .ok()
@@ -264,7 +264,7 @@ pub(crate) fn preferred_agent() -> Option<Agent> {
         .filter(|agent| agents::is_chat_harness(&agent.harness))
 }
 
-pub(crate) async fn resolve_agent(selection: Option<Agent>) -> Option<Agent> {
+pub async fn resolve_agent(selection: Option<Agent>) -> Option<Agent> {
     if let Some(agent) = selection {
         return (agents::is_chat_harness(&agent.harness)
             && agent.model.as_deref().is_some_and(agents::concrete_model))
@@ -351,7 +351,7 @@ fn fingerprint(brief: &str, locale: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
-pub(super) const SYSTEM_PROMPT: &str = "You help a researcher start work in an AI research \
+pub const SYSTEM_PROMPT: &str = "You help a researcher start work in an AI research \
 workspace where a coding agent runs experiments for them. You reply with JSON only.";
 
 fn output_rules(locale: &str) -> String {

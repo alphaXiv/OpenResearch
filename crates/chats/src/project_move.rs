@@ -2,8 +2,8 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use super::ORX_MESSAGE_PREFIX;
-use crate::local::chat::ChatEvent;
-use crate::local::chat::{session_json, ChatHost};
+use crate::ChatEvent;
+use crate::{session_json, ChatHost};
 use agents::api::{OrxDisplay, OrxKind, OrxSource};
 use store::{LocalProject, Store};
 use system::error::{anyhow, Result};

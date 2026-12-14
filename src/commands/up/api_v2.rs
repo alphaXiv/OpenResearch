@@ -42,7 +42,7 @@ pub(crate) struct Api {
     engine: Arc<Engine>,
     commands: Arc<dyn Commands>,
     admit: Admit,
-    chat: Arc<crate::local::chat::ChatHost>,
+    chat: Arc<chats::ChatHost>,
     data_dir: PathBuf,
     store: Mutex<Store>,
     clients: AtomicUsize,
@@ -55,7 +55,7 @@ impl Api {
         engine: Arc<Engine>,
         commands: Arc<dyn Commands>,
         admit: Admit,
-        chat: Arc<crate::local::chat::ChatHost>,
+        chat: Arc<chats::ChatHost>,
         data_dir: PathBuf,
     ) -> Result<Self> {
         let store = Mutex::new(Store::open_at(data_dir.clone())?);
@@ -133,7 +133,7 @@ impl Api {
         let chat = args.chat_session_id.clone();
         let id = self.commands.run(args, admission).await.map_err(warned)?;
         if let Some(chat) = chat {
-            if let Err(error) = crate::local::chat::report::after_turn(&self.store(), &chat) {
+            if let Err(error) = chats::report::after_turn(&self.store(), &chat) {
                 eprintln!("orx up: report: marking chat {chat}'s launch of run {id}: {error:#}");
             }
         }
@@ -922,7 +922,7 @@ impl Command for Milestone {
         SessionPath { id }: SessionPath,
         request: MilestoneRequest,
     ) -> ApiResult<MilestoneNoted> {
-        use crate::local::chat::report;
+        use chats::report;
         let api = installed()?;
         let note = request
             .note

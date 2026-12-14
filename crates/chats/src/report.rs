@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::local::chat::ChatEvent;
-use crate::local::chat::ChatHost;
+use crate::ChatEvent;
+use crate::ChatHost;
 use agents::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
 use runs::watch::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use store::LocalExperiment;
@@ -18,7 +18,7 @@ const ROW_CHARS: usize = 100;
 const HEADING_PX: usize = 36;
 const FIGURE_PX: usize = 205;
 const OPEN_AFTER_S: u64 = 60;
-pub(crate) const MAX_NOTE: usize = 500;
+pub const MAX_NOTE: usize = 500;
 const WRITE_TIMEOUT: Duration = Duration::from_secs(120);
 const REPORT_BYTES: usize = 16 * 1024;
 const CONVERSATION_BYTES: usize = 16 * 1024;
@@ -120,7 +120,7 @@ fn unreported(store: &Store, chat: &StoredChatSession) -> Result<Option<String>>
 }
 
 #[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
-pub(crate) struct ReportError {
+pub struct ReportError {
     message: String,
     #[schemars(schema_with = "system::schema::nullable::<i64>")]
     at: Option<i64>,
@@ -128,7 +128,7 @@ pub(crate) struct ReportError {
 
 #[derive(Clone, Debug, serde::Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ReportView {
+pub struct ReportView {
     #[schemars(schema_with = "system::schema::nullable::<String>")]
     body: Option<String>,
     #[schemars(schema_with = "system::schema::nullable::<i64>")]
@@ -144,7 +144,7 @@ pub(crate) struct ReportView {
     needs_model: Option<runs::watch::NeedsModel>,
 }
 
-pub(crate) fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
+pub fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView>> {
     let Some(report) = store.chat_report(chat)? else {
         return Ok(None);
     };
@@ -169,11 +169,7 @@ pub(crate) fn report_json(store: &Store, chat: &str) -> Result<Option<ReportView
     }))
 }
 
-pub(crate) fn picked_model(
-    host: &ChatHost,
-    store: &Store,
-    chat: &str,
-) -> Result<Option<ReportView>> {
+pub fn picked_model(host: &ChatHost, store: &Store, chat: &str) -> Result<Option<ReportView>> {
     store.chat_report_due(chat, None, system::now_ms())?;
     wake().notify_one();
     emit(host, chat);
@@ -190,17 +186,13 @@ fn emit(host: &ChatHost, chat: &str) {
     }
 }
 
-pub(crate) fn after_turn(store: &Store, chat: &str) -> Result<()> {
+pub fn after_turn(store: &Store, chat: &str) -> Result<()> {
     store.chat_report_due_after_turn(chat, system::now_ms())?;
     wake().notify_one();
     Ok(())
 }
 
-pub(crate) fn on_swarm_activity(
-    host: &ChatHost,
-    store: &Store,
-    root_session_id: &str,
-) -> Result<()> {
+pub fn on_swarm_activity(host: &ChatHost, store: &Store, root_session_id: &str) -> Result<()> {
     let Some(chat) = store.get_chat_session(root_session_id)? else {
         return Ok(());
     };
@@ -224,12 +216,12 @@ pub(crate) fn on_swarm_activity(
 }
 
 #[derive(Debug)]
-pub(crate) enum Milestone {
+pub enum Milestone {
     Noted,
     Skipped(String),
 }
 
-pub(crate) fn milestone(store: &Store, chat: &StoredChatSession, note: &str) -> Result<Milestone> {
+pub fn milestone(store: &Store, chat: &StoredChatSession, note: &str) -> Result<Milestone> {
     if let Some(why) = refusal(store, chat)? {
         return Ok(Milestone::Skipped(why));
     }
@@ -253,7 +245,7 @@ fn refusal(store: &Store, chat: &StoredChatSession) -> Result<Option<String>> {
     Ok((!store.ui_state()?.run_watching).then(|| WATCHING_OFF.into()))
 }
 
-pub(crate) fn retry(
+pub fn retry(
     host: &ChatHost,
     store: &Store,
     chat: &StoredChatSession,
@@ -276,7 +268,7 @@ pub(crate) fn retry(
     report_json(store, &chat.id).map(Ok)
 }
 
-pub(crate) fn set_enabled(
+pub fn set_enabled(
     host: &ChatHost,
     store: &Store,
     chat: &StoredChatSession,
@@ -293,7 +285,7 @@ pub(crate) fn set_enabled(
     report_json(store, &chat.id).map(Ok)
 }
 
-pub(crate) fn mark_read(
+pub fn mark_read(
     host: &ChatHost,
     store: &Store,
     chat: &str,
@@ -320,10 +312,7 @@ fn turn_ready(store: &Store, chat: &str, report: &ChatReport) -> Result<Option<i
     })
 }
 
-pub(crate) async fn keep_reporting(
-    host: Arc<ChatHost>,
-    mut stop: tokio::sync::watch::Receiver<()>,
-) {
+pub async fn keep_reporting(host: Arc<ChatHost>, mut stop: tokio::sync::watch::Receiver<()>) {
     let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
@@ -819,8 +808,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
         )
     } else {
         let messages = store.list_chat_messages(&chat.id)?;
-        let path =
-            crate::local::chat::forks::active_path(&messages, chat.active_leaf_id.as_deref());
+        let path = crate::forks::active_path(&messages, chat.active_leaf_id.as_deref());
         let last = path.last().map(|message| message.id.clone());
         let fresh: Vec<_> = path
             .into_iter()
@@ -835,7 +823,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                 message
             })
             .collect();
-        let conversation = crate::local::chat::handoff::snapshot(&fresh, CONVERSATION_BYTES);
+        let conversation = crate::handoff::snapshot(&fresh, CONVERSATION_BYTES);
         let mut notices: Vec<Value> = store
             .chat_report_notices(&chat.id, since, NOTICES)?
             .iter()

@@ -171,7 +171,7 @@ fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {
             }
             _ => continue,
         };
-        let message = crate::local::chat::queue::legacy_opening_message(
+        let message = chats::queue::legacy_opening_message(
             &session_id,
             prompt,
             requested_at,

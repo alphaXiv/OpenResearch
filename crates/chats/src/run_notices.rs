@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use tokio::sync::broadcast;
 
-use crate::local::chat::{
+use crate::{
     is_client_turn_conflict, turn_request_hash, AnnotatedText, ChatHost, RecoveryOverrides,
     SendTurnRequest, TranscriptDisplay, TurnAdmission, TurnAttachments, TurnSubmission,
 };
@@ -16,7 +16,7 @@ use turns::slot::{TurnGuard, TurnState};
 use turns::TurnEvent;
 
 #[derive(Debug)]
-pub(crate) struct PermanentRunNoticeError(String);
+pub struct PermanentRunNoticeError(String);
 
 impl std::fmt::Display for PermanentRunNoticeError {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -26,7 +26,7 @@ impl std::fmt::Display for PermanentRunNoticeError {
 
 impl std::error::Error for PermanentRunNoticeError {}
 
-pub(crate) async fn send_run_notice_batch(
+pub async fn send_run_notice_batch(
     chat: &Arc<ChatHost>,
     session_id: &str,
     notices: &[store::RunNotice],
@@ -99,7 +99,7 @@ pub(crate) async fn send_run_notice_batch(
     result
 }
 
-pub(crate) fn run_notice_request(
+pub fn run_notice_request(
     store: &Store,
     notices: &[store::RunNotice],
     guard: TurnGuard,
@@ -184,7 +184,7 @@ pub(crate) fn run_notice_request(
     Ok(request)
 }
 
-pub(crate) async fn deliver_run_notice_batch(
+pub async fn deliver_run_notice_batch(
     chat: &Arc<ChatHost>,
     session_id: &str,
     notices: &[store::RunNotice],
@@ -195,7 +195,7 @@ pub(crate) async fn deliver_run_notice_batch(
     let store = Store::open()?;
     match result {
         Ok(submission @ (TurnSubmission::Started(_) | TurnSubmission::Existing(_))) => {
-            if let Err(error) = crate::local::chat::report::after_turn(&store, session_id) {
+            if let Err(error) = crate::report::after_turn(&store, session_id) {
                 eprintln!("orx up: report: marking chat {session_id}'s results: {error:#}");
             }
             if let Some(turn) =
@@ -261,7 +261,7 @@ pub(crate) async fn deliver_run_notice_batch(
     }
 }
 
-pub(crate) async fn process_run_notices(
+pub async fn process_run_notices(
     chat: &Arc<ChatHost>,
     store: Store,
     data_dir_move_in_progress: &Arc<std::sync::atomic::AtomicBool>,
@@ -273,7 +273,7 @@ pub(crate) async fn process_run_notices(
     store.expire_run_notice_batches(now_ms())?;
     store.retire_unadmitted_flag_wakes(now_ms())?;
     for run in store.retire_unconfirmed_flag_wakes(None, now_ms())? {
-        crate::local::chat::hooks::hooks().flag_changed(run);
+        crate::hooks::hooks().flag_changed(run);
     }
     if let Err(error) = runs::flags::follow_up_flags(&store, now_ms()) {
         eprintln!("orx up: run notices: following up flags: {error:#}");

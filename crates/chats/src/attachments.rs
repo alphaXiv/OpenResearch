@@ -27,7 +27,7 @@ pub fn attachments_dir() -> Result<std::path::PathBuf> {
     Ok(dir)
 }
 
-pub(crate) fn attachment_ext(media_type: &str, original: Option<&str>) -> String {
+pub fn attachment_ext(media_type: &str, original: Option<&str>) -> String {
     let canonical = match media_type {
         "image/png" => "png",
         "image/jpeg" => "jpg",
@@ -50,17 +50,17 @@ pub(crate) fn attachment_ext(media_type: &str, original: Option<&str>) -> String
     canonical.into()
 }
 
-pub(crate) fn without_attachment_tokens(text: &str) -> std::borrow::Cow<'_, str> {
+pub fn without_attachment_tokens(text: &str) -> std::borrow::Cow<'_, str> {
     static TOKEN: std::sync::LazyLock<regex::Regex> =
         std::sync::LazyLock::new(|| regex::Regex::new(r"\[(?:Image|PDF|File) #\d+\] ?").unwrap());
     TOKEN.replace_all(text, "")
 }
 
-pub(crate) fn basename(name: &str) -> &str {
+pub fn basename(name: &str) -> &str {
     name.rsplit(['/', '\\']).next().unwrap_or(name)
 }
 
-pub(crate) fn is_picture_ext(ext: &str) -> bool {
+pub fn is_picture_ext(ext: &str) -> bool {
     matches!(ext, "png" | "jpg" | "gif" | "webp")
 }
 
@@ -68,7 +68,7 @@ pub(crate) fn is_picture_ext(ext: &str) -> bool {
 /// server-minted attachment file name — ASCII alnum / `-` / `_` only (the set
 /// the attachment route allows), no dots in the stem so the result can never
 /// contain a `..` traversal sequence.
-pub(crate) fn safe_attachment_name(original: Option<&str>, ext: &str) -> String {
+pub fn safe_attachment_name(original: Option<&str>, ext: &str) -> String {
     let base = original
         .map(basename)
         .and_then(|b| b.rsplit_once('.').map(|(stem, _)| stem).or(Some(b)))
@@ -102,9 +102,9 @@ pub(crate) fn safe_attachment_name(original: Option<&str>, ext: &str) -> String 
     }
 }
 
-pub(crate) const ATTACHMENT_ID_LEN: usize = 12;
+pub const ATTACHMENT_ID_LEN: usize = 12;
 
-pub(crate) fn stays_in_attachments_dir(name: &str) -> bool {
+pub fn stays_in_attachments_dir(name: &str) -> bool {
     let parts: Vec<&str> = name.split('/').collect();
     parts.len() <= 2
         && parts.iter().all(|part| {
@@ -116,7 +116,7 @@ pub(crate) fn stays_in_attachments_dir(name: &str) -> bool {
         })
 }
 
-pub(crate) fn is_attachment_name(name: &str) -> bool {
+pub fn is_attachment_name(name: &str) -> bool {
     if !stays_in_attachments_dir(name) {
         return false;
     }
@@ -126,13 +126,13 @@ pub(crate) fn is_attachment_name(name: &str) -> bool {
     }
 }
 
-pub(crate) fn attachment_path(dir: &std::path::Path, file_name: &str) -> std::path::PathBuf {
+pub fn attachment_path(dir: &std::path::Path, file_name: &str) -> std::path::PathBuf {
     file_name
         .split('/')
         .fold(dir.to_path_buf(), |path, part| path.join(part))
 }
 
-pub(crate) fn save_images(images: &[ImageAttachment]) -> Result<Vec<SavedAttachment>> {
+pub fn save_images(images: &[ImageAttachment]) -> Result<Vec<SavedAttachment>> {
     if images.is_empty() {
         return Ok(Vec::new());
     }

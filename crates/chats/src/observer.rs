@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use crate::local::chat::settings::stamp_turn_revisions;
-use crate::local::chat::{handoff, session_json_with, ChatHost};
+use crate::settings::stamp_turn_revisions;
+use crate::{handoff, session_json_with, ChatHost};
 use agents::api::{SessionEvents, SteerMessage};
 use store::{LocalProject, Store, StoredChatSession, StoredChatTurn};
 use system::error::Result;
@@ -139,7 +139,7 @@ impl TurnObserver for ChatHost {
         harness: &str,
         project: Option<LocalProject>,
     ) -> Arc<dyn SessionEvents> {
-        crate::local::chat::events::session_events(&self, session_id, harness, project)
+        crate::events::session_events(&self, session_id, harness, project)
     }
 
     fn session_json(
@@ -147,7 +147,7 @@ impl TurnObserver for ChatHost {
         store: Option<&Store>,
         session: &StoredChatSession,
         busy: bool,
-    ) -> crate::local::chat::ChatSessionView {
+    ) -> crate::ChatSessionView {
         session_json_with(store, session, busy)
     }
 

@@ -3,10 +3,10 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::local::chat::attachments::ImageAttachment;
-use crate::local::chat::forks::{active_path, fork_point, forks_at_message};
-use crate::local::chat::queue::{new_queued_id, QueuedMessage};
-use crate::local::chat::{
+use crate::attachments::ImageAttachment;
+use crate::forks::{active_path, fork_point, forks_at_message};
+use crate::queue::{new_queued_id, QueuedMessage};
+use crate::{
     client_turn_conflict, handoff, message_request_hash, message_transcript, ChatHost,
     SendMessageResult,
 };
@@ -19,12 +19,12 @@ use turns::interrupt::StopMode;
 use turns::slot::{TurnGuard, TurnState};
 use turns::{message_event, sink, stored_to_wire};
 
-pub(crate) fn fresh_branches(session: &StoredChatSession) -> bool {
+pub fn fresh_branches(session: &StoredChatSession) -> bool {
     sink::session_harness(&session.harness, &session.id)
         .is_some_and(|harness| harness.fresh_branches())
 }
 
-pub(crate) fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
+pub fn refuse_acp_switch(store: &Store, session_id: &str, harness: &str) -> Result<()> {
     if harness.starts_with("acp:")
         && store
             .acp_session_state(session_id)?
@@ -76,7 +76,7 @@ impl ChatHost {
         Ok(session)
     }
 
-    pub(crate) async fn switch_agent(
+    pub async fn switch_agent(
         self: &Arc<Self>,
         session: StoredChatSession,
         mut agent: store::StoredAgentSelection,
@@ -277,7 +277,7 @@ impl ChatHost {
         })
     }
 
-    pub(crate) async fn take_over_agent(
+    pub async fn take_over_agent(
         self: &Arc<Self>,
         session_id: &str,
         item_id: &str,

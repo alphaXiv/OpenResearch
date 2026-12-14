@@ -2,8 +2,8 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::local::chat::instructions;
 use crate::InstructionsCommand;
+use chats::instructions;
 use system::error::{anyhow, bail, Result};
 
 pub async fn run(args: crate::InstructionsArgs) -> Result<()> {

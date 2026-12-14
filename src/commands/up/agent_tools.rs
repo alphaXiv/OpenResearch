@@ -9,10 +9,10 @@ use serde_json::{json, Value};
 
 use super::command::{self, Agent, Command, Cx};
 use super::{harnesses_payload, reject_if_moving, ApiError, ApiResult, AppState, HarnessQuery};
-use crate::local::chat::{delegation, env_request, news};
 use agents::api::ORX_MESSAGE_PREFIX;
 use agents::api::{OrxDisplay, OrxKind, OrxSource, PromptAnswer};
 use agents::model_routes;
+use chats::{delegation, env_request, news};
 use store::search::SearchRequest;
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Result};
@@ -633,7 +633,7 @@ tool!(
     "swarm_read",
     MEMBERS,
     MemberSwarmReadArgs,
-    |cx, args| crate::local::swarm::mcp_swarm_read(&cx.agent()?.id, &bridged(&args)?)?
+    |cx, args| chats::swarm::mcp_swarm_read(&cx.agent()?.id, &bridged(&args)?)?
 );
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -657,7 +657,7 @@ tool!(
     MEMBERS,
     SwarmPostArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_post(
+        chats::swarm::mcp_swarm_post(
             &cx.state.chat,
             &cx.state.swarm_coordinator,
             &cx.agent()?.id,
@@ -683,7 +683,7 @@ tool!(
     MEMBERS,
     SwarmReplyArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_reply(
+        chats::swarm::mcp_swarm_reply(
             &cx.state.chat,
             &cx.state.swarm_coordinator,
             &cx.agent()?.id,
@@ -708,7 +708,7 @@ tool!(
     MEMBERS,
     SwarmStatusArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_status(&cx.state.chat, &cx.agent()?.id, &bridged(&args)?)?
+        chats::swarm::mcp_swarm_status(&cx.state.chat, &cx.agent()?.id, &bridged(&args)?)?
     }
 );
 
@@ -726,8 +726,7 @@ tool!(
     MEMBERS,
     MemberSwarmWhoArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_who(&cx.state.chat, &cx.agent()?.id, &bridged(&args)?)
-            .await?
+        chats::swarm::mcp_swarm_who(&cx.state.chat, &cx.agent()?.id, &bridged(&args)?).await?
     }
 );
 
@@ -774,7 +773,7 @@ tool!(
     MEMBERS,
     MemberSwarmAskArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_ask(
+        chats::swarm::mcp_swarm_ask(
             &cx.state.chat,
             &cx.state.swarm_coordinator,
             &cx.agent()?.id,
@@ -802,7 +801,7 @@ tool!(
     MEMBERS,
     MemberQuestionDedupeArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_question_dedupe(
+        chats::swarm::mcp_swarm_question_dedupe(
             &cx.state.chat,
             &cx.state.swarm_coordinator,
             &cx.agent()?.id,
@@ -833,7 +832,7 @@ tool!(
     "swarm_read",
     COMPANIONS,
     CompanionSwarmReadArgs,
-    |cx, args| crate::local::swarm::mcp_swarm_read(&cx.agent()?.id, &bridged(&args)?)?
+    |cx, args| chats::swarm::mcp_swarm_read(&cx.agent()?.id, &bridged(&args)?)?
 );
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -850,8 +849,7 @@ tool!(
     COMPANIONS,
     CompanionSwarmWhoArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_who(&cx.state.chat, &cx.agent()?.id, &bridged(&args)?)
-            .await?
+        chats::swarm::mcp_swarm_who(&cx.state.chat, &cx.agent()?.id, &bridged(&args)?).await?
     }
 );
 
@@ -884,7 +882,7 @@ tool!(
     COMPANIONS,
     SwarmSteerArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_steer(
+        chats::swarm::mcp_swarm_steer(
             &cx.state.chat,
             &cx.state.swarm_coordinator,
             &cx.agent()?.id,
@@ -894,7 +892,7 @@ tool!(
 );
 
 #[derive(Deserialize, JsonSchema)]
-#[schemars(description = format!("Move an agent whose provider stopped working to a model on another of this swarm's providers, or move it back once orx posts that its provider works again. Only works when the user allowed model swaps at swarm start. {}", crate::local::swarm::SWAP_RULES))]
+#[schemars(description = format!("Move an agent whose provider stopped working to a model on another of this swarm's providers, or move it back once orx posts that its provider works again. Only works when the user allowed model swaps at swarm start. {}", chats::swarm::SWAP_RULES))]
 pub(super) struct SwarmSwapModelArgs {
     #[schemars(description = "The agent's @handle.")]
     member: String,
@@ -960,7 +958,7 @@ tool!(
     COMPANIONS,
     CompanionSwarmAskArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_ask(
+        chats::swarm::mcp_swarm_ask(
             &cx.state.chat,
             &cx.state.swarm_coordinator,
             &cx.agent()?.id,
@@ -989,11 +987,7 @@ tool!(
     CREW,
     QuestionDismissArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_question_dismiss(
-            &cx.state.chat,
-            &cx.agent()?.id,
-            &bridged(&args)?,
-        )?
+        chats::swarm::mcp_swarm_question_dismiss(&cx.state.chat, &cx.agent()?.id, &bridged(&args)?)?
     }
 );
 
@@ -1014,7 +1008,7 @@ tool!(
     "swarm_questions",
     MEMBERS,
     MemberSwarmQuestionsArgs,
-    |cx, args| crate::local::swarm::mcp_swarm_questions(&cx.agent()?.id, &bridged(&args)?)?
+    |cx, args| chats::swarm::mcp_swarm_questions(&cx.agent()?.id, &bridged(&args)?)?
 );
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -1036,7 +1030,7 @@ tool!(
     "swarm_questions",
     COMPANIONS,
     CompanionSwarmQuestionsArgs,
-    |cx, args| crate::local::swarm::mcp_swarm_questions(&cx.agent()?.id, &bridged(&args)?)?
+    |cx, args| chats::swarm::mcp_swarm_questions(&cx.agent()?.id, &bridged(&args)?)?
 );
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -1085,7 +1079,7 @@ tool!(
     COMPANIONS,
     TriageQuestionArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_triage_question(
+        chats::swarm::mcp_swarm_triage_question(
             &cx.state.chat,
             &cx.state.swarm_coordinator,
             &cx.agent()?.id,
@@ -1111,7 +1105,7 @@ tool!(
     COMPANIONS,
     CompanionQuestionDedupeArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_question_dedupe(
+        chats::swarm::mcp_swarm_question_dedupe(
             &cx.state.chat,
             &cx.state.swarm_coordinator,
             &cx.agent()?.id,
@@ -1147,7 +1141,7 @@ tool!(
     "swarm_read",
     OBSERVERS,
     ObserverSwarmReadArgs,
-    |cx, args| crate::local::swarm::mcp_swarm_read(&cx.agent()?.id, &bridged(&args)?)?
+    |cx, args| chats::swarm::mcp_swarm_read(&cx.agent()?.id, &bridged(&args)?)?
 );
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -1170,8 +1164,7 @@ tool!(
     OBSERVERS,
     ObserverSwarmWhoArgs,
     |cx, args| {
-        crate::local::swarm::mcp_swarm_who(&cx.state.chat, &cx.agent()?.id, &bridged(&args)?)
-            .await?
+        chats::swarm::mcp_swarm_who(&cx.state.chat, &cx.agent()?.id, &bridged(&args)?).await?
     }
 );
 
@@ -1195,7 +1188,7 @@ tool!(
     "swarm_questions",
     OBSERVERS,
     ObserverSwarmQuestionsArgs,
-    |cx, args| crate::local::swarm::mcp_swarm_questions(&cx.agent()?.id, &bridged(&args)?)?
+    |cx, args| chats::swarm::mcp_swarm_questions(&cx.agent()?.id, &bridged(&args)?)?
 );
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -1564,7 +1557,7 @@ fn swarm_route_effort(
             Ok(Some(effort.to_string()))
         }
         None => Ok(
-            crate::local::swarm::default_swarm_effort(&route.model).filter(|default| {
+            chats::swarm::default_swarm_effort(&route.model).filter(|default| {
                 route.efforts.is_empty() || route.efforts.iter().any(|e| e == default)
             }),
         ),
@@ -1592,8 +1585,7 @@ async fn swarm_swap_model(
         harness: route.harness.clone(),
         profile: route.profile.clone(),
     };
-    let (swarm, member) =
-        crate::local::swarm::check_director_swap(&caller.id, member_name, &target)?;
+    let (swarm, member) = chats::swarm::check_director_swap(&caller.id, member_name, &target)?;
     let agent = store::StoredAgentSelection {
         profile: route.profile.clone(),
         harness: route.harness.clone(),
@@ -1603,13 +1595,13 @@ async fn swarm_swap_model(
         reasoning_level: swarm_route_effort(&route, trimmed(&args.effort))?,
     };
 
-    let waits = crate::local::swarm::switch_member_agent(
+    let waits = chats::swarm::switch_member_agent(
         &state.chat,
         &state.swarm_coordinator,
         &swarm.id,
         &member.id,
         agent,
-        crate::local::swarm::SwapBy::Director { reason },
+        chats::swarm::SwapBy::Director { reason },
     )
     .await?;
     Ok(if waits {
@@ -1630,7 +1622,7 @@ async fn propose_swarm(
     caller: &StoredChatSession,
     args: &Value,
 ) -> Result<String> {
-    let existing = crate::local::swarm::open_swarm_proposal(&state.chat, &caller.id)?;
+    let existing = chats::swarm::open_swarm_proposal(&state.chat, &caller.id)?;
     let obj = args.as_object();
 
     let goal = match optional_text(args, "goal") {
@@ -1776,7 +1768,7 @@ async fn propose_swarm(
             total_count = total_count.saturating_add(count);
             let effort = swarm_route_effort(&route, optional_text(item, "effort"))?;
             let role = optional_text(item, "role").map(str::to_string);
-            resolved.push(crate::local::swarm::SwarmProposedAgent {
+            resolved.push(chats::swarm::SwarmProposedAgent {
                 harness: route.harness,
                 profile_id: route.profile,
                 model: route.model,
@@ -1793,10 +1785,10 @@ async fn propose_swarm(
         existing.map(|p| p.agents).unwrap_or_default()
     };
 
-    crate::local::swarm::propose_swarm_setup(
+    chats::swarm::propose_swarm_setup(
         &state.chat,
         &caller.id,
-        crate::local::swarm::SwarmSetupProposal {
+        chats::swarm::SwarmSetupProposal {
             title,
             goal,
             kickoff_notes,

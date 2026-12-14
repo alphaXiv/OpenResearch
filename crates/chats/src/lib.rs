@@ -1,20 +1,23 @@
-pub(crate) mod attachments;
+pub mod attachments;
 pub mod delegation;
 pub mod env_request;
-pub(crate) mod events;
-pub(crate) mod forks;
-pub(crate) mod handoff;
+pub mod events;
+pub mod forks;
+pub mod handoff;
 pub mod hooks;
 pub mod instructions;
 pub mod news;
-pub(crate) mod observer;
+pub mod observer;
+pub mod playbook;
 pub mod project_move;
-pub(crate) mod queue;
-pub(crate) mod report;
-pub(crate) mod run_notices;
-pub(crate) mod settings;
-pub(crate) mod shell;
-pub(crate) mod switch;
+pub mod queue;
+pub mod report;
+pub mod run_notices;
+pub mod settings;
+pub mod shell;
+pub mod starter;
+pub mod swarm;
+pub mod switch;
 mod usage_hold;
 mod view;
 pub use turns::view::{ChatSessionView, DelegateLink, PendingProject};
@@ -29,17 +32,15 @@ use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{watch, Mutex};
 
-use crate::local::chat::attachments::{
+use crate::attachments::{
     is_picture_ext, save_images, without_attachment_tokens, ImageAttachment, SavedAttachment,
 };
-use crate::local::chat::handoff::rebase_prepared_attachment_paths;
-use crate::local::chat::queue::{
+use crate::handoff::rebase_prepared_attachment_paths;
+use crate::queue::{
     new_queued_id, send_live_steer, PendingClientTurn, PendingClientTurnGuard, QueuedMessage,
 };
-use crate::local::chat::settings::{
-    resolve_permission_change, resolve_plan_change, stamp_turn_revisions,
-};
-use crate::local::chat::shell::{pending_shell_exchanges, shell_context};
+use crate::settings::{resolve_permission_change, resolve_plan_change, stamp_turn_revisions};
+use crate::shell::{pending_shell_exchanges, shell_context};
 use agents::api::with_selected_chat_context;
 use agents::api::{
     DeliveryState, EndReason, OrxDisplay, OrxKind, OrxSource, PromptAnswer, SteerMessage,
@@ -287,11 +288,7 @@ fn native_harness(
         .map(|harness| (harness, state.configuration)))
 }
 
-pub(crate) fn project_model(
-    view: &mut ChatSessionView,
-    session: &StoredChatSession,
-    catalog: &Value,
-) {
+pub fn project_model(view: &mut ChatSessionView, session: &StoredChatSession, catalog: &Value) {
     if view.model.as_deref().is_some_and(agents::concrete_model) {
         return;
     }
@@ -374,53 +371,53 @@ impl From<TurnEvent> for ChatEvent {
 }
 
 pub struct ChatHost {
-    pub(crate) turns: Arc<Turns>,
+    pub turns: Arc<Turns>,
     forward: Arc<dyn Fn(ChatEvent) + Send + Sync>,
-    pub(crate) harnesses: Arc<Mutex<Option<(std::time::Instant, Value)>>>,
-    pub(crate) recovery_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    pub(crate) submission_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
-    pub(crate) plan_changes: std::sync::Mutex<HashMap<String, (u64, bool)>>,
-    pub(crate) permission_changes: std::sync::Mutex<HashMap<String, (u64, String)>>,
-    pub(crate) queued: std::sync::Mutex<HashMap<String, VecDeque<QueuedMessage>>>,
-    pub(crate) queue_persistence: std::sync::Mutex<()>,
-    pub(crate) pending_client_turns: std::sync::Mutex<HashMap<(String, String), PendingClientTurn>>,
-    pub(crate) queue_dispatch_suppressed: std::sync::Mutex<HashSet<String>>,
-    pub(crate) project_moves_waiting: std::sync::atomic::AtomicBool,
-    pub(crate) project_change: std::sync::OnceLock<project_move::ProjectChangeGuard>,
-    pub(crate) session_teardown: std::sync::OnceLock<SessionTeardown>,
-    pub(crate) queue_dispatch_cancelled: std::sync::Mutex<HashSet<String>>,
-    pub(crate) pending_steers: std::sync::Mutex<HashMap<String, Vec<SteerMessage>>>,
-    pub(crate) last_steered_at: std::sync::Mutex<HashMap<String, i64>>,
-    pub(crate) queue_dispatch_in_flight: std::sync::Mutex<HashMap<String, String>>,
+    pub harnesses: Arc<Mutex<Option<(std::time::Instant, Value)>>>,
+    pub recovery_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    pub submission_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    pub plan_changes: std::sync::Mutex<HashMap<String, (u64, bool)>>,
+    pub permission_changes: std::sync::Mutex<HashMap<String, (u64, String)>>,
+    pub queued: std::sync::Mutex<HashMap<String, VecDeque<QueuedMessage>>>,
+    pub queue_persistence: std::sync::Mutex<()>,
+    pub pending_client_turns: std::sync::Mutex<HashMap<(String, String), PendingClientTurn>>,
+    pub queue_dispatch_suppressed: std::sync::Mutex<HashSet<String>>,
+    pub project_moves_waiting: std::sync::atomic::AtomicBool,
+    pub project_change: std::sync::OnceLock<project_move::ProjectChangeGuard>,
+    pub session_teardown: std::sync::OnceLock<SessionTeardown>,
+    pub queue_dispatch_cancelled: std::sync::Mutex<HashSet<String>>,
+    pub pending_steers: std::sync::Mutex<HashMap<String, Vec<SteerMessage>>>,
+    pub last_steered_at: std::sync::Mutex<HashMap<String, i64>>,
+    pub queue_dispatch_in_flight: std::sync::Mutex<HashMap<String, String>>,
 }
 
 #[derive(Clone)]
-pub(crate) struct AnnotatedText {
-    pub(crate) text: String,
-    pub(crate) annotations: Vec<TextAnnotation>,
+pub struct AnnotatedText {
+    pub text: String,
+    pub annotations: Vec<TextAnnotation>,
 }
 
-pub(crate) struct TranscriptDisplay {
-    pub(crate) text: Option<String>,
-    pub(crate) annotations: Option<Vec<TextAnnotation>>,
-    pub(crate) orx: Vec<OrxDisplay>,
-    pub(crate) record_user_message: bool,
+pub struct TranscriptDisplay {
+    pub text: Option<String>,
+    pub annotations: Option<Vec<TextAnnotation>>,
+    pub orx: Vec<OrxDisplay>,
+    pub record_user_message: bool,
 }
 
-pub(crate) struct SendTurnRequest {
-    pub(crate) messages: Vec<AnnotatedText>,
-    pub(crate) prepared_input: Option<String>,
-    pub(crate) replace_settings: bool,
-    pub(crate) transcript: TranscriptDisplay,
-    pub(crate) overrides: TurnOverrides,
-    pub(crate) images: TurnAttachments,
-    pub(crate) admission: TurnAdmission,
-    pub(crate) client_turn_id: Option<String>,
-    pub(crate) request_hash: Option<String>,
-    pub(crate) continuation: bool,
+pub struct SendTurnRequest {
+    pub messages: Vec<AnnotatedText>,
+    pub prepared_input: Option<String>,
+    pub replace_settings: bool,
+    pub transcript: TranscriptDisplay,
+    pub overrides: TurnOverrides,
+    pub images: TurnAttachments,
+    pub admission: TurnAdmission,
+    pub client_turn_id: Option<String>,
+    pub request_hash: Option<String>,
+    pub continuation: bool,
 }
 
-pub(crate) enum TurnAdmission {
+pub enum TurnAdmission {
     QueueIfBusy,
     RejectIfBusy,
     Preclaimed(TurnGuard),
@@ -431,7 +428,7 @@ pub(crate) enum TurnAdmission {
     },
 }
 
-pub(crate) enum TurnAttachments {
+pub enum TurnAttachments {
     Uploaded(Vec<ImageAttachment>),
     Replayed(Vec<SavedAttachment>),
 }
@@ -459,7 +456,7 @@ impl TurnAttachments {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum TurnSubmission {
+pub enum TurnSubmission {
     Started(String),
     Queued(String),
     QueuedExisting(String),
@@ -478,7 +475,7 @@ impl std::fmt::Display for ClientTurnConflict {
 
 impl std::error::Error for ClientTurnConflict {}
 
-pub(crate) fn client_turn_conflict() -> system::error::Error {
+pub fn client_turn_conflict() -> system::error::Error {
     system::error::Error::new(ClientTurnConflict)
 }
 
@@ -642,7 +639,7 @@ fn selected_slash_skills(
     (selected, has_request)
 }
 
-pub(crate) fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> Vec<&'static str> {
+pub fn builtin_slash_skill_names(project: &LocalProject, text: &str) -> Vec<&'static str> {
     selected_slash_skills(project, text, None, None)
         .0
         .into_iter()
@@ -901,7 +898,7 @@ impl ChatHost {
         self.arm_usage_limits();
     }
 
-    pub(crate) async fn resume_turns_on_their_own(self: &Arc<Self>, turns: Vec<StoredChatTurn>) {
+    pub async fn resume_turns_on_their_own(self: &Arc<Self>, turns: Vec<StoredChatTurn>) {
         for turn in turns {
             let Some(action) = turn.recovery_action.as_deref() else {
                 continue;
@@ -1553,7 +1550,7 @@ impl ChatHost {
         .await
     }
 
-    pub(crate) async fn send_message_showing(
+    pub async fn send_message_showing(
         self: &Arc<Self>,
         session_id: &str,
         request: SendTurnRequest,
@@ -2298,7 +2295,7 @@ impl ChatHost {
         Ok(())
     }
 
-    pub(crate) fn stop_delegates_of_stopped<'a>(
+    pub fn stop_delegates_of_stopped<'a>(
         self: &'a Arc<Self>,
         session_id: &'a str,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
@@ -2489,11 +2486,7 @@ impl ChatHost {
         }
     }
 
-    pub(crate) async fn session_json(
-        &self,
-        session: &StoredChatSession,
-        busy: bool,
-    ) -> ChatSessionView {
+    pub async fn session_json(&self, session: &StoredChatSession, busy: bool) -> ChatSessionView {
         let mut value = session_json(session, busy);
         if let Some((_, payload)) = self.harnesses.lock().await.as_ref() {
             project_model(&mut value, session, payload);
@@ -2501,7 +2494,7 @@ impl ChatHost {
         value
     }
 
-    pub(crate) async fn emit_session(
+    pub async fn emit_session(
         &self,
         session: Option<StoredChatSession>,
     ) -> Option<StoredChatSession> {
@@ -2535,7 +2528,7 @@ impl ChatHost {
         let mut preserved_companion_id: Option<String> = None;
         if let Some(swarm) = Store::open()?.get_swarm_by_session(session_id)? {
             let (members, companion_id) = {
-                let _dispatch_guard = crate::local::swarm::lock_swarm_dispatch().await;
+                let _dispatch_guard = crate::swarm::lock_swarm_dispatch().await;
                 let store = Store::open()?;
                 let fresh_swarm = store.get_swarm(&swarm.id)?.unwrap_or(swarm);
                 let members = store.list_swarm_members(&fresh_swarm.id)?;
@@ -2548,7 +2541,7 @@ impl ChatHost {
                         members.len(),
                     );
                 }
-                crate::local::swarm::forget_swarm_runtime(&fresh_swarm.id, &member_ids);
+                crate::swarm::forget_swarm_runtime(&fresh_swarm.id, &member_ids);
                 (members, fresh_swarm.companion_session_id)
             };
             preserved_companion_id = companion_id;
@@ -2700,7 +2693,7 @@ fn message_request_hash(
     )
 }
 
-pub(crate) fn turn_request_hash(
+pub fn turn_request_hash(
     messages: &[AnnotatedText],
     transcript: &TranscriptDisplay,
     overrides: &TurnOverrides,

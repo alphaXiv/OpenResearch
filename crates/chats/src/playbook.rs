@@ -6,18 +6,19 @@ use store::LocalProject;
 use system::error::{anyhow, Result};
 
 const CHAT_FORMAT_REL: &str = ".openresearch/agent/chat-format.md";
-pub(super) const CHAT_FORMAT: &str = include_str!("../../agent-playbook/chat-format.md");
+pub const CHAT_FORMAT: &str = include_str!("../../../agent-playbook/chat-format.md");
 
-const SYSTEM_PROMPT: &str = include_str!("../../SYSTEM_PROMPT.md");
-const SWARM_DIRECTOR_SKILL: &str = include_str!("../../agent-skills/orx-swarm-director/SKILL.md");
+const SYSTEM_PROMPT: &str = include_str!("../../../SYSTEM_PROMPT.md");
+const SWARM_DIRECTOR_SKILL: &str =
+    include_str!("../../../agent-skills/orx-swarm-director/SKILL.md");
 
 #[derive(Default)]
-pub(super) struct ProjectState {
+pub struct ProjectState {
     experiments: usize,
     runs: usize,
     active_runs: usize,
     compute: Option<projects::ComputeTarget>,
-    pub(super) instructions: String,
+    pub instructions: String,
 }
 
 impl ProjectState {
@@ -34,8 +35,7 @@ impl ProjectState {
             runs: runs.len(),
             active_runs,
             compute: projects::compute_default(&store, project_id)?,
-            instructions: super::chat::instructions::read(&super::chat::instructions::path())?
-                .content,
+            instructions: crate::instructions::read(&crate::instructions::path())?.content,
         })
     }
 }
@@ -88,7 +88,7 @@ fn project_state_md(project: &LocalProject, state: &ProjectState) -> String {
     )
 }
 
-pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
+pub fn playbook_md(project: &LocalProject, state: &ProjectState) -> String {
     let id = &project.id;
     let name = &project.name;
     let publication_line = if project.github_enabled() {

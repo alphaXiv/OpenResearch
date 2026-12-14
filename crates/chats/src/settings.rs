@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::local::chat::forks::active_path;
-use crate::local::chat::{delegation, ChatHost};
+use crate::forks::active_path;
+use crate::{delegation, ChatHost};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, Result};
 use turns::ctx::TurnOverrides;
@@ -60,7 +60,7 @@ impl ChatHost {
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
-    pub(crate) async fn sync_permission_mode(
+    pub async fn sync_permission_mode(
         &self,
         session_id: &str,
         harness: &str,
@@ -129,7 +129,7 @@ impl ChatHost {
         Ok(self.emit_session(store.get_chat_session(session_id)?).await)
     }
 
-    pub(crate) fn spawn_title_generation(
+    pub fn spawn_title_generation(
         self: &Arc<Self>,
         session_id: String,
         harness_id: String,
@@ -164,7 +164,7 @@ impl ChatHost {
         });
     }
 
-    pub(crate) fn spawn_project_name_suggestion(self: &Arc<Self>, session_id: &str) {
+    pub fn spawn_project_name_suggestion(self: &Arc<Self>, session_id: &str) {
         let host = self.clone();
         let session_id = session_id.to_string();
         tokio::spawn(async move {
@@ -203,7 +203,7 @@ impl ChatHost {
     }
 }
 
-pub(crate) fn stamp_turn_revisions(
+pub fn stamp_turn_revisions(
     overrides: &mut TurnOverrides,
     session_id: &str,
     plan_changes: &mut HashMap<String, (u64, bool)>,
@@ -229,7 +229,7 @@ pub(crate) fn stamp_turn_revisions(
     }
 }
 
-pub(crate) fn resolve_plan_change(
+pub fn resolve_plan_change(
     changes: &HashMap<String, (u64, bool)>,
     session_id: &str,
     requested: bool,
@@ -245,7 +245,7 @@ pub(crate) fn resolve_plan_change(
     }
 }
 
-pub(crate) fn resolve_permission_change(
+pub fn resolve_permission_change(
     changes: &HashMap<String, (u64, String)>,
     session_id: &str,
     requested: String,
@@ -264,7 +264,7 @@ pub(crate) fn resolve_permission_change(
 /// The agent and the first two turns of a chat in a new project that has no
 /// name yet, or `None` once the chat is past its second turn or its project is
 /// named.
-pub(crate) fn project_name_input(
+pub fn project_name_input(
     session_id: &str,
 ) -> Option<(String, Option<String>, Option<String>, String)> {
     const MESSAGE_CAP: usize = 600;

@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use store::{StopContext, StoredRun};
 use system::error::Result;
 
-use crate::local::chat::hooks::Hooks;
+use chats::hooks::Hooks;
 
 pub(crate) struct Orx;
 

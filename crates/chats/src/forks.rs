@@ -2,12 +2,12 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 
-use crate::local::chat::attachments::{
+use crate::attachments::{
     attachment_path, attachments_dir, stays_in_attachments_dir, SavedAttachment,
 };
-use crate::local::chat::switch::fresh_branches;
-use crate::local::chat::ChatEvent;
-use crate::local::chat::{
+use crate::switch::fresh_branches;
+use crate::ChatEvent;
+use crate::{
     handoff, AnnotatedText, ChatHost, SendTurnRequest, TranscriptDisplay, TurnAdmission,
     TurnAttachments, TurnSubmission,
 };
@@ -212,7 +212,7 @@ impl ChatHost {
         Ok(())
     }
 
-    pub(crate) async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
+    pub async fn leave_branch(&self, session: &StoredChatSession) -> Result<()> {
         if let Some(agent) = sink::session_harness(&session.harness, &session.id)
             .as_deref()
             .and_then(|harness| harness.agent())
@@ -270,14 +270,14 @@ impl ChatHost {
     }
 }
 
-pub(crate) fn forks_at_message(harness: &str) -> bool {
+pub fn forks_at_message(harness: &str) -> bool {
     agents::chat_harness(harness)
         .as_deref()
         .and_then(|harness| harness.agent())
         .is_some_and(|agent| agent.spec().caps.forks_at_message)
 }
 
-pub(crate) fn fork_point(
+pub fn fork_point(
     messages: &[StoredChatMessage],
     harness: &str,
     leaf: Option<&str>,
@@ -296,7 +296,7 @@ pub(crate) fn fork_point(
         })
 }
 
-pub(crate) fn fork_branch(
+pub fn fork_branch(
     store: &Store,
     session_id: &str,
     harness: &str,
@@ -307,7 +307,7 @@ pub(crate) fn fork_branch(
     store.set_chat_session_native_fork(session_id, native.as_deref(), at.as_deref())
 }
 
-pub(crate) fn rewind_target(anchor: &StoredChatMessage) -> Option<Option<String>> {
+pub fn rewind_target(anchor: &StoredChatMessage) -> Option<Option<String>> {
     match &anchor.base_native_session_id {
         Some(base) => Some(Some(base.clone())),
         None if anchor.parent_id.is_none() => Some(None),
@@ -315,7 +315,7 @@ pub(crate) fn rewind_target(anchor: &StoredChatMessage) -> Option<Option<String>
     }
 }
 
-pub(crate) fn turn_anchor<'a>(
+pub fn turn_anchor<'a>(
     messages: &'a [StoredChatMessage],
     message: &'a StoredChatMessage,
 ) -> Option<&'a StoredChatMessage> {
@@ -329,7 +329,7 @@ pub(crate) fn turn_anchor<'a>(
     }
 }
 
-pub(crate) fn branch_tip<'a>(
+pub fn branch_tip<'a>(
     messages: &'a [StoredChatMessage],
     from: &'a StoredChatMessage,
 ) -> &'a StoredChatMessage {
@@ -343,7 +343,7 @@ pub(crate) fn branch_tip<'a>(
     tip
 }
 
-pub(crate) fn active_path<'a>(
+pub fn active_path<'a>(
     messages: &'a [StoredChatMessage],
     leaf: Option<&str>,
 ) -> Vec<&'a StoredChatMessage> {
@@ -362,7 +362,7 @@ pub(crate) fn active_path<'a>(
     path
 }
 
-pub(crate) fn side_chat_context<'a>(
+pub fn side_chat_context<'a>(
     parent: &str,
     messages: impl IntoIterator<Item = &'a StoredChatMessage>,
 ) -> Option<String> {
@@ -372,7 +372,7 @@ pub(crate) fn side_chat_context<'a>(
     ))
 }
 
-pub(crate) fn effective_bootstrap_context(
+pub fn effective_bootstrap_context(
     store: &Store,
     session: &StoredChatSession,
 ) -> Result<Option<String>> {
@@ -420,7 +420,7 @@ pub(crate) fn effective_bootstrap_context(
     ))
 }
 
-pub(crate) fn side_chat_session(
+pub fn side_chat_session(
     parent: &StoredChatSession,
     messages: &[StoredChatMessage],
 ) -> StoredChatSession {
@@ -463,7 +463,7 @@ pub(crate) fn side_chat_session(
     }
 }
 
-pub(crate) fn replayed_attachments(parts: &[WirePart]) -> Result<Vec<SavedAttachment>> {
+pub fn replayed_attachments(parts: &[WirePart]) -> Result<Vec<SavedAttachment>> {
     let dir = attachments_dir()?;
     let mut saved = Vec::new();
     for part in parts.iter().filter(|part| part.kind == "image") {

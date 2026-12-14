@@ -1,15 +1,11 @@
 pub(crate) mod agent_surface;
-pub mod chat;
 pub mod datadir;
 pub mod demo;
-pub mod playbook;
 pub mod remote_cleanup;
 pub mod resolve;
 pub mod share;
 pub mod spend;
-pub mod starter;
 pub mod storage;
-pub mod swarm;
 pub mod trackio;
 
 use compute::BACKENDS;

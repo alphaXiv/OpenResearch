@@ -585,6 +585,31 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
 
 [[package]]
+name = "chats"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agents",
+ "async-trait",
+ "base64 0.22.1",
+ "compute",
+ "futures",
+ "projects",
+ "regex",
+ "remote",
+ "runs",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "store",
+ "system",
+ "tokio",
+ "turns",
+ "uuid",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2949,6 +2974,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "block2",
+ "chats",
  "clap",
  "compute",
  "diesel",

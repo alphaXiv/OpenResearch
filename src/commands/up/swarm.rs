@@ -8,8 +8,8 @@ use super::{
     bad_request, check_agent, command, harnesses_payload, not_found, reject_if_moving, ApiError,
     ApiRun, AppState, HarnessQuery, OkReply, SessionPath, OK,
 };
-use crate::local::swarm::{self, StartSwarmRequest, SwapBy};
 use agents::FailureCause;
+use chats::swarm::{self, StartSwarmRequest, SwapBy};
 use store::{
     is_terminal_status, Store, StoredAgentSelection, StoredSwarm, StoredSwarmMember,
     StoredSwarmPost, StoredSwarmQuestion, SwarmConfig,

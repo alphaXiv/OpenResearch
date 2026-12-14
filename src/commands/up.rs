@@ -24,12 +24,12 @@ use tokio::sync::{broadcast, mpsc};
 use crate::commands::remote_host::{DashboardLock, RemoteAuth};
 use crate::commands::up_remote;
 use crate::local;
-use crate::local::chat::ChatHost;
 use crate::ui_event::{UiEvent, UiEvents};
 use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, ProjectWorkspace, WorkspaceState};
 use crate::{browser, UpArgs};
 use agents::opencode::host::AgentHost;
+use chats::ChatHost;
 use projects::overleaf::LinkedProject;
 use remote::gateway::RemoteSessionStatus;
 use remote::host::HostDescriptor;
@@ -234,7 +234,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         trackio: Arc::default(),
         opencode_signins: Arc::default(),
         terminals: Arc::default(),
-        swarm_coordinator: local::swarm::SwarmCoordinatorHandle::new(),
+        swarm_coordinator: chats::swarm::SwarmCoordinatorHandle::new(),
     };
     state.terminals.adopt(remote::keep::entries()?).await;
     if let Err(error) = state.remote_sessions.restore().await {
@@ -309,18 +309,18 @@ pub async fn run(args: UpArgs) -> Result<()> {
         state.events.subscribe(),
         engine.bus.subscribe(),
     ));
-    tokio::spawn(local::chat::keep_turn_leases(
+    tokio::spawn(chats::keep_turn_leases(
         state.chat.clone(),
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
-    tokio::spawn(local::chat::run_notices::watch_run_notices(
+    tokio::spawn(chats::run_notices::watch_run_notices(
         state.chat.clone(),
         engine.bus.subscribe(),
         state.data_dir_move_in_progress.clone(),
         state.data_dir_gate.clone(),
     ));
-    tokio::spawn(local::swarm::run_coordinator(
+    tokio::spawn(chats::swarm::run_coordinator(
         state.chat.clone(),
         state.swarm_coordinator.clone(),
         engine.bus.subscribe(),
@@ -460,7 +460,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let restart = state.restart.clone();
     let (stop_monitoring, stop) = tokio::sync::watch::channel(());
     let monitor = tokio::spawn(::runs::monitor::keep_current(engine, stop.clone()));
-    let reporter = tokio::spawn(crate::local::chat::report::keep_reporting(
+    let reporter = tokio::spawn(chats::report::keep_reporting(
         state.chat.clone(),
         stop.clone(),
     ));
@@ -936,7 +936,7 @@ struct AppState {
     trackio: Arc<crate::local::trackio::LocalServer>,
     opencode_signins: Arc<agents::opencode::signin::SignIns>,
     terminals: Arc<terminals::Terminals>,
-    swarm_coordinator: local::swarm::SwarmCoordinatorHandle,
+    swarm_coordinator: chats::swarm::SwarmCoordinatorHandle,
 }
 
 async fn project_publication_lock(
@@ -2026,7 +2026,7 @@ struct Instructions {
 }
 
 impl Instructions {
-    fn of(path: std::path::PathBuf, snapshot: crate::local::chat::instructions::Snapshot) -> Self {
+    fn of(path: std::path::PathBuf, snapshot: chats::instructions::Snapshot) -> Self {
         Self {
             content: snapshot.content,
             version: snapshot.version,
@@ -2047,7 +2047,7 @@ impl command::Command for GetInstructions {
     type Error = ApiError;
 
     async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Instructions, ApiError> {
-        use crate::local::chat::instructions;
+        use chats::instructions;
         let path = instructions::path();
         let snapshot = tokio::task::spawn_blocking({
             let path = path.clone();
@@ -2083,7 +2083,7 @@ impl command::Command for SaveInstructions {
         (): (),
         req: SaveInstructionsReq,
     ) -> std::result::Result<Instructions, SaveFileError> {
-        use crate::local::chat::instructions;
+        use chats::instructions;
         let path = instructions::path();
         let written = tokio::task::spawn_blocking({
             let path = path.clone();
@@ -2545,7 +2545,7 @@ struct CreateProjectReq {
     initialize_git: bool,
     github_sync_enabled: Option<bool>,
     locale: Option<String>,
-    starter_agent: Option<local::starter::Agent>,
+    starter_agent: Option<chats::starter::Agent>,
 }
 
 struct CreateProject;
@@ -2628,7 +2628,7 @@ impl command::Command for CreateProject {
         .await
         .map_err(|e| anyhow!("project task failed: {e}"))?;
         let (project, create_admission) = result.map_err(bad_request)?;
-        local::starter::warm(project.clone(), locale, req.starter_agent);
+        chats::starter::warm(project.clone(), locale, req.starter_agent);
         let _project_admission = state.project_lifecycle.admit(&project.id)?;
         drop(create_admission);
         let (project, github_publication_error) = if github_sync_enabled {
@@ -4069,7 +4069,7 @@ async fn delete_project_inner(
         .iter()
         .map(|session| session.id.clone())
         .collect::<Vec<_>>();
-    let swarm_dispatch = local::swarm::lock_swarm_dispatch().await;
+    let swarm_dispatch = chats::swarm::lock_swarm_dispatch().await;
     let mut ending_swarms = Vec::new();
     for swarm in store.list_project_swarms(&id)? {
         if matches!(swarm.status.as_str(), "running" | "paused") {
@@ -4079,9 +4079,8 @@ async fn delete_project_inner(
     }
     let project_id = id.clone();
     tokio::task::spawn_blocking(move || {
-        let native_purge = (!session_ids.is_empty()).then_some(|| {
-            local::chat::ChatHost::purge_native_history_blocking(&store, &session_ids)
-        });
+        let native_purge = (!session_ids.is_empty())
+            .then_some(|| chats::ChatHost::purge_native_history_blocking(&store, &session_ids));
         store.delete_local_project_with(&project_id, native_purge)
     })
     .await
@@ -4097,7 +4096,7 @@ async fn delete_project_inner(
     for session in &sessions {
         agents::end_session(&session.id, agents::api::EndReason::Deleted).await;
         turns::targets::cleanup_session_transcript_artifacts(&session.id);
-        local::chat::cleanup_session_worktree(&project, &session.id);
+        chats::cleanup_session_worktree(&project, &session.id);
     }
     let _ = std::fs::remove_dir(projects::git::worktrees_root(&id));
     let artifacts_error = match tokio::task::spawn_blocking(move || artifacts.apply()).await {
@@ -4256,7 +4255,7 @@ struct PrewarmStarterPromptsReq {
     paper_id: Option<String>,
     path: Option<String>,
     locale: Option<String>,
-    starter_agent: Option<local::starter::Agent>,
+    starter_agent: Option<chats::starter::Agent>,
 }
 
 struct PrewarmStarterPrompts;
@@ -4288,7 +4287,7 @@ impl command::Command for PrewarmStarterPrompts {
             .path
             .map(|p| p.trim().to_string())
             .filter(|p| !p.is_empty());
-        local::starter::prewarm(
+        chats::starter::prewarm(
             name,
             paper_id,
             path,
@@ -4311,7 +4310,7 @@ struct ProjectStarterPrompts;
 
 #[derive(Serialize, schemars::JsonSchema)]
 struct StarterPrompts {
-    prompts: Option<Vec<local::starter::StarterPrompt>>,
+    prompts: Option<Vec<chats::starter::StarterPrompt>>,
     blank: bool,
 }
 
@@ -4353,14 +4352,14 @@ impl command::Command for ProjectStarterPrompts {
         let model = selected_chat_model(&state, harness, q.profile.as_deref(), q.model.as_deref())
             .await
             .map_err(bad_request)?;
-        let agent = local::starter::Agent {
+        let agent = chats::starter::Agent {
             profile: q.profile,
             harness: harness.to_string(),
             model,
         };
-        let (prompts, blank) = match local::starter::prompts(&project, &agent, locale).await {
-            local::starter::Starter::Blank => (Some(Vec::new()), true),
-            local::starter::Starter::Generated(prompts) => (prompts, false),
+        let (prompts, blank) = match chats::starter::prompts(&project, &agent, locale).await {
+            chats::starter::Starter::Blank => (Some(Vec::new()), true),
+            chats::starter::Starter::Generated(prompts) => (prompts, false),
         };
         Ok(StarterPrompts { prompts, blank })
     }
@@ -11828,8 +11827,8 @@ pub(crate) struct LastTurn {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SidebarSession {
     #[serde(flatten)]
-    session: local::chat::ChatSessionView,
-    #[schemars(schema_with = "system::schema::nullable::<local::chat::Background>")]
+    session: chats::ChatSessionView,
+    #[schemars(schema_with = "system::schema::nullable::<chats::Background>")]
     background: Value,
     awaiting_input: bool,
     #[schemars(schema_with = "system::schema::nullable::<LastTurn>")]
@@ -11846,8 +11845,8 @@ fn sidebar_session_json(
     background: Option<&Value>,
     catalog: &Value,
 ) -> Result<SidebarSession> {
-    let mut view = local::chat::session_json_with(Some(store), session, busy);
-    local::chat::project_model(&mut view, session, catalog);
+    let mut view = chats::session_json_with(Some(store), session, busy);
+    chats::project_model(&mut view, session, catalog);
     Ok(SidebarSession {
         session: view,
         background: background.cloned().unwrap_or(Value::Null),
@@ -12263,7 +12262,7 @@ pub(crate) struct SessionPath {
 
 #[derive(Serialize, schemars::JsonSchema)]
 struct SessionReply {
-    session: local::chat::ChatSessionView,
+    session: chats::ChatSessionView,
 }
 
 #[derive(Serialize, schemars::JsonSchema)]
@@ -12514,7 +12513,7 @@ fn new_chat_settings(
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChatSessionDetail {
-    session: local::chat::ChatSessionView,
+    session: chats::ChatSessionView,
     pub(crate) reported_model: Option<String>,
 }
 
@@ -12562,20 +12561,20 @@ impl command::Command for ChatReport {
     const PATH: &'static str = "/api/chat/sessions/{id}/report";
     type Path = SessionPath;
     type Input = ();
-    type Output = Option<crate::local::chat::report::ReportView>;
+    type Output = Option<chats::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         _: command::Cx,
         SessionPath { id }: SessionPath,
         (): (),
-    ) -> std::result::Result<Option<crate::local::chat::report::ReportView>, ApiError> {
+    ) -> std::result::Result<Option<chats::report::ReportView>, ApiError> {
         blocking_api(move || {
             let store = Store::open()?;
             store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            Ok(crate::local::chat::report::report_json(&store, &id)?)
+            Ok(chats::report::report_json(&store, &id)?)
         })
         .await
     }
@@ -12589,21 +12588,21 @@ impl command::Command for RefreshChatReport {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/refresh";
     type Path = SessionPath;
     type Input = ();
-    type Output = Option<crate::local::chat::report::ReportView>;
+    type Output = Option<chats::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         (): (),
-    ) -> std::result::Result<Option<crate::local::chat::report::ReportView>, ApiError> {
+    ) -> std::result::Result<Option<chats::report::ReportView>, ApiError> {
         let state = cx.state;
         blocking_api(move || {
             let store = Store::open()?;
             let chat = store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            crate::local::chat::report::retry(&state.chat, &store, &chat)?
+            chats::report::retry(&state.chat, &store, &chat)?
                 .map_err(|why| ApiError(StatusCode::CONFLICT, why))
         })
         .await
@@ -12623,21 +12622,21 @@ impl command::Command for MarkChatReportRead {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/read";
     type Path = SessionPath;
     type Input = ReportReadReq;
-    type Output = Option<crate::local::chat::report::ReportView>;
+    type Output = Option<chats::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         req: ReportReadReq,
-    ) -> std::result::Result<Option<crate::local::chat::report::ReportView>, ApiError> {
+    ) -> std::result::Result<Option<chats::report::ReportView>, ApiError> {
         let state = cx.state;
         blocking_api(move || {
             let store = Store::open()?;
             store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            crate::local::chat::report::mark_read(&state.chat, &store, &id, req.version)?
+            chats::report::mark_read(&state.chat, &store, &id, req.version)?
                 .map_err(|why| ApiError(StatusCode::CONFLICT, why))
         })
         .await
@@ -12657,21 +12656,21 @@ impl command::Command for SetChatReportEnabled {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/enabled";
     type Path = SessionPath;
     type Input = ReportEnabledReq;
-    type Output = Option<crate::local::chat::report::ReportView>;
+    type Output = Option<chats::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         req: ReportEnabledReq,
-    ) -> std::result::Result<Option<crate::local::chat::report::ReportView>, ApiError> {
+    ) -> std::result::Result<Option<chats::report::ReportView>, ApiError> {
         let state = cx.state;
         blocking_api(move || {
             let store = Store::open()?;
             let chat = store
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
-            crate::local::chat::report::set_enabled(&state.chat, &store, &chat, req.enabled)?
+            chats::report::set_enabled(&state.chat, &store, &chat, req.enabled)?
                 .map_err(|why| ApiError(StatusCode::CONFLICT, why))
         })
         .await
@@ -12756,14 +12755,14 @@ impl command::Command for SetChatReportModel {
     const PATH: &'static str = "/api/chat/sessions/{id}/report/model";
     type Path = SessionPath;
     type Input = ReportModelReq;
-    type Output = Option<crate::local::chat::report::ReportView>;
+    type Output = Option<chats::report::ReportView>;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         req: ReportModelReq,
-    ) -> std::result::Result<Option<crate::local::chat::report::ReportView>, ApiError> {
+    ) -> std::result::Result<Option<chats::report::ReportView>, ApiError> {
         let state = cx.state;
         let pick = match (req.same, req.harness, req.model) {
             (true, None, None) => None,
@@ -12788,11 +12787,7 @@ impl command::Command for SetChatReportModel {
             ::runs::watch::check_pick(&chat, pick.as_deref(), &routes).map_err(bad_request)?;
             store.set_chat_watch_route(&chat.id, pick.as_deref())?;
             ::runs::watch::remember_routes(&catalog);
-            Ok(crate::local::chat::report::picked_model(
-                &state.chat,
-                &store,
-                &chat.id,
-            )?)
+            Ok(chats::report::picked_model(&state.chat, &store, &chat.id)?)
         })
         .await
     }
@@ -13092,7 +13087,7 @@ impl command::Command for ImportNativeChat {
             .map_err(bad_request)?;
         let _admission = state.admit_project(&req.project_id)?;
         let session = tokio::task::spawn_blocking(move || {
-            local::chat::import_native_chat(
+            chats::import_native_chat(
                 &Store::open()?,
                 &req.project_id,
                 &req.harness,
@@ -13264,14 +13259,14 @@ impl command::Command for SetChatConfiguration {
     const PATH: &'static str = "/api/chat/sessions/{id}/configuration";
     type Path = SessionPath;
     type Input = NativeConfigurationInput;
-    type Output = local::chat::ChatSessionView;
+    type Output = chats::ChatSessionView;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         input: NativeConfigurationInput,
-    ) -> std::result::Result<local::chat::ChatSessionView, ApiError> {
+    ) -> std::result::Result<chats::ChatSessionView, ApiError> {
         let state = cx.state;
         reject_if_moving(&state)?;
         let store = Store::open()?;
@@ -13416,13 +13411,13 @@ impl command::Command for UpdateChatSession {
             if archived {
                 if let Some(swarm) = Store::open()?.get_swarm_by_session(&id)? {
                     if matches!(swarm.status.as_str(), "running" | "paused") {
-                        let _ = crate::local::swarm::control_swarm(
+                        let _ = chats::swarm::control_swarm(
                             &state.chat,
                             &state.swarm_coordinator,
                             &swarm.id,
                             "stop",
-                            Some(crate::local::swarm::ARCHIVED_REASON),
-                            &crate::local::swarm::SwarmLimitChange::default(),
+                            Some(chats::swarm::ARCHIVED_REASON),
+                            &chats::swarm::SwarmLimitChange::default(),
                         )
                         .await;
                     }
@@ -13474,7 +13469,7 @@ impl command::Command for UpdateChatSession {
         } else if req.notify_parent == Some(false) {
             let store = Store::open()?;
             let parent = store.delegation(&id)?.parent;
-            let session = local::chat::delegation::release_delegate(&store, &id)?
+            let session = chats::delegation::release_delegate(&store, &id)?
                 .ok_or_else(|| not_found("chat session"))?;
             state.chat.emit_session(Some(session.clone())).await;
             if let Some(parent) = parent {
@@ -13518,7 +13513,7 @@ impl command::Command for ChatSubagent {
         let session = Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
-        let mut messages = local::chat::list_messages(&id)?;
+        let mut messages = chats::list_messages(&id)?;
         let spawn = messages
             .iter_mut()
             .find_map(|message| agents::api::find_part_mut(&mut message.parts, &query.part_id))
@@ -13560,7 +13555,7 @@ impl command::Command for CitedChatMessage {
         (): (),
     ) -> std::result::Result<CitedMessage, ApiError> {
         let store = Store::open()?;
-        let message = local::chat::delegation::cited_message(&store, &cited)?
+        let message = chats::delegation::cited_message(&store, &cited)?
             .ok_or_else(|| not_found("message"))?;
         let source = turns::stored_to_wire(&message)
             .parts
@@ -13579,8 +13574,7 @@ impl command::Command for CitedChatMessage {
                 .transpose()?
                 .flatten()
                 .map(|session| session.harness));
-        let preview =
-            local::chat::delegation::preview(&local::chat::delegation::message_text(&message));
+        let preview = chats::delegation::preview(&chats::delegation::message_text(&message));
         let project_id = store
             .get_chat_session(&message.session_id)?
             .map(|session| session.project_id);
@@ -13598,7 +13592,7 @@ impl command::Command for CitedChatMessage {
 #[serde(rename_all = "camelCase")]
 struct ChatMessages {
     messages: Vec<agents::api::WireMessage>,
-    #[schemars(with = "Vec<local::chat::QueuedItem>")]
+    #[schemars(with = "Vec<chats::QueuedItem>")]
     queued: Vec<Value>,
     active_leaf_id: Option<String>,
 }
@@ -13623,7 +13617,7 @@ impl command::Command for ChatMessagesList {
         // Messages first: these are two connections, so a turn writing between them
         // can only leave the leaf *ahead* of the list, which the client falls back on
         // safely — the other order hides a reply that is already in the list.
-        let messages = local::chat::list_messages(&id)?;
+        let messages = chats::list_messages(&id)?;
         let session = Store::open()?
             .get_chat_session(&id)?
             .ok_or_else(|| not_found("chat session"))?;
@@ -13686,7 +13680,7 @@ struct SendChatReq {
     plan_mode: Option<bool>,
     reasoning_level: Option<String>,
     #[serde(default)]
-    images: Vec<local::chat::attachments::ImageAttachment>,
+    images: Vec<chats::attachments::ImageAttachment>,
     #[serde(default)]
     annotations: Vec<agents::api::TextAnnotation>,
     mode: Option<SendMode>,
@@ -13846,7 +13840,7 @@ impl command::Command for TakeOverChat {
 enum Submitted {
     Turn {
         ok: bool,
-        turn: local::chat::SendMessageResult,
+        turn: chats::SendMessageResult,
     },
     Steered {
         ok: bool,
@@ -13872,7 +13866,7 @@ async fn submit_chat_message(
     let harness = takeover
         .as_ref()
         .map_or(session.harness, |agent| agent.harness.clone());
-    let slash_skills = local::chat::builtin_slash_skill_names(&project, &req.text);
+    let slash_skills = chats::builtin_slash_skill_names(&project, &req.text);
     let text = req.text.trim().to_string();
     let annotations = req
         .annotations
@@ -13893,7 +13887,7 @@ async fn submit_chat_message(
         reasoning_level: req.reasoning_level,
     };
     let conflict_or = |error: anyhow::Error| {
-        if local::chat::is_client_turn_conflict(&error) {
+        if chats::is_client_turn_conflict(&error) {
             ApiError(StatusCode::CONFLICT, error.to_string())
         } else {
             ApiError::from(error)
@@ -13901,7 +13895,7 @@ async fn submit_chat_message(
     };
     let (response, capture_message) = if let Some(mut agent) = takeover {
         check_agent(&agent)?;
-        local::chat::switch::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
+        chats::switch::refuse_acp_switch(&store, &id, &agent.harness).map_err(bad_request)?;
         let catalog = harnesses_payload(&state, &HarnessQuery::default()).await;
         agent.model = agents::selected_model(
             &catalog,
@@ -14061,7 +14055,7 @@ impl command::Command for RecoverChatTurn {
                 &id,
                 &turn_id,
                 &req.action,
-                local::chat::RecoveryOverrides {
+                chats::RecoveryOverrides {
                     model: req.model,
                     service_tier: req.service_tier,
                     permission_mode: req.permission_mode,
@@ -14115,14 +14109,14 @@ impl command::Command for ForkChatTurn {
                 .get_chat_session(&id)?
                 .ok_or_else(|| not_found("chat session"))?;
             let project = local::resolve::resolve_project(&store, &session.project_id)?;
-            let skills = local::chat::builtin_slash_skill_names(&project, text);
+            let skills = chats::builtin_slash_skill_names(&project, text);
             Some((session.harness, skills))
         } else {
             None
         };
         let kind = edit_text
-            .map(local::chat::forks::ForkKind::Edit)
-            .unwrap_or(local::chat::forks::ForkKind::Retry);
+            .map(chats::forks::ForkKind::Edit)
+            .unwrap_or(chats::forks::ForkKind::Retry);
         let started = state
             .chat
             .fork_turn(&id, &req.message_id, kind)
@@ -14178,14 +14172,12 @@ async fn chat_attachment(
     method: Method,
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
-    if !local::chat::attachments::stays_in_attachments_dir(&name) {
+    if !chats::attachments::stays_in_attachments_dir(&name) {
         return Err(bad_request("invalid attachment name"));
     }
     let (type_path, file) = tokio::task::spawn_blocking(move || {
-        let path = local::chat::attachments::attachment_path(
-            &local::chat::attachments::attachments_dir()?,
-            &name,
-        );
+        let path =
+            chats::attachments::attachment_path(&chats::attachments::attachments_dir()?, &name);
         let file = std::fs::File::open(&path).map_err(|_| not_found("attachment"))?;
         let metadata = file.metadata().map_err(|_| not_found("attachment"))?;
         if !metadata.is_file() {
@@ -14269,14 +14261,14 @@ impl command::Command for StopAndArchiveChat {
     const PATH: &'static str = "/api/chat/sessions/{id}/stop-and-archive";
     type Path = SessionPath;
     type Input = ();
-    type Output = local::chat::ChatSessionView;
+    type Output = chats::ChatSessionView;
     type Error = ApiError;
 
     async fn handle(
         cx: command::Cx,
         SessionPath { id }: SessionPath,
         (): (),
-    ) -> std::result::Result<local::chat::ChatSessionView, ApiError> {
+    ) -> std::result::Result<chats::ChatSessionView, ApiError> {
         let state = cx.state;
         reject_if_moving(&state)?;
         let chat = state.chat;
@@ -14307,13 +14299,13 @@ impl command::Command for StopAndArchiveChat {
             let mut cancel_sessions = HashSet::from([id.clone()]);
             if let Some(swarm) = store.get_swarm_by_session(&id)? {
                 if matches!(swarm.status.as_str(), "running" | "paused") {
-                    local::swarm::control_swarm(
+                    chats::swarm::control_swarm(
                         &chat,
                         &swarm_coordinator,
                         &swarm.id,
                         "stop",
-                        Some(crate::local::swarm::ARCHIVED_REASON),
-                        &local::swarm::SwarmLimitChange::default(),
+                        Some(chats::swarm::ARCHIVED_REASON),
+                        &chats::swarm::SwarmLimitChange::default(),
                     )
                     .await
                     .map_err(|error| anyhow!("Could not stop swarm {}: {error}", swarm.id))?;
@@ -14493,11 +14485,11 @@ impl command::Command for SteerQueuedChat {
         reject_if_stopping(&state)?;
         reject_if_moving(&state)?;
         match state.chat.steer_queued(&id, &item_id).await? {
-            local::chat::queue::SteerQueuedOutcome::Steered => Ok(QueueSteered {
+            chats::queue::SteerQueuedOutcome::Steered => Ok(QueueSteered {
                 ok: true,
                 steered: true,
             }),
-            local::chat::queue::SteerQueuedOutcome::Conflict(reason) => {
+            chats::queue::SteerQueuedOutcome::Conflict(reason) => {
                 Err(ApiError(StatusCode::CONFLICT, reason.into()))
             }
         }

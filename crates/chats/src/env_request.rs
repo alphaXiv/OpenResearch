@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::local::chat::ChatHost;
+use crate::ChatHost;
 use agents::api::{EnvRequestVar, EnvScope, PermissionDecision, PromptAnswer, WirePrompt};
 use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Context, Result};
