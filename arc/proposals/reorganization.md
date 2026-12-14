@@ -1,6 +1,6 @@
 # Reorganizing orx into layered crates
 
-Status: proposal, decisions agreed 2026-12-14. Measured on `main` @ 0f6ac920.
+Status: implemented in one PR. Decisions agreed 2026-12-14, measured on `main` @ 0f6ac920. [What shipped](#what-shipped) records where the result differs from the plan.
 
 ## The plan
 
@@ -198,3 +198,30 @@ flowchart LR
 - **Usage and cost:** token usage lives in `agents`, run spend in `runs`. The combined usage views are commands in `orx`.
 - **Public-IP lookup:** the ipaddress.to call in `up/network.rs` is already on the storage egress list (the remote network check). It stays with its handler.
 - **Package name:** `openresearch-cli` stays. The installer, update receipt and User-Agent depend on it.
+
+## What shipped
+
+| Crate | Lines |
+|---|---|
+| `orx` (`src/`) | 41k, of which `up.rs` 2k |
+| `chats` | 22k |
+| `turns` | 6.7k |
+| `runs` | 23k |
+| `projects` | 13k |
+| `agents` | 35k |
+| `compute` | 17k |
+| `remote` | 10k |
+| `account` | 5.4k |
+| `store` | 12.5k |
+| `system` | 3.5k |
+| `api` | 0.3k |
+
+Where it differs from the plan:
+
+- **A twelfth crate, `api`,** holds the `Command` trait and the shared error types, so handlers live in the crate that owns them. Each crate's commands declare their own context type (`chats::commands::Cx` and so on); `orx` builds it from its state with a `From` impl, and needs only orx can answer go through a small `App` trait in that crate. The registry, schema, MCP tools and CLI `invoke` stay generic in `orx`.
+- **Calls up the stack** go through a `Hooks` trait per crate, implemented in `src/*_hooks.rs` and installed in `main`. Crate events (`TurnEvent`, `ChatEvent`, Overleaf's `LiveEvent`) convert into `UiEvent` in `src/ui_event.rs`, on one channel, so SSE order and bytes are unchanged.
+- **Some run types stay in `store`:** run rows, `Phase`, `LaunchSpec`, `Contact` and the Slurm defaults, because the store's own queries read them. Prices moved to `compute` and are stored through the generic accessor.
+- **`chats` still reads about a dozen `Turns` fields** directly; narrowing that means rewriting lock logic, not moving it.
+- **Raw routes that stayed raw:** share, publish and import (bytes and JSON on one route), and the run monitor and view routes (ETag and 304).
+- **The frozen guard** finds routes by reading `.route(…)` calls in the source, so it works only in a checkout; building every router would need the whole server state.
+- **E2E fakes** now cover Claude and Cursor as well as Codex.

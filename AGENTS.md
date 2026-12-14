@@ -14,6 +14,8 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 | `crates/compute/` | Backend clients (`jobs/`), the backend contract and its adapters. |
 | `crates/remote/` | SSH transport and the auth breaker, saved hosts, connection sharing, the SSH service, the remote workspace gateway. |
 | `crates/store/` | The SQLite store, its migrations and the Diesel schema generated from them. |
+| `crates/api/` | The `Command` trait every typed route implements, and the shared error types. |
+| `crates/system/` | Paths, settings, processes, locks, keychain, shell environment and Git plumbing every crate shares. |
 | `crates/account/` | Everything sent to openresearch.sh, alphaXiv and paper APIs: credentials, the clients, telemetry, update checks and downloads. |
 | `src/config.rs` | Settings and the synced environment. |
 | `src/updates*` | Applying self-updates for the CLI and the desktop apps. |
