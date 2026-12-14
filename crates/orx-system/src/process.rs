@@ -433,3 +433,19 @@ fn stop_process_tree(pid: u32) {
         }
     }
 }
+
+#[cfg(not(windows))]
+pub fn git_command() -> std::process::Command {
+    let mut command = command("git");
+    command.stdin(std::process::Stdio::null());
+    command
+}
+
+#[cfg(windows)]
+pub fn git_command() -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    let mut command = command("git");
+    command.stdin(std::process::Stdio::null());
+    command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    command
+}

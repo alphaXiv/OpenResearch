@@ -14,35 +14,7 @@ use super::schema::{
 use super::{now_ms, Store};
 use crate::error::{anyhow, Result};
 use orx_system::usage::valid_model_label;
-pub use orx_system::usage::{InvocationIdentity, TokenUsage};
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-#[schemars(rename = "Money")]
-pub struct Cost {
-    pub micros: u64,
-    pub currency: String,
-}
-
-impl Cost {
-    pub fn of(amount: f64, currency: &str) -> Option<Self> {
-        let currency = currency.trim().to_ascii_uppercase();
-        (amount.is_finite() && amount >= 0.0 && !currency.is_empty()).then(|| Self {
-            micros: (amount * 1e6).round() as u64,
-            currency,
-        })
-    }
-
-    fn since(&self, earlier: &Cost) -> Option<Cost> {
-        (self.currency == earlier.currency)
-            .then(|| self.micros.checked_sub(earlier.micros))
-            .flatten()
-            .map(|micros| Cost {
-                micros,
-                currency: self.currency.clone(),
-            })
-    }
-}
+pub use orx_system::usage::{Cost, InvocationIdentity, TokenUsage};
 
 pub enum SampleCost<'a> {
     Reported(&'a Cost),

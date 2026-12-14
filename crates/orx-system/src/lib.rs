@@ -6,6 +6,7 @@ pub mod data_dir;
 pub mod editors;
 pub mod error;
 pub mod file_lock;
+pub mod frontmatter;
 pub mod host_binary;
 pub mod icon_schema;
 pub mod ids;
