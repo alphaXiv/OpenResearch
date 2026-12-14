@@ -674,6 +674,7 @@ fn compare(snapshot: &Value, current: &Value) -> Vec<String> {
         &refusal.0["body"],
         &refusal.1["body"],
         "The version refusal body",
+        Direction::Out,
     ));
     let (old, new) = (routes(snapshot), routes(current));
     for ((path, method, router), route) in &old {
@@ -699,10 +700,15 @@ fn compare(snapshot: &Value, current: &Value) -> Vec<String> {
         }
         for part in ["params", "input", "output", "error", "request", "response"] {
             if let Some(schema) = route.get(part) {
+                let direction = match part {
+                    "params" | "input" | "request" => Direction::In,
+                    _ => Direction::Out,
+                };
                 problems.extend(schemas.compare(
                     schema,
                     next.get(part).unwrap_or(&Value::Bool(true)),
                     &format!("{label} {part}"),
+                    direction,
                 ));
             }
         }
@@ -731,7 +737,25 @@ fn routes(value: &Value) -> BTreeMap<(String, String, String), &Value> {
 struct Schemas<'a> {
     old: &'a Map<String, Value>,
     new: &'a Map<String, Value>,
-    seen: HashSet<(String, String)>,
+    seen: HashSet<(Direction, String, String)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Direction {
+    In,
+    Out,
+}
+
+fn types(schema: &Value) -> Option<Vec<&str>> {
+    match schema.get("type")? {
+        Value::String(name) => Some(vec![name.as_str()]),
+        Value::Array(names) => Some(names.iter().filter_map(Value::as_str).collect()),
+        _ => None,
+    }
+}
+
+fn accepts(types: &[&str], name: &str) -> bool {
+    types.contains(&name) || (name == "integer" && types.contains(&"number"))
 }
 
 fn reference(schema: &Value) -> Option<&str> {
@@ -781,9 +805,12 @@ fn values(schema: &Value) -> Option<Vec<Value>> {
 }
 
 impl Schemas<'_> {
-    fn compare(&mut self, old: &Value, new: &Value, at: &str) -> Vec<String> {
+    fn compare(&mut self, old: &Value, new: &Value, at: &str, direction: Direction) -> Vec<String> {
         if let (Some(before), Some(after)) = (reference(old), reference(new)) {
-            if !self.seen.insert((before.to_owned(), after.to_owned())) {
+            if !self
+                .seen
+                .insert((direction, before.to_owned(), after.to_owned()))
+            {
                 return Vec::new();
             }
         }
@@ -801,9 +828,31 @@ impl Schemas<'_> {
                         if !was.contains(name) && now.contains(name) {
                             problems.push(format!("{path} became required"));
                         }
-                        problems.extend(self.compare(field, after, &path));
+                        problems.extend(self.compare(field, after, &path, direction));
                     }
                 }
+            }
+        }
+        if direction == Direction::In {
+            let was = names(old, "required");
+            let known = old.get("properties").and_then(Value::as_object);
+            for name in names(new, "required") {
+                if !was.contains(&name) && known.is_none_or(|known| !known.contains_key(&name)) {
+                    problems.push(format!("{at}.{name} is new and required"));
+                }
+            }
+        }
+        if let (Some(before), Some(after)) = (types(old), types(new)) {
+            let (from, to) = match direction {
+                Direction::In => (&before, &after),
+                Direction::Out => (&after, &before),
+            };
+            if !from.iter().all(|name| accepts(to, name)) {
+                problems.push(format!(
+                    "{at} changed type from {} to {}",
+                    before.join("|"),
+                    after.join("|")
+                ));
             }
         }
         if let Some(before) = values(old) {
@@ -817,7 +866,12 @@ impl Schemas<'_> {
         for (part, suffix) in [("items", "[]"), ("additionalProperties", "{}")] {
             if let (Some(before), Some(after)) = (old.get(part), new.get(part)) {
                 if before.is_object() && after.is_object() {
-                    problems.extend(self.compare(before, after, &format!("{at}{suffix}")));
+                    problems.extend(self.compare(
+                        before,
+                        after,
+                        &format!("{at}{suffix}"),
+                        direction,
+                    ));
                 }
             }
         }
@@ -826,20 +880,27 @@ impl Schemas<'_> {
             new.get("allOf").and_then(Value::as_array),
         ) {
             for (index, (before, after)) in before.iter().zip(after).enumerate() {
-                problems.extend(self.compare(before, after, &format!("{at}&{index}")));
+                problems.extend(self.compare(before, after, &format!("{at}&{index}"), direction));
             }
         }
         if let Some(before) = variants(old) {
             let single = [new.clone()];
             let after = variants(new).map_or(&single[..], Vec::as_slice);
             for (index, variant) in before.iter().enumerate() {
-                problems.extend(self.variant(variant, after, at, index));
+                problems.extend(self.variant(variant, after, at, index, direction));
             }
         }
         problems
     }
 
-    fn variant(&mut self, variant: &Value, after: &[Value], at: &str, index: usize) -> Vec<String> {
+    fn variant(
+        &mut self,
+        variant: &Value,
+        after: &[Value],
+        at: &str,
+        index: usize,
+        direction: Direction,
+    ) -> Vec<String> {
         let resolved = resolve(variant, self.old);
         let tag = resolved
             .get("properties")
@@ -860,7 +921,7 @@ impl Schemas<'_> {
                     .is_some_and(|values| values.contains(value))
             });
             return match matching {
-                Some(candidate) => self.compare(variant, candidate, &label),
+                Some(candidate) => self.compare(variant, candidate, &label, direction),
                 None => vec![format!("{label} was removed")],
             };
         }
@@ -868,7 +929,7 @@ impl Schemas<'_> {
         let mut best: Option<Vec<String>> = None;
         for candidate in after {
             let seen = self.seen.clone();
-            let problems = self.compare(variant, candidate, &label);
+            let problems = self.compare(variant, candidate, &label, direction);
             self.seen = seen;
             if problems.is_empty() {
                 return problems;

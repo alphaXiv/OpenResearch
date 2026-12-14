@@ -37,6 +37,8 @@ function baseline() {
 }
 
 const valuesOf = (node) => ("const" in node ? [node.const] : node.enum);
+const typesOf = (node) => (node.type === undefined ? undefined : [node.type].flat());
+const accepts = (types, type) => types.includes(type) || (type === "integer" && types.includes("number"));
 const variantsOf = (node) => node.oneOf ?? node.anyOf;
 const refName = (node) => node?.$ref?.split("/").pop();
 
@@ -53,9 +55,9 @@ function removals(shipped) {
       .map(([name, field]) => [name, valuesOf(deref(field, oldDefs))])
       .find(([, values]) => values?.length === 1);
 
-  function compare(before, after, at) {
+  function compare(before, after, at, dir) {
     if (refName(before) && refName(after)) {
-      const pair = `${refName(before)}>${refName(after)}`;
+      const pair = `${dir}:${refName(before)}>${refName(after)}`;
       if (seen.has(pair)) return [];
       seen.add(pair);
     }
@@ -72,7 +74,20 @@ function removals(shipped) {
         continue;
       }
       if (!wasRequired.has(name) && nowRequired.has(name)) problems.push(`${path} became required`);
-      problems.push(...compare(field, next, path));
+      problems.push(...compare(field, next, path, dir));
+    }
+    if (dir === "in") {
+      for (const name of nowRequired) {
+        if (!(name in (was.properties ?? {})) && !wasRequired.has(name)) problems.push(`${at}.${name} is new and required`);
+      }
+    }
+    const beforeTypes = typesOf(was);
+    const afterTypes = typesOf(now);
+    if (beforeTypes && afterTypes) {
+      const [from, to] = dir === "in" ? [beforeTypes, afterTypes] : [afterTypes, beforeTypes];
+      if (!from.every((type) => accepts(to, type))) {
+        problems.push(`${at} changed type from ${beforeTypes.join("|")} to ${afterTypes.join("|")}`);
+      }
     }
     const beforeValues = valuesOf(was);
     const afterValues = valuesOf(now);
@@ -84,17 +99,17 @@ function removals(shipped) {
       }
     }
     for (const [part, suffix] of [["items", "[]"], ["additionalProperties", "{}"]]) {
-      if (typeof was[part] === "object" && typeof now[part] === "object") problems.push(...compare(was[part], now[part], `${at}${suffix}`));
+      if (typeof was[part] === "object" && typeof now[part] === "object") problems.push(...compare(was[part], now[part], `${at}${suffix}`, dir));
     }
     (was.allOf ?? []).forEach((part, index) => {
-      if (now.allOf?.[index]) problems.push(...compare(part, now.allOf[index], `${at}&${index}`));
+      if (now.allOf?.[index]) problems.push(...compare(part, now.allOf[index], `${at}&${index}`, dir));
     });
     const candidates = variantsOf(now) ?? [now];
-    (variantsOf(was) ?? []).forEach((variant, index) => problems.push(...matchVariant(variant, candidates, at, index)));
+    (variantsOf(was) ?? []).forEach((variant, index) => problems.push(...matchVariant(variant, candidates, at, index, dir)));
     return problems;
   }
 
-  function matchVariant(variant, candidates, at, index) {
+  function matchVariant(variant, candidates, at, index, dir) {
     const tag = tagOf(variant);
     if (tag) {
       const [name, [value]] = tag;
@@ -103,13 +118,13 @@ function removals(shipped) {
         const field = deref(candidate, defs).properties?.[name];
         return field && (valuesOf(deref(field, defs)) ?? []).some((other) => JSON.stringify(other) === JSON.stringify(value));
       });
-      return match ? compare(variant, match, label) : [`${label} was removed`];
+      return match ? compare(variant, match, label, dir) : [`${label} was removed`];
     }
     const label = `${at}|${index}`;
     let best;
     for (const candidate of candidates) {
       const snapshot = new Set(seen);
-      const problems = compare(variant, candidate, label);
+      const problems = compare(variant, candidate, label, dir);
       seen.clear();
       for (const pair of snapshot) seen.add(pair);
       if (problems.length === 0) return problems;
@@ -128,11 +143,12 @@ function removals(shipped) {
       continue;
     }
     for (const part of ["params", "input", "output", "error"]) {
-      problems.push(...compare(command[part] ?? true, next[part] ?? true, `${command.name} ${part}`));
+      const dir = part === "params" || part === "input" ? "in" : "out";
+      problems.push(...compare(command[part] ?? true, next[part] ?? true, `${command.name} ${part}`, dir));
     }
   }
   for (const part of ["events", "errors"]) {
-    if (!allowed.has(part) && shipped[part]) problems.push(...compare(shipped[part], schema[part] ?? true, part));
+    if (!allowed.has(part) && shipped[part]) problems.push(...compare(shipped[part], schema[part] ?? true, part, "out"));
   }
   return problems;
 }
@@ -143,7 +159,7 @@ if (shipped) {
   if (problems.length > 0) {
     for (const problem of problems) console.error(`api-gen: ${problem}`);
     console.error(
-      `api-gen: ${problems.length} change(s) remove or newly require fields that ${baselineRef} already ships, and open dashboards from that build still send or read them. Keep the field optional, or, for a deliberate break, pass --allow-removal=<command> for each command named above.`,
+      `api-gen: ${problems.length} change(s) remove, retype or newly require fields that ${baselineRef} already ships, and open dashboards from that build still send or read them. Keep the field optional, or, for a deliberate break, pass --allow-removal=<command> for each command named above.`,
     );
     process.exit(1);
   }
