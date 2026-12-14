@@ -470,7 +470,7 @@ export function FileViewer({
     reload();
   };
 
-  const diskVersion = useFileVersion(rawFileUrl(filePath), !gitRef && !saving);
+  const diskVersion = useFileVersion(isAbsolute ? null : projectId, rawFileUrl(filePath), !gitRef && !saving);
 
   useEffect(() => {
     if (!error || gitRef) return;

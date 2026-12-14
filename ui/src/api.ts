@@ -1809,7 +1809,7 @@ export function createApi(
     url,
     request: fetch,
   } = client;
-  const { invalidateWrite, removeSession, removeProject } = invalidation;
+  const { invalidateWrite, invalidateProject, invalidateProjects, invalidateRemote, invalidateDataDir, removeSession, removeProject } = invalidation;
 
   async function json<T>(res: Response): Promise<T> {
     if (!res.ok) {
@@ -1839,37 +1839,31 @@ export function createApi(
   }
 
   const get = <T>(url: string, signal?: AbortSignal) => fetch(url, { signal }).then((r) => json<T>(r));
-  async function writeResponse(
+  async function write(
     url: string,
     init: RequestInit,
+    invalidate?: (scope: ReturnType<typeof workspaceScope>) => void,
   ): Promise<Response> {
     const scope = workspaceScope();
     const response = await fetch(url, init);
     if (!isCurrentScope(scope)) throw new DOMException("Workspace changed", "AbortError");
-    if (response.ok) invalidateWrite(url, scope);
+    if (response.ok) invalidate?.(scope);
     return response;
   }
-  const post = <T>(url: string, body?: unknown, keepalive = false) =>
-    writeResponse(url, {
-      method: "POST",
-      keepalive,
+  const writeJson = <T>(method: string, url: string, body?: unknown, invalidate?: (scope: ReturnType<typeof workspaceScope>) => void) =>
+    write(url, {
+      method,
       headers: body === undefined ? {} : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
-    }).then((r) => json<T>(r));
-  const patch = <T>(url: string, body: unknown) =>
-    writeResponse(url, {
-      method: "PATCH",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }).then((r) => json<T>(r));
-  const put = <T>(url: string, body: unknown) =>
-    writeResponse(url, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }).then((r) => json<T>(r));
+    }, invalidate).then((r) => json<T>(r));
 
-  function send(method: string, template: string, params: unknown, input: unknown, signal?: AbortSignal, inQuery = false): Promise<unknown> {
+  function request<K extends keyof typeof commands>(
+    name: K,
+    params: Commands[K]["params"],
+    input: Commands[K]["input"],
+    init: { signal?: AbortSignal; keepalive?: boolean } = {},
+  ): Promise<Response> {
+    const { method, path: template, query: inQuery = false }: { method: string; path: string; query?: boolean } = commands[name];
     const entries = (value: unknown): [string, unknown][] => (typeof value === "object" && value !== null ? Object.entries(value) : []);
     const values = new Map(entries(params));
     const path = template.replace(/\{\*?(\w+)\}/g, (_, key: string) => {
@@ -1877,21 +1871,22 @@ export function createApi(
       if (typeof value !== "string" && typeof value !== "number") throw new Error(`${template} needs ${key}`);
       return encodeURIComponent(value);
     });
+    const invalidate = (scope: ReturnType<typeof workspaceScope>) => invalidateWrite(name, params, scope);
     if (inQuery || method === "GET" || method === "DELETE") {
       const query = new URLSearchParams();
       for (const [key, value] of entries(input)) {
         if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") query.set(key, String(value));
       }
       const target = query.size ? `${path}?${query}` : path;
-      if (method === "GET") return get(target, signal);
-      return writeResponse(target, { method, signal }).then((r) => json(r));
+      if (method === "GET") return fetch(target, { signal: init.signal });
+      return write(target, { method, ...init }, invalidate);
     }
-    return writeResponse(path, {
+    return write(path, {
       method,
-      signal,
+      ...init,
       headers: input === null ? {} : { "content-type": "application/json" },
       body: input === null ? undefined : JSON.stringify(input),
-    }).then((r) => json(r));
+    }, invalidate);
   }
 
   const checkout = (opts: CheckoutRef) => ({ sessionId: opts.sessionId || null, ref: opts.ref || null });
@@ -1901,10 +1896,7 @@ export function createApi(
     params: Commands[K]["params"],
     input: Commands[K]["input"],
     signal?: AbortSignal,
-  ) => {
-    const command: { method: string; path: string; query?: boolean } = commands[name];
-    return send(command.method, command.path, params, input, signal, command.query) as Promise<Commands[K]["output"]>;
-  };
+  ) => request(name, params, input, { signal }).then((r) => json<Commands[K]["output"]>(r));
 
   const projectFileUrl = (
     projectId: string,
@@ -1969,9 +1961,9 @@ export function createApi(
     call("projects.uiState.get", { id: projectId }, null, signal).then((r) => r as ProjectWorkspace | null);
 
   const saveProjectUiState = (projectId: string, state: ProjectWorkspace, keepalive = false) =>
-    post<ProjectWorkspace>(`/api/projects/${encodeURIComponent(projectId)}/ui-state`, state, keepalive);
+    request("projects.uiState.set", { id: projectId }, state, { keepalive }).then((r) => json<ProjectWorkspace>(r));
   const saveGlobalWorkspace = (workspace: GlobalWorkspace, keepalive = false) =>
-    post<UiState>("/api/settings/ui-state", { workspace }, keepalive);
+    request("settings.uiState.set", null, { workspace }, { keepalive }).then((r) => json<UiState>(r));
 
   const updateUiState = (body: {
     workspace?: GlobalWorkspace;
@@ -2084,9 +2076,7 @@ export function createApi(
   const abandonRun = (runId: string) => call("runs.abandon", { id: runId }, null) as Promise<Run>;
 
   async function fetchLogPage(runId: string, start: number, end: number, ident: LogIdent | null, signal?: AbortSignal): Promise<LogPage> {
-    const query = new URLSearchParams({ start: String(start), end: String(end) });
-    if (ident !== null) query.set("ident", ident);
-    const response = await fetch(`/api/runs/${runId}/log?${query}`, { signal });
+    const response = await request("runs.log", { id: runId }, { start, end, ident }, { signal });
     if (response.status === 503) {
       const body: unknown = await response.clone().json().catch(() => null);
       if (typeof body === "object" && body !== null && "since" in body && typeof body.since === "number" && "contact" in body && (body.contact === "unreachable" || body.contact === "needs_auth")) {
@@ -2235,7 +2225,7 @@ export function createApi(
   const getUpdateStatus = (signal?: AbortSignal) => call("update.status", null, null, signal);
 
   const getUsage = (chat: string | null, signal?: AbortSignal) =>
-    fetch(chat ? `/api/usage?${new URLSearchParams({ chat })}` : "/api/usage", { signal }).then((r) => r.status === 404 ? null : json<UsageReport>(r));
+    request("usage.get", null, { chat }, { signal }).then((r) => r.status === 404 ? null : json<UsageReport>(r));
 
   const refreshUsage = () => call("usage.refresh", null, {}).then(() => undefined);
 
@@ -2289,7 +2279,7 @@ export function createApi(
     call("settings.dataDir.set", null, { path }).then((result) => { replaceWorkspace(); return result; });
 
   const moveDataDir = (path: string) =>
-    post<{ started: boolean }>("/api/settings/data-dir/move", { path });
+    writeJson<{ started: boolean }>("POST", "/api/settings/data-dir/move", { path }, invalidateDataDir);
   const getSshSettings = (signal?: AbortSignal) => call("settings.ssh", null, null, signal).then((r) => r as SshSettings);
   const saveSshHost = (body: { host: string; container: string | null }) =>
     call("settings.saveSsh", null, body);
@@ -2337,20 +2327,20 @@ export function createApi(
   const disconnectRemoteSession = (id: string) => call("remote.disconnect", { id }, null) as Promise<RemoteSessionInfo>;
 
   const installRemoteSession = (paths: RemoteInstallPaths) =>
-    post<RemoteSessionInfo>("/_orx/install", paths);
+    writeJson<RemoteSessionInfo>("POST", "/_orx/install", paths, invalidateRemote);
 
-  const reconnectCurrentRemote = () => post<RemoteSessionInfo>("/_orx/reconnect");
+  const reconnectCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/reconnect", undefined, invalidateRemote);
 
-  const updateCurrentRemote = () => post<RemoteSessionInfo>("/_orx/update");
+  const updateCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/update", undefined, invalidateRemote);
 
-  const disconnectCurrentRemote = () => post<RemoteSessionInfo>("/_orx/disconnect");
+  const disconnectCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/disconnect", undefined, invalidateRemote);
 
-  const startCurrentRemoteHost = () => post<RemoteSessionInfo>("/_orx/start-host");
+  const startCurrentRemoteHost = () => writeJson<RemoteSessionInfo>("POST", "/_orx/start-host", undefined, invalidateRemote);
 
   const getRemoteStopPreview = () => get<RemoteStopPreview>("/_orx/stop-host");
 
   const stopCurrentRemoteHost = (preview: RemoteStopPreview) =>
-    post<{ accepted: boolean }>("/_orx/stop-host", {
+    writeJson<{ accepted: boolean }>("POST", "/_orx/stop-host", {
       expectedInstanceId: preview.instanceId,
       expectedPreview: {
         activeTurnCount: preview.activeTurnCount,
@@ -2359,7 +2349,7 @@ export function createApi(
         activeRunCount: preview.activeRunCount,
         attachmentCount: preview.attachmentCount,
       },
-    });
+    }, invalidateRemote);
 
   const getSlurmSettings = (signal?: AbortSignal) => call("settings.slurm", null, null, signal).then((r) => r as SlurmSettings);
 
@@ -2415,20 +2405,15 @@ export function createApi(
     return result as OpenResearchAccount;
   };
 
-  async function alphaXivGet<T>(url: string, signal?: AbortSignal): Promise<T> {
-    const response = await fetch(url, { signal });
+  async function alphaXiv<T>(pending: Promise<Response>): Promise<T> {
+    const response = await pending;
     if (response.status === 401) throw new AlphaXivNotConnectedError();
     return json<T>(response);
   }
-  const getAlphaXivMe = (signal?: AbortSignal) => alphaXivGet<{ avatarUrl: string | null }>("/api/alphaxiv/me", signal);
-  const getAlphaXivFolders = (signal?: AbortSignal) => alphaXivGet<AlphaXivFolder[]>("/api/alphaxiv/folders", signal);
-  const getAlphaXivPapers = (folder: string | null, cursor: string | null, search?: string, signal?: AbortSignal) => {
-    const params = new URLSearchParams();
-    if (folder) params.set("folder", folder);
-    if (cursor) params.set("cursor", cursor);
-    if (search) params.set("search", search);
-    return alphaXivGet<AlphaXivPage>(`/api/alphaxiv/papers?${params}`, signal);
-  };
+  const getAlphaXivMe = (signal?: AbortSignal) => alphaXiv<{ avatarUrl: string | null }>(request("alphaxiv.me", null, null, { signal }));
+  const getAlphaXivFolders = (signal?: AbortSignal) => alphaXiv<AlphaXivFolder[]>(request("alphaxiv.folders", null, null, { signal }));
+  const getAlphaXivPapers = (folder: string | null, cursor: string | null, search?: string, signal?: AbortSignal) =>
+    alphaXiv<AlphaXivPage>(request("alphaxiv.papers", null, { folder: folder || null, cursor: cursor || null, search: search || null }, { signal }));
 
   const logoutOpenResearch = () => call("account.openresearch.logout", null, null);
   const addOpenResearchSshKey = () => call("settings.addOpenresearchSshKey", null, null);
@@ -2525,7 +2510,7 @@ export function createApi(
     call("projects.github.push", { id: projectId }, null) as Promise<ProjectWithGit>;
 
   async function shareProject(projectId: string, options: ShareChoice) {
-    const res = await writeResponse(`/api/projects/${projectId}/share`, {
+    const res = await write(`/api/projects/${encodeURIComponent(projectId)}/share`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(options),
@@ -2543,7 +2528,7 @@ export function createApi(
   const getProjectLink = (projectId: string, signal?: AbortSignal) =>
     call("projects.link", { id: projectId }, null, signal);
 
-  async function followOperation<T extends object>(started: T | { operationId: string }, invalidates: string, onProgress?: (progress: OperationProgress) => void): Promise<T> {
+  async function followOperation<T extends object>(started: T | { operationId: string }, invalidate: (scope: ReturnType<typeof workspaceScope>) => void, onProgress?: (progress: OperationProgress) => void): Promise<T> {
     if (!("operationId" in started)) return started;
     const scope = workspaceScope();
     let missed = 0;
@@ -2560,7 +2545,7 @@ export function createApi(
       }
       if (status.error !== null) throw new Error(status.error);
       if (status.result !== null) {
-        invalidateWrite(invalidates, scope);
+        if (isCurrentScope(scope)) invalidate(scope);
         return status.result;
       }
       onProgress?.(status);
@@ -2569,9 +2554,10 @@ export function createApi(
   }
 
   const publishProject = async (projectId: string, options: ShareChoice, onProgress?: (progress: OperationProgress) => void) => {
-    const url = `/api/projects/${projectId}/publish`;
     type Published = { sharedProject: PublishedProject; skipped: string[] };
-    return followOperation(await post<Published | { operationId: string }>(`${url}?background=true`, options), url, onProgress);
+    const invalidate = (scope: ReturnType<typeof workspaceScope>) => invalidateProject(projectId, scope);
+    const started = await writeJson<Published | { operationId: string }>("POST", `/api/projects/${encodeURIComponent(projectId)}/publish?background=true`, options, invalidate);
+    return followOperation(started, invalidate, onProgress);
   };
 
   const getPublicProject = (slug: string, signal?: AbortSignal) =>
@@ -2581,15 +2567,15 @@ export function createApi(
     const url = `/api/projects/import?path=${encodeURIComponent(path)}&background=true`;
     type Started = OpenedSharedProject | { operationId: string };
     const start = () => {
-      if (typeof source === "string") return post<Started>(`${url}&file=${encodeURIComponent(source)}`);
-      if (!(source instanceof File)) return post<Started>(`${url}&shared=${encodeURIComponent(source.link)}`);
-      return writeResponse(url, {
+      if (typeof source === "string") return writeJson<Started>("POST", `${url}&file=${encodeURIComponent(source)}`, undefined, invalidateProjects);
+      if (!(source instanceof File)) return writeJson<Started>("POST", `${url}&shared=${encodeURIComponent(source.link)}`, undefined, invalidateProjects);
+      return write(url, {
         method: "POST",
         headers: { "content-type": "application/octet-stream" },
         body: source,
-      }).then((r) => json<Started>(r));
+      }, invalidateProjects).then((r) => json<Started>(r));
     };
-    return followOperation(await start(), "/api/projects/import", onProgress);
+    return followOperation(await start(), invalidateProjects, onProgress);
   };
 
   const getTelemetry = (signal?: AbortSignal) => call("settings.telemetry.get", null, null, signal);
@@ -2623,7 +2609,7 @@ export function createApi(
     ? call("harnesses.acp.update", { id }, definition)
     : call("harnesses.acp.create", null, definition)) as Promise<AcpDefinition>;
   const removeAcpHarness = (id: string) => call("harnesses.acp.delete", { id }, null);
-  const removeHarnessInstall = (id: HarnessId) => writeResponse(`/api/harnesses/${encodeURIComponent(id)}/install`, { method: "DELETE" }).then(async (response) => {
+  const removeHarnessInstall = (id: HarnessId) => write(`/api/harnesses/${encodeURIComponent(id)}/install`, { method: "DELETE" }).then(async (response) => {
     if (!response.ok) await json(response);
   });
   const testAcpHarness = (definition: Omit<AcpDefinition, "id">) =>
@@ -2661,7 +2647,7 @@ export function createApi(
   const getInstructions = (signal?: AbortSignal) => get<Instructions>("/api/settings/instructions", signal);
 
   const saveInstructions = (content: string, baseVersion: string) =>
-    put<Instructions>("/api/settings/instructions", { content, baseVersion });
+    writeJson<Instructions>("PUT", "/api/settings/instructions", { content, baseVersion });
 
   const updateUserSkill = (name: string, content: string) =>
     call("userSkills.update", { name }, { content }).then((r) => r.skill);
@@ -2708,7 +2694,7 @@ export function createApi(
     call("chats.get", { id: sessionId }, null).then((r) => r.session as ChatSession);
 
   const closeProjectTerminal = (projectId: string, terminalId: string) =>
-    writeResponse(`/api/projects/${encodeURIComponent(projectId)}/terminals/${encodeURIComponent(terminalId)}`, { method: "DELETE" })
+    write(`/api/projects/${encodeURIComponent(projectId)}/terminals/${encodeURIComponent(terminalId)}`, { method: "DELETE" })
       .then((r) => json<{ ok: boolean }>(r));
   const deleteChatSession = (sessionId: string) =>
     call("chats.delete", { id: sessionId }, null).then((result) => { removeSession(sessionId); return result; });
@@ -2829,14 +2815,14 @@ export function createApi(
     call("chats.activeRuns", null, null, signal) as Promise<ChatActiveRun[]>;
 
   const listChatShownRuns = async (signal?: AbortSignal) => {
-    const response = await fetch("/api/chat/shown-runs?includeFailures=true", { signal });
+    const response = await request("chats.shownRuns", null, { includeFailures: true }, { signal });
     if (response.status === 404) return null;
     const data = await json<ChatShownRun[] | { runs: ChatShownRun[]; failedSessions: string[] }>(response);
     return Array.isArray(data) ? { runs: data } : data;
   };
 
   const getChatReport = async (sessionId: string, signal?: AbortSignal): Promise<ChatReport | null | false> => {
-    const response = await fetch(`/api/chat/sessions/${sessionId}/report`, { signal });
+    const response = await request("chats.report", { id: sessionId }, null, { signal });
     if (response.status === 404) return false;
     return json<ChatReport | null>(response);
   };
@@ -2861,7 +2847,7 @@ export function createApi(
 
   const editRunChart = ({ runId, viewFrom }: Pick<RunMonitor, "runId" | "viewFrom">, block: number, edit: ChartEdit) => {
     const scope = workspaceScope();
-    return patch<unknown>(`/api/runs/${encodeURIComponent(runId)}/view/chart`, {
+    return writeJson<unknown>("PATCH", `/api/runs/${encodeURIComponent(runId)}/view/chart`, {
       markup: viewFrom.markup, isDefault: viewFrom.isDefault, block, edit,
     }).finally(() => {
       if (!isCurrentScope(scope)) return;
