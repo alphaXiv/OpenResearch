@@ -12,8 +12,9 @@
     "typecheck": "paraglide-js compile --silent --emit-ts-declarations && pnpm routes:generate && tsc --noEmit",
     "lint:i18n": "node scripts/check-i18n.mjs",
     "lint:styles": "node scripts/check-styles.mjs",
+    "lint:api": "node scripts/check-api.mjs",
     "api:gen": "cargo run --quiet --manifest-path ../Cargo.toml --bin orx -- --no-telemetry schema > src/api.schema.json && node scripts/api-gen.mjs",
-    "lint": "pnpm routes:generate && oxlint --deny-warnings src",
+    "lint": "pnpm routes:generate && oxlint --deny-warnings src && pnpm lint:api",
     "preview": "vite preview",
     "postinstall": "node scripts/link-skills.mjs"
   },

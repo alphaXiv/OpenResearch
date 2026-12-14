@@ -82,7 +82,7 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
   const section = useRef<HTMLElement>(null);
   const refocus = useRef<string | null>(null);
   const [level, setLevel] = useState<RunBannerLevel | null>(null);
-  const collapseKey = `run-cards:${workspace.url("/api/")}:${sessionId}`;
+  const collapseKey = `run-cards:${workspace.storageScope}:${sessionId}`;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => {
     try {
       const stored: unknown = JSON.parse(sessionStorage.getItem(collapseKey) ?? "[]");
