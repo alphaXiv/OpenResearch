@@ -7,16 +7,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::{broadcast, Mutex, Notify};
 
-use crate::error::{anyhow, bail, Result};
 use crate::local::chat::{
     ChatHost, OrxDisplay, OrxKind, OrxSource, TurnOverrides, WirePrompt, ORX_MESSAGE_PREFIX,
 };
 use crate::local::harness::{self, FailureCause, PermissionMode};
 use crate::store::{
-    is_terminal_status, now_ms, Store, StoredAgentSelection, StoredChatSession, StoredRun,
-    StoredSwarm, StoredSwarmMember, StoredSwarmPost, StoredSwarmQuestion, SwarmAgentConfig,
-    SwarmConfig, SwarmPostMeta, SwarmProvider, SwarmQuestionOption, DIRECTOR_SUBSCRIBER_ID,
+    is_terminal_status, Store, StoredAgentSelection, StoredChatSession, StoredRun, StoredSwarm,
+    StoredSwarmMember, StoredSwarmPost, StoredSwarmQuestion, SwarmAgentConfig, SwarmConfig,
+    SwarmPostMeta, SwarmProvider, SwarmQuestionOption, DIRECTOR_SUBSCRIBER_ID,
 };
+use system::error::{anyhow, bail, Result};
+use system::now_ms;
 
 pub const SWARM_MEMBER_NO_BLOCKING_QUESTION: &str =
     "Swarm members must not block on interactive questions. Call `swarm_ask` instead and continue working on another lane while waiting for an answer.";
@@ -2987,7 +2988,7 @@ pub async fn run_coordinator(
     data_dir_gate: Arc<Mutex<()>>,
 ) {
     let mut chats = chat.subscribe();
-    let mut tick = tokio::time::interval(crate::config::paced(Duration::from_secs(5)));
+    let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
@@ -4340,7 +4341,7 @@ pub enum QuestionResolveError {
     NotFound(String),
     AlreadyResolved(String),
     BadRequest(String),
-    Internal(crate::error::Error),
+    Internal(system::error::Error),
 }
 
 pub async fn answer_question_as_operator(

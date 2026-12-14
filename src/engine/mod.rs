@@ -25,13 +25,13 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use tokio::sync::OwnedMutexGuard;
 
-use crate::error::{anyhow, Result};
 use crate::jobs::BackendDescriptor;
 use crate::store::{Contact, EngineRunState, LaunchSpec, Quote, Store, StoredRun, SubmissionFence};
 use bus::Bus;
 use clock::Clock;
 use handle::Handle;
 pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
+use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -398,7 +398,7 @@ impl Engine {
                 } else if run.cancel_requested || state.cancel_accepted_at.is_some() || tombstone {
                     self.deliver_cancel(backend, id).await?;
                 }
-                Ok::<_, crate::error::Error>(())
+                Ok::<_, system::error::Error>(())
             };
             if let Err(error) = settled.await {
                 eprintln!("orx up: run {id}: {error:#}");

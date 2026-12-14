@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
-use crate::error::Result;
 use crate::store::{
     flag_ask_dedupe, FlagEvent, FlagWake, NewFlag, Store, StoredChatSession, StoredRun,
 };
+use system::error::Result;
 
 pub(crate) const UNTRUSTED: &str =
     "The watcher saw only a digest of the run and none of this chat. Inspect the run

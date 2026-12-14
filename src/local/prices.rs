@@ -6,8 +6,8 @@ use std::time::{Duration, SystemTime};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::error::{anyhow, Result};
 use crate::store::{Cost, TokenUsage};
+use system::error::{anyhow, Result};
 
 const URL: &str = "https://models.dev/api.json";
 const MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -183,7 +183,7 @@ async fn fetch(http: &reqwest::Client, url: &str, path: &Path) -> Result<()> {
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent directory", path.display()))?;
     std::fs::create_dir_all(parent)?;
-    crate::local::git::atomic_write_with_mode(path, &bytes, None)
+    system::atomic_write_with_mode(path, &bytes, None)
 }
 
 fn stale(path: &Path) -> bool {
@@ -200,7 +200,7 @@ pub async fn keep_fresh() {
     if std::env::var_os(OFF).is_some() {
         return;
     }
-    let http = match crate::net::remote_client()
+    let http = match system::net::remote_client()
         .timeout(Duration::from_secs(60))
         .build()
     {

@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use super::Definition;
-use crate::error::{anyhow, bail, Result};
+use system::error::{anyhow, bail, Result};
 
 pub(super) const MAX_OUTPUT_TAIL_BYTES: usize = 8192;
 
@@ -346,7 +346,7 @@ impl Client {
     /// (agy never closes an async one), so this asks the processes instead.
     pub(crate) fn running_a_command(&self) -> bool {
         self.delegated.running_a_terminal()
-            || crate::local::chat::runs_a_detached_command(self.wire.keeper.pid())
+            || system::process::runs_a_detached_command(self.wire.keeper.pid())
     }
 
     pub fn native_id(&self) -> Option<String> {
@@ -493,7 +493,7 @@ impl Client {
         }
     }
 
-    pub(crate) async fn connection_error(&self) -> crate::error::Error {
+    pub(crate) async fn connection_error(&self) -> system::error::Error {
         match closed_reason(self.closed.clone()).await {
             Ok(message) => anyhow!(message),
             Err(error) => {
@@ -888,7 +888,7 @@ pub(super) async fn spawn_here(
     session_id: &str,
 ) -> Result<Arc<Client>> {
     let (mut command, executable) = command(definition, cwd)?;
-    let directory = crate::store::data_dir();
+    let directory = system::data_dir::data_dir();
     std::fs::create_dir_all(&directory)
         .map_err(|error| anyhow!("Could not create {}: {error}", directory.display()))?;
     let path = directory.join(format!(
@@ -908,8 +908,8 @@ pub(super) async fn spawn_here(
 fn start_error(
     definition: &Definition,
     executable: &Path,
-    error: crate::error::Error,
-) -> crate::error::Error {
+    error: system::error::Error,
+) -> system::error::Error {
     anyhow!(
         "Could not start {} ({}): {error}",
         definition.name,
@@ -921,7 +921,7 @@ fn stderr_path(definition: &Definition, session_id: &str) -> std::path::PathBuf 
     if definition.id == "antigravity" {
         crate::local::harness::antigravity::log_path(session_id)
     } else {
-        crate::store::data_dir().join(format!("agent-acp-{session_id}.log"))
+        system::data_dir::data_dir().join(format!("agent-acp-{session_id}.log"))
     }
 }
 
@@ -997,7 +997,7 @@ fn command(
         let node = crate::local::harness::managed::node()
             .or_else(|| super::executable_path("node"))
             .ok_or_else(|| anyhow!("ZCode ACP requires Node.js on PATH"))?;
-        let mut command = crate::process::tokio_command(node);
+        let mut command = system::process::tokio_command(node);
         command
             .args(["-e", include_str!("zcode-runtime.cjs")])
             .arg(&executable)
@@ -1350,7 +1350,7 @@ async fn connect(
         }
     });
     let initialized =
-        tokio::time::timeout(crate::config::paced(INITIALIZATION_BOUND), ready_receiver).await;
+        tokio::time::timeout(system::config::paced(INITIALIZATION_BOUND), ready_receiver).await;
     match initialized {
         Ok(Ok(Ok((connection, initialized)))) => {
             wire.owner.lock().unwrap()["state"]["initialized"] = initialized.clone();

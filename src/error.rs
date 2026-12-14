@@ -1,6 +1,3 @@
-#[allow(unused_imports)]
-pub use anyhow::{anyhow, bail, Context, Error, Result};
-
 use crate::config::{load_credentials, Credentials};
 
 pub async fn require_credentials() -> Credentials {
@@ -9,7 +6,7 @@ pub async fn require_credentials() -> Credentials {
         _ => {
             eprintln!(
                 "Not logged in. Run `{} login` first.",
-                crate::invocation::orx()
+                system::invocation::orx()
             );
             std::process::exit(1);
         }

@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::Outcome;
-use crate::error::{anyhow, Context, Result};
+use system::error::{anyhow, Context, Result};
 
 const MANIFEST_ASSET: &str = "linux-app.json";
 
@@ -27,8 +27,8 @@ pub struct AppAsset {
 }
 
 pub async fn fetch_manifest(timeout: Duration) -> Result<Option<AppManifest>> {
-    let channel = crate::telemetry::update_channel();
-    if channel == super::ReleaseChannel::Canary {
+    let channel = crate::updates::update_channel();
+    if channel == system::settings::ReleaseChannel::Canary {
         return Ok(super::fetch_canary_manifest(timeout)
             .await?
             .and_then(|manifest| {
@@ -219,7 +219,7 @@ fn stage(
     let written = (|| {
         std::fs::create_dir_all(&scratch)
             .map_err(|e| anyhow!("Could not create {}: {}", scratch.display(), e))?;
-        crate::process::write_executable(&payload, 0o755, |file| file.write_all(bytes))
+        system::process::write_executable(&payload, 0o755, |file| file.write_all(bytes))
             .with_context(|| format!("Could not stage {}", payload.display()))?;
         super::write_staged_release(&scratch, version, tag)
     })();

@@ -6,7 +6,7 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 const DEFAULT_ADDRESS: &str = "http://127.0.0.1:8265";
 
@@ -20,7 +20,7 @@ pub struct RaySettings {
 }
 
 fn settings_path() -> std::path::PathBuf {
-    crate::config::config_dir().join("ray.json")
+    system::config::config_dir().join("ray.json")
 }
 
 pub fn load_settings() -> Result<Option<RaySettings>> {
@@ -183,7 +183,7 @@ fn parse_memory(value: &str) -> Result<u64> {
 fn http() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        crate::net::remote_client()
+        system::net::remote_client()
             .connect_timeout(Duration::from_secs(10))
             .timeout(Duration::from_secs(120))
             .build()

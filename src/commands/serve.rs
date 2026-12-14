@@ -4,10 +4,10 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
-use crate::error::{anyhow, Result};
 use crate::plane::local_plane::ApiClient;
 use crate::store::is_terminal_status;
 use serde::Deserialize as _;
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ServeArgs) -> Result<()> {
     let port = args.port.unwrap_or(4790);
@@ -172,7 +172,7 @@ async fn respond(
     Ok(())
 }
 
-async fn unavailable(stream: &mut TcpStream, error: &crate::error::Error) -> Result<()> {
+async fn unavailable(stream: &mut TcpStream, error: &system::error::Error) -> Result<()> {
     let body = serde_json::to_vec(&serde_json::json!({ "error": format!("{error:#}") }))?;
     respond(stream, 503, "application/json", &body).await
 }
@@ -185,7 +185,7 @@ async fn serve_events(stream: &mut TcpStream) -> Result<()> {
     let first = async {
         let client = ApiClient::discover().await?;
         let runs = runs(&client, None).await?;
-        Ok::<_, crate::error::Error>((client, runs))
+        Ok::<_, system::error::Error>((client, runs))
     };
     let (client, initial) = match first.await {
         Ok(first) => first,

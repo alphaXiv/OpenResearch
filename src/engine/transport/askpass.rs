@@ -117,10 +117,10 @@ pub(crate) struct Saved {
 
 #[derive(Default)]
 struct SavedState {
-    loaded: Option<crate::local::keychain::Answers>,
+    loaded: Option<system::keychain::Answers>,
     used: std::collections::BTreeMap<String, usize>,
     rejected: std::collections::BTreeSet<String>,
-    typed: crate::local::keychain::Answers,
+    typed: system::keychain::Answers,
 }
 
 impl Saved {
@@ -137,12 +137,12 @@ impl Saved {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    async fn loaded(&self) -> crate::local::keychain::Answers {
+    async fn loaded(&self) -> system::keychain::Answers {
         if let Some(answers) = &self.state().loaded {
             return answers.clone();
         }
         let alias = self.alias.clone();
-        let answers = tokio::task::spawn_blocking(move || crate::local::keychain::load(&alias))
+        let answers = tokio::task::spawn_blocking(move || system::keychain::load(&alias))
             .await
             .map_err(|error| anyhow!("{error}"))
             .and_then(|answers| answers)
@@ -203,12 +203,12 @@ impl Saved {
         };
         let alias = self.alias.clone();
         let result = tokio::task::spawn_blocking(move || {
-            let mut answers = crate::local::keychain::load(&alias)?;
+            let mut answers = system::keychain::load(&alias)?;
             answers.retain(|key, _| !rejected.contains(key));
             if authenticated {
                 answers.extend(typed);
             }
-            crate::local::keychain::save(&alias, &answers)
+            system::keychain::save(&alias, &answers)
         })
         .await
         .map_err(|error| anyhow!("{error}"))

@@ -12,9 +12,9 @@ use super::super::{
     Observation, Recovery, RunIntent, WatchedRun,
 };
 use super::ssh::LaunchOptions;
-use crate::error::{anyhow, bail, Result};
 #[cfg(windows)]
 use crate::jobs::localbox;
+use system::error::{anyhow, bail, Result};
 
 #[path = "../../../crates/orx-host/src/log.rs"]
 pub(super) mod log;
@@ -128,7 +128,7 @@ impl Local {
             .truncate(false)
             .open(dir.join("launch.lock"))?;
         ownership.lock()?;
-        let _ownership = crate::file_lock::FileLock::new(ownership);
+        let _ownership = system::file_lock::FileLock::new(ownership);
         let launch = dir.join("launch.json");
         #[cfg(unix)]
         let existing = match orx_host::read_json::<orx_host_proto::LaunchIntent>(&launch) {
@@ -170,8 +170,8 @@ impl Local {
                         crate::jobs::BackendDescriptor::from_value(&intent.run.backend_json)?;
                     match metadata.source_path {
                         Some(path) => crate::compute::snapshot_script(
-                            &crate::local::bash::bash_path(Path::new(&path)),
-                            &crate::local::bash::local_run_command(&intent.run.command),
+                            &system::bash::bash_path(Path::new(&path)),
+                            &system::bash::local_run_command(&intent.run.command),
                         ),
                         None => intent.run.command.clone(),
                     }
@@ -184,7 +184,7 @@ impl Local {
             );
             let trackio_env = crate::local::trackio::local_run_env(&env);
             env.extend(trackio_env);
-            crate::local::shell_env::export_to(|key, value| {
+            system::shell_env::export_to(|key, value| {
                 env.insert(key.into(), value.to_string_lossy().into_owned());
             });
             env.extend(options.env);
@@ -195,8 +195,7 @@ impl Local {
                 );
             }
             let mut env = crate::jobs::default_python_env(&env);
-            if let Some(path) =
-                crate::local::bash::path_with_toolchain(crate::local::shell_env::search_path())
+            if let Some(path) = system::bash::path_with_toolchain(system::shell_env::search_path())
             {
                 env.entry("PATH".into())
                     .or_insert_with(|| path.to_string_lossy().into_owned());
@@ -215,7 +214,7 @@ impl Local {
             let binary = crate::engine::transport::local_binary(&self.root)?;
             if !launch.try_exists()? {
                 let sha = orx_host::sha(&fs::read(&binary)?);
-                let probe = crate::process::command(crate::local::bash::program())
+                let probe = system::process::command(system::bash::program())
                     .args(["-c", "\"$@\"", "orx-local"])
                     .arg(&binary)
                     .args(["verify-self", &sha])
@@ -256,11 +255,11 @@ impl Local {
                 .create(true)
                 .append(true)
                 .open(dir.join("wrapper.log"))?;
-            let status = crate::process::command(crate::local::bash::program())
+            let status = system::process::command(system::bash::program())
                 .args(["-c", "\"$@\" &", "orx-local"])
                 .arg(binary)
                 .args(["wrap", "--keep-awake"])
-                .arg(crate::paths::canonicalize(&dir)?)
+                .arg(system::paths::canonicalize(&dir)?)
                 .envs(&env)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
@@ -291,14 +290,14 @@ impl Local {
             fs::write(dir.join("payload.sh"), payload)?;
             let script = "#!/usr/bin/env bash\nread -r ready || exit 98\nbash payload.sh > log 2>&1\ncode=$?\nprintf '%s\\n' \"$code\" > exit_code.part\nmv exit_code.part exit_code\nexit \"$code\"\n";
             fs::write(dir.join("run.sh"), script)?;
-            let script_path = crate::paths::canonicalize(dir.join("run.sh"))?;
+            let script_path = system::paths::canonicalize(dir.join("run.sh"))?;
             fs::write(
                 dir.join("pid_script"),
                 script_path.to_string_lossy().as_bytes(),
             )?;
-            let mut command = crate::process::command(crate::local::bash::program());
+            let mut command = system::process::command(system::bash::program());
             command
-                .arg(crate::local::bash::bash_path(&script_path))
+                .arg(system::bash::bash_path(&script_path))
                 .envs(&env)
                 .env("ORX_NOTIFY_FILE", dir.join("notify"))
                 .current_dir(&dir)

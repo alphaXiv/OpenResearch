@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::config::Credentials;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -191,7 +191,7 @@ pub struct SshKeyEnvelope {
     pub ssh_key: SshKey,
 }
 
-pub(crate) fn transport_error(base: &str, err: reqwest::Error) -> crate::error::Error {
+pub(crate) fn transport_error(base: &str, err: reqwest::Error) -> system::error::Error {
     let mut detail = err.to_string();
     let mut source: Option<&(dyn std::error::Error + 'static)> = std::error::Error::source(&err);
     while let Some(cause) = source {
@@ -207,7 +207,7 @@ pub(crate) fn transport_error(base: &str, err: reqwest::Error) -> crate::error::
 
 pub(crate) fn http() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
-    CLIENT.get_or_init(|| crate::net::remote_client().build().expect("http client"))
+    CLIENT.get_or_init(|| system::net::remote_client().build().expect("http client"))
 }
 
 #[derive(Debug)]
@@ -556,7 +556,7 @@ async fn shared_projects_request(
 }
 
 fn transfer_stall() -> std::time::Duration {
-    crate::config::paced(std::time::Duration::from_secs(60))
+    system::config::paced(std::time::Duration::from_secs(60))
 }
 
 pub async fn publish_project(
@@ -592,8 +592,8 @@ pub async fn publish_project(
     if byte_size > MAX_PUBLISHED_PROJECT_BYTES {
         return Err(anyhow!(
             "This project is {} as a .orx file; published projects can be at most {}. Leave out logs or artifacts and try again.",
-            crate::store::human_bytes(byte_size),
-            crate::store::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
+            system::data_dir::human_bytes(byte_size),
+            system::data_dir::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
         ));
     }
     let stall = transfer_stall();
@@ -796,7 +796,7 @@ pub async fn download_public_project(
         if received > MAX_PUBLISHED_PROJECT_BYTES {
             return Err(anyhow!(
                 "The project file is larger than {}.",
-                crate::store::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
+                system::data_dir::human_bytes(MAX_PUBLISHED_PROJECT_BYTES)
             ));
         }
         file.write_all(&chunk).await?;
@@ -830,7 +830,7 @@ fn retry_after_secs(value: &str) -> Option<u64> {
 async fn public_get(
     request: impl Fn() -> reqwest::RequestBuilder,
     service: &str,
-    unreachable: impl Fn(reqwest::Error) -> crate::error::Error,
+    unreachable: impl Fn(reqwest::Error) -> system::error::Error,
 ) -> Result<reqwest::Response> {
     const ATTEMPTS: u64 = 3;
     let mut attempt = 1;
@@ -1162,7 +1162,7 @@ pub(crate) fn is_arxiv_id(id: &str) -> bool {
 fn paper_pdf_http() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        crate::net::remote_client()
+        system::net::remote_client()
             .connect_timeout(std::time::Duration::from_secs(20))
             .read_timeout(std::time::Duration::from_secs(30))
             .build()

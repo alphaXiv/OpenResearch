@@ -9,8 +9,9 @@ use super::open::{
     connect, establish, is_db_locked, migrate, read_only_uri, Store, LEGACY_STORE_FILE, STORE_FILE,
 };
 use super::schema::runs;
-use super::{now_ms, StoredRun, ATTENTION, RECOVERED, TERMINAL};
-use crate::error::{anyhow, bail, Context, Result};
+use super::{StoredRun, ATTENTION, RECOVERED, TERMINAL};
+use system::error::{anyhow, bail, Context, Result};
+use system::now_ms;
 
 const LAST_LEGACY_VERSION: &str = "0.2.32";
 const LAST_LEGACY_SCHEMA: i64 = 2;
@@ -156,7 +157,7 @@ fn fence(legacy: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn not_a_database(path: &Path, cause: &str) -> Option<crate::error::Error> {
+pub(crate) fn not_a_database(path: &Path, cause: &str) -> Option<system::error::Error> {
     (cause.contains("not a database") || cause.contains("malformed")).then(|| {
         anyhow!(
             "{} is not a database orx can read ({cause}). It has not been changed. Replace it \
@@ -167,7 +168,7 @@ pub(crate) fn not_a_database(path: &Path, cause: &str) -> Option<crate::error::E
     })
 }
 
-fn retryable(error: &crate::error::Error) -> bool {
+fn retryable(error: &system::error::Error) -> bool {
     is_db_locked(error)
         || error.chain().any(|cause| {
             cause.downcast_ref::<std::io::Error>().is_some()
@@ -195,7 +196,7 @@ fn retryable(error: &crate::error::Error) -> bool {
 }
 
 fn upgrade(legacy: &Path, source: &str, upgrading: &Path) -> Result<String> {
-    let copy = crate::paths::absolute(upgrading)
+    let copy = system::paths::absolute(upgrading)
         .with_context(|| format!("Could not find the full path of {}", upgrading.display()))?;
     let copy = copy
         .to_str()

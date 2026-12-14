@@ -2,16 +2,16 @@ use std::io::{self, IsTerminal, Write};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use crate::error::{anyhow, Context, Result};
 use crate::{DeleteArgs, DeleteCommand};
+use system::error::{anyhow, Context, Result};
 
 const CONFIRM_DATABASE: &str = "DELETE DATABASE";
 const CONFIRM_CLI: &str = "DELETE CLI";
 const CONFIRM_ALL: &str = "DELETE ALL";
 const AGENT_SESSION_ENV_VARS: &[&str] = &[
-    crate::local::chat::CHAT_HARNESS_ENV,
-    crate::local::chat::CHAT_SESSION_ENV,
-    crate::local::chat::LOCAL_SESSION_ENV,
+    system::session::CHAT_HARNESS_ENV,
+    system::session::CHAT_SESSION_ENV,
+    system::session::LOCAL_SESSION_ENV,
     "CODEX_THREAD_ID",
     "CLAUDECODE",
     "CLAUDE_CODE_ENTRYPOINT",
@@ -29,7 +29,7 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
     confirmed_targets.print();
     confirm(args.command)?;
 
-    let mut lifecycle_lock = crate::store::open_lifecycle_lock()?;
+    let mut lifecycle_lock = system::data_dir::open_lifecycle_lock()?;
     let free = match lifecycle_lock.try_write() {
         Ok(_) => true,
         Err(error) if error.kind() == io::ErrorKind::WouldBlock => false,
@@ -85,7 +85,7 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
     Ok(())
 }
 
-fn lock_error(error: io::Error) -> crate::error::Error {
+fn lock_error(error: io::Error) -> system::error::Error {
     if error.kind() == io::ErrorKind::WouldBlock {
         anyhow!(
             "Another OpenResearch process is running. Quit the OpenResearch app, close `orx up` and `orx serve`, and end any active runs, then run `orx delete` again."
@@ -107,7 +107,7 @@ async fn stop_idle_server() -> Result<Option<u32>> {
         }
     };
     let (pid, port) = (server.pid, server.port);
-    let response = crate::net::loopback_client()
+    let response = system::net::loopback_client()
         .build()?
         .post(format!(
             "http://127.0.0.1:{port}/api/headless/stop-if-idle"
@@ -200,7 +200,7 @@ impl DeleteTargets {
         let executable = delete_cli
             .then(std::env::current_exe)
             .transpose()?
-            .map(|path| crate::paths::canonicalize(&path).unwrap_or(path));
+            .map(|path| system::paths::canonicalize(&path).unwrap_or(path));
         if let Some(executable) = &executable {
             if let Ok(crate::updates::InstallChannel::AppBundle(root)) =
                 crate::updates::detect_channel(executable)
@@ -219,7 +219,7 @@ impl DeleteTargets {
             Some(executable) => match crate::updates::load_receipt() {
                 Ok(receipt) => receipt.and_then(|receipt| {
                     let prefix = PathBuf::from(receipt.install_prefix);
-                    let prefix = crate::paths::canonicalize(&prefix).unwrap_or(prefix);
+                    let prefix = system::paths::canonicalize(&prefix).unwrap_or(prefix);
                     crate::updates::exe_matches_prefix(executable, &prefix)
                         .then(crate::updates::receipt_path)
                 }),
@@ -232,7 +232,7 @@ impl DeleteTargets {
         };
         Ok(Self {
             databases: if delete_database {
-                let dir = crate::store::data_dir();
+                let dir = system::data_dir::data_dir();
                 let legacy = dir.join(crate::store::LEGACY_STORE_FILE);
                 let importing = dir.join(crate::store::IMPORTING_STORE_FILE);
                 let mut databases = Vec::new();

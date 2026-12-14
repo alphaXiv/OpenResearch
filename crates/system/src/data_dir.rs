@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::error::{anyhow, Context, Result};
 
-pub(crate) struct DataDirMoveLock {
+pub struct DataDirMoveLock {
     release: Option<std::sync::mpsc::Sender<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
@@ -27,33 +27,23 @@ pub enum DataDirSource {
     Default,
 }
 
-static OWNERS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-pub(crate) struct OwnerClaim(());
-
-impl Drop for OwnerClaim {
-    fn drop(&mut self) {
-        OWNERS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-    }
-}
-
 pub fn data_dir() -> PathBuf {
     if let Some(dir) = data_dir_override() {
         return dir;
     }
-    if let Some(dir) = crate::config::settings_data_dir() {
+    if let Some(dir) = settings_data_dir() {
         return dir;
     }
     xdg_default_data_dir()
 }
 
-pub(crate) fn open_lifecycle_lock() -> Result<fd_lock::RwLock<std::fs::File>> {
+pub fn open_lifecycle_lock() -> Result<fd_lock::RwLock<std::fs::File>> {
     open_lifecycle_lock_in(&crate::config::config_dir())
 }
 
 /// The legacy `orx.lifecycle.lock` stays a hard link to this lock, so binaries that know only
 /// that path contend on the same file.
-pub(crate) fn open_lifecycle_lock_in(config_dir: &Path) -> Result<fd_lock::RwLock<std::fs::File>> {
+pub fn open_lifecycle_lock_in(config_dir: &Path) -> Result<fd_lock::RwLock<std::fs::File>> {
     let path = lifecycle_lock_path_in(config_dir);
     let legacy = config_dir.join("orx.lifecycle.lock");
     if !path.exists() {
@@ -75,13 +65,11 @@ pub(crate) fn open_lifecycle_lock_in(config_dir: &Path) -> Result<fd_lock::RwLoc
     open_lifecycle_lock_at(&path)
 }
 
-pub(crate) fn lifecycle_lock_path_in(config_dir: &Path) -> PathBuf {
+pub fn lifecycle_lock_path_in(config_dir: &Path) -> PathBuf {
     config_dir.join("locks/orx.lifecycle.lock")
 }
 
-pub(crate) fn open_lifecycle_lock_at(
-    path: &std::path::Path,
-) -> Result<fd_lock::RwLock<std::fs::File>> {
+pub fn open_lifecycle_lock_at(path: &std::path::Path) -> Result<fd_lock::RwLock<std::fs::File>> {
     if let Some(parent) = path.parent() {
         crate::paths::create_dir_all(parent)?;
     }
@@ -94,7 +82,7 @@ pub(crate) fn open_lifecycle_lock_at(
     Ok(fd_lock::RwLock::new(file))
 }
 
-pub(super) fn data_dir_move_lock_path() -> PathBuf {
+pub fn data_dir_move_lock_path() -> PathBuf {
     crate::config::config_dir().join("orx.data-dir-move.lock")
 }
 
@@ -139,11 +127,11 @@ fn acquire_data_dir_lock(path: PathBuf, exclusive: bool) -> Result<DataDirMoveLo
     }
 }
 
-pub(crate) fn acquire_data_dir_move_lock() -> Result<DataDirMoveLock> {
+pub fn acquire_data_dir_move_lock() -> Result<DataDirMoveLock> {
     acquire_data_dir_lock(data_dir_move_lock_path(), true)
 }
 
-pub(crate) fn acquire_data_dir_read_lock() -> Result<DataDirMoveLock> {
+pub fn acquire_data_dir_read_lock() -> Result<DataDirMoveLock> {
     acquire_data_dir_lock(data_dir_move_lock_path(), false)
 }
 
@@ -172,7 +160,7 @@ pub fn data_dir_source() -> DataDirSource {
     if data_dir_override().is_some() {
         return DataDirSource::Env;
     }
-    if crate::config::settings_data_dir().is_some() {
+    if settings_data_dir().is_some() {
         return DataDirSource::Config;
     }
     if crate::config::env_path("XDG_DATA_HOME").is_some() {
@@ -207,21 +195,15 @@ pub fn human_bytes(n: u64) -> String {
     format!("{number} {}", UNITS[unit])
 }
 
-#[must_use = "the process owns the store only while the claim is held"]
-pub(crate) fn claim_owner() -> OwnerClaim {
-    OWNERS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    OwnerClaim(())
-}
-
-pub(crate) fn is_owner() -> bool {
-    OWNERS.load(std::sync::atomic::Ordering::SeqCst) > 0
-}
-
-pub(super) fn require_owner() -> Result<()> {
-    if is_owner() {
-        return Ok(());
-    }
-    Err(anyhow!(
-        "internal: only `orx up` opens the store; this command must ask it through the API"
-    ))
+/// The user-chosen data dir, if one is persisted and non-empty. Consumed by
+/// `store::data_dir()` between the `$ORX_DATA_DIR` override and the XDG default.
+///
+/// `settings.json` (in `config_dir()`, deliberately *outside* the data dir so it
+/// can point *at* it without a chicken-and-egg) is owned by `crate::telemetry`,
+/// which already guards it with an in-process mutex + cross-process flock +
+/// atomic temp-and-rename RMW. We delegate rather than add a second writer — a
+/// naive whole-object write here would clobber `installId`/`telemetryDisabled`
+/// (and vice-versa). Sync because `store::data_dir()` calls it on every open.
+pub fn settings_data_dir() -> Option<PathBuf> {
+    crate::settings::persisted_data_dir().map(PathBuf::from)
 }

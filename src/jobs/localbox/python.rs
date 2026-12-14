@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use crate::jobs::ssh::sh_quote;
-use crate::local::bash::bash_path;
+use system::bash::bash_path;
 
 const STUB_ERROR: &str =
     "orx: Python on this machine resolves to the Microsoft Store alias, not an installed Python. \
@@ -18,7 +18,7 @@ const STUB_ERROR: &str =
 const FORWARD_TO_PYTHON: &str = "#!/bin/sh\nexec python \"$@\"\n";
 
 pub(crate) fn prelude(dir: &Path) -> std::io::Result<String> {
-    let Some(path) = crate::local::shell_env::search_path() else {
+    let Some(path) = system::shell_env::search_path() else {
         return Ok(String::new());
     };
     let python = first_on_path(&path, "python");
@@ -82,7 +82,7 @@ fn real_python(path: &OsStr) -> Option<PathBuf> {
 }
 
 fn py_launcher_python() -> Option<PathBuf> {
-    let py = crate::local::shell_env::find("py")?;
+    let py = system::shell_env::find("py")?;
     let out = hidden(&py)
         .args(["-3", "-c", "import sys; print(sys.executable)"])
         .env("PYTHONUTF8", "1")
@@ -115,7 +115,7 @@ fn exists(path: &Path) -> bool {
 }
 
 fn hidden(program: &Path) -> Command {
-    let mut command = crate::process::command(program);
+    let mut command = system::process::command(program);
     command
         .stdin(Stdio::null())
         .stderr(Stdio::null())

@@ -522,7 +522,7 @@ fn brief_parts(
     out
 }
 
-async fn researcher_profile() -> crate::telemetry::ResearchProfile {
+async fn researcher_profile() -> system::settings::ResearchProfile {
     if crate::alphaxiv::signed_in() {
         let fetched = tokio::time::timeout(
             ALPHAXIV_PROFILE_TIMEOUT,
@@ -535,12 +535,12 @@ async fn researcher_profile() -> crate::telemetry::ResearchProfile {
             }
         }
     }
-    tokio::task::spawn_blocking(crate::telemetry::load_profile)
+    tokio::task::spawn_blocking(system::settings::load_profile)
         .await
         .unwrap_or_default()
 }
 
-fn blank_brief(name: &str, profile: &crate::telemetry::ResearchProfile) -> Option<String> {
+fn blank_brief(name: &str, profile: &system::settings::ResearchProfile) -> Option<String> {
     let areas: Vec<&str> = profile
         .research_areas
         .iter()

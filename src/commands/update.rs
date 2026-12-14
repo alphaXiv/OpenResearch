@@ -25,8 +25,8 @@
 
 use std::time::Duration;
 
-use crate::error::{anyhow, Result};
 use crate::updates::{self, Outcome, UpdateTarget};
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::UpdateArgs) -> Result<()> {
     if std::env::var("OPENRESEARCH_CLI_DISABLE_UPDATE").as_deref() == Ok("1") {
@@ -270,7 +270,7 @@ fn run_installer(target: &UpdateTarget, installer: &[u8], quiet: bool) -> Result
     };
     let script = std::env::temp_dir().join(format!("orx-installer-{}.sh", uuid::Uuid::new_v4()));
     std::fs::write(&script, installer)?;
-    let mut cmd = crate::process::command("sh");
+    let mut cmd = system::process::command("sh");
     cmd.arg(&script)
         .env("CARGO_DIST_FORCE_INSTALL_DIR", &receipt.install_prefix);
     if !receipt.modify_path {
@@ -309,7 +309,7 @@ async fn stage_windows(
     installed: &std::path::Path,
     latest: &updates::LatestRelease,
 ) -> Result<std::path::PathBuf> {
-    if crate::telemetry::update_channel() == updates::ReleaseChannel::Canary {
+    if crate::updates::update_channel() == system::settings::ReleaseChannel::Canary {
         let asset = latest
             .canary_asset
             .as_ref()

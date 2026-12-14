@@ -1,6 +1,6 @@
-use crate::error::Result;
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::store::{Store, StoredRun};
+use system::error::Result;
 
 #[derive(Debug)]
 pub struct NotFound(String);
@@ -13,7 +13,7 @@ impl std::fmt::Display for NotFound {
 
 impl std::error::Error for NotFound {}
 
-pub fn not_found(message: String) -> crate::error::Error {
+pub fn not_found(message: String) -> system::error::Error {
     NotFound(message).into()
 }
 

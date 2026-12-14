@@ -29,7 +29,7 @@ async fn report(
     }
 
     let plans = PLANS.report();
-    let now = crate::store::now_ms();
+    let now = system::now_ms();
     let report = tokio::task::spawn_blocking(move || -> Result<UsageReport> {
         let store = Store::open()?;
         let chat = query

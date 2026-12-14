@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum List {
@@ -32,7 +32,7 @@ impl List {
 }
 
 fn directory() -> PathBuf {
-    crate::config::config_dir().join("ssh")
+    system::config::config_dir().join("ssh")
 }
 
 pub(crate) fn config_file(system: bool) -> Result<PathBuf> {
@@ -44,7 +44,7 @@ pub(crate) fn config_file(system: bool) -> Result<PathBuf> {
     let contents = config_contents(system);
     if std::fs::read(&path).ok().as_deref() != Some(contents.as_bytes()) {
         std::fs::create_dir_all(directory())?;
-        crate::local::git::atomic_write_with_mode(&path, contents.as_bytes(), Some(0o600))
+        system::atomic_write_with_mode(&path, contents.as_bytes(), Some(0o600))
             .map_err(|error| anyhow!("Could not write {}: {error}", path.display()))?;
     }
     Ok(path)
@@ -57,7 +57,7 @@ pub(crate) fn without_system(config: &Path) -> Option<Result<PathBuf>> {
 
 fn config_contents(system: bool) -> String {
     let mut own = Vec::new();
-    if let Some(home) = crate::config::home_dir() {
+    if let Some(home) = system::config::home_dir() {
         own.push(home.join(".ssh").join("config"));
     }
     if system {
@@ -82,7 +82,7 @@ fn system_config() -> PathBuf {
 
 #[cfg(windows)]
 fn system_config() -> PathBuf {
-    crate::local::shell_env::var("PROGRAMDATA")
+    system::shell_env::var("PROGRAMDATA")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"))
         .join("ssh")
@@ -522,7 +522,7 @@ fn blocks(text: &str) -> Vec<Block> {
 fn validate_block(block: &Block) -> Result<std::result::Result<(), String>> {
     let check = directory().join(".check");
     write(&check, &block.render())?;
-    let output = crate::process::command("ssh")
+    let output = system::process::command("ssh")
         .arg("-F")
         .arg(&check)
         .arg("-G")
@@ -692,11 +692,11 @@ pub(crate) fn remove(list: List, host: &str) -> Result<bool> {
 }
 
 fn write(path: &Path, text: &str) -> Result<()> {
-    crate::local::git::atomic_write_with_mode(path, text.as_bytes(), Some(0o600))
+    system::atomic_write_with_mode(path, text.as_bytes(), Some(0o600))
         .map_err(|error| anyhow!("Could not save {}: {error}", path.display()))
 }
 
-fn lock() -> Result<crate::file_lock::FileLock> {
+fn lock() -> Result<system::file_lock::FileLock> {
     let directory = directory();
     std::fs::create_dir_all(&directory)
         .map_err(|error| anyhow!("Could not create {}: {error}", directory.display()))?;
@@ -709,5 +709,5 @@ fn lock() -> Result<crate::file_lock::FileLock> {
         .map_err(|error| anyhow!("Could not open {}: {error}", path.display()))?;
     file.lock()
         .map_err(|error| anyhow!("Could not lock {}: {error}", path.display()))?;
-    Ok(crate::file_lock::FileLock::new(file))
+    Ok(system::file_lock::FileLock::new(file))
 }

@@ -10,11 +10,11 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
-use crate::error::{anyhow, Result};
 use crate::local::agent_lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::local::harness::codex::{find_codex, find_codex_required};
 use crate::local::harness::SetupFailure;
 use crate::local::native_store::{self, NativeStore};
+use system::error::{anyhow, Result};
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(150);
 const HISTORY_READ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -445,7 +445,7 @@ impl CodexClient {
 
     async fn running_a_command(&self) -> bool {
         let pid = self.child.pid();
-        tokio::task::spawn_blocking(move || crate::local::chat::runs_a_detached_command(pid))
+        tokio::task::spawn_blocking(move || system::process::runs_a_detached_command(pid))
             .await
             .unwrap_or(true)
     }
@@ -848,7 +848,7 @@ pub(crate) fn alphaxiv_config(servers: &Value) -> Result<Value> {
         .map(|name| ((*name).to_owned(), json!({"approval_mode":"prompt"})))
         .collect();
     overrides[name] = json!({
-        "command":crate::paths::spawnable_exe()?, "args":["alphaxiv-mcp"],
+        "command":system::paths::spawnable_exe()?, "args":["alphaxiv-mcp"],
         "env_vars":["XDG_CONFIG_HOME", "ALPHAXIV_API_URL"],
         "tool_timeout_sec":300,
         "default_tools_approval_mode":"approve",
@@ -866,7 +866,7 @@ async fn spawn_client(
     codex_home: PathBuf,
     skills: Option<u64>,
 ) -> Result<Arc<CodexClient>> {
-    let mut cmd = crate::process::tokio_command(&bin);
+    let mut cmd = system::process::tokio_command(&bin);
     cmd.arg("app-server");
     if let Some(override_arg) =
         native_store::codex_sqlite_override(native_store, &codex_home, profile.is_some())
@@ -889,7 +889,7 @@ async fn spawn_client(
     let mut child = keep::spawn(keep::Keep {
         command: cmd.as_std(),
         io: keep::Io::Pipes {
-            stderr: Some(crate::store::data_dir().join("agent-codex.log")),
+            stderr: Some(system::data_dir::data_dir().join("agent-codex.log")),
         },
         retain: keep::LOSSLESS,
         owner: keep::Owner::Agent {
@@ -979,7 +979,9 @@ async fn handshake(client: &CodexClient) -> Result<()> {
             return Err(anyhow!(
                 "codex app-server did not answer initialize within {}s; see {}",
                 HANDSHAKE_TIMEOUT.as_secs(),
-                crate::store::data_dir().join("agent-codex.log").display()
+                system::data_dir::data_dir()
+                    .join("agent-codex.log")
+                    .display()
             ));
         }
     };

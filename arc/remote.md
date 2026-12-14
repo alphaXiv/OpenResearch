@@ -2,7 +2,7 @@
 
 Research runs where the GPUs are, on machines reached over SSH. orx brings the dashboard and the run engine there without listening on a public interface and without asking for anything SSH does not already hold. On-disk and wire formats are frozen in [FROZEN.md](../crates/orx-host-proto/FROZEN.md); the run lifecycle belongs to [experiments](experiments.md).
 
-**orx binds only loopback unless the user asks.** Servers stay on `127.0.0.1` and SSH carries the user to them; `orx up --host` is the user's own opt-in for a trusted private network ([dashboard](dashboard.md#the-loopback-guard)). Inside an SSH session, plain `orx up` prints the `ssh -L` command to run on the laptop (`src/remote.rs`), and the rest of this essay automates that command.
+**orx binds only loopback unless the user asks.** Servers stay on `127.0.0.1` and SSH carries the user to them; `orx up --host` is the user's own opt-in for a trusted private network ([dashboard](dashboard.md#the-loopback-guard)). Inside an SSH session, plain `orx up` prints the `ssh -L` command to run on the laptop (`crates/system/src/ssh_session.rs`), and the rest of this essay automates that command.
 
 ## A remote workspace
 
@@ -25,7 +25,7 @@ The laptop's dashboard opens a remote machine as a workspace, from a host saved 
 - **The alias stays the key.** Engine state, the auth breaker, the route pin and compute settings all name a host by alias, so a saved host is indistinguishable from a configured one. An alias saved in orx means one thing in both lists, so a conflicting second definition is refused; a saved alias overrides the same alias in `~/.ssh/config`, for orx only.
 - **Forgetting a remote never stops its host.** A saved remote stays listed until the user forgets it, which ends its session and leaves the [persistent host](#the-persistent-host) running.
 - **Two lists, one file each:** `remotes` for Connect to remote, `compute` for SSH and Slurm compute, which also lists `~/.ssh/config`. A machine for agents and one only for runs are set up in different places, each pointing at the other.
-- **Passwords are saved, one try at a time.** A password or key passphrase that let a login through is kept in the system credential store under the alias (`src/local/keychain.rs`); one-time codes and host-key answers never are. A saved answer is offered only within one login attempt, a failed login forgets it, Linux without `secret-tool` asks every time, and the [auth breaker](#transport-and-the-auth-breaker) still opens on failure (`src/engine/transport/askpass.rs`).
+- **Passwords are saved, one try at a time.** A password or key passphrase that let a login through is kept in the system credential store under the alias (`crates/system/src/keychain.rs`); one-time codes and host-key answers never are. A saved answer is offered only within one login attempt, a failed login forgets it, Linux without `secret-tool` asks every time, and the [auth breaker](#transport-and-the-auth-breaker) still opens on failure (`src/engine/transport/askpass.rs`).
 
 ## The persistent host
 

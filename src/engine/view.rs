@@ -1139,12 +1139,12 @@ pub(crate) fn stored(raw: Option<&Value>) -> Option<String> {
 pub(crate) fn stored_patterns(
     experiment: &str,
     raw: Option<&Value>,
-) -> crate::error::Result<orx_signals::Config> {
+) -> system::error::Result<orx_signals::Config> {
     let Some(patterns) = raw.and_then(|settings| settings.get("patterns")) else {
         return Ok(orx_signals::Config::default());
     };
     let patterns = serde_json::from_value(patterns.clone()).map_err(|error| {
-        crate::error::anyhow!("Experiment {experiment}'s patterns are unreadable: {error}")
+        system::error::anyhow!("Experiment {experiment}'s patterns are unreadable: {error}")
     })?;
     Ok(orx_signals::Config {
         patterns,
@@ -1155,11 +1155,11 @@ pub(crate) fn stored_patterns(
 pub(crate) fn stored_plan(
     experiment: &str,
     raw: Option<&Value>,
-) -> crate::error::Result<Vec<orx_signals::Stage>> {
+) -> system::error::Result<Vec<orx_signals::Stage>> {
     match raw.and_then(|settings| settings.get("plan")) {
         None => Ok(Vec::new()),
         Some(plan) => orx_signals::plan(plan, false).map_err(|error| {
-            crate::error::anyhow!("Experiment {experiment}'s plan is unreadable: {error}")
+            system::error::anyhow!("Experiment {experiment}'s plan is unreadable: {error}")
         }),
     }
 }
@@ -1401,8 +1401,8 @@ pub(crate) fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<
     Ok(markup)
 }
 
-impl From<crate::error::Error> for Refusal {
-    fn from(error: crate::error::Error) -> Self {
+impl From<system::error::Error> for Refusal {
+    fn from(error: system::error::Error) -> Self {
         if error.is::<crate::local::resolve::NotFound>() {
             return Self::Missing(error.to_string());
         }
@@ -1434,7 +1434,7 @@ const NEWEST_RUNS: usize = 16;
 fn seen_on(
     store: &crate::store::Store,
     experiment: &str,
-) -> crate::error::Result<(Seen, Option<String>)> {
+) -> system::error::Result<(Seen, Option<String>)> {
     let mut seen = Seen::default();
     let mut newest = None;
     for run in store
@@ -1581,7 +1581,7 @@ pub(crate) fn set(
             Some(Value::Object(settings)) => settings.clone(),
             None => Map::new(),
             Some(_) => {
-                return Err(crate::error::anyhow!(
+                return Err(system::error::anyhow!(
                     "Experiment {id}'s run view settings are unreadable; they are left as they are"
                 ))
             }
@@ -2665,13 +2665,13 @@ pub(crate) async fn fold_for_check<F, Fut>(
     patterns: std::sync::Arc<orx_signals::Patterns>,
     max_bytes: u64,
     mut read: F,
-) -> crate::error::Result<orx_signals::Snapshot>
+) -> system::error::Result<orx_signals::Snapshot>
 where
     F: FnMut(super::ByteRange, Option<super::FileIdent>) -> Fut,
-    Fut: std::future::Future<Output = crate::error::Result<super::LogPage>>,
+    Fut: std::future::Future<Output = system::error::Result<super::LogPage>>,
 {
     use super::{ByteRange, LogPage};
-    use crate::error::anyhow;
+    use system::error::anyhow;
     let mut folded: Option<orx_signals::Snapshot> = None;
     let mut ident = None;
     loop {
@@ -2712,7 +2712,7 @@ where
         }
         let last = eof || bytes.is_empty() || at + bytes.len() as u64 >= max_bytes;
         snapshot
-            .feed(&bytes, eof, crate::store::now_ms(), false)
+            .feed(&bytes, eof, system::now_ms(), false)
             .map_err(|error| anyhow!(error))?;
         if last {
             if !eof && !bytes.is_empty() {

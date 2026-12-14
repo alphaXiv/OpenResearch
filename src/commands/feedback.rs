@@ -1,7 +1,7 @@
 use serde::Serialize;
 
-use crate::error::Result;
 use crate::FeedbackKind;
+use system::error::Result;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,7 +41,7 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
         );
         return Ok(());
     }
-    let chat_session_id = crate::local::chat::launching_chat_session();
+    let chat_session_id = system::session::launching_chat_session();
     let model = match &chat_session_id {
         Some(chat) => reported_model(chat).await.unwrap_or_else(|error| {
             eprintln!(
@@ -58,11 +58,11 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
         details: args.details,
         quote: args.quote,
         context: Context {
-            harness: crate::local::chat::launching_chat_harness(),
+            harness: system::session::launching_chat_harness(),
             chat_session_id,
             model,
             cli_version: env!("CARGO_PKG_VERSION"),
-            backend_version: std::env::var(crate::local::chat::UP_VERSION_ENV)
+            backend_version: std::env::var(system::session::UP_VERSION_ENV)
                 .ok()
                 .filter(|version| !version.is_empty()),
             os: std::env::consts::OS,

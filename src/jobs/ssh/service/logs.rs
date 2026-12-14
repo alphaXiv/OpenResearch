@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[derive(Deserialize)]
 struct Cursor {
@@ -17,7 +17,7 @@ struct Paths {
 impl Paths {
     fn new(run: &str) -> Self {
         Self {
-            base: crate::store::log_path(&crate::store::data_dir(), run),
+            base: crate::store::log_path(&system::data_dir::data_dir(), run),
         }
     }
     fn cursor(&self) -> PathBuf {

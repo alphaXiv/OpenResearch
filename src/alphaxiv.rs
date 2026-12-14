@@ -7,7 +7,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::config;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 const CLIENT_ID: &str = "openresearch-desktop";
 const SCOPE: &str = "openid email profile";
@@ -62,7 +62,7 @@ impl std::fmt::Display for Refused {
 }
 impl std::error::Error for Refused {}
 
-fn refusal(error: &crate::error::Error) -> Option<&str> {
+fn refusal(error: &system::error::Error) -> Option<&str> {
     error.downcast_ref::<Refused>()?.error.as_deref()
 }
 
@@ -107,7 +107,7 @@ impl Tokens {
             api_url: api_url.to_string(),
             access_token: response.access_token,
             refresh_token: response.refresh_token,
-            expires_at_ms: crate::store::now_ms() + response.expires_in * 1000,
+            expires_at_ms: system::now_ms() + response.expires_in * 1000,
         }
     }
 }
@@ -269,10 +269,10 @@ impl DeviceAuthorization {
         let expired = || {
             anyhow!("The sign-in code expired before it was approved. Try again for a new code.")
         };
-        let deadline = tokio::time::Instant::now() + config::paced(self.expires_in);
+        let deadline = tokio::time::Instant::now() + system::config::paced(self.expires_in);
         let mut interval = self.interval;
         loop {
-            tokio::time::sleep(config::paced(interval)).await;
+            tokio::time::sleep(system::config::paced(interval)).await;
             let grant = [
                 ("grant_type", DEVICE_GRANT),
                 ("device_code", self.device_code.as_str()),
@@ -348,11 +348,11 @@ async fn token_request(api_url: &str, grant: &[(&str, &str)]) -> Result<TokenRes
 }
 
 fn tokens_path() -> PathBuf {
-    config::config_dir().join("alphaxiv.json")
+    system::config::config_dir().join("alphaxiv.json")
 }
 
 fn forwarded_path() -> PathBuf {
-    config::config_dir().join("alphaxiv-forwarded.json")
+    system::config::config_dir().join("alphaxiv-forwarded.json")
 }
 
 pub fn signed_in() -> bool {
@@ -368,9 +368,9 @@ fn load() -> Option<Tokens> {
 }
 
 fn save(tokens: &Tokens) -> Result<()> {
-    std::fs::create_dir_all(config::config_dir())?;
+    std::fs::create_dir_all(system::config::config_dir())?;
     let body = format!("{}\n", serde_json::to_string_pretty(tokens)?);
-    crate::local::git::atomic_write_with_mode(&tokens_path(), body.as_bytes(), Some(0o600))
+    system::atomic_write_with_mode(&tokens_path(), body.as_bytes(), Some(0o600))
 }
 
 fn remove(path: PathBuf) -> Result<()> {
@@ -382,15 +382,15 @@ fn remove(path: PathBuf) -> Result<()> {
 
 /// Held until dropped, across threads and processes: reusing a rotated refresh
 /// token makes alphaXiv revoke this user's desktop sign-ins everywhere.
-async fn lock() -> Result<crate::file_lock::FileLock> {
-    std::fs::create_dir_all(config::config_dir())?;
+async fn lock() -> Result<system::file_lock::FileLock> {
+    std::fs::create_dir_all(system::config::config_dir())?;
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
-        .open(config::config_dir().join("alphaxiv.lock"))?;
+        .open(system::config::config_dir().join("alphaxiv.lock"))?;
     Ok(tokio::task::spawn_blocking(move || {
-        file.lock().map(|()| crate::file_lock::FileLock::new(file))
+        file.lock().map(|()| system::file_lock::FileLock::new(file))
     })
     .await??)
 }
@@ -459,8 +459,8 @@ pub fn keep_forwarded(body: &[u8]) -> Result<()> {
         ))
         .into());
     }
-    std::fs::create_dir_all(config::config_dir())?;
-    crate::local::git::atomic_write_with_mode(&forwarded_path(), body, Some(0o600))
+    std::fs::create_dir_all(system::config::config_dir())?;
+    system::atomic_write_with_mode(&forwarded_path(), body, Some(0o600))
 }
 
 pub fn forget_forwarded() -> Result<()> {
@@ -468,7 +468,7 @@ pub fn forget_forwarded() -> Result<()> {
 }
 
 pub async fn forwardable() -> Result<Option<Access>> {
-    let min_life_ms = config::paced(FORWARDED_MIN_LIFE).as_millis() as i64;
+    let min_life_ms = system::config::paced(FORWARDED_MIN_LIFE).as_millis() as i64;
     match fresh_tokens(None, min_life_ms).await {
         Ok(tokens) => Ok(Some(tokens.into())),
         Err(error) if error.is::<NotConnected>() => Ok(None),
@@ -497,7 +497,7 @@ async fn access(rejected: Option<String>) -> Result<Access> {
         )
     })?;
     if Some(&forwarded.access_token) == rejected.as_ref()
-        || forwarded.expires_at_ms <= crate::store::now_ms()
+        || forwarded.expires_at_ms <= system::now_ms()
     {
         return Err(NotConnected::ForwardedLapsed.into());
     }
@@ -508,7 +508,7 @@ async fn fresh_tokens(rejected: Option<String>, min_life_ms: i64) -> Result<Toke
     tokio::spawn(async move {
         let fresh = |tokens: &Tokens| {
             Some(&tokens.access_token) != rejected.as_ref()
-                && tokens.expires_at_ms > crate::store::now_ms() + min_life_ms
+                && tokens.expires_at_ms > system::now_ms() + min_life_ms
         };
         let tokens = load().ok_or(NotConnected::SignedOut)?;
         if fresh(&tokens) {
@@ -732,11 +732,11 @@ pub async fn me() -> Result<Value> {
     Ok(serde_json::json!({ "avatarUrl": avatar_url }))
 }
 
-pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
+pub async fn research_profile() -> Result<system::settings::ResearchProfile> {
     type Memo = Option<(
         String,
         std::time::Instant,
-        crate::telemetry::ResearchProfile,
+        system::settings::ResearchProfile,
     )>;
     static MEMO: std::sync::Mutex<Memo> = std::sync::Mutex::new(None);
     let id = user_id().await?;
@@ -792,7 +792,7 @@ pub async fn research_profile() -> Result<crate::telemetry::ResearchProfile> {
     .flatten()
     .collect::<Vec<_>>()
     .join("\n");
-    let profile = crate::telemetry::ResearchProfile {
+    let profile = system::settings::ResearchProfile {
         research_areas,
         background: (!background.is_empty()).then_some(background),
         ..Default::default()

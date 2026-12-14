@@ -4,7 +4,7 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 
 use super::super::SshTarget;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[derive(Clone, Serialize)]
 pub(super) struct Resolved {
@@ -15,8 +15,8 @@ pub(super) struct Resolved {
 }
 
 pub(super) fn root() -> PathBuf {
-    let namespace = Sha256::digest(crate::config::config_dir().to_string_lossy().as_bytes());
-    crate::store::data_dir().join(format!("ssh-service-{namespace:x}"))
+    let namespace = Sha256::digest(system::config::config_dir().to_string_lossy().as_bytes());
+    system::data_dir::data_dir().join(format!("ssh-service-{namespace:x}"))
 }
 
 pub(super) fn database() -> Result<Connection> {
@@ -69,7 +69,7 @@ pub(super) async fn validate_configuration(resolved: &Resolved) -> Result<()> {
 async fn configuration_key(target: &SshTarget, options: &[String]) -> Result<String> {
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        crate::process::tokio_command("ssh")
+        system::process::tokio_command("ssh")
             .env("ORX_SSH_PROBE", "1")
             .arg("-G")
             .args(options)
@@ -113,7 +113,7 @@ pub(super) fn reserve_attempt(key: &str) -> Result<()> {
     let random = u16::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..2].try_into()?);
     let jitter = 0.8 + f64::from(random) / f64::from(u16::MAX) * 0.4;
     let delay = ((nominal as f64 * jitter).min(300.0) * 1000.0) as i64;
-    let next = crate::store::now_ms() + delay;
+    let next = system::now_ms() + delay;
     tx.execute(
         "UPDATE connections SET failures = MIN(failures + 1, 31), next_at = ?2 WHERE id = ?1",
         params![key, next],
@@ -141,7 +141,7 @@ pub(super) fn failure(key: &str, error: &str) -> Result<()> {
         [key],
         |row| row.get(0),
     )?;
-    let next = crate::store::now_ms() + delay_seconds(failures.saturating_sub(1)) as i64 * 1000;
+    let next = system::now_ms() + delay_seconds(failures.saturating_sub(1)) as i64 * 1000;
     db.execute("UPDATE connections SET last_error = ?2, next_at = MAX(next_at, ?3), failures = MAX(failures, 1) WHERE id = ?1", params![key, error, next])?;
     Ok(())
 }

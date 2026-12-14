@@ -1,8 +1,9 @@
 use diesel::prelude::*;
 
 use super::schema::{env_var_descriptions, project_env_vars};
-use super::{now_ms, Store};
-use crate::error::Result;
+use super::Store;
+use system::error::Result;
+use system::now_ms;
 
 #[derive(Debug, Clone, PartialEq, Eq, Queryable, Selectable)]
 #[diesel(table_name = project_env_vars, check_for_backend(diesel::sqlite::Sqlite))]

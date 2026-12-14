@@ -1,7 +1,6 @@
 use super::adapters::signals::{cached_status, REFOLD_FAILED};
 use super::estimate;
 use super::Phase;
-use crate::error::{anyhow, Context, Result};
 use crate::local::share::find_secret;
 use crate::store::{Contact, Store, StoredRun};
 use orx_signals::Snapshot;
@@ -10,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
+use system::error::{anyhow, Context, Result};
 
 const STALE_AFTER_MS: i64 = 90_000;
 
@@ -22,7 +22,7 @@ const SENTINELS: [&str; 3] = ["NaN", "Infinity", "-Infinity"];
 const PACE_NOTED: f64 = 2.0;
 
 fn interval(seconds: u64) -> i64 {
-    crate::config::paced(Duration::from_secs(seconds)).as_millis() as i64
+    system::config::paced(Duration::from_secs(seconds)).as_millis() as i64
 }
 
 #[derive(Clone)]
@@ -1842,7 +1842,7 @@ pub(crate) fn install_events(sink: impl Fn(String, Arc<Value>) + Send + Sync + '
 }
 
 pub(crate) fn current(store: &Store, run: &StoredRun) -> Result<Option<Arc<Projection>>> {
-    let now = crate::store::now_ms();
+    let now = system::now_ms();
     let ended = Phase::parse(&run.status).filter(|phase| phase.is_terminal());
     let settled = |published: &Published| {
         if ended.is_none() {
@@ -1915,7 +1915,7 @@ pub(crate) async fn keep_current(
     let sink = engine.clone();
     install_events(move |run_id, event| sink.bus.publish(RunEvent::Monitor { run_id, event }));
     let mut events = engine.bus.subscribe();
-    let mut tick = tokio::time::interval(crate::config::paced(Duration::from_secs(1)));
+    let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(1)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut watched = BTreeSet::new();
     let mut store = None;
@@ -1937,7 +1937,7 @@ pub(crate) async fn keep_current(
                 None => Store::open()?,
             };
             let next = watch(&store, changed, held, Some(&engine));
-            Ok::<_, crate::error::Error>((store, next))
+            Ok::<_, system::error::Error>((store, next))
         })
         .await;
         match pass {
@@ -1987,10 +1987,10 @@ fn watch(
             forget(store, &id)?;
             continue;
         };
-        let now = crate::store::now_ms();
+        let now = system::now_ms();
         let advanced = advance(store, &run, now);
         if let Ok(projection) = &advanced {
-            let checked = check_rules(store, engine, &run, projection, crate::store::now_ms());
+            let checked = check_rules(store, engine, &run, projection, system::now_ms());
             let mut failing = rule_errors().lock().unwrap_or_else(PoisonError::into_inner);
             match checked {
                 Ok(()) => {
@@ -2072,9 +2072,9 @@ fn check_rules(
         return Ok(());
     }
     let paths = signal_paths(store.data_dir(), &run.id);
-    let checked_at = crate::store::now_ms();
+    let checked_at = system::now_ms();
     let current = || {
-        let at = now.saturating_add(crate::store::now_ms().saturating_sub(checked_at));
+        let at = now.saturating_add(system::now_ms().saturating_sub(checked_at));
         (0..=STALE_AFTER_MS).contains(&at.saturating_sub(sample_at))
             && paths
                 .iter()
@@ -2484,7 +2484,7 @@ fn project(
 
 pub(crate) fn monitor(store: &Store, run: &StoredRun) -> Result<(Arc<Projection>, Value)> {
     for _ in 0..3 {
-        let projection = publish(store, run, crate::store::now_ms(), SINK.get(), true)
+        let projection = publish(store, run, system::now_ms(), SINK.get(), true)
             .map(|(projection, _)| projection)
             .context(MONITOR_UNREAD)?;
         if projection.snapshot.is_some() || projection.published.generation.is_empty() {

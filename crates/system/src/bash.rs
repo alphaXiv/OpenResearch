@@ -50,8 +50,7 @@ pub fn program() -> std::ffi::OsString {
 
 #[cfg(windows)]
 fn usable_bash() -> Option<PathBuf> {
-    git_bash()
-        .or_else(|| crate::local::shell_env::find("bash").filter(|bash| !is_wsl_launcher(bash)))
+    git_bash().or_else(|| crate::shell_env::find("bash").filter(|bash| !is_wsl_launcher(bash)))
 }
 
 #[cfg(windows)]
@@ -69,7 +68,7 @@ pub fn missing_toolchain() -> Option<&'static str> {
 
 #[cfg(windows)]
 fn git_root() -> Option<PathBuf> {
-    install_root(&crate::local::shell_env::find("git")?)
+    install_root(&crate::shell_env::find("git")?)
 }
 
 #[cfg(windows)]
@@ -107,7 +106,7 @@ pub fn path_with_toolchain(base: Option<std::ffi::OsString>) -> Option<std::ffi:
         let dir = root.join(dir);
         if dir.is_dir() {
             path.push(dir);
-            path.push(crate::local::shell_env::PATH_LIST_SEPARATOR);
+            path.push(crate::shell_env::PATH_LIST_SEPARATOR);
         }
     }
     if path.is_empty() {

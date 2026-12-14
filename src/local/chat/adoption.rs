@@ -8,10 +8,10 @@ use super::{
     materialize_unfinished_turns, message_json, stored_to_wire, turn_ctx_from_stored, ChatHost,
     TurnCtx, TurnGuard, TurnState, TurnSubmission, WireMessage,
 };
-use crate::error::{anyhow, bail, Result};
 use crate::keep::{self, Liveness, Owner, Record};
 use crate::local::harness::{session_harness, Adoption, Harness};
 use crate::store::{Store, StoredChatTurn};
+use system::error::{anyhow, bail, Result};
 
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
 

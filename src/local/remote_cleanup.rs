@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
 
-use crate::error::Result;
 use crate::jobs::ssh::cleanup::{self, Outcome, RemoteRun, SourceCache};
 use crate::jobs::BackendDescriptor;
 use crate::store::Store;
+use system::error::Result;
 
 const BATCH: usize = 50;
 

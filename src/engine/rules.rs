@@ -347,11 +347,11 @@ fn count(value: &Value, name: &str) -> Result<u64, String> {
         ))
 }
 
-pub(crate) fn stored(experiment: &str, raw: Option<&Value>) -> crate::error::Result<Vec<Rule>> {
+pub(crate) fn stored(experiment: &str, raw: Option<&Value>) -> system::error::Result<Vec<Rule>> {
     match raw.and_then(|settings| settings.get("rules")) {
         None => Ok(Vec::new()),
         Some(rules) => parse(rules).map_err(|why| {
-            crate::error::anyhow!(
+            system::error::anyhow!(
                 "Experiment {experiment}'s rules: {why}. Update orx before launching this rule, or set the experiment's rules again with `orx exp view set {experiment} --config PATH`."
             )
         }),
@@ -362,13 +362,13 @@ pub(crate) fn freeze(
     experiment: &str,
     settings: Option<&Value>,
     has_time_limit: bool,
-) -> crate::error::Result<Option<Value>> {
+) -> system::error::Result<Option<Value>> {
     let rules = stored(experiment, settings)?;
     if let Some(rule) = rules
         .iter()
         .find(|rule| !has_time_limit && rule.when == When::FinishPastLimit)
     {
-        crate::error::bail!(
+        system::error::bail!(
             "Rule \"{}\" requires a time limit and this run has none. Run on a backend with a time limit or remove the rule with `orx exp view set {experiment} --config PATH`.",
             rule.name
         );
@@ -377,12 +377,13 @@ pub(crate) fn freeze(
         .then(|| json!({"rules": rules.iter().map(Rule::json).collect::<Vec<_>>()})))
 }
 
-pub(crate) fn frozen(run: &str, config: Option<&Value>) -> crate::error::Result<Vec<Rule>> {
+pub(crate) fn frozen(run: &str, config: Option<&Value>) -> system::error::Result<Vec<Rule>> {
     let Some(config) = config else {
         return Ok(Vec::new());
     };
-    parse(&config["rules"])
-        .map_err(|why| crate::error::anyhow!("Run {run}'s rules: {why}. Update orx to check them."))
+    parse(&config["rules"]).map_err(|why| {
+        system::error::anyhow!("Run {run}'s rules: {why}. Update orx to check them.")
+    })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, Deserialize)]

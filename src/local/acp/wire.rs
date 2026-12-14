@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
 use tokio::sync::{Notify, Semaphore};
 
-use crate::error::Result;
 use crate::keep::{Kept, KeptHandle};
+use system::error::Result;
 
 pub(super) const REQUEST_META: &str = "orxRequest";
 
@@ -142,9 +142,9 @@ pub(super) fn connect(
     let outgoing = wire.clone();
     let base = wire.owner.lock().unwrap()["state"]["id_base"]
         .as_u64()
-        .ok_or_else(|| crate::error::anyhow!("ACP keeper has no request id base"))?
+        .ok_or_else(|| system::error::anyhow!("ACP keeper has no request id base"))?
         .checked_add(1)
-        .ok_or_else(|| crate::error::anyhow!("ACP request id base is exhausted"))?;
+        .ok_or_else(|| system::error::anyhow!("ACP request id base is exhausted"))?;
     wire.owner.lock().unwrap()["state"]["id_base"] = Value::from(base);
     wire.persist()?;
     let ids = Arc::new(Mutex::new(HashMap::<String, Value>::new()));

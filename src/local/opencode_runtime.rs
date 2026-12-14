@@ -7,9 +7,9 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
-use crate::error::{anyhow, Result};
 use crate::keep::{self, KeptHandle};
 use crate::local::native_store::opencode_database::DatabaseLease;
+use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ResolvedBinary {
@@ -99,13 +99,13 @@ pub(crate) async fn user_binary() -> Result<ResolvedBinary> {
 }
 
 pub(crate) async fn resolve_binary_at(path: PathBuf) -> Result<ResolvedBinary> {
-    let path = crate::paths::canonicalize(path)?;
+    let path = system::paths::canonicalize(path)?;
     if let Some(binary) = resolve_binary_from_pin(&path) {
         return Ok(binary);
     }
     let metadata = std::fs::metadata(&path)?;
     let probe = ProbeEnvironment::new()?;
-    let mut cmd = crate::process::tokio_command(&path);
+    let mut cmd = system::process::tokio_command(&path);
     crate::local::chat::prepare_env(&mut cmd);
     probe.configure(&mut cmd);
     cmd.arg("--version");
@@ -288,14 +288,14 @@ impl ServerChild {
     pub(crate) fn try_wait(&mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         let status = self.child.try_wait()?;
         if status.is_some() {
-            crate::local::chat::kill_shell_group(self.id.take());
+            system::process::kill_shell_group(self.id.take());
         }
         Ok(status)
     }
 
     pub(crate) async fn kill(&mut self) -> std::io::Result<()> {
         if self.try_wait()?.is_none() {
-            crate::local::chat::kill_agent_tree(self.id.take()).await;
+            system::process::kill_agent_tree(self.id.take()).await;
             if let Err(error) = self.child.start_kill() {
                 if self.child.try_wait()?.is_none() {
                     return Err(error);
@@ -321,7 +321,7 @@ impl ServerChild {
 
 impl Drop for ServerChild {
     fn drop(&mut self) {
-        crate::local::chat::kill_shell_group(self.id.take());
+        system::process::kill_shell_group(self.id.take());
     }
 }
 
@@ -340,7 +340,7 @@ pub(crate) fn server_client(password: &str) -> Result<reqwest::Client> {
     value.set_sensitive(true);
     let mut headers = reqwest::header::HeaderMap::new();
     headers.insert(reqwest::header::AUTHORIZATION, value);
-    Ok(crate::net::loopback_client()
+    Ok(system::net::loopback_client()
         .default_headers(headers)
         .build()?)
 }
@@ -552,7 +552,7 @@ async fn prepare_database_waiting(
             backup.display()
         ));
     }
-    let mut cmd = crate::process::tokio_command(&binary.path);
+    let mut cmd = system::process::tokio_command(&binary.path);
     crate::local::local_models::prepare_env(&mut cmd, None)?;
     cmd.current_dir(
         lease
@@ -588,7 +588,7 @@ async fn prepare_database_waiting(
 
 async fn copy_user_credentials(lease: &DatabaseLease) {
     use crate::local::native_store::{opencode_database, opencode_db, NativeStore};
-    let user = match crate::paths::canonicalize(opencode_db(NativeStore::Legacy)) {
+    let user = match system::paths::canonicalize(opencode_db(NativeStore::Legacy)) {
         Ok(user) => user,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
         Err(error) => {

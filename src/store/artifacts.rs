@@ -4,8 +4,9 @@ use std::time::Duration;
 use diesel::prelude::*;
 use diesel::sql_types::{Bool, Nullable, Text};
 
-use super::{is_terminal_status, open_lifecycle_lock_at, schema, Store, StoredRun};
-use crate::error::{anyhow, Context, Result};
+use super::{is_terminal_status, schema, Store, StoredRun};
+use system::data_dir::open_lifecycle_lock_at;
+use system::error::{anyhow, Context, Result};
 
 pub(crate) const RUN_ARTIFACTS_WAIT: Duration = Duration::from_secs(60);
 
@@ -50,7 +51,7 @@ const RUN_ARTIFACTS: [(&str, &str); 25] = [
 #[derive(Default)]
 pub(crate) struct OrphanPass {
     pub more: bool,
-    pub kept: Vec<(String, crate::error::Error)>,
+    pub kept: Vec<(String, system::error::Error)>,
 }
 
 pub(super) enum OrphanFate {

@@ -4,9 +4,9 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde_json::Value;
 
 use super::{WirePart, WireToolState};
-use crate::error::Result;
 use crate::local::native_store;
 use crate::store::StoredChatSession;
+use system::error::Result;
 
 pub fn snapshot(session: &StoredChatSession, spawn: &WirePart) -> Result<Option<WirePart>> {
     if let Some(id) = spawn
@@ -151,7 +151,7 @@ fn opencode_child(spawn: &WirePart) -> Option<String> {
 
 fn antigravity(spawn: &WirePart, id: &str, parent: Option<&str>) -> Result<WirePart> {
     let id = uuid::Uuid::parse_str(id)?;
-    let path = crate::config::home_dir()
+    let path = system::config::home_dir()
         .unwrap_or_default()
         .join(".gemini/antigravity-cli/brain")
         .join(id.to_string())

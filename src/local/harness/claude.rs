@@ -19,7 +19,6 @@ use super::{
     CompactCtx, CompactOutcome, Harness, OneShot, OneShotQuality, OneShotReply, OneShotUsage,
     ResumeAction, TurnFailure, TurnOutcome, TurnResult, Waited, ORX_MAX_ATTEMPTS,
 };
-use crate::error::{anyhow, Result};
 use crate::local::chat::{
     find_part_mut, prepare_env, ContextUsage, DeliveryState, PromptAnswer, ResumeCtx, TurnCtx,
     WirePart, WirePrompt, WireQuestionOption, WireToolState,
@@ -29,10 +28,11 @@ use crate::local::claude::{
 };
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::ensure_playbook;
-use crate::local::shell_env::installs;
 use crate::local::usage::{
     remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered,
 };
+use system::error::{anyhow, Result};
+use system::shell_env::installs;
 
 const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -153,7 +153,7 @@ async fn probe_auth(bin: &Path, sequence: u64) -> AuthProbe {
 }
 
 async fn probe_auth_at(bin: &Path, sequence: u64, home: Option<&Path>) -> AuthProbe {
-    let mut cmd = crate::process::tokio_command(bin);
+    let mut cmd = system::process::tokio_command(bin);
     cmd.args(["auth", "status", "--json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -324,7 +324,7 @@ async fn probe_auth_and_ultracode(
     sequence: u64,
     home: Option<&Path>,
 ) -> (AuthProbe, bool) {
-    let mut cmd = crate::process::tokio_command(bin);
+    let mut cmd = system::process::tokio_command(bin);
     cmd.args(["--effort", CLAUDE_ULTRACODE, "auth", "status", "--json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -375,7 +375,7 @@ async fn claude_control(
             return;
         }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-        let mut cmd = crate::process::tokio_command(&bin);
+        let mut cmd = system::process::tokio_command(&bin);
         cmd.args([
             "--print",
             "--input-format",
@@ -446,7 +446,7 @@ async fn claude_control(
         .await
         .unwrap_or(Err(Unanswered::TimedOut));
         let _ = answered.send(reply);
-        crate::process::let_probe_exit(child, lines.into_inner()).await;
+        system::process::let_probe_exit(child, lines.into_inner()).await;
         drop(permit);
     });
     answer.await.unwrap_or(Err(Unanswered::Closed))
@@ -638,7 +638,7 @@ async fn claude_spec_probes(bin: PathBuf, sequence: u64) -> (AuthProbe, bool, Op
 }
 
 fn configured_model(home: &Path) -> Option<String> {
-    crate::local::shell_env::var("ANTHROPIC_MODEL")
+    system::shell_env::var("ANTHROPIC_MODEL")
         .and_then(|model| model.into_string().ok())
         .or_else(|| {
             read_json(home.join("settings.json"))
@@ -782,7 +782,7 @@ async fn claude_one_shot_output(
         OneShotQuality::Cheap => "haiku",
         OneShotQuality::Standard => "sonnet",
     };
-    let mut cmd = crate::process::tokio_command(bin);
+    let mut cmd = system::process::tokio_command(bin);
     cmd.args([
         "-p",
         request.prompt,
@@ -835,7 +835,7 @@ async fn claude_one_shot_output(
     );
     cmd.env("NO_COLOR", "1");
     let deadline = tokio::time::Instant::now() + request.timeout;
-    let out = crate::process::agent_output_by(cmd.spawn()?, deadline)
+    let out = system::process::agent_output_by(cmd.spawn()?, deadline)
         .await
         .ok_or_else(|| anyhow!("timed out after {}s", request.timeout.as_secs()))??;
     if !out.status.success() {
@@ -861,7 +861,7 @@ async fn claude_one_shot_output(
 }
 
 pub(super) fn claude_candidates() -> Vec<PathBuf> {
-    let own = crate::config::home_dir().map(|home| home.join(".claude").join("local"));
+    let own = system::config::home_dir().map(|home| home.join(".claude").join("local"));
     installs("claude", own)
 }
 
@@ -1388,7 +1388,7 @@ pub(crate) enum FullAccess {
 pub(crate) fn full_access() -> FullAccess {
     if !runs_as_root() {
         FullAccess::Allowed
-    } else if crate::telemetry::claude_root_full_access() {
+    } else if system::settings::claude_root_full_access() {
         FullAccess::RootConsented
     } else {
         FullAccess::NeedsRootConsent
@@ -1441,7 +1441,7 @@ const PLAN_SETTINGS_REL: &str = ".openresearch/agent/claude-plan-settings.json";
 const MCP_CONFIG_DIR_REL: &str = ".openresearch/agent";
 
 pub(crate) fn write_settings(repo: &std::path::Path, plan: bool) -> Result<PathBuf> {
-    let orx = crate::paths::spawnable_exe()
+    let orx = system::paths::spawnable_exe()
         .map_err(|e| anyhow!("cannot resolve orx binary path for native hooks: {e}"))?;
     let hook = serde_json::json!([{
         "type": "command",
@@ -1467,7 +1467,7 @@ pub(crate) fn write_settings(repo: &std::path::Path, plan: bool) -> Result<PathB
     let mut settings =
         serde_json::json!({"hooks":{"PreToolUse":hooks}, "permissions":{"allow":allow, "ask":ask}});
     if cfg!(debug_assertions) {
-        if let Ok(checkout) = crate::paths::canonicalize(env!("CARGO_MANIFEST_DIR")) {
+        if let Ok(checkout) = system::paths::canonicalize(env!("CARGO_MANIFEST_DIR")) {
             let checkout = checkout.to_string_lossy();
             settings["claudeMdExcludes"] =
                 serde_json::json!([format!("{checkout}/*"), format!("{checkout}/.claude/**")]);
@@ -1488,7 +1488,7 @@ pub(crate) fn write_mcp_config(
     session_id: &str,
     gate: Option<(u16, &str)>,
 ) -> Result<PathBuf> {
-    let orx = crate::paths::spawnable_exe()
+    let orx = system::paths::spawnable_exe()
         .map_err(|e| anyhow!("cannot resolve orx binary path for the mcp bridge: {e}"))?;
     let orx = orx.to_string_lossy();
     let mut config = serde_json::json!({"mcpServers": {
@@ -1515,7 +1515,7 @@ pub(crate) fn write_mcp_config(
         std::fs::create_dir_all(parent)
             .map_err(|e| anyhow!("cannot create {}: {e}", parent.display()))?;
     }
-    crate::local::git::atomic_write_with_mode(
+    system::atomic_write_with_mode(
         &path,
         &serde_json::to_vec_pretty(&config).unwrap(),
         Some(0o600),
@@ -2050,8 +2050,8 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
             if let Some(used) = claude_used_tokens(usage) {
                 state.had_activity |= used > 0;
                 let cache_ttl_secs = claude_cache_ttl_secs(usage);
-                let cache_warmed_at = (cache_ttl_secs.is_some() || claude_cache_touched(usage))
-                    .then(crate::store::now_ms);
+                let cache_warmed_at =
+                    (cache_ttl_secs.is_some() || claude_cache_touched(usage)).then(system::now_ms);
                 state.cache_ttl_seen_this_turn |= cache_ttl_secs.is_some();
                 state.cache_warmed_this_turn |= cache_warmed_at.is_some();
                 ctx.report_usage(ContextUsage {
@@ -2397,7 +2397,7 @@ fn report_result_usage(ctx: &mut TurnCtx, state: &TurnState, event: &Value) -> O
         let cache_warmed_at = (!state.cache_warmed_this_turn
             && event_used.is_some()
             && (result_ttl.is_some() || claude_cache_touched(last_usage)))
-        .then(crate::store::now_ms);
+        .then(system::now_ms);
         ctx.report_usage(ContextUsage {
             used_tokens: used,
             context_window,
@@ -2554,7 +2554,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                         "Restarting Claude Code",
                         retry_number as i64 + 1,
                         Some(ORX_MAX_ATTEMPTS as i64),
-                        Some(crate::store::now_ms() + delay.as_millis() as i64),
+                        Some(system::now_ms() + delay.as_millis() as i64),
                     );
                     tokio::time::sleep(delay).await;
                 }
@@ -2588,7 +2588,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
         ctx.persist_delivery(DeliveryState::Unknown)?;
         if let Err(e) = client.send_user_message(&ctx.text, prompt_uuid).await {
             ctx.host.claude.kill_session(&ctx.session_id).await;
-            let log = crate::store::data_dir().join("agent-claude.log");
+            let log = system::data_dir::data_dir().join("agent-claude.log");
             if forking {
                 return Err(abandon_fork(ctx, &spec, &log));
             }
@@ -2714,7 +2714,9 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 return Err(anyhow!(
                     "claude {what} — killed the wedged child{hint}. Sending another message \
                      resumes the session; see {}",
-                    crate::store::data_dir().join("agent-claude.log").display()
+                    system::data_dir::data_dir()
+                        .join("agent-claude.log")
+                        .display()
                 ));
             }
         };
@@ -2763,7 +2765,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
                 commit_attempt_session(ctx, &progress.turn);
                 ctx.host.claude.kill_session(&ctx.session_id).await;
                 let _ = ctx.flush();
-                let log = crate::store::data_dir().join("agent-claude.log");
+                let log = system::data_dir::data_dir().join("agent-claude.log");
                 if forking && !progress.accepted {
                     return Err(abandon_fork(ctx, &spec, &log));
                 }
@@ -2779,7 +2781,9 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
         let _ = ctx.flush();
         return Err(anyhow!(
             "claude ended the turn without a result; see {}",
-            crate::store::data_dir().join("agent-claude.log").display()
+            system::data_dir::data_dir()
+                .join("agent-claude.log")
+                .display()
         ));
     }
 
@@ -2812,7 +2816,7 @@ fn compact_at(context: &Value) -> Option<Option<u64>> {
     )
 }
 
-fn abandon_fork(ctx: &mut TurnCtx, spec: &SpawnSpec, log: &Path) -> crate::error::Error {
+fn abandon_fork(ctx: &mut TurnCtx, spec: &SpawnSpec, log: &Path) -> system::error::Error {
     eprintln!(
         "orx up: Claude could not branch session={} native={:?} at={:?}",
         ctx.session_id, spec.resume, spec.fork_at
@@ -2944,7 +2948,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
                 "Claude Code authentication recovered",
                 retry_number as i64 + 1,
                 Some(ORX_MAX_ATTEMPTS as i64),
-                Some(crate::store::now_ms() + delay.as_millis() as i64),
+                Some(system::now_ms() + delay.as_millis() as i64),
             );
             tokio::time::sleep(delay).await;
             continue;

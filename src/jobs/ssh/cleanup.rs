@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use super::{
-    remote_run_dir, remote_source_dir, sh_quote, shell_path, ssh_run, validate_remote_root,
-    SshTarget, HOST_PROCESS_HELPERS,
+    remote_run_dir, remote_source_dir, sh_quote, shell_path, ssh_run, SshTarget,
+    HOST_PROCESS_HELPERS,
 };
 use crate::engine::handle::Handle;
-use crate::error::{anyhow, Result};
 use crate::jobs::BackendDescriptor;
+use system::error::{anyhow, Result};
+use system::settings::validate_remote_root;
 
 pub(crate) const SOURCE_IDLE_MINUTES: i64 = 60;
 const HOST_TIMEOUT: Duration = Duration::from_secs(120);

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt as _;
 
-use crate::error::{anyhow, Context as _, Result};
+use system::error::{anyhow, Context as _, Result};
 
 pub const ENV_SECRET: &str = "orx-env";
 
@@ -40,7 +40,7 @@ impl Default for K8sSettings {
 }
 
 fn settings_path() -> std::path::PathBuf {
-    crate::config::config_dir().join("k8s.json")
+    system::config::config_dir().join("k8s.json")
 }
 
 pub fn load_settings() -> Result<Option<K8sSettings>> {
@@ -82,7 +82,7 @@ async fn kubectl_fenced(
     stdin: Option<&str>,
     fence: Option<&crate::engine::Fence<'_>>,
 ) -> Result<String> {
-    let mut cmd = crate::process::tokio_command("kubectl");
+    let mut cmd = system::process::tokio_command("kubectl");
     if let Some(ctx) = context {
         cmd.arg("--context").arg(ctx);
     }
@@ -175,7 +175,7 @@ pub async fn preflight(context: Option<&str>, namespace: &str) -> Preflight {
 async fn can_i(context: Option<&str>, verb: &str, namespace: &str) -> Result<bool, String> {
     // "yes"/"no" on stdout both mean the API server responded; it exits 1 on "no", so run it
     // raw rather than through the exit-code-checking runner.
-    let mut cmd = crate::process::tokio_command("kubectl");
+    let mut cmd = system::process::tokio_command("kubectl");
     if let Some(ctx) = context {
         cmd.arg("--context").arg(ctx);
     }
@@ -323,7 +323,7 @@ const INVALID_MANIFEST: [&str; 5] = [
     "no matches for kind",
 ];
 
-fn invalid(error: crate::error::Error) -> crate::error::Error {
+fn invalid(error: system::error::Error) -> system::error::Error {
     super::Refused {
         status: None,
         message: error.to_string(),
@@ -331,7 +331,7 @@ fn invalid(error: crate::error::Error) -> crate::error::Error {
     .into()
 }
 
-fn refused(error: crate::error::Error) -> crate::error::Error {
+fn refused(error: system::error::Error) -> system::error::Error {
     let message = error.to_string();
     let reason = message
         .split_once("Error from server (")
@@ -1112,7 +1112,7 @@ pub async fn stream_logs(
         None => return Ok(inspect_job(context, namespace, job_name).await?.stage == "DELETED"),
     };
 
-    let mut cmd = crate::process::tokio_command("kubectl");
+    let mut cmd = system::process::tokio_command("kubectl");
     if let Some(ctx) = context {
         cmd.arg("--context").arg(ctx);
     }

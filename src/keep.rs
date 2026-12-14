@@ -14,7 +14,7 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 pub const ORPHAN: Duration = Duration::from_secs(5 * 60);
 
@@ -33,7 +33,7 @@ pub fn handing_off() -> bool {
 type Frame = (u8, Vec<u8>, Option<oneshot::Sender<()>>);
 
 pub fn root() -> PathBuf {
-    crate::store::data_dir().join("keep")
+    system::data_dir::data_dir().join("keep")
 }
 
 pub enum Io {
@@ -292,7 +292,7 @@ async fn start_keeper(dir: &Path, keep: &Keep<'_>) -> Result<()> {
     let program = keeper_program().await?;
     let log = std::fs::File::create(dir.join(wire::LOG_FILE))
         .map_err(|error| anyhow!("Could not create the keeper log: {error}"))?;
-    let mut keeper = crate::process::tokio_command(&program);
+    let mut keeper = system::process::tokio_command(&program);
     keeper
         .arg("keep")
         .arg(dir)
@@ -394,7 +394,7 @@ async fn keeper_program() -> Result<PathBuf> {
         }
     }
     #[allow(unreachable_code)]
-    crate::paths::spawnable_exe().map_err(|error| anyhow!("Could not find orx: {error}"))
+    system::paths::spawnable_exe().map_err(|error| anyhow!("Could not find orx: {error}"))
 }
 
 pub async fn attach(id: &str) -> Result<Kept> {
@@ -570,7 +570,7 @@ async fn hold(
                     Ok(Control::CloseStdin) => stdin = None,
                     Ok(Control::Stop | Control::Signal { signal: Signal::Kill }) => {
                         stopped = true;
-                        crate::local::chat::kill_agent_tree(pid).await;
+                        system::process::kill_agent_tree(pid).await;
                         let _ = child.start_kill();
                     }
                     _ => {}
@@ -578,7 +578,7 @@ async fn hold(
                 Some(_) => {}
                 None => {
                     handles = false;
-                    crate::local::chat::kill_agent_tree(pid).await;
+                    system::process::kill_agent_tree(pid).await;
                     let _ = child.start_kill();
                 }
             },
@@ -601,7 +601,7 @@ async fn hold(
             .ok()
             .and_then(std::process::ExitStatus::code),
         signal,
-        finished_at: crate::store::now_ms() as u64,
+        finished_at: system::now_ms() as u64,
         reason: stopped.then(|| "stopped".into()),
         unfinished_output,
     }));
@@ -819,7 +819,7 @@ impl KeptHandle {
         if handing_off() {
             return None;
         }
-        let grace = crate::config::paced(crate::process::AGENT_EXIT_GRACE);
+        let grace = system::config::paced(system::process::AGENT_EXIT_GRACE);
         if close_input {
             self.close_stdin();
             let _ = tokio::time::timeout(grace, self.wait()).await;
@@ -840,7 +840,7 @@ fn lost() -> Exit {
     Exit {
         code: None,
         signal: None,
-        finished_at: crate::store::now_ms() as u64,
+        finished_at: system::now_ms() as u64,
         reason: Some("lost".into()),
         unfinished_output: false,
     }

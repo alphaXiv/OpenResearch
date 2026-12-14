@@ -1,5 +1,5 @@
-use crate::error::Result;
 use crate::store::{Store, StoredRun};
+use system::error::Result;
 
 pub(crate) static LABELS: std::sync::LazyLock<std::collections::HashMap<String, String>> =
     std::sync::LazyLock::new(|| {

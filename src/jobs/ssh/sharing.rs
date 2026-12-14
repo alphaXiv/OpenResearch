@@ -8,7 +8,7 @@ use std::process::Stdio;
 
 use super::hosts::config_quote;
 use super::{control_dir, control_dir_for, resolved_control_path, sh_quote, SshTarget};
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 fn supports_sharing(version: &str) -> bool {
     let Some(version) = version.trim().strip_prefix("OpenSSH_") else {
@@ -142,7 +142,7 @@ fn update(
         (&registry, registry_contents.as_slice()),
     ] {
         if !std::fs::read(path).is_ok_and(|bytes| bytes == contents) {
-            crate::local::git::atomic_write_with_mode(path, contents, Some(0o600))?;
+            system::atomic_write_with_mode(path, contents, Some(0o600))?;
         }
     }
     Ok(())
@@ -176,7 +176,7 @@ fn included(ssh_dir: &Path) -> Result<bool> {
 }
 
 async fn require_sharing() -> Result<()> {
-    let version = crate::process::tokio_command("ssh")
+    let version = system::process::tokio_command("ssh")
         .arg("-V")
         .stdin(Stdio::null())
         .kill_on_drop(true)
@@ -303,8 +303,8 @@ pub(crate) async fn withdraw_engine(home: &Path, path: &Path) -> Result<()> {
 }
 
 pub(super) async fn setup(target: &SshTarget) -> Result<()> {
-    let home =
-        crate::config::home_dir().ok_or_else(|| anyhow!("could not locate your home directory"))?;
+    let home = system::config::home_dir()
+        .ok_or_else(|| anyhow!("could not locate your home directory"))?;
     let ssh_dir = home.join(".ssh");
     if !included(&ssh_dir)? {
         return Ok(());
@@ -323,7 +323,7 @@ pub(super) async fn setup(target: &SshTarget) -> Result<()> {
     })
     .await??;
 
-    let mut command = crate::process::tokio_command("ssh");
+    let mut command = system::process::tokio_command("ssh");
     command
         .args(["-G", "--"])
         .arg(&target.dest)

@@ -2,8 +2,8 @@ use std::io::{Read as _, SeekFrom, Write as _};
 
 use reqwest::Method;
 
-use crate::error::{anyhow, Result};
 use crate::plane::local_plane::ApiClient;
+use system::error::{anyhow, Result};
 
 const PREVIEW_CHARS: usize = 500;
 const PREVIEW_SUFFIX_BYTES: usize = 2048;
@@ -89,7 +89,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
     })?;
     let acknowledge = || async {
         std::io::stdout().flush()?;
-        if crate::local::chat::launching_chat_session().is_some() {
+        if system::session::launching_chat_session().is_some() {
             client
                 .call::<serde_json::Value>(
                     Method::POST,
@@ -98,9 +98,9 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
                 )
                 .await?;
         }
-        Ok::<_, crate::error::Error>(())
+        Ok::<_, system::error::Error>(())
     };
-    let ranges = crate::commands::up::api_v2::kept_ranges(&crate::store::data_dir(), &run.id)?;
+    let ranges = crate::commands::up::api_v2::kept_ranges(&system::data_dir::data_dir(), &run.id)?;
     if let Some(tail) = ranges.iter().max_by_key(|range| range.offset) {
         let total = ranges
             .iter()
@@ -127,7 +127,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
         return acknowledge().await;
     }
 
-    let log_path = crate::store::log_path(&crate::store::data_dir(), &run.id);
+    let log_path = crate::store::log_path(&system::data_dir::data_dir(), &run.id);
     let (mut file, path, total) = match crate::jobs::ssh::service::logs::open_current(log_path) {
         Ok(current) => current,
         Err(error)
@@ -182,7 +182,7 @@ async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
     }
     println!(
         "Follow it with `{} logs -f {run_id}`. This preview is not proof of absence.",
-        crate::invocation::orx()
+        system::invocation::orx()
     );
     Ok(())
 }

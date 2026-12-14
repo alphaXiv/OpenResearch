@@ -11,7 +11,7 @@ use tokio::sync::{mpsc, watch, Mutex};
 use tokio::task::JoinHandle;
 
 use super::{wire, Response};
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 const IDLE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -68,7 +68,7 @@ pub(super) async fn serve(registry: &Registry, operation: &Value, mut stream: Tc
 
 pub(super) async fn sweep(registry: &Registry) {
     loop {
-        tokio::time::sleep(crate::config::paced(Duration::from_secs(60))).await;
+        tokio::time::sleep(system::config::paced(Duration::from_secs(60))).await;
         let mut held = registry.lock().await;
         let mut expired = Vec::new();
         for (key, session) in held.iter() {
@@ -76,7 +76,7 @@ pub(super) async fn sweep(registry: &Registry) {
                 .detached
                 .lock()
                 .unwrap()
-                .is_some_and(|since| since.elapsed() >= crate::config::paced(IDLE));
+                .is_some_and(|since| since.elapsed() >= system::config::paced(IDLE));
             if idle
                 || session
                     .child
@@ -98,7 +98,7 @@ pub(super) async fn sweep(registry: &Registry) {
 
 async fn start(registry: &Registry, key: &str, operation: &Value) -> Result<Arc<Held>> {
     let held = {
-        let mut command = crate::process::tokio_command("ssh");
+        let mut command = system::process::tokio_command("ssh");
         for arg in operation["args"].as_array().into_iter().flatten() {
             command.arg(
                 arg.as_str()

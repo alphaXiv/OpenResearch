@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::{control_dir, hosts::config_quote, route_configuration, sh_quote, SshTarget};
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Query {
@@ -70,17 +70,17 @@ fn unresolved_message(key: &str, ssh: Option<&Path>, version: Option<&str>) -> S
     message
 }
 
-async fn unresolved(key: &str) -> crate::error::Error {
+async fn unresolved(key: &str) -> system::error::Error {
     let version = ssh_version("ssh").await;
     anyhow!(unresolved_message(
         key,
-        crate::local::shell_env::find("ssh").as_deref(),
+        system::shell_env::find("ssh").as_deref(),
         version.as_deref()
     ))
 }
 
 async fn ssh_version(program: &str) -> Option<String> {
-    let version = crate::process::tokio_command(program)
+    let version = system::process::tokio_command(program)
         .arg("-V")
         .stdin(std::process::Stdio::null())
         .kill_on_drop(true)
@@ -123,7 +123,7 @@ fn host(query: &Query) -> Result<&str> {
 }
 
 async fn configuration(args: &[String], verbose: bool) -> Result<std::process::Output> {
-    let mut command = crate::process::tokio_command("ssh");
+    let mut command = system::process::tokio_command("ssh");
     if verbose {
         command.arg("-vv");
     }
@@ -290,8 +290,8 @@ where
     F: Fn(Vec<String>) -> Fut,
     Fut: std::future::Future<Output = Result<Query>>,
 {
-    let agent = crate::local::shell_env::var("SSH_AUTH_SOCK")
-        .map(|value| value.to_string_lossy().into_owned());
+    let agent =
+        system::shell_env::var("SSH_AUTH_SOCK").map(|value| value.to_string_lossy().into_owned());
     resolve_with_agent(dest, config, query, agent.as_deref()).await
 }
 
@@ -394,7 +394,7 @@ where
         })
         .collect();
     let contents = snapshot_contents(&queries, &proxies, &config)?;
-    crate::local::git::atomic_write_with_mode(&snapshot, contents.as_bytes(), Some(0o600))?;
+    system::atomic_write_with_mode(&snapshot, contents.as_bytes(), Some(0o600))?;
     for (index, query) in queries.iter().enumerate() {
         if value(&query.output, "proxyjump").unwrap_or("none") == "none" {
             continue;
@@ -424,7 +424,7 @@ where
         proxies[index] = Some(command.to_owned());
     }
     let contents = snapshot_contents(&queries, &proxies, &config)?;
-    crate::local::git::atomic_write_with_mode(&snapshot, contents.as_bytes(), Some(0o600))?;
+    system::atomic_write_with_mode(&snapshot, contents.as_bytes(), Some(0o600))?;
     let path = control_dir().join(&socket_name);
     let connection = Prepared {
         publication: Publication {

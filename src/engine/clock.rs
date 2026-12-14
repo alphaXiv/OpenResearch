@@ -33,7 +33,7 @@ impl Clock for SystemClock {
     }
 
     fn wall_ms(&self) -> i64 {
-        crate::store::now_ms()
+        system::now_ms()
     }
 }
 

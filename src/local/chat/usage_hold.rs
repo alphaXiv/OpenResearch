@@ -5,9 +5,10 @@ use std::time::Duration;
 use serde_json::json;
 
 use super::{session_json, ChatHost, RecoveryOverrides};
-use crate::error::{anyhow, Result};
 use crate::local::harness::{failure_cause, FailureCause};
-use crate::store::{now_ms, Store, UsageLimit};
+use crate::store::{Store, UsageLimit};
+use system::error::{anyhow, Result};
+use system::now_ms;
 
 pub(crate) type Account<'a> = (&'a str, Option<&'a str>);
 
@@ -76,7 +77,7 @@ impl ChatHost {
                     break;
                 }
                 let slice = Duration::from_millis(left.min(60_000) as u64);
-                tokio::time::sleep(crate::config::paced(slice)).await;
+                tokio::time::sleep(system::config::paced(slice)).await;
             }
             if host.exiting.load(std::sync::atomic::Ordering::SeqCst) {
                 return;

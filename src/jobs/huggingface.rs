@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::managed_env::ManagedEnv;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 const SOURCE_LAUNCHER: &str = r#"
 import contextlib, json, sys
@@ -85,7 +85,7 @@ pub fn resolve_token_with_source() -> Result<(String, TokenSource)> {
     if let Some(tok) = crate::config::synced_env_var("HF_TOKEN") {
         return Ok((tok, TokenSource::OpenresearchEnv));
     }
-    let path = crate::config::home_dir()
+    let path = system::config::home_dir()
         .unwrap_or_default()
         .join(".cache")
         .join("huggingface")
@@ -106,7 +106,7 @@ pub fn resolve_token_with_source() -> Result<(String, TokenSource)> {
 fn http() -> &'static Client {
     static CLIENT: OnceLock<Client> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        crate::net::remote_client()
+        system::net::remote_client()
             .connect_timeout(Duration::from_secs(15))
             .build()
             .expect("reqwest client")
@@ -160,7 +160,7 @@ async fn hardware_price_with(
             .ok()
             .and_then(|url| url.host_str().map(str::to_string))
             .unwrap_or_else(|| endpoint.to_string()),
-        quoted_at: crate::store::now_ms(),
+        quoted_at: system::now_ms(),
     })
 }
 
@@ -450,7 +450,7 @@ pub async fn run_job_with_source(
         "timeoutSeconds": spec.timeout_seconds,
         "labels": spec.labels,
     });
-    let mut child = crate::process::tokio_command(python)
+    let mut child = system::process::tokio_command(python)
         .args(["-c", SOURCE_LAUNCHER])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -499,7 +499,7 @@ struct LaunchFailure {
     message: String,
 }
 
-fn launch_failure(namespace: &str, failure: LaunchFailure) -> crate::error::Error {
+fn launch_failure(namespace: &str, failure: LaunchFailure) -> system::error::Error {
     let LaunchFailure {
         failed,
         status,

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::ssh::{sh_quote, ssh_run, SshTarget};
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -35,7 +35,7 @@ pub struct SlurmSettings {
 }
 
 fn settings_path() -> std::path::PathBuf {
-    crate::config::config_dir().join("slurm.json")
+    system::config::config_dir().join("slurm.json")
 }
 
 pub fn load_settings() -> Result<Option<SlurmSettings>> {

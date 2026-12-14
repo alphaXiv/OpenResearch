@@ -5,7 +5,7 @@ use futures::TryStreamExt;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 pub const RESEARCH_TOOLS: &[&str] = &[
     "answer_pdf_queries",
@@ -268,7 +268,7 @@ fn tool_error(id: Value, text: &str) -> Value {
 async fn forward(message: &Value, signed_in: bool) -> Result<Value> {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     let client = CLIENT.get_or_init(|| {
-        crate::net::remote_client()
+        system::net::remote_client()
             .connect_timeout(Duration::from_secs(5))
             .build()
             .expect("http client")

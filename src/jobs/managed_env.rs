@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 pub struct ManagedEnv {
     pub name: &'static str,
@@ -15,7 +15,7 @@ pub struct ManagedEnv {
 
 impl ManagedEnv {
     pub fn dir(&self) -> PathBuf {
-        crate::config::config_dir().join("envs").join(self.name)
+        system::config::config_dir().join("envs").join(self.name)
     }
 
     pub fn python(&self) -> PathBuf {
@@ -69,7 +69,7 @@ impl ManagedEnv {
     }
 
     async fn ready(&self, python: &Path) -> bool {
-        crate::process::tokio_command(python)
+        system::process::tokio_command(python)
             .args(["-c", self.ready_check])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -108,14 +108,14 @@ impl ManagedEnv {
             self.requirement, self.label
         );
         let status = if via_uv {
-            crate::process::tokio_command("uv")
+            system::process::tokio_command("uv")
                 .args(["pip", "install", "--quiet", "--python"])
                 .arg(&python)
                 .arg(self.requirement)
                 .status()
                 .await?
         } else {
-            crate::process::tokio_command(&python)
+            system::process::tokio_command(&python)
                 .args([
                     "-m",
                     "pip",
@@ -139,7 +139,7 @@ impl ManagedEnv {
     }
 
     async fn create_venv(&self, base: &str, env_dir: &Path) -> Result<bool> {
-        let venv = crate::process::tokio_command(base)
+        let venv = system::process::tokio_command(base)
             .args(["-m", "venv"])
             .arg(env_dir)
             .stdin(Stdio::null())
@@ -154,7 +154,7 @@ impl ManagedEnv {
         if env_dir.exists() {
             std::fs::remove_dir_all(env_dir)?;
         }
-        let uv = crate::process::tokio_command("uv")
+        let uv = system::process::tokio_command("uv")
             .args(["venv", "--quiet", "--python", base])
             .arg(env_dir)
             .stdin(Stdio::null())
@@ -217,7 +217,7 @@ pub async fn base_python(min_python: (u32, u32), label: &str) -> Result<&'static
         "python3.11",
         "python3.10",
     ] {
-        let Some(version) = crate::process::tokio_command(candidate)
+        let Some(version) = system::process::tokio_command(candidate)
             .args([
                 "-c",
                 "import sys, venv; print('%d.%d' % sys.version_info[:2])",
@@ -247,7 +247,7 @@ pub async fn base_python(min_python: (u32, u32), label: &str) -> Result<&'static
     })
 }
 
-async fn lock_env(env_dir: &Path) -> Option<crate::file_lock::FileLock> {
+async fn lock_env(env_dir: &Path) -> Option<system::file_lock::FileLock> {
     let lock_path = env_dir.with_extension("lock");
     std::fs::create_dir_all(lock_path.parent()?).ok()?;
     let lock_file = std::fs::OpenOptions::new()
@@ -259,7 +259,7 @@ async fn lock_env(env_dir: &Path) -> Option<crate::file_lock::FileLock> {
     tokio::task::spawn_blocking(move || {
         lock_file
             .lock()
-            .map(|()| crate::file_lock::FileLock::new(lock_file))
+            .map(|()| system::file_lock::FileLock::new(lock_file))
             .ok()
     })
     .await

@@ -1,7 +1,6 @@
 use crate::engine::clock::Clock;
 use crate::engine::handle::ApiAccount;
 use crate::engine::*;
-use crate::error::{anyhow, Result};
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -11,6 +10,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
+use system::error::{anyhow, Result};
 
 type ProviderFactory = fn(&ApiAccount, Arc<dyn Clock>, PathBuf) -> Result<Arc<dyn Backend>>;
 
@@ -563,7 +563,7 @@ impl<A: Api + 'static> Backend for Adapter<A> {
             .into());
         }
         let log = self.log(run)?;
-        let deadline = tokio::time::Instant::now() + crate::config::paced(Duration::from_secs(2));
+        let deadline = tokio::time::Instant::now() + system::config::paced(Duration::from_secs(2));
         loop {
             let _ = tokio::time::timeout(PAGE_STREAM_WAIT, self.drain_log(run)).await;
             let (len, error, path, complete) = {
@@ -614,7 +614,7 @@ pub fn closed<T>(
     }
 }
 
-fn observation_error(error: crate::error::Error) -> Observation {
+fn observation_error(error: system::error::Error) -> Observation {
     let cause = error.to_string();
     let detail = cause.to_ascii_lowercase();
     let http_auth = error
@@ -698,7 +698,7 @@ pub fn refuses(status: u16) -> bool {
     (400..500).contains(&status) && !matches!(status, 408 | 409 | 429)
 }
 
-pub fn launch_error(error: crate::error::Error) -> LaunchError {
+pub fn launch_error(error: system::error::Error) -> LaunchError {
     let refused = error
         .downcast_ref::<crate::jobs::Refused>()
         .is_some_and(|refused| refused.status.is_none_or(refuses));

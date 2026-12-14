@@ -1,6 +1,7 @@
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-use crate::error::{bail, Result};
+use system::error::{bail, Result};
+pub use system::settings::AcpDefinition as Definition;
 
 mod delegated;
 pub mod host;
@@ -20,51 +21,8 @@ fn initialization() -> agent_client_protocol::schema::v1::InitializeRequest {
     )
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Definition {
-    pub id: String,
-    pub name: String,
-    pub executable: String,
-    #[serde(default)]
-    pub arguments: Vec<String>,
-    #[serde(flatten)]
-    pub unknown: serde_json::Map<String, serde_json::Value>,
-}
-
-impl Definition {
-    pub fn validate(&self) -> Result<()> {
-        let Some(id) = self.id.strip_prefix("acp:") else {
-            bail!("ACP agent IDs must start with acp:");
-        };
-        uuid::Uuid::parse_str(id)?;
-        self.validate_launch()
-    }
-
-    pub fn validate_launch(&self) -> Result<()> {
-        if self.name.trim().is_empty() || self.name.contains('\0') {
-            bail!("Enter a name for the ACP agent");
-        }
-        if self.executable.trim().is_empty() || self.executable.contains('\0') {
-            bail!("Enter an executable command or absolute path");
-        }
-        let path = std::path::Path::new(&self.executable);
-        if !path.is_absolute() && path.components().count() != 1 {
-            bail!("Use an executable on PATH or an absolute path");
-        }
-        if self
-            .arguments
-            .iter()
-            .any(|argument| argument.contains('\0'))
-        {
-            bail!("Arguments cannot contain null characters");
-        }
-        Ok(())
-    }
-}
-
 pub fn definitions() -> Vec<Definition> {
-    crate::telemetry::load_settings()
+    system::settings::load_settings()
         .map(|settings| settings.acp_harnesses)
         .unwrap_or_default()
 }
@@ -231,7 +189,7 @@ pub(crate) fn user_executable_path(executable: &str) -> Option<std::path::PathBu
     if path.is_absolute() {
         return path.is_file().then(|| path.to_path_buf());
     }
-    let own = crate::config::home_dir().into_iter().flat_map(|home| {
+    let own = system::config::home_dir().into_iter().flat_map(|home| {
         [
             ".grok/bin",
             ".devin/bin",
@@ -240,7 +198,7 @@ pub(crate) fn user_executable_path(executable: &str) -> Option<std::path::PathBu
         ]
         .map(|directory| home.join(directory))
     });
-    crate::local::shell_env::installs(executable, own)
+    system::shell_env::installs(executable, own)
         .into_iter()
         .next()
 }
@@ -254,7 +212,7 @@ pub fn save(definition: Definition, create: bool) -> Result<()> {
         bail!("Built-in coding agents cannot be edited; add a custom configuration instead");
     }
     let mut found = false;
-    crate::telemetry::mutate_settings(|settings| {
+    system::settings::mutate_settings(|settings| {
         if let Some(saved) = settings
             .acp_harnesses
             .iter_mut()
@@ -282,7 +240,7 @@ pub fn save(definition: Definition, create: bool) -> Result<()> {
 }
 
 pub fn remove(id: &str) -> Result<()> {
-    crate::telemetry::mutate_settings(|settings| {
+    system::settings::mutate_settings(|settings| {
         settings.acp_harnesses.retain(|saved| saved.id != id)
     })?;
     Ok(())
@@ -291,7 +249,7 @@ pub fn remove(id: &str) -> Result<()> {
 pub async fn test_connection(definition: &Definition) -> Result<serde_json::Value> {
     definition.validate()?;
     let cwd = std::env::current_dir().map_err(|error| {
-        crate::error::anyhow!(
+        system::error::anyhow!(
             "Could not read the working directory for {}: {error}",
             definition.name
         )
@@ -319,7 +277,7 @@ impl Directory {
         #[cfg(not(unix))]
         let created = std::fs::create_dir(&cwd);
         created.map_err(|error| {
-            crate::error::anyhow!(
+            system::error::anyhow!(
                 "Could not create a working directory at {}: {error}",
                 cwd.display()
             )
@@ -371,7 +329,7 @@ pub async fn discover_models(definition: &Definition) -> Result<serde_json::Valu
         )
         .await;
         client.shutdown().await;
-        response.map_err(|_| crate::error::anyhow!("Loading the agent's models timed out"))?
+        response.map_err(|_| system::error::anyhow!("Loading the agent's models timed out"))?
     }
     .await;
     directory.remove().await;
@@ -406,7 +364,7 @@ pub async fn one_shot(
 ) -> Result<String> {
     let (answer, _cleanup) = spawn_one_shot(definition, request);
     answer.await.unwrap_or_else(|_| {
-        Err(crate::error::anyhow!(
+        Err(system::error::anyhow!(
             "{} stopped before answering",
             definition.name
         ))
@@ -420,7 +378,7 @@ fn spawn_one_shot(
     tokio::sync::oneshot::Receiver<Result<String>>,
     tokio::task::JoinHandle<()>,
 ) {
-    use crate::error::anyhow;
+    use system::error::anyhow;
     let definition = definition.clone();
     let text = format!("{}\n\n{}", request.system, request.prompt);
     let model = request.model.map(str::to_owned);
@@ -507,10 +465,10 @@ async fn prompt_once(
     text: String,
     model: Option<&str>,
 ) -> Result<String> {
-    use crate::error::anyhow;
     use agent_client_protocol::schema::v1::{
         ContentBlock, NewSessionRequest, PromptRequest, TextContent,
     };
+    use system::error::anyhow;
     let session = client
         .request("session/new", NewSessionRequest::new(cwd))
         .await
@@ -626,10 +584,9 @@ async fn select_model(
             json!({"sessionId": native_id, "modelId": model}),
         )
     };
-    client
-        .request(method, params)
-        .await
-        .map_err(|error| crate::error::anyhow!("{name} could not select model {model}: {error}"))?;
+    client.request(method, params).await.map_err(|error| {
+        system::error::anyhow!("{name} could not select model {model}: {error}")
+    })?;
     Ok(())
 }
 
@@ -671,10 +628,10 @@ fn one_shot_event(
 }
 
 pub(crate) fn alphaxiv_mcp_servers(
-) -> crate::error::Result<Vec<agent_client_protocol::schema::v1::McpServer>> {
+) -> system::error::Result<Vec<agent_client_protocol::schema::v1::McpServer>> {
     use agent_client_protocol::schema::v1::{McpServer, McpServerStdio};
     Ok(vec![McpServer::Stdio(
-        McpServerStdio::new("alphaxiv", crate::paths::spawnable_exe()?)
+        McpServerStdio::new("alphaxiv", system::paths::spawnable_exe()?)
             .args(vec!["alphaxiv-mcp".to_owned()]),
     )])
 }

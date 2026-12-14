@@ -309,7 +309,7 @@ fn vercel_process_env() -> bool {
     .any(|key| matches!(vercel::credential(key), Some((_, "env"))))
 }
 
-async fn vercel_scopes(token: &str, team_id: Option<String>) -> crate::error::Result<Value> {
+async fn vercel_scopes(token: &str, team_id: Option<String>) -> system::error::Result<Value> {
     let api = vercel::Api::new(token)?;
     let teams = api.teams().await?;
     if teams.is_empty() {
@@ -432,7 +432,7 @@ pub(super) async fn set_vercel(Json(req): Json<SetVercelReq>) -> ApiResult {
 
 use crate::jobs::modal;
 
-pub(super) fn modal_settings_json() -> crate::error::Result<Value> {
+pub(super) fn modal_settings_json() -> system::error::Result<Value> {
     let token = modal::resolve_token()?;
     Ok(json!({
         "tokenConfigured": token.is_some(),
@@ -531,14 +531,14 @@ pub(super) async fn set_k8s_settings(Json(req): Json<SetK8sSettingsReq>) -> ApiR
 }
 
 pub(super) fn list_ssh_hosts() -> Vec<Value> {
-    let Some(home) = crate::config::home_dir() else {
+    let Some(home) = system::config::home_dir() else {
         return Vec::new();
     };
     ssh_hosts_in(&home)
 }
 
 pub(super) fn list_remote_hosts() -> Vec<Value> {
-    let home = crate::config::home_dir().unwrap_or_default();
+    let home = system::config::home_dir().unwrap_or_default();
     let mut reader = SshHostReader::new(&home);
     reader.read_file(&crate::jobs::ssh::hosts::List::Remotes.path());
     let commands: std::collections::HashMap<String, String> =
@@ -832,7 +832,7 @@ fn ssh_user_home(user: &str) -> Option<std::path::PathBuf> {
         sid_text
     };
 
-    let path = crate::local::shell_env::registry_string(
+    let path = system::shell_env::registry_string(
         HKEY_LOCAL_MACHINE,
         &format!(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\{sid_text}"),
         "ProfileImagePath",
@@ -902,7 +902,7 @@ pub(super) async fn save_ssh_settings(Json(req): Json<SaveSshSettingsReq>) -> Ap
             .get(&host)
             .cloned()
             .unwrap_or_default();
-        let options = crate::config::SshHostSettings {
+        let options = system::settings::SshHostSettings {
             container: req.container,
             remote_root: match req.remote_root {
                 Some(root) => Some(root.trim().to_string()).filter(|root| !root.is_empty()),
@@ -911,7 +911,7 @@ pub(super) async fn save_ssh_settings(Json(req): Json<SaveSshSettingsReq>) -> Ap
             keep_remote_runs: req.keep_remote_runs.unwrap_or(saved.keep_remote_runs),
             ..Default::default()
         };
-        crate::jobs::ssh::validate_host_options(&options).map_err(bad_request)?;
+        system::settings::validate_host_options(&options).map_err(bad_request)?;
         crate::config::set_ssh_host(host, options)?;
         Ok(Json(json!({"ok": true})))
     })
@@ -936,7 +936,7 @@ pub(super) async fn save_ssh_default(Json(req): Json<SaveSshDefaultReq>) -> ApiR
 }
 
 pub(super) fn ssh_config_path() -> Result<std::path::PathBuf> {
-    Ok(crate::config::home_dir()
+    Ok(system::config::home_dir()
         .ok_or_else(|| anyhow!("no home directory"))?
         .join(".ssh")
         .join("config"))
@@ -1008,7 +1008,7 @@ pub(super) async fn save_ssh_config(Json(req): Json<SaveSshConfigReq>) -> ApiRes
             ));
         }
 
-        crate::local::git::atomic_write_with_mode(&path, req.content.as_bytes(), Some(0o600))
+        system::atomic_write_with_mode(&path, req.content.as_bytes(), Some(0o600))
             .map_err(|error| ApiError::from(anyhow!("could not save SSH config: {error}")))?;
         Ok(Json(json!({ "ok": true })))
     })
@@ -1046,7 +1046,7 @@ pub(super) async fn ssh_preflight(Json(req): Json<SshPreflightReq>) -> ApiResult
         require_saved_remote(&host).await.map_err(|_| error)?;
     }
     if let Some(reference) = &req.container {
-        crate::jobs::ssh::validate_container_reference(reference).map_err(bad_request)?;
+        system::settings::validate_container_reference(reference).map_err(bad_request)?;
     }
     let test = run_ssh_host_preflight(host.clone()).await;
     let container = if let Some(reference) = req.container {
@@ -1087,7 +1087,7 @@ fn remove_saved_host(list: crate::jobs::ssh::hosts::List, host: &str) -> ApiResu
         .chain(list_remote_hosts())
         .any(|entry| entry.get("host").and_then(Value::as_str) == Some(host));
     if !known {
-        if let Err(error) = crate::local::keychain::save(host, &Default::default()) {
+        if let Err(error) = system::keychain::save(host, &Default::default()) {
             eprintln!("orx up: {error:#}");
         }
     }
@@ -1141,7 +1141,7 @@ pub(super) async fn update_remote_host(
             )? {
                 crate::jobs::ssh::hosts::UpdateOutcome::Updated { changed } => {
                     if changed && block.host != existing {
-                        let keep = crate::telemetry::load_settings()
+                        let keep = system::settings::load_settings()
                             .is_some_and(|settings| settings.matched_remotes.contains(&existing));
                         crate::commands::up_remote::set_keeps_matched(&existing, false)?;
                         crate::commands::up_remote::set_keeps_matched(&block.host, keep)?;
@@ -1154,7 +1154,7 @@ pub(super) async fn update_remote_host(
                                 });
                         if !known {
                             if let Err(error) =
-                                crate::local::keychain::save(&existing, &Default::default())
+                                system::keychain::save(&existing, &Default::default())
                             {
                                 eprintln!("orx up: {error:#}");
                             }
@@ -1326,8 +1326,8 @@ impl From<SlurmSaveError> for ApiError {
     }
 }
 
-impl From<crate::error::Error> for SlurmSaveError {
-    fn from(error: crate::error::Error) -> Self {
+impl From<system::error::Error> for SlurmSaveError {
+    fn from(error: system::error::Error) -> Self {
         Self::Api(error.into())
     }
 }
@@ -1350,7 +1350,7 @@ pub(super) async fn set_slurm_settings(
     tokio::task::spawn_blocking(move || {
         let mut settings = slurm::load_settings()?.unwrap_or_default();
         let mut errors: BTreeMap<&'static str, Vec<String>> = BTreeMap::new();
-        let mut reject = |field, error: crate::error::Error| {
+        let mut reject = |field, error: system::error::Error| {
             errors.entry(field).or_default().push(error.to_string())
         };
         let norm = |v: String| Some(v.trim().to_string()).filter(|s| !s.is_empty());
@@ -1400,7 +1400,7 @@ pub(super) async fn set_slurm_settings(
             if let Some(Err(error)) = settings
                 .remote_root
                 .as_deref()
-                .map(crate::jobs::ssh::validate_remote_root)
+                .map(system::settings::validate_remote_root)
             {
                 reject("remoteRoot", error);
             }

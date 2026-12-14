@@ -4,20 +4,20 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::error::{anyhow, Context, Result};
 use crate::store::Store;
+use system::error::{anyhow, Context, Result};
 
 use super::git;
 
 pub async fn prepare() -> Result<()> {
     tokio::task::spawn_blocking(|| {
         let source = normalize(&git::cache_root())?;
-        let target = normalize(&crate::store::data_dir())?;
+        let target = normalize(&system::data_dir::data_dir())?;
         if source == target {
             return Ok(());
         }
         let mappings = mappings(&source, &target);
-        let mut lock = crate::store::open_lifecycle_lock()?;
+        let mut lock = system::data_dir::open_lifecycle_lock()?;
         let needed = {
             let _guard = lock.read()?;
             mappings.iter().any(|(from, _)| from.exists())
@@ -54,7 +54,7 @@ fn normalize(path: &Path) -> Result<PathBuf> {
             .parent()
             .ok_or_else(|| anyhow!("Invalid storage path"))?;
     }
-    let mut result = crate::paths::canonicalize(ancestor)?;
+    let mut result = system::paths::canonicalize(ancestor)?;
     for name in missing.into_iter().rev() {
         result.push(name);
     }

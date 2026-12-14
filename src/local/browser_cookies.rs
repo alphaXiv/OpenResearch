@@ -2,7 +2,7 @@
 mod imp {
     use std::path::{Path, PathBuf};
 
-    use crate::error::{anyhow, Result};
+    use system::error::{anyhow, Result};
 
     const SESSION_COOKIES: &[&str] = &["overleaf_session2", "overleaf.sid", "sharelatex.sid"];
 
@@ -42,7 +42,7 @@ mod imp {
     }
 
     fn home() -> PathBuf {
-        crate::config::home_dir().unwrap_or_default()
+        system::config::home_dir().unwrap_or_default()
     }
 
     fn unix_now() -> i64 {
@@ -232,7 +232,7 @@ mod imp {
 
         fn key(&self) -> Result<[u8; 16]> {
             let (service, account) = self.keychain;
-            let output = crate::process::command("security")
+            let output = system::process::command("security")
                 .args(["find-generic-password", "-w", "-s", service, "-a", account])
                 .output()
                 .map_err(|e| anyhow!("could not ask the Keychain for {}'s key: {e}", self.name))?;
@@ -335,6 +335,6 @@ pub struct Imported {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn import_session(_host: &str) -> crate::error::Result<Option<Imported>> {
+pub fn import_session(_host: &str) -> system::error::Result<Option<Imported>> {
     Ok(None)
 }

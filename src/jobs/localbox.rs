@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JobState {
@@ -19,7 +19,7 @@ pub fn run_dir(run_id: &str) -> PathBuf {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
         .collect();
-    crate::store::data_dir().join("local-runs").join(safe)
+    system::data_dir::data_dir().join("local-runs").join(safe)
 }
 
 #[cfg(not(windows))]
@@ -29,7 +29,7 @@ fn run_alive(dir: &Path, pid: &str) -> bool {
 
 #[cfg(not(windows))]
 fn run_alive_via(ps: &str, dir: &Path, pid: &str) -> bool {
-    let Ok(output) = crate::process::command(ps)
+    let Ok(output) = system::process::command(ps)
         .args(["-ww", "-o", "stat=,command=", "-p", pid])
         .stderr(std::process::Stdio::null())
         .output()
@@ -159,7 +159,7 @@ pub fn orphaned_job_is_running(dir: &Path) -> Result<bool> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.into()),
         };
-        let output = crate::process::command("ps")
+        let output = system::process::command("ps")
             .args(["-A", "-ww", "-o", "stat=,command="])
             .output()?;
         if !output.status.success() {
@@ -204,7 +204,7 @@ pub(crate) fn process_group_alive(dir: &Path) -> bool {
 fn terminate_tree(pid: &str) -> Result<()> {
     // `/T` fails if any descendant already exited, so success is read from the leader's liveness.
     use std::os::windows::process::CommandExt;
-    let _ = crate::process::command("taskkill")
+    let _ = system::process::command("taskkill")
         .args(["/PID", pid, "/T", "/F"])
         .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
         .stdout(std::process::Stdio::null())
@@ -243,7 +243,7 @@ pub struct Gpu {
 
 pub fn hardware_info() -> LocalHardware {
     let cmd = |name: &str, args: &[&str]| -> Option<String> {
-        let out = crate::process::command(name).args(args).output().ok()?;
+        let out = system::process::command(name).args(args).output().ok()?;
         out.status
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -407,7 +407,7 @@ fn model(_: &dyn Fn(&str, &[&str]) -> Option<String>) -> Option<String> {
 fn windows_machine_string(key: &str, value: &str) -> Option<String> {
     use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 
-    crate::local::shell_env::registry_string(HKEY_LOCAL_MACHINE, key, value)
+    system::shell_env::registry_string(HKEY_LOCAL_MACHINE, key, value)
         .map(|value| value.to_string_lossy().trim().to_string())
         .filter(|value| !value.is_empty())
 }

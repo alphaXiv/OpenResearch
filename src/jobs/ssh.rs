@@ -6,9 +6,7 @@ mod prepared;
 pub(crate) mod service;
 #[cfg(unix)]
 pub(crate) mod sharing;
-pub use container::{
-    resolve as resolve_container, validate_reference as validate_container_reference, ContainerRun,
-};
+pub use container::{resolve as resolve_container, ContainerRun};
 
 #[cfg(unix)]
 use std::path::PathBuf;
@@ -16,7 +14,7 @@ use std::process::Stdio;
 #[cfg(unix)]
 use std::time::Duration;
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 const ROUTE_FIELDS: &str = "hostname|user|port|controlpath|proxyjump|proxycommand|identityfile|certificatefile|identityagent|identitiesonly|pubkeyauthentication|passwordauthentication|kbdinteractiveauthentication|preferredauthentications|gssapiauthentication|hostbasedauthentication|hostkeyalias|stricthostkeychecking|userknownhostsfile|globalknownhostsfile|hostkeyalgorithms|pubkeyacceptedalgorithms|proxyusefdpass|bindaddress|bindinterface";
 
@@ -34,7 +32,7 @@ fn route_configuration(output: &str) -> String {
 /// Keep sockets out of config paths, which can exceed macOS's 104-byte limit.
 #[cfg(unix)]
 fn control_dir() -> PathBuf {
-    control_dir_for(&crate::config::config_dir())
+    control_dir_for(&system::config::config_dir())
 }
 
 #[cfg(unix)]
@@ -79,34 +77,6 @@ fn prepare_control_dir() -> Result<()> {
     Ok(())
 }
 
-pub fn validate_host_options(options: &crate::config::SshHostSettings) -> Result<()> {
-    if let Some(reference) = &options.container {
-        validate_container_reference(reference)?;
-    }
-    if let Some(root) = &options.remote_root {
-        validate_remote_root(root)?;
-    }
-    Ok(())
-}
-
-pub fn validate_remote_root(root: &str) -> Result<()> {
-    let components = root.strip_prefix('/').map(|rest| rest.split('/'));
-    let valid = components.is_some_and(|mut components| {
-        components.all(|part| {
-            !matches!(part, "" | "." | "..")
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || "._-+@".contains(c))
-        })
-    });
-    if !valid {
-        return Err(anyhow!(
-            "Remote storage root must be an absolute path like /scratch/<user>/orx (letters, digits, . _ - + @; no trailing slash)."
-        ));
-    }
-    Ok(())
-}
-
 pub fn remote_run_dir(root: Option<&str>, run_id: &str) -> String {
     match root {
         Some(root) => format!("{root}/runs/{run_id}"),
@@ -131,8 +101,8 @@ pub(crate) fn shell_path(path: &str) -> String {
 
 pub fn resolve_options(
     args: &crate::ExpRunArgs,
-    settings: &crate::config::SshSettings,
-) -> Result<(String, crate::config::SshHostSettings)> {
+    settings: &system::settings::SshSettings,
+) -> Result<(String, system::settings::SshHostSettings)> {
     let host = args
         .host
         .as_ref()
@@ -148,8 +118,8 @@ pub fn resolve_options(
     } else {
         args.container.clone().or_else(|| saved.container.clone())
     };
-    let options = crate::config::SshHostSettings { container, ..saved };
-    validate_host_options(&options)?;
+    let options = system::settings::SshHostSettings { container, ..saved };
+    system::settings::validate_host_options(&options)?;
     Ok((host, options))
 }
 
@@ -178,7 +148,7 @@ impl SshTarget {
         Self {
             dest: host.to_string(),
             managed_generation: None,
-            auth_agent: crate::local::shell_env::var("SSH_AUTH_SOCK")
+            auth_agent: system::shell_env::var("SSH_AUTH_SOCK")
                 .map(|value| value.to_string_lossy().into_owned()),
             transport: None,
             extra_opts: Vec::new(),
@@ -207,7 +177,7 @@ impl SshTarget {
             dest,
             extra_opts,
             managed_generation: None,
-            auth_agent: crate::local::shell_env::var("SSH_AUTH_SOCK")
+            auth_agent: system::shell_env::var("SSH_AUTH_SOCK")
                 .map(|value| value.to_string_lossy().into_owned()),
             transport: None,
         }
@@ -222,7 +192,7 @@ fn discarded_known_hosts() -> PathBuf {
 /// Windows' OpenSSH has no `/dev/null`, and would create a `\dev\null` on the current drive.
 #[cfg(not(unix))]
 fn discarded_known_hosts() -> std::path::PathBuf {
-    crate::config::config_dir().join("ephemeral-known-hosts")
+    system::config::config_dir().join("ephemeral-known-hosts")
 }
 
 #[cfg(unix)]
@@ -346,7 +316,7 @@ pub(crate) fn forward_args(
 pub(crate) struct InteractiveConnection {
     pub args: Vec<String>,
     #[cfg(unix)]
-    _lock: crate::file_lock::FileLock,
+    _lock: system::file_lock::FileLock,
 }
 
 pub(crate) async fn prepare_interactive_connection(
@@ -407,7 +377,7 @@ pub(crate) async fn prepare_interactive_connection(
 }
 
 #[cfg(unix)]
-async fn lock_master(path: &std::path::Path) -> Result<crate::file_lock::FileLock> {
+async fn lock_master(path: &std::path::Path) -> Result<system::file_lock::FileLock> {
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -422,7 +392,7 @@ async fn lock_master(path: &std::path::Path) -> Result<crate::file_lock::FileLoc
             Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
         }
     }
-    Ok(crate::file_lock::FileLock::new(file))
+    Ok(system::file_lock::FileLock::new(file))
 }
 
 #[cfg(unix)]
@@ -432,7 +402,7 @@ async fn control_master(
     options: &[String],
     operation: &str,
 ) -> Result<bool> {
-    let mut command = crate::process::tokio_command("ssh");
+    let mut command = system::process::tokio_command("ssh");
     command
         .env("ORX_SSH_PROBE", "1")
         .args(["-O", operation, "-S"])
@@ -457,7 +427,7 @@ async fn master_accepts_sessions(
     path: &std::path::Path,
     options: &[String],
 ) -> Result<bool> {
-    let mut command = crate::process::tokio_command("ssh");
+    let mut command = system::process::tokio_command("ssh");
     command
         .env("ORX_SSH_PROBE", "1")
         .args([
@@ -543,7 +513,7 @@ pub(crate) async fn direct_run_bytes(
     if target.extra_opts.is_empty() {
         prepared::prepare(target, false).await?;
     }
-    let mut cmd = crate::process::tokio_command("ssh");
+    let mut cmd = system::process::tokio_command("ssh");
     cmd.env("ORX_SSH_PROBE", "1");
     cmd.args(ssh_opts(target, true))
         .arg("--")

@@ -1,5 +1,5 @@
-use crate::error::Result;
 use crate::store::LaunchSpec;
+use system::error::Result;
 
 pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec> {
     let settings = crate::config::ssh_settings()?;

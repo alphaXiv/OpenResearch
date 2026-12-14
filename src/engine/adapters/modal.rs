@@ -1,6 +1,6 @@
 use super::api::{self, Api};
 use crate::engine::*;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 use crate::jobs::modal;
 use async_trait::async_trait;
 
@@ -67,7 +67,7 @@ impl Api for ModalAccount {
         sink: &mut (dyn for<'b, 'c> FnMut(&'b [u8], Option<&'c modal::LogResume>) + Send),
     ) -> Result<bool> {
         let id = api::id(run, "modal_job", None, None)?;
-        let idle = crate::config::paced(api::STREAM_IDLE);
+        let idle = system::config::paced(api::STREAM_IDLE);
         let mut received = 0;
         let outcome = {
             let mut counted = |bytes: &[u8]| {

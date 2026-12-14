@@ -83,7 +83,7 @@ pub async fn local_keys() -> Vec<LocalKey> {
         }
     };
 
-    if let Some(dir) = crate::config::home_dir().map(|h| h.join(".ssh")) {
+    if let Some(dir) = system::config::home_dir().map(|h| h.join(".ssh")) {
         if let Ok(mut entries) = tokio::fs::read_dir(&dir).await {
             while let Ok(Some(entry)) = entries.next_entry().await {
                 let path = entry.path();
@@ -109,8 +109,8 @@ pub async fn local_keys() -> Vec<LocalKey> {
 
     // A wedged SSH_AUTH_SOCK makes `ssh-add -L` hang.
     let listed = tokio::time::timeout(
-        crate::config::paced(Duration::from_secs(5)),
-        crate::process::tokio_command("ssh-add")
+        system::config::paced(Duration::from_secs(5)),
+        system::process::tokio_command("ssh-add")
             .arg("-L")
             .stdin(Stdio::null())
             .kill_on_drop(true)
@@ -123,7 +123,7 @@ pub async fn local_keys() -> Vec<LocalKey> {
         }
         Ok(Ok(out))
             if out.status.code() == Some(1)
-                || crate::local::shell_env::var("SSH_AUTH_SOCK").is_none() =>
+                || system::shell_env::var("SSH_AUTH_SOCK").is_none() =>
         {
             Some(String::new())
         }
@@ -254,20 +254,20 @@ pub fn remediation(registered: &[String], local: &[LocalKey]) -> String {
 }
 
 pub fn tilde(path: &std::path::Path) -> String {
-    crate::config::home_dir()
+    system::config::home_dir()
         .and_then(|home| path.strip_prefix(&home).ok())
         .map(|rel| format!("~/{}", rel.display()))
         .unwrap_or_else(|| path.display().to_string())
 }
 
 pub async fn offered_identities() -> (Vec<PathBuf>, bool) {
-    let Some(home) = crate::config::home_dir() else {
+    let Some(home) = system::config::home_dir() else {
         return (Vec::new(), false);
     };
     let config = home.join(".ssh").join("config");
     let resolved = tokio::time::timeout(
         Duration::from_secs(5),
-        crate::process::tokio_command("ssh")
+        system::process::tokio_command("ssh")
             .args(["-G", "-vv", "-F"])
             .arg(if config.is_file() {
                 config.as_os_str()
@@ -348,7 +348,7 @@ async fn unlocked_public_key(private: &std::path::Path) -> Option<String> {
 async fn probe_private_key(private: &std::path::Path) -> Option<std::process::Output> {
     tokio::time::timeout(
         Duration::from_secs(5),
-        crate::process::tokio_command("ssh-keygen")
+        system::process::tokio_command("ssh-keygen")
             .args(["-y", "-P", "", "-f"])
             .arg(private)
             .stdin(Stdio::null())

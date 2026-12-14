@@ -4,11 +4,11 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::commands::up::LaunchSettings;
-use crate::error::{anyhow, Result};
 use crate::local::model::LocalExperiment;
 use crate::plane::local_plane::{api, ApiClient};
 use crate::plane::Run;
 use crate::{ExpCommand, ViewCommand};
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ExpArgs) -> Result<()> {
     let direction = |ancestors, only| match (ancestors, only) {
@@ -120,7 +120,7 @@ async fn launch(mut args: crate::ExpRunArgs) -> Result<()> {
         warnings: Vec<String>,
         demo_run_label: Option<String>,
     }
-    let in_chat = crate::local::chat::launching_chat_session().is_some();
+    let in_chat = system::session::launching_chat_session().is_some();
     args.agent_origin = crate::agent_origin();
     args.caller_config_dir = Some(crate::commands::up::absolute_config_dir());
     args.caller_python_overrides = crate::jobs::caller_python_overrides();
@@ -172,7 +172,7 @@ async fn launch(mut args: crate::ExpRunArgs) -> Result<()> {
     println!("\u{2713} Run {} submitted ({}).", run.id, run.status);
     println!(
         "{}",
-        crate::invocation::follow_up(&run.experiment_id, &run.id, in_chat)
+        system::invocation::follow_up(&run.experiment_id, &run.id, in_chat)
     );
     if launched.backend != "openresearch" {
         crate::telemetry::capture_experiment_started("run", true, Some(&launched.backend));
@@ -329,7 +329,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
             } else {
                 format!(
                     "ran {}",
-                    crate::output::format_duration(run.duration_secs())
+                    system::output::format_duration(run.duration_secs())
                 )
             };
             println!(

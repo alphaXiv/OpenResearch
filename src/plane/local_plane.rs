@@ -2,7 +2,7 @@ use std::time::{Duration, Instant};
 
 use super::Run;
 use crate::commands::remote_host::RELAUNCH_WAIT;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 fn experiment_wait_progress(run: Option<(&str, &str)>, last_status: &mut Option<String>) {
     match run {
@@ -83,7 +83,7 @@ pub(crate) async fn connect(
     api(reqwest::Method::POST, "compute/connect", Some(&body)).await
 }
 
-pub(crate) async fn refused(response: reqwest::Response) -> crate::error::Error {
+pub(crate) async fn refused(response: reqwest::Response) -> system::error::Error {
     let status = response.status();
     let path = response.url().path().to_owned();
     let text = match response.text().await {
@@ -131,7 +131,7 @@ impl ApiClient {
         Ok(Self {
             caller,
             server,
-            http: crate::net::loopback_client().build()?,
+            http: system::net::loopback_client().build()?,
         })
     }
 
@@ -396,7 +396,7 @@ impl ApiClient {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe)
             {
-                crate::output::stdout_closed();
+                system::output::stdout_closed();
             }
         })
     }

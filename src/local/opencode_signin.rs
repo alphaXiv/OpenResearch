@@ -8,10 +8,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::error::{anyhow, Result};
 use crate::local::local_models;
 use crate::local::native_store::{self, opencode_database::DatabaseLease, NativeStore};
 use crate::local::opencode::{self, AgentEndpoint, ResolvedBinary};
+use system::error::{anyhow, Result};
 
 const ATTEMPT_LIMIT: usize = 8;
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -30,7 +30,7 @@ impl Server {
             .parent()
             .ok_or_else(|| anyhow!("OpenCode database has no directory"))?
             .to_owned();
-        let mut cmd = crate::process::tokio_command(&binary.path);
+        let mut cmd = system::process::tokio_command(&binary.path);
         if let Some((base, key)) = provider {
             local_models::prepare_provider_probe(&mut cmd, base, key)?;
         } else {
@@ -85,7 +85,7 @@ impl Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        crate::local::chat::kill_shell_group(self.child.id());
+        system::process::kill_shell_group(self.child.id());
     }
 }
 
@@ -324,7 +324,7 @@ impl SignIns {
         let expires = started["time"]["expires"]
             .as_i64()
             .ok_or_else(|| anyhow!("OpenCode returned no sign-in expiry"))?;
-        let remaining = expires.saturating_sub(crate::store::now_ms()).max(0) as u64;
+        let remaining = expires.saturating_sub(system::now_ms()).max(0) as u64;
         let deadline =
             tokio::time::Instant::now() + Duration::from_millis(remaining).min(ATTEMPT_TIMEOUT);
         let (status, receiver) = watch::channel(json!({"status":"pending"}));

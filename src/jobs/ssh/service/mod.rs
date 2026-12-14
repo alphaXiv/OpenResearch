@@ -17,7 +17,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Mutex, Semaphore};
 
 use super::SshTarget;
-use crate::error::{anyhow, Context, Result};
+use system::error::{anyhow, Context, Result};
 
 const VERSION: u32 = 1;
 const UPLOAD_CHUNK: usize = 256 * 1024;
@@ -88,7 +88,7 @@ async fn ask_active_runs() -> Result<ActiveRuns> {
         "http://127.0.0.1:{}/api/ssh-service/active-runs",
         server.port
     );
-    let response = crate::net::loopback_client()
+    let response = system::net::loopback_client()
         .timeout(Duration::from_secs(30))
         .build()?
         .get(&url)
@@ -284,7 +284,7 @@ async fn open(
 }
 
 async fn ensure() -> Result<Endpoint> {
-    let _storage_guard = crate::store::acquire_data_dir_read_lock()?;
+    let _storage_guard = system::data_dir::acquire_data_dir_read_lock()?;
     private_directory(&state::root())?;
     if let Ok(endpoint) = endpoint() {
         if tokio::time::timeout(
@@ -318,7 +318,7 @@ async fn ensure() -> Result<Endpoint> {
     if !locked {
         return Err(anyhow!("SSH service startup is busy; retry shortly."));
     }
-    let _lock = crate::file_lock::FileLock::new(lock);
+    let _lock = system::file_lock::FileLock::new(lock);
     if let Ok(endpoint) = endpoint() {
         if exchange(&endpoint, None, json!({"op":"hello"}))
             .await
@@ -327,14 +327,14 @@ async fn ensure() -> Result<Endpoint> {
             return Ok(endpoint);
         }
     }
-    let executable = crate::paths::spawnable_exe()?;
-    let mut command = crate::process::command(executable);
+    let executable = system::paths::spawnable_exe()?;
+    let mut command = system::process::command(executable);
     command
         .arg("ssh-service")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    command.env("ORX_DATA_DIR", crate::store::data_dir());
+    command.env("ORX_DATA_DIR", system::data_dir::data_dir());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -467,7 +467,7 @@ impl Broker {
             return Ok(session);
         }
         let next = state::retry_at(&host.resolved.key)?;
-        if next > crate::store::now_ms() {
+        if next > system::now_ms() {
             return Err(anyhow!("SSH connection unavailable; automatic retries are backing off. Use Connect if authentication is required."));
         }
         state::reserve_attempt(&host.resolved.key)?;
@@ -501,7 +501,7 @@ impl Broker {
 }
 
 pub(crate) async fn run() -> Result<()> {
-    let _storage_guard = crate::store::acquire_data_dir_read_lock()?;
+    let _storage_guard = system::data_dir::acquire_data_dir_read_lock()?;
     private_directory(&state::root())?;
     let lock = std::fs::OpenOptions::new()
         .create(true)
@@ -511,7 +511,7 @@ pub(crate) async fn run() -> Result<()> {
     if lock.try_lock().is_err() {
         return Ok(());
     }
-    let _lock = crate::file_lock::FileLock::new(lock);
+    let _lock = system::file_lock::FileLock::new(lock);
     state::database()?;
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
     let endpoint = Endpoint {
@@ -519,7 +519,7 @@ pub(crate) async fn run() -> Result<()> {
         token: format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()),
         version: VERSION,
     };
-    crate::local::git::atomic_write_with_mode(
+    system::atomic_write_with_mode(
         &state::root().join("endpoint.json"),
         &serde_json::to_vec(&endpoint)?,
         Some(0o600),

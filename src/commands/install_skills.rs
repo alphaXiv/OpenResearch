@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use tokio::fs;
 
-use crate::error::{anyhow, Result};
 use crate::local::harness::{registry, Harness};
+use system::error::{anyhow, Result};
 
 fn installable() -> Vec<Box<dyn Harness>> {
     registry()
@@ -150,7 +150,7 @@ fn matches_agent(harness: &dyn Harness, name: &str) -> bool {
 
 fn tilde(path: &Path) -> String {
     let s = path.to_string_lossy();
-    match crate::config::home_dir() {
+    match system::config::home_dir() {
         Some(home) => match path.strip_prefix(&home) {
             Ok(rel) => format!("~/{}", rel.display()),
             Err(_) => s.into_owned(),

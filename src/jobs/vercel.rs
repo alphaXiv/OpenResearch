@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::managed_env::ManagedEnv;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 const LAUNCHER: &str = r#"
 import sys, json, shlex, subprocess
@@ -474,7 +474,7 @@ pub struct Api<'a> {
 
 impl<'a> Api<'a> {
     pub fn new(token: &'a str) -> Result<Self> {
-        let client = crate::net::remote_client()
+        let client = system::net::remote_client()
             .timeout(Duration::from_secs(10))
             .build()
             .map_err(|error| anyhow!("HTTP client: {error}"))?;
@@ -749,7 +749,7 @@ pub fn strip_credentials(env: &mut HashMap<String, String>) {
     }
 }
 
-fn missing_python_hint(e: &std::io::Error) -> crate::error::Error {
+fn missing_python_hint(e: &std::io::Error) -> system::error::Error {
     if e.kind() == std::io::ErrorKind::NotFound {
         anyhow!(
             "{} not found on PATH — Vercel Sandbox is driven through its Python SDK. Install \
@@ -761,7 +761,7 @@ fn missing_python_hint(e: &std::io::Error) -> crate::error::Error {
     }
 }
 
-fn launcher_error(what: &str, code: Option<i32>, stderr: &str) -> crate::error::Error {
+fn launcher_error(what: &str, code: Option<i32>, stderr: &str) -> system::error::Error {
     let stderr = stderr.trim();
     if code == Some(3) || stderr == "vercel-not-installed" {
         return anyhow!(
@@ -813,7 +813,7 @@ async fn launcher_capture(
     stdin: Option<&str>,
     fence: Option<&crate::engine::Fence<'_>>,
 ) -> Result<Vec<u8>> {
-    let mut cmd = crate::process::tokio_command(VERCEL_ENV.interpreter());
+    let mut cmd = system::process::tokio_command(VERCEL_ENV.interpreter());
     cmd.arg("-c")
         .arg(launcher())
         .args(args)
@@ -999,7 +999,7 @@ pub async fn stream_logs(
 ) -> Result<u64> {
     use tokio::io::{AsyncBufReadExt as _, BufReader};
 
-    let mut child = crate::process::tokio_command(VERCEL_ENV.interpreter())
+    let mut child = system::process::tokio_command(VERCEL_ENV.interpreter())
         .arg("-c")
         .arg(launcher())
         .args(["logs", sandbox_name])
@@ -1069,7 +1069,7 @@ pub async fn preflight(
              `vercel env pull`) in the environment."
         ));
     }
-    let probe = crate::process::tokio_command(VERCEL_ENV.interpreter())
+    let probe = system::process::tokio_command(VERCEL_ENV.interpreter())
         .args(["-c", VERCEL_ENV.ready_check])
         .stdin(Stdio::null())
         .stdout(Stdio::null())

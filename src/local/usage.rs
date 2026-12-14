@@ -181,7 +181,7 @@ impl Reader {
         self.harness == harness && self.profile.as_deref() == profile
     }
 
-    pub fn home(&self) -> crate::error::Result<Option<PathBuf>> {
+    pub fn home(&self) -> system::error::Result<Option<PathBuf>> {
         self.profile
             .as_deref()
             .map(|id| crate::local::agent_profiles::home(id, &self.harness))
@@ -493,7 +493,7 @@ impl Plans {
                 reader,
                 read,
                 Instant::now(),
-                crate::telemetry::iso8601_utc(crate::store::now_ms()),
+                crate::telemetry::iso8601_utc(system::now_ms()),
             );
         }))
         .await;
@@ -549,7 +549,7 @@ pub fn observed(host: &Arc<ChatHost>, harness: &str, profile: Option<&str>) {
         let claimed = match deferred {
             None => claimed,
             Some(mut wait) => loop {
-                tokio::time::sleep(crate::config::paced(wait)).await;
+                tokio::time::sleep(system::config::paced(wait)).await;
                 let now = Instant::now();
                 let claimed = PLANS.claim(Some((&harness, profile.as_deref())), now, false);
                 if !claimed.is_empty() {

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use crate::client::{current_user, delete_sandbox, list_orgs, SandboxTarget};
 use crate::config::Credentials;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 pub fn run_dir(run_id: &str) -> String {
     format!(".orx/runs/{run_id}")
@@ -92,7 +92,7 @@ pub async fn teardown(creds: &Credentials, org: &str, sandbox_id: &str) -> Resul
     let mut last = None;
     for backoff_secs in [0u64, 2, 5, 10] {
         if backoff_secs > 0 {
-            tokio::time::sleep(crate::config::paced(Duration::from_secs(backoff_secs))).await;
+            tokio::time::sleep(system::config::paced(Duration::from_secs(backoff_secs))).await;
         }
         match delete_sandbox(creds, sandbox_id).await {
             Ok(()) => return Ok(()),

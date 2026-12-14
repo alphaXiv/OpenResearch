@@ -1,4 +1,4 @@
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::MilestoneArgs) -> Result<()> {
     println!("{}", noted(&args.note).await?);
@@ -12,7 +12,7 @@ struct Answer {
 }
 
 pub(crate) async fn noted(note: &str) -> Result<String> {
-    let chat = crate::local::chat::launching_chat_session().ok_or_else(|| {
+    let chat = system::session::launching_chat_session().ok_or_else(|| {
         anyhow!("`orx milestone` notes a milestone in the status report of the chat it runs in; run it from the agent's shell in an OpenResearch chat.")
     })?;
     let path = format!("chat/sessions/{}/milestone", urlencoding::encode(&chat));

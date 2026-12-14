@@ -19,11 +19,11 @@ use std::time::Duration;
 use async_trait::async_trait;
 use futures::StreamExt;
 
-use crate::error::{anyhow, Error, Result};
 use crate::local::chat::{
     DeliveryState, PromptAnswer, ResumeCtx, SteerMessage, SteerReceiver, TurnCtx, WirePrompt,
 };
 use crate::store::Store;
+use system::error::{anyhow, Error, Result};
 
 pub(crate) use claude::{
     question_prompt, should_synthesize_plan, synthesize_resume, SKIPPED_QUESTION_MESSAGE,
@@ -96,7 +96,7 @@ pub(crate) struct SetupFailure {
 }
 
 impl SetupFailure {
-    pub(crate) fn tag(reason: &'static str, error: crate::error::Error) -> crate::error::Error {
+    pub(crate) fn tag(reason: &'static str, error: system::error::Error) -> system::error::Error {
         let message = error.to_string();
         error.context(Self { reason, message })
     }
@@ -231,7 +231,7 @@ pub(crate) fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
 }
 
 impl TurnFailure {
-    pub fn adapter(error: crate::error::Error, delivery: DeliveryState) -> Self {
+    pub fn adapter(error: system::error::Error, delivery: DeliveryState) -> Self {
         Self {
             kind: "adapter_error",
             message: error.to_string(),
@@ -788,12 +788,12 @@ async fn detect_all(snapshot: bool) -> Vec<HarnessInfo> {
 pub(crate) fn xdg_config_home() -> PathBuf {
     // Ignore an unset *or* empty value — a set-but-empty XDG_CONFIG_HOME would
     // otherwise resolve to a relative `opencode/` path under the cwd.
-    crate::config::test_contained(
-        crate::local::shell_env::var("XDG_CONFIG_HOME")
+    system::config::test_contained(
+        system::shell_env::var("XDG_CONFIG_HOME")
             .filter(|v| !v.is_empty())
             .map(PathBuf::from)
             .unwrap_or_else(|| {
-                crate::config::home_dir()
+                system::config::home_dir()
                     .unwrap_or_else(|| PathBuf::from("."))
                     .join(".config")
             }),

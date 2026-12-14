@@ -7,8 +7,8 @@ use base64::Engine;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::error::{anyhow, bail, Context, Result};
 use crate::local::native_store::{self, NativeStore};
+use system::error::{anyhow, bail, Context, Result};
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -194,7 +194,7 @@ pub fn edit(key: &str, edit: &Edit) -> Result<bool> {
 }
 
 fn read() -> Result<BTreeMap<String, Profile>> {
-    let path = crate::store::data_dir().join("agent-profiles.json");
+    let path = system::data_dir::data_dir().join("agent-profiles.json");
     let profiles: BTreeMap<String, Profile> = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .with_context(|| format!("Could not parse agent accounts in {}", path.display()))?,
@@ -214,15 +214,15 @@ fn read() -> Result<BTreeMap<String, Profile>> {
 }
 
 fn save(profiles: &BTreeMap<String, Profile>) -> Result<()> {
-    crate::local::git::atomic_write_with_mode(
-        &crate::store::data_dir().join("agent-profiles.json"),
+    system::atomic_write_with_mode(
+        &system::data_dir::data_dir().join("agent-profiles.json"),
         &serde_json::to_vec_pretty(profiles)?,
         Some(0o600),
     )
 }
 
 pub fn labels() -> Result<BTreeMap<String, Value>> {
-    let path = crate::store::data_dir().join("agent-labels.json");
+    let path = system::data_dir::data_dir().join("agent-labels.json");
     match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes)
             .with_context(|| format!("Could not parse agent names in {}", path.display())),
@@ -278,9 +278,9 @@ fn label(id: &str, edit: &Edit) -> Result<()> {
 }
 
 fn save_labels(labels: &BTreeMap<String, Value>) -> Result<()> {
-    std::fs::create_dir_all(crate::store::data_dir())?;
-    crate::local::git::atomic_write_with_mode(
-        &crate::store::data_dir().join("agent-labels.json"),
+    std::fs::create_dir_all(system::data_dir::data_dir())?;
+    system::atomic_write_with_mode(
+        &system::data_dir::data_dir().join("agent-labels.json"),
         &serde_json::to_vec_pretty(labels)?,
         Some(0o600),
     )
@@ -325,7 +325,9 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
         "{prefix}-{}",
         &uuid::Uuid::new_v4().simple().to_string()[..10]
     );
-    let root = crate::store::data_dir().join("agents/profiles").join(&id);
+    let root = system::data_dir::data_dir()
+        .join("agents/profiles")
+        .join(&id);
     if root.symlink_metadata().is_ok() {
         bail!("Agent account already exists. Try adding it again.");
     }
@@ -339,7 +341,7 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
             harness: harness.to_string(),
             name: name.to_string(),
             icon,
-            created_at: crate::store::now_ms(),
+            created_at: system::now_ms(),
         },
     );
     if let Err(error) = save(&profiles) {
@@ -349,7 +351,7 @@ pub fn create(harness: &str, name: &str, icon: Option<Value>) -> Result<String> 
     Ok(id)
 }
 
-fn removed(harness: &str) -> crate::error::Error {
+fn removed(harness: &str) -> system::error::Error {
     let name = if harness == "claude-code" {
         "Claude Code"
     } else {
@@ -368,7 +370,9 @@ pub fn home(id: &str, harness: &str) -> Result<PathBuf> {
     {
         return Err(removed(harness));
     }
-    let root = crate::store::data_dir().join("agents/profiles").join(id);
+    let root = system::data_dir::data_dir()
+        .join("agents/profiles")
+        .join(id);
     match root.symlink_metadata() {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
         Ok(_) => bail!("Agent account home {} must be a directory", root.display()),
@@ -505,7 +509,7 @@ fn prepare_home_in(
                 Some(servers) => object.insert("mcpServers".to_string(), servers.clone()),
                 None => object.remove("mcpServers"),
             };
-            crate::local::git::atomic_write_with_mode(
+            system::atomic_write_with_mode(
                 &path,
                 &serde_json::to_vec_pretty(&settings)?,
                 Some(0o600),
@@ -543,7 +547,9 @@ pub fn remove(id: &str) -> Result<()> {
     if !profiles.contains_key(id) {
         return Err(removed(harness));
     }
-    let root = crate::store::data_dir().join("agents/profiles").join(id);
+    let root = system::data_dir::data_dir()
+        .join("agents/profiles")
+        .join(id);
     if root
         .parent()
         .unwrap()
@@ -560,7 +566,9 @@ pub fn remove(id: &str) -> Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    let one_shot = crate::store::data_dir().join("agents/one-shot").join(id);
+    let one_shot = system::data_dir::data_dir()
+        .join("agents/one-shot")
+        .join(id);
     match std::fs::remove_dir_all(&one_shot) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
             return Err(e).with_context(|| format!("Could not remove {}", one_shot.display()));
@@ -595,7 +603,7 @@ pub async fn entries(base: &[Value]) -> Result<Vec<Value>> {
                     "loginEligible": true,
                     "authState": "unknown",
                     "authCheckFailed": true,
-                    "agentNote": format!("Could not read agent account {}: {error:#}", crate::store::data_dir().join("agents/profiles").join(&id).display()),
+                    "agentNote": format!("Could not read agent account {}: {error:#}", system::data_dir::data_dir().join("agents/profiles").join(&id).display()),
                 }),
             };
             profile_entry(own, &id, &profile, auth)

@@ -5,9 +5,9 @@ use diesel::prelude::*;
 
 use super::bus::RunEvent;
 use super::{load, phase_of, CancelOutcome, Engine, Handle, Observation, Phase};
-use crate::error::{anyhow, Result};
 use crate::store::schema::runs;
 use crate::store::{Contact, EngineRunState, StoredRun, ATTENTION, RECOVERED, TERMINAL};
+use system::error::{anyhow, Result};
 
 const OUTAGE_ATTENTION: Duration = Duration::from_secs(10 * 60);
 
@@ -345,7 +345,7 @@ impl Engine {
         })
     }
 
-    pub fn unreconciled(&self, run_id: &str, error: &crate::error::Error) -> Result<()> {
+    pub fn unreconciled(&self, run_id: &str, error: &system::error::Error) -> Result<()> {
         super::locks::hold(run_id);
         let since = self.clock.wall_ms();
         let detail = format!("{error:#}");

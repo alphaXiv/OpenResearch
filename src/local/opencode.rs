@@ -8,12 +8,12 @@ use tokio::sync::Mutex;
 
 use crate::keep::KeptHandle;
 
-use crate::error::{anyhow, Context, Result};
 use crate::local::git;
 use crate::local::harness::PermissionMode;
 use crate::local::model::LocalProject;
 use crate::local::native_store::{self, NativeStore};
 use crate::store;
+use system::error::{anyhow, Context, Result};
 
 #[path = "opencode_runtime.rs"]
 mod runtime;
@@ -40,11 +40,11 @@ pub(crate) struct ResolvedRuntime {
 }
 
 pub(crate) fn opencode_candidates() -> Vec<PathBuf> {
-    let own = crate::config::home_dir().map(|home| home.join(".opencode").join("bin"));
+    let own = system::config::home_dir().map(|home| home.join(".opencode").join("bin"));
     crate::local::harness::unique_bins(
-        crate::local::shell_env::installs("opencode", own)
+        system::shell_env::installs("opencode", own)
             .into_iter()
-            .map(|path| crate::paths::canonicalize(&path).unwrap_or(path))
+            .map(|path| system::paths::canonicalize(&path).unwrap_or(path))
             .collect(),
     )
 }
@@ -53,7 +53,7 @@ pub(crate) fn steer_inbox_id(steer_id: &str) -> String {
     format!("msg_{}", steer_id.trim_start_matches("q_").replace('-', ""))
 }
 
-pub(crate) fn not_found() -> crate::error::Error {
+pub(crate) fn not_found() -> system::error::Error {
     anyhow!(
         "opencode not found (checked PATH and ~/.opencode/bin/opencode). \
          Install OpenCode from OpenResearch's coding agent settings."
@@ -74,7 +74,7 @@ pub(crate) fn free_port() -> Result<u16> {
 }
 
 pub fn agent_log_path() -> PathBuf {
-    store::data_dir().join("agent-opencode.log")
+    system::data_dir::data_dir().join("agent-opencode.log")
 }
 
 fn opencode_config_json(
@@ -99,7 +99,7 @@ fn opencode_config_json(
             "external_directory": "allow",
         },
         "instructions": [instructions],
-        "mcp":{"orx_alphaxiv":{"type":"local", "command":[crate::paths::spawnable_exe()?, "alphaxiv-mcp"], "timeout":300000}},
+        "mcp":{"orx_alphaxiv":{"type":"local", "command":[system::paths::spawnable_exe()?, "alphaxiv-mcp"], "timeout":300000}},
     });
     if let Some(model) = model {
         cfg["model"] = json!(model);
@@ -536,7 +536,7 @@ async fn spawn_agent(
     if let Err(err) = crate::commands::install_skills::install_opencode_shim().await {
         eprintln!("warning: could not install the orx opencode skill: {err}");
     }
-    let mut cmd = crate::process::tokio_command(&binary.path);
+    let mut cmd = system::process::tokio_command(&binary.path);
     cmd.current_dir(&repo);
     prepare_chat_env(&mut cmd, model, session_id)?;
     let config = launch_config(&cmd);
@@ -859,7 +859,7 @@ impl AgentHost {
                 .send()
                 .await?
                 .error_for_status()?;
-            Ok::<_, crate::error::Error>(())
+            Ok::<_, system::error::Error>(())
         }
         .await;
         if let Err(error) = stop {
@@ -880,7 +880,7 @@ impl AgentHost {
                 .with_context(|| {
                     format!("Could not read OpenCode's inbox for chat {session_id}")
                 })?;
-            Ok::<_, crate::error::Error>(
+            Ok::<_, system::error::Error>(
                 waiting["data"]
                     .as_array()
                     .ok_or_else(|| {
@@ -966,7 +966,7 @@ impl AgentHost {
                 .with_context(|| {
                     format!("Could not read OpenCode's transcript for chat {session_id}")
                 })?;
-            Ok::<_, crate::error::Error>(
+            Ok::<_, system::error::Error>(
                 export["data"]["messages"]
                     .as_array()
                     .ok_or_else(|| {
@@ -1234,7 +1234,7 @@ impl AgentHost {
         } = runtime;
         let model = self.selected_model(model);
         let database_path = native_store::opencode_database::normalize_path(&database_path)?;
-        let mut current = crate::process::tokio_command(&binary.path);
+        let mut current = system::process::tokio_command(&binary.path);
         prepare_chat_env(&mut current, model, session_id)?;
         let config = launch_config(&current);
         let skills = tokio::task::spawn_blocking(|| {

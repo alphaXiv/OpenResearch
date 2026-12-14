@@ -1,5 +1,5 @@
-use crate::error::Result;
 use crate::local::model::LocalProject;
+use system::error::Result;
 
 pub async fn run(args: crate::ProjectsArgs) -> Result<()> {
     #[derive(serde::Deserialize)]

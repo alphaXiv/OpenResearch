@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use super::rows::Lossy;
 use super::{schema, Store};
-use crate::error::Result;
 use crate::workspace_state::GlobalWorkspaceState;
+use system::error::Result;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]

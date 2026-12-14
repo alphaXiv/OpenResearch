@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::Value;
+use system::settings::InitialSnapshot;
 
 pub(crate) const IDS: [&str; 5] = ["claude-code", "codex", "opencode", "cursor", "antigravity"];
 
@@ -8,16 +9,6 @@ pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
         return Some(crate::local::acp::telemetry_id(id).unwrap_or("acp:custom"));
     }
     IDS.into_iter().find(|known| *known == id)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct InitialSnapshot {
-    event_id: String,
-    payload: Value,
-    queued: bool,
-    /// Fields from a newer orx, kept across this version's saves.
-    #[serde(flatten)]
-    unknown: serde_json::Map<String, Value>,
 }
 
 fn state(id: &str, h: &Value) -> Value {

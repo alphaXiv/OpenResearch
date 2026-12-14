@@ -1,8 +1,8 @@
 use crate::client::{create_ssh_key, list_ssh_keys};
 use crate::config::Credentials;
-use crate::error::{anyhow, Result};
 use crate::local::ssh_identity::{self, fingerprint, key_comment};
-use crate::output::print_table;
+use system::error::{anyhow, Result};
+use system::output::print_table;
 
 pub(crate) const DEFAULT_KEY: &str = "~/.ssh/id_ed25519.pub";
 
@@ -10,7 +10,7 @@ const REGISTER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20)
 
 pub(crate) async fn ensure_default_registered(creds: &Credentials) -> Result<bool> {
     tokio::time::timeout(REGISTER_TIMEOUT, async {
-        let ssh_dir = crate::config::home_dir()
+        let ssh_dir = system::config::home_dir()
             .ok_or_else(|| anyhow!("Couldn't locate your home directory."))?
             .join(".ssh");
         let mut builder = std::fs::DirBuilder::new();
@@ -64,7 +64,7 @@ async fn ensure_default_public_key(ssh_dir: &std::path::Path) -> Result<String> 
     let private = ssh_dir.join("id_ed25519");
     let public = ssh_dir.join("id_ed25519.pub");
     if !public.try_exists()? {
-        let mut command = crate::process::tokio_command("ssh-keygen");
+        let mut command = system::process::tokio_command("ssh-keygen");
         if private.try_exists()? {
             println!("Restoring the public-key file from the existing private key\u{2026}");
             command.args(["-y", "-P", "", "-f"]).arg(&private);
@@ -111,7 +111,7 @@ async fn ensure_default_public_key(ssh_dir: &std::path::Path) -> Result<String> 
 
 fn expand(path: &str) -> std::path::PathBuf {
     match path.strip_prefix("~/") {
-        Some(rest) => crate::config::home_dir()
+        Some(rest) => system::config::home_dir()
             .map(|h| h.join(rest))
             .unwrap_or_else(|| path.into()),
         None => path.into(),
@@ -121,7 +121,7 @@ fn expand(path: &str) -> std::path::PathBuf {
 fn device_name(line: &str) -> String {
     key_comment(line)
         .or_else(|| {
-            crate::process::command("hostname")
+            system::process::command("hostname")
                 .output()
                 .ok()
                 .filter(|o| o.status.success())

@@ -5,8 +5,8 @@ use serde_json::Value;
 
 use super::schema::chat_sessions;
 use super::{Store, StoredChatSession};
-use crate::error::{anyhow, Result};
 use crate::local::acp::Definition;
+use system::error::{anyhow, Result};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]

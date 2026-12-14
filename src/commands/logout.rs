@@ -1,5 +1,5 @@
 use crate::config::{clear_credentials, load_credentials};
-use crate::error::Result;
+use system::error::Result;
 
 pub async fn run() -> Result<()> {
     if load_credentials().await?.is_none() && !crate::alphaxiv::signed_in() {

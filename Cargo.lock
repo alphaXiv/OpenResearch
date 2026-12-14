@@ -2902,13 +2902,13 @@ dependencies = [
  "rust-embed",
  "ruzstd",
  "same-file",
- "security-framework",
  "semver",
  "serde",
  "serde_json",
  "sha1",
  "sha2",
  "shell-words",
+ "system",
  "tao",
  "tar",
  "tokio",
@@ -2949,7 +2949,7 @@ dependencies = [
 
 [[package]]
 name = "orx-host"
-version = "0.1.0"
+version = "0.2.32"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -2967,7 +2967,7 @@ dependencies = [
 
 [[package]]
 name = "orx-host-proto"
-version = "0.1.0"
+version = "0.2.32"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -2976,7 +2976,7 @@ dependencies = [
 
 [[package]]
 name = "orx-keep"
-version = "0.1.0"
+version = "0.2.32"
 dependencies = [
  "libc",
  "portable-pty",
@@ -2987,7 +2987,7 @@ dependencies = [
 
 [[package]]
 name = "orx-signals"
-version = "0.1.0"
+version = "0.2.32"
 dependencies = [
  "base64 0.22.1",
  "regex",
@@ -2998,7 +2998,7 @@ dependencies = [
 
 [[package]]
 name = "orx-test-support"
-version = "0.0.0"
+version = "0.2.32"
 dependencies = [
  "anyhow",
  "libc",
@@ -4319,6 +4319,24 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "system"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "dirs 5.0.1",
+ "fd-lock",
+ "libc",
+ "reqwest",
+ "same-file",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

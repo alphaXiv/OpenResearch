@@ -281,7 +281,7 @@ fn route(store: &Store, run: &StoredRun) -> Result<()> {
     let id = flag["id"].as_str().unwrap_or_default();
     let mut chats = Vec::new();
     for (chat, body) in super::super::flags::wakes(store, run, flag)? {
-        let at = crate::store::now_ms();
+        let at = system::now_ms();
         if store.insert_flag_wake(&run.id, &chat, id, "initial", &body, at)? {
             chats.push(chat);
         }
@@ -411,7 +411,7 @@ pub(super) async fn check(store: &std::sync::Mutex<Store>, seen: &mut Seen, run:
                 super::super::monitor::advance(&store, &run.run, now)?;
                 crate::commands::up::api_v2::notices_queued(chats);
             }
-            Ok::<_, crate::error::Error>(raised.first().copied())
+            Ok::<_, system::error::Error>(raised.first().copied())
         })();
         match raised {
             Ok(Some(Raise::Raised)) => {

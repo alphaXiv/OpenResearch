@@ -7,9 +7,9 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use super::{bad_request, blocking_api, ApiError};
-use crate::error::{anyhow, Result};
 use crate::local::resolve::CURRENT_PROJECT;
 use crate::store::Store;
+use system::error::{anyhow, Result};
 
 pub(crate) const VERSION_HEADER: &str = "x-orx-version";
 pub(crate) const CHAT_HEADER: &str = "x-orx-chat";
@@ -25,7 +25,7 @@ impl Caller {
     pub(crate) fn here() -> Self {
         Self {
             cwd: std::env::current_dir().ok(),
-            chat_session_id: crate::local::chat::launching_chat_session(),
+            chat_session_id: system::session::launching_chat_session(),
         }
     }
 

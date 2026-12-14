@@ -8,19 +8,12 @@ mod config;
 mod editors;
 mod engine;
 mod error;
-mod file_lock;
 mod folder_picker;
-mod invocation;
 mod jobs;
 mod keep;
 #[allow(dead_code)]
 mod local;
-mod net;
-mod output;
-mod paths;
 mod plane;
-mod process;
-mod remote;
 mod store;
 mod telemetry;
 mod updates;
@@ -883,7 +876,7 @@ pub(crate) fn agent_origin() -> Option<String> {
 impl ExpRunArgs {
     pub(crate) fn invocation_identity(
         &self,
-    ) -> crate::error::Result<Option<crate::store::InvocationIdentity>> {
+    ) -> system::error::Result<Option<crate::store::InvocationIdentity>> {
         let identity: Option<crate::store::InvocationIdentity> = match &self.invocation_context {
             Some(json) => Some(serde_json::from_str(json)?),
             None => self
@@ -1433,7 +1426,7 @@ async fn run_cli() {
 
             let root = Cli::command();
             let mut command = &root;
-            let mut path = invocation::orx().to_owned();
+            let mut path = system::invocation::orx().to_owned();
             for argument in std::env::args_os().skip(1) {
                 let Some(argument) = argument.to_str() else {
                     break;
@@ -1483,7 +1476,7 @@ async fn run_cli() {
         return;
     }
     if ends_with_its_stdout(&command) {
-        output::end_when_stdout_closes();
+        system::output::end_when_stdout_closes();
     }
     if matches!(command, Command::InvocationGate) {
         // Older Claude settings files still invoke this hook.
@@ -1528,8 +1521,8 @@ async fn run_cli() {
         return;
     }
     if let Command::PublishBranch(args) = &command {
-        let publish = || -> error::Result<()> {
-            let lock = store::open_lifecycle_lock()?;
+        let publish = || -> system::error::Result<()> {
+            let lock = system::data_dir::open_lifecycle_lock()?;
             let _guard = lock.read()?;
             local::git::push_branch(&args.repo_path, &args.branch, &args.owner, &args.repo)
         };
@@ -1592,7 +1585,7 @@ fn relaunch_as_app(no_telemetry: bool) {
     use windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
     let started = std::env::current_exe().and_then(|exe| {
-        let mut app = crate::process::command(exe);
+        let mut app = system::process::command(exe);
         if no_telemetry {
             app.env(commands::app::APP_NO_TELEMETRY_ENV, "1");
         }
@@ -1639,7 +1632,7 @@ fn show_error_dialog(message: &str) {
     if !commands::app::launched_as_app_bundle() || std::env::args_os().len() != 1 {
         return;
     }
-    let _ = crate::process::command("osascript")
+    let _ = system::process::command("osascript")
         .args([
             "-e",
             "on run argv\ndisplay alert \"OpenResearch could not start\" message (item 1 of argv) as critical\nend run",
@@ -1662,9 +1655,9 @@ fn show_error_dialog(message: &str) {
         ),
         ("kdialog", &["--title", "OpenResearch", "--error"][..]),
     ] {
-        let mut dialog = crate::process::command(program);
+        let mut dialog = system::process::command(program);
         dialog.args(args).arg(message);
-        local::shell_env::restore_host_gui_env(&mut dialog);
+        system::shell_env::restore_host_gui_env(&mut dialog);
         if dialog.status().is_ok() {
             return;
         }
@@ -1760,12 +1753,14 @@ fn command_name(command: &Command) -> &'static str {
     }
 }
 
-async fn dispatch(command: Command) -> error::Result<()> {
+async fn dispatch(command: Command) -> system::error::Result<()> {
     let uses_lock = command_uses_lifecycle_lock(&command);
     if matches!(&command, Command::Up(args) if args.remote.is_none()) {
         local::storage::prepare().await?;
     }
-    let lifecycle_lock = uses_lock.then(store::open_lifecycle_lock).transpose()?;
+    let lifecycle_lock = uses_lock
+        .then(system::data_dir::open_lifecycle_lock)
+        .transpose()?;
     let _lifecycle_guard = lifecycle_lock
         .as_ref()
         .map(fd_lock::RwLock::read)

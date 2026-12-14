@@ -1,7 +1,7 @@
 use std::io::Read;
 
-use crate::error::Result;
 use crate::local::harness::plan_gate_decide;
+use system::error::Result;
 
 pub async fn run() -> Result<()> {
     let mut input = String::new();

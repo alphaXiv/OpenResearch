@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
 
-use crate::error::Result;
 use crate::jobs::modal;
 use crate::local::usage::{AgentSpend, BackendSpend, ChatCompute, PlanUsage, UsageReport};
 use crate::store::{BilledRun, Cost, Store};
+use system::error::Result;
 
 pub(crate) const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];
 
@@ -221,14 +221,14 @@ pub(crate) async fn read_modal_bills(data_dir: &Path, now: i64) -> Result<()> {
 
 pub(crate) async fn keep_modal_bills(data_dir: std::path::PathBuf) {
     loop {
-        let wait = match read_modal_bills(&data_dir, crate::store::now_ms()).await {
+        let wait = match read_modal_bills(&data_dir, system::now_ms()).await {
             Ok(()) => Duration::from_secs(15 * 60),
             Err(error) => {
                 eprintln!("orx up: could not read what Modal billed: {error:#}");
                 Duration::from_secs(6 * 60 * 60)
             }
         };
-        tokio::time::sleep(crate::config::paced(wait)).await;
+        tokio::time::sleep(system::config::paced(wait)).await;
     }
 }
 

@@ -3,7 +3,7 @@ use diesel::sql_types::{BigInt, Jsonb, Nullable, Text};
 
 use super::rows::IdRow;
 use super::{is_terminal_status, schema, Contact, Store, StoredRun};
-use crate::error::Result;
+use system::error::Result;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum RunDismissal {

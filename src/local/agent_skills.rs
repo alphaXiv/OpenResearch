@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 pub struct AgentSkillResource {
     pub path: &'static str,

@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::public_feed::PublicFeed;
 use super::ApiError;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct ModelFeed {

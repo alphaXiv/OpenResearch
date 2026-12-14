@@ -13,7 +13,6 @@ use super::{
     Adoption, CompactCtx, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction,
     TurnFailure, TurnOutcome, TurnResult,
 };
-use crate::error::{anyhow, Result};
 use crate::local::chat::{
     ContextUsage, DeliveryState, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt,
     WireQuestionOption, WireToolState,
@@ -21,6 +20,7 @@ use crate::local::chat::{
 use crate::local::local_models::is_loopback_url;
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::find_opencode;
+use system::error::{anyhow, Result};
 
 #[path = "opencode_v2.rs"]
 mod v2;
@@ -256,10 +256,10 @@ impl Harness for OpenCode {
 }
 
 fn opencode_auth_path() -> Option<PathBuf> {
-    let base = crate::local::shell_env::var("XDG_DATA_HOME")
+    let base = system::shell_env::var("XDG_DATA_HOME")
         .map(PathBuf::from)
-        .or_else(|| crate::config::home_dir().map(|h| h.join(".local").join("share")))?;
-    Some(crate::config::test_contained(
+        .or_else(|| system::config::home_dir().map(|h| h.join(".local").join("share")))?;
+    Some(system::config::test_contained(
         base.join("opencode").join("auth.json"),
     ))
 }
@@ -290,8 +290,8 @@ struct UserConfig {
 
 fn user_configs() -> (Vec<UserConfig>, Vec<String>) {
     let stock = super::xdg_config_home().join("opencode");
-    let custom = crate::config::env_path("OPENCODE_CONFIG").map(crate::config::test_contained);
-    let dir = crate::config::env_path("OPENCODE_CONFIG_DIR").map(crate::config::test_contained);
+    let custom = system::config::env_path("OPENCODE_CONFIG").map(system::config::test_contained);
+    let dir = system::config::env_path("OPENCODE_CONFIG_DIR").map(system::config::test_contained);
     let files = [stock.join("opencode.json"), stock.join("opencode.jsonc")]
         .into_iter()
         .chain(custom)
@@ -330,7 +330,7 @@ fn user_configs() -> (Vec<UserConfig>, Vec<String>) {
             )),
         }
     }
-    if let Some(value) = crate::local::shell_env::var("OPENCODE_CONFIG_CONTENT")
+    if let Some(value) = system::shell_env::var("OPENCODE_CONFIG_CONTENT")
         .and_then(|content| parse_jsonc(&content.to_string_lossy()))
     {
         layers.push(UserConfig {
@@ -613,30 +613,29 @@ fn rewrite_json(path: &Path, mode: Option<u32>, change: impl FnOnce(&mut Value))
     change(&mut value);
     let mut bytes = serde_json::to_vec_pretty(&value)?;
     bytes.push(b'\n');
-    crate::local::git::atomic_write_with_mode(&path, &bytes, mode)
+    system::atomic_write_with_mode(&path, &bytes, mode)
         .map_err(|error| anyhow!("Could not write {}: {error}", path.display()))
 }
 
 fn snapshot_config() -> (Value, bool) {
     let connections = crate::local::local_models::read().unwrap_or_default();
     let mut unresolved = false;
-    let mut config = if let Some(content) = crate::local::shell_env::var("OPENCODE_CONFIG_CONTENT")
-    {
+    let mut config = if let Some(content) = system::shell_env::var("OPENCODE_CONFIG_CONTENT") {
         let parsed = serde_json::from_str::<Value>(&content.to_string_lossy());
         unresolved = parsed.is_err();
         parsed.unwrap_or(Value::Null)
     } else if !connections.is_empty() {
         json!({})
-    } else if let Some(custom) = crate::local::shell_env::var("OPENCODE_CONFIG") {
-        let path = crate::config::test_contained(PathBuf::from(custom));
+    } else if let Some(custom) = system::shell_env::var("OPENCODE_CONFIG") {
+        let path = system::config::test_contained(PathBuf::from(custom));
         let parsed = std::fs::read_to_string(&path)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok());
         unresolved = path.exists() && parsed.is_none();
         parsed.unwrap_or(Value::Null)
     } else {
-        let dir = crate::local::shell_env::var("OPENCODE_CONFIG_DIR")
-            .map(|dir| crate::config::test_contained(dir.into()))
+        let dir = system::shell_env::var("OPENCODE_CONFIG_DIR")
+            .map(|dir| system::config::test_contained(dir.into()))
             .unwrap_or_else(|| super::xdg_config_home().join("opencode"));
         let json = dir.join("opencode.json");
         let parsed = std::fs::read_to_string(&json)

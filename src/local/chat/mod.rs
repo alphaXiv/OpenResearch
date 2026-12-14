@@ -22,13 +22,19 @@ use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{broadcast, mpsc, watch, Mutex};
 
-use crate::error::{anyhow, Result};
 use crate::local::harness::ResumeAction;
 use crate::local::model::LocalProject;
 use crate::local::opencode::AgentHost;
 use crate::store::{
-    now_ms, ChatTurnAdmission, Store, StoredChatMessage, StoredChatSession, StoredChatTurn,
+    ChatTurnAdmission, Store, StoredChatMessage, StoredChatSession, StoredChatTurn,
     StoredQueuedChatMessage,
+};
+use system::error::{anyhow, Result};
+use system::now_ms;
+use system::process::kill_shell_group;
+use system::session::{
+    CHAT_HARNESS_ENV, CHAT_SESSION_ENV, LOCAL_SESSION_ENV, UP_AUTH_TOKEN_ENV, UP_PORT_ENV,
+    UP_VERSION_ENV,
 };
 
 const FLUSH_INTERVAL: Duration = Duration::from_millis(75);
@@ -311,13 +317,13 @@ fn safe_session_name(session_id: &str) -> String {
 fn target_event_path(session_id: &str, message_id: &str) -> PathBuf {
     let safe = safe_session_name(session_id);
     let message = safe_session_name(message_id);
-    crate::store::data_dir()
+    system::data_dir::data_dir()
         .join("chat-targets")
         .join(format!("{safe}-{message}.events"))
 }
 
 fn target_event_pointer(session_id: &str) -> PathBuf {
-    crate::store::data_dir()
+    system::data_dir::data_dir()
         .join("chat-targets")
         .join(format!("{}.current", safe_session_name(session_id)))
 }
@@ -346,7 +352,7 @@ pub fn export_to_chat_shell(session_id: &str, vars: &[(&str, &str)]) -> Result<b
 }
 
 fn shell_hook_dir(session_id: &str) -> PathBuf {
-    crate::store::data_dir()
+    system::data_dir::data_dir()
         .join("chat-shell")
         .join(safe_session_name(session_id))
 }
@@ -629,7 +635,7 @@ fn remove_target_pointer_if_matches(session_id: &str, message_id: &str) {
 }
 
 pub fn cleanup_session_transcript_artifacts(session_id: &str) {
-    let directory = crate::store::data_dir().join("chat-targets");
+    let directory = system::data_dir::data_dir().join("chat-targets");
     let prefix = format!("{}-", safe_session_name(session_id));
     if let Ok(entries) = std::fs::read_dir(&directory) {
         for entry in entries.flatten() {
@@ -975,7 +981,7 @@ pub const ATTACHMENTS_DIR: &str = "chat-attachments";
 pub const ORX_MESSAGE_PREFIX: &str = "[orx] ";
 
 pub fn attachments_dir() -> Result<std::path::PathBuf> {
-    let dir = crate::store::data_dir().join(ATTACHMENTS_DIR);
+    let dir = system::data_dir::data_dir().join(ATTACHMENTS_DIR);
     std::fs::create_dir_all(&dir)
         .map_err(|e| anyhow!("Could not create {}: {}", dir.display(), e))?;
     Ok(dir)
@@ -1624,227 +1630,6 @@ async fn read_shell_stream<R: tokio::io::AsyncRead + Unpin>(pipe: Option<R>, kep
         let mut kept = kept.lock().unwrap();
         let room = SHELL_STREAM_BYTES.saturating_sub(kept.len());
         kept.extend_from_slice(&chunk[..n.min(room)]);
-    }
-}
-
-#[cfg(unix)]
-pub(crate) fn kill_shell_group(pid: Option<u32>) {
-    if let Some(pid) = pid.and_then(|pid| libc::pid_t::try_from(pid).ok()) {
-        // SAFETY: killpg is a plain syscall on a group this process spawned.
-        unsafe {
-            libc::killpg(pid, libc::SIGKILL);
-        }
-    }
-}
-
-#[cfg(not(unix))]
-pub(crate) fn kill_shell_group(pid: Option<u32>) {
-    let Some(pid) = pid else {
-        return;
-    };
-    let result = crate::process::command("taskkill")
-        .args(["/PID", &pid.to_string(), "/T", "/F"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .and_then(|mut child| {
-            crate::process::wait_with_timeout(&mut child, Duration::from_secs(5))
-        });
-    if let Err(error) = result {
-        eprintln!("orx up: could not stop command group {pid}: {error}");
-    }
-}
-
-pub(crate) async fn kill_agent_tree(pid: Option<u32>) {
-    let Some(pid) = pid else {
-        return;
-    };
-    stop_process_tree(pid);
-    #[cfg(unix)]
-    kill_shell_group(Some(pid));
-}
-
-#[cfg(unix)]
-fn stop_process_tree(pid: u32) {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return;
-    };
-    // Freeze each parent before discovering children so none escapes by forking.
-    // SAFETY: the owned child or a descendant observed while its parent was stopped.
-    if unsafe { libc::kill(pid, libc::SIGSTOP) } != 0 {
-        return;
-    }
-    let snapshot = crate::process::command("ps")
-        .args(["-axo", "pid=,ppid="])
-        .output();
-    match snapshot {
-        Ok(output) if output.status.success() => {
-            for line in String::from_utf8_lossy(&output.stdout).lines() {
-                if let Some(child) = tree_child(line, pid) {
-                    stop_process_tree(child);
-                }
-            }
-        }
-        _ => eprintln!("orx up: could not inspect agent descendants of {pid} while stopping it"),
-    }
-    // SAFETY: as above.
-    unsafe {
-        libc::kill(pid, libc::SIGKILL);
-    }
-}
-
-#[cfg(unix)]
-pub(crate) fn runs_a_detached_command(pid: u32) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(pid) else {
-        return false;
-    };
-    // SAFETY: getsid only reads the session of a process; one that has exited reads as -1.
-    let session = unsafe { libc::getsid(pid) };
-    if session < 0 {
-        return false;
-    }
-    let snapshot = match crate::process::command("ps")
-        .args(["-axo", "pid=,ppid="])
-        .output()
-    {
-        Ok(output) if output.status.success() => output.stdout,
-        _ => {
-            eprintln!("orx up: could not inspect agent descendants of {pid}; keeping it as busy");
-            return true;
-        }
-    };
-    let snapshot = String::from_utf8_lossy(&snapshot);
-    let mut parents = vec![pid];
-    while let Some(parent) = parents.pop() {
-        for child in snapshot.lines().filter_map(|line| tree_child(line, parent)) {
-            let Ok(child) = libc::pid_t::try_from(child) else {
-                continue;
-            };
-            // SAFETY: as above.
-            match unsafe { libc::getsid(child) } {
-                -1 => {}
-                own if own != session => return true,
-                _ => parents.push(child),
-            }
-        }
-    }
-    false
-}
-
-#[cfg(not(unix))]
-pub(crate) fn runs_a_detached_command(_pid: u32) -> bool {
-    false
-}
-
-#[cfg(unix)]
-fn tree_child(line: &str, parent: libc::pid_t) -> Option<u32> {
-    let mut fields = line.split_whitespace();
-    let pid = fields.next()?.parse().ok()?;
-    (fields.next()?.parse::<libc::pid_t>().ok()? == parent).then_some(pid)
-}
-
-/// Kills `pid` and its descendants from one process snapshot. A process counts
-/// as a child only if it started after its parent: Windows keeps a dead
-/// parent's PID on its orphans and may give that PID to a new process.
-#[cfg(windows)]
-fn stop_process_tree(pid: u32) {
-    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-    use windows_sys::Win32::Foundation::{
-        ERROR_INVALID_PARAMETER, ERROR_NO_MORE_FILES, FILETIME, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
-    };
-    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
-        TH32CS_SNAPPROCESS,
-    };
-    use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, TerminateProcess, WaitForSingleObject,
-        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
-    };
-
-    fn open(pid: u32) -> Option<(OwnedHandle, u64)> {
-        // SAFETY: a plain open; the handle is owned below.
-        let handle = unsafe {
-            OpenProcess(
-                PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-                0,
-                pid,
-            )
-        };
-        if handle.is_null() {
-            let error = std::io::Error::last_os_error();
-            // Invalid parameter is how Windows reports a process that already exited.
-            if error.raw_os_error() != Some(ERROR_INVALID_PARAMETER as i32) {
-                eprintln!("orx up: could not open process {pid} to stop it: {error}");
-            }
-            return None;
-        }
-        // SAFETY: the valid process handle is transferred exactly once.
-        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
-        let mut times = [FILETIME::default(); 4];
-        let [created, exited, kernel, user] = &mut times;
-        // SAFETY: the handle has query access and each FILETIME is writable.
-        if unsafe { GetProcessTimes(handle.as_raw_handle(), created, exited, kernel, user) } == 0 {
-            eprintln!(
-                "orx up: could not read when process {pid} started, so not stopping it: {}",
-                std::io::Error::last_os_error()
-            );
-            return None;
-        }
-        let created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
-        Some((handle, created))
-    }
-
-    let mut processes = Vec::new();
-    // SAFETY: the snapshot is read-only and its new handle is owned below.
-    let snapshot = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) };
-    if snapshot == INVALID_HANDLE_VALUE || snapshot.is_null() {
-        eprintln!(
-            "orx up: could not inspect agent descendants of {pid} while stopping it: {}",
-            std::io::Error::last_os_error()
-        );
-    } else {
-        // SAFETY: the valid snapshot handle is transferred exactly once.
-        let snapshot = unsafe { OwnedHandle::from_raw_handle(snapshot) };
-        let mut entry = PROCESSENTRY32W {
-            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
-            ..Default::default()
-        };
-        // SAFETY: entry has the required size and stays writable during enumeration.
-        let mut found = unsafe { Process32FirstW(snapshot.as_raw_handle(), &mut entry) };
-        while found != 0 {
-            processes.push((entry.th32ProcessID, entry.th32ParentProcessID));
-            // SAFETY: the same initialized entry and live snapshot are reused.
-            found = unsafe { Process32NextW(snapshot.as_raw_handle(), &mut entry) };
-        }
-        let error = std::io::Error::last_os_error();
-        if error.raw_os_error() != Some(ERROR_NO_MORE_FILES as i32) {
-            eprintln!(
-                "orx up: could not list every agent descendant of {pid} while stopping it: {error}"
-            );
-        }
-    }
-
-    let Some(root) = open(pid) else {
-        return;
-    };
-    let mut pending = vec![(pid, root)];
-    while let Some((pid, (handle, created))) = pending.pop() {
-        let children = processes
-            .iter()
-            .filter(|&&(child, parent)| parent == pid && child != pid)
-            .filter_map(|&(child, _)| open(child).map(|opened| (child, opened)))
-            .filter(|(_, (_, child_created))| *child_created >= created);
-        pending.extend(children);
-
-        // SAFETY: the handle has terminate access.
-        if unsafe { TerminateProcess(handle.as_raw_handle(), 1) } == 0 {
-            let error = std::io::Error::last_os_error();
-            // SAFETY: the handle has synchronize access; a zero wait only polls.
-            let exited = unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) } == WAIT_OBJECT_0;
-            if !exited {
-                eprintln!("orx up: could not stop process {pid}: {error}");
-            }
-        }
     }
 }
 
@@ -2718,7 +2503,7 @@ impl ChatHost {
         command: String,
         cwd: PathBuf,
     ) -> Result<WireMessage> {
-        let mut spawn = crate::process::tokio_command(crate::local::bash::program());
+        let mut spawn = system::process::tokio_command(system::bash::program());
         spawn
             .arg("-c")
             .arg(&command)
@@ -2730,9 +2515,9 @@ impl ChatHost {
         #[cfg(unix)]
         spawn.process_group(0);
         prepare_env(&mut spawn);
-        if let Some(path) = crate::local::bash::path_with_toolchain(
-            child_path().or_else(crate::local::shell_env::search_path),
-        ) {
+        if let Some(path) =
+            system::bash::path_with_toolchain(child_path().or_else(system::shell_env::search_path))
+        {
             spawn.env("PATH", path);
         }
         let mut exit_code = None;
@@ -3437,11 +3222,11 @@ impl std::fmt::Display for ClientTurnConflict {
 
 impl std::error::Error for ClientTurnConflict {}
 
-fn client_turn_conflict() -> crate::error::Error {
-    crate::error::Error::new(ClientTurnConflict)
+fn client_turn_conflict() -> system::error::Error {
+    system::error::Error::new(ClientTurnConflict)
 }
 
-pub fn is_client_turn_conflict(error: &crate::error::Error) -> bool {
+pub fn is_client_turn_conflict(error: &system::error::Error) -> bool {
     error.downcast_ref::<ClientTurnConflict>().is_some()
 }
 
@@ -3957,7 +3742,7 @@ impl ChatHost {
             codex,
             claude,
             acp: Arc::new(crate::local::acp::host::Host::new(events.clone())),
-            http: crate::net::loopback_client()
+            http: system::net::loopback_client()
                 .build()
                 .expect("loopback http client"),
             events,
@@ -4509,7 +4294,7 @@ impl ChatHost {
         for id in busy {
             let started = store
                 .latest_chat_turn(&id)?
-                .map_or_else(crate::store::now_ms, |turn| turn.created_at);
+                .map_or_else(system::now_ms, |turn| turn.created_at);
             let first = active.entry(id).or_insert(started);
             *first = (*first).min(started);
         }
@@ -5150,7 +4935,7 @@ impl ChatHost {
         self.last_steered_at
             .lock()
             .unwrap()
-            .insert(session_id.to_string(), crate::store::now_ms());
+            .insert(session_id.to_string(), system::now_ms());
         if let Err(error) = self.refresh_persisted_queue_locked(session_id, store) {
             eprintln!("orx up: could not reload the queue of chat {session_id}: {error}");
         }
@@ -8898,7 +8683,7 @@ impl ChatHost {
                 if matches!(fresh_swarm.status.as_str(), "running" | "paused") {
                     crate::telemetry::capture_swarm_ended(
                         "deleted",
-                        crate::store::now_ms().saturating_sub(fresh_swarm.started_at),
+                        system::now_ms().saturating_sub(fresh_swarm.started_at),
                         members.len(),
                     );
                 }
@@ -9826,7 +9611,7 @@ impl TurnCtx {
                 );
             }
             self.retry_delivery_at =
-                Some(Instant::now() + crate::config::paced(Duration::from_secs(1)));
+                Some(Instant::now() + system::config::paced(Duration::from_secs(1)));
             return Ok(());
         }
         saved
@@ -9836,7 +9621,7 @@ impl TurnCtx {
         self.terminal_error = Some((kind.into(), message.into()));
     }
 
-    pub(crate) fn mark_setup_failure(&mut self, kind: &'static str, error: &crate::error::Error) {
+    pub(crate) fn mark_setup_failure(&mut self, kind: &'static str, error: &system::error::Error) {
         self.setup_failure_reason = error
             .downcast_ref::<crate::local::harness::SetupFailure>()
             .map(|failure| failure.reason);
@@ -9873,7 +9658,7 @@ impl TurnCtx {
             return None;
         }
         self.orx_retry_count = retry_number;
-        Some((retry_number, crate::config::paced(delay)))
+        Some((retry_number, system::config::paced(delay)))
     }
 
     pub fn orx_retry_remaining(&self) -> Option<Duration> {
@@ -11337,7 +11122,7 @@ pub async fn keep_turn_leases(
     data_dir_gate: Arc<tokio::sync::Mutex<()>>,
 ) {
     loop {
-        tokio::time::sleep(crate::config::paced(Duration::from_secs(3))).await;
+        tokio::time::sleep(system::config::paced(Duration::from_secs(3))).await;
         if data_dir_move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
             continue;
         }
@@ -11380,8 +11165,8 @@ async fn stop_turns_whose_lease_was_lost(chat: &Arc<ChatHost>) {
 
 fn child_path() -> Option<std::ffi::OsString> {
     let mut path = orx_bin_dir()?.into_os_string();
-    if let Some(existing) = crate::local::shell_env::search_path().filter(|p| !p.is_empty()) {
-        path.push(crate::local::shell_env::PATH_LIST_SEPARATOR);
+    if let Some(existing) = system::shell_env::search_path().filter(|p| !p.is_empty()) {
+        path.push(system::shell_env::PATH_LIST_SEPARATOR);
         path.push(existing);
     }
     Some(path)
@@ -11391,9 +11176,9 @@ pub fn prepare_env(cmd: &mut tokio::process::Command) {
     if let Some(path) = child_path() {
         cmd.env("PATH", path);
     }
-    crate::local::shell_env::restore_host_gui_env(cmd.as_std_mut());
+    system::shell_env::restore_host_gui_env(cmd.as_std_mut());
     for (key, value) in crate::config::list_synced_env() {
-        if crate::local::shell_env::var(&key).is_none() {
+        if system::shell_env::var(&key).is_none() {
             cmd.env(key, value);
         }
     }
@@ -11401,18 +11186,6 @@ pub fn prepare_env(cmd: &mut tokio::process::Command) {
     cmd.env("DISABLE_AUTOUPDATER", "1");
     cmd.env_remove("ORX_INVOCATION_CONTEXT");
 }
-
-pub const CHAT_SESSION_ENV: &str = "ORX_CHAT_SESSION_ID";
-
-pub const CHAT_HARNESS_ENV: &str = "ORX_CHAT_HARNESS";
-
-pub const LOCAL_SESSION_ENV: &str = "ORX_LOCAL_SESSION";
-
-pub const UP_PORT_ENV: &str = "ORX_UP_PORT";
-
-pub const UP_VERSION_ENV: &str = "ORX_UP_VERSION";
-
-pub const UP_AUTH_TOKEN_ENV: &str = "ORX_UP_AUTH_TOKEN";
 
 static UP_AUTH_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
@@ -11441,13 +11214,13 @@ fn orx_bin_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
     // A rebuild under a live `orx up` leaves current_exe unresolvable on Linux;
     // the un-canonicalized path still names the right directory.
-    let exe = crate::paths::canonicalize(&exe).unwrap_or(exe);
+    let exe = system::paths::canonicalize(&exe).unwrap_or(exe);
     exe.parent()
         .filter(|dir| {
             dir.is_absolute()
                 && !dir
                     .to_string_lossy()
-                    .contains(crate::local::shell_env::PATH_LIST_SEPARATOR)
+                    .contains(system::shell_env::PATH_LIST_SEPARATOR)
         })
         .map(std::path::Path::to_path_buf)
 }
@@ -11523,7 +11296,7 @@ pub fn set_chat_session_env(
     session_id: &str,
     harness: &str,
     up_port: Option<u16>,
-) -> crate::error::Result<()> {
+) -> system::error::Result<()> {
     let data_dir = crate::commands::remote_host::canonical_data_dir().map_err(|error| {
         anyhow!("The agent could not be given this dashboard's data directory: {error:#}")
     })?;
@@ -11536,7 +11309,7 @@ pub fn set_chat_session_env(
             anyhow!("The agent could not be given this project's variables: {error:#}")
         })?;
     for var in project_vars {
-        if crate::local::shell_env::var(&var.key).is_none() {
+        if system::shell_env::var(&var.key).is_none() {
             cmd.env(var.key, var.value);
         }
     }
@@ -11595,7 +11368,7 @@ pub fn set_chat_session_env(
     }
     let original_zdotdir = child_env_value("ZDOTDIR")
         .map(PathBuf::from)
-        .or_else(crate::config::home_dir);
+        .or_else(system::config::home_dir);
     let Some(original_zdotdir) = original_zdotdir else {
         return Ok(());
     };
@@ -11628,39 +11401,6 @@ pub fn set_chat_session_env(
     Ok(())
 }
 
-pub fn launching_chat_session() -> Option<String> {
-    std::env::var(CHAT_SESSION_ENV)
-        .ok()
-        .filter(|s| !s.is_empty())
-}
-
-pub fn launching_chat_harness() -> Option<String> {
-    std::env::var(CHAT_HARNESS_ENV)
-        .ok()
-        .filter(|harness| !harness.is_empty())
-}
-
-pub fn in_local_session() -> bool {
-    std::env::var(LOCAL_SESSION_ENV).is_ok_and(|v| !v.is_empty())
-}
-
-pub fn trusted_up_port() -> Result<Option<u16>> {
-    if !in_local_session() {
-        return Ok(None);
-    }
-    let raw = std::env::var(UP_PORT_ENV).map_err(|_| {
-        anyhow!("This agent session lost its link to the orx up server; restart `orx up`.")
-    })?;
-    let port = raw
-        .parse::<u16>()
-        .ok()
-        .filter(|port| *port != 0)
-        .ok_or_else(|| {
-            anyhow!("This agent session has an invalid orx up link; restart `orx up`.")
-        })?;
-    Ok(Some(port))
-}
-
 pub fn harness_log(name: &str) -> Result<std::fs::File> {
     let path = harness_log_path(name);
     if let Some(parent) = path.parent() {
@@ -11680,5 +11420,5 @@ pub fn harness_log(name: &str) -> Result<std::fs::File> {
 }
 
 pub(crate) fn harness_log_path(name: &str) -> PathBuf {
-    crate::store::data_dir().join(format!("agent-{name}.log"))
+    system::data_dir::data_dir().join(format!("agent-{name}.log"))
 }

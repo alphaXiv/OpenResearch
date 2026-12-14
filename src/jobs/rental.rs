@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 pub const HEARTBEAT: Duration = Duration::from_secs(30);
 
@@ -26,7 +26,7 @@ impl std::fmt::Debug for Rental {
 
 impl Rental {
     pub async fn operation(&self, operation: &str) -> Result<()> {
-        let response = crate::net::remote_client()
+        let response = system::net::remote_client()
             .timeout(Duration::from_secs(10))
             .build()?
             .post(format!(
@@ -54,7 +54,7 @@ impl Rental {
                 if let Err(error) = rental.operation("heartbeat").await {
                     eprintln!("rental heartbeat unavailable: {error}");
                 }
-                tokio::time::sleep(crate::config::paced(HEARTBEAT)).await;
+                tokio::time::sleep(system::config::paced(HEARTBEAT)).await;
             }
         }))
     }

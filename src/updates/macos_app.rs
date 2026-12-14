@@ -27,7 +27,7 @@ use semver::Version;
 use sha2::{Digest, Sha256};
 
 use super::{Outcome, SingleAssetManifest};
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 const BUNDLE: &str = "OpenResearch.app";
 
@@ -48,8 +48,8 @@ fn signing_requirement() -> String {
 }
 
 pub async fn fetch_manifest(timeout: Duration) -> Result<Option<SingleAssetManifest>> {
-    let channel = crate::telemetry::update_channel();
-    if channel == super::ReleaseChannel::Canary {
+    let channel = crate::updates::update_channel();
+    if channel == system::settings::ReleaseChannel::Canary {
         return Ok(super::fetch_canary_manifest(timeout)
             .await?
             .and_then(|mut manifest| {
@@ -239,7 +239,7 @@ async fn ensure_replaceable(root: &Path) -> Result<()> {
 }
 
 async fn team_id(root: &Path) -> Option<String> {
-    let out = crate::process::tokio_command("/usr/bin/codesign")
+    let out = system::process::tokio_command("/usr/bin/codesign")
         .args(["-dv", "--verbose=4"])
         .arg(root)
         .output()
@@ -342,7 +342,7 @@ async fn copy_verified_app(mount: &Path, staging: &Path) -> Result<PathBuf> {
 
     // codesign proves who signed it; only Gatekeeper's assessment proves Apple
     // notarized it, which is what catches a validly-signed but revoked build.
-    let assess = crate::process::tokio_command("/usr/sbin/spctl")
+    let assess = system::process::tokio_command("/usr/sbin/spctl")
         .args(["--assess", "--type", "exec", "-vv"])
         .arg(&source)
         .output()
@@ -419,7 +419,7 @@ fn is_leftover(name: &str, bundle: &str) -> bool {
 }
 
 async fn attach(dmg: &Path) -> Result<PathBuf> {
-    let out = crate::process::tokio_command("/usr/bin/hdiutil")
+    let out = system::process::tokio_command("/usr/bin/hdiutil")
         .args(["attach", "-nobrowse", "-readonly", "-noautoopen"])
         .arg(dmg)
         .output()
@@ -463,7 +463,7 @@ fn mount_point(stdout: &str) -> Option<PathBuf> {
 }
 
 async fn detach(mount: &Path) {
-    let _ = crate::process::tokio_command("/usr/bin/hdiutil")
+    let _ = system::process::tokio_command("/usr/bin/hdiutil")
         .arg("detach")
         .arg(mount)
         .arg("-force")
@@ -472,7 +472,7 @@ async fn detach(mount: &Path) {
 }
 
 async fn run_tool(program: &str, args: &[String], context: &str) -> Result<()> {
-    let out = crate::process::tokio_command(program)
+    let out = system::process::tokio_command(program)
         .args(args)
         .kill_on_drop(true)
         .output()

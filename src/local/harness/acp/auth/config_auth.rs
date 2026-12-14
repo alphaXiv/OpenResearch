@@ -10,7 +10,7 @@ pub(super) struct Context {
 
 impl Context {
     pub fn current() -> Self {
-        let mut command = crate::process::tokio_command("auth-probe");
+        let mut command = system::process::tokio_command("auth-probe");
         crate::local::chat::prepare_env(&mut command);
         let mut env: HashMap<_, _> = std::env::vars_os()
             .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?)))
@@ -27,9 +27,9 @@ impl Context {
             .get("HOME")
             .or_else(|| env.get("USERPROFILE"))
             .map(PathBuf::from)
-            .or_else(crate::config::home_dir)
+            .or_else(system::config::home_dir)
             .unwrap_or_default();
-        let home = crate::config::test_contained(home);
+        let home = system::config::test_contained(home);
         Self { env, home }
     }
     pub fn env(&self, name: &str) -> Option<&str> {
@@ -39,7 +39,7 @@ impl Context {
             .filter(|value| !value.is_empty())
     }
     pub fn directory(&self, names: &[&str], fallback: &str) -> PathBuf {
-        crate::config::test_contained(
+        system::config::test_contained(
             names
                 .iter()
                 .find_map(|name| self.env(name))
@@ -165,7 +165,7 @@ pub(super) fn oauth_status(token: &Value) -> Status {
         return Status::Missing;
     }
     match token["expires_at"].as_f64() {
-        Some(expiry) if expiry > crate::store::now_ms() as f64 / 1000.0 => Status::Configured,
+        Some(expiry) if expiry > system::now_ms() as f64 / 1000.0 => Status::Configured,
         Some(_) => Status::Expired,
         None => Status::Unknown,
     }
@@ -317,7 +317,7 @@ fn grok_checked(context: &Context) -> Result<Status, ()> {
     let config = toml(&directory.join("config.toml"))?;
     let auth_path = context.env("GROK_AUTH_PATH").map_or_else(
         || directory.join("auth.json"),
-        |path| crate::config::test_contained(path.into()),
+        |path| system::config::test_contained(path.into()),
     );
     let auth = json(&auth_path)?;
     if !auth.is_null() && !auth.is_object() {
@@ -410,7 +410,7 @@ fn jwt_status(token: &str) -> Option<Status> {
         })
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())?;
     let expiry = payload["exp"].as_f64()?;
-    Some(if expiry > crate::store::now_ms() as f64 / 1000.0 {
+    Some(if expiry > system::now_ms() as f64 / 1000.0 {
         Status::Configured
     } else {
         Status::Expired

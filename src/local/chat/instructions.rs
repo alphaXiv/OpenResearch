@@ -7,11 +7,11 @@ use super::{
     ChatHost, OrxDisplay, OrxKind, OrxSource, PromptAnswer, TurnOverrides, WirePrompt,
     ORX_MESSAGE_PREFIX,
 };
-use crate::error::{anyhow, bail, Context, Result};
 use crate::store::StoredChatSession;
+use system::error::{anyhow, bail, Context, Result};
 
 pub fn path() -> PathBuf {
-    let dir = crate::config::config_dir();
+    let dir = system::config::config_dir();
     dir.join("AGENTS.md")
 }
 
@@ -61,7 +61,7 @@ pub fn write(
         .with_context(|| format!("Couldn't open {}", lock_path.display()))?;
     lock.lock()
         .with_context(|| format!("Couldn't lock {}", lock_path.display()))?;
-    let _lock = crate::file_lock::FileLock::new(lock);
+    let _lock = system::file_lock::FileLock::new(lock);
     let current = read(path)?;
     if current.exists && current.content == content {
         return Ok(Ok(current));
@@ -70,14 +70,12 @@ pub fn write(
         return Ok(Err(current));
     }
     let target = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    crate::local::git::atomic_write_with_mode(&target, content.as_bytes(), None).with_context(
-        || {
-            format!(
-                "Couldn't save your OpenResearch instructions to {}",
-                target.display()
-            )
-        },
-    )?;
+    system::atomic_write_with_mode(&target, content.as_bytes(), None).with_context(|| {
+        format!(
+            "Couldn't save your OpenResearch instructions to {}",
+            target.display()
+        )
+    })?;
     Ok(Ok(Snapshot {
         version: version(content),
         content: content.to_string(),

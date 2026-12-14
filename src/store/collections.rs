@@ -2,8 +2,9 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
 use super::artifacts::{runs_past_newest, REMOTE_RUNS};
-use super::{now_ms, schema, Store};
-use crate::error::Result;
+use super::{schema, Store};
+use system::error::Result;
+use system::now_ms;
 
 const COLLECTION_RETRY_MS: i64 = 60 * 1000;
 const COLLECTION_MAX_RETRY_MS: i64 = 60 * 60 * 1000;

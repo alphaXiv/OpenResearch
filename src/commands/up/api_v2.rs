@@ -21,8 +21,8 @@ use super::ApiError;
 use crate::engine::bus::RunEvent;
 use crate::engine::handle::Handle;
 use crate::engine::{handle_of, Backend, ByteRange, Engine, LogFile, LogPage, Phase, WatchedRun};
-use crate::error::{anyhow, Context, Result};
 use crate::store::{Contact, Store, StoredRun};
+use system::error::{anyhow, Context, Result};
 
 static SERVER: OnceLock<Arc<Api>> = OnceLock::new();
 
@@ -136,7 +136,7 @@ impl Api {
             }));
             warnings
         };
-        let warned = |error: crate::error::Error| {
+        let warned = |error: system::error::Error| {
             if warnings.is_empty() {
                 error
             } else {
@@ -212,7 +212,7 @@ impl Api {
                     return;
                 }
 
-                let poll = tokio::time::sleep(crate::config::paced(Duration::from_millis(250)));
+                let poll = tokio::time::sleep(system::config::paced(Duration::from_millis(250)));
                 tokio::select! {
                     Some(()) = stops.next() => {}
                     () = poll => {}
@@ -316,7 +316,7 @@ pub(crate) async fn run_log(
     expected: Option<crate::engine::FileIdent>,
 ) -> Result<LogPage> {
     let Ok(api) = installed() else {
-        let data_dir = crate::store::data_dir();
+        let data_dir = system::data_dir::data_dir();
         return kept_page(&kept_log(&data_dir, id)?, &range, expected.as_ref())?
             .ok_or_else(|| anyhow!("This computer keeps none of run {id}'s log"));
     };
@@ -598,7 +598,7 @@ async fn experiment_status(
             Some(run) => match crate::engine::monitor::monitor(&store, run) {
                 Ok((_, monitor)) => (crate::engine::monitor::bounded(monitor), None),
                 Err(cause) => (
-                    crate::engine::monitor::offline(&store, run, crate::store::now_ms())?,
+                    crate::engine::monitor::offline(&store, run, system::now_ms())?,
                     Some(format!("{cause:#}")),
                 ),
             },
@@ -680,7 +680,7 @@ async fn wake(
         let outcome = if run.status == "cancelled" {
             "cancelled"
         } else {
-            let now = crate::store::now_ms();
+            let now = system::now_ms();
             store.subscribe_run(&run.id, session_id, now)?;
             if !crate::store::is_terminal_status(&run.status) {
                 "scheduled"
@@ -814,7 +814,7 @@ async fn revise(
         ));
     };
     store.record_revision(&id, &turn)?;
-    crate::engine::monitor::advance(&store, &run, crate::store::now_ms())?;
+    crate::engine::monitor::advance(&store, &run, system::now_ms())?;
     drop(store);
     let state = api.store().engine_run_state(&id)?;
     api.engine
@@ -868,7 +868,7 @@ async fn choose(
             .find(|flag| flag["id"] == flag_id)
             .ok_or_else(|| ApiError::from(anyhow!("Run {id}'s flag {flag_id} is gone")))
     };
-    let now = crate::store::now_ms();
+    let now = system::now_ms();
     let planned = {
         let store = api.store();
         plan_choice(&store, &run, flag_id, choice, chat, &request)?
@@ -1198,7 +1198,7 @@ async fn compute(
         .and_then(|args| args.remove("prompt"))
         .map(serde_json::from_value)
         .transpose()
-        .map_err(crate::error::Error::from)?;
+        .map_err(system::error::Error::from)?;
     let prompt: Option<crate::engine::transport::Prompt> = if let Some(endpoint) = endpoint {
         if action != "connect"
             || endpoint.port == 0
@@ -1210,9 +1210,9 @@ async fn compute(
                 "Incorrect prompt callback".into(),
             ));
         }
-        let client = crate::net::loopback_client()
+        let client = system::net::loopback_client()
             .build()
-            .map_err(crate::error::Error::from)?;
+            .map_err(system::error::Error::from)?;
         Some(Arc::new(move |question| {
             let client = client.clone();
             let token = endpoint.token.clone();
@@ -1275,11 +1275,7 @@ pub(crate) fn keep_ranges(
 ) -> Result<()> {
     let manifest = data_dir.join("run-logs").join(format!("{run}.ranges.json"));
     let old = kept_ranges(data_dir, run)?;
-    crate::local::git::atomic_write_with_mode(
-        &manifest,
-        &serde_json::to_vec(&ranges)?,
-        Some(0o600),
-    )?;
+    system::atomic_write_with_mode(&manifest, &serde_json::to_vec(&ranges)?, Some(0o600))?;
     for range in old {
         if !ranges.iter().any(|kept| kept.file == range.file) {
             std::fs::remove_file(range.file)?;
@@ -1493,7 +1489,7 @@ fn save_view(
     }
     match store.list_runs_by_experiment(id) {
         Ok(runs) => {
-            let now = crate::store::now_ms();
+            let now = system::now_ms();
             for run in runs {
                 if let Err(error) = crate::engine::monitor::advance(&store, &run, now) {
                     eprintln!("orx up: run {} after its view changed: {error:#}", run.id);
@@ -1790,7 +1786,7 @@ async fn monitor(
             eprintln!("orx up: monitor: {cause:#}");
             return ApiError(StatusCode::SERVICE_UNAVAILABLE, cause.to_string()).into_response();
         }
-        Err(cause) => return ApiError::from(crate::error::Error::from(cause)).into_response(),
+        Err(cause) => return ApiError::from(system::error::Error::from(cause)).into_response(),
     };
     let etag = projection.etag();
     if let Some(name) = query.series {
@@ -1837,7 +1833,7 @@ async fn log(
         Ok(page) => page,
         Err(unavailable) => return Ok(unavailable.into_response()),
     };
-    let mut value = serde_json::to_value(&page).map_err(crate::error::Error::from)?;
+    let mut value = serde_json::to_value(&page).map_err(system::error::Error::from)?;
     if let LogPage::Data { ident, .. } = &page {
         let kept: Vec<_> = kept_log(&api.data_dir, &id)?
             .iter()
@@ -1861,7 +1857,7 @@ async fn read_log_summary(
             if crate::store::is_terminal_status(&run.status)
                 && !store.collection_pending(&run.id, crate::store::CollectionKind::Log)?
             {
-                store.result_read_by_agent(&run.id, chat, crate::store::now_ms())?;
+                store.result_read_by_agent(&run.id, chat, system::now_ms())?;
             }
         }
         Ok(Json(json!({"ok": true})))
@@ -2002,7 +1998,7 @@ async fn read_log(
     let since = state
         .map(|state| state.since_ms)
         .filter(|since| *since > 0)
-        .unwrap_or_else(crate::store::now_ms);
+        .unwrap_or_else(system::now_ms);
     let host = super::run_host(&api.store(), &run).ok().flatten();
     Ok(Err(Unavailable {
         host,

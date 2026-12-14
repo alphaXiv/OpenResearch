@@ -15,10 +15,10 @@ use super::super::{
     WatchedRun,
 };
 use super::api::interrupted;
-use crate::error::{anyhow, bail, Result};
 use crate::jobs::ssh::sh_quote;
 use crate::jobs::BackendDescriptor;
 use crate::store::Contact;
+use system::error::{anyhow, bail, Result};
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct LaunchOptions {
@@ -124,7 +124,7 @@ impl Ssh {
         }
     }
 
-    fn contact(&self, error: &crate::error::Error) -> Contact {
+    fn contact(&self, error: &system::error::Error) -> Contact {
         let state = error
             .downcast_ref::<Unavailable>()
             .map(|error| error.state.clone())
@@ -138,7 +138,7 @@ impl Ssh {
         }
     }
 
-    pub(super) fn unanswered(&self, error: crate::error::Error) -> Recovery {
+    pub(super) fn unanswered(&self, error: system::error::Error) -> Recovery {
         if error.downcast_ref::<Unavailable>().is_some() {
             Recovery::Blocked {
                 contact: self.contact(&error),
@@ -391,7 +391,7 @@ impl Ssh {
                 answered_at,
             } => Ok((
                 summary.signals,
-                answered_at.map(|at| (at, crate::store::now_ms())),
+                answered_at.map(|at| (at, system::now_ms())),
             )),
             response => bail!("Unexpected signal inspection: {response:?}"),
         }
@@ -437,7 +437,7 @@ impl Ssh {
             bail!("Unexpected feed reply: {response:?}");
         };
         if let Some(answered_at) = answered_at {
-            let received_at = crate::store::now_ms();
+            let received_at = system::now_ms();
             for run in runs {
                 feed.clocks.insert(run.clone(), (answered_at, received_at));
             }
@@ -887,7 +887,7 @@ impl Backend for Ssh {
                             answered_at,
                         },
                 } => {
-                    *clock = Some((answered_at, crate::store::now_ms()));
+                    *clock = Some((answered_at, system::now_ms()));
                     if resets == 2 {
                         bail!(
                             "Run {} signals changed while being read; retry inspection",

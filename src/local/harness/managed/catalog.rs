@@ -393,11 +393,11 @@ pub(crate) fn command(bin: &Path) -> tokio::process::Command {
         && bin.components().any(|c| c.as_os_str() == "node_modules")
     {
         let mut cmd =
-            crate::process::tokio_command(node().unwrap_or_else(|| root().join("missing-node")));
+            system::process::tokio_command(node().unwrap_or_else(|| root().join("missing-node")));
         cmd.arg(bin);
         cmd
     } else {
-        crate::process::tokio_command(bin)
+        system::process::tokio_command(bin)
     };
     crate::local::chat::prepare_env(&mut command);
     environment(&mut command, bin);
@@ -433,7 +433,7 @@ pub(crate) fn environment(command: &mut tokio::process::Command, bin: &Path) {
         .get_envs()
         .find(|(name, _)| *name == "PATH")
         .and_then(|(_, value)| value.map(ToOwned::to_owned))
-        .or_else(|| crate::local::shell_env::var("PATH"));
+        .or_else(|| system::shell_env::var("PATH"));
     if let Some(path) = prepared {
         paths.extend(std::env::split_paths(&path));
     }
@@ -460,11 +460,11 @@ pub(super) async fn npm_install(
     } else {
         "lib/node_modules/npm/bin/npm-cli.js"
     });
-    let mut command = crate::process::tokio_command(&node);
+    let mut command = system::process::tokio_command(&node);
     crate::local::chat::prepare_env(&mut command);
     let path = std::env::join_paths(
         std::iter::once(node.parent().unwrap().to_path_buf()).chain(
-            crate::local::shell_env::var("PATH")
+            system::shell_env::var("PATH")
                 .into_iter()
                 .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>()),
         ),

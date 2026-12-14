@@ -1,10 +1,10 @@
 use super::rows::IdRow;
 use super::schema::{chat_report_notes, chat_report_versions, chat_reports, run_notices};
 use super::{Store, StoredRun};
-use crate::error::Result;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 use diesel::{OptionalExtension, SqliteExpressionMethods};
+use system::error::Result;
 
 pub(crate) const NOTES_KEPT: usize = 20;
 

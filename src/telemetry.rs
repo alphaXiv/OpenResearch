@@ -5,8 +5,10 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
 use serde_json::json;
+use system::settings::{
+    load_settings, mutate_settings, read_settings_state, ResearchProfile, Settings, SettingsState,
+};
 
 const EVENT_PREFIX: &str = "cli_";
 const ANALYTICS_PATH: &str = "/analytics/v1/cli-events";
@@ -57,220 +59,6 @@ fn flush_window() -> Duration {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Settings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub desktop_zoom_percent: Option<i32>,
-    #[serde(default)]
-    pub acp_harnesses: Vec<crate::local::acp::Definition>,
-    #[serde(default)]
-    pub ssh: crate::config::SshSettings,
-    #[serde(default)]
-    pub install_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub download_click_id: Option<String>,
-    #[serde(default)]
-    pub telemetry_disabled: Option<bool>,
-    #[serde(default)]
-    pub data_dir: Option<String>,
-    #[serde(default)]
-    pub cache_dir: Option<String>,
-    #[serde(default)]
-    pub orx_binary_path: Option<String>,
-    #[serde(default)]
-    pub default_backend: Option<String>,
-    #[serde(default)]
-    pub default_flavor: Option<String>,
-    #[serde(default)]
-    pub research_areas: Vec<String>,
-    #[serde(default)]
-    pub other_area: Option<String>,
-    #[serde(default)]
-    pub background: Option<String>,
-    #[serde(default)]
-    pub linked_papers: Vec<ProfilePaper>,
-    #[serde(default)]
-    pub github_for_new_projects: Option<bool>,
-    #[serde(default)]
-    pub github_default_prompt_seen: Option<bool>,
-    #[serde(default)]
-    pub claude_root_full_access: Option<bool>,
-    #[serde(default)]
-    pub disabled_lit_sources: Vec<String>,
-    #[serde(default)]
-    pub auto_update: Option<bool>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub matched_remotes: Vec<String>,
-    /// Raw, so a channel added by a newer orx reads as this build's channel
-    /// instead of making the whole file unreadable.
-    #[serde(default)]
-    update_channel: Option<serde_json::Value>,
-    #[serde(default)]
-    pub first_action_reported: Vec<String>,
-    #[serde(default)]
-    pub dashboard_locale: Option<String>,
-    #[serde(default)]
-    harness_snapshot: Option<harness::InitialSnapshot>,
-    #[serde(default)]
-    acp_harness_snapshot: Option<harness::InitialSnapshot>,
-    /// Fields from a newer orx, kept across this version's saves.
-    #[serde(flatten)]
-    unknown: serde_json::Map<String, serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ProfilePaper {
-    pub paper_id: String,
-    #[serde(default)]
-    pub title: Option<String>,
-    /// Fields from a newer orx, kept across this version's saves.
-    #[serde(flatten)]
-    pub unknown: serde_json::Map<String, serde_json::Value>,
-}
-
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ResearchProfile {
-    #[serde(default)]
-    pub research_areas: Vec<String>,
-    #[serde(default)]
-    pub other_area: Option<String>,
-    #[serde(default)]
-    pub background: Option<String>,
-    #[serde(default)]
-    pub papers: Vec<ProfilePaper>,
-}
-
-pub(crate) fn persisted_data_dir() -> Option<String> {
-    load_settings()
-        .and_then(|s| s.data_dir)
-        .filter(|s| !s.is_empty())
-}
-
-pub(crate) fn persisted_cache_dir() -> Option<String> {
-    load_settings()
-        .and_then(|s| s.cache_dir)
-        .filter(|s| !s.is_empty())
-}
-
-pub(crate) fn set_persisted_data_dir(data_dir: Option<String>) -> std::io::Result<()> {
-    mutate_settings(|s| s.data_dir = data_dir.filter(|v| !v.is_empty()))
-}
-
-pub(crate) fn compute_default() -> Option<(String, Option<String>)> {
-    let s = load_settings()?;
-    let backend = s.default_backend.filter(|b| !b.is_empty())?;
-    Some((backend, s.default_flavor.filter(|f| !f.is_empty())))
-}
-
-pub(crate) fn set_compute_default(
-    backend: Option<String>,
-    flavor: Option<String>,
-) -> std::io::Result<()> {
-    mutate_settings(|s| {
-        s.default_backend = backend.filter(|b| !b.is_empty());
-        s.default_flavor = if s.default_backend.is_some() {
-            flavor.filter(|f| !f.is_empty())
-        } else {
-            None
-        };
-    })
-}
-
-pub(crate) fn load_profile() -> ResearchProfile {
-    let s = load_settings().unwrap_or_default();
-    ResearchProfile {
-        research_areas: s.research_areas,
-        other_area: s.other_area.filter(|value| !value.trim().is_empty()),
-        background: s.background.filter(|value| !value.trim().is_empty()),
-        papers: s.linked_papers,
-    }
-}
-
-pub(crate) fn set_profile(profile: ResearchProfile) -> std::io::Result<()> {
-    mutate_settings(|s| {
-        s.research_areas = profile.research_areas;
-        s.other_area = profile.other_area.filter(|value| !value.is_empty());
-        s.background = profile.background.filter(|value| !value.is_empty());
-        let mut stored = std::mem::take(&mut s.linked_papers);
-        s.linked_papers = profile
-            .papers
-            .into_iter()
-            .map(|mut paper| {
-                paper.unknown = stored
-                    .iter_mut()
-                    .find(|old| old.paper_id == paper.paper_id)
-                    .map(|old| std::mem::take(&mut old.unknown))
-                    .unwrap_or_default();
-                paper
-            })
-            .collect();
-    })
-}
-
-pub(crate) fn disabled_lit_sources() -> Vec<String> {
-    load_settings()
-        .map(|s| s.disabled_lit_sources)
-        .unwrap_or_default()
-}
-
-pub(crate) fn set_disabled_lit_sources(disabled: Vec<String>) -> std::io::Result<()> {
-    mutate_settings(|s| s.disabled_lit_sources = disabled)
-}
-
-pub(crate) fn github_for_new_projects() -> bool {
-    load_settings()
-        .and_then(|settings| settings.github_for_new_projects)
-        .unwrap_or(false)
-}
-
-pub(crate) fn set_github_for_new_projects(enabled: bool) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.github_for_new_projects = Some(enabled))
-}
-
-pub(crate) fn auto_update_enabled() -> bool {
-    load_settings()
-        .and_then(|settings| settings.auto_update)
-        .unwrap_or(true)
-}
-
-pub(crate) fn set_auto_update_enabled(enabled: bool) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.auto_update = Some(enabled))
-}
-
-pub(crate) fn update_channel() -> crate::updates::ReleaseChannel {
-    load_settings()
-        .and_then(|settings| settings.update_channel)
-        .and_then(|channel| serde_json::from_value(channel).ok())
-        .unwrap_or_else(crate::updates::current_release_channel)
-}
-
-pub(crate) fn set_update_channel(channel: crate::updates::ReleaseChannel) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.update_channel = Some(serde_json::json!(channel)))
-}
-
-pub(crate) fn github_default_prompt_seen() -> bool {
-    load_settings()
-        .and_then(|settings| settings.github_default_prompt_seen)
-        .unwrap_or(false)
-}
-
-pub(crate) fn set_github_default_prompt_seen(seen: bool) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.github_default_prompt_seen = Some(seen))
-}
-
-pub(crate) fn claude_root_full_access() -> bool {
-    load_settings()
-        .and_then(|settings| settings.claude_root_full_access)
-        .unwrap_or(false)
-}
-
-pub(crate) fn set_claude_root_full_access(allowed: bool) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.claude_root_full_access = Some(allowed))
-}
-
 fn sign_in() -> Option<&'static str> {
     if crate::alphaxiv::signed_in_checked().ok()? {
         Some("alphaxiv")
@@ -281,59 +69,12 @@ fn sign_in() -> Option<&'static str> {
     }
 }
 
-pub(crate) fn dashboard_locale() -> Option<String> {
-    load_settings().and_then(|settings| settings.dashboard_locale)
-}
-
-pub(crate) fn set_dashboard_locale(locale: &str) -> std::io::Result<()> {
-    if dashboard_locale().as_deref() == Some(locale) {
-        return Ok(());
-    }
-    mutate_settings(|settings| settings.dashboard_locale = Some(locale.to_string()))
-}
-
-fn settings_path() -> PathBuf {
-    crate::config::config_dir().join("settings.json")
-}
-
-pub(crate) fn ssh_settings() -> crate::error::Result<crate::config::SshSettings> {
-    let raw = match std::fs::read_to_string(settings_path()) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
-        Err(error) => return Err(error.into()),
-    };
-    let settings: Settings = serde_json::from_str(&raw)
-        .map_err(|error| crate::error::anyhow!("Cannot read SSH settings: {error}"))?;
-    for options in settings.ssh.hosts.values() {
-        crate::jobs::ssh::validate_host_options(options)?;
-    }
-    Ok(settings.ssh)
-}
-
-pub(crate) fn set_ssh_host(
-    host: String,
-    options: crate::config::SshHostSettings,
-) -> std::io::Result<()> {
-    mutate_settings(|settings| {
-        let stored = settings.ssh.hosts.remove(&host);
-        let unknown = stored.map(|old| old.unknown).unwrap_or_default();
-        settings
-            .ssh
-            .hosts
-            .insert(host, crate::config::SshHostSettings { unknown, ..options });
-    })
-}
-
-pub(crate) fn set_ssh_default(host: Option<String>) -> std::io::Result<()> {
-    mutate_settings(|settings| settings.ssh.default_host = host)
-}
-
 fn outbox_dir() -> PathBuf {
-    crate::config::config_dir().join("telemetry-outbox")
+    system::config::config_dir().join("telemetry-outbox")
 }
 
 fn chat_outbox_dir() -> PathBuf {
-    crate::store::data_dir().join("telemetry-outbox")
+    system::data_dir::data_dir().join("telemetry-outbox")
 }
 
 fn queued_payload_paths() -> Vec<PathBuf> {
@@ -393,97 +134,6 @@ fn read_chat_queued_payload(path: &std::path::Path) -> std::io::Result<Option<se
     }))
 }
 
-/// How reading `settings.json` turned out. The corrupt case is kept distinct
-/// from absent so a mutation refuses to clobber a file that might still hold a
-/// persisted opt-out we just failed to parse (a torn write, a hand-edit) —
-/// otherwise `orx telemetry off` could be silently undone by the next write.
-enum SettingsState {
-    Absent,
-    Loaded(Box<Settings>),
-    Corrupt,
-}
-
-fn read_settings_state() -> SettingsState {
-    match std::fs::read_to_string(settings_path()) {
-        Err(_) => SettingsState::Absent,
-        Ok(raw) => match serde_json::from_str::<Settings>(&raw) {
-            Ok(s) => SettingsState::Loaded(Box::new(s)),
-            Err(_) => SettingsState::Corrupt,
-        },
-    }
-}
-
-pub(crate) fn load_settings() -> Option<Settings> {
-    match read_settings_state() {
-        SettingsState::Loaded(s) => Some(*s),
-        _ => None,
-    }
-}
-
-fn write_settings(settings: &Settings) -> std::io::Result<()> {
-    let path = settings_path();
-    let Some(parent) = path.parent() else {
-        return Err(std::io::Error::other("settings path has no parent"));
-    };
-    std::fs::create_dir_all(parent)?;
-    let body = match serde_json::to_string_pretty(settings) {
-        Ok(s) => format!("{s}\n"),
-        Err(e) => return Err(std::io::Error::other(e)),
-    };
-    let tmp = parent.join(format!(".settings.json.{}.tmp", uuid::Uuid::new_v4()));
-    if let Err(e) = std::fs::write(&tmp, body) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    if let Err(e) = std::fs::rename(&tmp, &path) {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(e);
-    }
-    Ok(())
-}
-
-static SETTINGS_LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
-
-fn settings_lock_path() -> PathBuf {
-    crate::config::config_dir().join("settings.lock")
-}
-
-fn lock_settings_file() -> Option<fd_lock::RwLock<std::fs::File>> {
-    let path = settings_lock_path();
-    std::fs::create_dir_all(path.parent()?).ok()?;
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&path)
-        .ok()?;
-    Some(fd_lock::RwLock::new(file))
-}
-
-pub(crate) fn mutate_settings<F: FnOnce(&mut Settings)>(f: F) -> std::io::Result<()> {
-    let _guard = SETTINGS_LOCK
-        .get_or_init(|| std::sync::Mutex::new(()))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    // Best-effort cross-process lock; held for the critical section below.
-    // (`settings_flock` owns the file handle; `_flock` is the write guard that
-    // borrows it — both must live to end of scope for the lock to hold.)
-    let mut settings_flock = lock_settings_file();
-    let _flock = settings_flock.as_mut().and_then(|l| l.write().ok());
-
-    let mut settings = match read_settings_state() {
-        SettingsState::Absent => Settings::default(),
-        SettingsState::Loaded(s) => *s,
-        SettingsState::Corrupt => {
-            return Err(std::io::Error::other(
-                "settings.json is unreadable; refusing to overwrite",
-            ));
-        }
-    };
-    f(&mut settings);
-    write_settings(&settings)
-}
-
 pub(crate) fn install_id() -> Option<String> {
     install_id_or_create(installer_click_id)
 }
@@ -536,7 +186,7 @@ fn spotlight_download_pages() -> Option<String> {
     use std::io::Read;
     use std::process::Stdio;
 
-    let mut child = crate::process::command("/usr/bin/mdfind")
+    let mut child = system::process::command("/usr/bin/mdfind")
         .args([
             "-attr",
             "kMDItemWhereFroms",
@@ -687,7 +337,7 @@ fn flag() -> bool {
 
 fn http() -> &'static reqwest::Client {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| crate::net::remote_client().build().expect("http client"))
+    CLIENT.get_or_init(|| system::net::remote_client().build().expect("http client"))
 }
 
 fn is_ci() -> bool {
@@ -717,7 +367,7 @@ fn build_payload_with_id(
         "events": [{
             "eventId": event_id.to_string(),
             "name": format!("{EVENT_PREFIX}{event}"),
-            "occurredAt": iso8601_utc(crate::store::now_ms()),
+            "occurredAt": iso8601_utc(system::now_ms()),
             "properties": properties,
         }],
     });
@@ -804,12 +454,7 @@ fn persist_payload(
 ) -> Option<PathBuf> {
     std::fs::create_dir_all(&dir).ok()?;
     let path = dir.join(format!("{event_id}.json"));
-    crate::local::git::atomic_write_with_mode(
-        &path,
-        &serde_json::to_vec(payload).ok()?,
-        Some(0o600),
-    )
-    .ok()?;
+    system::atomic_write_with_mode(&path, &serde_json::to_vec(payload).ok()?, Some(0o600)).ok()?;
     #[cfg(unix)]
     std::fs::File::open(&dir).ok()?.sync_all().ok()?;
     Some(path)
@@ -966,7 +611,7 @@ fn sort_oldest_first(
 }
 
 pub(crate) fn retry_outbox() {
-    if environment_disabled_reason().is_some() || crate::local::chat::in_local_session() {
+    if environment_disabled_reason().is_some() || system::session::in_local_session() {
         return;
     }
     transfer_pending_events();
@@ -1012,7 +657,7 @@ fn send_or_stage(
     event_id: uuid::Uuid,
     payload: serde_json::Value,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    if crate::local::chat::in_local_session() {
+    if system::session::in_local_session() {
         persist_payload(chat_outbox_dir(), event_id, &payload);
         return None;
     }
@@ -1121,7 +766,7 @@ impl UpLaunchMode {
             Self::Remote
         } else if args.no_browser {
             Self::NoBrowser
-        } else if crate::remote::detect_ssh_session().is_some() {
+        } else if system::ssh_session::detect_ssh_session().is_some() {
             Self::Ssh
         } else {
             Self::Browser
@@ -1483,7 +1128,7 @@ mod tests {
         use axum::{http::StatusCode, routing::post, Json, Router};
         use harness::{InstallStep, SetupAttempt};
 
-        if !crate::config::in_test_child(TELEMETRY_ENV) {
+        if !system::config::in_test_child(TELEMETRY_ENV) {
             return;
         }
         assert_eq!(build_channel(), "production");

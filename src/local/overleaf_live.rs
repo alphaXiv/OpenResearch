@@ -11,10 +11,10 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tokio_tungstenite::tungstenite::Message;
 
-use crate::error::{anyhow, Result};
 use crate::local::overleaf::{
     confined_path, hash, text_doc, to_checkout, write_pulled, Baseline, Project, CLOUD_HOST,
 };
+use system::error::{anyhow, Result};
 
 const DEFAULT_COOKIE_NAME: &str = "overleaf_session2";
 
@@ -1382,7 +1382,7 @@ async fn run_connection(config: &Config, shared: &Shared) -> Ended {
         "{origin}/socket.io/1/?projectId={}&t={now}",
         config.project.id
     );
-    let client = match crate::net::remote_client()
+    let client = match system::net::remote_client()
         .timeout(Duration::from_secs(20))
         .build()
     {

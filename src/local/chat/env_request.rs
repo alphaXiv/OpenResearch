@@ -8,8 +8,8 @@ use super::{
     default_true, mark_prompt_resolved, message_json, ChatHost, PermissionDecision, PromptAnswer,
     WirePrompt,
 };
-use crate::error::{anyhow, bail, Context, Result};
 use crate::store::{Store, StoredChatSession};
+use system::error::{anyhow, bail, Context, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -183,7 +183,7 @@ fn save(session: &StoredChatSession, prompt: &WirePrompt, req: &PromptAnswer) ->
         }
         let shadowed_by_project = answer.scope == EnvScope::Global
             && project_vars.iter().any(|saved| saved.key == var.name);
-        if crate::local::shell_env::var(&var.name).is_some() {
+        if system::shell_env::var(&var.name).is_some() {
             line.push_str(&format!(
                 " The shell that started OpenResearch also sets `{}`, and agents get that value.",
                 var.name

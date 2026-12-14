@@ -1,11 +1,12 @@
-use crate::error::anyhow;
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
+use system::error::anyhow;
 
 use crate::client::{list_catalog, list_cpu_catalog, Disk};
-use crate::error::{require_credentials, Result};
-use crate::output::print_table;
+use crate::error::require_credentials;
 use crate::plane::local_plane::api;
+use system::error::Result;
+use system::output::print_table;
 
 pub async fn run(args: crate::ComputeArgs) -> Result<()> {
     if let Some(command) = args.command {
@@ -650,7 +651,7 @@ fn validate_check(args: &CheckArgs) -> Result<()> {
 }
 
 fn instructions_path() -> std::path::PathBuf {
-    crate::config::config_dir().join("compute/CUSTOM.md")
+    system::config::config_dir().join("compute/CUSTOM.md")
 }
 fn revision(content: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -697,7 +698,7 @@ fn instructions_write(path: &std::path::Path, content: &str, expected: &str) -> 
             "Custom instructions changed. Read them again before saving."
         ));
     }
-    crate::local::git::atomic_write_with_mode(path, content.as_bytes(), Some(0o600))?;
+    system::atomic_write_with_mode(path, content.as_bytes(), Some(0o600))?;
     instructions_read(path)
 }
 
@@ -753,10 +754,10 @@ async fn connect(args: &CheckArgs) -> Result<()> {
 }
 
 async fn interactive_command(program: &str, args: &[String]) -> Result<()> {
-    let path = crate::local::shell_env::find(program).ok_or_else(|| {
+    let path = system::shell_env::find(program).ok_or_else(|| {
         anyhow!("{program} is not installed. Install it, then retry compute connect.")
     })?;
-    let mut command = crate::process::tokio_command(path);
+    let mut command = system::process::tokio_command(path);
     command.args(args);
     if program == "ssh" {
         command.env("ORX_SSH_PROBE", "1");
@@ -794,7 +795,7 @@ struct EchoOff(String);
 impl EchoOff {
     fn new(label: &str) -> Result<Self> {
         use std::process::Stdio;
-        let original = crate::process::command("stty")
+        let original = system::process::command("stty")
             .arg("-g")
             .stdin(Stdio::inherit())
             .output()?;
@@ -805,7 +806,7 @@ impl EchoOff {
         }
         let original = String::from_utf8(original.stdout)?.trim().to_owned();
         eprint!("{label}: ");
-        if !crate::process::command("stty")
+        if !system::process::command("stty")
             .arg("-echo")
             .stdin(Stdio::inherit())
             .status()?
@@ -822,7 +823,7 @@ impl EchoOff {
 #[cfg(unix)]
 impl Drop for EchoOff {
     fn drop(&mut self) {
-        let _ = crate::process::command("stty")
+        let _ = system::process::command("stty")
             .arg(&self.0)
             .stdin(std::process::Stdio::inherit())
             .status();

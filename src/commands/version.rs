@@ -1,7 +1,7 @@
 use std::time::Duration;
 
-use crate::error::Result;
 use crate::updates;
+use system::error::Result;
 
 pub async fn run(args: crate::VersionArgs) -> Result<()> {
     if args.build_id {
@@ -63,7 +63,7 @@ pub async fn run(args: crate::VersionArgs) -> Result<()> {
             "A new release is available: {} → {}. Run `{} update` to upgrade. Release notes: {}/releases/tag/{}",
             current_display,
             if latest.tag.starts_with("canary-") { latest.tag.clone() } else { latest.version.to_string() },
-            crate::invocation::orx(),
+            system::invocation::orx(),
             updates::REPO_URL,
             if latest.tag.starts_with("canary-") { "canary" } else { &latest.tag },
         ),

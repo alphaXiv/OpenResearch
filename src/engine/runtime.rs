@@ -21,13 +21,13 @@ use super::{
     WatchedRun,
 };
 use crate::commands::up::api_v2::{Commands, KeptRange};
-use crate::error::{anyhow, bail, Result};
 use crate::jobs::ssh::SshTarget;
 use crate::store::{
     CollectionKind, LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun,
     INCOMPLETE_SIGNAL_NOTICE,
 };
 use orx_host_proto::LogInfo;
+use system::error::{anyhow, bail, Result};
 
 const DEFAULT_ROOT: &str = "~/.orx/engine";
 const KEEP_WHOLE: u64 = 1 << 30;
@@ -155,13 +155,13 @@ impl Key {
         match self {
             Self::Ssh { .. } | Self::Slurm { .. } => Duration::from_secs(25),
             Self::Api { provider, .. } if provider == "k8s_job" => Duration::from_secs(25),
-            Self::Local => crate::config::paced(Duration::from_secs(1)),
+            Self::Local => system::config::paced(Duration::from_secs(1)),
             _ => Duration::from_secs(10),
         }
     }
 }
 
-fn missing_file(error: &crate::error::Error) -> bool {
+fn missing_file(error: &system::error::Error) -> bool {
     error.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()
@@ -264,8 +264,8 @@ impl Runtime {
                     control_dir: control_dir(&self.data_dir),
                     binary_dir: None,
                     #[cfg(unix)]
-                    sharing_home: crate::config::home_dir(),
-                    askpass_executable: crate::paths::spawnable_exe()?,
+                    sharing_home: system::config::home_dir(),
+                    askpass_executable: system::paths::spawnable_exe()?,
                 },
                 Store::open_at(self.data_dir.clone())?,
                 self.clock.clone(),
@@ -299,7 +299,7 @@ impl Runtime {
                     }
                 }
             });
-            Ok::<_, crate::error::Error>(conn)
+            Ok::<_, system::error::Error>(conn)
         })
         .cloned()
     }
@@ -385,13 +385,13 @@ impl Runtime {
                 _ => bail!("Unexpected box SSH option {flag}"),
             }
         }
-        if crate::config::home_dir().is_some_and(|home| home.join(".ssh/config").is_file()) {
+        if system::config::home_dir().is_some_and(|home| home.join(".ssh/config").is_file()) {
             config.push_str("Host *\n  Include ~/.ssh/config\n");
         }
         let directory = self.data_dir.join("engine-ssh");
         std::fs::create_dir_all(&directory)?;
         let path = directory.join(format!("{alias}.config"));
-        crate::local::git::atomic_write_with_mode(&path, config.as_bytes(), Some(0o600))?;
+        system::atomic_write_with_mode(&path, config.as_bytes(), Some(0o600))?;
         let conn = self.conn(&alias, DEFAULT_ROOT, Some(path))?;
         let ssh = Arc::new(Ssh::new(alias.clone(), DEFAULT_ROOT.into(), conn));
         let transport = Arc::new(LegacyTransport::new(ssh, self.data_dir.join("run-logs")));
@@ -400,7 +400,7 @@ impl Runtime {
 
     async fn supervise(self: Arc<Self>) {
         #[cfg(unix)]
-        if let Some(home) = crate::config::home_dir() {
+        if let Some(home) = system::config::home_dir() {
             if let Err(error) = crate::jobs::ssh::sharing::retire_legacy(&home) {
                 eprintln!("orx up: could not retire the 0.2.x SSH configuration: {error:#}");
             }
@@ -622,7 +622,7 @@ impl Runtime {
             if finished {
                 self.changed.notify_one();
             }
-            tokio::time::sleep_until(started + crate::config::paced(Duration::from_secs(1))).await;
+            tokio::time::sleep_until(started + system::config::paced(Duration::from_secs(1))).await;
         }
     }
 
@@ -675,7 +675,7 @@ impl Runtime {
                         run.id
                     );
                     if attempt < 3 {
-                        tokio::time::sleep(crate::config::paced(wait)).await;
+                        tokio::time::sleep(system::config::paced(wait)).await;
                         wait *= 4;
                     }
                 }
@@ -717,7 +717,7 @@ impl Runtime {
                 if let Some(quote) = quote {
                     self.store()?.record_run_price(&run_id, &quote)?;
                 }
-                Ok::<_, crate::error::Error>(())
+                Ok::<_, system::error::Error>(())
             };
             if let Err(error) = priced.await {
                 eprintln!("orx up: run {run_id}: could not price it after it finished: {error:#}");
@@ -816,7 +816,7 @@ impl Runtime {
                     self.store()?
                         .finish_collection(&run.id, CollectionKind::Log)?;
                 }
-                Ok::<_, crate::error::Error>(())
+                Ok::<_, system::error::Error>(())
             };
             if let Err(error) = collected.await {
                 eprintln!("orx up: run {}: log collection: {error:#}", run.id);
@@ -933,7 +933,7 @@ impl Runtime {
                 .collection_pending(run_id, CollectionKind::Log)?
             {
                 if signals_pending {
-                    let deadline = tokio::time::Instant::now() + crate::config::paced(EARLY_COLLECTION_BUDGET);
+                    let deadline = tokio::time::Instant::now() + system::config::paced(EARLY_COLLECTION_BUDGET);
                     let attempt = self.drive_signals(backend.as_ref(), &run, false, &SignalHost::Has, data_as_of, deadline);
                     let recorded = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, attempt).await {
                         Ok(Ok(_)) => Ok(()),
@@ -1026,7 +1026,7 @@ impl Runtime {
                 &run,
                 self.engine.clock.wall_ms(),
                 as_of,
-                tokio::time::Instant::now() + crate::config::paced(Duration::from_secs(2)),
+                tokio::time::Instant::now() + system::config::paced(Duration::from_secs(2)),
                 duration,
                 desired,
             )
@@ -1151,7 +1151,7 @@ impl Runtime {
                         run.id
                     );
                 }
-                tokio::time::sleep(crate::config::paced(Duration::from_millis(200))).await;
+                tokio::time::sleep(system::config::paced(Duration::from_millis(200))).await;
                 continue;
             }
             if self.signal_progress(&run.id) == before {
@@ -1184,7 +1184,7 @@ impl Runtime {
             }
         };
         let deadline =
-            tokio::time::Instant::now() + crate::config::paced(EARLY_COLLECTION_BUDGET) / 2;
+            tokio::time::Instant::now() + system::config::paced(EARLY_COLLECTION_BUDGET) / 2;
         let driven = self.drive_signals(backend, run, true, &host, data_as_of, deadline);
         let next = match tokio::time::timeout(EARLY_COLLECTION_BUDGET, driven).await {
             Ok(next) => next?,
@@ -1427,11 +1427,7 @@ impl Runtime {
                             file.sync_data()?;
                             cursor += bytes.len() as u64;
                             let progress = serde_json::to_vec(&(&ident, start, cursor - start))?;
-                            crate::local::git::atomic_write_with_mode(
-                                &marker,
-                                &progress,
-                                Some(0o600),
-                            )?;
+                            system::atomic_write_with_mode(&marker, &progress, Some(0o600))?;
                             *progressed = true;
                         }
                         eof = at_end;
@@ -1548,7 +1544,7 @@ impl Commands for Runtime {
                 project_id: &submission.experiment.project_id,
                 metadata: &metadata,
                 command: &submission.command,
-                created_at: crate::store::now_ms(),
+                created_at: system::now_ms(),
                 commit_sha: Some(&submission.source.revision),
                 chat_session_id: chat_session.as_deref(),
                 spec_digest: &digest,

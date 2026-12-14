@@ -6,12 +6,12 @@ use tokio::net::{TcpListener, TcpStream};
 
 use crate::browser::open_browser;
 use crate::config::{default_api_url, load_credentials, Credentials};
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 pub async fn run(args: crate::LoginArgs) -> Result<()> {
-    let device = args.device || crate::remote::detect_ssh_session().is_some();
+    let device = args.device || system::ssh_session::detect_ssh_session().is_some();
     let command = if args.alphaxiv {
         "orx login --alphaxiv"
     } else {

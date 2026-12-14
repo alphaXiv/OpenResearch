@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 struct GateEnv {
     up_port: u16,
@@ -52,7 +52,7 @@ pub(crate) fn approve_tool() -> Value {
 
 pub async fn run() -> Result<()> {
     let env = GateEnv::from_env()?;
-    let http = crate::net::loopback_client()
+    let http = system::net::loopback_client()
         .connect_timeout(std::time::Duration::from_secs(3))
         .build()
         .map_err(|e| anyhow!("http client: {e}"))?;
@@ -330,13 +330,13 @@ async fn background_stop(payload: &Value) -> Value {
         let news = inbox
             .as_deref()
             .is_some_and(|dir| read_inbox(dir).is_ok_and(|inbox| inbox.unread));
-        if news || timer_due.is_some_and(|due| crate::store::now_ms() >= due) {
+        if news || timer_due.is_some_and(|due| system::now_ms() >= due) {
             return json!({"decision": "continue", "reason": "[orx] Background work you started has reported back. Continue the request; end your turn once it is complete."});
         }
-        if started.elapsed() >= crate::config::paced(STOP_HOLD_LIMIT) {
+        if started.elapsed() >= system::config::paced(STOP_HOLD_LIMIT) {
             return json!({"decision": "continue", "reason": "[orx] Work you started in the background is still running. Continue with anything else the request needs, or end your turn to keep waiting for it."});
         }
-        tokio::time::sleep(crate::config::paced(std::time::Duration::from_secs(1))).await;
+        tokio::time::sleep(system::config::paced(std::time::Duration::from_secs(1))).await;
     }
 }
 

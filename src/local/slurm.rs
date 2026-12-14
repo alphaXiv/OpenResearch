@@ -1,7 +1,7 @@
-use crate::error::{anyhow, Result};
 use crate::jobs::{slurm, BackendDescriptor};
 use crate::store::LaunchSpec;
 use std::collections::BTreeMap;
+use system::error::{anyhow, Result};
 
 pub fn requested_resources(backend: &BackendDescriptor) -> Option<String> {
     if backend.cpus_per_task.is_none() && backend.mem.is_none() {
@@ -50,7 +50,7 @@ pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec
     settings.partition = own.partition.or(settings.partition);
     settings.qos = own.qos.or(settings.qos);
     if let Some(root) = &settings.remote_root {
-        crate::jobs::ssh::validate_remote_root(root)?;
+        system::settings::validate_remote_root(root)?;
     }
     let host = args
         .host

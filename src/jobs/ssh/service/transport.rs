@@ -11,7 +11,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch, Mutex, Semaphore};
 
 use super::{state, wire};
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 type Pending = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>;
 
@@ -40,7 +40,7 @@ impl Session {
             while !*finished.borrow_and_update() {
                 finished.changed().await?;
             }
-            Ok::<_, crate::error::Error>(())
+            Ok::<_, system::error::Error>(())
         })
         .await??;
         Ok(())
@@ -96,7 +96,7 @@ impl Session {
 
 pub(super) async fn connect(resolved: &state::Resolved) -> Result<Arc<Session>> {
     state::validate_configuration(resolved).await?;
-    let mut command = crate::process::tokio_command("ssh");
+    let mut command = system::process::tokio_command("ssh");
     command.env("ORX_SSH_PROBE", "1");
     if let Some(agent) = &resolved.target.auth_agent {
         command.env("SSH_AUTH_SOCK", agent);
@@ -195,7 +195,7 @@ pub(super) async fn connect(resolved: &state::Resolved) -> Result<Arc<Session>> 
         if hello["version"] != 1 {
             return Err(anyhow!("Unsupported SSH helper protocol"));
         }
-        Ok::<_, crate::error::Error>(())
+        Ok::<_, system::error::Error>(())
     })
     .await;
     if !matches!(handshake, Ok(Ok(()))) {

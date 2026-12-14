@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::{sh_quote, ssh_run, SshTarget};
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -19,20 +19,6 @@ struct Inspection {
     id: String,
     status: String,
     started_at: String,
-}
-
-pub fn validate_reference(reference: &str) -> Result<()> {
-    if reference.is_empty()
-        || !reference.starts_with(|c: char| c.is_ascii_alphanumeric())
-        || !reference
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
-    {
-        return Err(anyhow!(
-            "Container must be a Docker name or ID (letters, numbers, '.', '_' or '-')."
-        ));
-    }
-    Ok(())
 }
 
 async fn inspection(target: &SshTarget, reference: &str) -> Result<Option<Inspection>> {
@@ -70,7 +56,7 @@ async fn inspection(target: &SshTarget, reference: &str) -> Result<Option<Inspec
 }
 
 pub async fn resolve(target: &SshTarget, reference: &str) -> Result<ContainerRun> {
-    validate_reference(reference)?;
+    system::settings::validate_container_reference(reference)?;
     let found = inspection(target, reference)
         .await?
         .ok_or_else(|| anyhow!("Container '{reference}' does not exist on {}.", target.dest))?;

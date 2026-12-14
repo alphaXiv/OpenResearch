@@ -10,9 +10,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{ApiError, ApiResult};
 use crate::engine::handle::Handle;
-use crate::error::{anyhow, Result};
 use crate::jobs::ssh::{ssh_run, SshTarget};
-use crate::store::{now_ms, Store};
+use crate::store::Store;
+use system::error::{anyhow, Result};
+use system::now_ms;
 
 const CACHE_TTL: Duration = Duration::from_secs(4);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(20);
@@ -423,7 +424,7 @@ fn prometheus_labels(raw: &str) -> HashMap<String, String> {
 }
 
 async fn kubectl(context: Option<&str>, args: &[&str]) -> std::result::Result<String, String> {
-    let mut cmd = crate::process::tokio_command("kubectl");
+    let mut cmd = system::process::tokio_command("kubectl");
     if let Some(context) = context {
         cmd.arg("--context").arg(context);
     }
@@ -498,14 +499,14 @@ async fn hosts(runs: &[LiveRun], report: &mut GpuReport) {
 async fn this_computer(runs: &[LiveRun], report: &mut GpuReport) {
     let ours: HashSet<&str> = runs.iter().map(|run| run.id.as_str()).collect();
     let mut cmd = if cfg!(windows) {
-        let mut cmd = crate::process::tokio_command("nvidia-smi");
+        let mut cmd = system::process::tokio_command("nvidia-smi");
         cmd.args([
             "--query-gpu=index,uuid,name,utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw",
             "--format=csv,noheader,nounits",
         ]);
         cmd
     } else {
-        let mut cmd = crate::process::tokio_command("sh");
+        let mut cmd = system::process::tokio_command("sh");
         cmd.arg("-c").arg(NVIDIA_SCRIPT);
         cmd
     };
@@ -522,7 +523,7 @@ async fn this_computer(runs: &[LiveRun], report: &mut GpuReport) {
         Ok(Ok(out)) => {
             let out = String::from_utf8_lossy(&out.stdout);
             let (name, gpus) = if cfg!(windows) {
-                let name = crate::local::shell_env::var("COMPUTERNAME")
+                let name = system::shell_env::var("COMPUTERNAME")
                     .map(|name| name.to_string_lossy().into_owned())
                     .unwrap_or_default();
                 (name, out.as_ref())

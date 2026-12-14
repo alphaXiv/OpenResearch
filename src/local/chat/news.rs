@@ -10,8 +10,8 @@ use super::{
     stored_to_wire, ChatHost, OrxDisplay, OrxKind, OrxSource, TurnGuard, TurnState, TurnSubmission,
     ORX_MESSAGE_PREFIX,
 };
-use crate::error::Result;
 use crate::store::{ReadyChatSubscription, Store, ToldEvent};
+use system::error::Result;
 
 const USER_PREVIEW_CHARS: usize = 300;
 

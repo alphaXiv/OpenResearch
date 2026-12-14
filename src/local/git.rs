@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 #[cfg(unix)]
 use std::os::unix::{ffi::OsStrExt, process::CommandExt};
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 pub const GITHUB_REMOTE: &str = "github";
 pub const INITIAL_SNAPSHOT_MAX_FILE_BYTES: u64 = 50 * 1024 * 1024;
@@ -42,7 +42,7 @@ impl RepositoryState {
 }
 
 pub fn clones_root() -> PathBuf {
-    crate::store::data_dir().join("repos")
+    system::data_dir::data_dir().join("repos")
 }
 
 pub fn clone_path(owner: &str, repo: &str) -> PathBuf {
@@ -50,12 +50,12 @@ pub fn clone_path(owner: &str, repo: &str) -> PathBuf {
 }
 
 pub(crate) fn cache_root() -> PathBuf {
-    crate::local::shell_env::var("ORX_CACHE_DIR")
+    system::shell_env::var("ORX_CACHE_DIR")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
         .or_else(crate::config::settings_cache_dir)
         .unwrap_or_else(|| {
-            crate::config::home_dir()
+            system::config::home_dir()
                 .unwrap_or_else(|| PathBuf::from("."))
                 .join(".cache")
                 .join("openresearch")
@@ -63,7 +63,9 @@ pub(crate) fn cache_root() -> PathBuf {
 }
 
 pub fn worktrees_root(project_id: &str) -> PathBuf {
-    crate::store::data_dir().join("worktrees").join(project_id)
+    system::data_dir::data_dir()
+        .join("worktrees")
+        .join(project_id)
 }
 
 pub fn session_worktree_path(project_id: &str, session_id: &str) -> PathBuf {
@@ -71,7 +73,7 @@ pub fn session_worktree_path(project_id: &str, session_id: &str) -> PathBuf {
 }
 
 fn legacy_worktrees_root(owner: &str, repo: &str) -> PathBuf {
-    crate::store::data_dir()
+    system::data_dir::data_dir()
         .join("worktrees")
         .join(owner)
         .join(repo)
@@ -150,7 +152,7 @@ fn long_paths() -> &'static [&'static str] {
 
 #[cfg(not(windows))]
 pub fn git_command() -> Command {
-    let mut command = crate::process::command("git");
+    let mut command = system::process::command("git");
     command.stdin(Stdio::null());
     command
 }
@@ -158,7 +160,7 @@ pub fn git_command() -> Command {
 #[cfg(windows)]
 pub fn git_command() -> Command {
     use std::os::windows::process::CommandExt;
-    let mut command = crate::process::command("git");
+    let mut command = system::process::command("git");
     command.stdin(Stdio::null());
     command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
     command
@@ -232,7 +234,7 @@ pub fn repository_state(path: &Path) -> RepositoryState {
 }
 
 pub fn is_repository_root(path: &Path) -> bool {
-    match (repository_root(path), crate::paths::canonicalize(path)) {
+    match (repository_root(path), system::paths::canonicalize(path)) {
         (Ok(root), Ok(path)) => root == path,
         _ => false,
     }
@@ -241,7 +243,7 @@ pub fn is_repository_root(path: &Path) -> bool {
 pub fn own_repository_state(path: &Path) -> RepositoryState {
     let state = repository_state(path);
     if matches!(
-        (repository_root(path), crate::paths::canonicalize(path)),
+        (repository_root(path), system::paths::canonicalize(path)),
         (Ok(root), Ok(path)) if root != path
     ) {
         return RepositoryState::NotRepository;
@@ -251,7 +253,7 @@ pub fn own_repository_state(path: &Path) -> RepositoryState {
 
 pub fn repository_root(path: &Path) -> Result<PathBuf> {
     let root = git(Some(path), &["rev-parse", "--show-toplevel"])?;
-    crate::paths::canonicalize(root).map_err(Into::into)
+    system::paths::canonicalize(root).map_err(Into::into)
 }
 
 pub fn common_git_dir(path: &Path) -> Result<PathBuf> {
@@ -262,7 +264,7 @@ pub fn common_git_dir(path: &Path) -> Result<PathBuf> {
     } else {
         path.join(value)
     };
-    crate::paths::canonicalize(resolved).map_err(Into::into)
+    system::paths::canonicalize(resolved).map_err(Into::into)
 }
 
 pub(crate) struct TemporaryDirectory(PathBuf);
@@ -293,7 +295,7 @@ fn repository_git_dir(path: &Path) -> Result<PathBuf> {
     } else {
         path.join(value)
     };
-    crate::paths::canonicalize(resolved).map_err(Into::into)
+    system::paths::canonicalize(resolved).map_err(Into::into)
 }
 
 fn git_context_bytes(
@@ -489,49 +491,7 @@ fn file_backup(path: &Path) -> Result<FileBackup> {
 }
 
 pub(super) fn atomic_write(path: &Path, contents: &[u8]) -> Result<()> {
-    atomic_write_with_mode(path, contents, None)
-}
-
-pub(crate) fn atomic_write_with_mode(
-    path: &Path,
-    contents: &[u8],
-    mode: Option<u32>,
-) -> Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| anyhow!("{} has no parent directory", path.display()))?;
-    let temporary = parent.join(format!(".openresearch-{}.tmp", uuid::Uuid::new_v4()));
-    let result = (|| -> Result<()> {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        if let Some(mode) = mode {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(mode);
-        }
-        #[cfg(not(unix))]
-        let _ = mode;
-        let mut file = options.open(&temporary)?;
-        file.write_all(contents)?;
-        file.sync_all()?;
-        if mode.is_none() {
-            if let Ok(metadata) = std::fs::metadata(path) {
-                std::fs::set_permissions(&temporary, metadata.permissions())?;
-            }
-        }
-        if std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_symlink()) {
-            return Err(anyhow!(
-                "Refusing to replace the symlink at {}.",
-                path.display()
-            ));
-        }
-        std::fs::rename(&temporary, path)?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(temporary);
-    }
-    result
+    system::atomic_write_with_mode(path, contents, None)
 }
 
 fn restore_file(path: &Path, backup: &FileBackup) -> Result<()> {
@@ -809,7 +769,7 @@ fn initialize(path: &Path, state: RepositoryState) -> Result<()> {
     let root = if state == RepositoryState::Unborn {
         repository_root(path)?
     } else {
-        crate::paths::canonicalize(path)?
+        system::paths::canonicalize(path)?
     };
     let snapshot = prepare_initial_snapshot(&root)?;
 
@@ -1333,7 +1293,7 @@ fn ensure_worktree_from(
     } else {
         None
     };
-    let stamp = crate::store::now_ms().to_string();
+    let stamp = system::now_ms().to_string();
     let stray = if restore_lost {
         set_aside_stray_dir(&dir, &stamp)?
     } else {
@@ -1413,7 +1373,7 @@ fn settle_stray_dir(dir: &Path, stray: &Path, stamp: &str, restored: bool) {
 fn lost_worktree_head(repo: &Path, dir: &Path) -> Option<String> {
     let canonical_dir = dir
         .parent()
-        .and_then(|parent| crate::paths::canonicalize(parent).ok())
+        .and_then(|parent| system::paths::canonicalize(parent).ok())
         .zip(dir.file_name())
         .map(|(parent, name)| parent.join(name));
     let list = git(Some(repo), &["worktree", "list", "--porcelain"]).ok()?;
@@ -1624,8 +1584,8 @@ pub(crate) const NULL_DEVICE: &str = "NUL";
 pub(crate) fn empty_config_file() -> PathBuf {
     static PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     PATH.get_or_init(|| {
-        let path = crate::config::config_dir().join("empty.gitconfig");
-        let _ = std::fs::create_dir_all(crate::config::config_dir());
+        let path = system::config::config_dir().join("empty.gitconfig");
+        let _ = std::fs::create_dir_all(system::config::config_dir());
         let _ = std::fs::OpenOptions::new()
             .write(true)
             .create(true)
@@ -1815,8 +1775,8 @@ pub fn spawn_branch_publication(
     owner: &str,
     repo: &str,
 ) -> Result<()> {
-    let executable = crate::paths::spawnable_exe()?;
-    let mut command = crate::process::command(executable);
+    let executable = system::paths::spawnable_exe()?;
+    let mut command = system::process::command(executable);
     command
         .arg("publish-branch")
         .arg(repo_path)

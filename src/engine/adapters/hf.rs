@@ -1,6 +1,6 @@
 use super::api::{self, Api};
 use crate::engine::*;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 use crate::jobs::huggingface as hf;
 use crate::local::trackio;
 use async_trait::async_trait;
@@ -135,7 +135,7 @@ impl Api for HfAccount {
     ) -> Result<bool> {
         let token = hf::resolve_token()?;
         let id = self.id(run)?;
-        let idle = crate::config::paced(api::STREAM_IDLE);
+        let idle = system::config::paced(api::STREAM_IDLE);
         let mut received = 0;
         let outcome = {
             let mut counted = |bytes: &[u8], resume: &hf::LogResume| {

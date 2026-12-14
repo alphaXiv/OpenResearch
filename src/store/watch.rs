@@ -3,7 +3,6 @@ use super::schema::{
     chat_sessions, runs, ui_state, watch_auth_refusals, watch_counts, watch_look_runs, watch_looks,
 };
 use super::{NewFlag, Raise, Store};
-use crate::error::{anyhow, Result};
 use crate::local::harness::OneShotUsage;
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Nullable, Text};
@@ -11,6 +10,7 @@ use diesel::sqlite::Sqlite;
 use diesel::OptionalExtension;
 use serde_json::Value;
 use std::collections::BTreeSet;
+use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, PartialEq, Queryable, Selectable)]
 #[diesel(table_name = watch_looks, check_for_backend(Sqlite))]

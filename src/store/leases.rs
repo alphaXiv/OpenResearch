@@ -3,9 +3,10 @@ use std::path::PathBuf;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use super::data_dir::data_dir_move_lock_path;
-use super::{open_lifecycle_lock_at, Store};
-use crate::error::{anyhow, Result};
+use super::Store;
+use system::data_dir::data_dir_move_lock_path;
+use system::data_dir::open_lifecycle_lock_at;
+use system::error::{anyhow, Result};
 
 pub(crate) const CHAT_TURN_LEASE_TTL: Duration = Duration::from_secs(60);
 const CHAT_SUBSCRIPTION_CLAIM_TTL: Duration = Duration::from_secs(60);
@@ -25,7 +26,7 @@ struct Leases {
 static LEASES: LazyLock<Mutex<HashMap<PathBuf, Leases>>> = LazyLock::new(Mutex::default);
 
 fn expired(lease: &Lease, ttl: Duration) -> bool {
-    lease.heartbeat.elapsed() > crate::config::paced(ttl)
+    lease.heartbeat.elapsed() > system::config::paced(ttl)
 }
 
 fn expire_turn_leases(leases: &mut Leases, held: &[String]) {
@@ -149,7 +150,7 @@ impl Store {
         self.leases(|leases| leases.data_dir_move.is_some())
     }
 
-    pub(super) fn hold_off_data_dir_move(&self) -> Result<Option<crate::file_lock::FileLock>> {
+    pub(super) fn hold_off_data_dir_move(&self) -> Result<Option<system::file_lock::FileLock>> {
         if self.data_dir_move_claimed()? {
             return Ok(None);
         }
@@ -159,7 +160,7 @@ impl Store {
             Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
             Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
         }
-        let hold = crate::file_lock::FileLock::new(hold);
+        let hold = system::file_lock::FileLock::new(hold);
         Ok((!self.data_dir_move_lease_exists()?).then_some(hold))
     }
 

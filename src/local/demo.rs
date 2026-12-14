@@ -4,8 +4,9 @@ use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::error::{anyhow, Context, Result};
-use crate::store::{now_ms, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use crate::store::{Store, StoredChatMessage, StoredChatSession, StoredRun};
+use system::error::{anyhow, Context, Result};
+use system::now_ms;
 
 use super::chat::{WirePart, WireToolState};
 use super::model::{LocalExperiment, LocalProject};
@@ -194,7 +195,7 @@ pub struct DemoCompletion {
 
 pub fn complete_onboarding(selection: DemoSelection) -> Result<DemoCompletion> {
     let store = Store::open()?;
-    let data_root = crate::store::data_dir();
+    let data_root = system::data_dir::data_dir();
     let repo = super::git::clone_path(OWNER, REPO);
     seed_at(&store, &data_root, &repo, selection)
 }
@@ -248,7 +249,7 @@ fn prewarm_repository(repo: &Path, bare: &Path) -> Result<()> {
 }
 
 fn demo_bare_path() -> PathBuf {
-    demo_bare_path_in(&crate::store::data_dir())
+    demo_bare_path_in(&system::data_dir::data_dir())
 }
 
 fn demo_bare_path_in(data_root: &std::path::Path) -> PathBuf {
@@ -325,9 +326,9 @@ fn repair_installed_origin_at(data_root: &Path, repo: &Path) -> Result<()> {
 
 fn same_path(stored: &str, path: &Path) -> bool {
     Path::new(stored) == path
-        || crate::paths::canonicalize(stored)
+        || system::paths::canonicalize(stored)
             .ok()
-            .zip(crate::paths::canonicalize(path).ok())
+            .zip(system::paths::canonicalize(path).ok())
             .is_some_and(|(left, right)| left == right)
 }
 

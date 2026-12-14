@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 pub(crate) const UA: &str = concat!("orx/", env!("CARGO_PKG_VERSION"));
 pub const SHALLOW_CLONE_THRESHOLD_KB: u64 = 250 * 1024;
@@ -33,7 +33,7 @@ pub async fn status() -> Status {
 }
 
 async fn gh(args: &[&str], timeout: Duration) -> Result<String> {
-    let mut command = crate::process::tokio_command("gh");
+    let mut command = system::process::tokio_command("gh");
     command
         .args(args)
         .env("GH_HOST", "github.com")
@@ -147,7 +147,7 @@ pub async fn available_project_repo_name(repo: &str) -> Result<String> {
 
 pub async fn public_repo_size_kb(url: &str) -> Option<u64> {
     let (owner, repo) = super::git::github_repository(url)?;
-    let client = crate::net::remote_client()
+    let client = system::net::remote_client()
         .timeout(Duration::from_secs(10))
         .build()
         .ok()?;
@@ -236,9 +236,9 @@ fn repository_name_exists(error: &str) -> bool {
 }
 
 fn repository_creation_error(
-    error: crate::error::Error,
+    error: system::error::Error,
     organization: Option<&str>,
-) -> crate::error::Error {
+) -> system::error::Error {
     let detail = error.to_string();
     let lower = detail.to_ascii_lowercase();
     if lower.contains("timed out") || lower.contains("could not run github cli") {

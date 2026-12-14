@@ -8,7 +8,7 @@ use serde_json::Value;
 use super::rows::Lossy;
 use super::schema::runs;
 use super::{Cost, LaunchSpec, Store, TokenUsage};
-use crate::error::Result;
+use system::error::Result;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex, Notify};
 
-use crate::error::{anyhow, Result};
 use crate::keep::{self, KeptHandle, KeptLines, KeptStdin};
 use crate::local::agent_lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::local::harness::claude::{
@@ -18,6 +17,7 @@ use crate::local::harness::claude::{
 };
 use crate::local::harness::{HarnessAuthState, PermissionMode, SetupFailure};
 use crate::local::native_store::NativeStore;
+use system::error::{anyhow, Result};
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 const TERMINATION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -195,7 +195,7 @@ impl TurnSlot {
         if self.background.is_empty() {
             self.background_since = None;
         } else if was_empty {
-            self.background_since = Some(crate::store::now_ms());
+            self.background_since = Some(system::now_ms());
         }
         changed
     }
@@ -372,9 +372,7 @@ impl ClaudeClient {
             .ok_or_else(|| anyhow!("Claude Code's keeper has no output"))?
             .lines();
         let now = Instant::now();
-        let age = crate::store::now_ms()
-            .saturating_sub(record.started_at_ms)
-            .max(0) as u64;
+        let age = system::now_ms().saturating_sub(record.started_at_ms).max(0) as u64;
         let mut turn = TurnSlot::new(now, resume_at.unwrap_or(keeper.start()));
         turn.background = record.background;
         if let Some(offset) = resume_at {
@@ -923,7 +921,7 @@ async fn spawn_client(
     check_full_access(spec.config.permission_mode)?;
     let access = full_access();
 
-    let mut cmd = crate::process::tokio_command(&bin);
+    let mut cmd = system::process::tokio_command(&bin);
     cmd.args([
         "--print",
         "--input-format",
@@ -1049,7 +1047,7 @@ async fn spawn_client(
         gate: gate.map(|(_, token)| token),
         auth: AuthIdentity::of(auth),
         generation: 0,
-        started_at_ms: crate::store::now_ms(),
+        started_at_ms: system::now_ms(),
         background: BTreeMap::new(),
         invocation_model,
         skills: spec.skills,
@@ -1057,7 +1055,7 @@ async fn spawn_client(
     let kept = keep::spawn(keep::Keep {
         command: cmd.as_std(),
         io: keep::Io::Pipes {
-            stderr: Some(crate::store::data_dir().join("agent-claude.log")),
+            stderr: Some(system::data_dir::data_dir().join("agent-claude.log")),
         },
         retain: keep::LOSSLESS,
         owner: record.owner(&spec.session_id),

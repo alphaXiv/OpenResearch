@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::error::{anyhow, Context, Result};
 use crate::local::native_store::{self, NativeStore};
+use system::error::{anyhow, Context, Result};
 
 const PROBE_BYTES: u64 = 16 * 1024;
 
@@ -266,7 +266,7 @@ fn iso_ms(timestamp: Option<&Value>) -> i64 {
     timestamp
         .and_then(Value::as_str)
         .and_then(parse_iso_ms)
-        .unwrap_or_else(crate::store::now_ms)
+        .unwrap_or_else(system::now_ms)
 }
 
 pub(crate) fn parse_iso_ms(stamp: &str) -> Option<i64> {

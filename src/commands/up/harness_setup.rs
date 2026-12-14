@@ -10,8 +10,8 @@ use serde_json::{json, Value};
 
 use super::{bad_request, AppState};
 use crate::local::harness::managed;
-use crate::store::human_bytes;
 use crate::telemetry::harness::{InstallStep, SetupAttempt, MANAGED_INSTALL, MANAGED_LOOKUP};
+use system::data_dir::human_bytes;
 
 mod sign_in;
 pub(super) use sign_in::SignInPage;
@@ -563,7 +563,7 @@ async fn managed_setup(
     }
 }
 
-fn install_failure(step: &'static str, error: crate::error::Error) -> CommandFailure {
+fn install_failure(step: &'static str, error: system::error::Error) -> CommandFailure {
     let message = format!("{error:#}");
     CommandFailure {
         exit_code: 1,
@@ -577,7 +577,7 @@ async fn install_with_progress(
     harness: &str,
     release: &managed::Release,
     opencode_host: Option<&crate::local::opencode::AgentHost>,
-) -> Option<crate::error::Result<std::path::PathBuf>> {
+) -> Option<system::error::Result<std::path::PathBuf>> {
     let name = crate::local::harness::chat_harness(harness)
         .map_or_else(|| harness.to_string(), |h| h.name().to_string());
     let source = managed::source(harness).unwrap_or_default();
@@ -631,8 +631,8 @@ async fn install_with_progress(
 async fn wait_for_installations(
     socket: &mut WebSocket,
     attempt: &SetupAttempt,
-) -> Result<crate::file_lock::FileLock, String> {
-    let lock_failed = |error: crate::error::Error| {
+) -> Result<system::file_lock::FileLock, String> {
+    let lock_failed = |error: system::error::Error| {
         let message = format!("{error:#}");
         attempt.record(
             "failed",
@@ -662,7 +662,7 @@ async fn wait_for_installations(
     }
     loop {
         tokio::select! {
-            _ = tokio::time::sleep(crate::config::paced(std::time::Duration::from_millis(250))) => {
+            _ = tokio::time::sleep(system::config::paced(std::time::Duration::from_millis(250))) => {
                 if let Some(lock) = managed::try_lock_installations().map_err(lock_failed)? {
                     if write_queue(socket, false).await.is_err() {
                         return Err(disconnected());
@@ -706,7 +706,7 @@ const UPDATE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 
 pub(super) async fn keep_current(
     harness: &'static str,
     opencode_host: &crate::local::opencode::AgentHost,
-) -> crate::error::Result<bool> {
+) -> system::error::Result<bool> {
     let _setup = managed::lock_installations()?;
     if !matches!(harness, "claude-code" | "codex" | "opencode")
         && managed::installed(harness).is_none()
@@ -741,7 +741,7 @@ pub(super) async fn keep_current(
             .contains(&(harness, release.version.clone()));
         if !attempted && runs_own_updater(harness, version) {
             let (_, args) = update_command(harness).expect("the selected agent has an updater");
-            let mut command = crate::process::tokio_command(bin);
+            let mut command = system::process::tokio_command(bin);
             command
                 .args(args)
                 .stdin(std::process::Stdio::null())
@@ -818,7 +818,7 @@ enum SetupBlock {
     NoDetection,
     NotInstalled,
     NoPath,
-    Profile(crate::error::Error),
+    Profile(system::error::Error),
 }
 
 impl SetupBlock {

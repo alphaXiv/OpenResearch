@@ -6,10 +6,11 @@ use super::{
     attachment_path, attachments_dir, stored_to_wire, MessagePhase, OrxKind, OrxSource, WirePart,
     WirePrompt, ORX_MESSAGE_PREFIX,
 };
-use crate::error::{anyhow, Result};
 use crate::local::harness::{self, PermissionMode};
 use crate::local::model_routes::Route;
-use crate::store::{now_ms, Store, StoredChatMessage, StoredChatSession};
+use crate::store::{Store, StoredChatMessage, StoredChatSession};
+use system::error::{anyhow, Result};
+use system::now_ms;
 
 const ANSWER_INLINE_BYTES: usize = 16 * 1024;
 
@@ -39,7 +40,7 @@ pub struct McpServer {
 }
 
 pub fn mcp_server(session_id: &str, up_port: u16) -> Result<McpServer> {
-    let command = crate::paths::spawnable_exe()
+    let command = system::paths::spawnable_exe()
         .map_err(|e| anyhow!("cannot resolve the orx binary for its MCP server: {e}"))?;
     Ok(McpServer {
         command: command.to_string_lossy().into_owned(),
@@ -54,7 +55,7 @@ pub fn mcp_server(session_id: &str, up_port: u16) -> Result<McpServer> {
 
 pub fn delegate_prompt_cache_ttl() -> Option<String> {
     let var = |key: &str| {
-        crate::local::shell_env::var(key)
+        system::shell_env::var(key)
             .map(|value| value.to_string_lossy().into_owned())
             .or_else(|| {
                 crate::config::list_synced_env()

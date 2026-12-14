@@ -4,12 +4,11 @@ use serde::{Deserialize, Serialize};
 
 use super::chats::TOP_LEVEL_CHATS;
 use super::rows::Lossy;
-use super::{
-    now_ms, schema, Store, StoredAgentSelection, StoredChatMessage, StoredChatSession, StoredRun,
-};
-use crate::error::{anyhow, Context, Result};
+use super::{schema, Store, StoredAgentSelection, StoredChatMessage, StoredChatSession, StoredRun};
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::workspace_state::WorkspaceState;
+use system::error::{anyhow, Context, Result};
+use system::now_ms;
 
 #[derive(Debug, Clone, QueryableByName)]
 pub struct ProjectActivitySummary {

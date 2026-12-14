@@ -9,8 +9,9 @@ use super::schema::{
     chat_sessions, chat_turns, swarm_members, swarm_mentions, swarm_posts,
     swarm_question_subscribers, swarm_questions, swarm_run_posts, swarms,
 };
-use super::{now_ms, Cost, Store};
-use crate::error::{Context, Result};
+use super::{Cost, Store};
+use system::error::{Context, Result};
+use system::now_ms;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -962,10 +963,10 @@ impl Store {
         let checkin_paused = match swarm {
             Some((status, paused)) if status == "running" => paused,
             Some((status, _)) => {
-                crate::error::bail!("Cannot queue a swarm question while this swarm is {status}.");
+                system::error::bail!("Cannot queue a swarm question while this swarm is {status}.");
             }
             None => {
-                crate::error::bail!("Swarm was not found.");
+                system::error::bail!("Swarm was not found.");
             }
         };
         let audience = if question.asker_kind == "member" && !checkin_paused {
@@ -1269,20 +1270,20 @@ impl Store {
         let now = now_ms();
         let tx = self.begin_immediate()?;
         let dup = self.question(swarm_id, duplicate_id)?.ok_or_else(|| {
-            crate::error::anyhow!("Question `{duplicate_id}` was not found in this swarm.")
+            system::error::anyhow!("Question `{duplicate_id}` was not found in this swarm.")
         })?;
         if dup.status != "open" {
-            crate::error::bail!("Question `{duplicate_id}` is already {}.", dup.status);
+            system::error::bail!("Question `{duplicate_id}` is already {}.", dup.status);
         }
         if let Some(member_id) = caller_member_id {
             if dup.asker_member_id.as_deref() != Some(member_id) {
-                crate::error::bail!(
+                system::error::bail!(
                     "Only the member who asked `{duplicate_id}` or the Director can dedupe it."
                 );
             }
         }
         let mut canonical = self.question(swarm_id, existing_id)?.ok_or_else(|| {
-            crate::error::anyhow!("Question `{existing_id}` was not found in this swarm.")
+            system::error::anyhow!("Question `{existing_id}` was not found in this swarm.")
         })?;
         for _ in 0..8 {
             let Some(next_id) = canonical.merged_into_id.clone() else {
@@ -1294,10 +1295,10 @@ impl Store {
             }
         }
         if canonical.id == dup.id {
-            crate::error::bail!("Cannot merge a question into itself.");
+            system::error::bail!("Cannot merge a question into itself.");
         }
         if canonical.status == "dismissed" {
-            crate::error::bail!("Existing question `{}` was dismissed.", canonical.id);
+            system::error::bail!("Existing question `{}` was dismissed.", canonical.id);
         }
 
         let dup_subs: Vec<String> = swarm_question_subscribers::table

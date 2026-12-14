@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::error::{anyhow, Result};
 use crate::local::agent_skills::SkillSet;
 use crate::local::harness::registry;
+use system::error::{anyhow, Result};
 
 const MAX_FILES: usize = 500;
 const MAX_TOTAL_BYTES: u64 = 20 * 1024 * 1024;
@@ -24,7 +24,7 @@ pub struct UserSkill {
 }
 
 fn root() -> PathBuf {
-    let root = crate::store::data_dir().join("user-skills");
+    let root = system::data_dir::data_dir().join("user-skills");
     migrate_project_scoped(&root);
     root
 }
@@ -437,7 +437,7 @@ fn discover_mirrored() -> (Vec<Mirrored>, Vec<SkillDiscovery>) {
         let mut seen = HashSet::new();
         for (origin, dir, plugin) in roots {
             if !plugin
-                && !seen.insert(crate::paths::canonicalize(&dir).unwrap_or_else(|_| dir.clone()))
+                && !seen.insert(system::paths::canonicalize(&dir).unwrap_or_else(|_| dir.clone()))
             {
                 continue;
             }

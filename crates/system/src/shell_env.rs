@@ -40,7 +40,7 @@ pub fn search_path() -> Option<OsString> {
         .collect();
     let added = registry_path()
         .into_iter()
-        .chain(super::portable_git::cmd_dir())
+        .chain(portable_git_cmd_dir())
         .filter(|dir| dir.is_absolute());
     for dir in added {
         let key = path_key(&dir);
@@ -81,7 +81,7 @@ fn registry_path() -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-pub(crate) fn registry_string(
+pub fn registry_string(
     root: windows_sys::Win32::System::Registry::HKEY,
     key: &str,
     value: &str,
@@ -301,7 +301,7 @@ pub fn restore_host_gui_env(command: &mut std::process::Command) {
 /// Install the probe's answer; the first call wins. Deliberately not
 /// `env::set_var` — app mode enters inside an already-running tokio runtime,
 /// where mutating the process environment races every live thread.
-#[cfg(all(desktop_app, unix))]
+#[cfg(unix)]
 pub fn set(vars: HashMap<&'static str, OsString>) {
     let _ = OVERRIDE.set(vars);
 }
@@ -321,4 +321,15 @@ pub fn parse_probe(stdout: &str, marker: &str) -> Option<HashMap<&'static str, O
     std::env::split_paths(path)
         .any(|dir| dir.is_absolute())
         .then_some(vars)
+}
+
+#[cfg(windows)]
+pub fn portable_git_base() -> Option<PathBuf> {
+    crate::config::data_local_dir().map(|dir| dir.join("OpenResearch"))
+}
+
+#[cfg(windows)]
+pub fn portable_git_cmd_dir() -> Option<PathBuf> {
+    let dir = portable_git_base()?.join("PortableGit").join("cmd");
+    dir.join("git.exe").is_file().then_some(dir)
 }

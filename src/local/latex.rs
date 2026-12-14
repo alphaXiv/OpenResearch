@@ -3,8 +3,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::error::{anyhow, Result};
-use crate::local::shell_env::find;
+use system::error::{anyhow, Result};
+use system::shell_env::find;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Program {
@@ -221,9 +221,9 @@ fn run_bibliography(
     let search = format!(
         "{}{}",
         source_dir.to_string_lossy(),
-        crate::local::shell_env::PATH_LIST_SEPARATOR
+        system::shell_env::PATH_LIST_SEPARATOR
     );
-    let mut command = crate::process::command(tool);
+    let mut command = system::process::command(tool);
     command
         .arg(stem)
         .current_dir(outdir)
@@ -272,7 +272,7 @@ struct Run {
 }
 
 fn run_pass(binary: &str, dir: &Path, args: &[String]) -> Result<Run> {
-    let mut command = crate::process::command(binary);
+    let mut command = system::process::command(binary);
     command.args(args).current_dir(dir);
     run_command(command, binary)
 }

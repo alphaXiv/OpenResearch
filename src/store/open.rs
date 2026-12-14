@@ -12,9 +12,10 @@ use diesel::sql_types::{Bool, Text};
 use diesel::sqlite::Sqlite;
 use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
 
-use super::data_dir::require_owner;
-use super::{data_dir, import};
-use crate::error::{anyhow, bail, Context, Result};
+use super::import;
+use super::owner::require_owner;
+use system::data_dir::data_dir;
+use system::error::{anyhow, bail, Context, Result};
 
 pub(crate) const STORE_FILE: &str = "store.db";
 pub(crate) const IMPORTING_STORE_FILE: &str = "store.db.import";
@@ -59,7 +60,7 @@ impl Drop for Transaction<'_> {
     }
 }
 
-pub(crate) fn is_db_locked(error: &crate::error::Error) -> bool {
+pub(crate) fn is_db_locked(error: &system::error::Error) -> bool {
     error.chain().any(|cause| {
         matches!(
             cause.downcast_ref::<DieselError>(),
@@ -76,7 +77,7 @@ fn path_text(path: &Path) -> Result<&str> {
 }
 
 pub(super) fn read_only_uri(db: &Path) -> Result<String> {
-    let absolute = crate::paths::absolute(db)
+    let absolute = system::paths::absolute(db)
         .with_context(|| format!("Could not find the full path of {}", db.display()))?;
     let text = path_text(&absolute)?;
     #[cfg(windows)]
@@ -107,7 +108,7 @@ pub(super) fn connect(path: &Path) -> Result<SqliteConnection> {
     // WAL conversion can return SQLITE_BUSY without invoking SQLite's busy handler.
     while let Err(error) = conn.batch_execute("PRAGMA journal_mode = WAL") {
         let remaining = BUSY_TIMEOUT.saturating_sub(opened_at.elapsed());
-        let error = crate::error::Error::from(error);
+        let error = system::error::Error::from(error);
         if remaining.is_zero() || !is_db_locked(&error) {
             return Err(error).with_context(|| {
                 format!(
@@ -214,13 +215,13 @@ impl Store {
 
     pub fn open_at(dir: PathBuf) -> Result<Self> {
         require_owner()?;
-        crate::paths::create_dir_all(&dir)?;
+        system::paths::create_dir_all(&dir)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
         }
-        crate::paths::create_dir_all(&dir.join("run-logs"))?;
+        system::paths::create_dir_all(&dir.join("run-logs"))?;
         let db = dir.join(STORE_FILE);
         let mut migrated = MIGRATED.lock().map_err(|_| {
             anyhow!("internal: the store's migration guard was poisoned by a panic")

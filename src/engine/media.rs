@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::error::{anyhow, Context as _, Error, Result};
 use crate::local::files::{self, artifact_version};
 use crate::store::{Store, StoredRun};
+use system::error::{anyhow, Context as _, Error, Result};
 
 pub(super) const LAST: usize = 6;
 pub(super) const BLOCKS: usize = 4;

@@ -13,11 +13,11 @@ use super::options::{
 use super::{
     CompactCtx, CompactOutcome, Harness, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
 };
-use crate::error::{anyhow, Context, Result};
 use crate::local::acp::{host::Event, Definition};
 use crate::local::chat::{prepare_env, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt};
 use crate::local::opencode::ensure_playbook;
-use crate::local::shell_env::installs;
+use system::error::{anyhow, Context, Result};
+use system::shell_env::installs;
 
 const ERROR_MARKER: &str = "Agent execution terminated due to error.";
 const RETRY_NOTICE: &str = "Model produced invalid output.";
@@ -53,7 +53,7 @@ impl Antigravity {
                         info.authenticated = true;
                         info.auth_state = HarnessAuthState::Ready;
                         info.auth_method = Some("oauth");
-                        info.configured_model = crate::config::home_dir()
+                        info.configured_model = system::config::home_dir()
                             .and_then(|home| {
                                 super::detect::read_json(
                                     home.join(".gemini/antigravity-cli/settings.json"),
@@ -215,7 +215,7 @@ impl Harness for Antigravity {
 
     fn config_home(&self) -> Option<PathBuf> {
         Some(
-            crate::config::home_dir()?
+            system::config::home_dir()?
                 .join(".gemini")
                 .join("antigravity-cli"),
         )
@@ -246,7 +246,7 @@ fn permission_choice(prompt: &WirePrompt, approve: bool) -> Option<String> {
 }
 
 pub(crate) fn agy_candidates() -> Vec<PathBuf> {
-    let gemini = crate::config::home_dir().map(|home| home.join(".gemini"));
+    let gemini = system::config::home_dir().map(|home| home.join(".gemini"));
     let own = gemini
         .iter()
         .flat_map(|gemini| {
@@ -255,7 +255,7 @@ pub(crate) fn agy_candidates() -> Vec<PathBuf> {
                 gemini.join("antigravity-cli").join("bin"),
             ]
         })
-        .chain(crate::config::data_local_dir().map(|dir| dir.join("agy").join("bin")))
+        .chain(system::config::data_local_dir().map(|dir| dir.join("agy").join("bin")))
         .collect::<Vec<_>>();
     installs("agy", own)
         .into_iter()
@@ -272,7 +272,7 @@ pub(super) async fn find_agy_working() -> Option<(PathBuf, super::detect::BinPro
 }
 
 async fn agy_model_list(bin: &Path) -> Result<Vec<ModelInfo>> {
-    let mut cmd = crate::process::tokio_command(bin);
+    let mut cmd = system::process::tokio_command(bin);
     cmd.arg("models")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -328,15 +328,15 @@ fn parse_agy_model_list(text: &str) -> Vec<ModelInfo> {
 }
 
 pub(crate) fn log_path(session_id: &str) -> PathBuf {
-    crate::store::data_dir().join(format!("agent-antigravity-{session_id}.log"))
+    system::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.log"))
 }
 
 pub(crate) fn stop_error_path(session_id: &str) -> PathBuf {
-    crate::store::data_dir().join(format!("agent-antigravity-{session_id}.error.json"))
+    system::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.error.json"))
 }
 
 pub(crate) fn approvals_path(session_id: &str) -> PathBuf {
-    crate::store::data_dir().join(format!("agent-antigravity-{session_id}.approvals"))
+    system::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.approvals"))
 }
 
 fn read_stop_error(session_id: &str, conversation: &str) -> Option<String> {
@@ -459,7 +459,7 @@ async fn turn(ctx: &mut TurnCtx, log: &Path, logged: u64, prompted: &mut bool) -
     let started = if resuming {
         ctx.assistant.created_at
     } else {
-        crate::store::now_ms()
+        system::now_ms()
     };
     *prompted = true;
     let results = super::acp::prompt_session(ctx, &session).await?;
@@ -738,7 +738,7 @@ fn write_hooks(repo: &Path) -> Result<()> {
     let object = hooks
         .as_object_mut()
         .ok_or_else(|| anyhow!("Antigravity hooks must be an object"))?;
-    let exe = crate::paths::spawnable_exe()?;
+    let exe = system::paths::spawnable_exe()?;
     #[cfg(not(windows))]
     let command = format!(
         "{} antigravity-gate",

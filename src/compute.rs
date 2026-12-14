@@ -9,10 +9,10 @@ use async_trait::async_trait;
 use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
-use crate::error::{anyhow, Result};
 use crate::jobs::BackendDescriptor;
 use crate::local::model::{LocalExperiment, LocalProject};
 use crate::store::{LaunchSpec, Store, StoredRun};
+use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone)]
 pub struct SourceSnapshot {
@@ -31,7 +31,7 @@ impl SourceSnapshot {
     ) -> Result<Self> {
         let repo = Path::new(&project.repo_path);
         let revision = crate::local::git::local_head_sha(repo, &experiment.branch_name)?;
-        let dir = crate::store::data_dir().join("source-snapshots");
+        let dir = system::data_dir::data_dir().join("source-snapshots");
         prepare_snapshot_dir(&dir)?;
 
         let nonce = uuid::Uuid::new_v4();
@@ -84,7 +84,7 @@ impl SourceSnapshot {
         let path = if recorded_path.is_file() {
             recorded_path
         } else {
-            crate::store::data_dir()
+            system::data_dir::data_dir()
                 .join("source-snapshots")
                 .join(format!("{digest}.tar"))
         };
@@ -661,7 +661,7 @@ pub fn validate_run_args(args: &crate::ExpRunArgs) -> Result<()> {
         return Err(anyhow!("--container conflicts with --no-container."));
     }
     if let Some(reference) = &args.container {
-        crate::jobs::ssh::validate_container_reference(reference)?;
+        system::settings::validate_container_reference(reference)?;
     }
     if args.backend.as_deref() == Some("ssh") && (args.image.is_some() || args.flavor.is_some()) {
         return Err(anyhow!("SSH does not support --flavor or --image."));
@@ -810,7 +810,7 @@ where
         &experiment,
         project.run_command.as_deref(),
     )
-    .ok_or_else(|| anyhow!("{}", crate::invocation::no_run_command(&project.id)))?
+    .ok_or_else(|| anyhow!("{}", system::invocation::no_run_command(&project.id)))?
     .to_string();
     let source = backend.stage_source(&project, &experiment).await?.0;
     let run_id = uuid::Uuid::new_v4().to_string();
@@ -836,7 +836,7 @@ where
         .flatten()
         .map(|(_, payload)| payload);
 
-    let dir = crate::store::data_dir().join("submission-locks");
+    let dir = system::data_dir::data_dir().join("submission-locks");
     std::fs::create_dir_all(&dir)?;
     let file = std::fs::OpenOptions::new()
         .create(true)

@@ -5,11 +5,11 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use super::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
-use crate::error::{anyhow, Result};
 use crate::local::chat::ChatHost;
 use crate::local::harness::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
 use crate::local::model::LocalExperiment;
 use crate::store::{ChatReport, ReportOutcome, ReportTaken, Store, StoredChatSession};
+use system::error::{anyhow, Result};
 
 const CARD_PX: usize = 430;
 const ROW_PX: usize = 24;
@@ -141,7 +141,7 @@ pub(crate) fn report_json(store: &Store, chat: &str) -> Result<Value> {
 }
 
 pub(crate) fn picked_model(host: &ChatHost, store: &Store, chat: &str) -> Result<Value> {
-    store.chat_report_due(chat, None, crate::store::now_ms())?;
+    store.chat_report_due(chat, None, system::now_ms())?;
     wake().notify_one();
     emit(host, chat);
     report_json(store, chat)
@@ -155,7 +155,7 @@ fn emit(host: &ChatHost, chat: &str) {
 }
 
 pub(crate) fn after_turn(store: &Store, chat: &str) -> Result<()> {
-    store.chat_report_due_after_turn(chat, crate::store::now_ms())?;
+    store.chat_report_due_after_turn(chat, system::now_ms())?;
     wake().notify_one();
     Ok(())
 }
@@ -171,7 +171,7 @@ pub(crate) fn on_swarm_activity(
     if refusal(store, &chat)?.is_some() {
         return Ok(());
     }
-    let now = crate::store::now_ms();
+    let now = system::now_ms();
     match store.chat_report(root_session_id)? {
         None if store.ui_state()?.status_for_new_chats => {
             store.open_chat_report(root_session_id, now)?;
@@ -205,7 +205,7 @@ pub(crate) fn milestone(store: &Store, chat: &StoredChatSession, note: &str) -> 
             "The user turned the status report off for this chat.".into(),
         ));
     }
-    store.chat_report_due(&chat.id, Some(note), crate::store::now_ms())?;
+    store.chat_report_due(&chat.id, Some(note), system::now_ms())?;
     wake().notify_one();
     Ok(Milestone::Noted)
 }
@@ -234,7 +234,7 @@ pub(crate) fn retry(
         ));
     }
     store.clear_chat_report_error(&chat.id)?;
-    store.chat_report_due(&chat.id, None, crate::store::now_ms())?;
+    store.chat_report_due(&chat.id, None, system::now_ms())?;
     wake().notify_one();
     emit(host, &chat.id);
     report_json(store, &chat.id).map(Ok)
@@ -251,7 +251,7 @@ pub(crate) fn set_enabled(
             return Ok(Err(why));
         }
     }
-    store.set_chat_report_enabled(&chat.id, enabled, crate::store::now_ms())?;
+    store.set_chat_report_enabled(&chat.id, enabled, system::now_ms())?;
     wake().notify_one();
     emit(host, &chat.id);
     report_json(store, &chat.id).map(Ok)
@@ -288,7 +288,7 @@ pub(crate) async fn keep_reporting(
     host: Arc<ChatHost>,
     mut stop: tokio::sync::watch::Receiver<()>,
 ) {
-    let mut tick = tokio::time::interval(crate::config::paced(Duration::from_secs(5)));
+    let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
@@ -304,7 +304,7 @@ pub(crate) async fn keep_reporting(
 }
 
 async fn pass(host: &Arc<ChatHost>) -> Result<()> {
-    let now = crate::store::now_ms();
+    let now = system::now_ms();
     let mut ready = Vec::new();
     {
         let store = Store::open()?;
@@ -411,7 +411,7 @@ fn start(host: &Arc<ChatHost>, chat: &str, watching: Watching) {
                     "orx up: report: chat {chat}: {error:#}; trying again in {}",
                     crate::engine::monitor::short(wait)
                 );
-                held.insert(chat.clone(), (crate::store::now_ms() + wait, failures));
+                held.insert(chat.clone(), (system::now_ms() + wait, failures));
             }
         }
         drop(held);
@@ -460,7 +460,7 @@ async fn write(chat_id: &str, watching: &Watching) -> Result<()> {
                 return Ok(());
             }
             let taken = ReportTaken {
-                read_at: crate::store::now_ms(),
+                read_at: system::now_ms(),
                 last_note: report.notes.last().map(|(id, _)| *id),
                 due_at: report.due_at,
                 turn_due_at: turn_ready(&store, chat_id, &report)?,
@@ -472,7 +472,7 @@ async fn write(chat_id: &str, watching: &Watching) -> Result<()> {
         };
         let ended = update(chat_id, given, previous.as_deref(), selected).await?;
         let store = Store::open()?;
-        let now = crate::store::now_ms();
+        let now = system::now_ms();
         match ended {
             Ended::Written(body) => {
                 if !store.finish_chat_report(chat_id, ReportOutcome::Written(&body), taken, now)? {
@@ -906,7 +906,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
         milestones.push(field(&note, MAX_NOTE * 4));
     }
     Ok(json!({
-        "locale": crate::telemetry::dashboard_locale().unwrap_or_else(|| "en".into()),
+        "locale": system::settings::dashboard_locale().unwrap_or_else(|| "en".into()),
         "goal": goal,
         "report": report.body.as_deref().filter(|_| !report.read).map(|body| field(body, REPORT_BYTES)),
         "read": report.body.as_deref().filter(|_| report.read).map(|body| field(body, REPORT_BYTES)),

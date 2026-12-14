@@ -4,8 +4,8 @@ use super::{
     handle_of, phase_of, process, Backend, Engine, Fence, Handle, LaunchError, Phase, Recovery,
     RunIntent,
 };
-use crate::error::Result;
 use crate::store::{Contact, EngineRunState, SubmissionFence, SubmittingRun};
+use system::error::Result;
 
 fn end_attempt(
     attempt: u32,

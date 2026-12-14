@@ -23,17 +23,18 @@ use tokio::sync::{broadcast, mpsc};
 
 use crate::commands::remote_host::{DashboardLock, HostDescriptor, RemoteAuth};
 use crate::commands::up_remote::{self, RemoteSessionStatus};
-use crate::error::{anyhow, Context as _, Result};
 use crate::local;
 use crate::local::chat::ChatHost;
 use crate::local::opencode::AgentHost;
 use crate::store::{
-    is_terminal_status, now_ms, SshHostTest, Store, StoredAgentSelection, StoredChatSession,
-    StoredRun, UiStateChanges,
+    is_terminal_status, SshHostTest, Store, StoredAgentSelection, StoredChatSession, StoredRun,
+    UiStateChanges,
 };
 use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 use crate::{browser, UpArgs};
+use system::error::{anyhow, Context as _, Result};
+use system::now_ms;
 
 pub(crate) mod agent_tools;
 pub(crate) mod announcement;
@@ -161,7 +162,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let runtime = crate::engine::runtime::Runtime::new(
         engine.clone(),
         clock.clone(),
-        crate::store::data_dir(),
+        system::data_dir::data_dir(),
         Some(crate::config::ssh_config()),
     );
     let instance = uuid::Uuid::new_v4().to_string();
@@ -188,7 +189,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             stopping.clone(),
         ),
         chat.clone(),
-        crate::store::data_dir(),
+        system::data_dir::data_dir(),
     )?);
     api_v2::install(api.clone())?;
 
@@ -257,7 +258,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         let gate = state.data_dir_gate.clone();
         tokio::spawn(async move {
             let interval =
-                crate::config::paced(crate::store::CHAT_TURN_LEASE_TTL + Duration::from_secs(1));
+                system::config::paced(crate::store::CHAT_TURN_LEASE_TTL + Duration::from_secs(1));
             loop {
                 tokio::time::sleep(interval).await;
                 if moving.load(std::sync::atomic::Ordering::SeqCst) {
@@ -392,11 +393,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
             "orx up: serving your private network on port {actual_port}; it has no login, so anyone there can use it"
         );
     }
-    if let Some(session) = crate::remote::detect_ssh_session() {
+    if let Some(session) = system::ssh_session::detect_ssh_session() {
         eprint!("{}", session.instructions(actual_port));
     } else {
         eprintln!("orx up: dashboard on {url}");
-        if let Some(warning) = crate::local::bash::missing_toolchain() {
+        if let Some(warning) = system::bash::missing_toolchain() {
             eprintln!("orx up: warning: {warning}");
         }
         if !args.app_window && !persistent_host && std::io::stderr().is_terminal() {
@@ -426,7 +427,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
                     state.restart.notify_one();
                     return;
                 }
-                tokio::time::sleep(crate::config::paced(Duration::from_millis(100))).await;
+                tokio::time::sleep(system::config::paced(Duration::from_millis(100))).await;
             }
         });
     }
@@ -638,7 +639,7 @@ impl Lineage {
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
                 .map_err(|error| anyhow!("Could not restrict {}: {error}", dir.display()))?;
         }
-        crate::local::git::atomic_write_with_mode(&path, &serde_json::to_vec(self)?, Some(0o600))
+        system::atomic_write_with_mode(&path, &serde_json::to_vec(self)?, Some(0o600))
             .map_err(|error| anyhow!("Could not write {}: {error:#}", path.display()))
     }
 }
@@ -1771,8 +1772,8 @@ impl std::error::Error for ApiError {}
 
 const DB_BUSY: &str = "OpenResearch's database is busy. Try again in a moment.";
 
-impl From<crate::error::Error> for ApiError {
-    fn from(err: crate::error::Error) -> Self {
+impl From<system::error::Error> for ApiError {
+    fn from(err: system::error::Error) -> Self {
         let err = match err.downcast::<ApiError>() {
             Ok(error) => return error,
             Err(err) => err,
@@ -1791,7 +1792,7 @@ fn bad_request(err: impl std::fmt::Display) -> ApiError {
     ApiError(StatusCode::BAD_REQUEST, err.to_string())
 }
 
-fn refused(err: crate::error::Error) -> ApiError {
+fn refused(err: system::error::Error) -> ApiError {
     match ApiError::from(err) {
         ApiError(StatusCode::INTERNAL_SERVER_ERROR, message) => bad_request(message),
         error => error,
@@ -1943,7 +1944,7 @@ struct CompleteOnboardingReq {
     #[serde(default)]
     background: Option<String>,
     #[serde(default)]
-    papers: Vec<crate::telemetry::ProfilePaper>,
+    papers: Vec<system::settings::ProfilePaper>,
 }
 
 const RESEARCH_AREAS: [&str; 4] = ["AI/ML", "Biology", "Physics", "Other"];
@@ -1959,8 +1960,8 @@ fn normalize_research_profile(
     research_areas: Vec<String>,
     other_area: Option<String>,
     background: Option<String>,
-    papers: Vec<crate::telemetry::ProfilePaper>,
-) -> std::result::Result<crate::telemetry::ResearchProfile, ApiError> {
+    papers: Vec<system::settings::ProfilePaper>,
+) -> std::result::Result<system::settings::ResearchProfile, ApiError> {
     let mut normalized_areas = Vec::with_capacity(research_areas.len());
     for area in research_areas {
         let area = area.trim().to_string();
@@ -1984,7 +1985,7 @@ fn normalize_research_profile(
             "choose Other before describing another research area",
         ));
     }
-    Ok(crate::telemetry::ResearchProfile {
+    Ok(system::settings::ResearchProfile {
         research_areas: normalized_areas,
         other_area,
         background: background.filter(|value| !value.trim().is_empty()),
@@ -2041,7 +2042,7 @@ async fn complete_onboarding(
     let profile_for_event = profile.clone();
     let completion = tokio::task::spawn_blocking(move || -> Result<_> {
         if let Some(profile) = profile {
-            let _ = crate::telemetry::set_profile(profile);
+            let _ = system::settings::set_profile(profile);
         }
         let completion = local::demo::complete_onboarding(selection)?;
         let store = Store::open()?;
@@ -3612,7 +3613,7 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
     for (started_at, members) in ending_swarms {
         crate::telemetry::capture_swarm_ended(
             "deleted",
-            crate::store::now_ms().saturating_sub(started_at),
+            system::now_ms().saturating_sub(started_at),
             members,
         );
     }
@@ -3897,7 +3898,7 @@ async fn compute_backends() -> Json<Value> {
 }
 
 pub(crate) fn absolute_config_dir() -> std::path::PathBuf {
-    let dir = crate::config::config_dir();
+    let dir = system::config::config_dir();
     std::path::absolute(&dir).unwrap_or(dir)
 }
 
@@ -3979,9 +3980,9 @@ pub(crate) async fn require_caller_settings(
         return Ok(());
     };
     let same_dir = caller_dir == own_dir
-        || crate::paths::canonicalize(caller_dir)
+        || system::paths::canonicalize(caller_dir)
             .ok()
-            .zip(crate::paths::canonicalize(own_dir).ok())
+            .zip(system::paths::canonicalize(own_dir).ok())
             .is_some_and(|(a, b)| a == b);
     if same_dir {
         return Ok(());
@@ -4060,7 +4061,7 @@ async fn ssh_service_active_runs() -> ApiResult {
     blocking_api(|| {
         let active = crate::jobs::ssh::service::active_runs(&Store::open()?)?;
         Ok(Json(
-            serde_json::to_value(active).map_err(crate::error::Error::from)?,
+            serde_json::to_value(active).map_err(system::error::Error::from)?,
         ))
     })
     .await
@@ -4376,7 +4377,7 @@ fn resolve_checkout_root(
                 .filter(|sess| sess.project_id == project.id)
                 .ok_or_else(|| not_found("chat session"))?;
             let dir = local::git::existing_session_worktree_path(store, project, &session.id)?;
-            match crate::paths::canonicalize(&dir) {
+            match system::paths::canonicalize(&dir) {
                 Ok(p) => Some(p),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
                 Err(e) => return Err(ApiError::from(anyhow!("session worktree unavailable: {e}"))),
@@ -4387,7 +4388,7 @@ fn resolve_checkout_root(
     match worktree {
         Some(r) => Ok((r, "worktree")),
         None => Ok((
-            crate::paths::canonicalize(&project.repo_path)
+            system::paths::canonicalize(&project.repo_path)
                 .map_err(|e| ApiError::from(anyhow!("repo clone unavailable: {e}")))?,
             "clone",
         )),
@@ -4635,7 +4636,7 @@ async fn project_file(
             };
         }
         let (root, root_kind) = resolve_checkout_root(&store, &project, q.session_id.as_deref())?;
-        let full = match crate::paths::canonicalize(root.join(&rel_path)) {
+        let full = match system::paths::canonicalize(root.join(&rel_path)) {
             Ok(p) => p,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Json(ProjectFileResponse::missing(
@@ -4790,10 +4791,10 @@ fn manage_local_file(
     if protect_git_dir && touches_git_dir(&rel_path) {
         return Err(bad_request("cannot manage files under .git"));
     }
-    let root = crate::paths::canonicalize(root)
+    let root = system::paths::canonicalize(root)
         .map_err(|e| ApiError::from(anyhow!("file root unavailable: {e}")))?;
     let source = root.join(&rel_path);
-    let resolved = crate::paths::canonicalize(&source).map_err(|e| match e.kind() {
+    let resolved = system::paths::canonicalize(&source).map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => not_found("file"),
         _ => ApiError::from(anyhow!("file unavailable: {e}")),
     })?;
@@ -4808,7 +4809,7 @@ fn manage_local_file(
     }
 
     let parent = source.parent().ok_or_else(|| bad_request("invalid path"))?;
-    let parent = crate::paths::canonicalize(parent)
+    let parent = system::paths::canonicalize(parent)
         .map_err(|e| ApiError::from(anyhow!("parent directory unavailable: {e}")))?;
     if !parent.starts_with(&root) {
         return Err(bad_request("path escapes file root"));
@@ -4861,7 +4862,7 @@ fn manage_local_file(
         Ok(metadata) if metadata.file_type().is_symlink() => {
             return Err(bad_request("a file with that name already exists"));
         }
-        Ok(_) => match crate::paths::canonicalize(&destination) {
+        Ok(_) => match system::paths::canonicalize(&destination) {
             Ok(path) if path == resolved => {}
             Ok(_) | Err(_) => return Err(bad_request("a file with that name already exists")),
         },
@@ -4929,7 +4930,7 @@ async fn write_project_file(
                 "this session's worktree is no longer available — reload the file",
             ));
         }
-        let full = match crate::paths::canonicalize(root.join(&rel_path)) {
+        let full = match system::paths::canonicalize(root.join(&rel_path)) {
             Ok(p) => p,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 if req.expected_version.is_some() {
@@ -5007,7 +5008,7 @@ fn confined_checkout_file(
     let store = Store::open()?;
     let project = local::resolve::resolve_project(&store, id)?;
     let (root, _) = resolve_checkout_root(&store, &project, req.session_id.as_deref())?;
-    let full = match crate::paths::canonicalize(root.join(&rel_path)) {
+    let full = match system::paths::canonicalize(root.join(&rel_path)) {
         Ok(p) => p,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(not_found("file")),
         Err(e) => return Err(ApiError::from(anyhow!("{verb} failed: {e}"))),
@@ -5454,7 +5455,7 @@ fn resolve_project_tex(
             "this session's worktree is no longer available — reload the file",
         ));
     }
-    let full = match crate::paths::canonicalize(root.join(&rel_path)) {
+    let full = match system::paths::canonicalize(root.join(&rel_path)) {
         Ok(p) => p,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(not_found("file")),
         Err(e) => return Err(ApiError::from(anyhow!("could not read the file: {e}"))),
@@ -5542,7 +5543,7 @@ async fn project_raw_file(
         }
 
         let (root, _) = resolve_checkout_root(&store, &project, q.session_id.as_deref())?;
-        let full = crate::paths::canonicalize(root.join(rel_path)).map_err(|e| {
+        let full = system::paths::canonicalize(root.join(rel_path)).map_err(|e| {
             if e.kind() == std::io::ErrorKind::NotFound {
                 not_found("file")
             } else {
@@ -5609,7 +5610,7 @@ fn validated_absolute_file_path(
         return Err(bad_request("invalid path"));
     }
     let resolved = match trimmed.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => crate::config::home_dir()
+        Some(rest) if rest.is_empty() || rest.starts_with('/') => system::config::home_dir()
             .ok_or_else(|| bad_request("no home directory"))?
             .join(rest.trim_start_matches('/')),
         _ => std::path::PathBuf::from(trimmed),
@@ -5627,7 +5628,7 @@ async fn absolute_file(
         use std::io::Read as _;
         let (display, abs) = validated_absolute_file_path(&q.path)?;
         let presentation = local::files::presentation_for_path(&display);
-        let full = match crate::paths::canonicalize(&abs) {
+        let full = match system::paths::canonicalize(&abs) {
             Ok(p) => p,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Json(ProjectFileResponse::missing(
@@ -5696,7 +5697,7 @@ async fn absolute_raw_file(
     let (type_path, file) = tokio::task::spawn_blocking(
         move || -> std::result::Result<(String, std::fs::File), ApiError> {
             let (_, abs) = validated_absolute_file_path(&q.path)?;
-            let full = crate::paths::canonicalize(&abs).map_err(|e| {
+            let full = system::paths::canonicalize(&abs).map_err(|e| {
                 if e.kind() == std::io::ErrorKind::NotFound {
                     not_found("file")
                 } else {
@@ -6167,7 +6168,7 @@ fn spawn_agent_updates(state: AppState) {
 
 async fn update_agents<F>(state: &AppState, keep_current: impl Fn(&'static str) -> F)
 where
-    F: std::future::Future<Output = crate::error::Result<bool>>,
+    F: std::future::Future<Output = system::error::Result<bool>>,
 {
     let fresh = state
         .harnesses
@@ -6378,7 +6379,7 @@ pub(super) fn env_key_error(key: &str) -> Option<String> {
             "{key} is not a variable name: use letters, digits or _, not starting with a digit."
         ));
     }
-    crate::local::shell_env::IMPORTED.contains(&key).then(|| {
+    system::shell_env::IMPORTED.contains(&key).then(|| {
         format!("{key} is reserved by OpenResearch. To change it, set {key} in your shell and restart OpenResearch.")
     })
 }
@@ -6460,10 +6461,10 @@ async fn delete_env_var(
 }
 
 fn data_dir_json() -> Value {
-    use crate::store::DataDirSource;
-    let current = crate::store::data_dir();
-    let default = crate::store::default_data_dir();
-    let source = crate::store::data_dir_source();
+    use system::data_dir::DataDirSource;
+    let current = system::data_dir::data_dir();
+    let default = system::data_dir::default_data_dir();
+    let source = system::data_dir::data_dir_source();
     json!({
         "current": current.to_string_lossy(),
         "defaultPath": default.to_string_lossy(),
@@ -6484,7 +6485,7 @@ struct DataDirReq {
 }
 
 fn ensure_not_env_forced() -> std::result::Result<(), ApiError> {
-    if crate::store::data_dir_source() == crate::store::DataDirSource::Env {
+    if system::data_dir::data_dir_source() == system::data_dir::DataDirSource::Env {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "The data directory is pinned by the ORX_DATA_DIR environment \
@@ -6586,14 +6587,14 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     };
 
     let data_dir_guard = state.data_dir_gate.clone().lock_owned().await;
-    let source_data_dir = crate::store::data_dir();
+    let source_data_dir = system::data_dir::data_dir();
     let move_token = uuid::Uuid::new_v4().to_string();
     if let Err(error) = crate::jobs::ssh::service::shutdown_idle().await {
         release(&state);
         return ApiError(StatusCode::CONFLICT, error.to_string()).into_response();
     }
     let (move_store, move_lock) = match Store::open().and_then(|store| {
-        let lock = crate::store::acquire_data_dir_move_lock()?;
+        let lock = system::data_dir::acquire_data_dir_move_lock()?;
         Ok((store, lock))
     }) {
         Ok(claim) => claim,
@@ -6732,7 +6733,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         let chat_for_progress = chat.clone();
         let last = std::sync::Mutex::new(0i64);
         let on_progress = move |p: MoveProgress| {
-            let now = crate::store::now_ms();
+            let now = system::now_ms();
             let mut guard = last.lock().unwrap();
             let is_edge = p.copied_bytes == 0 || p.copied_bytes >= p.total_bytes;
             if is_edge || now - *guard >= 120 {
@@ -7088,7 +7089,7 @@ async fn set_dashboard_locale(Json(SetLocaleReq { locale }): Json<SetLocaleReq>)
         return Err(bad_request(format!("invalid locale: {locale:?}")));
     }
     tokio::task::spawn_blocking(move || {
-        crate::telemetry::set_dashboard_locale(&locale)
+        system::settings::set_dashboard_locale(&locale)
             .map_err(|e| ApiError::from(anyhow!("could not save the dashboard locale: {e}")))?;
         crate::telemetry::capture("dashboard_locale", json!({}));
         Ok(Json(json!({ "locale": locale })))
@@ -7125,7 +7126,7 @@ async fn set_auto_update(Json(req): Json<SetAutoUpdateReq>) -> ApiResult {
 
 #[derive(Deserialize)]
 struct SetUpdateChannelReq {
-    channel: updates::ReleaseChannel,
+    channel: system::settings::ReleaseChannel,
 }
 
 async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
@@ -7154,7 +7155,7 @@ async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
                 "An update is in progress. Try again when it finishes.".into(),
             )
         })?;
-        if req.channel != crate::telemetry::update_channel() {
+        if req.channel != crate::updates::update_channel() {
             if updates::channel_change_blocked_by_installed() {
                 return Err(ApiError(
                     StatusCode::CONFLICT,
@@ -7164,7 +7165,7 @@ async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
             }
             updates::clear_deferred_update();
         }
-        crate::telemetry::set_update_channel(req.channel)
+        system::settings::set_update_channel(req.channel)
             .map_err(|e| ApiError::from(anyhow!("could not save update channel: {e}")))
     })
     .await
@@ -7262,7 +7263,7 @@ async fn install_cli(Json(req): Json<InstallCliReq>) -> ApiResult {
 }
 
 fn profile_settings_json() -> Value {
-    json!(crate::telemetry::load_profile())
+    json!(system::settings::load_profile())
 }
 
 async fn profile_settings() -> ApiResult {
@@ -7281,15 +7282,15 @@ struct SetProfileReq {
     #[serde(default)]
     background: Option<String>,
     #[serde(default)]
-    papers: Vec<crate::telemetry::ProfilePaper>,
+    papers: Vec<system::settings::ProfilePaper>,
 }
 
 fn profile_settings_update(
     req: SetProfileReq,
-    current: crate::telemetry::ResearchProfile,
-) -> std::result::Result<crate::telemetry::ResearchProfile, ApiError> {
+    current: system::settings::ResearchProfile,
+) -> std::result::Result<system::settings::ResearchProfile, ApiError> {
     if req.research_areas.is_empty() {
-        Ok(crate::telemetry::ResearchProfile {
+        Ok(system::settings::ResearchProfile {
             research_areas: current.research_areas,
             other_area: current.other_area,
             background: req.background.filter(|value| !value.trim().is_empty()),
@@ -7306,9 +7307,9 @@ fn profile_settings_update(
 }
 
 async fn set_profile_settings(Json(req): Json<SetProfileReq>) -> ApiResult {
-    let profile = profile_settings_update(req, crate::telemetry::load_profile())?;
+    let profile = profile_settings_update(req, system::settings::load_profile())?;
     tokio::task::spawn_blocking(move || {
-        crate::telemetry::set_profile(profile)
+        system::settings::set_profile(profile)
             .map_err(|e| ApiError::from(anyhow!("could not save profile: {e}")))?;
         Ok(Json(profile_settings_json()))
     })
@@ -7610,7 +7611,7 @@ async fn set_lit_sources_settings(Json(req): Json<SetLitSourcesReq>) -> ApiResul
                 disabled.push(source.as_str().to_string());
             }
         }
-        crate::telemetry::set_disabled_lit_sources(disabled)
+        system::settings::set_disabled_lit_sources(disabled)
             .map_err(|e| ApiError::from(anyhow!("could not save literature sources: {e}")))?;
         Ok(Json(lit_sources_json()))
     })
@@ -7780,10 +7781,10 @@ fn start_pty_with_env(
     let pair = native_pty_system().openpty(size)?;
     let mut command = CommandBuilder::new(program);
     command.args(args);
-    if let Some(path) = local::shell_env::search_path() {
+    if let Some(path) = system::shell_env::search_path() {
         command.env("PATH", path);
     }
-    local::shell_env::export_to(|key, value| command.env(key, value));
+    system::shell_env::export_to(|key, value| command.env(key, value));
     for (key, value) in terminal_env() {
         match value {
             Some(value) => command.env(key, value),
@@ -7881,7 +7882,7 @@ fn start_pty_with_env(
 }
 
 fn terminal_env() -> Vec<(&'static str, Option<std::ffi::OsString>)> {
-    let mut env = local::shell_env::host_gui_env();
+    let mut env = system::shell_env::host_gui_env();
     env.extend([
         ("TERM", Some("xterm-256color".into())),
         ("NO_COLOR", None),
@@ -8292,7 +8293,7 @@ fn session_checkout_root(
     session_id: &str,
 ) -> std::result::Result<std::path::PathBuf, ApiError> {
     match local::git::ensure_session_worktree(store, project, session_id) {
-        Ok(dir) => Ok(crate::paths::canonicalize(&dir).unwrap_or(dir)),
+        Ok(dir) => Ok(system::paths::canonicalize(&dir).unwrap_or(dir)),
         Err(error) => {
             eprintln!("orx up: session worktree unavailable, using the clone: {error}");
             resolve_checkout_root(store, project, Some(session_id)).map(|(root, _)| root)
@@ -8301,7 +8302,7 @@ fn session_checkout_root(
 }
 
 pub(crate) async fn openresearch_login(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
-    let program = crate::paths::spawnable_exe()
+    let program = system::paths::spawnable_exe()
         .map(|exe| exe.to_string_lossy().into_owned())
         .map_err(anyhow::Error::from);
     let mut args = vec!["login".into(), "--non-interactive".into()];
@@ -8317,7 +8318,7 @@ fn signs_in_with_code(headers: &HeaderMap) -> bool {
         .and_then(|value| value.to_str().ok())
         .unwrap_or_default();
     !up_remote::host_allowed(host, up_remote::Reach::Loopback)
-        || crate::remote::detect_ssh_session().is_some()
+        || system::ssh_session::detect_ssh_session().is_some()
 }
 
 pub(crate) async fn alphaxiv_login(headers: HeaderMap, ws: WebSocketUpgrade) -> Response {
@@ -8369,7 +8370,7 @@ pub(crate) async fn alphaxiv_login(headers: HeaderMap, ws: WebSocketUpgrade) -> 
     })
 }
 
-fn alphaxiv_error(error: crate::error::Error) -> ApiError {
+fn alphaxiv_error(error: system::error::Error) -> ApiError {
     let status = if error.is::<crate::alphaxiv::NotConnected>() {
         StatusCode::UNAUTHORIZED
     } else if let Some(failure) = error.downcast_ref::<crate::alphaxiv::HttpFailure>() {
@@ -8459,13 +8460,13 @@ async fn run_settings_command(
     let mut env = Vec::new();
     let program = if argv[0] == "zcode" && local::acp::executable_path("zcode").is_none() {
         let mut candidates = Vec::new();
-        if let Some(home) = crate::config::home_dir() {
+        if let Some(home) = system::config::home_dir() {
             candidates.push(home.join("Applications/ZCode.app/Contents/Resources/glm/zcode.cjs"));
         }
         candidates.push(std::path::PathBuf::from(
             "/Applications/ZCode.app/Contents/Resources/glm/zcode.cjs",
         ));
-        if let Some(data) = crate::config::data_local_dir() {
+        if let Some(data) = system::config::data_local_dir() {
             candidates.push(data.join("Programs/ZCode/resources/glm/zcode.cjs"));
         }
         match (
@@ -8473,14 +8474,16 @@ async fn run_settings_command(
             candidates.into_iter().find(|path| path.is_file()),
         ) {
             (Some(node), Some(cli)) => {
-                let home = local::shell_env::var("ZCODE_HOME")
+                let home = system::shell_env::var("ZCODE_HOME")
                     .or_else(|| {
                         crate::config::synced_env_var("ZCODE_HOME").map(std::ffi::OsString::from)
                     })
                     .filter(|home| !home.is_empty())
                     .map(std::path::PathBuf::from)
                     .unwrap_or_else(|| {
-                        crate::config::home_dir().unwrap_or_default().join(".zcode")
+                        system::config::home_dir()
+                            .unwrap_or_default()
+                            .join(".zcode")
                     });
                 env = zcode_provider_env(&cli, &home);
                 env.push(("ZCODE_HOME", home.into_os_string()));
@@ -8750,8 +8753,8 @@ impl IntoResponse for OpenCodeError {
     }
 }
 
-impl From<crate::error::Error> for OpenCodeError {
-    fn from(error: crate::error::Error) -> Self {
+impl From<system::error::Error> for OpenCodeError {
+    fn from(error: system::error::Error) -> Self {
         Self::Api(error.into())
     }
 }
@@ -9304,7 +9307,7 @@ async fn list_harnesses(State(state): State<AppState>, Query(q): Query<HarnessQu
 }
 
 async fn allow_claude_root_full_access(State(state): State<AppState>) -> ApiResult {
-    crate::telemetry::set_claude_root_full_access(true)
+    system::settings::set_claude_root_full_access(true)
         .map_err(|e| anyhow!("could not save the full access confirmation: {e}"))?;
     state.chat.emit_event("harness.catalog", json!({}));
     Ok(Json(json!({})))
@@ -9391,7 +9394,7 @@ async fn delete_agent_profile(State(state): State<AppState>, Path(id): Path<Stri
             local::harness::codex::find_codex()
         };
         if let Some(bin) = bin {
-            let mut command = crate::process::tokio_command(bin);
+            let mut command = system::process::tokio_command(bin);
             if harness == "claude-code" {
                 command.args(["auth", "logout"]);
             } else {
@@ -9979,7 +9982,7 @@ async fn publish_sidebar_rows(
                 event = runs.recv() => changes.run_event(event),
             }
         }
-        let window = tokio::time::sleep(crate::config::paced(Duration::from_millis(50)));
+        let window = tokio::time::sleep(system::config::paced(Duration::from_millis(50)));
         tokio::pin!(window);
         loop {
             tokio::select! {
@@ -10574,7 +10577,7 @@ async fn chat_session_experiments(Path(id): Path<String>) -> ApiResult {
                     let mut value = serde_json::to_value(ApiRun::new(&store, &run)?)?;
                     value["cancelRequested"] = json!(run.cancel_requested);
                     value["endedAt"] = json!(run.ended_at);
-                    Ok::<_, crate::error::Error>(value)
+                    Ok::<_, system::error::Error>(value)
                 })
                 .transpose()?;
 
@@ -10712,7 +10715,7 @@ async fn create_chat_session(
 async fn list_native_chats() -> ApiResult {
     let chats = tokio::task::spawn_blocking(|| {
         let owned = Store::open()?.native_ids_outside(&[])?;
-        Ok::<_, crate::error::Error>(local::native_chats::list(
+        Ok::<_, system::error::Error>(local::native_chats::list(
             &owned,
             local::native_chats::LISTING_LIMIT,
         ))
@@ -10853,7 +10856,7 @@ async fn delete_chat_session(State(state): State<AppState>, Path(id): Path<Strin
                 project.id, error.1
             ),
         }
-        Ok::<_, crate::error::Error>(())
+        Ok::<_, system::error::Error>(())
     })
     .await
     .map_err(|error| anyhow!("chat deletion task failed: {error}"))??;
@@ -11606,7 +11609,7 @@ async fn chat_attachment(
         if !metadata.is_file() {
             return Err(not_found("attachment"));
         }
-        let resolved = crate::paths::canonicalize(&path).map_err(|_| not_found("attachment"))?;
+        let resolved = system::paths::canonicalize(&path).map_err(|_| not_found("attachment"))?;
         Ok((resolved.to_string_lossy().into_owned(), file))
     })
     .await

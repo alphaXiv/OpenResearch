@@ -7,9 +7,9 @@ use orx_host_proto::{LogTarget, Request, Response};
 
 use super::ssh::Ssh;
 use crate::engine::*;
-use crate::error::{anyhow, Result};
 use crate::jobs::{ssh, BackendDescriptor};
 use crate::store::StoredRun;
+use system::error::{anyhow, Result};
 
 pub type TransportFactory =
     Arc<dyn Fn(&ssh::SshTarget) -> Result<Arc<LegacyTransport>> + Send + Sync>;
@@ -98,7 +98,7 @@ fn box_quote(sandbox: &crate::client::Sandbox) -> Result<Quote> {
         per: crate::store::Per::Hour,
         currency: "USD".into(),
         source: "openresearch.sh".into(),
-        quoted_at: crate::store::now_ms(),
+        quoted_at: system::now_ms(),
     })
 }
 
@@ -155,7 +155,7 @@ fn kept_page(
     if kept.is_empty() {
         std::fs::create_dir_all(directory)?;
         let path = directory.join(format!("{run}.log"));
-        crate::local::git::atomic_write_with_mode(&path, &[], Some(0o600))?;
+        system::atomic_write_with_mode(&path, &[], Some(0o600))?;
         kept.push(crate::commands::up::api_v2::KeptRange {
             offset: 0,
             len: 0,
@@ -723,7 +723,7 @@ impl Backend for OpenResearch {
                                 .and_then(BackendDescriptor::openresearch_ssh_target)
                                 .and_then(|target| (self.transport)(&target).ok())
                                 .and_then(|t| t.log_dir.parent().map(Path::to_path_buf))
-                                .unwrap_or_else(crate::store::data_dir);
+                                .unwrap_or_else(system::data_dir::data_dir);
                             if let Err(error) = super::signals::host_gone(&data, &watched.id, &gone)
                             {
                                 eprintln!("run {} signals: {error}", watched.id);

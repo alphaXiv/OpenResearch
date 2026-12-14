@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::error::{anyhow, Context, Result};
+use system::error::{anyhow, Context, Result};
 
 #[path = "opencode_db.rs"]
 pub mod opencode_database;
@@ -24,7 +24,7 @@ pub struct NativeSessionLocation {
 static LINK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn user_env(key: &str) -> Option<OsString> {
-    crate::local::shell_env::var(key)
+    system::shell_env::var(key)
         .or_else(|| crate::config::synced_env_var(key).map(|value| value.trim().into()))
 }
 
@@ -35,17 +35,17 @@ fn user_env_path(key: &str) -> Option<PathBuf> {
 }
 
 fn home_dir() -> PathBuf {
-    crate::config::home_dir().unwrap_or_else(|| PathBuf::from("."))
+    system::config::home_dir().unwrap_or_else(|| PathBuf::from("."))
 }
 
 pub fn opencode_db(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => crate::store::data_dir().join("agents/opencode/opencode.db"),
+        NativeStore::Isolated => system::data_dir::data_dir().join("agents/opencode/opencode.db"),
         NativeStore::Legacy => {
             let data = user_env_path("XDG_DATA_HOME")
                 .unwrap_or_else(|| home_dir().join(".local/share"))
                 .join("opencode");
-            crate::config::test_contained(
+            system::config::test_contained(
                 data.join(
                     user_env_path("OPENCODE_DB").unwrap_or_else(|| PathBuf::from("opencode.db")),
                 ),
@@ -56,8 +56,8 @@ pub fn opencode_db(store: NativeStore) -> PathBuf {
 
 pub fn claude_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => crate::store::data_dir().join("agents/claude"),
-        NativeStore::Legacy => crate::config::test_contained(
+        NativeStore::Isolated => system::data_dir::data_dir().join("agents/claude"),
+        NativeStore::Legacy => system::config::test_contained(
             user_env_path("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home_dir().join(".claude")),
         ),
     }
@@ -72,8 +72,8 @@ pub fn claude_secure_storage_config_dir() -> OsString {
 
 pub fn codex_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => crate::store::data_dir().join("agents/codex"),
-        NativeStore::Legacy => crate::config::test_contained(
+        NativeStore::Isolated => system::data_dir::data_dir().join("agents/codex"),
+        NativeStore::Legacy => system::config::test_contained(
             user_env_path("CODEX_HOME").unwrap_or_else(|| home_dir().join(".codex")),
         ),
     }
@@ -81,8 +81,8 @@ pub fn codex_home(store: NativeStore) -> PathBuf {
 
 pub fn cursor_home(store: NativeStore) -> PathBuf {
     match store {
-        NativeStore::Isolated => crate::store::data_dir().join("agents/cursor"),
-        NativeStore::Legacy => crate::config::test_contained(
+        NativeStore::Isolated => system::data_dir::data_dir().join("agents/cursor"),
+        NativeStore::Legacy => system::config::test_contained(
             user_env_path("CURSOR_CONFIG_DIR")
                 .or_else(|| user_env_path("XDG_CONFIG_HOME").map(|root| root.join("cursor")))
                 .unwrap_or_else(|| home_dir().join(".cursor")),
@@ -91,7 +91,7 @@ pub fn cursor_home(store: NativeStore) -> PathBuf {
 }
 
 pub fn cursor_skills_dir() -> PathBuf {
-    crate::config::test_contained(cursor_skills_dir_in(
+    system::config::test_contained(cursor_skills_dir_in(
         &home_dir(),
         user_env_path("CURSOR_CONFIG_DIR"),
     ))
@@ -221,7 +221,7 @@ pub fn delete_isolated_sessions(
     if ids.is_empty() {
         return Ok(());
     }
-    remove_isolated_sessions(&crate::store::data_dir().join("agents"), ids, surviving)
+    remove_isolated_sessions(&system::data_dir::data_dir().join("agents"), ids, surviving)
 }
 
 fn remove_isolated_sessions(
@@ -390,7 +390,7 @@ fn newest_modified(path: &Path) -> Option<std::time::SystemTime> {
 fn same_home(isolated: &Path, legacy: &Path) -> bool {
     isolated == legacy
         || matches!(
-            (crate::paths::canonicalize(isolated), crate::paths::canonicalize(legacy)),
+            (system::paths::canonicalize(isolated), system::paths::canonicalize(legacy)),
             (Ok(isolated), Ok(legacy)) if isolated == legacy
         )
 }
@@ -717,14 +717,16 @@ pub(crate) fn claude_config_file() -> PathBuf {
 /// `CLAUDE_SECURESTORAGE_CONFIG_DIR` points, never linked: a refreshed token must land in the
 /// account's own home, and Windows' hard-link fallback would make that home's files look shared.
 pub fn prepare_claude_one_shot(home: &Path, name: &str) -> Result<PathBuf> {
-    let root = crate::store::data_dir().join("agents/one-shot").join(name);
+    let root = system::data_dir::data_dir()
+        .join("agents/one-shot")
+        .join(name);
     let sources = ["settings.json", "settings.local.json"].map(|file| home.join(file));
     prepare_links(&root, home, &sources)?;
 
     let (account, copy) = (home.join(".claude.json"), root.join(".claude.json"));
     match std::fs::read(&account) {
         Ok(bytes) if std::fs::read(&copy).ok().as_ref() != Some(&bytes) => {
-            crate::local::git::atomic_write_with_mode(&copy, &bytes, Some(0o600))?;
+            system::atomic_write_with_mode(&copy, &bytes, Some(0o600))?;
         }
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -746,7 +748,9 @@ pub fn prepare_codex_one_shot(home: &Path, name: &str) -> Result<PathBuf> {
     if cfg!(windows) {
         return Ok(home.to_path_buf());
     }
-    let root = crate::store::data_dir().join("agents/one-shot").join(name);
+    let root = system::data_dir::data_dir()
+        .join("agents/one-shot")
+        .join(name);
     let sources = ["config.toml", "auth.json"].map(|file| home.join(file));
     prepare_links(&root, home, &sources)?;
     Ok(root)
@@ -780,12 +784,12 @@ pub fn prepare_codex(store: NativeStore) -> Result<PathBuf> {
         return Ok(root);
     }
     prepare_codex_links(&root, &legacy, true)?;
-    Ok(crate::paths::canonicalize(&root).unwrap_or(root))
+    Ok(system::paths::canonicalize(&root).unwrap_or(root))
 }
 
 pub(crate) fn prepare_codex_links(root: &Path, legacy: &Path, share_auth: bool) -> Result<()> {
     std::fs::create_dir_all(root)?;
-    let isolated = crate::paths::canonicalize(root)?;
+    let isolated = system::paths::canonicalize(root)?;
     let mut sources = child_paths(legacy)?;
     sources.extend(child_paths(root)?.into_iter().filter_map(|path| {
         (path.extension()? == "orx-managed-link").then_some(legacy.join(path.file_stem()?))
@@ -834,7 +838,7 @@ pub(crate) fn prepare_codex_links(root: &Path, legacy: &Path, share_auth: bool) 
         (share_auth || name != "auth.json")
             && !private
             && !special
-            && !crate::paths::canonicalize(path).is_ok_and(|source| isolated.starts_with(source))
+            && !system::paths::canonicalize(path).is_ok_and(|source| isolated.starts_with(source))
     });
     sources.sort_unstable();
     sources.dedup();
@@ -1164,7 +1168,7 @@ pub(crate) fn create_symlink(source: &Path, destination: &Path) -> std::io::Resu
 fn create_junction(source: &Path, destination: &Path) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
 
-    let output = crate::process::command("cmd")
+    let output = system::process::command("cmd")
         .arg("/d")
         .arg("/c")
         .raw_arg(format!(

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::managed_env::ManagedEnv;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 const LAUNCHER: &str = r#"
 import sys, json
@@ -232,7 +232,7 @@ fn modal_auth_env() -> Vec<(String, String)> {
     out
 }
 
-fn missing_python_hint(e: &std::io::Error) -> crate::error::Error {
+fn missing_python_hint(e: &std::io::Error) -> system::error::Error {
     if e.kind() == std::io::ErrorKind::NotFound {
         anyhow!(
             "{} not found on PATH — Modal is driven through its Python SDK. Install Python 3 \
@@ -245,7 +245,7 @@ fn missing_python_hint(e: &std::io::Error) -> crate::error::Error {
     }
 }
 
-fn launcher_error(what: &str, code: Option<i32>, stderr: &str) -> crate::error::Error {
+fn launcher_error(what: &str, code: Option<i32>, stderr: &str) -> system::error::Error {
     let stderr = stderr.trim();
     if code == Some(3) || stderr == "modal-not-installed" {
         return anyhow!(
@@ -293,7 +293,7 @@ async fn launcher_capture(
     limit: Option<Duration>,
     fence: Option<&crate::engine::Fence<'_>>,
 ) -> Result<Vec<u8>> {
-    let mut cmd = crate::process::tokio_command(MODAL_ENV.interpreter());
+    let mut cmd = system::process::tokio_command(MODAL_ENV.interpreter());
     cmd.arg("-c")
         .arg(LAUNCHER)
         .args(args)
@@ -468,7 +468,7 @@ pub async fn hourly_price(resources: &ModalResources) -> Result<crate::store::Qu
         per: crate::store::Per::Hour,
         currency: "USD".into(),
         source: "modal.com".into(),
-        quoted_at: crate::store::now_ms(),
+        quoted_at: system::now_ms(),
     })
 }
 
@@ -570,7 +570,7 @@ pub async fn stream_logs(
 ) -> Result<bool> {
     use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader};
 
-    let mut child = crate::process::tokio_command(MODAL_ENV.interpreter())
+    let mut child = system::process::tokio_command(MODAL_ENV.interpreter())
         .arg("-c")
         .arg(LAUNCHER)
         .args(["logs", sandbox_id, &resume.from])
@@ -600,7 +600,7 @@ pub async fn stream_logs(
             let (from, len): (String, usize) = serde_json::from_slice(&header)?;
             let mut data = vec![0; len];
             stdout.read_exact(&mut data).await?;
-            Ok::<_, crate::error::Error>(Some((from, data)))
+            Ok::<_, system::error::Error>(Some((from, data)))
         };
         let (from, data) = match tokio::time::timeout(idle, frame).await {
             Err(_) => return Ok(false),
@@ -667,7 +667,7 @@ pub async fn preflight(
     launcher_capture(
         &["auth"],
         None,
-        Some(crate::config::paced(TOKEN_CHECK_LIMIT)),
+        Some(system::config::paced(TOKEN_CHECK_LIMIT)),
         None,
     )
     .await?;
@@ -715,7 +715,7 @@ pub fn resolve_token() -> Result<Option<ModalToken>> {
         .ok()
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
-        .or_else(|| crate::config::home_dir().map(|home| home.join(".modal.toml")))
+        .or_else(|| system::config::home_dir().map(|home| home.join(".modal.toml")))
         .ok_or_else(|| anyhow!("Could not locate the Modal configuration."))?;
     let config = match std::fs::read_to_string(path) {
         Ok(body) => body.parse::<toml::Table>().map_err(|_| {
@@ -767,7 +767,7 @@ pub async fn detect() -> ModalStatus {
         token_configured,
         error,
     };
-    let probe = crate::process::tokio_command(MODAL_ENV.interpreter())
+    let probe = system::process::tokio_command(MODAL_ENV.interpreter())
         .arg("-c")
         .arg("import modal")
         .stdin(Stdio::null())

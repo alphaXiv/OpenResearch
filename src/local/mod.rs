@@ -3,7 +3,6 @@ pub mod agent_lifecycle;
 pub mod agent_profiles;
 pub mod agent_skills;
 pub(crate) mod agent_surface;
-pub mod bash;
 pub mod browser_cookies;
 pub mod chat;
 pub mod claude;
@@ -17,7 +16,6 @@ pub mod github;
 pub mod harness;
 pub mod hf;
 pub mod k8s;
-pub(crate) mod keychain;
 pub mod latex;
 pub mod latex_templates;
 pub mod local_models;
@@ -39,7 +37,6 @@ pub mod ray;
 pub mod remote_cleanup;
 pub mod resolve;
 pub mod share;
-pub mod shell_env;
 pub mod skills;
 pub mod slurm;
 pub mod spend;
@@ -53,8 +50,9 @@ pub mod usage;
 pub mod user_skills;
 pub mod vercel;
 
-use crate::error::{anyhow, Result};
-use crate::store::{now_ms, Store, StoredRun};
+use crate::store::{Store, StoredRun};
+use system::error::{anyhow, Result};
+use system::now_ms;
 
 pub fn local_run(store: &Store, run_id: &str) -> Result<Option<StoredRun>> {
     match store.get_run(run_id)? {

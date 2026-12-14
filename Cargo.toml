@@ -1,15 +1,39 @@
+[workspace.package]
+version = "0.2.32"
+
 [package]
 name = "openresearch-cli"
-version = "0.2.32"
+version.workspace = true
 edition = "2021"
 description = "OpenResearch CLI (orx) — Rust port"
 repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system"]
+
+[workspace.dependencies]
+anyhow = "1"
+dirs = "5"
+fd-lock = "4"
+libc = "0.2"
+# rustls instead of the default native-tls: avoids an OpenSSL dependency so the
+# static musl Linux builds link cleanly (native-tls/openssl won't build for musl).
+# Both root sets are enabled: webpki-roots keeps the bundled Mozilla list (so a
+# container with no OS trust store still works), and native-roots additionally
+# loads the OS store, which is where a TLS-inspecting proxy's CA lives. reqwest
+# merges both into one root store, so this is additive.
+reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "http2", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "stream"] }
+same-file = "1.0"
+# The Keychain item that keeps a saved SSH password (crates/system/src/keychain.rs). Already in the tree via rustls-native-certs.
+security-framework = "3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
+uuid = { version = "1", features = ["v4", "v5"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Console", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 # Unfinished work belongs in a Linear issue, not in a panic waiting to ship.
 [workspace.lints.clippy]
@@ -77,22 +101,16 @@ desktop = ["dep:tao", "dep:wry", "dep:gtk", "dep:webkit2gtk", "dep:png", "dep:gs
 
 [dependencies]
 tower = { version = "0.5", features = ["util"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
+tokio.workspace = true
 tokio-util = { version = "0.7", features = ["io", "compat"] }
 agent-client-protocol = "2.2"
-# rustls instead of the default native-tls: avoids an OpenSSL dependency so the
-# static musl Linux builds link cleanly (native-tls/openssl won't build for musl).
-# Both root sets are enabled: webpki-roots keeps the bundled Mozilla list (so a
-# container with no OS trust store still works), and native-roots additionally
-# loads the OS store, which is where a TLS-inspecting proxy's CA lives. reqwest
-# merges both into one root store, so this is additive.
-reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "http2", "rustls-tls-webpki-roots", "rustls-tls-native-roots", "stream"] }
+reqwest.workspace = true
 clap = { version = "4", features = ["derive"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde.workspace = true
+serde_json.workspace = true
 toml = "0.8"
-anyhow = "1"
-dirs = "5"
+anyhow.workspace = true
+dirs.workspace = true
 glob = "0.3"
 # bundled: compiles SQLite from source so the static musl builds link cleanly
 # (same reasoning as rustls above — no system library dependency).
@@ -103,9 +121,9 @@ urlencoding = "2"
 # Parses openresearch: links (src/commands/app.rs); already in the tree via reqwest.
 url = "2"
 httpdate = "1"
-uuid = { version = "1", features = ["v4", "v5"] }
+uuid.workspace = true
 semver = "1"
-fd-lock = "4"
+fd-lock.workspace = true
 # Splits a pasted `ssh …` command (src/jobs/ssh/hosts.rs); already in the tree via portable-pty.
 shell-words = "1"
 # The watcher's count tokens and its sentence length (src/engine/watch); both already in the tree,
@@ -136,6 +154,7 @@ async-trait = "0.1"
 orx-host-proto = { path = "crates/orx-host-proto" }
 orx-keep = { path = "crates/orx-keep" }
 orx-signals = { path = "crates/orx-signals" }
+system = { path = "crates/system" }
 sha2 = "0.10"
 hmac = "0.12"
 # Import the Overleaf editor session cookie from a local browser store, so the
@@ -152,7 +171,7 @@ sha1 = "0.10"
 tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots", "rustls-tls-native-roots"] }
 
 # File identity for Windows' hard-link fallback (native_store.rs); already in the tree via walkdir.
-same-file = "1.0"
+same-file.workspace = true
 # PubMed efetch serves abstracts only as XML.
 roxmltree = "0.21"
 
@@ -160,7 +179,7 @@ roxmltree = "0.21"
 orx-host = { path = "crates/orx-host" }
 # Free-space pre-check for the data-dir move (statvfs). Already in the tree
 # transitively; taken as a direct dep only on unix, where we call it.
-libc = "0.2"
+libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 raw-window-handle = "0.6"
@@ -170,7 +189,7 @@ raw-window-handle = "0.6"
 # policy, the desktop app's single instance, taskbar identity and Mica, the
 # registry PATH a running orx re-reads, the power request that keeps the machine
 # awake for local runs, and the Authenticode check on a downloaded update. Already in the tree.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Console", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys.workspace = true
 
 [target.'cfg(any(target_os = "macos", windows))'.dependencies]
 # Desktop app mode (src/commands/app.rs): the dashboard in its own window. tao
@@ -205,8 +224,6 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "block2", "NSRunLoop", "NSString", "NSAppleEventManager", "NSAppleEventDescriptor", "NSData", "NSDictionary", "NSError"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebViewConfiguration"] }
 muda = "0.20"
-# The Keychain item that keeps a saved SSH password (src/local/keychain.rs). Already in the tree via rustls-native-certs.
-security-framework = "3"
 # The completion handler of the window's NSAlert sheet (src/commands/app.rs).
 block2 = "0.6"
 
@@ -217,7 +234,8 @@ embed-resource = "3"
 
 [dev-dependencies]
 # A paused clock, so tests reach long timeouts without waiting on them.
-tokio = { version = "1", features = ["test-util"] }
+tokio = { workspace = true, features = ["test-util"] }
+system = { path = "crates/system", features = ["test-hooks"] }
 
 # The profile that 'dist' will build with
 [profile.dist]

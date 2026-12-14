@@ -14,7 +14,7 @@ use super::super::{
 };
 use super::api::interrupted;
 use super::ssh::{observations, LaunchOptions, Ssh, CANCELLED, UNEXPECTED};
-use crate::error::{bail, Result};
+use system::error::{bail, Result};
 
 #[derive(Deserialize)]
 struct Options {

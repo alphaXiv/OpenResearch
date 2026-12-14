@@ -2,9 +2,9 @@ use std::collections::HashMap;
 
 use crate::commands::exp::default_hf_image;
 use crate::compute::SourceSnapshot;
-use crate::error::{anyhow, Result};
 use crate::jobs::huggingface as hf;
 use crate::store::LaunchSpec;
+use system::error::{anyhow, Result};
 
 pub async fn launch_spec(
     args: &crate::ExpRunArgs,

@@ -10,7 +10,6 @@ use futures::StreamExt;
 use serde_json::{json, Map, Value};
 
 use super::{lock, ByteRange, LogPage, Phase};
-use crate::error::{anyhow, Result};
 use crate::local::harness::{
     sign_in_revision, OneShot, OneShotAuthError, OneShotQuality, OneShotUsage,
 };
@@ -18,6 +17,7 @@ use crate::store::{
     LookResult, Store, StoredChatSession, StoredRun, StoredUiState, WatchCount, WatchLook,
     WatchLookRun,
 };
+use system::error::{anyhow, Result};
 
 const LADDER_S: [u64; 5] = [60, 60, 180, 300, 600];
 const MAX_GAP_S: u64 = 1800;
@@ -80,7 +80,7 @@ impl CatalogRead {
             Err(_) => (CATALOG_RETRY * 2u32.saturating_pow(self.failures.saturating_sub(1)))
                 .min(CATALOG_TTL),
         };
-        self.at.elapsed() < crate::config::paced(wait)
+        self.at.elapsed() < system::config::paced(wait)
     }
 }
 
@@ -443,7 +443,7 @@ async fn refresh_catalogs(profiles: BTreeSet<Option<String>>) {
 }
 
 fn paced_ms(seconds: u64) -> i64 {
-    crate::config::paced(Duration::from_secs(seconds)).as_millis() as i64
+    system::config::paced(Duration::from_secs(seconds)).as_millis() as i64
 }
 
 fn gaps(settings: &Value) -> (i64, i64) {
@@ -819,7 +819,7 @@ pub(crate) async fn keep_watching<Agents, Detected>(
     Agents: Fn() -> Detected,
     Detected: std::future::Future<Output = Value>,
 {
-    let now = crate::store::now_ms();
+    let now = system::now_ms();
     let prepared = match Store::open().and_then(|store| store.recover_watch_looks(now)) {
         Ok(prepared) => prepared,
         Err(error) => {
@@ -834,7 +834,7 @@ pub(crate) async fn keep_watching<Agents, Detected>(
         );
     }
     let mut state = State::default();
-    let mut tick = tokio::time::interval(crate::config::paced(Duration::from_secs(5)));
+    let mut tick = tokio::time::interval(system::config::paced(Duration::from_secs(5)));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
@@ -890,7 +890,7 @@ fn spawn_looks(state: &mut State, chat: String) {
                     store.finish_watch_look(
                         id,
                         "error",
-                        crate::store::now_ms(),
+                        system::now_ms(),
                         None,
                         Some(&format!("{error:#}")),
                         None,
@@ -917,7 +917,7 @@ fn published(id: i64) {
     let Ok(store) = Store::open() else { return };
     for run in store.watch_look_runs(id).unwrap_or_default() {
         if let Ok(Some(row)) = store.get_run(&run.run_id) {
-            if let Err(error) = super::monitor::advance(&store, &row, crate::store::now_ms()) {
+            if let Err(error) = super::monitor::advance(&store, &row, system::now_ms()) {
                 eprintln!("orx up: watcher: publishing run {}: {error:#}", row.id);
             }
         }
@@ -949,7 +949,7 @@ fn owner(
 }
 
 async fn pass(state: &mut State) -> Result<()> {
-    let now = crate::store::now_ms();
+    let now = system::now_ms();
     let store = Mutex::new(Store::open()?);
     let (owned, unwatched, codex) = {
         let store = lock(&store);
@@ -1191,14 +1191,14 @@ async fn scan(store: &Mutex<Store>, seen: &mut Seen, run: &Now) -> Vec<CountAdva
                 None => to != entry.offset || replaced,
             };
             if grew {
-                entry.grew_at = crate::store::now_ms();
+                entry.grew_at = system::now_ms();
             }
             entry.len = len.or(entry.len);
             entry.ident = Some(ident.clone());
             entry.offset = to;
             let stage = run.stage();
             for line in &lines {
-                entry.observe_progress(&stage, &line.text, crate::store::now_ms());
+                entry.observe_progress(&stage, &line.text, system::now_ms());
                 if line.text.trim_start().starts_with("::orx::") {
                     continue;
                 }
@@ -2061,7 +2061,7 @@ pub(crate) fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<Va
         .iter()
         .map(|(id, key)| (*id, key.as_str(), "subject"))
         .collect();
-    let now = crate::store::now_ms();
+    let now = system::now_ms();
     let looks = store
         .chat_watch_looks(&chat.id, now - min_gap)
         .map_err(LookNow::Failed)?;
@@ -2095,7 +2095,7 @@ pub(crate) fn look_now(store: &Store, run: &StoredRun) -> std::result::Result<Va
 pub(crate) enum LookNow {
     NotWatched(String),
     TooSoon(i64),
-    Failed(crate::error::Error),
+    Failed(system::error::Error),
 }
 
 fn not_watched(watching: &Watching) -> String {
@@ -2231,7 +2231,7 @@ async fn take(id: i64) -> Result<()> {
             return store.finish_watch_look(
                 id,
                 "done",
-                crate::store::now_ms(),
+                system::now_ms(),
                 None,
                 None,
                 None,
@@ -2282,7 +2282,7 @@ async fn take(id: i64) -> Result<()> {
             ))
         })
         .collect();
-    let locale = crate::telemetry::dashboard_locale().unwrap_or_else(|| "en".into());
+    let locale = system::settings::dashboard_locale().unwrap_or_else(|| "en".into());
     let previous: BTreeMap<String, Vec<(String, String)>> = runs
         .iter()
         .map(|run| {
@@ -2410,7 +2410,7 @@ async fn take(id: i64) -> Result<()> {
                 experiment: &run.slug,
                 state: &run.run.status,
                 elapsed: Some(super::monitor::short(
-                    run.run.ended_at.unwrap_or_else(crate::store::now_ms) - run.run.created_at,
+                    run.run.ended_at.unwrap_or_else(system::now_ms) - run.run.created_at,
                 )),
                 summary: &run.summary,
                 body: &run.body,
@@ -2690,7 +2690,7 @@ async fn take(id: i64) -> Result<()> {
         read.summary = None;
         read.notes = None;
     }
-    let now = crate::store::now_ms();
+    let now = system::now_ms();
     let mut results = Vec::new();
     let mut flags = Vec::new();
     for row in &remaining {
@@ -3077,7 +3077,7 @@ pub(crate) fn run_facts(store: &Store, run: &StoredRun) -> Result<Value> {
     );
     let held = format!("{}\n{}", store.data_dir().display(), run.id);
     let fresh =
-        |at: std::time::Instant| at.elapsed() < crate::config::paced(Duration::from_secs(5));
+        |at: std::time::Instant| at.elapsed() < system::config::paced(Duration::from_secs(5));
     let cached = facts()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

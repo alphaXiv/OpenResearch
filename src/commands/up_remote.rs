@@ -21,9 +21,9 @@ use tower::ServiceExt as _;
 use crate::commands::remote_host::{
     ControlResponse, HostDescriptor, ATTACHED_MARKER, HOST_MARKER, HOST_NOT_RESPONDING,
 };
-use crate::error::{anyhow, Context, Result};
 use crate::jobs::ssh::{HostKeyPolicy, SshTarget};
 use crate::{browser, UpArgs};
+use system::error::{anyhow, Context, Result};
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
@@ -55,12 +55,12 @@ fn compare_build(version: &str, build_id: Option<&str>) -> Build {
 }
 
 fn keeps_matched(host: &str) -> bool {
-    crate::telemetry::load_settings()
+    system::settings::load_settings()
         .is_some_and(|settings| settings.matched_remotes.iter().any(|saved| saved == host))
 }
 
 pub(crate) fn set_keeps_matched(host: &str, keep: bool) -> Result<()> {
-    crate::telemetry::mutate_settings(|settings| {
+    system::settings::mutate_settings(|settings| {
         settings.matched_remotes.retain(|saved| saved != host);
         if keep {
             settings.matched_remotes.push(host.to_string());
@@ -166,7 +166,7 @@ struct SavedRemoteSession {
 }
 
 fn saved_sessions_dir() -> std::path::PathBuf {
-    crate::store::data_dir().join("remote-sessions")
+    system::data_dir::data_dir().join("remote-sessions")
 }
 
 async fn save_session(session: &RemoteSession) -> Result<()> {
@@ -177,7 +177,7 @@ async fn save_session(session: &RemoteSession) -> Result<()> {
     };
     let dir = saved_sessions_dir();
     std::fs::create_dir_all(&dir)?;
-    crate::local::git::atomic_write_with_mode(
+    system::atomic_write_with_mode(
         &dir.join(format!("{}.json", info.id)),
         &serde_json::to_vec(&SavedRemoteSession {
             id: info.id.clone(),
@@ -336,7 +336,7 @@ impl RemoteSessionManager {
             ui_preferences: preferences,
             can_start_new_host: false,
         };
-        let client = crate::net::loopback_client()
+        let client = system::net::loopback_client()
             .redirect(reqwest::redirect::Policy::none())
             .connect_timeout(Duration::from_secs(5))
             .http1_only()
@@ -399,7 +399,7 @@ impl RemoteSessionManager {
                     Some(saved),
                 )
                 .await?;
-                Ok::<_, crate::error::Error>(())
+                Ok::<_, system::error::Error>(())
             }
             .await;
             if let Err(error) = result {
@@ -434,7 +434,7 @@ impl RemoteSessionManager {
     }
 
     pub(crate) async fn update_saved_remotes(&self) {
-        let marker = crate::store::data_dir().join("remotes-updated-to");
+        let marker = system::data_dir::data_dir().join("remotes-updated-to");
         let build = crate::updates::current_build_id();
         match std::fs::read_to_string(&marker) {
             Ok(updated) if updated == build => return,
@@ -445,13 +445,11 @@ impl RemoteSessionManager {
                 return;
             }
         }
-        if let Err(error) =
-            crate::local::git::atomic_write_with_mode(&marker, build.as_bytes(), None)
-        {
+        if let Err(error) = system::atomic_write_with_mode(&marker, build.as_bytes(), None) {
             eprintln!("orx up: could not write {}: {error:#}", marker.display());
             return;
         }
-        let matched = crate::telemetry::load_settings()
+        let matched = system::settings::load_settings()
             .map(|settings| settings.matched_remotes)
             .unwrap_or_default();
         let saved = match tokio::task::spawn_blocking(|| {
@@ -834,7 +832,7 @@ async fn install_matching_build(
         .chain(&running)
         .find(|orx| compare_build(&orx.version, orx.build_id.as_deref()) == Build::Newer)
     {
-        return Err(crate::error::Error::new(RemoteNewer(laptop_outdated(
+        return Err(system::error::Error::new(RemoteNewer(laptop_outdated(
             host,
             newer.build_id.as_deref(),
             &newer.version,
@@ -957,7 +955,7 @@ async fn install_and_connect(
         let current = remote_install_paths(&session.target, &host).await?;
         let paths = install_paths_for_request(current, requested, update_binary);
         let remote_orx = install_matching_build(&session.target, &host, &paths).await?;
-        Ok::<_, crate::error::Error>((paths, remote_orx))
+        Ok::<_, system::error::Error>((paths, remote_orx))
     })
     .await
     .map_err(|_| anyhow!("Timed out installing OpenResearch on '{host}'."))
@@ -1499,7 +1497,7 @@ async fn forward_alphaxiv(
             }
             Ok(_) => {}
         }
-        tokio::time::sleep(crate::config::paced(Duration::from_secs(10))).await;
+        tokio::time::sleep(system::config::paced(Duration::from_secs(10))).await;
     }
 }
 
@@ -2394,7 +2392,7 @@ impl std::fmt::Display for RemoteOrxRejected {
 
 impl std::error::Error for RemoteOrxRejected {}
 
-fn repair_command_for(error: &crate::error::Error) -> Option<String> {
+fn repair_command_for(error: &system::error::Error) -> Option<String> {
     error
         .downcast_ref::<RemoteOrxRejected>()
         .and_then(|rejected| rejected.rejection.repair_command())
@@ -2427,8 +2425,8 @@ fn parse_remote_orx_rejection(output: &str) -> Option<RemoteOrxRejection> {
     })
 }
 
-fn remote_orx_rejection_error(host: &str, rejection: &RemoteOrxRejection) -> crate::error::Error {
-    crate::error::Error::new(RemoteOrxRejected {
+fn remote_orx_rejection_error(host: &str, rejection: &RemoteOrxRejection) -> system::error::Error {
+    system::error::Error::new(RemoteOrxRejected {
         host: host.to_string(),
         rejection: rejection.clone(),
     })
@@ -2832,7 +2830,7 @@ fn canary_cli_missing(
     tag: &str,
     triple: &str,
     build_published: bool,
-) -> crate::error::Error {
+) -> system::error::Error {
     if build_published {
         anyhow!(
             "This computer runs OpenResearch {tag}, which has no {triple} build for '{host}'. Switch OpenResearch on this computer to stable releases, then reconnect."
@@ -3084,7 +3082,7 @@ pub(crate) fn ssh_forward_command(
     forward: &str,
     remote_cmd: &str,
 ) -> Result<Command> {
-    let mut cmd = crate::process::tokio_command("ssh");
+    let mut cmd = system::process::tokio_command("ssh");
     cmd.env("ORX_SSH_PROBE", "1");
     cmd.args(crate::jobs::ssh::forward_args(target, forward, remote_cmd)?)
         .stdin(Stdio::null())
@@ -3092,7 +3090,7 @@ pub(crate) fn ssh_forward_command(
     Ok(cmd)
 }
 
-pub(crate) fn ssh_spawn_error(error: std::io::Error, purpose: &str) -> crate::error::Error {
+pub(crate) fn ssh_spawn_error(error: std::io::Error, purpose: &str) -> system::error::Error {
     if error.kind() == std::io::ErrorKind::NotFound {
         anyhow!("`ssh` not found on PATH — {purpose} needs the OpenSSH client.")
     } else {

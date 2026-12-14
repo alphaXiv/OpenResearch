@@ -1,7 +1,7 @@
 use serde_json::Value;
 
 use super::{HarnessInfo, ModelInfo};
-use crate::error::Result;
+use system::error::Result;
 
 #[derive(Debug)]
 pub(crate) struct ModelSelectionError(String);

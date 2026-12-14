@@ -16,7 +16,6 @@ use super::{
     next_steer, Harness, HarnessInfo, HarnessOptions, ResumeAction, SteerMessage, TurnFailure,
     TurnOutcome, TurnResult,
 };
-use crate::error::{anyhow, Result};
 use crate::local::acp::{
     host::{Client, Event, Stop},
     Definition,
@@ -25,6 +24,7 @@ use crate::local::chat::{
     DeliveryState, NativePermissionChoice, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt,
 };
 use crate::store::{Store, TokenUsage};
+use system::error::{anyhow, Result};
 
 mod auth;
 
@@ -73,10 +73,10 @@ impl Acp {
                 "pi-acp" => crate::local::acp::executable_path("pi").is_some(),
                 "zcode-acp-server" => {
                     crate::local::acp::executable_path("zcode").is_some()
-                        || crate::config::home_dir()
+                        || system::config::home_dir()
                             .is_some_and(|home| home.join("Applications/ZCode.app").is_dir())
                         || std::path::Path::new("/Applications/ZCode.app").is_dir()
-                        || crate::config::data_local_dir()
+                        || system::config::data_local_dir()
                             .is_some_and(|home| home.join("Programs/ZCode/ZCode.exe").is_file())
                 }
                 _ => false,
@@ -293,7 +293,7 @@ impl Drop for ActiveTurn {
 pub(crate) fn orx_mcp_servers(
     session_id: &str,
     up_port: Option<u16>,
-) -> crate::error::Result<Vec<McpServer>> {
+) -> system::error::Result<Vec<McpServer>> {
     let mut servers = crate::local::acp::alphaxiv_mcp_servers()?;
     let Some(server) =
         up_port.and_then(|port| crate::local::chat::delegation::mcp_server(session_id, port).ok())
@@ -626,7 +626,7 @@ pub(crate) async fn prompt_session(ctx: &mut TurnCtx, session: &OpenSession) -> 
 
     let mut approved_permissions = HashSet::new();
     let mut watchdog =
-        tokio::time::interval(crate::config::paced(std::time::Duration::from_secs(5)));
+        tokio::time::interval(system::config::paced(std::time::Duration::from_secs(5)));
     let mut deadline = tokio::time::Instant::now() + super::TURN_WATCHDOG;
     let mut results = Vec::new();
     let loop_result: Result<Vec<Value>> = async {
@@ -903,7 +903,7 @@ async fn settle_steers_on_error(
 
 fn is_explicit_rpc_rejection(
     client: &crate::local::acp::host::Client,
-    error: &crate::error::Error,
+    error: &system::error::Error,
 ) -> bool {
     if client.is_closed() {
         return false;

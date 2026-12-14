@@ -125,7 +125,7 @@ async fn deepseek(definition: &Definition) -> Status {
     let Some(executable) = executable_path(&definition.executable) else {
         return Status::Unknown;
     };
-    let mut command = crate::process::tokio_command(node);
+    let mut command = system::process::tokio_command(node);
     command.args(["-e", include_str!("deepseek-auth.cjs")]);
     command
         .arg(&executable)
@@ -150,7 +150,7 @@ async fn zcode(definition: &Definition) -> Status {
     let Some(executable) = executable_path(&definition.executable) else {
         return Status::Unknown;
     };
-    let mut command = crate::process::tokio_command(node);
+    let mut command = system::process::tokio_command(node);
     let script = format!(
         "{{ {} }}\n{}",
         include_str!("../../acp/zcode-runtime.cjs"),
@@ -191,7 +191,7 @@ async fn kimi_keyring(definition: &Definition, context: &Context) -> Status {
     let Some(interpreter) = interpreter else {
         return Status::Unknown;
     };
-    let mut command = crate::process::tokio_command(interpreter);
+    let mut command = system::process::tokio_command(interpreter);
     command.args(["-c", "import json,keyring,sys; from kimi_cli.auth.oauth import KEYRING_SERVICE; raw=keyring.get_password(KEYRING_SERVICE,sys.argv[1]); print(json.dumps(json.loads(raw) if raw else {}))"]);
     command.arg(key).stdin(std::process::Stdio::null());
     crate::local::chat::prepare_env(&mut command);

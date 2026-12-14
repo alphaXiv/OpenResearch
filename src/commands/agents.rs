@@ -1,9 +1,9 @@
 use clap::Subcommand;
 use serde_json::{json, Value};
 
-use crate::error::{anyhow, bail, Result};
-use crate::output::print_table;
 use crate::plane::local_plane::ApiClient;
+use system::error::{anyhow, bail, Result};
+use system::output::print_table;
 
 #[derive(Subcommand, Debug)]
 pub enum AgentsCommand {

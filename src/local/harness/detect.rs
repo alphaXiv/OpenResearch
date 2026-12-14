@@ -73,7 +73,7 @@ pub(crate) async fn detect_spawn_output_timed(
         cmd.stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         match tokio::time::timeout_at(deadline, spawn_with_permit(cmd, permit)).await {
-            Ok(Ok((child, _permit))) => crate::process::agent_output_by(child, deadline).await,
+            Ok(Ok((child, _permit))) => system::process::agent_output_by(child, deadline).await,
             Ok(Err(error)) => Some(Err(error)),
             Err(_) => None,
         }
@@ -340,7 +340,7 @@ impl HarnessInfo {
 /// symlink. Spawning the resolved path keeps helpers real siblings. Best-effort:
 /// a path that can't be resolved is returned unchanged.
 pub(super) fn resolve_symlinks(path: PathBuf) -> PathBuf {
-    crate::paths::canonicalize(&path).unwrap_or(path)
+    system::paths::canonicalize(&path).unwrap_or(path)
 }
 
 pub(super) async fn select_working(
@@ -432,7 +432,7 @@ pub(super) async fn select_working_from(
 pub(crate) fn unique(mut candidates: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut seen = std::collections::HashSet::new();
     candidates.retain(|path| {
-        seen.insert(crate::paths::canonicalize(path).unwrap_or_else(|_| path.clone()))
+        seen.insert(system::paths::canonicalize(path).unwrap_or_else(|_| path.clone()))
     });
     candidates
 }
@@ -597,7 +597,7 @@ pub(super) async fn probe_bin(bin: &Path) -> BinProbe {
             return BinProbe::Answered(Some(version));
         }
     }
-    let mut cmd = crate::process::tokio_command(bin);
+    let mut cmd = system::process::tokio_command(bin);
     cmd.arg("--version").stdin(std::process::Stdio::null());
     crate::local::chat::prepare_env(&mut cmd);
     cmd.env("NO_COLOR", "1");

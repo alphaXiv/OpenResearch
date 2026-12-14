@@ -4,9 +4,9 @@ use crate::error::{anyhow, Result};
 
 const SERVICE: &str = "OpenResearch SSH";
 
-pub(crate) type Answers = BTreeMap<String, String>;
+pub type Answers = BTreeMap<String, String>;
 
-pub(crate) fn load(alias: &str) -> Result<Answers> {
+pub fn load(alias: &str) -> Result<Answers> {
     match platform::read(alias)? {
         Some(bytes) => serde_json::from_slice(&bytes)
             .map_err(|error| anyhow!("The saved SSH password for {alias} is unreadable: {error}")),
@@ -14,7 +14,7 @@ pub(crate) fn load(alias: &str) -> Result<Answers> {
     }
 }
 
-pub(crate) fn save(alias: &str, answers: &Answers) -> Result<()> {
+pub fn save(alias: &str, answers: &Answers) -> Result<()> {
     if answers.is_empty() {
         return platform::delete(alias);
     }

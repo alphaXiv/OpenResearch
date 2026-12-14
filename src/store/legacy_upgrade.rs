@@ -2,9 +2,9 @@ use std::path::Path;
 
 use rusqlite::{params, Connection, TransactionBehavior};
 
-use super::now_ms;
 use super::open::BUSY_TIMEOUT;
-use crate::error::{anyhow, Context, Result};
+use system::error::{anyhow, Context, Result};
+use system::now_ms;
 
 const CHAT_TURN_LEASE_TTL: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -108,7 +108,7 @@ const SWARM_SCHEMA_SQL: &str = "
 ";
 
 fn expired_before(ttl: std::time::Duration) -> i64 {
-    now_ms() - crate::config::paced(ttl).as_millis() as i64
+    now_ms() - system::config::paced(ttl).as_millis() as i64
 }
 
 fn migrate_chat_spawns(tx: &rusqlite::Transaction<'_>) -> Result<()> {

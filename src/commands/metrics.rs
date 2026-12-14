@@ -1,7 +1,7 @@
 use std::fmt::Write as _;
 
-use crate::error::{anyhow, Result};
 use crate::local::trackio::{self, MetricSummary, Point, RunMetrics};
+use system::error::{anyhow, Result};
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct Answer {

@@ -1,8 +1,8 @@
 use crate::client::list_orgs;
-use crate::error::{anyhow, Result};
 use crate::jobs::openresearch;
 use crate::local::ssh_identity;
 use crate::store::LaunchSpec;
+use system::error::{anyhow, Result};
 
 pub async fn launch_spec(args: &crate::ExpRunArgs) -> Result<LaunchSpec> {
     if args.host.is_some() {
@@ -108,7 +108,7 @@ pub async fn launch_spec(args: &crate::ExpRunArgs) -> Result<LaunchSpec> {
     })
 }
 
-pub(crate) fn billing_friendly(err: crate::error::Error) -> crate::error::Error {
+pub(crate) fn billing_friendly(err: system::error::Error) -> system::error::Error {
     let text = err.to_string();
     if !text.contains("(402 ") {
         return err;

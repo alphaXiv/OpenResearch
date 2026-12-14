@@ -8,8 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use super::git;
 use super::model::{LocalExperiment, LocalProject};
-use crate::error::{anyhow, Context, Result};
-use crate::store::{log_path, now_ms, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use crate::store::{log_path, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use system::error::{anyhow, Context, Result};
+use system::now_ms;
 
 pub const EXTENSION: &str = "orx";
 const FORMAT: u32 = 1;
@@ -142,7 +143,7 @@ pub fn export(
     let artifacts = super::files::files_dir(project);
     export_from(
         store,
-        &crate::store::data_dir(),
+        &system::data_dir::data_dir(),
         &artifacts,
         project,
         options,
@@ -566,7 +567,7 @@ pub fn import(
     let artifacts_root = super::files::files_root();
     import_into(
         store,
-        &crate::store::data_dir(),
+        &system::data_dir::data_dir(),
         &artifacts_root,
         file,
         target,
@@ -598,11 +599,11 @@ fn import_into(
         import_staged(store, data_root, artifacts_root, staging.path(), target)
     });
     let registered = || {
-        let target = crate::paths::canonicalize(target).ok();
+        let target = system::paths::canonicalize(target).ok();
         store.list_local_projects().is_ok_and(|projects| {
             projects
                 .iter()
-                .any(|project| crate::paths::canonicalize(&project.repo_path).ok() == target)
+                .any(|project| system::paths::canonicalize(&project.repo_path).ok() == target)
         })
     };
     if imported.is_err() && target.exists() && !registered() {

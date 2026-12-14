@@ -4,8 +4,9 @@ use diesel::OptionalExtension;
 use serde::Serialize;
 
 use super::schema::{chat_sessions, usage_limits};
-use super::{now_ms, Store};
-use crate::error::Result;
+use super::Store;
+use system::error::Result;
+use system::now_ms;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Queryable, Selectable)]
 #[diesel(table_name = usage_limits, check_for_backend(diesel::sqlite::Sqlite))]

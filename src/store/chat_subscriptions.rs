@@ -2,8 +2,9 @@ use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
 use super::rows::{Exists, IdRow};
-use super::{now_ms, schema, Store};
-use crate::error::Result;
+use super::{schema, Store};
+use system::error::Result;
+use system::now_ms;
 
 #[derive(Debug, Clone, PartialEq, Eq, QueryableByName)]
 pub struct ChatSubscription {

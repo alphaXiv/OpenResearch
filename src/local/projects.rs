@@ -1,8 +1,9 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::error::Result;
-use crate::store::{now_ms, ChatProjectMove, Store};
+use crate::store::{ChatProjectMove, Store};
+use system::error::Result;
+use system::now_ms;
 
 use super::model::LocalProject;
 use super::{git, slugify};
@@ -33,11 +34,11 @@ pub fn project_slug_preview(store: &Store, name: &str) -> Result<String> {
 pub(crate) fn expand_path(path: &str) -> Result<PathBuf> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
-        return Err(crate::error::anyhow!("project path is required"));
+        return Err(system::error::anyhow!("project path is required"));
     }
     if let Some(rest) = under_home(trimmed) {
-        let home = crate::config::home_dir()
-            .ok_or_else(|| crate::error::anyhow!("Could not resolve the home directory"))?;
+        let home = system::config::home_dir()
+            .ok_or_else(|| system::error::anyhow!("Could not resolve the home directory"))?;
         return Ok(if rest.is_empty() {
             home
         } else {
@@ -64,8 +65,8 @@ fn under_home(path: &str) -> Option<&str> {
 /// AppImage, whose working directory is its read-only mount (see linux/AppRun).
 pub fn relative_base() -> Result<PathBuf> {
     let cwd = std::env::current_dir()?;
-    let in_image = crate::paths::in_appimage_mount(&cwd, std::env::var_os("APPDIR").as_deref());
-    Ok(match crate::config::home_dir() {
+    let in_image = system::paths::in_appimage_mount(&cwd, std::env::var_os("APPDIR").as_deref());
+    Ok(match system::config::home_dir() {
         Some(home) if in_image => home,
         _ => cwd,
     })
@@ -87,7 +88,7 @@ fn prepare_path(
         if path.exists() {
             let mut entries = std::fs::read_dir(&path)?;
             if entries.next().is_some() {
-                return Err(crate::error::anyhow!(
+                return Err(system::error::anyhow!(
                     "{} must be empty before cloning the paper repository",
                     path.display()
                 ));
@@ -98,24 +99,24 @@ fn prepare_path(
         git::clone_public(url, &path, shallow_clone)?;
         git::rename_origin_to_upstream(&path)?;
     } else if require_new_folder && path.exists() {
-        return Err(crate::error::anyhow!(
+        return Err(system::error::anyhow!(
             "{} already exists; choose a new folder for a blank project",
             path.display()
         ));
     } else if !path.exists() {
         if !create_folder {
-            return Err(crate::error::anyhow!(
+            return Err(system::error::anyhow!(
                 "{} does not exist; choose an existing folder or allow OpenResearch to create it",
                 path.display()
             ));
         }
         std::fs::create_dir_all(&path)?;
     } else if !path.is_dir() {
-        return Err(crate::error::anyhow!("{} is not a folder", path.display()));
+        return Err(system::error::anyhow!("{} is not a folder", path.display()));
     }
 
     if paper_pdf.is_some() && std::fs::read_dir(&path)?.next().is_some() {
-        return Err(crate::error::anyhow!(
+        return Err(system::error::anyhow!(
             "{} must be empty to start a paper project",
             path.display()
         ));
@@ -128,7 +129,7 @@ fn prepare_path(
         git::repository_state(&path)
     };
     if repository_state == git::RepositoryState::Invalid {
-        return Err(crate::error::anyhow!(
+        return Err(system::error::anyhow!(
             "{} is not a valid Git repository",
             path.display()
         ));
@@ -138,7 +139,7 @@ fn prepare_path(
         git::RepositoryState::NotRepository | git::RepositoryState::Unborn
     ) {
         if !initialize_git {
-            return Err(crate::error::anyhow!(
+            return Err(system::error::anyhow!(
                 "Experiments need a local Git repository. Confirm initialization for {} and try again.",
                 path.display()
             ));
@@ -146,7 +147,7 @@ fn prepare_path(
         if let Some(pdf) = paper_pdf {
             let pdf_path = path.join(PAPER_PDF_NAME);
             std::fs::write(&pdf_path, pdf).map_err(|e| {
-                crate::error::anyhow!("Could not write {}: {}", pdf_path.display(), e)
+                system::error::anyhow!("Could not write {}: {}", pdf_path.display(), e)
             })?;
         }
         if owns_folder {
@@ -191,7 +192,7 @@ pub fn create_project(
         .iter()
         .any(|project| Path::new(&project.repo_path) == repo_path)
     {
-        return Err(crate::error::anyhow!(
+        return Err(system::error::anyhow!(
             "{} is already registered as an OpenResearch project",
             repo_path.display()
         ));
@@ -222,7 +223,7 @@ pub fn create_project(
 }
 
 pub fn scratch_root() -> PathBuf {
-    crate::store::data_dir().join("scratch")
+    system::data_dir::data_dir().join("scratch")
 }
 
 pub const UNNAMED_SCRATCH: &str = "No project";
@@ -237,7 +238,7 @@ pub fn scratch_project(store: &Store) -> Result<LocalProject> {
     }
     let id = uuid::Uuid::new_v4().to_string();
     let repo = scratch_root().join(&id);
-    crate::paths::create_dir_all(&repo)?;
+    system::paths::create_dir_all(&repo)?;
     git::initialize_own_repository(&repo)?;
     let now = now_ms();
     let project = LocalProject {
@@ -294,7 +295,7 @@ fn begin_move(store: &Store, project_id: &str, state: &MoveInFlight) -> Result<(
     }) = state;
     let json = serde_json::to_value(state)?;
     if !store.begin_project_move(project_id, &json, requester, request.requested_at)? {
-        return Err(crate::error::anyhow!(MOVE_CANCELLED));
+        return Err(system::error::anyhow!(MOVE_CANCELLED));
     }
     Ok(())
 }
@@ -332,7 +333,7 @@ pub fn promote_scratch_project(
     request: &ChatProjectMove,
 ) -> Result<LocalProject> {
     if !project.is_scratch() {
-        return Err(crate::error::anyhow!(
+        return Err(system::error::anyhow!(
             "{} is already a project, at {}.",
             project.name,
             project.repo_path
@@ -342,7 +343,7 @@ pub fn promote_scratch_project(
     let repo = PathBuf::from(&project.repo_path);
     let branch = git::require_current_branch(&repo)?;
     if branch != project.baseline_branch {
-        return Err(crate::error::anyhow!(
+        return Err(system::error::anyhow!(
             "{} is on {branch}, not {}; switch it back, then try again.",
             repo.display(),
             project.baseline_branch
@@ -366,7 +367,7 @@ pub fn promote_scratch_project(
         if let Some(dir) = worktree.filter(|dir| dir.join(".git").exists()) {
             let head = git::git(Some(dir), &["rev-parse", "HEAD"])?;
             git::git(Some(&repo), &["merge", "--ff-only", "--quiet", &head]).map_err(|error| {
-                crate::error::anyhow!(
+                system::error::anyhow!(
                     "Could not bring the chat's work onto {}: {error}",
                     project.baseline_branch
                 )
@@ -386,12 +387,12 @@ pub fn promote_scratch_project(
         Err(error) => match undo_promotion(&repo, &target, &project.id, &tip) {
             Ok(()) => {
                 end_move(store, &project.id);
-                Err(crate::error::anyhow!(
+                Err(system::error::anyhow!(
                     "Could not move the project to {}: {error}",
                     target.display()
                 ))
             }
-            Err(restore) => Err(crate::error::anyhow!(
+            Err(restore) => Err(system::error::anyhow!(
                 "Could not move the project to {}: {error}. Moving it back also failed: {restore}",
                 target.display()
             )),
@@ -409,7 +410,7 @@ fn record_promotion(
     let now = now_ms();
     let promoted = LocalProject {
         name: name.to_string(),
-        repo_path: crate::paths::canonicalize(target)?
+        repo_path: system::paths::canonicalize(target)?
             .to_string_lossy()
             .into_owned(),
         proposal: proposal.map(str::to_string),
@@ -446,7 +447,7 @@ fn undo_promotion(source: &Path, target: &Path, project_id: &str, tip: &str) -> 
         move_repository(target, source, &staged)?;
         remove_copied_source(target);
     } else {
-        return Err(crate::error::anyhow!(
+        return Err(system::error::anyhow!(
             "the repository is at neither {} nor {}",
             source.display(),
             target.display()
@@ -463,24 +464,24 @@ fn undo_promotion(source: &Path, target: &Path, project_id: &str, tip: &str) -> 
 pub fn new_project_place(name: &str, path: &str) -> Result<(String, PathBuf)> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(crate::error::anyhow!("Give the project a name."));
+        return Err(system::error::anyhow!("Give the project a name."));
     }
     if under_home(path.trim()).is_none() && !Path::new(path.trim()).is_absolute() {
-        return Err(crate::error::anyhow!(
+        return Err(system::error::anyhow!(
             "{} is not a full path; give the folder as one, such as ~/OpenResearch/{}.",
             path.trim(),
             slugify(name)
         ));
     }
     let target = expand_path(path)?;
-    if target.starts_with(crate::store::data_dir()) {
-        return Err(crate::error::anyhow!(
+    if target.starts_with(system::data_dir::data_dir()) {
+        return Err(system::error::anyhow!(
             "{} is inside OpenResearch's data folder; choose a folder of your own.",
             target.display()
         ));
     }
     if target.exists() && (!target.is_dir() || std::fs::read_dir(&target)?.next().is_some()) {
-        return Err(crate::error::anyhow!(
+        return Err(system::error::anyhow!(
             "{} already exists; choose a new folder for the project.",
             target.display()
         ));
@@ -501,7 +502,7 @@ pub fn split_chat_project(
     let has_worktree = worktree.join(".git").exists();
     if has_worktree && !git::git(Some(&worktree), &["diff", "--cached", "--name-only"])?.is_empty()
     {
-        return Err(crate::error::anyhow!(
+        return Err(system::error::anyhow!(
             "This chat has staged changes that aren't committed. Commit or unstage them, then try again."
         ));
     }
@@ -534,7 +535,7 @@ pub fn split_chat_project(
     let created = (|| -> Result<LocalProject> {
         let staged = staged_copy(&target, &id);
         let seeded = (|| -> Result<()> {
-            crate::paths::create_dir_all(staged.parent().unwrap_or(&staged))?;
+            system::paths::create_dir_all(staged.parent().unwrap_or(&staged))?;
             std::fs::create_dir(&staged)?;
             git::init_repository_on_branch(&staged, "main")?;
             std::fs::write(ownership_mark(&staged, &id), "")?;
@@ -560,7 +561,7 @@ pub fn split_chat_project(
         })();
         if let Err(error) = seeded {
             let _ = std::fs::remove_dir_all(&staged);
-            return Err(crate::error::anyhow!(
+            return Err(system::error::anyhow!(
                 "Could not start the project at {}: {error}",
                 target.display()
             ));
@@ -575,7 +576,7 @@ pub fn split_chat_project(
             github_repo: String::new(),
             github_sync_enabled: false,
             baseline_branch: "main".into(),
-            repo_path: crate::paths::canonicalize(&target)?
+            repo_path: system::paths::canonicalize(&target)?
                 .to_string_lossy()
                 .into_owned(),
             run_command: project.run_command.clone(),
@@ -605,7 +606,7 @@ pub fn split_chat_project(
             });
             if moved.exists() || !linked_back {
                 let files = if moved.exists() { &moved } else { &worktree };
-                return Err(crate::error::anyhow!(
+                return Err(system::error::anyhow!(
                     "Could not move the chat to {}: {error}. Its files are at {}, and the next start puts them back.",
                     target.display(),
                     files.display()
@@ -614,7 +615,7 @@ pub fn split_chat_project(
             if owned(&target, &id) {
                 let _ = std::fs::remove_dir_all(&target);
             }
-            return Err(crate::error::anyhow!(
+            return Err(system::error::anyhow!(
                 "Could not move the chat to {}: {error}",
                 target.display()
             ));
@@ -651,7 +652,7 @@ pub fn recover_project_moves(store: &Store) {
     };
     for (project_id, state) in moves {
         let recovered = serde_json::from_value::<MoveInFlight>(state)
-            .map_err(crate::error::Error::from)
+            .map_err(system::error::Error::from)
             .and_then(|state| recover_move(store, &project_id, state));
         match recovered {
             Ok(()) => end_move(store, &project_id),
@@ -673,7 +674,7 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
         } => {
             let project = store
                 .get_local_project(project_id)?
-                .ok_or_else(|| crate::error::anyhow!("project {project_id} was not found"))?;
+                .ok_or_else(|| system::error::anyhow!("project {project_id} was not found"))?;
             if !project.is_scratch() {
                 unmark(&target, project_id);
                 remove_copied_source(&source);
@@ -715,7 +716,7 @@ fn recover_move(store: &Store, project_id: &str, state: MoveInFlight) -> Result<
                 } else if only_git_link(&moved)? {
                     std::fs::remove_dir_all(&moved)?;
                 } else {
-                    return Err(crate::error::anyhow!(
+                    return Err(system::error::anyhow!(
                         "the chat's files are in both {} and {}",
                         worktree.display(),
                         moved.display()
@@ -765,7 +766,7 @@ fn only_git_link(dir: &Path) -> Result<bool> {
 
 fn relink_worktree(worktree: &Path, moved: &Path, repo: &Path) -> Result<Option<impl FnOnce()>> {
     let head = git::git(Some(worktree), &["rev-parse", "HEAD"])?;
-    crate::paths::create_dir_all(moved.parent().unwrap_or(moved))?;
+    system::paths::create_dir_all(moved.parent().unwrap_or(moved))?;
     git::git(
         Some(repo),
         &[
@@ -797,7 +798,7 @@ fn relink_worktree(worktree: &Path, moved: &Path, repo: &Path) -> Result<Option<
         }
     };
     let linked = std::fs::write(moved.join(".git"), new_link)
-        .map_err(crate::error::Error::from)
+        .map_err(system::error::Error::from)
         .and_then(|()| git::git(Some(moved), &["reset", "--quiet"]).map(drop));
     match linked {
         Ok(()) => Ok(Some(undo)),
@@ -832,7 +833,7 @@ fn relocate_opencode_sessions(from: &Path, to: &Path) {
 
 fn move_repository(from: &Path, to: &Path, staged: &Path) -> Result<()> {
     if let Some(parent) = to.parent() {
-        crate::paths::create_dir_all(parent)?;
+        system::paths::create_dir_all(parent)?;
     }
     // An empty folder the user picked is replaced, which `rename` refuses on Windows.
     if to.is_dir() {
@@ -842,7 +843,7 @@ fn move_repository(from: &Path, to: &Path, staged: &Path) -> Result<()> {
         Ok(()) => return Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::CrossesDevices => {}
         Err(error) => {
-            return Err(crate::error::anyhow!(
+            return Err(system::error::anyhow!(
                 "Could not move {} to {}: {error}",
                 from.display(),
                 to.display()
@@ -853,7 +854,7 @@ fn move_repository(from: &Path, to: &Path, staged: &Path) -> Result<()> {
         .and_then(|()| std::fs::rename(staged, to).map_err(Into::into));
     if let Err(error) = copied {
         let _ = std::fs::remove_dir_all(staged);
-        return Err(crate::error::anyhow!(
+        return Err(system::error::anyhow!(
             "Could not copy {} to {}: {error}",
             from.display(),
             to.display()

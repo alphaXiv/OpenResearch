@@ -7,7 +7,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
-use crate::error::{anyhow, bail, Context, Result};
+use system::error::{anyhow, bail, Context, Result};
 
 mod catalog;
 pub(crate) use catalog::{command, environment, key, node, preferred, select, supported};
@@ -47,14 +47,14 @@ fn root() -> PathBuf {
     crate::local::git::cache_root().join("managed-agents")
 }
 
-pub(crate) fn lock_installations() -> Result<crate::file_lock::FileLock> {
+pub(crate) fn lock_installations() -> Result<system::file_lock::FileLock> {
     try_lock_installations()?.ok_or_else(|| {
         anyhow!("Another agent install or removal is in progress. Try again when it finishes.")
     })
 }
 
-pub(crate) fn try_lock_installations() -> Result<Option<crate::file_lock::FileLock>> {
-    let root = crate::config::config_dir();
+pub(crate) fn try_lock_installations() -> Result<Option<system::file_lock::FileLock>> {
+    let root = system::config::config_dir();
     std::fs::create_dir_all(&root)
         .with_context(|| format!("Couldn't create {}", root.display()))?;
     let path = root.join("managed-agents.lock");
@@ -66,7 +66,7 @@ pub(crate) fn try_lock_installations() -> Result<Option<crate::file_lock::FileLo
         .open(&path)
         .with_context(|| format!("Couldn't open {}", path.display()))?;
     match lock.try_lock() {
-        Ok(()) => Ok(Some(crate::file_lock::FileLock::new(lock))),
+        Ok(()) => Ok(Some(system::file_lock::FileLock::new(lock))),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(error)) => {
             Err(anyhow!("Couldn't lock {}: {error}", path.display()))
@@ -104,7 +104,7 @@ pub(crate) fn installed(harness: &str) -> Option<(PathBuf, semver::Version)> {
 
 pub(crate) fn version_of(bin: &Path) -> Option<semver::Version> {
     let root = root();
-    let canonical = crate::paths::canonicalize(&root).ok();
+    let canonical = system::paths::canonicalize(&root).ok();
     let relative = bin
         .strip_prefix(&root)
         .ok()
@@ -434,7 +434,7 @@ pub(crate) async fn install(
         let lock = std::fs::File::create(&lock)
             .and_then(|file| file.lock().map(|()| file))
             .with_context(|| format!("Could not lock {}", lock.display()))?;
-        let _claim = crate::file_lock::FileLock::new(lock);
+        let _claim = system::file_lock::FileLock::new(lock);
         let download = staging.join("download");
         let unpacked = staging.join("release");
         if matches!(release.format, Format::Npm) {
@@ -582,7 +582,7 @@ fn sweep_staging(parent: &Path) {
         let abandoned = match std::fs::File::open(&lock) {
             Ok(file) => match file.try_lock() {
                 Ok(()) => {
-                    drop(crate::file_lock::FileLock::new(file));
+                    drop(system::file_lock::FileLock::new(file));
                     // An install creates its lock a moment before taking it.
                     older_than(&lock, Duration::from_secs(10))
                 }
@@ -710,7 +710,7 @@ pub(crate) async fn verify(harness: &str, bin: &Path, version: &semver::Version)
             .version
     } else {
         let home = crate::local::git::TemporaryDirectory::new("orx-agent-verify")?;
-        let mut command = crate::process::tokio_command(bin);
+        let mut command = system::process::tokio_command(bin);
         command
             .env("HOME", home.path())
             .env("USERPROFILE", home.path());
@@ -781,7 +781,7 @@ async fn get_json(client: &reqwest::Client, url: &str) -> Result<Value> {
 }
 
 fn client() -> Result<reqwest::Client> {
-    crate::net::remote_client()
+    system::net::remote_client()
         .user_agent(crate::local::github::UA)
         .connect_timeout(Duration::from_secs(20))
         .read_timeout(Duration::from_secs(60))

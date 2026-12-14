@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 
-use crate::error::{anyhow, Context as _, Result};
-use crate::store::data_dir;
+use system::data_dir::data_dir;
+use system::error::{anyhow, Context as _, Result};
 
 use super::model::LocalProject;
 
@@ -98,9 +98,9 @@ fn plan_artifact_cleanup_at<'a>(
             "The artifacts folder is a symbolic link. Keep artifacts or remove it manually."
         ));
     }
-    let canonical_dir = crate::paths::canonicalize(dir)?;
+    let canonical_dir = system::paths::canonicalize(dir)?;
     for repository in repositories {
-        let repository = match crate::paths::canonicalize(repository) {
+        let repository = match system::paths::canonicalize(repository) {
             Ok(repository) => repository,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(_) if !delete_artifacts => continue,
@@ -130,7 +130,7 @@ pub fn is_safe_rel_path(p: &str) -> bool {
 }
 
 fn resolves_inside(canonical_base: &Path, path: &Path) -> bool {
-    crate::paths::canonicalize(path)
+    system::paths::canonicalize(path)
         .map(|c| c.starts_with(canonical_base))
         .unwrap_or(false)
 }
@@ -154,10 +154,10 @@ pub(crate) fn resolve_contained(base: &Path, rel_path: &str) -> Result<PathBuf> 
     if !is_safe_rel_path(rel_path) {
         return Err(anyhow!("invalid file path: {rel_path}"));
     }
-    let canonical_base = crate::paths::canonicalize(base)
+    let canonical_base = system::paths::canonicalize(base)
         .with_context(|| format!("Could not resolve {}", base.display()))?;
     let path = canonical_base.join(rel_path);
-    let canonical = crate::paths::canonicalize(&path)
+    let canonical = system::paths::canonicalize(&path)
         .with_context(|| format!("Could not read {}", path.display()))?;
     if !canonical.starts_with(&canonical_base) {
         return Err(std::io::Error::new(
@@ -422,7 +422,7 @@ fn collect_tree(
 
 pub fn list(project: &LocalProject) -> Result<ArtifactsListing> {
     let dir = ensure_dir(project)?;
-    let canonical = crate::paths::canonicalize(&dir)
+    let canonical = system::paths::canonicalize(&dir)
         .map_err(|e| anyhow!("Could not resolve {}: {}", dir.display(), e))?;
     let mut seen = 0;
     let (entries, truncated) = collect_tree(&canonical, &canonical, "", &mut seen);
@@ -454,7 +454,7 @@ pub fn delete_entry(project: &LocalProject, rel_path: &str) -> Result<()> {
         Some((parent_rel, _)) => {
             resolve_contained(&base, parent_rel).map_err(|error| anyhow!("{error:#}"))?
         }
-        None => crate::paths::canonicalize(&base)
+        None => system::paths::canonicalize(&base)
             .map_err(|e| anyhow!("Could not resolve {}: {}", base.display(), e))?,
     };
     let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
@@ -471,7 +471,7 @@ pub fn delete_entry(project: &LocalProject, rel_path: &str) -> Result<()> {
 
 pub fn fingerprint(project: &LocalProject) -> u64 {
     let mut hasher = DefaultHasher::new();
-    if let Ok(canonical) = crate::paths::canonicalize(files_dir(project)) {
+    if let Ok(canonical) = system::paths::canonicalize(files_dir(project)) {
         hash_dir(&canonical, &canonical, &mut hasher, &mut 0);
     }
     hasher.finish()

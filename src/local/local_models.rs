@@ -3,10 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use crate::error::{anyhow, Result};
 use crate::local::agent_profiles::{validate_identity, Edit};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use system::error::{anyhow, Result};
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -42,7 +42,7 @@ pub struct Connect {
 }
 
 fn path() -> PathBuf {
-    crate::store::data_dir().join("local-models.json")
+    system::data_dir::data_dir().join("local-models.json")
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -77,7 +77,7 @@ pub struct AddProvider {
 }
 
 pub(crate) fn providers_path() -> PathBuf {
-    crate::config::config_dir().join("opencode-providers.json")
+    system::config::config_dir().join("opencode-providers.json")
 }
 
 pub fn providers() -> Result<BTreeMap<String, Provider>> {
@@ -333,11 +333,7 @@ fn write_providers(path: &Path, records: &BTreeMap<String, Provider>) -> Result<
         path.parent()
             .ok_or_else(|| anyhow!("Provider settings have no directory"))?,
     )?;
-    crate::local::git::atomic_write_with_mode(
-        path,
-        &serde_json::to_vec_pretty(records)?,
-        Some(0o600),
-    )
+    system::atomic_write_with_mode(path, &serde_json::to_vec_pretty(records)?, Some(0o600))
 }
 
 pub(crate) async fn refresh_alias_models(
@@ -477,9 +473,9 @@ pub async fn listing(req: &Probe) -> Result<Listing> {
         ));
     }
     let client = if local {
-        crate::net::remote_client().no_proxy()
+        system::net::remote_client().no_proxy()
     } else {
-        crate::net::remote_client()
+        system::net::remote_client()
     }
     .redirect(reqwest::redirect::Policy::none())
     .timeout(Duration::from_secs(if local { 5 } else { 15 }))
@@ -575,8 +571,8 @@ pub async fn connect(req: Connect) -> Result<(String, bool)> {
 }
 
 fn save(connections: &BTreeMap<String, Connection>) -> Result<()> {
-    std::fs::create_dir_all(crate::store::data_dir())?;
-    crate::local::git::atomic_write_with_mode(
+    std::fs::create_dir_all(system::data_dir::data_dir())?;
+    system::atomic_write_with_mode(
         &path(),
         &serde_json::to_vec_pretty(connections)?,
         Some(0o600),

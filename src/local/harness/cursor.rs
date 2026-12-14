@@ -19,14 +19,14 @@ use super::{
     Harness, OneShot, OneShotQuality, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
     TURN_WATCHDOG,
 };
-use crate::error::{anyhow, Result};
 use crate::local::chat::{
     find_part_mut, prepare_env, set_chat_session_env, DeliveryState, PromptAnswer, ResumeCtx,
     TurnCtx, WirePart, WirePrompt, WireToolState,
 };
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::{ensure_playbook, PLAYBOOK_REL};
-use crate::local::shell_env::installs;
+use system::error::{anyhow, Result};
+use system::shell_env::installs;
 
 const CURSOR_REINSTALL: &str = "Reinstall it from cursor.com/install";
 const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
@@ -248,13 +248,13 @@ impl Harness for Cursor {
 pub(crate) fn cursor_candidates() -> Vec<PathBuf> {
     let own = || {
         cfg!(windows)
-            .then(crate::config::data_local_dir)
+            .then(system::config::data_local_dir)
             .flatten()
             .map(|dir| dir.join("cursor-agent"))
     };
     let cursor_agents = installs("cursor-agent", own());
     let agents = installs("agent", own());
-    let canon = |dir: &Path| crate::paths::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let canon = |dir: &Path| system::paths::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
     let homes: std::collections::HashSet<PathBuf> = cursor_agents
         .iter()
         .filter_map(|path| path.parent())
@@ -284,7 +284,7 @@ pub(super) async fn find_cursor_working() -> Option<(PathBuf, super::detect::Bin
 fn looks_like_cursor(path: &Path) -> bool {
     let mentions_cursor = |p: &Path| p.to_string_lossy().to_ascii_lowercase().contains("cursor");
     mentions_cursor(path)
-        || crate::paths::canonicalize(path).is_ok_and(|real| mentions_cursor(&real))
+        || system::paths::canonicalize(path).is_ok_and(|real| mentions_cursor(&real))
 }
 
 struct BundledLaunch {
@@ -356,17 +356,17 @@ fn version_dir_key(name: &str) -> Option<(u64, u64)> {
 
 fn cursor_command(bin: &Path) -> Command {
     if let Some(launch) = bundled_launch(bin) {
-        let mut cmd = crate::process::tokio_command(launch.node);
+        let mut cmd = system::process::tokio_command(launch.node);
         cmd.arg(launch.index);
         if let Some(name) = bin.file_name() {
             cmd.env("CURSOR_INVOKED_AS", name);
         }
-        if let Some(local) = crate::config::data_local_dir() {
+        if let Some(local) = system::config::data_local_dir() {
             cmd.env("NODE_COMPILE_CACHE", local.join("cursor-compile-cache"));
         }
         return cmd;
     }
-    crate::process::tokio_command(bin)
+    system::process::tokio_command(bin)
 }
 
 async fn cursor_status(bin: &Path) -> Result<bool, CursorStatusError> {
@@ -585,7 +585,7 @@ fn cursor_exit_detail(status: impl std::fmt::Debug, log: &Path) -> String {
 
 async fn cursor_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
     let message = format!("{}\n\n{}", request.system, request.prompt);
-    let mut cmd = crate::process::tokio_command(bin);
+    let mut cmd = system::process::tokio_command(bin);
     cmd.args([
         "--print",
         "--output-format",
@@ -616,7 +616,7 @@ async fn cursor_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
     tokio::time::timeout_at(deadline, send_prompt(&mut child, &message))
         .await
         .map_err(|_| anyhow!("timed out after {}s", request.timeout.as_secs()))??;
-    let out = crate::process::agent_output_by(child, deadline)
+    let out = system::process::agent_output_by(child, deadline)
         .await
         .ok_or_else(|| anyhow!("timed out after {}s", request.timeout.as_secs()))??;
     if !out.status.success() {
@@ -701,7 +701,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
             prompt = first_turn_prompt(&prompt);
         }
 
-        let mut cmd = crate::process::tokio_command(&bin);
+        let mut cmd = system::process::tokio_command(&bin);
         cmd.args([
             "--print",
             "--output-format",
@@ -733,7 +733,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
             cmd.args(["--resume", native_id]);
         }
         let log_name = format!("cursor-{}", uuid::Uuid::new_v4());
-        let log_path = crate::store::data_dir().join(format!("agent-{log_name}.log"));
+        let log_path = system::data_dir::data_dir().join(format!("agent-{log_name}.log"));
         cmd.current_dir(&repo);
         prepare_env(&mut cmd);
         cmd.env("CURSOR_CONFIG_DIR", &cursor_home);

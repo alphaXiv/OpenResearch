@@ -1,8 +1,9 @@
 use crate::client::{
     create_sandbox, delete_sandbox, list_sandboxes, CreateSandboxBody, SandboxTarget,
 };
-use crate::error::{anyhow, require_credentials, Result};
+use crate::error::require_credentials;
 use crate::{InstanceCommand, InstanceCreateArgs, InstanceDeleteArgs, InstanceListArgs};
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::InstanceArgs) -> Result<()> {
     let creds = require_credentials().await;

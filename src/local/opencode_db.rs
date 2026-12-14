@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DatabaseState {
@@ -139,7 +139,7 @@ pub(super) fn has_session(path: &Path, id: &str) -> Result<bool> {
     if state == DatabaseState::Empty {
         return Ok(false);
     }
-    let canonical = crate::paths::canonicalize(path)?;
+    let canonical = system::paths::canonicalize(path)?;
     let path = canonical.as_path();
     let connection = open_readonly(path)?;
     let legacy = table_has_session(&connection, "session", id)?;
@@ -374,7 +374,7 @@ pub(super) fn stale_root_sessions(
         return Ok(ids);
     }
     let connection = open_readonly(path)?;
-    let cutoff = crate::store::now_ms() - i64::try_from(settle.as_millis())?;
+    let cutoff = system::now_ms() - i64::try_from(settle.as_millis())?;
     for table in ["session", "session_v2"] {
         if !has_columns(&connection, table, &["id", "parent_id", "time_updated"])? {
             continue;
@@ -416,7 +416,7 @@ pub(super) fn compact(path: &Path) -> Result<()> {
     if lock.try_lock().is_err() {
         return Ok(());
     }
-    let _lock = crate::file_lock::FileLock::new(lock);
+    let _lock = system::file_lock::FileLock::new(lock);
     if ensure_no_external_users(&path).is_err() {
         return Ok(());
     }
@@ -498,7 +498,7 @@ fn read_journal(path: &Path) -> Result<Option<MigrationJournal>> {
 }
 
 fn write_journal(path: &Path, journal: &MigrationJournal) -> Result<()> {
-    crate::local::git::atomic_write_with_mode(
+    system::atomic_write_with_mode(
         &sidecar(path, ".orx-migration.json"),
         &serde_json::to_vec(journal)?,
         Some(0o600),
@@ -518,7 +518,7 @@ fn sync_parent(path: &Path) -> Result<()> {
 
 pub struct DatabaseLease {
     path: PathBuf,
-    lock: crate::file_lock::FileLock,
+    lock: system::file_lock::FileLock,
     state: DatabaseState,
     migration: bool,
 }
@@ -553,9 +553,9 @@ pub fn normalize_path(path: &Path) -> Result<PathBuf> {
         .ok_or_else(|| anyhow!("OpenCode database has no parent"))?;
     std::fs::create_dir_all(parent)?;
     if path.exists() {
-        Ok(crate::paths::canonicalize(path)?)
+        Ok(system::paths::canonicalize(path)?)
     } else {
-        Ok(crate::paths::canonicalize(parent)?.join(
+        Ok(system::paths::canonicalize(parent)?.join(
             path.file_name()
                 .ok_or_else(|| anyhow!("OpenCode database has no filename"))?,
         ))
@@ -593,7 +593,7 @@ impl DatabaseLease {
                 path.display()
             ),
         })?;
-        let lock = crate::file_lock::FileLock::new(lock);
+        let lock = system::file_lock::FileLock::new(lock);
         let current = inspect(&path)?;
         let journal = read_journal(&path)?;
         if current != state
@@ -815,7 +815,7 @@ fn ensure_no_external_users(database: &Path) -> Result<()> {
     ];
     #[cfg(unix)]
     {
-        let output = crate::process::command("lsof")
+        let output = system::process::command("lsof")
             .args(["-w", "-nP", "-Fpc", "--"])
             .args(paths.iter().filter(|path| path.exists()))
             .output()

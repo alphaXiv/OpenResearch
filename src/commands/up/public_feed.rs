@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 
-use crate::error::{anyhow, Context, Result};
+use system::error::{anyhow, Context, Result};
 
 const FIRST_RETRY: Duration = Duration::from_secs(60);
 
@@ -51,7 +51,7 @@ impl PublicFeed {
         std::fs::create_dir_all(&cache)
             .with_context(|| format!("Could not create {}", cache.display()))?;
         let path = self.cache_path();
-        crate::local::git::atomic_write_with_mode(&path, body.as_bytes(), None)
+        system::atomic_write_with_mode(&path, body.as_bytes(), None)
             .with_context(|| format!("Could not write {}", path.display()))
     }
 
@@ -80,7 +80,7 @@ impl PublicFeed {
                         wait
                     }
                 };
-                tokio::time::sleep(crate::config::paced(wait)).await;
+                tokio::time::sleep(system::config::paced(wait)).await;
             }
         });
     }

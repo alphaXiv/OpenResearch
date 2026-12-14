@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 
 use super::artifacts::ORPHAN_PASS_BUDGET;
 use super::rows::{Exists, IdRow};
-use super::{now_ms, schema, Store, StoredAgentSelection, StoredChatMessage, LEGACY_STORE_FILE};
-use crate::error::{anyhow, Context, Result};
+use super::{schema, Store, StoredAgentSelection, StoredChatMessage, LEGACY_STORE_FILE};
+use system::error::{anyhow, Context, Result};
+use system::now_ms;
 
 const CHAT_ATTACHMENT_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -332,7 +333,7 @@ impl Store {
         .collect())
     }
 
-    pub fn lock_native_deletion(&self) -> Result<crate::file_lock::FileLock> {
+    pub fn lock_native_deletion(&self) -> Result<system::file_lock::FileLock> {
         let lock = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
@@ -348,7 +349,7 @@ impl Store {
                 "Could not lock native chat deletion; retry when other deletions finish: {error}"
             )
         })?;
-        Ok(crate::file_lock::FileLock::new(lock))
+        Ok(system::file_lock::FileLock::new(lock))
     }
 
     pub fn native_sessions_for_deletion(

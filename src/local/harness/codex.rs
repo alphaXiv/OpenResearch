@@ -22,7 +22,6 @@ use super::{
     OneShotQuality, OneShotReply, OneShotUsage, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
     Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG,
 };
-use crate::error::{anyhow, Result};
 use crate::local::chat::{
     find_part_mut, prepare_env, upsert_preserving_children, ContextUsage, DeliveryState,
     MessagePhase, PromptAnswer, ResumeCtx, SteerMessage, TurnCtx, WireMessage, WirePart,
@@ -31,11 +30,12 @@ use crate::local::chat::{
 use crate::local::codex::{CodexClient, JsonRpcError, ServerReqKind, TurnEvent};
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::ensure_playbook;
-use crate::local::shell_env::installs;
 use crate::local::usage::{
     remaining_percent, PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot, Unanswered,
 };
 use crate::store::{Store, StoredChatMessage};
+use system::error::{anyhow, Result};
+use system::shell_env::installs;
 
 fn codex_native_usage(usage: &Value) -> crate::store::TokenUsage {
     let field = |name| usage.get(name).and_then(Value::as_u64);
@@ -335,7 +335,7 @@ async fn codex_rpc(
             return;
         }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-        let mut cmd = crate::process::tokio_command(&bin);
+        let mut cmd = system::process::tokio_command(&bin);
         cmd.arg("app-server")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -419,7 +419,7 @@ async fn codex_rpc(
         .await
         .unwrap_or(Err(Unanswered::TimedOut));
         let _ = answered.send(reply);
-        crate::process::let_probe_exit(child, lines.into_inner()).await;
+        system::process::let_probe_exit(child, lines.into_inner()).await;
         drop(permit);
     });
     answer.await.unwrap_or(Err(Unanswered::Closed))
@@ -794,7 +794,7 @@ fn parse_custom_provider(raw: &str) -> Option<CustomProvider> {
 pub(super) fn codex_candidates() -> Vec<PathBuf> {
     installs(
         "codex",
-        codex_install_dirs(crate::config::home_dir().as_deref()),
+        codex_install_dirs(system::config::home_dir().as_deref()),
     )
     .into_iter()
     .map(resolve_symlinks)
@@ -807,7 +807,7 @@ fn codex_install_dirs(home: Option<&Path>) -> Vec<PathBuf> {
         home.map(|home| home.join("Applications")),
     ];
     cfg!(windows)
-        .then(crate::config::data_local_dir)
+        .then(system::config::data_local_dir)
         .flatten()
         .map(|dir| dir.join("Programs/OpenAI/Codex/bin"))
         .into_iter()
@@ -929,7 +929,7 @@ async fn codex_exec_one_shot(
         OneShotQuality::Standard => "medium",
     };
     let message = format!("{}\n\n{}", request.system, request.prompt);
-    let mut cmd = crate::process::tokio_command(bin);
+    let mut cmd = system::process::tokio_command(bin);
     cmd.args(["exec", "--ephemeral", "--json", "--skip-git-repo-check"])
         .args(["-c", "sandbox_mode=\"read-only\""])
         .args(["-c", "approval_policy=\"never\""])
@@ -991,7 +991,7 @@ async fn codex_exec_one_shot(
         })
         .await;
         let Ok(status) = finished else {
-            crate::process::ask_agent_to_stop(&mut child, None).await;
+            system::process::ask_agent_to_stop(&mut child, None).await;
             return Err(anyhow!("timed out after {timeout}s"));
         };
         Ok((status?, last, error, usage))
@@ -1047,7 +1047,7 @@ fn exec_line_usage(line: &str) -> Option<OneShotUsage> {
     })
 }
 
-fn exec_line_error(line: &str) -> Option<crate::error::Error> {
+fn exec_line_error(line: &str) -> Option<system::error::Error> {
     let event = serde_json::from_str::<Value>(line).ok()?;
     let message = match event.get("type").and_then(Value::as_str)? {
         "error" => event.get("message"),
@@ -1548,7 +1548,7 @@ impl Harness for Codex {
 
     fn native_skill_roots(&self) -> Vec<PathBuf> {
         [
-            crate::config::home_dir().map(|home| home.join(".agents/skills")),
+            system::config::home_dir().map(|home| home.join(".agents/skills")),
             self.config_home().map(|home| home.join("skills")),
         ]
         .into_iter()
@@ -1558,7 +1558,7 @@ impl Harness for Codex {
 
     fn skill_target(&self) -> Option<PathBuf> {
         Some(
-            crate::config::home_dir()?
+            system::config::home_dir()?
                 .join(".agents")
                 .join("skills")
                 .join("orx")
@@ -1603,7 +1603,7 @@ impl Harness for Codex {
                 .build()
                 .ok()?;
             runtime.block_on(async {
-                let mut cmd = crate::process::tokio_command(bin);
+                let mut cmd = system::process::tokio_command(bin);
                 cmd.args(["plugin", "list", "--json"])
                     .env("CODEX_HOME", &worker_home)
                     .current_dir(std::env::temp_dir())
@@ -2877,7 +2877,7 @@ async fn ensure_codex_pre_accept(
                     "Restarting Codex app-server",
                     retry_number as i64 + 1,
                     Some(ORX_MAX_ATTEMPTS as i64),
-                    Some(crate::store::now_ms() + delay.as_millis() as i64),
+                    Some(system::now_ms() + delay.as_millis() as i64),
                 );
                 tokio::time::sleep(delay).await;
             }
@@ -3430,7 +3430,9 @@ async fn run_turn_app_server(ctx: &mut TurnCtx) -> Result<()> {
                 client.saved_through(offset)?;
                 return Err(anyhow!(
                     "codex app-server exited mid-turn; see {}",
-                    crate::store::data_dir().join("agent-codex.log").display()
+                    system::data_dir::data_dir()
+                        .join("agent-codex.log")
+                        .display()
                 ));
             }
         }
@@ -3739,7 +3741,7 @@ async fn codex_pre_accept_request(
                     ctx.mark_terminal_failure("server_overloaded", error.to_string());
                     return Err(anyhow!("codex {method} failed: {error}"));
                 };
-                let next_retry_at = crate::store::now_ms() + delay.as_millis() as i64;
+                let next_retry_at = system::now_ms() + delay.as_millis() as i64;
                 ctx.show_retry_status(
                     "orx",
                     "Codex app-server is overloaded",
@@ -3796,7 +3798,7 @@ async fn codex_resume_thread(
                     "Codex app-server is overloaded",
                     retry_number as i64 + 1,
                     Some(ORX_MAX_ATTEMPTS as i64),
-                    Some(crate::store::now_ms() + delay.as_millis() as i64),
+                    Some(system::now_ms() + delay.as_millis() as i64),
                 );
                 tokio::time::sleep(delay).await;
             }
@@ -3819,7 +3821,7 @@ async fn codex_resume_thread(
                     "Reconnecting to Codex",
                     retry_number as i64 + 1,
                     Some(ORX_MAX_ATTEMPTS as i64),
-                    Some(crate::store::now_ms() + delay.as_millis() as i64),
+                    Some(system::now_ms() + delay.as_millis() as i64),
                 );
                 ctx.host.codex.kill_session(&ctx.session_id).await;
                 tokio::time::sleep(delay).await;
@@ -3922,32 +3924,32 @@ async fn shared_git_dir(workspace: &Path) -> Option<PathBuf> {
 }
 
 fn absolute_git_dir(workspace: &Path, dir: &Path) -> Option<PathBuf> {
-    crate::paths::canonicalize(workspace.join(dir)).ok()
+    system::paths::canonicalize(workspace.join(dir)).ok()
 }
 
 pub(crate) fn ensure_orx_data_dir() -> Option<PathBuf> {
-    let dir = crate::store::data_dir();
+    let dir = system::data_dir::data_dir();
     std::fs::create_dir_all(&dir).ok()?;
-    crate::paths::canonicalize(&dir).ok()
+    system::paths::canonicalize(&dir).ok()
 }
 
 fn ensure_orx_lifecycle_lock_dir() -> Result<PathBuf> {
-    ensure_orx_lifecycle_lock_dir_in(&crate::config::config_dir())
+    ensure_orx_lifecycle_lock_dir_in(&system::config::config_dir())
 }
 
 fn ensure_orx_lifecycle_lock_dir_in(config_dir: &Path) -> Result<PathBuf> {
-    let lock = crate::store::open_lifecycle_lock_in(config_dir)?;
+    let lock = system::data_dir::open_lifecycle_lock_in(config_dir)?;
     drop(lock);
-    let path = crate::store::lifecycle_lock_path_in(config_dir);
+    let path = system::data_dir::lifecycle_lock_path_in(config_dir);
     let unavailable = || {
         anyhow!(
             "Codex sandbox cannot access the lifecycle lock: its dedicated directory at {} is unavailable; check config filesystem hard-link support and directory permissions",
             path.display()
         )
     };
-    let root = crate::paths::canonicalize(path.parent().ok_or_else(unavailable)?)
+    let root = system::paths::canonicalize(path.parent().ok_or_else(unavailable)?)
         .map_err(|_| unavailable())?;
-    let file = crate::paths::canonicalize(&path).map_err(|_| unavailable())?;
+    let file = system::paths::canonicalize(&path).map_err(|_| unavailable())?;
     if file.parent() != Some(root.as_path()) {
         return Err(unavailable());
     }

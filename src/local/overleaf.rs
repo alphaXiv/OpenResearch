@@ -4,8 +4,8 @@ use std::process::Output;
 
 use base64::Engine as _;
 
-use crate::error::{anyhow, Result};
 use crate::local::git::TemporaryDirectory;
+use system::error::{anyhow, Result};
 
 const TOKEN_ENV: &str = "ORX_OVERLEAF_TOKEN";
 
@@ -108,7 +108,7 @@ pub fn parse_project(input: &str) -> Result<Project> {
     Ok(Project { id, host })
 }
 
-fn bad_project() -> crate::error::Error {
+fn bad_project() -> system::error::Error {
     anyhow!("That does not look like an Overleaf project. Open the project in Overleaf and copy the URL from the address bar — it looks like https://www.overleaf.com/project/64f0c1a2b3d4e5f60718293a")
 }
 
@@ -166,7 +166,7 @@ pub fn collect(tex: &Path) -> Result<Payload> {
     let dir = tex
         .parent()
         .ok_or_else(|| anyhow!("the paper has no parent directory"))?;
-    let root = crate::paths::canonicalize(dir)?;
+    let root = system::paths::canonicalize(dir)?;
     let main = tex
         .file_name()
         .ok_or_else(|| anyhow!("the paper has no file name"))?
@@ -230,7 +230,7 @@ fn resolve(root: &Path, reference: &str) -> Option<(String, PathBuf)> {
     if trimmed.split('/').any(|part| part.starts_with('.')) {
         return None;
     }
-    let path = crate::paths::canonicalize(root.join(trimmed)).ok()?;
+    let path = system::paths::canonicalize(root.join(trimmed)).ok()?;
     if !path.is_file() || !path.starts_with(root) {
         return None;
     }
@@ -400,7 +400,7 @@ fn git(dir: Option<&Path>, auth: Option<Auth>, args: &[&str]) -> Result<Output> 
         .map_err(|e| anyhow!("Could not run git: {e}"))
 }
 
-fn refuse(output: &Output) -> crate::error::Error {
+fn refuse(output: &Output) -> system::error::Error {
     let stderr = String::from_utf8_lossy(&output.stderr);
     match classify(&stderr) {
         Some(refusal) => anyhow!("{}", refusal.message()),
@@ -655,7 +655,7 @@ fn plan(
         if !take_overleaf {
             plan.baseline.insert(rel.clone(), remote_hash);
             if !payload.files.contains_key(rel) {
-                match crate::paths::canonicalize(&local_path) {
+                match system::paths::canonicalize(&local_path) {
                     Ok(real) if real.starts_with(&payload.dir) => {
                         plan.forced.insert(rel.clone(), real);
                     }
@@ -922,7 +922,7 @@ pub(crate) fn write_pulled(dir: &Path, path: &Path, bytes: &[u8]) -> Result<()> 
                 None => break,
             }
         }
-        if !crate::paths::canonicalize(existing)?.starts_with(dir) {
+        if !system::paths::canonicalize(existing)?.starts_with(dir) {
             return Err(anyhow!(
                 "{} resolves outside the paper's folder",
                 parent.display()
@@ -961,7 +961,7 @@ pub fn upload_form_html(payload: &Payload) -> Result<String> {
     if payload.total_bytes() > MAX_UPLOAD_BYTES {
         return Err(anyhow!(
             "This paper and its figures are larger than {}, which is more than an Overleaf upload can carry. Link an Overleaf project and push over Git instead.",
-            crate::store::human_bytes(MAX_UPLOAD_BYTES)
+            system::data_dir::human_bytes(MAX_UPLOAD_BYTES)
         ));
     }
     let engine = payload

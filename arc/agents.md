@@ -26,7 +26,7 @@ The providers differ in shape, and the interface absorbs three:
 
 A resident agent restarts with its native session resumed when a setting it started with changes or when it crashes, and an idle one is released until the next message (`src/local/agent_lifecycle.rs`). **An agent with work still running is not idle,** whether a background task the agent will resume on its own or a command it left running, so orx does not release it, and refuses to switch its fork while a background task the agent will resume is still running.
 
-**Retiring an idle agent gives it time to save a refreshed sign-in.** A token refresh can retire the token on disk before its replacement is saved, so retiring an idle process closes its input and waits before forcing it (`src/process.rs`).
+**Retiring an idle agent gives it time to save a refreshed sign-in.** A token refresh can retire the token on disk before its replacement is saved, so retiring an idle process closes its input and waits before forcing it (`crates/system/src/process.rs`).
 
 An agent either ends its turn on a question and takes the answer as the next message, or pauses and takes the answer over the live connection. A message sent during a turn steers the agent where it accepts input mid-turn and waits in the chat's queue otherwise. Compaction is native where the harness supports it; otherwise a one-shot summary reseeds a fresh native session.
 

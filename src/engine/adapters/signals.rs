@@ -3,12 +3,12 @@ use super::local::signals::{
 };
 use crate::engine::runtime::Key;
 use crate::engine::{Backend, ByteRange, FileIdent, LogFile, LogPage, WatchedRun};
-use crate::error::{anyhow, bail, Result};
 use orx_signals::{Config, Patterns, Snapshot};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::Duration;
+use system::error::{anyhow, bail, Result};
 
 pub(crate) const REFOLD_FAILED: &str = "refold_failed";
 
@@ -582,7 +582,7 @@ pub(crate) fn availability(
     next["state"] = serde_json::json!(state);
     next["reason"] = serde_json::json!(reason);
     if previous.as_ref() != Some(&next) {
-        crate::local::git::atomic_write_with_mode(&path, &serde_json::to_vec(&next)?, Some(0o600))?;
+        system::atomic_write_with_mode(&path, &serde_json::to_vec(&next)?, Some(0o600))?;
     }
     Ok(())
 }
@@ -638,7 +638,7 @@ fn collected(
         status["clock"] = serde_json::json!(clock);
     }
     let path = data.join("run-signals").join(format!("{run}.status.json"));
-    crate::local::git::atomic_write_with_mode(&path, &serde_json::to_vec(&status)?, Some(0o600))?;
+    system::atomic_write_with_mode(&path, &serde_json::to_vec(&status)?, Some(0o600))?;
     Ok(())
 }
 

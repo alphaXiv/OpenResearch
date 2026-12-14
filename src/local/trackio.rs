@@ -42,7 +42,7 @@ pub struct ProjectTracker {
 pub fn project_for(
     store: &crate::store::Store,
     project: super::model::LocalProject,
-) -> crate::error::Result<ProjectTracker> {
+) -> system::error::Result<ProjectTracker> {
     let variables = store.project_env(&project.id)?;
     let hf_token = variables
         .iter()
@@ -96,14 +96,14 @@ pub fn local_dir() -> Option<PathBuf> {
         synced_env_var(key)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
-            .or_else(|| crate::config::env_path(key))
+            .or_else(|| system::config::env_path(key))
     };
     if let Some(dir) = saved_or_env(DIR) {
         return Some(dir);
     }
     let hf_home = saved_or_env("HF_HOME").or_else(|| {
         saved_or_env("XDG_CACHE_HOME")
-            .or_else(|| crate::config::home_dir().map(|home| home.join(".cache")))
+            .or_else(|| system::config::home_dir().map(|home| home.join(".cache")))
             .map(|cache| cache.join("huggingface"))
     })?;
     Some(hf_home.join("trackio"))
@@ -152,9 +152,9 @@ fn hf_api() -> String {
 /// No redirects: tokens must only ever reach the host they were sent to.
 fn client(base: &str) -> Result<reqwest::Client, String> {
     let builder = if is_local_only(base) {
-        crate::net::remote_client().no_proxy()
+        system::net::remote_client().no_proxy()
     } else {
-        crate::net::remote_client()
+        system::net::remote_client()
     };
     builder
         .redirect(reqwest::redirect::Policy::none())
@@ -782,7 +782,7 @@ struct LocalChild(tokio::process::Child);
 
 impl Drop for LocalChild {
     fn drop(&mut self) {
-        crate::local::chat::kill_shell_group(self.0.id());
+        system::process::kill_shell_group(self.0.id());
     }
 }
 
@@ -844,14 +844,14 @@ const SHOW_SCRIPT: &str = "import os, sys, threading, trackio; threading.Thread(
 const WINDOWS_STUB_EXIT: i32 = 9009;
 
 async fn start_local() -> Result<(LocalChild, String), String> {
-    use crate::local::shell_env::find;
+    use system::shell_env::find;
     let install = "Install uv, or run `pip install trackio`, to see local runs in Trackio.";
     let dir = local_dir().ok_or("No home directory for Trackio's local store")?;
     let port = crate::local::opencode::free_port()
         .map_err(|error| error.to_string())?
         .to_string();
     let mut cmd = if let Some(uvx) = find("uvx") {
-        let mut cmd = crate::process::tokio_command(uvx);
+        let mut cmd = system::process::tokio_command(uvx);
         cmd.args([
             "--from",
             LOCAL_REQUIREMENT,
@@ -862,13 +862,13 @@ async fn start_local() -> Result<(LocalChild, String), String> {
         ]);
         cmd
     } else if let Some(python) = find(if cfg!(windows) { "python" } else { "python3" }) {
-        let mut cmd = crate::process::tokio_command(python);
+        let mut cmd = system::process::tokio_command(python);
         cmd.args(["-c", SHOW_SCRIPT, &port]);
         cmd
     } else {
         return Err(install.to_string());
     };
-    let log_path = crate::store::data_dir().join("trackio.log");
+    let log_path = system::data_dir::data_dir().join("trackio.log");
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -918,8 +918,8 @@ pub(crate) fn launch_warnings(
     store: &crate::store::Store,
     project_id: &str,
     backend: &str,
-) -> crate::error::Result<Vec<String>> {
-    use crate::error::Context as _;
+) -> system::error::Result<Vec<String>> {
+    use system::error::Context as _;
     if !crate::compute::backend(backend).is_ok_and(|b| b.capabilities().remote) {
         return Ok(Vec::new());
     }

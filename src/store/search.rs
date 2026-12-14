@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use super::rows::IdRow;
 use super::Store;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -142,7 +142,7 @@ struct SearchPart {
 
 impl Store {
     pub(crate) fn search_chat_messages(&self, query: &SearchQuery) -> Result<SearchPage> {
-        self.conn().transaction::<_, crate::error::Error, _>(|conn| {
+        self.conn().transaction::<_, system::error::Error, _>(|conn| {
         let mut page = SearchPage {
             hits: Vec::new(),
             cursor: None,

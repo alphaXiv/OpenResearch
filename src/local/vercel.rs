@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
 use crate::compute::SourceSnapshot;
-use crate::error::Result;
 use crate::jobs::{huggingface as hf, vercel};
 use crate::store::LaunchSpec;
+use system::error::Result;
 
 pub async fn launch_spec(
     args: &crate::ExpRunArgs,

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 
 use super::ApiError;
-use crate::error::anyhow;
+use system::error::anyhow;
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -33,7 +33,7 @@ pub(super) async fn public_network() -> Result<Json<PublicNetwork>, ApiError> {
         }
     }
 
-    let lookup = crate::net::remote_client()
+    let lookup = system::net::remote_client()
         .timeout(Duration::from_secs(5))
         .user_agent(concat!("OpenResearch/", env!("CARGO_PKG_VERSION")))
         .build()

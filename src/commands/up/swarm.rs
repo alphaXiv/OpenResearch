@@ -12,9 +12,8 @@ use super::{
 };
 use crate::local::harness;
 use crate::local::swarm::{self, StartSwarmRequest, SwapBy};
-use crate::store::{
-    is_terminal_status, now_ms, Store, StoredAgentSelection, StoredSwarm, SwarmConfig,
-};
+use crate::store::{is_terminal_status, Store, StoredAgentSelection, StoredSwarm, SwarmConfig};
+use system::now_ms;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -278,7 +277,7 @@ fn map_question_resolve_error(err: swarm::QuestionResolveError) -> ApiError {
     }
 }
 
-async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> crate::error::Result<Value> {
+async fn build_swarm_detail(state: &AppState, swarm: &StoredSwarm) -> system::error::Result<Value> {
     let store = Store::open()?;
     let members = store.list_swarm_members(&swarm.id)?;
     let posts = store.list_recent_swarm_posts(&swarm.id, 5_000)?;

@@ -36,7 +36,7 @@ impl Drop for Session {
 }
 
 pub(super) fn command(config: &Config) -> Command {
-    let mut command = crate::process::tokio_command("ssh");
+    let mut command = system::process::tokio_command("ssh");
     if let Some(path) = &config.ssh_config {
         command.arg("-F").arg(path);
     }
@@ -490,7 +490,7 @@ pub(crate) fn local_binary(root: &Path) -> Result<PathBuf> {
     }
     let temporary = path.with_extension(format!("tmp-{}", uuid::Uuid::new_v4()));
     let installed = (|| -> Result<()> {
-        crate::process::write_executable(&temporary, 0o700, |file| file.write_all(&binary.bytes))?;
+        system::process::write_executable(&temporary, 0o700, |file| file.write_all(&binary.bytes))?;
         std::fs::File::open(&temporary)?.sync_all()?;
         std::fs::rename(&temporary, &path)?;
         std::fs::File::open(&cache)?.sync_all()?;

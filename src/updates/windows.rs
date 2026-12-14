@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::LatestRelease;
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 pub(crate) async fn fetch_manifest(
     timeout: std::time::Duration,
@@ -47,7 +47,7 @@ pub(super) fn relaunch(args: Vec<std::ffi::OsString>) -> std::io::Error {
     let Ok(exe) = std::env::current_exe() else {
         return std::io::Error::other("could not resolve the running executable");
     };
-    let spawned = crate::process::command(exe)
+    let spawned = system::process::command(exe)
         .args(args)
         .env(RELAUNCH_WAIT_PID_ENV, std::process::id().to_string())
         .stderr(crate::commands::up::successor_stderr())
@@ -176,7 +176,7 @@ fn new_scratch(installed: &Path) -> Result<PathBuf> {
 }
 
 fn launch_check(exe: &Path) -> Result<()> {
-    let mut child = crate::process::command(exe)
+    let mut child = system::process::command(exe)
         .args(["--no-telemetry", "version", "--build-id"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

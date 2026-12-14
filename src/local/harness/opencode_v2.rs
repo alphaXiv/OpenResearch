@@ -6,11 +6,11 @@ use futures::{FutureExt, StreamExt, TryStreamExt};
 use serde::{Deserialize, Serialize};
 
 use super::*;
-use crate::error::Context;
 use crate::keep::KeptHandle;
 use crate::local::chat::Resume;
 use crate::local::harness::{next_steer, SteerMessage};
 use crate::local::opencode::{steer_inbox_id, AgentEndpoint};
+use system::error::Context;
 
 async fn get(endpoint: &AgentEndpoint, path: &str) -> Result<Value> {
     Ok(endpoint
@@ -36,8 +36,8 @@ async fn post(endpoint: &AgentEndpoint, path: &str, body: &Value) -> Result<()> 
 
 enum PostSteer {
     Admitted,
-    Rejected(crate::error::Error),
-    Uncertain(crate::error::Error),
+    Rejected(system::error::Error),
+    Uncertain(system::error::Error),
 }
 
 async fn post_steer(endpoint: &AgentEndpoint, path: &str, body: &Value) -> PostSteer {
@@ -537,7 +537,7 @@ impl Turn<'_> {
         self.steps.clear();
         for read in 0..FINAL_READS {
             if read > 0 {
-                tokio::time::sleep(crate::config::paced(Duration::from_millis(100))).await;
+                tokio::time::sleep(system::config::paced(Duration::from_millis(100))).await;
             }
             let (projection, answered) = self.reconcile(ctx).await?;
             let delivered = self.holds_prompt(&projection)?;
@@ -555,7 +555,7 @@ impl Turn<'_> {
             if let (true, Some(message)) = (delivered, &failure) {
                 ctx.mark_native_retry_exhausted();
                 if let Some(wait) = failure_retry_after {
-                    ctx.mark_usage_reset_at(crate::store::now_ms() + wait);
+                    ctx.mark_usage_reset_at(system::now_ms() + wait);
                 }
                 ctx.mark_terminal_failure("opencode_terminal", message);
                 return Err(anyhow!("OpenCode V2: {message}"));
@@ -826,7 +826,7 @@ async fn merge_projection(
                 let message = error_text(error);
                 ctx.mark_native_retry_exhausted();
                 if let Some(wait) = error_retry_after_ms(error) {
-                    ctx.mark_usage_reset_at(crate::store::now_ms() + wait);
+                    ctx.mark_usage_reset_at(system::now_ms() + wait);
                 }
                 ctx.mark_terminal_failure("opencode_terminal", &message);
                 return Err(anyhow!("OpenCode V2: {message}"));
@@ -1504,7 +1504,7 @@ pub(super) async fn detect(
     let catalog = tokio::spawn(async move {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
         let _lease = crate::local::opencode::prepare_database(&binary, &db).await?;
-        let mut cmd = crate::process::tokio_command(&binary.path);
+        let mut cmd = system::process::tokio_command(&binary.path);
         crate::local::local_models::prepare_env(&mut cmd, None)?;
         cmd.env("OPENCODE_DB", _lease.path())
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
@@ -1709,7 +1709,7 @@ pub(super) async fn generate(
     async move {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
         let lease = crate::local::opencode::prepare_database(&binary, &db).await?;
-        let mut cmd = crate::process::tokio_command(&binary.path);
+        let mut cmd = system::process::tokio_command(&binary.path);
         crate::local::local_models::prepare_generation_env(&mut cmd, Some(&model))?;
         cmd.env("OPENCODE_DB", lease.path())
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
@@ -1744,7 +1744,7 @@ pub(super) async fn generate(
                     && cold < 5
                 {
                     cold += 1;
-                    tokio::time::sleep(crate::config::paced(Duration::from_millis(500))).await;
+                    tokio::time::sleep(system::config::paced(Duration::from_millis(500))).await;
                     continue;
                 }
                 return Err(anyhow!(

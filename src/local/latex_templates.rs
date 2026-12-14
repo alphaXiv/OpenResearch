@@ -1,10 +1,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::error::{anyhow, Result};
 use crate::local::user_skills::{
     basename, copy_dir_all, depth, dir_size, migrate_project_scoped, mtime_ms, store_dir, tally_all,
 };
+use system::error::{anyhow, Result};
 
 pub const SESSION_DIR_REL: &str = ".orx/latex-templates";
 
@@ -24,7 +24,7 @@ pub struct LatexTemplate {
 }
 
 fn root() -> PathBuf {
-    let root = crate::store::data_dir().join("latex-templates");
+    let root = system::data_dir::data_dir().join("latex-templates");
     migrate_project_scoped(&root);
     root
 }

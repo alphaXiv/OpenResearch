@@ -10,7 +10,7 @@ use agent_client_protocol::schema::v1::{
 use serde_json::{json, Value};
 use tokio::sync::watch;
 
-use crate::error::{anyhow, bail, Result};
+use system::error::{anyhow, bail, Result};
 
 const MAX_OUTPUT: usize = 1024 * 1024;
 
@@ -204,11 +204,11 @@ impl Delegated {
         let mut command = if self.shell_commands.load(Ordering::Relaxed) && request.args.is_empty()
         {
             #[cfg(unix)]
-            let mut command = crate::process::tokio_command("/bin/sh");
+            let mut command = system::process::tokio_command("/bin/sh");
             #[cfg(unix)]
             command.args(["-c", &request.command]);
             #[cfg(windows)]
-            let mut command = crate::process::tokio_command("cmd.exe");
+            let mut command = system::process::tokio_command("cmd.exe");
             #[cfg(windows)]
             command.args(["/D", "/S", "/C", &request.command]);
             command
@@ -223,10 +223,10 @@ impl Delegated {
                 .and_then(|path| {
                     let dirs = std::env::split_paths(&path.value).map(|dir| cwd.join(dir));
                     let paths = std::env::join_paths(dirs).ok()?;
-                    crate::local::shell_env::search_in(&paths, &request.command)
+                    system::shell_env::search_in(&paths, &request.command)
                 })
                 .unwrap_or_else(|| PathBuf::from(&request.command));
-            crate::process::tokio_command(program)
+            system::process::tokio_command(program)
         };
         command.args(request.args).current_dir(cwd);
         crate::local::chat::prepare_env(&mut command);

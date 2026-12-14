@@ -5,7 +5,6 @@ mod chat_subscriptions;
 mod chats;
 mod collections;
 mod costs;
-mod data_dir;
 mod env;
 mod experiments;
 mod flags;
@@ -15,6 +14,7 @@ mod leases;
 mod legacy_upgrade;
 mod notices;
 mod open;
+mod owner;
 mod projects;
 mod report;
 mod rows;
@@ -34,11 +34,6 @@ pub use chat_subscriptions::{ReadyChatSubscription, ToldEvent};
 pub use chats::{ChatProjectMove, StoredChatSession};
 pub(crate) use collections::CollectionKind;
 pub(crate) use costs::{BilledRun, Per, Quote};
-pub(crate) use data_dir::{
-    acquire_data_dir_move_lock, acquire_data_dir_read_lock, claim_owner, is_owner,
-    lifecycle_lock_path_in, open_lifecycle_lock, open_lifecycle_lock_at, open_lifecycle_lock_in,
-};
-pub use data_dir::{data_dir, data_dir_source, default_data_dir, human_bytes, DataDirSource};
 pub(crate) use env::ProjectEnvVar;
 pub(crate) use flags::{
     flag_ask_dedupe, Chosen, FlagChoice, FlagEvent, FlagWake, NewFlag, Raise,
@@ -51,6 +46,7 @@ pub use notices::{RunNotice, ATTENTION, NOTIFY, RECOVERED, TERMINAL};
 pub(crate) use notices::{INCOMPLETE_SIGNAL_NOTICE, SIGNAL_AVAILABILITY_PREFIX};
 pub use open::Store;
 pub(crate) use open::{is_db_locked, IMPORTING_STORE_FILE, LEGACY_STORE_FILE, STORE_FILE};
+pub(crate) use owner::{claim_owner, is_owner};
 pub use projects::{ComputeDefault, OverleafLink, ProjectSettings, SlurmDefaults};
 pub(crate) use report::{ChatReport, ReportOutcome, ReportTaken};
 pub use runs::{
@@ -71,10 +67,3 @@ pub use turns::{
 pub use ui_state::{RunBannerLevel, StoredAgentSelection, StoredUiState, UiStateChanges};
 pub(crate) use usage_limits::UsageLimit;
 pub(crate) use watch::{LookResult, WatchCount, WatchLook, WatchLookRun};
-
-pub fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}

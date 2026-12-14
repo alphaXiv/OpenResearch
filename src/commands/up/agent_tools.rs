@@ -7,7 +7,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use super::{harnesses_payload, reject_if_moving, ApiError, ApiResult, AppState, HarnessQuery};
-use crate::error::{anyhow, bail, Result};
 use crate::local::chat::{
     delegation, env_request, news, OrxDisplay, OrxKind, OrxSource, PromptAnswer, TurnOverrides,
     ORX_MESSAGE_PREFIX,
@@ -15,6 +14,7 @@ use crate::local::chat::{
 use crate::local::model_routes;
 use crate::store::search::SearchRequest;
 use crate::store::{Store, StoredChatSession};
+use system::error::{anyhow, bail, Result};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -1342,7 +1342,7 @@ async fn wait(state: &AppState, caller: &StoredChatSession, args: &Value) -> Res
         .unwrap_or(WAIT_DEFAULT_SECONDS)
         .clamp(1, longest_wait(&caller.harness));
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(timeout);
-    let started = crate::store::now_ms();
+    let started = system::now_ms();
     let named = args
         .get("chatIds")
         .is_some()

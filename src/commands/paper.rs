@@ -2,8 +2,8 @@ use crate::client::{
     fetch_biorxiv, fetch_openalex_work, fetch_paper_github, fetch_paper_markdown, fetch_pubmed,
     versionless_id, BiorxivDetail, OpenAlexWork, PubmedArticle,
 };
-use crate::error::{anyhow, Result};
 use crate::LitSource;
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::PaperArgs) -> Result<()> {
     let source = args.source.unwrap_or_else(|| detect_source(&args.id));

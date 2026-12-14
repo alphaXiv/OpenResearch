@@ -1,19 +1,11 @@
 #[cfg(windows)]
-use crate::error::{anyhow, Context};
-use crate::error::{bail, Result};
+use std::path::Path;
 #[cfg(windows)]
-use std::path::{Path, PathBuf};
+use system::error::{anyhow, Context};
+use system::error::{bail, Result};
 
 #[cfg(windows)]
-fn base() -> Option<PathBuf> {
-    crate::config::data_local_dir().map(|dir| dir.join("OpenResearch"))
-}
-
-#[cfg(windows)]
-pub fn cmd_dir() -> Option<PathBuf> {
-    let dir = base()?.join("PortableGit").join("cmd");
-    dir.join("git.exe").is_file().then_some(dir)
-}
+use system::shell_env::{portable_git_base as base, portable_git_cmd_dir as cmd_dir};
 
 #[cfg(not(windows))]
 pub async fn install() -> Result<()> {
@@ -58,7 +50,7 @@ pub async fn install() -> Result<()> {
 
 #[cfg(windows)]
 async fn verify(staging: &Path) -> Result<()> {
-    let output = crate::process::tokio_command(staging.join(r"cmd\git.exe"))
+    let output = system::process::tokio_command(staging.join(r"cmd\git.exe"))
         .arg("--version")
         .output()
         .await
@@ -191,7 +183,7 @@ async fn unpack(archive: &Path, staging: &Path) -> Result<()> {
     let mut output = std::ffi::OsString::from("-o\"");
     output.push(staging);
     output.push("\"");
-    let status = crate::process::tokio_command(archive)
+    let status = system::process::tokio_command(archive)
         .arg("-y")
         .raw_arg(output)
         .status()
@@ -201,7 +193,7 @@ async fn unpack(archive: &Path, staging: &Path) -> Result<()> {
         bail!("Extracting Git for Windows failed ({status}).");
     }
     if staging.join("post-install.bat").is_file() {
-        let status = crate::process::tokio_command(staging.join("git-bash.exe"))
+        let status = system::process::tokio_command(staging.join("git-bash.exe"))
             .args([
                 "--no-needs-console",
                 "--hide",
@@ -224,7 +216,7 @@ async fn unpack(archive: &Path, staging: &Path) -> Result<()> {
 
 #[cfg(windows)]
 fn client() -> Result<reqwest::Client> {
-    crate::net::remote_client()
+    system::net::remote_client()
         .user_agent(super::github::UA)
         .connect_timeout(std::time::Duration::from_secs(20))
         .read_timeout(std::time::Duration::from_secs(60))
