@@ -16,6 +16,8 @@ export type AddRemoteHostReq = { command: string; keepMatched: boolean };
 
 export type AddSshHostReq = { command: string };
 
+export type AfterQuit = "reports" | "continues" | "needsApp";
+
 export type AgentKeyPath = { key: string };
 
 export type AgentSpend = { harness: string; currency: string; dayMicros: number[]; unpriced: number };
@@ -39,6 +41,8 @@ export type AntigravityInvocation = { payload: unknown; executionId?: string | n
 export type ApiError = { error: string };
 
 export type ApiRun = { id: string; experimentId: string; status: string; commitSha?: string | null; resultMarkdown?: string | null; updatedAt: number; startedAt?: number | null; exitCode?: number | null; contact?: Contact | null; cancelling: boolean; cancelError?: string | null; cancelUnconfirmed?: number[] | null; waitingReason?: string | null; host?: string | null; cancelReason?: string | null; createdAt: number; endedAt?: number | null; logError?: string | null; projectId: string; backend: unknown; command?: string | null; lostReason?: string | null; noticeError?: string | null; chatSessionId?: string | null; logCollection?: string | null; logCollectionError?: string | null; monitor?: unknown; outcome?: unknown };
+
+export type AppWindowBusy = { busy: boolean };
 
 export type ArchiveExperimentRequest = { direction: string; archived: boolean };
 
@@ -186,6 +190,8 @@ export type DemoSelection = { profile?: string | null; harness: string; model?: 
 
 export type DiffView = { diff: string; truncated: boolean; bytesRead: number; byteLimit: number };
 
+export type DisabledLitSources = { disabledLitSources: string[] };
+
 export type DiscoveredModels = { models: string[]; ownedBy?: string | null };
 
 export type DismissReq = { id: string };
@@ -278,9 +284,19 @@ export type GlobalWorkspaceState = { lastLocation?: string | null; railOpen: boo
 
 export type Gpu = { name: string; memMib: number | null };
 
+export type GpuMachine = { name: string; model?: string | null; memoryBytes?: number | null; total?: number | null; runs: Record<string, number>; others?: number | null; gpus: GpuUse[] };
+
+export type GpuReport = { sampledAt: number; machines: GpuMachine[]; gaps: string[]; flavors: Record<string, string> };
+
+export type GpuUse = { index: number; runId?: string | null; busy?: boolean | null; utilization?: number | null; memoryUsedBytes?: number | null; memoryTotalBytes?: number | null; powerWatts?: number | null; temperatureC?: number | null };
+
+export type GpusQuery = { backend: string };
+
 export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
 
 export type HarnessQuery = { refresh?: number | null; retry?: number | null; harness?: string | null };
+
+export type HeadlessStopping = { stopping: boolean };
 
 export type HealthOutput = { ok: boolean; version: string; dashboardProtocol: number; instanceId?: string | null };
 
@@ -315,6 +331,8 @@ export type InstalledCli = { link: string; dir: string; target: string; onPath: 
 export type Instance = { id: string; experimentId: string; status: string; commitSha?: string | null; resultMarkdown?: string | null; updatedAt: number; startedAt?: number | null; exitCode?: number | null; contact?: Contact | null; cancelling: boolean; cancelError?: string | null; cancelUnconfirmed?: number[] | null; waitingReason?: string | null; host?: string | null; cancelReason?: string | null; createdAt: number; endedAt?: number | null; logError?: string | null; projectId: string; backend: unknown; command?: string | null; lostReason?: string | null; noticeError?: string | null; chatSessionId?: string | null; logCollection?: string | null; logCollectionError?: string | null; monitor?: unknown; outcome?: unknown; projectName?: string | null };
 
 export type InstanceList = { instances: Instance[] };
+
+export type Instructions = { content: string; version: string; path: string };
 
 export type InvocationRecorded = Record<string, unknown>;
 
@@ -390,6 +408,8 @@ export type MovePhase = "preparing" | "copying" | "verifying" | "finalizing";
 
 export type MoveProgress = { phase: MovePhase; copiedBytes: number; totalBytes: number };
 
+export type MoveStarted = { started: boolean };
+
 export type NativeChatView = { harness: string; nativeId: string; title?: string | null; cwd?: string | null; updatedAt: number };
 
 export type NativeChats = { chats: NativeChatView[] };
@@ -462,6 +482,12 @@ export type PaperSearchQ = { q: string };
 
 export type PathStatus = { gitVersion?: string | null; gitInstallable?: boolean | null; resolvedPath?: string | null; exists?: boolean | null; directory?: boolean | null; empty?: boolean | null; initialized?: boolean | null; gitState?: RepositoryState | null; githubOwner?: string | null; githubRepo?: string | null };
 
+export type PendingAgent = { projectId: string; project?: string | null; sessionId: string; sideParentId?: string | null; harness: string; title?: string | null; resumesAfterRestart: boolean };
+
+export type PendingRun = { projectId: string; project?: string | null; experimentId: string; runId: string; sessionId?: string | null; name: string; backend?: string | null; afterQuit: AfterQuit };
+
+export type PendingWork = { agents: PendingAgent[]; runs: PendingRun[] };
+
 export type PickedFolder = { path?: string | null };
 
 export type PlanCredits = { balance?: string | null; unlimited: boolean };
@@ -483,6 +509,8 @@ export type Preflight = { kubectlFound: boolean; reachable: boolean; canCreateJo
 export type PrewarmStarterPromptsReq = { name: string; paperId?: string | null; path?: string | null; locale?: string | null; starterAgent?: StarterAgent | null };
 
 export type Probe = { baseUrl: string; apiKey?: string };
+
+export type ProcessSample = { pid: number; name: string; cpuPercent: number; memBytes: number };
 
 export type ProfilePaper = { paperId: string; title?: string | null };
 
@@ -633,6 +661,8 @@ export type RunRows = { runs: StoredRun[] };
 export type RunView = { run: ApiRun };
 
 export type SaveFileError = ErrorDetail;
+
+export type SaveInstructionsReq = { content: string; baseVersion: string };
 
 export type SaveOpenCodeKeyReq = { apiKey: string };
 
@@ -840,6 +870,8 @@ export type SwarmSpendView = { agentsUsd?: number | null; computeUsd: number; ag
 
 export type SwitchMemberAgentBody = { agent: StoredAgentSelection };
 
+export type SystemMetrics = { cpuPercent: number; cpuCores: number; cpuBrand?: string | null; perCoreCpu?: number[] | null; loadAvg?: number[] | null; memUsedBytes: number; memTotalBytes: number; memPercent: number; memCachedBytes?: number | null; memAvailableBytes?: number | null; swapUsedBytes?: number | null; swapTotalBytes?: number | null; diskUsedBytes?: number | null; diskTotalBytes?: number | null; diskReadBytesPerSec?: number | null; diskWriteBytesPerSec?: number | null; processes: ProcessSample[]; sampledAt: number };
+
 export type TakeOverChatReq = { agent: StoredAgentSelection; text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; images?: ImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
 
 export type TaskWorkspace = { tabs: Pane[]; active?: Pane | null; previewKey?: string | null; history: string[]; expanded: Record<string, string[]>; scroll: Record<string, ScrollPosition>; sourceModes: Record<string, boolean>; filesView: FilesView; scope: Scope; panelMax: boolean; treeViewport?: TreeViewport | null; terminalId?: string | null };
@@ -849,6 +881,8 @@ export type Team = { id: string; name: string; plan: TeamPlan | null };
 export type TeamPlan = "hobby" | "pro" | "enterprise";
 
 export type TelemetrySettings = { enabled: boolean; preferenceEnabled: boolean; locked: boolean; reason?: string | null };
+
+export type TerminalPath = { id: string; terminal_id: string };
 
 export type TextAnnotation = { text: string };
 
@@ -991,6 +1025,18 @@ export interface Commands {
     params: null;
     input: null;
     output: AnnouncementView;
+    error: ApiError;
+  };
+  "appWindow.get": {
+    params: null;
+    input: null;
+    output: AppWindowBusy;
+    error: ApiError;
+  };
+  "appWindow.quit": {
+    params: null;
+    input: null;
+    output: null;
     error: ApiError;
   };
   "artifacts.delete": {
@@ -1305,6 +1351,12 @@ export interface Commands {
     output: unknown;
     error: ApiError;
   };
+  "compute.gpus": {
+    params: null;
+    input: GpusQuery;
+    output: GpuReport;
+    error: ApiError;
+  };
   "compute.hosts": {
     params: null;
     input: null;
@@ -1503,6 +1555,12 @@ export interface Commands {
     output: Empty;
     error: ApiError;
   };
+  "harnesses.install.remove": {
+    params: ProjectIdPath;
+    input: null;
+    output: null;
+    error: ApiError;
+  };
   "harnesses.list": {
     params: null;
     input: HarnessQuery;
@@ -1519,6 +1577,12 @@ export interface Commands {
     params: EntryPath;
     input: null;
     output: unknown;
+    error: ApiError;
+  };
+  "headless.stopIfIdle": {
+    params: null;
+    input: null;
+    output: HeadlessStopping;
     error: ApiError;
   };
   "health": {
@@ -1761,6 +1825,12 @@ export interface Commands {
     output: PaperHits;
     error: ApiError;
   };
+  "pendingWork.get": {
+    params: null;
+    input: null;
+    output: PendingWork;
+    error: ApiError;
+  };
   "projectPath.pick": {
     params: null;
     input: null;
@@ -1873,6 +1943,12 @@ export interface Commands {
     params: ProjectIdPath;
     input: StarterPromptsQuery;
     output: StarterPrompts;
+    error: ApiError;
+  };
+  "projects.terminals.close": {
+    params: TerminalPath;
+    input: null;
+    output: Acknowledged;
     error: ApiError;
   };
   "projects.uiState.get": {
@@ -2097,6 +2173,12 @@ export interface Commands {
     output: DataDirSettings;
     error: ApiError;
   };
+  "settings.dataDir.move": {
+    params: null;
+    input: DataDirReq;
+    output: MoveStarted;
+    error: ApiError;
+  };
   "settings.dataDir.set": {
     params: null;
     input: DataDirReq;
@@ -2145,10 +2227,28 @@ export interface Commands {
     output: HfSettings;
     error: ApiError;
   };
+  "settings.instructions.get": {
+    params: null;
+    input: null;
+    output: Instructions;
+    error: ApiError;
+  };
+  "settings.instructions.save": {
+    params: null;
+    input: SaveInstructionsReq;
+    output: Instructions;
+    error: SaveFileError;
+  };
   "settings.k8s": {
     params: null;
     input: null;
     output: K8sSettings;
+    error: ApiError;
+  };
+  "settings.litSources.effective": {
+    params: null;
+    input: null;
+    output: DisabledLitSources;
     error: ApiError;
   };
   "settings.litSources.get": {
@@ -2469,6 +2569,12 @@ export interface Commands {
     output: SwarmDetail;
     error: ApiError;
   };
+  "system.metrics": {
+    params: null;
+    input: null;
+    output: SystemMetrics;
+    error: ApiError;
+  };
   "telemetry.event": {
     params: null;
     input: UiEventReq;
@@ -2621,6 +2727,8 @@ export const commands = {
   "alphaxiv.papers": { method: "GET", path: "/api/alphaxiv/papers" },
   "announcement.dismiss": { method: "POST", path: "/api/announcement/dismiss" },
   "announcement.get": { method: "GET", path: "/api/announcement" },
+  "appWindow.get": { method: "GET", path: "/api/app-window" },
+  "appWindow.quit": { method: "POST", path: "/api/app-window/quit" },
   "artifacts.delete": { method: "DELETE", path: "/api/projects/{id}/files" },
   "artifacts.list": { method: "GET", path: "/api/projects/{id}/files" },
   "artifacts.manage": { method: "PATCH", path: "/api/projects/{id}/files" },
@@ -2673,6 +2781,7 @@ export const commands = {
   "compute.backends": { method: "GET", path: "/api/compute/backends" },
   "compute.check": { method: "POST", path: "/api/compute/{action}" },
   "compute.configure": { method: "POST", path: "/api/compute/configure/{backend}" },
+  "compute.gpus": { method: "GET", path: "/api/compute/gpus" },
   "compute.hosts": { method: "GET", path: "/api/compute/hosts" },
   "compute.retryHost": { method: "POST", path: "/api/compute/hosts/{alias}/retry" },
   "experiments.archive": { method: "PATCH", path: "/api/experiments/{id}/archive" },
@@ -2706,9 +2815,11 @@ export const commands = {
   "harnesses.acp.test": { method: "POST", path: "/api/harnesses/acp/test" },
   "harnesses.acp.update": { method: "PUT", path: "/api/harnesses/acp/{id}" },
   "harnesses.claude.allowRootFullAccess": { method: "POST", path: "/api/harnesses/claude-code/root-full-access" },
+  "harnesses.install.remove": { method: "DELETE", path: "/api/harnesses/{id}/install" },
   "harnesses.list": { method: "GET", path: "/api/harnesses" },
   "harnesses.setup.commands": { method: "GET", path: "/api/harnesses/setup/commands" },
   "harnesses.snapshot": { method: "GET", path: "/api/harnesses/{id}/snapshot" },
+  "headless.stopIfIdle": { method: "POST", path: "/api/headless/stop-if-idle" },
   "health": { method: "GET", path: "/api/health" },
   "instances.list": { method: "GET", path: "/api/instances" },
   "latex.compile": { method: "POST", path: "/api/projects/{id}/file/latex" },
@@ -2749,6 +2860,7 @@ export const commands = {
   "overleaf.unlink": { method: "DELETE", path: "/api/projects/{id}/file/overleaf" },
   "papers.resolve": { method: "GET", path: "/api/papers/resolve" },
   "papers.search": { method: "GET", path: "/api/papers/search" },
+  "pendingWork.get": { method: "GET", path: "/api/pending-work" },
   "projectPath.pick": { method: "POST", path: "/api/project-path/pick" },
   "projectPath.status": { method: "GET", path: "/api/project-path/status" },
   "projects.activity": { method: "GET", path: "/api/projects/activity" },
@@ -2768,6 +2880,7 @@ export const commands = {
   "projects.prewarmStarterPrompts": { method: "POST", path: "/api/projects/starter-prompts/prewarm" },
   "projects.settings": { method: "GET", path: "/api/projects/{id}/settings" },
   "projects.starterPrompts": { method: "GET", path: "/api/projects/{id}/starter-prompts" },
+  "projects.terminals.close": { method: "DELETE", path: "/api/projects/{id}/terminals/{terminal_id}" },
   "projects.uiState.get": { method: "GET", path: "/api/projects/{id}/ui-state" },
   "projects.uiState.set": { method: "POST", path: "/api/projects/{id}/ui-state" },
   "projects.update": { method: "PATCH", path: "/api/projects/{id}" },
@@ -2805,6 +2918,7 @@ export const commands = {
   "settings.bugReports.set": { method: "POST", path: "/api/settings/bug-reports" },
   "settings.compute": { method: "GET", path: "/api/settings/compute" },
   "settings.dataDir.get": { method: "GET", path: "/api/settings/data-dir" },
+  "settings.dataDir.move": { method: "POST", path: "/api/settings/data-dir/move" },
   "settings.dataDir.set": { method: "POST", path: "/api/settings/data-dir" },
   "settings.dataDir.validate": { method: "POST", path: "/api/settings/data-dir/validate" },
   "settings.env.delete": { method: "DELETE", path: "/api/settings/env/{key}" },
@@ -2813,7 +2927,10 @@ export const commands = {
   "settings.git.get": { method: "GET", path: "/api/settings/git" },
   "settings.git.set": { method: "POST", path: "/api/settings/git" },
   "settings.hf": { method: "GET", path: "/api/settings/hf" },
+  "settings.instructions.get": { method: "GET", path: "/api/settings/instructions" },
+  "settings.instructions.save": { method: "PUT", path: "/api/settings/instructions" },
   "settings.k8s": { method: "GET", path: "/api/settings/k8s" },
+  "settings.litSources.effective": { method: "GET", path: "/api/settings/lit-sources/effective" },
   "settings.litSources.get": { method: "GET", path: "/api/settings/lit-sources" },
   "settings.litSources.set": { method: "POST", path: "/api/settings/lit-sources" },
   "settings.local": { method: "GET", path: "/api/settings/local" },
@@ -2867,6 +2984,7 @@ export const commands = {
   "swarms.markRead": { method: "POST", path: "/api/swarms/{id}/read" },
   "swarms.post": { method: "POST", path: "/api/swarms/{id}/posts" },
   "swarms.switchMemberAgent": { method: "POST", path: "/api/swarms/{id}/members/{member_id}/agent" },
+  "system.metrics": { method: "GET", path: "/api/system/metrics" },
   "telemetry.event": { method: "POST", path: "/api/telemetry/event" },
   "telemetry.locale": { method: "POST", path: "/api/telemetry/locale" },
   "trackio.metrics": { method: "POST", path: "/api/trackio/metrics" },

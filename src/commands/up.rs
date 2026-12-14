@@ -1060,12 +1060,7 @@ fn router(
         .route("/api/files/abs/raw", get(absolute_raw_file))
         .route("/api/projects/{id}/files/file", get(serve_artifact))
         .route("/api/projects/{id}/terminal", get(project_terminal))
-        .route(
-            "/api/projects/{id}/terminals/{terminal_id}",
-            axum::routing::delete(close_project_terminal),
-        )
         .route("/api/events", get(events))
-        .route("/api/settings/data-dir/move", post(move_data_dir))
         .route("/api/settings/ssh/connect", get(ssh_connect))
         .route("/_orx/runtime", get(local_runtime))
         .route(
@@ -1075,42 +1070,10 @@ fn router(
         .route("/api/settings/openresearch/login", get(openresearch_login))
         .route("/api/settings/alphaxiv/login", get(alphaxiv_login))
         .route("/api/settings/commands/run", get(run_settings_command))
-        .route(
-            "/api/settings/lit-sources/effective",
-            get(effective_lit_sources),
-        )
-        .route(
-            "/api/harnesses/{id}/install",
-            axum::routing::delete(remove_harness_install),
-        )
         .route("/api/harnesses/setup", get(harness_setup::connect))
-        .route(
-            "/api/settings/instructions",
-            get(get_instructions).put(save_instructions),
-        )
-        .route(
-            "/api/system/metrics",
-            get(system_metrics::get_system_metrics),
-        )
-        .route("/api/compute/gpus", get(gpus::get_compute_gpus))
         .route("/api/internal/permissions", post(bridge_permission))
         .route("/api/internal/mcp", post(agent_tools::agent_tools))
         .route("/api/chat/attachments/{*name}", get(chat_attachment));
-    let app = if state.app_window {
-        app.route("/api/app-window", get(app_window_state))
-            .route("/api/app-window/quit", post(quit_app_window))
-    } else {
-        app
-    };
-    let app = if state.headless {
-        let api = api.clone();
-        app.route(
-            "/api/headless/stop-if-idle",
-            post(move || stop_headless_if_idle(api)),
-        )
-    } else {
-        app
-    };
     let app = command::mount(app)
         .fallback(spa)
         .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
@@ -2036,57 +1999,89 @@ impl command::Command for UpdateUserSkill {
     }
 }
 
-fn instructions_json(
-    path: &std::path::Path,
-    snapshot: &crate::local::chat::instructions::Snapshot,
-) -> Value {
-    json!({ "content": snapshot.content, "version": snapshot.version, "path": path })
+#[derive(Serialize, schemars::JsonSchema)]
+struct Instructions {
+    content: String,
+    version: String,
+    path: std::path::PathBuf,
 }
 
-async fn get_instructions() -> ApiResult {
-    use crate::local::chat::instructions;
-    let path = instructions::path();
-    let snapshot = tokio::task::spawn_blocking({
-        let path = path.clone();
-        move || instructions::read(&path)
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!(e)))?
-    .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
-    Ok(Json(instructions_json(&path, &snapshot)))
+impl Instructions {
+    fn of(path: std::path::PathBuf, snapshot: crate::local::chat::instructions::Snapshot) -> Self {
+        Self {
+            content: snapshot.content,
+            version: snapshot.version,
+            path,
+        }
+    }
 }
 
-#[derive(Deserialize)]
+struct GetInstructions;
+
+impl command::Command for GetInstructions {
+    const NAME: &'static str = "settings.instructions.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/instructions";
+    type Path = ();
+    type Input = ();
+    type Output = Instructions;
+    type Error = ApiError;
+
+    async fn handle(_: command::Cx, (): (), (): ()) -> std::result::Result<Instructions, ApiError> {
+        use crate::local::chat::instructions;
+        let path = instructions::path();
+        let snapshot = tokio::task::spawn_blocking({
+            let path = path.clone();
+            move || instructions::read(&path)
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!(e)))?
+        .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
+        Ok(Instructions::of(path, snapshot))
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 struct SaveInstructionsReq {
     content: String,
     base_version: String,
 }
 
-async fn save_instructions(
-    Json(req): Json<SaveInstructionsReq>,
-) -> std::result::Result<Response, ApiError> {
-    use crate::local::chat::instructions;
-    let path = instructions::path();
-    let written = tokio::task::spawn_blocking({
-        let path = path.clone();
-        move || instructions::write(&path, &req.content, &req.base_version)
-    })
-    .await
-    .map_err(|e| ApiError::from(anyhow!(e)))?
-    .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}")))?;
-    Ok(match written {
-        Ok(saved) => Json(instructions_json(&path, &saved)).into_response(),
-        Err(current) => command::error_response(
-            StatusCode::CONFLICT,
-            command::ErrorDetail::FileChanged {
-                error: "Your OpenResearch instructions changed since you opened them. Your edits are kept; review the saved version before saving again.".into(),
-                code: command::FileChangedCode::FileChanged,
+struct SaveInstructions;
+
+impl command::Command for SaveInstructions {
+    const NAME: &'static str = "settings.instructions.save";
+    const METHOD: Option<Method> = Some(Method::PUT);
+    const PATH: &'static str = "/api/settings/instructions";
+    type Path = ();
+    type Input = SaveInstructionsReq;
+    type Output = Instructions;
+    type Error = SaveFileError;
+
+    async fn handle(
+        _: command::Cx,
+        (): (),
+        req: SaveInstructionsReq,
+    ) -> std::result::Result<Instructions, SaveFileError> {
+        use crate::local::chat::instructions;
+        let path = instructions::path();
+        let written = tokio::task::spawn_blocking({
+            let path = path.clone();
+            move || instructions::write(&path, &req.content, &req.base_version)
+        })
+        .await
+        .map_err(|e| ApiError::from(anyhow!(e)))?
+        .map_err(|e| ApiError(StatusCode::UNPROCESSABLE_ENTITY, format!("{e:#}")))?;
+        match written {
+            Ok(saved) => Ok(Instructions::of(path, saved)),
+            Err(current) => Err(SaveFileError::Changed {
+                error: "Your OpenResearch instructions changed since you opened them. Your edits are kept; review the saved version before saving again.",
                 current_version: Some(current.version),
                 exists: current.exists,
-            },
-        ),
-    })
+            }),
+        }
+    }
 }
 
 struct ListLatexTemplates;
@@ -4829,6 +4824,7 @@ struct SavedProjectFile {
 enum SaveFileError {
     Api(ApiError),
     Changed {
+        error: &'static str,
         current_version: Option<String>,
         exists: bool,
     },
@@ -4852,10 +4848,11 @@ impl command::ErrorBody for SaveFileError {
         match self {
             Self::Api(error) => error.detail(),
             Self::Changed {
+                error,
                 current_version,
                 exists,
             } => command::ErrorDetail::FileChanged {
-                error: "file changed on disk".into(),
+                error: error.into(),
                 code: command::FileChangedCode::FileChanged,
                 current_version,
                 exists,
@@ -5113,6 +5110,7 @@ impl command::Command for WriteProjectFile {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                     if req.expected_version.is_some() {
                         return Err(SaveFileError::Changed {
+                            error: "file changed on disk",
                             current_version: None,
                             exists: false,
                         });
@@ -5131,6 +5129,7 @@ impl command::Command for WriteProjectFile {
                 let current = file_version_on_disk(&full)?;
                 if current != expected {
                     return Err(SaveFileError::Changed {
+                        error: "file changed on disk",
                         current_version: Some(current),
                         exists: true,
                     });
@@ -7212,16 +7211,46 @@ impl command::Command for SetDataDir {
     }
 }
 
-async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq>) -> Response {
+struct MoveDataDir;
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct MoveStarted {
+    started: bool,
+}
+
+impl command::Command for MoveDataDir {
+    const NAME: &'static str = "settings.dataDir.move";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/data-dir/move";
+    type Path = ();
+    type Input = DataDirReq;
+    type Output = MoveStarted;
+    type Error = ApiError;
+
+    fn status(_: &MoveStarted) -> StatusCode {
+        StatusCode::ACCEPTED
+    }
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        req: DataDirReq,
+    ) -> std::result::Result<MoveStarted, ApiError> {
+        move_data_dir(cx.state, req).await
+    }
+}
+
+async fn move_data_dir(
+    state: AppState,
+    req: DataDirReq,
+) -> std::result::Result<MoveStarted, ApiError> {
     use crate::local::datadir::TargetIntent;
     use std::sync::atomic::Ordering;
 
-    if let Err(e) = ensure_not_env_forced() {
-        return e.into_response();
-    }
+    ensure_not_env_forced()?;
     let path = req.path.trim().to_string();
     if path.is_empty() {
-        return bad_request("path is required").into_response();
+        return Err(bad_request("path is required"));
     }
 
     if state
@@ -7229,11 +7258,10 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
         .is_err()
     {
-        return ApiError(
+        return Err(ApiError(
             StatusCode::CONFLICT,
             "A data-directory move is already in progress.".into(),
-        )
-        .into_response();
+        ));
     }
 
     let release = |state: &AppState| {
@@ -7247,7 +7275,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     let move_token = uuid::Uuid::new_v4().to_string();
     if let Err(error) = remote::ssh::service::shutdown_idle().await {
         release(&state);
-        return ApiError(StatusCode::CONFLICT, error.to_string()).into_response();
+        return Err(ApiError(StatusCode::CONFLICT, error.to_string()));
     }
     let (move_store, move_lock) = match Store::open().and_then(|store| {
         let lock = system::data_dir::acquire_data_dir_move_lock()?;
@@ -7256,12 +7284,11 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         Ok(claim) => claim,
         Err(_) => {
             release(&state);
-            return ApiError(
+            return Err(ApiError(
                 StatusCode::CONFLICT,
                 "Another dashboard is moving or cleaning up the data directory; retry shortly."
                     .into(),
-            )
-            .into_response();
+            ));
         }
     };
     let move_claimed = move_store
@@ -7269,11 +7296,10 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         .unwrap_or(false);
     if !move_claimed {
         release(&state);
-        return ApiError(
+        return Err(ApiError(
             StatusCode::CONFLICT,
             "Can't move while another dashboard has an active chat turn or storage move.".into(),
-        )
-        .into_response();
+        ));
     }
 
     let release_move_claim = |token: &str| {
@@ -7290,7 +7316,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     if !busy.is_empty() || active_runs > 0 || active_operations > 0 {
         release_move_claim(&move_token);
         release(&state);
-        return ApiError(
+        return Err(ApiError(
             StatusCode::CONFLICT,
             format!(
                 "Can't move while work is in progress ({} active chat turn(s), \
@@ -7298,8 +7324,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
                  Finish or stop them, then retry.",
                 busy.len()
             ),
-        )
-        .into_response();
+        ));
     }
 
     let entries = match crate::keep::entries() {
@@ -7307,7 +7332,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         Err(error) => {
             release_move_claim(&move_token);
             release(&state);
-            return ApiError::from(error).into_response();
+            return Err(ApiError::from(error));
         }
     };
     let terminals = entries
@@ -7324,14 +7349,13 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
     if terminals > 0 {
         release_move_claim(&move_token);
         release(&state);
-        return ApiError(
+        return Err(ApiError(
             StatusCode::CONFLICT,
             format!(
                 "Can't move while project terminals are open ({terminals} open). \
                  Close them, then retry."
             ),
-        )
-        .into_response();
+        ));
     }
 
     let vpath = path.clone();
@@ -7344,31 +7368,32 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         Ok(Err(e)) => {
             release_move_claim(&move_token);
             release(&state);
-            return bad_request(e).into_response();
+            return Err(bad_request(e));
         }
         Err(e) => {
             release_move_claim(&move_token);
             release(&state);
-            return ApiError::from(anyhow!("validate task failed: {e}")).into_response();
+            return Err(ApiError::from(anyhow!("validate task failed: {e}")));
         }
     }
 
     let lock_target = std::path::PathBuf::from(&path);
-    let next_lock = match tokio::task::spawn_blocking(move || DashboardLock::acquire(&lock_target))
-        .await
-    {
-        Ok(Ok(lock)) => lock,
-        Ok(Err(error)) => {
-            release_move_claim(&move_token);
-            release(&state);
-            return ApiError(StatusCode::CONFLICT, error.to_string()).into_response();
-        }
-        Err(error) => {
-            release_move_claim(&move_token);
-            release(&state);
-            return ApiError::from(anyhow!("dashboard lock task failed: {error}")).into_response();
-        }
-    };
+    let next_lock =
+        match tokio::task::spawn_blocking(move || DashboardLock::acquire(&lock_target)).await {
+            Ok(Ok(lock)) => lock,
+            Ok(Err(error)) => {
+                release_move_claim(&move_token);
+                release(&state);
+                return Err(ApiError(StatusCode::CONFLICT, error.to_string()));
+            }
+            Err(error) => {
+                release_move_claim(&move_token);
+                release(&state);
+                return Err(ApiError::from(anyhow!(
+                    "dashboard lock task failed: {error}"
+                )));
+            }
+        };
 
     let chat = state.chat.clone();
     chat.shutdown_harnesses().await;
@@ -7431,7 +7456,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
         }
     });
 
-    (StatusCode::ACCEPTED, Json(json!({ "started": true }))).into_response()
+    Ok(MoveStarted { started: true })
 }
 
 fn active_run_count() -> usize {
@@ -8103,25 +8128,92 @@ impl command::Command for ApplyUpdate {
     }
 }
 
-async fn app_window_state() -> ApiResult {
-    Ok(Json(json!({ "busy": api_v2::busy().await? })))
+struct AppWindowState;
+struct QuitAppWindow;
+struct StopHeadlessIfIdle;
+
+#[derive(Serialize, schemars::JsonSchema)]
+struct AppWindowBusy {
+    busy: bool,
 }
 
-async fn stop_headless_if_idle(api: Arc<api_v2::Api>) -> ApiResult {
-    let stopping = stop_admitting_if_idle(&api).await?;
-    if stopping {
-        eprintln!("orx up: stopping for `orx delete`");
-        SHUTDOWN_REQUESTED.notify_one();
+#[derive(Serialize, schemars::JsonSchema)]
+struct HeadlessStopping {
+    stopping: bool,
+}
+
+impl command::Command for AppWindowState {
+    const NAME: &'static str = "appWindow.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/app-window";
+    type Path = ();
+    type Input = ();
+    type Output = AppWindowBusy;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<AppWindowBusy, ApiError> {
+        if !cx.state.app_window {
+            return Err(not_found("route"));
+        }
+        Ok(AppWindowBusy {
+            busy: api_v2::busy().await?,
+        })
     }
-    Ok(Json(json!({ "stopping": stopping })))
 }
 
-async fn quit_app_window() -> StatusCode {
-    tokio::spawn(async {
-        api_v2::force_stop_runs().await;
-        SHUTDOWN_REQUESTED.notify_one();
-    });
-    StatusCode::NO_CONTENT
+impl command::Command for QuitAppWindow {
+    const NAME: &'static str = "appWindow.quit";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/app-window/quit";
+    type Path = ();
+    type Input = ();
+    type Output = ();
+    type Error = ApiError;
+
+    fn status(_: &()) -> StatusCode {
+        StatusCode::NO_CONTENT
+    }
+
+    async fn handle(cx: command::Cx, (): (), (): ()) -> std::result::Result<(), ApiError> {
+        if !cx.state.app_window {
+            return Err(not_found("route"));
+        }
+        tokio::spawn(async {
+            api_v2::force_stop_runs().await;
+            SHUTDOWN_REQUESTED.notify_one();
+        });
+        Ok(())
+    }
+}
+
+impl command::Command for StopHeadlessIfIdle {
+    const NAME: &'static str = "headless.stopIfIdle";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/headless/stop-if-idle";
+    type Path = ();
+    type Input = ();
+    type Output = HeadlessStopping;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<HeadlessStopping, ApiError> {
+        if !cx.state.headless {
+            return Err(not_found("route"));
+        }
+        let stopping = stop_admitting_if_idle(api_v2::installed()?).await?;
+        if stopping {
+            eprintln!("orx up: stopping for `orx delete`");
+            SHUTDOWN_REQUESTED.notify_one();
+        }
+        Ok(HeadlessStopping { stopping })
+    }
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -8672,18 +8764,44 @@ impl command::Command for GetLitSources {
     }
 }
 
-async fn effective_lit_sources(caller: caller::Caller) -> ApiResult {
-    blocking_api(move || {
-        let store = Store::open()?;
-        let project = local::resolve::current_project(&store, &caller)?;
-        let disabled = local::disabled_lit_sources(
-            &store,
-            caller.chat_session_id.as_deref(),
-            project.as_ref().map(|project| project.id.as_str()),
-        )?;
-        Ok(Json(json!({ "disabledLitSources": disabled })))
-    })
-    .await
+struct EffectiveLitSources;
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+struct DisabledLitSources {
+    disabled_lit_sources: Vec<String>,
+}
+
+impl command::Command for EffectiveLitSources {
+    const NAME: &'static str = "settings.litSources.effective";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/lit-sources/effective";
+    const AGENT: command::Agent = command::Agent::CLI;
+    type Path = ();
+    type Input = ();
+    type Output = DisabledLitSources;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        (): (),
+        (): (),
+    ) -> std::result::Result<DisabledLitSources, ApiError> {
+        let caller = cx.caller()?;
+        blocking_api(move || {
+            let store = Store::open()?;
+            let project = local::resolve::current_project(&store, &caller)?;
+            let disabled_lit_sources = local::disabled_lit_sources(
+                &store,
+                caller.chat_session_id.as_deref(),
+                project.as_ref().map(|project| project.id.as_str()),
+            )?;
+            Ok(DisabledLitSources {
+                disabled_lit_sources,
+            })
+        })
+        .await
+    }
 }
 
 struct SetLitSources;
@@ -9363,14 +9481,33 @@ async fn project_terminal(
     })
 }
 
-async fn close_project_terminal(
-    State(state): State<AppState>,
-    Path((project_id, terminal_id)): Path<(String, String)>,
-) -> ApiResult {
-    if !state.terminals.close(&project_id, &terminal_id).await {
-        return Err(not_found("terminal"));
+struct CloseProjectTerminal;
+
+#[derive(Deserialize, schemars::JsonSchema)]
+struct TerminalPath {
+    id: String,
+    terminal_id: String,
+}
+
+impl command::Command for CloseProjectTerminal {
+    const NAME: &'static str = "projects.terminals.close";
+    const METHOD: Option<Method> = Some(Method::DELETE);
+    const PATH: &'static str = "/api/projects/{id}/terminals/{terminal_id}";
+    type Path = TerminalPath;
+    type Input = ();
+    type Output = Acknowledged;
+    type Error = ApiError;
+
+    async fn handle(
+        cx: command::Cx,
+        TerminalPath { id, terminal_id }: TerminalPath,
+        (): (),
+    ) -> std::result::Result<Acknowledged, ApiError> {
+        if !cx.state.terminals.close(&id, &terminal_id).await {
+            return Err(not_found("terminal"));
+        }
+        Ok(Acknowledged { ok: true })
     }
-    Ok(Json(json!({ "ok": true })))
 }
 
 fn project_terminal_root(project_id: &str, session_id: Option<&str>) -> Result<std::path::PathBuf> {
@@ -10751,10 +10888,31 @@ impl command::Command for CreateAgentProfile {
     }
 }
 
-async fn remove_harness_install(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> std::result::Result<StatusCode, ApiError> {
+struct RemoveHarnessInstall;
+
+impl command::Command for RemoveHarnessInstall {
+    const NAME: &'static str = "harnesses.install.remove";
+    const METHOD: Option<Method> = Some(Method::DELETE);
+    const PATH: &'static str = "/api/harnesses/{id}/install";
+    type Path = ProjectIdPath;
+    type Input = ();
+    type Output = ();
+    type Error = ApiError;
+
+    fn status(_: &()) -> StatusCode {
+        StatusCode::NO_CONTENT
+    }
+
+    async fn handle(
+        cx: command::Cx,
+        ProjectIdPath { id }: ProjectIdPath,
+        (): (),
+    ) -> std::result::Result<(), ApiError> {
+        remove_harness_install(cx.state, id).await
+    }
+}
+
+async fn remove_harness_install(state: AppState, id: String) -> std::result::Result<(), ApiError> {
     local::harness::managed::removable_key(&id).map_err(bad_request)?;
     let _data = state.data_dir_gate.lock().await;
     reject_if_moving(&state)?;
@@ -10778,7 +10936,7 @@ async fn remove_harness_install(
                 .into(),
         ));
     }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]

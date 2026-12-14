@@ -3,12 +3,13 @@ use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use axum::extract::Query;
-use axum::Json;
+use axum::http::Method;
 use futures::future::join_all;
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::{ApiError, ApiResult};
+use super::command::{Command, Cx};
+use super::ApiError;
 use crate::engine::handle::Handle;
 use remote::ssh::{ssh_run, SshTarget};
 use store::Store;
@@ -33,12 +34,12 @@ const K8S_PODS: &str = r#"jsonpath={range .items[*]}{.metadata.namespace}{"\t"}{
 const K8S_LIVE: &str = "--field-selector=status.phase!=Succeeded,status.phase!=Failed";
 const DCGM_PORT: u16 = 9400;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 pub(super) struct GpusQuery {
     backend: String,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct GpuReport {
     sampled_at: i64,
@@ -47,8 +48,9 @@ pub(super) struct GpuReport {
     flavors: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "GpuMachine")]
 struct Machine {
     name: String,
     model: Option<String>,
@@ -59,8 +61,9 @@ struct Machine {
     gpus: Vec<Gpu>,
 }
 
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "GpuUse")]
 struct Gpu {
     index: u32,
     run_id: Option<String>,
@@ -78,23 +81,35 @@ struct LiveRun {
     flavor: Option<String>,
 }
 
-pub(super) async fn get_compute_gpus(Query(query): Query<GpusQuery>) -> ApiResult {
-    static CACHE: OnceLock<tokio::sync::Mutex<HashMap<String, (Instant, GpuReport)>>> =
-        OnceLock::new();
-    let mut cache = CACHE.get_or_init(Default::default).lock().await;
-    if let Some((at, report)) = cache.get(&query.backend) {
-        if at.elapsed() < CACHE_TTL {
-            return Ok(Json(serde_json::json!(report)));
-        }
-    }
+pub(super) struct ComputeGpus;
 
-    let backend = query.backend.clone();
-    let runs = tokio::task::spawn_blocking(move || live_runs(&backend))
-        .await
-        .map_err(|e| ApiError::from(anyhow!("GPU read task failed: {e}")))??;
-    let report = read(&query.backend, runs).await?;
-    cache.insert(query.backend, (Instant::now(), report.clone()));
-    Ok(Json(serde_json::json!(report)))
+impl Command for ComputeGpus {
+    const NAME: &'static str = "compute.gpus";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/compute/gpus";
+    type Path = ();
+    type Input = GpusQuery;
+    type Output = GpuReport;
+    type Error = ApiError;
+
+    async fn handle(_: Cx, (): (), query: GpusQuery) -> std::result::Result<GpuReport, ApiError> {
+        static CACHE: OnceLock<tokio::sync::Mutex<HashMap<String, (Instant, GpuReport)>>> =
+            OnceLock::new();
+        let mut cache = CACHE.get_or_init(Default::default).lock().await;
+        if let Some((at, report)) = cache.get(&query.backend) {
+            if at.elapsed() < CACHE_TTL {
+                return Ok(report.clone());
+            }
+        }
+
+        let backend = query.backend.clone();
+        let runs = tokio::task::spawn_blocking(move || live_runs(&backend))
+            .await
+            .map_err(|e| ApiError::from(anyhow!("GPU read task failed: {e}")))??;
+        let report = read(&query.backend, runs).await?;
+        cache.insert(query.backend, (Instant::now(), report.clone()));
+        Ok(report)
+    }
 }
 
 fn live_runs(backend: &str) -> Result<Vec<LiveRun>> {

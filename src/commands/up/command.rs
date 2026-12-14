@@ -128,7 +128,10 @@ async fn serve<C: Command>(cx: Cx, path: C::Path, request: Request) -> Response 
         }
     };
     match C::handle(cx, path, input).await {
-        Ok(output) => (C::status(&output), Json(output)).into_response(),
+        Ok(output) => match C::status(&output) {
+            StatusCode::NO_CONTENT => StatusCode::NO_CONTENT.into_response(),
+            status => (status, Json(output)).into_response(),
+        },
         Err(error) => error_response(error.status(), error.detail()),
     }
 }
@@ -206,6 +209,18 @@ macro_rules! commands {
 }
 
 commands![
+    super::system_metrics::GetSystemMetrics,
+    super::gpus::ComputeGpus,
+    super::api_v2::PendingWork,
+    super::StopHeadlessIfIdle,
+    super::QuitAppWindow,
+    super::AppWindowState,
+    super::SaveInstructions,
+    super::GetInstructions,
+    super::RemoveHarnessInstall,
+    super::EffectiveLitSources,
+    super::MoveDataDir,
+    super::CloseProjectTerminal,
     super::api_v2::Abandon,
     super::compute_settings::AddComputeHost,
     super::AddOpenCodeProvider,

@@ -266,7 +266,6 @@ pub(crate) fn routes(api: Arc<Api>) -> Router {
         .route("/api/runs/{id}/view/check", post(check_view))
         .route("/api/runs/{id}/view/show", get(show_view))
         .route("/api/experiments/{id}/view", get(view).put(set_view))
-        .route("/api/pending-work", get(dashboard_pending_work))
         .with_state(api)
 }
 
@@ -389,7 +388,7 @@ pub(crate) fn cancel_error(run_id: &str) -> Option<String> {
     installed().ok()?.engine.cancel_error(run_id)
 }
 
-fn installed() -> Result<&'static Arc<Api>> {
+pub(super) fn installed() -> Result<&'static Arc<Api>> {
     SERVER
         .get()
         .ok_or_else(|| anyhow!("Run engine is not initialized"))
@@ -1412,8 +1411,20 @@ pub(crate) fn host_view(
     })
 }
 
-async fn dashboard_pending_work(State(api): State<Arc<Api>>) -> super::ApiResult {
-    Ok(Json(json!(api.pending_work().await?)))
+pub(super) struct PendingWork;
+
+impl Command for PendingWork {
+    const NAME: &'static str = "pendingWork.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/pending-work";
+    type Path = ();
+    type Input = ();
+    type Output = store::PendingWork;
+    type Error = ApiError;
+
+    async fn handle(_: Cx, (): (), (): ()) -> ApiResult<store::PendingWork> {
+        Ok(installed()?.pending_work().await?)
+    }
 }
 
 pub(super) struct Hosts;

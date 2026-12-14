@@ -226,6 +226,48 @@
       }
     },
     {
+      "name": "appWindow.get",
+      "method": "GET",
+      "path": "/api/app-window",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/AppWindowBusy"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "appWindow.quit",
+      "method": "POST",
+      "path": "/api/app-window/quit",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "type": "null"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "artifacts.delete",
       "method": "DELETE",
       "path": "/api/projects/{id}/files",
@@ -1306,6 +1348,27 @@
       }
     },
     {
+      "name": "compute.gpus",
+      "method": "GET",
+      "path": "/api/compute/gpus",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/GpusQuery"
+      },
+      "output": {
+        "$ref": "#/$defs/GpuReport"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "compute.hosts",
       "method": "GET",
       "path": "/api/compute/hosts",
@@ -1992,6 +2055,27 @@
       }
     },
     {
+      "name": "harnesses.install.remove",
+      "method": "DELETE",
+      "path": "/api/harnesses/{id}/install",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/ProjectIdPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "type": "null"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "harnesses.list",
       "method": "GET",
       "path": "/api/harnesses",
@@ -2044,6 +2128,27 @@
         "type": "null"
       },
       "output": true,
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "headless.stopIfIdle",
+      "method": "POST",
+      "path": "/api/headless/stop-if-idle",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/HeadlessStopping"
+      },
       "error": {
         "$ref": "#/$defs/ApiError"
       }
@@ -2879,6 +2984,27 @@
       }
     },
     {
+      "name": "pendingWork.get",
+      "method": "GET",
+      "path": "/api/pending-work",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/PendingWork"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "projectPath.pick",
       "method": "POST",
       "path": "/api/project-path/pick",
@@ -3272,6 +3398,27 @@
       },
       "output": {
         "$ref": "#/$defs/StarterPrompts"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "projects.terminals.close",
+      "method": "DELETE",
+      "path": "/api/projects/{id}/terminals/{terminal_id}",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/TerminalPath"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/Acknowledged"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -4063,6 +4210,27 @@
       }
     },
     {
+      "name": "settings.dataDir.move",
+      "method": "POST",
+      "path": "/api/settings/data-dir/move",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/DataDirReq"
+      },
+      "output": {
+        "$ref": "#/$defs/MoveStarted"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "settings.dataDir.set",
       "method": "POST",
       "path": "/api/settings/data-dir",
@@ -4231,6 +4399,48 @@
       }
     },
     {
+      "name": "settings.instructions.get",
+      "method": "GET",
+      "path": "/api/settings/instructions",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/Instructions"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.instructions.save",
+      "method": "PUT",
+      "path": "/api/settings/instructions",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/SaveInstructionsReq"
+      },
+      "output": {
+        "$ref": "#/$defs/Instructions"
+      },
+      "error": {
+        "$ref": "#/$defs/SaveFileError"
+      }
+    },
+    {
       "name": "settings.k8s",
       "method": "GET",
       "path": "/api/settings/k8s",
@@ -4246,6 +4456,27 @@
       },
       "output": {
         "$ref": "#/$defs/K8sSettings"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
+      "name": "settings.litSources.effective",
+      "method": "GET",
+      "path": "/api/settings/lit-sources/effective",
+      "agent": {
+        "tool": null,
+        "cli": true
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/DisabledLitSources"
       },
       "error": {
         "$ref": "#/$defs/ApiError"
@@ -5365,6 +5596,27 @@
       }
     },
     {
+      "name": "system.metrics",
+      "method": "GET",
+      "path": "/api/system/metrics",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "type": "null"
+      },
+      "output": {
+        "$ref": "#/$defs/SystemMetrics"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "telemetry.event",
       "method": "POST",
       "path": "/api/telemetry/event",
@@ -6009,6 +6261,14 @@
         "command"
       ]
     },
+    "AfterQuit": {
+      "type": "string",
+      "enum": [
+        "reports",
+        "continues",
+        "needsApp"
+      ]
+    },
     "AgentKeyPath": {
       "type": "object",
       "properties": {
@@ -6392,6 +6652,17 @@
         "createdAt",
         "projectId",
         "backend"
+      ]
+    },
+    "AppWindowBusy": {
+      "type": "object",
+      "properties": {
+        "busy": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "busy"
       ]
     },
     "ArchiveExperimentRequest": {
@@ -8295,6 +8566,20 @@
         "byteLimit"
       ]
     },
+    "DisabledLitSources": {
+      "type": "object",
+      "properties": {
+        "disabledLitSources": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "disabledLitSources"
+      ]
+    },
     "DiscoveredModels": {
       "type": "object",
       "properties": {
@@ -9308,6 +9593,169 @@
         "memMib"
       ]
     },
+    "GpuMachine": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "memoryBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "total": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "runs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "others": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        },
+        "gpus": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GpuUse"
+          }
+        }
+      },
+      "required": [
+        "name",
+        "runs",
+        "gpus"
+      ]
+    },
+    "GpuReport": {
+      "type": "object",
+      "properties": {
+        "sampledAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "machines": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/GpuMachine"
+          }
+        },
+        "gaps": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "flavors": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "sampledAt",
+        "machines",
+        "gaps",
+        "flavors"
+      ]
+    },
+    "GpuUse": {
+      "type": "object",
+      "properties": {
+        "index": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "runId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "busy": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "utilization": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "memoryUsedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memoryTotalBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "powerWatts": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "temperatureC": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "required": [
+        "index"
+      ]
+    },
+    "GpusQuery": {
+      "type": "object",
+      "properties": {
+        "backend": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "backend"
+      ]
+    },
     "HarnessAuthState": {
       "type": "string",
       "enum": [
@@ -9345,6 +9793,17 @@
           ]
         }
       }
+    },
+    "HeadlessStopping": {
+      "type": "object",
+      "properties": {
+        "stopping": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "stopping"
+      ]
     },
     "HealthOutput": {
       "type": "object",
@@ -9853,6 +10312,25 @@
       },
       "required": [
         "instances"
+      ]
+    },
+    "Instructions": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "version",
+        "path"
       ]
     },
     "InvocationRecorded": {
@@ -10727,6 +11205,17 @@
         "phase",
         "copiedBytes",
         "totalBytes"
+      ]
+    },
+    "MoveStarted": {
+      "type": "object",
+      "properties": {
+        "started": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "started"
       ]
     },
     "NativeChatView": {
@@ -11692,6 +12181,113 @@
         }
       }
     },
+    "PendingAgent": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sessionId": {
+          "type": "string"
+        },
+        "sideParentId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "title": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "resumesAfterRestart": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "projectId",
+        "sessionId",
+        "harness",
+        "resumesAfterRestart"
+      ]
+    },
+    "PendingRun": {
+      "type": "object",
+      "properties": {
+        "projectId": {
+          "type": "string"
+        },
+        "project": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "experimentId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "backend": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "afterQuit": {
+          "$ref": "#/$defs/AfterQuit"
+        }
+      },
+      "required": [
+        "projectId",
+        "experimentId",
+        "runId",
+        "name",
+        "afterQuit"
+      ]
+    },
+    "PendingWork": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingAgent"
+          }
+        },
+        "runs": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PendingRun"
+          }
+        }
+      },
+      "required": [
+        "agents",
+        "runs"
+      ]
+    },
     "PickedFolder": {
       "type": "object",
       "properties": {
@@ -12013,6 +12609,34 @@
       },
       "required": [
         "baseUrl"
+      ]
+    },
+    "ProcessSample": {
+      "type": "object",
+      "properties": {
+        "pid": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "cpuPercent": {
+          "type": "number",
+          "format": "double"
+        },
+        "memBytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "pid",
+        "name",
+        "cpuPercent",
+        "memBytes"
       ]
     },
     "ProfilePaper": {
@@ -13684,6 +14308,21 @@
     },
     "SaveFileError": {
       "$ref": "#/$defs/ErrorDetail"
+    },
+    "SaveInstructionsReq": {
+      "type": "object",
+      "properties": {
+        "content": {
+          "type": "string"
+        },
+        "baseVersion": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "content",
+        "baseVersion"
+      ]
     },
     "SaveOpenCodeKeyReq": {
       "type": "object",
@@ -16649,6 +17288,143 @@
         "agent"
       ]
     },
+    "SystemMetrics": {
+      "type": "object",
+      "properties": {
+        "cpuPercent": {
+          "type": "number",
+          "format": "double"
+        },
+        "cpuCores": {
+          "type": "integer",
+          "format": "uint",
+          "minimum": 0
+        },
+        "cpuBrand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "perCoreCpu": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "loadAvg": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "number",
+            "format": "double"
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "memUsedBytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memTotalBytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memPercent": {
+          "type": "number",
+          "format": "double"
+        },
+        "memCachedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "memAvailableBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "swapUsedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "swapTotalBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "diskUsedBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "diskTotalBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0
+        },
+        "diskReadBytesPerSec": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "diskWriteBytesPerSec": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "processes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProcessSample"
+          }
+        },
+        "sampledAt": {
+          "type": "integer",
+          "format": "int64"
+        }
+      },
+      "required": [
+        "cpuPercent",
+        "cpuCores",
+        "memUsedBytes",
+        "memTotalBytes",
+        "memPercent",
+        "processes",
+        "sampledAt"
+      ]
+    },
     "TakeOverChatReq": {
       "type": "object",
       "properties": {
@@ -16872,6 +17648,21 @@
         "enabled",
         "preferenceEnabled",
         "locked"
+      ]
+    },
+    "TerminalPath": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "terminal_id"
       ]
     },
     "TextAnnotation": {
