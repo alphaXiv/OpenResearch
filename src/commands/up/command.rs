@@ -294,6 +294,84 @@ impl runs::commands::App for AppState {
     }
 }
 
+impl From<Cx> for compute::commands::Cx {
+    fn from(cx: Cx) -> Self {
+        Self {
+            remote_sessions: cx.state.remote_sessions.clone(),
+            app: std::sync::Arc::new(ComputeApp {
+                headers: cx.headers,
+            }),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ComputeApp {
+    headers: HeaderMap,
+}
+
+impl ComputeApp {
+    fn caller(&self) -> Result<super::caller::Caller, super::ApiError> {
+        super::caller::Caller::from_headers(&self.headers)
+    }
+}
+
+#[async_trait::async_trait]
+impl compute::commands::App for ComputeApp {
+    fn check_caller(&self) -> Result<(), super::ApiError> {
+        self.caller().map(drop)
+    }
+
+    fn host_target(
+        &self,
+        host: &str,
+        slurm: bool,
+    ) -> system::error::Result<remote::ssh::SshTarget> {
+        super::api_v2::host_target(host, slurm)
+    }
+
+    fn host_states(
+        &self,
+        host: &str,
+    ) -> system::error::Result<Vec<(String, remote::transport::HostState)>> {
+        super::api_v2::host_states(host)
+    }
+
+    fn ssh_host_tests(&self) -> system::error::Result<Vec<store::SshHostTest>> {
+        store::Store::open()?.host_tests()
+    }
+
+    async fn record_ssh_host_test(&self, test: &store::SshHostTest) {
+        super::compute_settings::record_ssh_host_test(test).await
+    }
+
+    fn project_compute(
+        &self,
+        project_id: Option<&str>,
+    ) -> Result<Option<compute::commands::ProjectCompute>, super::ApiError> {
+        super::compute_settings::requested_project_compute(&self.caller()?, project_id)
+    }
+
+    fn set_project_compute(
+        &self,
+        project_id: Option<&str>,
+        target: Option<store::ComputeDefault>,
+    ) -> Result<Option<compute::commands::ProjectCompute>, super::ApiError> {
+        super::compute_settings::set_project_compute(&self.caller()?, project_id, target)
+    }
+
+    async fn openresearch_settings(&self) -> Result<serde_json::Value, super::ApiError> {
+        super::compute_settings::openresearch_settings_value().await
+    }
+
+    fn live_runs(
+        &self,
+        backend: &str,
+    ) -> system::error::Result<Vec<compute::commands::gpus::LiveRun>> {
+        super::compute_settings::live_runs(backend)
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct Descriptor {
     name: &'static str,
@@ -519,7 +597,7 @@ macro_rules! commands {
 
 commands![
     super::system_metrics::GetSystemMetrics,
-    super::gpus::ComputeGpus,
+    compute::commands::gpus::ComputeGpus,
     super::api_v2::PendingWork,
     super::StopHeadlessIfIdle,
     super::QuitAppWindow,
@@ -531,10 +609,10 @@ commands![
     super::MoveDataDir,
     super::CloseProjectTerminal,
     runs::commands::engine::Abandon,
-    super::compute_settings::AddComputeHost,
+    compute::commands::AddComputeHost,
     agents::commands::opencode::AddOpenCodeProvider,
     super::compute_settings::AddOpenResearchSshKey,
-    super::compute_settings::AddRemoteHost,
+    compute::commands::workspaces::AddRemoteHost,
     agents::commands::AgentStatus,
     agents::commands::AllowClaudeRootFullAccess,
     super::AlphaXivFolders,
@@ -565,8 +643,8 @@ commands![
     projects::commands::latex::CompileProjectLatex,
     super::CompleteOnboarding,
     runs::commands::engine::Compute,
-    super::runs::ComputeBackends,
-    super::compute_settings::ConfigureBackend,
+    compute::commands::ComputeBackends,
+    compute::commands::ConfigureBackend,
     agents::commands::models::ConnectLocalModel,
     chats::commands::swarm::ControlSwarm,
     chats::commands::swarm::ControlSwarmCheckin,
@@ -575,7 +653,7 @@ commands![
     chats::commands::CreateChatSession,
     runs::commands::CreateExperiment,
     projects::commands::CreateProject,
-    super::compute_settings::CreateRemoteSession,
+    compute::commands::workspaces::CreateRemoteSession,
     runs::commands::engine::CreateRun,
     projects::commands::CreateScratchProject,
     chats::commands::swarm::CreateSwarm,
@@ -591,7 +669,7 @@ commands![
     super::DeleteProject,
     projects::commands::skills::DeleteUserSkill,
     projects::commands::git::DisableProjectGithub,
-    super::compute_settings::DisconnectRemoteSession,
+    compute::commands::workspaces::DisconnectRemoteSession,
     agents::commands::models::DiscoverLocalModels,
     super::announcement::DismissAnnouncement,
     chats::commands::DismissShownRun,
@@ -610,16 +688,16 @@ commands![
     super::GetBuildNotes,
     chats::commands::GetChatLitSources,
     chats::commands::GetChatSession,
-    super::compute_settings::GetComputeSettings,
+    compute::commands::GetComputeSettings,
     super::GetDataDir,
     super::GetEnvSettings,
     runs::commands::GetExperiment,
     super::GetGitSettings,
-    super::compute_settings::GetHfSettings,
-    super::compute_settings::GetK8sSettings,
+    compute::commands::GetHfSettings,
+    compute::commands::GetK8sSettings,
     super::GetLitSources,
-    super::compute_settings::GetLocalSettings,
-    super::compute_settings::GetModalSettings,
+    compute::commands::GetLocalSettings,
+    compute::commands::GetModalSettings,
     agents::commands::model_feed::GetModelFeed,
     super::compute_settings::GetOpenResearchAccount,
     super::compute_settings::GetOpenResearchSettings,
@@ -635,23 +713,23 @@ commands![
     super::GetProjectUiState,
     super::network::GetPublicNetwork,
     super::GetPublishedProject,
-    super::compute_settings::GetRaySettings,
-    super::compute_settings::GetRemoteSession,
+    compute::commands::GetRaySettings,
+    compute::commands::workspaces::GetRemoteSession,
     runs::commands::GetRun,
     chats::commands::swarm::GetSessionSwarm,
     projects::commands::skills::GetSkill,
-    super::compute_settings::GetSlurmSettings,
-    super::compute_settings::GetSshConfig,
-    super::compute_settings::GetSshSettings,
+    compute::commands::GetSlurmSettings,
+    compute::commands::GetSshConfig,
+    compute::commands::GetSshSettings,
     chats::commands::swarm::GetSwarm,
     super::GetTelemetrySettings,
-    super::compute_settings::GetTinkerSettings,
+    compute::commands::GetTinkerSettings,
     super::GetUiState,
     super::GetUpdateStatus,
     super::usage::GetUsage,
     projects::commands::skills::GetUserSkill,
-    super::compute_settings::GetVercelScopes,
-    super::compute_settings::GetVercelSettings,
+    compute::commands::GetVercelScopes,
+    compute::commands::GetVercelSettings,
     projects::commands::git::GithubAccount,
     projects::commands::git::GithubOrganizations,
     projects::commands::git::GithubProjectRepoPreview,
@@ -683,8 +761,8 @@ commands![
     runs::commands::ListProjectRuns,
     chats::commands::swarm::ListProjectSwarms,
     projects::commands::ListProjects,
-    super::compute_settings::ListRemoteHosts,
-    super::compute_settings::ListRemoteSessions,
+    compute::commands::workspaces::ListRemoteHosts,
+    compute::commands::workspaces::ListRemoteSessions,
     runs::commands::engine::ListRuns,
     projects::commands::skills::ListSkills,
     projects::commands::skills::ListUserSkills,
@@ -710,19 +788,19 @@ commands![
     super::ProjectStarterPrompts,
     projects::commands::files::ProjectWorkingTree,
     projects::commands::git::PushProjectGithub,
-    super::compute_settings::RayPreflightCheck,
+    compute::commands::RayPreflightCheck,
     runs::commands::engine::ReadLog,
-    super::compute_settings::ReconnectRemoteSession,
+    compute::commands::workspaces::ReconnectRemoteSession,
     agents::commands::usage::RecordAntigravityInvocation,
     super::RecordUiEvent,
     chats::commands::RecoverChatTurn,
     chats::commands::RefreshChatReport,
     super::usage::RefreshUsage,
-    super::compute_settings::RemoveComputeHost,
+    compute::commands::RemoveComputeHost,
     agents::commands::opencode::RemoveFoundProvider,
     agents::commands::models::RemoveLocalModel,
     agents::commands::opencode::RemoveOpenCodeProvider,
-    super::compute_settings::RemoveRemoteHost,
+    compute::commands::workspaces::RemoveRemoteHost,
     agents::commands::opencode::ReplaceOpenCodeKey,
     agents::commands::usage::ResetUsage,
     super::ResolvePaper,
@@ -739,9 +817,9 @@ commands![
     runs::commands::RunLogs,
     chats::commands::RunShellCommand,
     runs::commands::RunTensorboard,
-    super::compute_settings::SaveSshConfig,
-    super::compute_settings::SaveSshDefault,
-    super::compute_settings::SaveSshSettings,
+    compute::commands::SaveSshConfig,
+    compute::commands::SaveSshDefault,
+    compute::commands::SaveSshSettings,
     super::search::Search,
     super::SearchPapers,
     chats::commands::SelectChatBranch,
@@ -754,33 +832,33 @@ commands![
     chats::commands::SetChatLitSources,
     chats::commands::SetChatReportEnabled,
     chats::commands::SetChatReportModel,
-    super::compute_settings::SetComputeDefault,
+    compute::commands::SetComputeDefault,
     super::SetDashboardLocale,
     super::SetDataDir,
     super::SetEnvVar,
     super::SetGitSettings,
-    super::compute_settings::SetHfNamespace,
-    super::compute_settings::SetHfToken,
-    super::compute_settings::SetK8sSettings,
+    compute::commands::SetHfNamespace,
+    compute::commands::SetHfToken,
+    compute::commands::SetK8sSettings,
     super::SetLitSources,
-    super::compute_settings::SetModalToken,
+    compute::commands::SetModalToken,
     projects::commands::latex::SetOverleafSession,
     projects::commands::latex::SetOverleafToken,
     super::SetProfile,
     super::SetProjectDefaults,
     super::SetProjectUiState,
-    super::compute_settings::SetRaySettings,
+    compute::commands::SetRaySettings,
     runs::commands::SetRunEngine,
-    super::compute_settings::SetSlurmSettings,
+    compute::commands::SetSlurmSettings,
     super::SetTelemetrySettings,
-    super::compute_settings::SetTinkerKey,
+    compute::commands::SetTinkerKey,
     super::SetUiState,
     super::SetUpdateChannel,
-    super::compute_settings::SetVercel,
+    compute::commands::SetVercel,
     agents::commands::setup::SetupCommands,
-    super::compute_settings::SlurmPreflightCheck,
-    super::compute_settings::SshMasterStatus,
-    super::compute_settings::SshPreflightCheck,
+    compute::commands::SlurmPreflightCheck,
+    compute::commands::SshMasterStatus,
+    compute::commands::SshPreflightCheck,
     runs::commands::SshServiceActiveRuns,
     agents::commands::opencode::StartOpenCodeSignIn,
     projects::commands::latex::StartOverleafLive,
@@ -802,8 +880,8 @@ commands![
     runs::commands::UpdateExperiment,
     projects::commands::UpdateProject,
     projects::commands::settings::UpdateProjectSettings,
-    super::compute_settings::UpdateRemoteHost,
-    super::compute_settings::UpdateRemoteSession,
+    compute::commands::workspaces::UpdateRemoteHost,
+    compute::commands::workspaces::UpdateRemoteSession,
     projects::commands::skills::UpdateUserSkill,
     projects::commands::skills::UploadLatexTemplate,
     projects::commands::skills::UploadUserSkill,

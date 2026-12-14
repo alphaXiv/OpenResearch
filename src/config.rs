@@ -3,10 +3,9 @@ use std::path::PathBuf;
 use compute::RUN_ID_ENV;
 use system::config::config_dir;
 use system::error::{Context, Result};
-use system::settings::{SshHostSettings, SshSettings};
+use system::settings::SshSettings;
 pub use system::synced_env::{
     list_synced_env, remove_synced_env_var, synced_env_var, write_synced_env_var,
-    write_synced_env_vars,
 };
 
 pub(crate) fn linear_bug_reports_marker() -> PathBuf {
@@ -58,15 +57,6 @@ pub fn set_desktop_zoom_percent(percent: i32) -> Result<()> {
 
 pub fn set_settings_data_dir(data_dir: Option<String>) -> Result<()> {
     system::settings::set_persisted_data_dir(data_dir)?;
-    Ok(())
-}
-
-pub fn compute_default() -> Option<(String, Option<String>)> {
-    system::settings::compute_default()
-}
-
-pub fn set_compute_default(backend: Option<String>, flavor: Option<String>) -> Result<()> {
-    system::settings::set_compute_default(backend, flavor)?;
     Ok(())
 }
 
@@ -185,15 +175,4 @@ fn stored_run_context(
 
 pub fn ssh_settings() -> Result<SshSettings> {
     system::settings::ssh_settings()
-}
-
-pub fn set_ssh_host(host: String, options: SshHostSettings) -> Result<()> {
-    system::settings::validate_host_options(&options)?;
-    system::settings::set_ssh_host(host, options)?;
-    Ok(())
-}
-
-pub fn set_ssh_default(host: Option<String>) -> Result<()> {
-    system::settings::set_ssh_default(host)?;
-    Ok(())
 }

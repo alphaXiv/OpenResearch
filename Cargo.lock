@@ -707,10 +707,13 @@ name = "compute"
 version = "0.2.32"
 dependencies = [
  "account",
+ "anyhow",
+ "api",
  "async-trait",
  "base64 0.22.1",
  "fd-lock",
  "futures",
+ "glob",
  "libc",
  "orx-host",
  "orx-host-proto",

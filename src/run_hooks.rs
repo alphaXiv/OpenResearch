@@ -41,7 +41,9 @@ impl Hooks for Orx {
         address: Option<String>,
         caller_python_overrides: &BTreeMap<String, String>,
     ) -> Result<Value> {
-        crate::commands::up::compute_settings::check(
+        compute::commands::check(
+            &(std::sync::Arc::new(crate::commands::up::command::ComputeApp::default())
+                as std::sync::Arc<dyn compute::commands::App>),
             backend,
             host,
             container,

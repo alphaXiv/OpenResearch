@@ -3,10 +3,10 @@ use serde_json::{json, Map, Value};
 use system::error::anyhow;
 
 use crate::commands::up::api_v2::ComputeArgs;
-use crate::commands::up::compute_settings as settings;
 use crate::plane::local_plane::{invoke, relay};
 use account::credentials::require_credentials;
 use account::openresearch::{list_catalog, list_cpu_catalog, Disk};
+use compute::commands as settings;
 use runs::commands::engine::{Compute, ComputeActionPath};
 use system::error::Result;
 use system::output::print_table;
@@ -524,7 +524,9 @@ async fn show(backend: Backend) -> Result<Value> {
         Backend::Tinker => relay::<settings::GetTinkerSettings>(&(), &()).await,
         Backend::K8s => relay::<settings::GetK8sSettings>(&(), &()).await,
         Backend::Vercel => relay::<settings::GetVercelSettings>(&(), &()).await,
-        Backend::Openresearch => relay::<settings::GetOpenResearchSettings>(&(), &()).await,
+        Backend::Openresearch => {
+            relay::<crate::commands::up::compute_settings::GetOpenResearchSettings>(&(), &()).await
+        }
     }
 }
 

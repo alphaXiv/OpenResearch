@@ -8,12 +8,10 @@ pub mod spend;
 pub mod storage;
 pub mod trackio;
 
-use compute::BACKENDS;
+pub use compute::validate_compute_default;
 use store::Store;
-use system::error::{anyhow, Result};
+use system::error::Result;
 use system::now_ms;
-
-pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
 
 pub const FLAVOR_REQUIRED_BACKENDS: &[&str] = &["hf", "modal", "openresearch"];
 
@@ -76,22 +74,6 @@ fn resolve_compute_default(
         }
     });
     (Some(backend), flavor)
-}
-
-pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<()> {
-    if !BACKENDS.contains(&backend) {
-        return Err(anyhow!(
-            "Unknown backend '{backend}'. Valid backends: {}.",
-            BACKENDS.join(", ")
-        ));
-    }
-    if flavor.is_some_and(|f| !f.is_empty()) && !FLAVORED_BACKENDS.contains(&backend) {
-        return Err(anyhow!(
-            "Backend '{backend}' does not take a flavor (flavors apply to {}).",
-            FLAVORED_BACKENDS.join(", ")
-        ));
-    }
-    Ok(())
 }
 
 pub fn fmt_ago(ms: i64) -> String {

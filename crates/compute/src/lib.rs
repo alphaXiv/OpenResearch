@@ -1,5 +1,6 @@
 pub mod adapters;
 pub mod api;
+pub mod commands;
 pub mod handle;
 mod hooks;
 pub mod jobs;
@@ -35,6 +36,24 @@ pub const BACKENDS: &[&str] = &[
     "vercel",
     "openresearch",
 ];
+
+pub const FLAVORED_BACKENDS: &[&str] = &["hf", "modal", "slurm", "ray", "vercel", "openresearch"];
+
+pub fn validate_compute_default(backend: &str, flavor: Option<&str>) -> Result<()> {
+    if !BACKENDS.contains(&backend) {
+        return Err(anyhow!(
+            "Unknown backend '{backend}'. Valid backends: {}.",
+            BACKENDS.join(", ")
+        ));
+    }
+    if flavor.is_some_and(|f| !f.is_empty()) && !FLAVORED_BACKENDS.contains(&backend) {
+        return Err(anyhow!(
+            "Backend '{backend}' does not take a flavor (flavors apply to {}).",
+            FLAVORED_BACKENDS.join(", ")
+        ));
+    }
+    Ok(())
+}
 
 pub const RUN_ID_ENV: &str = "ORX_RUN_ID";
 

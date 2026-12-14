@@ -3,16 +3,14 @@ use std::process::Stdio;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use axum::http::Method;
 use futures::future::join_all;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use super::command::{Command, Cx};
-use super::ApiError;
-use compute::handle::Handle;
+use super::Cx;
+use crate::handle::Handle;
+use api::{ApiError, Command, Method};
 use remote::ssh::{ssh_run, SshTarget};
-use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -35,13 +33,13 @@ const K8S_LIVE: &str = "--field-selector=status.phase!=Succeeded,status.phase!=F
 const DCGM_PORT: u16 = 9400;
 
 #[derive(Deserialize, JsonSchema)]
-pub(super) struct GpusQuery {
+pub struct GpusQuery {
     backend: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct GpuReport {
+pub struct GpuReport {
     sampled_at: i64,
     machines: Vec<Machine>,
     gaps: Vec<String>,
@@ -86,13 +84,13 @@ struct Gpu {
     temperature_c: Option<f64>,
 }
 
-struct LiveRun {
-    id: String,
-    handle: Option<Handle>,
-    flavor: Option<String>,
+pub struct LiveRun {
+    pub id: String,
+    pub handle: Option<Handle>,
+    pub flavor: Option<String>,
 }
 
-pub(super) struct ComputeGpus;
+pub struct ComputeGpus;
 
 impl Command for ComputeGpus {
     const NAME: &'static str = "compute.gpus";
@@ -102,9 +100,9 @@ impl Command for ComputeGpus {
     type Input = GpusQuery;
     type Output = GpuReport;
     type Error = ApiError;
-    type Cx = super::command::Cx;
+    type Cx = Cx;
 
-    async fn handle(_: Cx, (): (), query: GpusQuery) -> std::result::Result<GpuReport, ApiError> {
+    async fn handle(cx: Cx, (): (), query: GpusQuery) -> std::result::Result<GpuReport, ApiError> {
         static CACHE: OnceLock<tokio::sync::Mutex<HashMap<String, (Instant, GpuReport)>>> =
             OnceLock::new();
         let mut cache = CACHE.get_or_init(Default::default).lock().await;
@@ -115,33 +113,14 @@ impl Command for ComputeGpus {
         }
 
         let backend = query.backend.clone();
-        let runs = tokio::task::spawn_blocking(move || live_runs(&backend))
+        let app = cx.app;
+        let runs = tokio::task::spawn_blocking(move || app.live_runs(&backend))
             .await
             .map_err(|e| ApiError::from(anyhow!("GPU read task failed: {e}")))??;
         let report = read(&query.backend, runs).await?;
         cache.insert(query.backend, (Instant::now(), report.clone()));
         Ok(report)
     }
-}
-
-fn live_runs(backend: &str) -> Result<Vec<LiveRun>> {
-    let store = Store::open()?;
-    let mut runs = Vec::new();
-    for run in store.list_active_runs()? {
-        let launch = store
-            .engine_run_state(&run.id)?
-            .and_then(|state| state.launch)
-            .filter(|launch| launch.kind == backend);
-        let Some(launch) = launch else {
-            continue;
-        };
-        runs.push(LiveRun {
-            handle: compute::handle::handle_of(&run),
-            id: run.id,
-            flavor: launch.options["flavor"].as_str().map(str::to_owned),
-        });
-    }
-    Ok(runs)
 }
 
 async fn read(backend: &str, runs: Vec<LiveRun>) -> Result<GpuReport> {
@@ -173,7 +152,7 @@ struct Pod {
 }
 
 async fn kubernetes(runs: &[LiveRun], report: &mut GpuReport) -> Result<()> {
-    let Some(settings) = compute::jobs::kubernetes::load_settings()? else {
+    let Some(settings) = crate::jobs::kubernetes::load_settings()? else {
         report
             .gaps
             .push("Kubernetes isn't set up. Set it up in Settings, Compute.".into());

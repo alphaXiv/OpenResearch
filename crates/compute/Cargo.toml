@@ -12,10 +12,13 @@ workspace = true
 
 [dependencies]
 account = { path = "../account" }
+api = { path = "../api" }
+anyhow.workspace = true
 async-trait = "0.1"
 base64.workspace = true
 fd-lock.workspace = true
 futures.workspace = true
+glob = "0.3"
 orx-host-proto = { path = "../orx-host-proto" }
 orx-signals = { path = "../orx-signals" }
 remote = { path = "../remote" }
