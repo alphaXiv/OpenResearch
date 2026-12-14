@@ -1,6 +1,19 @@
 import { LogPageUnavailable } from "./logWindow";
 import {
   commands,
+  type ControlSwarmBody,
+  type ResetRequest,
+  type ClearLimitRequest,
+  type SetK8sSettingsReq,
+  type SetVercelReq,
+  type SaveSshSettingsReq,
+  type SetRaySettingsReq,
+  type SetGitSettingsReq,
+  type UploadSkillReq,
+  type Probe,
+  type Connect,
+  type SetSlurmSettingsReq,
+  type AccountFailureKind,
   type CodeTree as CodeTreeOutput,
   type Commands,
   type DiffView,
@@ -19,6 +32,27 @@ import {
   type SendMessageResult,
   type SidebarTotals,
   type UnlistedCode,
+  type AgentSpend,
+  type BackendSpend,
+  type ChatSpend,
+  type DataDirValidation,
+  type FailureCause,
+  type LocalExperiment,
+  type PlanResets,
+  type PlanWindow,
+  type RemoteInstallPathsInfo,
+  type RemoteSessionInfo,
+  type RunBannerLevel,
+  type SshPreflight,
+  type SwarmQuestionOption,
+  type ContextUsage,
+  type EnvRequestVar,
+  type ImageAttachment,
+  type OrxSource,
+  type RespondReq,
+  type SetEnvVarReq,
+  type SwarmPostMeta,
+  type TextAnnotation,
 } from "./api.gen";
 
 
@@ -73,24 +107,9 @@ export class FileChangedError extends Error {
 
 export type Project = Omit<ProjectView, "icon"> & { icon?: ProjectIcon };
 
-export interface Experiment {
-  id: string;
-  projectId: string;
-  parentExperimentId?: string | null;
-  slug: string;
-  branchName: string;
-  title?: string | null;
-  description?: string | null;
-  runCommand: string;
-  agentStatus: string;
-  createdAt: number;
-  updatedAt: number;
-  chatSessionId?: string | null;
-  archived: boolean;
-}
 
 export interface SessionExperiment {
-  experiment: Experiment;
+  experiment: LocalExperiment;
   projectName: string;
   currentRun: (Pick<Run, "status" | "createdAt" | "endedAt" | "contact" | "cancelling" | "cancelUnconfirmed" | "host" | "lostReason"> & { cancelRequested: boolean }) | null;
 }
@@ -185,23 +204,9 @@ export interface UiState {
   machineNames?: Record<string, string>;
 }
 
-export interface ModelFeed {
-  featured: { model: string }[];
-  nudge: ModelNudge | null;
-  releases?: Record<string, string>;
-}
 
 
-export interface ModelNudge {
-  id: string;
-  model: string;
-  kind: "new" | "trial";
-  until?: string;
-  message?: string;
-  colors: { from: string; to: string; icon?: string };
-}
 
-export type RunBannerLevel = "line" | "strip";
 
 export interface ChatReport {
   body: string | null;
@@ -249,17 +254,7 @@ export type LogPage =
   }
   | { kind: "reset"; info: { ident: LogIdent; len: number } | null };
 
-export type HostStatus = "idle" | "connecting" | "live" | "backoff" | "needs_auth";
 
-export interface EngineHost {
-  alias: string;
-  root: string;
-  status: HostStatus;
-  class: "key" | "interactive" | null;
-  sinceMs: number;
-  nextRetryMs: number | null;
-  cause: string | null;
-}
 
 
 export type CheckoutRoot = "worktree" | "clone" | "branch";
@@ -337,11 +332,6 @@ export interface HfSettings {
   orgs?: { name: string; plan: string | null; canPay: boolean | null; role: string | null }[];
 }
 
-export interface TinkerSettings {
-  maskedKey: string | null;
-  validationStatus: "missing" | "valid" | "invalid" | "billingRequired";
-  processEnv: boolean;
-}
 
 export type InstallChannel =
   | "installer"
@@ -385,22 +375,7 @@ export interface PendingWork {
 
 
 
-export interface K8sPreflight {
-  kubectlFound: boolean;
-  reachable: boolean;
-  canCreateJobs: boolean;
-  canPatchJobs: boolean;
-  error?: string;
-}
 
-export interface K8sSettings {
-  configured: boolean;
-  contexts: string[];
-  currentContext: string | null;
-  context: string | null;
-  namespace: string;
-  preflight: K8sPreflight;
-}
 
 export type ModalTokenSource = "env" | "syncedEnv" | "modalToml";
 
@@ -412,42 +387,14 @@ export interface ModalSettings {
   processEnv: boolean;
 }
 
-export type VercelPlan = "hobby" | "pro" | "enterprise";
-
-export interface VercelScopes {
-  teams: { id: string; name: string; plan: VercelPlan | null }[];
-  teamId: string;
-  projects: { id: string; name: string }[];
-}
-
-export interface VercelSettings {
-  configured: boolean;
-  processEnv: boolean;
-  oidc: boolean;
-  maskedToken: string | null;
-  projectId: string | null;
-  scopes: VercelScopes | null;
-  error: string | null;
-}
 
 
 
-export interface EnvVarChange {
-  key: string;
-  value?: string;
-  description?: string;
-  projectId?: string;
-}
 
 
 
-export interface DataDirValidation {
-  ok: boolean;
-  error?: string;
-  treeBytes?: number;
-  freeBytes?: number | null;
-  sameFilesystem?: boolean;
-}
+
+
 
 export interface SshHost {
   container?: string | null;
@@ -458,46 +405,14 @@ export interface SshHost {
   port?: string;
   identityFile?: string;
   command?: string;
-  lastTest?: SshPreflight;
+  lastTest?: Omit<SshPreflight, "container">;
 }
 
 export interface SshSettings { hosts: SshHost[]; defaultHost: string | null }
-export interface SshExecutionPreflight extends SshPreflight {
-  container: { reference: string; ready: boolean; error: string | null } | null;
-}
 
 
-export type RemoteSessionStatus =
-  | "connecting"
-  | "needsInstall"
-  | "needsUpdate"
-  | "needsLocalUpdate"
-  | "applying"
-  | "connected"
-  | "restarting"
-  | "reconnecting"
-  | "disconnected";
 
-export interface RemoteInstallPaths {
-  binary: string;
-  database: string;
-  cache: string;
-}
 
-export interface RemoteSessionInfo {
-  id: string;
-  host: string;
-  user: string | null;
-  status: RemoteSessionStatus;
-  version: string | null;
-  buildId: string | null;
-  gatewayUrl: string;
-  error: string | null;
-  repairCommand: string | null;
-  installPaths: RemoteInstallPaths | null;
-  uiPreferences: { theme: string | null; locale: string | null };
-  canStartNewHost: boolean;
-}
 
 export type BuildChannel = "production" | "development";
 
@@ -514,13 +429,6 @@ export interface RemoteStopPreview {
   attachmentCount: number;
 }
 
-export interface SshPreflight {
-  reachable: boolean;
-  toolsFound: boolean;
-  missingTools?: string[];
-  error: string | null;
-  testedAt: number;
-}
 
 export interface SlurmSettings {
   host: string | null;
@@ -535,26 +443,8 @@ export interface SlurmSettings {
   hosts: SshHost[];
 }
 
-export interface SlurmPreflight {
-  reachable: boolean;
-  slurmFound: boolean;
-  toolsFound: boolean;
-  partitions: string[];
-  error: string | null;
-}
 
-export interface RaySettings {
-  address: string | null;
-  resolvedAddress: string;
-  source: string;
-}
 
-export interface RayPreflight {
-  reachable: boolean;
-  address: string;
-  rayVersion: string | null;
-  error: string | null;
-}
 
 
 
@@ -614,33 +504,11 @@ export interface SlurmDefaults {
 
 export type ProjectSettingsEdit = { [Key in Exclude<keyof ProjectSettings, "slurm">]?: ProjectSettings[Key] | null } & { slurm?: SlurmDefaults };
 
-export interface LocalGpu {
-  name: string;
-  memMib: number | null;
-}
 
 
-export interface LocalMachine {
-  hostname: string;
-  os: string;
-  arch: string;
-  chip: string | null;
-  osName: string | null;
-  model: string | null;
-  laptop?: boolean;
-  cpuCount: number;
-  memBytes: number | null;
-  gpus: LocalGpu[];
-}
-
-export interface OpenResearchAccount {
-  loggedIn: boolean;
-  apiUrl: string | null;
-  user: { id: string; email: string; firstName: string | null; lastName: string | null; alphaxivUrl: string | null } | null;
-}
 
 export class OpenResearchAccountError extends Error {
-  constructor(public kind: "offline" | "server", public apiUrl: string, public status: number | null) { super(kind); }
+  constructor(public kind: AccountFailureKind, public apiUrl: string, public status: number | null) { super(kind); }
 }
 
 export class AlphaXivNotConnectedError extends Error {}
@@ -1011,7 +879,6 @@ export function tidyModelName(name: string): string {
     .replace(/(?<![\w-])(?!(?:and|for|the|via|with)\b)[a-z]{3,}\b/g, (word) => MODEL_WORDS[word] ?? word[0].toUpperCase() + word.slice(1))).join(""), ...owner].join(" · ");
 }
 
-export type FailureCause = "sign_in" | "usage_limit" | "credits" | "model_unavailable" | "context_full" | "overloaded" | "network";
 
 export interface ChatToolState {
   status: "running" | "completed" | "error";
@@ -1058,7 +925,7 @@ export interface ChatPrompt {
   answers?: string[];
   approved?: boolean;
   note?: string;
-  annotations?: ChatTextAnnotation[];
+  annotations?: TextAnnotation[];
   answeredBy?: string;
   nativeId?: string;
   variables?: EnvRequestVar[];
@@ -1156,27 +1023,7 @@ export interface SwarmMember {
   pendingAgent?: AgentSelection | null;
 }
 
-export interface SwarmPostMeta {
-  kind: "run_launched" | "run_finished" | "lifecycle" | string;
-  runId?: string;
-  experimentId?: string;
-  slug?: string;
-  ownerMemberId?: string;
-  ownerName?: string;
-  reviewerMemberId?: string;
-  reviewerName?: string;
-  crossLab?: boolean;
-  summary?: string;
-  frontier?: boolean;
-  signal?: "breakthrough" | "frontier" | "blocker" | "director" | string;
-  status?: string;
-  questionId?: string;
-}
 
-export interface SwarmQuestionOption {
-  label: string;
-  description?: string | null;
-}
 
 export interface SwarmQuestion {
   id: string;
@@ -1245,16 +1092,6 @@ export interface SystemMetrics {
   sampledAt: number;
 }
 
-export interface SwarmControlOptions {
-  reason?: string;
-  extendMs?: number;
-  clearTimeLimit?: boolean;
-  spendLimitUsd?: number;
-  clearSpendLimit?: boolean;
-  computeSpendLimitUsd?: number;
-  clearComputeSpendLimit?: boolean;
-}
-
 export interface ComputeGpu {
   index: number;
   runId: string | null;
@@ -1306,23 +1143,8 @@ export interface Instructions {
   path: string;
 }
 
-export type EnvScope = "global" | "project";
 
-export interface EnvRequestVar {
-  name: string;
-  description?: string;
-  secret: boolean;
-  pattern?: string;
-  example?: string;
-  savedTo?: EnvScope;
-}
 
-export interface EnvAnswer {
-  name: string;
-  value: string;
-  scope: EnvScope;
-  mismatched: boolean;
-}
 
 export interface ChatPart {
   id: string;
@@ -1337,12 +1159,6 @@ export interface ChatPart {
   orx?: OrxSource;
 }
 
-export interface OrxSource {
-  kind: "task" | "message" | "answer" | "question" | "run" | "other";
-  from?: string;
-  status?: string;
-  postIds?: number[];
-}
 
 export interface ChatMessage {
   id: string;
@@ -1353,13 +1169,6 @@ export interface ChatMessage {
   parentId?: string | null;
 }
 
-export interface ContextUsage {
-  usedTokens: number;
-  contextWindow?: number;
-  compactAt?: number;
-  cacheTtlSecs?: number;
-  cacheWarmedAt?: number;
-}
 
 export interface UsageReport {
   plans: PlanUsage[] | null;
@@ -1376,15 +1185,7 @@ export interface UsageLimit {
   resetAt: number;
 }
 
-export interface ChatSpend {
-  agent: Money[];
-  compute: ChatCompute | null;
-}
 
-export interface Money {
-  micros: number;
-  currency: string;
-}
 
 export interface PlanUsage {
   harness: "claude-code" | "codex";
@@ -1399,47 +1200,12 @@ export interface PlanUsage {
   error?: { kind: "unsupported"; version: string } | { kind: "failed"; message: string };
 }
 
-export interface PlanResets {
-  available: number;
-  credits: ResetCredit[] | null;
-}
-
-export interface ResetCredit {
-  id: string;
-  title: string | null;
-  description: string | null;
-  expiresAt: string | null;
-}
 
 
-export interface PlanWindow {
-  minutes: number | null;
-  model: string | null;
-  remainingPercent: number;
-  resetsAt: string | null;
-}
 
-export interface AgentSpend {
-  harness: string;
-  currency: string;
-  dayMicros: number[];
-  unpriced: number;
-}
 
-export interface BackendSpend {
-  backend: string;
-  currency: string;
-  dayMicros: number[];
-  unpriced: number;
-}
 
-export interface ChatCompute {
-  runs: number;
-  costMicros: number;
-  currency: string;
-  running: boolean;
-  unpriced: number;
-}
+
 
 export interface ChatSession {
   awaitingInput?: boolean;
@@ -1541,26 +1307,9 @@ export interface QueuedMessage {
   error?: string | null;
 }
 
-export interface ChatImageAttachment {
-  mediaType: string;
-  dataBase64: string;
-  name?: string;
-}
-
-export interface ChatTextAnnotation {
-  text: string;
-}
 
 
-export interface PromptAnswer {
-  promptId: string;
-  approve?: boolean;
-  resumeMode?: string;
-  answers?: string[];
-  note?: string;
-  annotations?: ChatTextAnnotation[];
-  env?: EnvAnswer[];
-}
+
 
 export function timeAgo(ms: number): string {
   const s = Math.max(0, Math.floor((Date.now() - ms) / 1000));
@@ -1850,7 +1599,7 @@ export function createApi(
 
   const getUiState = (signal?: AbortSignal) => call("settings.uiState.get", null, null, signal).then((r) => r as UiState);
 
-  const getModelFeed = (signal?: AbortSignal) => call("modelFeed", null, null, signal) as Promise<ModelFeed>;
+  const getModelFeed = (signal?: AbortSignal) => call("modelFeed", null, null, signal);
 
   const getAnnouncement = (signal?: AbortSignal) =>
     call("announcement.get", null, null, signal).then(({ announcement }) => announcement ?? null);
@@ -1951,7 +1700,7 @@ export function createApi(
     });
 
   const listExperiments = (projectId: string, signal?: AbortSignal) =>
-    call("experiments.list", { id: projectId }, null, signal).then((r) => r.experiments as Experiment[]);
+    call("experiments.list", { id: projectId }, null, signal).then((r) => r.experiments);
 
   const getSessionExperiments = (sessionId: string, signal?: AbortSignal) =>
     call("chats.experiments", { id: sessionId }, null, signal).then((r) => r.experiments as SessionExperiment[]);
@@ -1987,9 +1736,9 @@ export function createApi(
     return json<LogPage>(response);
   }
 
-  const listEngineHosts = (signal?: AbortSignal) => call("compute.hosts", null, null, signal) as Promise<EngineHost[]>;
+  const listEngineHosts = (signal?: AbortSignal) => call("compute.hosts", null, null, signal);
 
-  const retryEngineHost = (alias: string) => call("compute.retryHost", { alias }, null) as Promise<EngineHost>;
+  const retryEngineHost = (alias: string) => call("compute.retryHost", { alias }, null);
 
   const getRunDiff = (runId: string, signal?: AbortSignal) => call("runs.diff", { id: runId }, null, signal);
 
@@ -2119,8 +1868,8 @@ export function createApi(
   const saveHfToken = (token: string) => call("settings.setHf", null, { token }) as Promise<HfSettings>;
   const saveHfNamespace = (namespace: string | null) => call("settings.setHfNamespace", null, { namespace }) as Promise<HfSettings>;
 
-  const getTinkerSettings = (signal?: AbortSignal) => call("settings.tinker", null, null, signal) as Promise<TinkerSettings>;
-  const saveTinkerKey = (key: string) => call("settings.setTinker", null, { key }) as Promise<TinkerSettings>;
+  const getTinkerSettings = (signal?: AbortSignal) => call("settings.tinker", null, null, signal);
+  const saveTinkerKey = (key: string) => call("settings.setTinker", null, { key });
 
   const getUpdateStatus = (signal?: AbortSignal) => call("update.status", null, null, signal);
 
@@ -2129,10 +1878,10 @@ export function createApi(
 
   const refreshUsage = () => call("usage.refresh", null, {}).then(() => undefined);
 
-  const resetUsage = (body: { profile?: string; creditId?: string; attempt: string }) =>
+  const resetUsage = (body: ResetRequest) =>
     call("usage.reset", null, body).then((r) => r.outcome);
 
-  const clearUsageLimit = (body: { harness: string; profile?: string | null }) =>
+  const clearUsageLimit = (body: ClearLimitRequest) =>
     call("usage.limit.clear", null, body).then(() => undefined);
 
   const getPendingWork = (signal?: AbortSignal) => get<PendingWork>("/api/pending-work", signal);
@@ -2149,25 +1898,25 @@ export function createApi(
 
   const installCli = (force = false) => call("update.installCli", null, { force });
 
-  const getK8sSettings = (signal?: AbortSignal) => call("settings.k8s", null, null, signal) as Promise<K8sSettings>;
+  const getK8sSettings = (signal?: AbortSignal) => call("settings.k8s", null, null, signal);
 
-  const saveK8sSettings = (body: { context?: string; namespace?: string }) =>
-    call("settings.setK8s", null, body) as Promise<K8sSettings>;
+  const saveK8sSettings = (body: SetK8sSettingsReq) =>
+    call("settings.setK8s", null, body);
 
   const getModalSettings = (signal?: AbortSignal) => call("settings.modal", null, null, signal) as Promise<ModalSettings>;
   const saveModalToken = (tokenId: string, tokenSecret: string) =>
     call("settings.setModal", null, { tokenId, tokenSecret }) as Promise<ModalSettings>;
 
-  const getVercelSettings = (signal?: AbortSignal) => call("settings.vercel", null, null, signal) as Promise<VercelSettings>;
+  const getVercelSettings = (signal?: AbortSignal) => call("settings.vercel", null, null, signal);
   const getVercelScopes = (token: string | null, teamId: string | null) =>
-    call("settings.vercelScopes", null, { token, teamId }) as Promise<VercelScopes>;
-  const saveVercelSetup = (setup: { token: string | null; teamId: string; projectId: string | null; newProject: string | null }) =>
-    call("settings.setVercel", null, setup) as Promise<VercelSettings>;
+    call("settings.vercelScopes", null, { token, teamId });
+  const saveVercelSetup = (setup: SetVercelReq) =>
+    call("settings.setVercel", null, setup);
 
   const getEnvVars = (projectId?: string, signal?: AbortSignal) =>
     call("settings.env.get", null, { projectId }, signal);
 
-  const setEnvVar = (change: EnvVarChange) => call("settings.env.set", null, change);
+  const setEnvVar = (change: SetEnvVarReq) => call("settings.env.set", null, change);
 
   const deleteEnvVar = (key: string, projectId?: string) => call("settings.env.delete", { key }, { projectId });
 
@@ -2181,11 +1930,11 @@ export function createApi(
   const moveDataDir = (path: string) =>
     writeJson<{ started: boolean }>("POST", "/api/settings/data-dir/move", { path }, invalidateDataDir);
   const getSshSettings = (signal?: AbortSignal) => call("settings.ssh", null, null, signal).then((r) => r as SshSettings);
-  const saveSshHost = (body: { host: string; container: string | null }) =>
+  const saveSshHost = (body: SaveSshSettingsReq) =>
     call("settings.saveSsh", null, body);
   const saveSshDefault = (host: string | null) => call("settings.sshDefault", null, { host });
   const testSshExecution = (host: string, container: string | null) =>
-    call("settings.sshPreflight", null, { host, container }) as Promise<SshExecutionPreflight>;
+    call("settings.sshPreflight", null, { host, container });
 
   const getSshConfig = (signal?: AbortSignal) => call("settings.sshConfig", null, null, signal);
 
@@ -2213,20 +1962,20 @@ export function createApi(
   const getRuntime = (signal?: AbortSignal) => get<RuntimeInfo>("/_orx/runtime", signal);
 
   const listRemoteSessions = (signal?: AbortSignal) =>
-    call("remote.sessions", null, null, signal).then((r) => r.sessions as RemoteSessionInfo[]);
+    call("remote.sessions", null, null, signal).then((r) => r.sessions);
 
   const createRemoteSession = (
     host: string,
     uiPreferences: { theme: string | null; locale: string | null },
-  ) => call("remote.createSession", null, { host, uiPreferences }) as Promise<RemoteSessionInfo>;
+  ) => call("remote.createSession", null, { host, uiPreferences });
 
-  const reconnectRemoteSession = (id: string) => call("remote.reconnect", { id }, null) as Promise<RemoteSessionInfo>;
+  const reconnectRemoteSession = (id: string) => call("remote.reconnect", { id }, null);
 
-  const updateRemoteSession = (id: string) => call("remote.update", { id }, null) as Promise<RemoteSessionInfo>;
+  const updateRemoteSession = (id: string) => call("remote.update", { id }, null);
 
-  const disconnectRemoteSession = (id: string) => call("remote.disconnect", { id }, null) as Promise<RemoteSessionInfo>;
+  const disconnectRemoteSession = (id: string) => call("remote.disconnect", { id }, null);
 
-  const installRemoteSession = (paths: RemoteInstallPaths) =>
+  const installRemoteSession = (paths: RemoteInstallPathsInfo) =>
     writeJson<RemoteSessionInfo>("POST", "/_orx/install", paths, invalidateRemote);
 
   const reconnectCurrentRemote = () => writeJson<RemoteSessionInfo>("POST", "/_orx/reconnect", undefined, invalidateRemote);
@@ -2253,25 +2002,15 @@ export function createApi(
 
   const getSlurmSettings = (signal?: AbortSignal) => call("settings.slurm", null, null, signal).then((r) => r as SlurmSettings);
 
-  const saveSlurmSettings = (body: {
-    host?: string;
-    partition?: string;
-    account?: string;
-    qos?: string;
-    timeLimit?: string;
-    cpusPerTask?: number;
-    mem?: string;
-    sbatchArgs?: string[];
-    requestOneTask?: boolean;
-  }) => call("settings.setSlurm", null, body).then((r) => r as SlurmSettings);
+  const saveSlurmSettings = (body: SetSlurmSettingsReq) => call("settings.setSlurm", null, body).then((r) => r as SlurmSettings);
 
-  const getRaySettings = (signal?: AbortSignal) => call("settings.ray", null, null, signal) as Promise<RaySettings>;
+  const getRaySettings = (signal?: AbortSignal) => call("settings.ray", null, null, signal);
 
-  const saveRaySettings = (body: { address?: string }) =>
-    call("settings.setRay", null, body) as Promise<RaySettings>;
+  const saveRaySettings = (body: SetRaySettingsReq) =>
+    call("settings.setRay", null, body);
 
   const rayPreflight = (address?: string) =>
-    call("settings.rayPreflight", null, { address: address ?? null }) as Promise<RayPreflight>;
+    call("settings.rayPreflight", null, { address: address ?? null });
 
   const getTrackioRuns = (projectId: string, signal?: AbortSignal) =>
     call("trackio.projectRuns", { id: projectId }, null, signal);
@@ -2297,12 +2036,12 @@ export function createApi(
 
   const getPublicNetwork = (signal?: AbortSignal) => call("settings.network", null, null, signal);
 
-  const getLocalMachine = (signal?: AbortSignal) => call("settings.local", null, null, signal) as Promise<LocalMachine>;
+  const getLocalMachine = (signal?: AbortSignal) => call("settings.local", null, null, signal);
 
   const getOpenResearchAccount = async (signal?: AbortSignal) => {
     const result = await call("account.openresearch", null, null, signal);
     if ("failure" in result) throw new OpenResearchAccountError(result.failure.kind, result.failure.apiUrl, result.failure.status ?? null);
-    return result as OpenResearchAccount;
+    return result;
   };
 
   async function alphaXiv<T>(pending: Promise<Response>): Promise<T> {
@@ -2368,7 +2107,7 @@ export function createApi(
 
   const getGitSettings = () => call("settings.git.get", null, null);
 
-  const saveGitSettings = (body: { userName?: string; userEmail?: string }) => call("settings.git.set", null, body);
+  const saveGitSettings = (body: SetGitSettingsReq) => call("settings.git.set", null, body);
 
   const getLitSources = (signal?: AbortSignal) => call("settings.litSources.get", null, null, signal);
 
@@ -2526,7 +2265,7 @@ export function createApi(
   const listLatexTemplates = (signal?: AbortSignal) =>
     call("latexTemplates.list", null, null, signal).then((r) => r.templates);
 
-  const uploadLatexTemplate = (body: { filename: string; contentBase64: string }) =>
+  const uploadLatexTemplate = (body: UploadSkillReq) =>
     call("latexTemplates.upload", null, body).then((r) => r.template);
 
   const deleteLatexTemplate = (name: string) =>
@@ -2535,7 +2274,7 @@ export function createApi(
   const listUserSkills = (signal?: AbortSignal) =>
     call("userSkills.list", null, null, signal);
 
-  const uploadUserSkill = (req: { filename: string; contentBase64: string }) =>
+  const uploadUserSkill = (req: UploadSkillReq) =>
     call("userSkills.upload", null, req).then((r) => r.skill);
 
   const deleteUserSkill = (name: string) =>
@@ -2627,8 +2366,8 @@ export function createApi(
     sessionId: string,
     text: string,
     opts: TurnOptions = {},
-    images?: ChatImageAttachment[],
-    annotations?: ChatTextAnnotation[],
+    images?: ImageAttachment[],
+    annotations?: TextAnnotation[],
     clientTurnId?: string,
     mode?: "steer",
   ) => {
@@ -2686,11 +2425,11 @@ export function createApi(
   const stopBackgroundTask = (sessionId: string, taskId: string) =>
     call("chats.stopBackground", { id: sessionId, task: taskId }, null);
 
-  const respondChat = (sessionId: string, answer: PromptAnswer) =>
+  const respondChat = (sessionId: string, answer: RespondReq) =>
     call("chats.respond", { id: sessionId }, answer);
   const getLocalModels = (signal?: AbortSignal) => call("localModels.list", null, null, signal) as Promise<LocalModelConnection[]>;
-  const discoverLocalModels = (request: { baseUrl: string; apiKey: string }) => call("localModels.discover", null, request);
-  const connectLocalModel = (request: { name: string; baseUrl: string; apiKey: string; model: string; contextWindow: number }) => call("localModels.connect", null, request);
+  const discoverLocalModels = (request: Probe) => call("localModels.discover", null, request);
+  const connectLocalModel = (request: Connect) => call("localModels.connect", null, request);
   const checkLocalModel = (id: string) => call("localModels.check", { id }, null);
   const removeLocalModel = (id: string, model?: string) => call("localModels.remove", { id }, { model });
 
@@ -2797,7 +2536,7 @@ export function createApi(
   const controlSwarm = (
     swarmId: string,
     action: "pause" | "resume" | "stop" | "limits",
-    options?: SwarmControlOptions,
+    options?: Omit<ControlSwarmBody, "action">,
   ) =>
     call("swarms.control", { id: swarmId }, { action, ...options }) as Promise<SwarmDetail>;
 

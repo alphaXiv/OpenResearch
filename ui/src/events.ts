@@ -5,16 +5,13 @@ import type {
   ChatMessage,
   ChatReport,
   ChatSession,
-  ContextUsage,
-  Experiment,
   HarnessId,
   Project,
-  EngineHost,
   QueuedMessage,
   Run,
   SidebarCard,
 } from "./api";
-import type { UiEventMap, OverleafLiveStatus, SidebarTotals, UpdateStatus } from "./api.gen";
+import type { UiEventMap, OverleafLiveStatus, SidebarTotals, UpdateStatus, LocalExperiment, HostView, ContextUsage } from "./api.gen";
 import type { RunMonitorEvent } from "./runMonitor/types";
 import type { SettingsSection } from "./workspaceState";
 
@@ -27,7 +24,7 @@ export interface RunLogEvent {
 
 type LogListener = (ev: RunLogEvent) => void;
 
-type HostListener = (host: EngineHost) => void;
+type HostListener = (host: HostView) => void;
 export type ChatEvent =
   | { type: "runsChanged" }
   | { type: "session"; session: ChatSession }
@@ -74,7 +71,7 @@ export interface OrxEventHandlers {
   onRun: (run: Run) => void;
   onRunLog?: (event: RunLogEvent) => void;
   onRunMonitor?: (event: RunMonitorEvent) => void;
-  onExperiment?: (experiment: Experiment) => void;
+  onExperiment?: (experiment: LocalExperiment) => void;
   onProject?: (project: Project) => void;
   onReconnect?: () => void;
   onArtifacts?: (projectId: string) => void;
@@ -340,7 +337,7 @@ export function createEvents(client: WorkspaceClient) {
         });
         listen("experiment.updated", (d) => {
           emitProjectActivityEvent();
-          ref.current.onExperiment?.(d.experiment as Experiment);
+          ref.current.onExperiment?.(d.experiment as LocalExperiment);
         });
         listen("project.updated", (d) => {
           emitProjectActivityEvent();
@@ -352,8 +349,7 @@ export function createEvents(client: WorkspaceClient) {
           emitRunLog(event);
           emitEntity.onRunLog(event);
         });
-        listen("host.updated", (d) => {
-          const host = d as EngineHost;
+        listen("host.updated", (host) => {
           if (host.alias) hostListeners.forEach((fn) => fn(host));
         });
         listen("chat.runs", () => emitChat({ type: "runsChanged" }));

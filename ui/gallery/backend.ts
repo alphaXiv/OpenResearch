@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { EngineHost, Experiment, LocalMachine, UiState } from "../src/api";
-import type { DiffView } from "../src/api.gen";
+import type { UiState } from "../src/api";
+import type { DiffView, HostView, LocalExperiment, LocalHardware } from "../src/api.gen";
 import { createWorkspace } from "../src/workspace";
 import { now, readError, sessionId, specimenGroups, type Specimen } from "./fixtures/gallery";
 
@@ -31,7 +31,7 @@ function preferences(specimen: Specimen): UiState {
   };
 }
 
-function experiments(specimen: Specimen): Experiment[] {
+function experiments(specimen: Specimen): LocalExperiment[] {
   const item = specimen.runs[0]?.item;
   if (!item || !specimen.lineage) return [];
   const experiment = {
@@ -51,7 +51,7 @@ function experiments(specimen: Specimen): Experiment[] {
   ];
 }
 
-function hosts(specimen: Specimen): EngineHost[] {
+function hosts(specimen: Specimen): HostView[] {
   return specimen.retryHost ? [{
     alias: "lab-gpu", root: "/runs", class: "key", status: "backoff",
     sinceMs: now - 4 * 60_000, nextRetryMs: now + 2 * 60_000,
@@ -61,8 +61,8 @@ function hosts(specimen: Specimen): EngineHost[] {
 
 const local = {
   hostname: "workstation", os: "macos", arch: "aarch64", chip: "Apple M3 Max", osName: "macOS 15.2", model: "MacBook Pro",
-  cpuCount: 16, memBytes: 64 * 1024 ** 3, gpus: [],
-} satisfies LocalMachine;
+  laptop: true, cpuCount: 16, memBytes: 64 * 1024 ** 3, gpus: [],
+} satisfies LocalHardware;
 
 const diff = {
   diff: "diff --git a/train.py b/train.py\n--- a/train.py\n+++ b/train.py\n@@ -1 +1,2 @@\n-lr = 0.1\n+lr = 0.05\n+epochs = 90\n",

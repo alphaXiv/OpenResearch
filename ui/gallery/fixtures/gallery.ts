@@ -1,4 +1,5 @@
-import type { Run, RunBannerLevel, RunStatus } from "../../src/api";
+import type { Run, RunStatus } from "../../src/api";
+import type { RunBannerLevel } from "../../src/api.gen";
 import { runActive } from "../../src/runDisplay";
 import { bindingsOf, runTone, statedFlag } from "../../src/runMonitor/model";
 import type { ChatShownRun, Flag, RunMonitor, RunMonitorSummary } from "../../src/runMonitor/types";

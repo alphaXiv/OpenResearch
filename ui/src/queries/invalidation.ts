@@ -1,7 +1,7 @@
 import type { WorkspaceClient } from "./client";
 import type { InfiniteData, Query, QueryClient, QueryFilters, QueryKey } from "@tanstack/react-query";
-import type { ChatSession, Experiment, Run, SidebarChatPage } from "../api";
-import { commands, type Commands } from "../api.gen";
+import type { ChatSession, Run, SidebarChatPage } from "../api";
+import { commands, type Commands, type LocalExperiment } from "../api.gen";
 
 import { markLiveUpdate } from "./live";
 
@@ -78,7 +78,7 @@ export function createInvalidation(client: WorkspaceClient) {
   ) {
     const sessions = queryClient.getQueryData<ChatSession[]>([...scope, "listChatSessions", projectId]) ?? [];
     const runs = queryClient.getQueryData<Run[]>([...scope, "listRuns", projectId]) ?? [];
-    const experiments = queryClient.getQueryData<Experiment[]>([...scope, "listExperiments", projectId]) ?? [];
+    const experiments = queryClient.getQueryData<LocalExperiment[]>([...scope, "listExperiments", projectId]) ?? [];
     invalidateFamilies(
       [
         ...fileBodies,

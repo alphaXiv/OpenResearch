@@ -16,9 +16,9 @@ import { FolderTree, GitBranch, Terminal } from "lucide-react";
 import {
   backendKind,
   fmtNumber,
-  type Experiment,
   type Run,
 } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import { BackendBadge } from "./BackendLogos";
 import { RunDiffStat } from "./RunDiffStat";
 import { RunTiming } from "./RunTiming";
@@ -110,7 +110,7 @@ export function ExpHoverCard({
   onMouseEnter,
   onMouseLeave,
 }: {
-  exp: Experiment;
+  exp: LocalExperiment;
   runs: Run[];
   latestRun: Run | null;
   parentSlug: string | null;

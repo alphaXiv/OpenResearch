@@ -23,7 +23,8 @@ import {
   Unplug,
   Wrench,
 } from "lucide-react";
-import type { RemoteSessionInfo, RemoteSessionStatus, RuntimeInfo, SshHost } from "../api";
+import type { RuntimeInfo, SshHost } from "../api";
+import type { RemoteSessionInfo, RemoteSessionStatus } from "../api.gen";
 import { autoDir, fmtNumber, ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { getLocale } from "../paraglide/runtime.js";

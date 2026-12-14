@@ -1,6 +1,7 @@
 import { useWorkspace } from "../workspace";
 import { EscapeScope } from "./EscapeScope";
-import { type ChatSession, type Experiment, type Run, type WorkspacePane, fmtNumber, timeAgo } from "../api";
+import { type ChatSession, type Run, type WorkspacePane, fmtNumber, timeAgo } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import { runActive, runDisplay } from "../runDisplay";
 import { runTone } from "../runMonitor/model";
 import { Mark } from "./run/Mark";
@@ -29,7 +30,7 @@ import { navigateKeyboardList, navigateKeyboardRow } from "../keyboardNavigation
 
 export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, rightOffset, activeView, projectId, onCompute, sessionId, busy, onChanges, onFiles, onTerminal, findOpen, onFind, onArtifacts, onExperiments, onSideChat, sessions, onSelectSideChat, onRenameSideChat, onDeleteSideChat, onOpenDelegate }: {
   expanded: boolean;
-  experiments: Experiment[];
+  experiments: LocalExperiment[];
   runs: Run[];
   onOpenExperiment: (id: string, runId: string) => void;
   rightOffset?: number;

@@ -103,9 +103,7 @@ import {
   type AcpDefinition,
   fmtDuration,
   fmtNumber,
-  type DataDirValidation,
   timeAgo,
-  type EngineHost,
   type ComputeSettings,
   type ComputeDefault,
   type ProjectSettingsEdit,
@@ -124,21 +122,14 @@ import {
   type HfSettings,
   type LocalModelConnection,
   type OpenCodeProvider,
-  type K8sSettings,
-  type VercelPlan,
-  type RayPreflight,
-  type RaySettings,
   type Run,
-  type SlurmPreflight,
   type SlurmSettings,
-  type SshPreflight,
-  type SshExecutionPreflight,
   type InstallChannel,
   AlphaXivNotConnectedError,
   FieldErrors,
   reasoningFor,
 } from "../api";
-import type { DataDirSettings, EnvVarView, InstalledCli, TrackioPreflight } from "../api.gen";
+import type { DataDirSettings, EnvVarView, InstalledCli, TrackioPreflight, DataDirValidation, HostView, K8sSettings, TeamPlan, RayPreflight, RaySettings, SlurmPreflight, SshPreflight } from "../api.gen";
 import { selectionHarness } from "../modelSelection";
 
 import { releaseNotesUrl, useRestartApp, useUpdateStatus } from "./UpdateBanner";
@@ -1529,7 +1520,7 @@ function ModalSection() {
 
 const VERCEL_NEW_PROJECT = "openresearch";
 
-const VERCEL_PLAN_LIMITS: Record<VercelPlan, () => string> = {
+const VERCEL_PLAN_LIMITS: Record<TeamPlan, () => string> = {
   hobby: m.settings_vercel_plan_hobby,
   pro: m.settings_vercel_plan_pro,
   enterprise: m.settings_vercel_plan_enterprise,
@@ -1712,7 +1703,7 @@ function useSshMasterStatuses(hosts: string[]) {
   return [statuses, markRunning] as const;
 }
 
-function EngineHostCell({ host }: { host: EngineHost }) {
+function EngineHostCell({ host }: { host: HostView }) {
   let badge = <Badge className="rounded-sm" variant="success">{m.settings_host_connected()}</Badge>;
   let note: string | null = null;
 
@@ -1734,9 +1725,9 @@ function EngineHostCell({ host }: { host: EngineHost }) {
   );
 }
 
-const ENGINE_HOST_SHOWN: ReadonlySet<EngineHost["status"]> = new Set(["live", "backoff", "needs_auth"]);
+const ENGINE_HOST_SHOWN: ReadonlySet<HostView["status"]> = new Set(["live", "backoff", "needs_auth"]);
 
-function HostTestCell({ test, connecting, masterRunning, containerFailed = false }: { test: SshPreflight | undefined; connecting: boolean; masterRunning: boolean | null | undefined; containerFailed?: boolean }) {
+function HostTestCell({ test, connecting, masterRunning, containerFailed = false }: { test: Omit<SshPreflight, "container"> | undefined; connecting: boolean; masterRunning: boolean | null | undefined; containerFailed?: boolean }) {
   if (connecting)
     return (
       <span role="status">
@@ -1744,7 +1735,7 @@ function HostTestCell({ test, connecting, masterRunning, containerFailed = false
       </span>
     );
   if (test === undefined) return <Badge className={CONNECTION_BADGE_IDLE_CLASS}>{m.settings_page_not_checked()}</Badge>;
-  const missingTools = test.missingTools ?? [];
+  const { missingTools } = test;
   const disconnected = test.reachable && test.toolsFound && masterRunning === false;
   const badge = !test.reachable || containerFailed ? (
     <Badge className="rounded-sm" variant="error">{m.settings_page_failed()}</Badge>
@@ -1778,7 +1769,7 @@ function SshSection() {
   const hostsOptions = getSshSettingsQuery();
   const hostsQuery = useQuery(hostsOptions);
   const hosts = hostsQuery.data?.hosts ?? (hostsQuery.isError ? [] : null);
-  const [tests, setTests] = useState<Partial<Record<string, SshExecutionPreflight>>>({});
+  const [tests, setTests] = useState<Partial<Record<string, SshPreflight>>>({});
   const [drafts, setDrafts] = useState<Partial<Record<string, string | null>>>({});
   const activeAttempt = useRef(0);
   const [probing, setProbing] = useState(false);
@@ -5005,7 +4996,7 @@ function StorageTab() {
       confirmLabel: m.storage_move_here(),
       onCancel: "close",
       onConfirm: async () => {
-        setMove({ kind: "moving", phase: "preparing", copied: 0, total: validation?.treeBytes ?? 0 });
+        setMove({ kind: "moving", phase: "preparing", copied: 0, total: validation && "treeBytes" in validation ? validation.treeBytes : 0 });
         try {
           await moveDataDir(trimmed);
         } catch (err) {
@@ -5061,14 +5052,14 @@ function StorageTab() {
                 />
               </label>
 
-              {validation && !validation.error && validation.ok && (
+              {validation && "treeBytes" in validation && validation.ok && (
                 <p className={SETTINGS_NOTE_CLASS_NAME}>
-                  {m.settings_page_ready_to_move()} {fmtBytes(validation.treeBytes ?? 0)}
+                  {m.settings_page_ready_to_move()} {fmtBytes(validation.treeBytes)}
                   {validation.freeBytes != null && ` — ${m.storage_free_at_target({ size: ltr(fmtBytes(validation.freeBytes)) })}`}
                   {validation.sameFilesystem ? m.storage_same_disk() : ""}.
                 </p>
               )}
-              {validation && ! validation.ok && validation.error && (
+              {validation && ! validation.ok && "error" in validation && (
                 <div className="error">{validation.error}</div>
               )}
               {error && <div className="error">{error}</div>}

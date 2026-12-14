@@ -6,7 +6,7 @@ import { readLiveSnapshot, mergeLiveList, markLiveUpdate } from "./live";
 import { mutations } from "./mutations";
 import { QueryObserver, queryOptions, skipToken } from "@tanstack/react-query";
 import type * as api from "../api";
-import type { CreateProjectReq } from "../api.gen";
+import type { CreateProjectReq, LocalExperiment } from "../api.gen";
 
 export function createProjectQueries(client: WorkspaceClient, api: Api) {
   const { workspaceKey } = client;
@@ -231,7 +231,7 @@ export const mutPublishProject = mutations.define({
   refetchOnSuccess: false,
 });
 
-type ExperimentRef = Pick<api.Experiment, "id" | "projectId">;
+type ExperimentRef = Pick<LocalExperiment, "id" | "projectId">;
 
 export const mutSetExperimentArchived = mutations.define({
   id: "projects/experiment-archived",

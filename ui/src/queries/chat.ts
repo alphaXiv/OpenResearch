@@ -1,6 +1,6 @@
 import type { WorkspaceEvents } from "../workspace";
-import type { AgentSelection, Api, ChatReportChoice, ChatSession, ChatSessionPatch, HarnessId, NativeChat, PromptAnswer, SidebarCard, SidebarChatPage, TurnOptions } from "../api";
-import type { SidebarTotals } from "../api.gen";
+import type { AgentSelection, Api, ChatReportChoice, ChatSession, ChatSessionPatch, HarnessId, NativeChat, SidebarCard, SidebarChatPage, TurnOptions } from "../api";
+import type { SidebarTotals, RespondReq } from "../api.gen";
 import type { ChatEvent } from "../events";
 import type { WorkspaceClient } from "./client";
 
@@ -689,7 +689,7 @@ export const mutSteerQueuedMessage = mutations.define({
 
 export const mutRespondChat = mutations.define({
   id: "chat/respond",
-  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, answer: PromptAnswer) =>
+  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, answer: RespondReq) =>
     inChatTurn("chat/respond", ws, session.id, () => ws.api.respondChat(session.id, answer)),
   optimistic({ helpers, args: [ws, session], onRestore }) {
     holdChatTurn("chat/respond", ws, session.id, onRestore);

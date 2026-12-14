@@ -1,4 +1,5 @@
-import type { ChatTextAnnotation, TurnOptions } from "./api";
+import type { TurnOptions } from "./api";
+import type { TextAnnotation } from "./api.gen";
 
 export interface ComposerAttachment {
   id: number;
@@ -58,7 +59,7 @@ export function citedAttachments(
   return { text, attachments: cited };
 }
 
-export interface ComposerAnnotation extends ChatTextAnnotation {
+export interface ComposerAnnotation extends TextAnnotation {
   id: string;
   range?: Range;
 }

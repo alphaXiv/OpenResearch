@@ -8,7 +8,7 @@ import type { Workspace } from "../workspace";
 import { queryOptions, useQuery, type DataTag, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type * as api from "../api";
-import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView } from "../api.gen";
+import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, HostView, SetEnvVarReq } from "../api.gen";
 
 export function createSettingsQueries(client: WorkspaceClient, api: Api, events: WorkspaceEvents) {
   const { workspaceKey, queryClient, isCurrentScope, setScopedQueryData } = client;
@@ -162,7 +162,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     staleTime: 30_000,
   });
 
-  function setEngineHost(host: api.EngineHost) {
+  function setEngineHost(host: HostView) {
     setScopedQueryData(getEngineHostsQuery().queryKey, (hosts) => hosts && upsertEngineHost(hosts, host));
   }
 
@@ -686,9 +686,9 @@ function showEnvSettings(ws: Workspace, projectId: string | undefined, saved: En
 
 export const mutSetEnvVar = mutations.define({
   id: "settings/env-set",
-  mutate: (ws: Workspace, change: api.EnvVarChange) => ws.api.setEnvVar(change),
+  mutate: (ws: Workspace, change: SetEnvVarReq) => ws.api.setEnvVar(change),
   optimistic({ args: [ws, change], onSuccess }) {
-    onSuccess((saved) => showEnvSettings(ws, change.projectId, saved));
+    onSuccess((saved) => showEnvSettings(ws, change.projectId ?? undefined, saved));
   },
   key: ({ args: [ws] }) => [ws.identity, "env"],
   describe: "save the variable",
@@ -1120,7 +1120,7 @@ export const mutCreateRemoteSession = mutations.define({
 
 export const mutInstallRemote = mutations.define({
   id: "remote/install",
-  mutate: (ws: Workspace, paths: api.RemoteInstallPaths) => ws.api.installRemoteSession(paths),
+  mutate: (ws: Workspace, paths: RemoteInstallPathsInfo) => ws.api.installRemoteSession(paths),
   optimistic: () => {},
   describe: "install OpenResearch on the machine",
   describeResult: null,

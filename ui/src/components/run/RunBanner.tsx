@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { Run, RunBannerLevel } from "../../api";
+import type { Run } from "../../api";
+import type { RunBannerLevel } from "../../api.gen";
 import { hostForRun } from "../../engineHosts";
 import { m } from "../../paraglide/messages.js";
 import { mutUpdateUiState } from "../../queries/settings";

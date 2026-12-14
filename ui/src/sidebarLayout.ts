@@ -1,4 +1,5 @@
-import type { ChatSession, Project, RemoteSessionInfo, RemoteSessionStatus } from "./api";
+import type { ChatSession, Project } from "./api";
+import type { RemoteSessionInfo, RemoteSessionStatus } from "./api.gen";
 import type { ShownRun } from "./runMonitor/types";
 import type { Workspace } from "./workspace";
 
