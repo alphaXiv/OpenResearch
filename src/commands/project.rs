@@ -2,12 +2,12 @@ use reqwest::Method;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::client::PublishedProject;
 use crate::commands::up::caller::Caller;
-use crate::config::Credentials;
 use crate::local::resolve::CURRENT_PROJECT;
 use crate::plane::local_plane::api;
 use crate::ProjectCommand;
+use account::credentials::Credentials;
+use account::openresearch::PublishedProject;
 use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Result};
 
@@ -177,10 +177,10 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
         ProjectCommand::Unpublish { project_id } => {
             let Found { project } = api(Method::GET, &route(project_id, ""), None).await?;
             let creds = signed_in().await?;
-            let link = crate::client::find_published_project(&creds, &project.id)
+            let link = account::openresearch::find_published_project(&creds, &project.id)
                 .await?
                 .ok_or_else(|| anyhow!("{} has no published link.", project.name))?;
-            crate::client::delete_published_project(&creds, &link.id).await?;
+            account::openresearch::delete_published_project(&creds, &link.id).await?;
             println!(
                 "Unpublished {}: {} no longer works.",
                 project.name, link.url
@@ -201,32 +201,33 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
                 here.path(path)
             };
             let local = resolve(&file);
-            let (source, default_folder) = match crate::client::published_project_slug(&file) {
-                Some(slug) if !local.as_ref().is_ok_and(|local| local.exists()) => {
-                    let api = crate::config::openresearch_api_url().await;
-                    let public = crate::client::get_public_project(&api, slug).await?;
-                    let folder = public
-                        .name
-                        .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
-                    let folder = folder.trim().trim_matches(['.', '~']);
-                    let folder = if folder.is_empty() { slug } else { folder };
-                    (
-                        format!("shared={}", urlencoding::encode(&file)),
-                        folder.to_string(),
-                    )
-                }
-                _ => {
-                    let local = local?;
-                    let stem = local
-                        .file_stem()
-                        .map(|stem| stem.to_string_lossy().into_owned())
-                        .ok_or_else(|| anyhow!("{} is not a file.", local.display()))?;
-                    (
-                        format!("file={}", urlencoding::encode(&local.to_string_lossy())),
-                        stem,
-                    )
-                }
-            };
+            let (source, default_folder) =
+                match account::openresearch::published_project_slug(&file) {
+                    Some(slug) if !local.as_ref().is_ok_and(|local| local.exists()) => {
+                        let api = account::credentials::openresearch_api_url().await;
+                        let public = account::openresearch::get_public_project(&api, slug).await?;
+                        let folder = public
+                            .name
+                            .replace(['/', '\\', ':', '*', '?', '"', '<', '>', '|'], "-");
+                        let folder = folder.trim().trim_matches(['.', '~']);
+                        let folder = if folder.is_empty() { slug } else { folder };
+                        (
+                            format!("shared={}", urlencoding::encode(&file)),
+                            folder.to_string(),
+                        )
+                    }
+                    _ => {
+                        let local = local?;
+                        let stem = local
+                            .file_stem()
+                            .map(|stem| stem.to_string_lossy().into_owned())
+                            .ok_or_else(|| anyhow!("{} is not a file.", local.display()))?;
+                        (
+                            format!("file={}", urlencoding::encode(&local.to_string_lossy())),
+                            stem,
+                        )
+                    }
+                };
             let folder = resolve(&path.unwrap_or(default_folder))?;
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]
@@ -266,7 +267,7 @@ pub async fn run(args: crate::ProjectArgs) -> Result<()> {
 }
 
 async fn signed_in() -> Result<Credentials> {
-    crate::config::load_credentials()
+    account::credentials::load_credentials()
         .await?
         .ok_or_else(|| anyhow!("Not signed in to OpenResearch. Run `orx login` first."))
 }

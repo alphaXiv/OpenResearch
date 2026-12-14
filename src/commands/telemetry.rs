@@ -1,4 +1,4 @@
-use crate::telemetry;
+use account::telemetry;
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::TelemetryArgs) -> Result<()> {

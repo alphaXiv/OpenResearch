@@ -641,7 +641,7 @@ impl Host {
         let mut saved = slot.lock().await;
         if let Some(client) = saved.as_ref().filter(|client| {
             client.closed.borrow().is_none()
-                && client.alphaxiv_signed_in == crate::alphaxiv::signed_in()
+                && client.alphaxiv_signed_in == account::alphaxiv::signed_in()
                 && (!crate::local::user_skills::changed(client.skills, skills)
                     || client.running_a_command())
                 && client.launch == *definition
@@ -972,7 +972,7 @@ fn owner(definition: &Definition, cwd: &Path, session_id: &str, skills: Option<u
     crate::keep::Owner::Agent {
         harness: definition.id.clone(),
         session_id: session_id.to_owned(),
-        state: json!({"definition": definition, "cwd": cwd, "alphaxiv_signed_in": crate::alphaxiv::signed_in(), "skills": skills, "id_base": 0}),
+        state: json!({"definition": definition, "cwd": cwd, "alphaxiv_signed_in": account::alphaxiv::signed_in(), "skills": skills, "id_base": 0}),
     }
     .to_value()
 }

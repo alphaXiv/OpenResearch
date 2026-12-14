@@ -272,7 +272,7 @@ pub async fn run() {
     hydrate_shell_env().await;
     #[cfg(target_os = "linux")]
     install_desktop_entry();
-    let _telemetry = crate::telemetry::TelemetrySession::start_app();
+    let _telemetry = account::telemetry::TelemetrySession::start_app();
     #[cfg(target_os = "linux")]
     let media_available = media::available().await;
     let discovered = match crate::commands::remote_host::canonical_data_dir() {
@@ -520,7 +520,7 @@ fn deep_link_path(url: &url::Url) -> Option<String> {
     }
     let path = url.path();
     if url.scheme() == "openresearch" && url.host_str() == Some("p") {
-        let slug = crate::client::published_project_slug(path.trim_start_matches('/'))?;
+        let slug = account::openresearch::published_project_slug(path.trim_start_matches('/'))?;
         return Some(format!("/open?shared={slug}"));
     }
     if url.scheme() != "openresearch" || url.host_str() != Some("reproduce") || path.len() < 2 {

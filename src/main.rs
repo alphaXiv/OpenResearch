@@ -1,13 +1,9 @@
-mod alphaxiv;
 mod browser;
-#[allow(dead_code)]
-mod client;
 mod commands;
 mod compute;
 mod config;
 mod editors;
 mod engine;
-mod error;
 mod folder_picker;
 mod jobs;
 mod keep;
@@ -1380,6 +1376,7 @@ fn main() {
         std::process::exit(1);
     }
     store::install_hooks(&store_hooks::Orx);
+    account::telemetry::install_hooks(&telemetry::Orx);
     run_cli();
     commands::up::flush_stderr();
 }
@@ -1426,13 +1423,15 @@ async fn run_cli() {
     #[cfg(target_os = "macos")]
     if commands::app::launched_as_app_bundle() && std::env::args_os().len() == 1 {
         commands::app::hydrate_shell_env().await;
-        telemetry::set_flag(false);
+        account::telemetry::set_flag(false);
         commands::app::run().await;
         return;
     }
     #[cfg(all(desktop_app, not(target_os = "macos")))]
     if commands::app::launched_with_app_arg() {
-        telemetry::set_flag(std::env::var_os(commands::app::APP_NO_TELEMETRY_ENV).is_some());
+        account::telemetry::set_flag(
+            std::env::var_os(commands::app::APP_NO_TELEMETRY_ENV).is_some(),
+        );
         commands::app::run().await;
         return;
     }
@@ -1557,11 +1556,11 @@ async fn run_cli() {
     ))
     .then(|| updates::UpdateWarning::start(!matches!(command, Command::Up(_))));
 
-    telemetry::set_flag(cli.no_telemetry);
-    let session = telemetry::TelemetrySession::start(
+    account::telemetry::set_flag(cli.no_telemetry);
+    let session = account::telemetry::TelemetrySession::start(
         should_capture_command(&command).then(|| command_name(&command)),
         match &command {
-            Command::Up(args) => Some(telemetry::UpLaunchMode::of(args)),
+            Command::Up(args) => Some(telemetry::launch_mode(args)),
             _ => None,
         },
     );
@@ -1576,7 +1575,7 @@ async fn run_cli() {
         eprintln!("{err}");
         show_error_dialog(&err.to_string());
         // sysexits' EX_TEMPFAIL: the app's sign-in dialog says to try again in a moment.
-        let code = if err.is::<client::AlphaXivUnavailable>() {
+        let code = if err.is::<account::openresearch::AlphaXivUnavailable>() {
             75
         } else {
             1
@@ -1788,7 +1787,7 @@ async fn dispatch(command: Command) -> system::error::Result<()> {
         Command::Login(args) => commands::login::run(args).await,
         Command::Logout => commands::logout::run().await,
         Command::Alphaxiv(args) => match args.command {
-            AlphaXivCommand::Library { json } => alphaxiv::print_library(json).await,
+            AlphaXivCommand::Library { json } => account::alphaxiv::print_library(json).await,
             AlphaXivCommand::Tools { name } => commands::alphaxiv_mcp::print_tools(name).await,
             AlphaXivCommand::Call { name, arguments } => {
                 commands::alphaxiv_mcp::call(&name, arguments).await

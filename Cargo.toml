@@ -10,9 +10,9 @@ repository = "https://github.com/alphaXiv/OpenResearch"
 license = "MIT"
 
 [workspace]
-members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store"]
+members = ["tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account"]
 exclude = ["windows/launcher"]
-default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store"]
+default-members = [".", "tests/support", "crates/orx-host-proto", "crates/orx-host", "crates/orx-keep", "crates/orx-signals", "crates/system", "crates/store", "crates/account"]
 
 [workspace.dependencies]
 anyhow = "1"
@@ -32,6 +32,7 @@ same-file = "1.0"
 security-framework = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "time", "fs", "process", "sync", "signal"] }
 uuid = { version = "1", features = ["v4", "v5"] }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Security", "Win32_Security_Authorization", "Win32_Security_Credentials", "Win32_Security_Cryptography", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_Storage_FileSystem", "Win32_System_Diagnostics_ToolHelp", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_Console", "Win32_UI_Controls", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
@@ -120,7 +121,6 @@ diesel.workspace = true
 urlencoding = "2"
 # Parses openresearch: links (src/commands/app.rs); already in the tree via reqwest.
 url = "2"
-httpdate = "1"
 uuid.workspace = true
 semver = "1"
 fd-lock.workspace = true
@@ -156,7 +156,8 @@ orx-keep = { path = "crates/orx-keep" }
 orx-signals = { path = "crates/orx-signals" }
 system = { path = "crates/system" }
 store = { path = "crates/store" }
-sha2 = "0.10"
+account = { path = "crates/account" }
+sha2.workspace = true
 hmac = "0.12"
 # Import the Overleaf editor session cookie from a local browser store, so the
 # user need not paste it. Chromium on macOS encrypts cookies with AES-128-CBC
@@ -173,7 +174,6 @@ tokio-tungstenite = { version = "0.29", features = ["rustls-tls-webpki-roots", "
 
 # File identity for Windows' hard-link fallback (native_store.rs); already in the tree via walkdir.
 same-file.workspace = true
-# PubMed efetch serves abstracts only as XML.
 roxmltree = "0.21"
 
 [target.'cfg(unix)'.dependencies]

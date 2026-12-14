@@ -881,7 +881,7 @@ async fn spawn_client(
         legacy: native_store == NativeStore::Legacy,
         profile: profile.clone(),
         bin: bin.clone(),
-        alphaxiv_signed_in: crate::alphaxiv::signed_in(),
+        alphaxiv_signed_in: account::alphaxiv::signed_in(),
         skills,
         next_id: 1,
         ..Default::default()
@@ -1224,7 +1224,7 @@ impl CodexHost {
         if client.native_store() == native_store
             && client.profile.as_deref() == profile
             && bin.is_none_or(|bin| bin == client.bin)
-            && client.alphaxiv_signed_in == crate::alphaxiv::signed_in()
+            && client.alphaxiv_signed_in == account::alphaxiv::signed_in()
             && (!crate::local::user_skills::changed(client.skills, skills)
                 || client.running_a_command().await)
             && client.child.try_wait().is_none()

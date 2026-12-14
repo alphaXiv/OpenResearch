@@ -1,8 +1,8 @@
-use crate::client::{
+use crate::LitSource;
+use account::papers::{
     fetch_biorxiv, fetch_openalex_work, fetch_paper_github, fetch_paper_markdown, fetch_pubmed,
     versionless_id, BiorxivDetail, OpenAlexWork, PubmedArticle,
 };
-use crate::LitSource;
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::PaperArgs) -> Result<()> {

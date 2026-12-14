@@ -34,6 +34,24 @@ pub struct Manifest {
     pub skipped: Vec<String>,
 }
 
+impl account::openresearch::PublishedSummary for Manifest {
+    fn name(&self) -> &str {
+        &self.project.name
+    }
+
+    fn experiments(&self) -> usize {
+        self.experiments.len()
+    }
+
+    fn runs(&self) -> usize {
+        self.runs.len()
+    }
+
+    fn chats(&self) -> usize {
+        self.chats.len()
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SharedProject {

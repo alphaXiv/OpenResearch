@@ -36,8 +36,8 @@ impl PublicFeed {
     }
 
     pub(super) async fn refresh<T: DeserializeOwned>(&self) -> Result<()> {
-        let api = crate::config::openresearch_api_url().await;
-        let body = match crate::client::public_feed(&api, self.path).await? {
+        let api = account::credentials::openresearch_api_url().await;
+        let body = match account::openresearch::public_feed(&api, self.path).await? {
             Some(body) => body,
             None => self
                 .absent

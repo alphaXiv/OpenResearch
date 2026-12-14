@@ -179,7 +179,7 @@ pub(super) async fn control_swarm(
     )
     .await
     .map_err(|err| ApiError(StatusCode::BAD_REQUEST, err.to_string()))?;
-    crate::telemetry::capture_swarm_control(&body.action);
+    account::telemetry::capture_swarm_control(&body.action);
     let detail = build_swarm_detail(&state, &updated).await?;
     Ok(Json(detail))
 }
@@ -206,7 +206,7 @@ pub(super) async fn control_swarm_checkin(
         "set_interval" => Some("checkin_interval"),
         _ => None,
     } {
-        crate::telemetry::capture_swarm_control(action);
+        account::telemetry::capture_swarm_control(action);
     }
     let detail = build_swarm_detail(&state, &updated).await?;
     Ok(Json(detail))

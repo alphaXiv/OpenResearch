@@ -70,15 +70,15 @@ impl store::Hooks for Orx {
     }
 
     fn accounting_reports_enabled(&self) -> bool {
-        crate::telemetry::accounting_reports_enabled()
+        account::telemetry::accounting_reports_enabled()
     }
 
     fn chat_ref(&self, chat_id: &str) -> Option<String> {
-        crate::telemetry::chat_ref(chat_id)
+        account::telemetry::chat_ref(chat_id)
     }
 
     fn telemetry_event(&self, event: &str, properties: Value) -> Option<(String, Value)> {
-        crate::telemetry::pending_event_payload(event, properties)
+        account::telemetry::pending_event_payload(event, properties)
     }
 
     fn price(

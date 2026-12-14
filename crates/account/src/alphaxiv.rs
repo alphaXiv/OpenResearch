@@ -1,12 +1,14 @@
 use std::path::PathBuf;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use base64::Engine as _;
+use futures::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use tokio::io::{AsyncBufReadExt, BufReader};
 
-use crate::config;
 use system::error::{anyhow, Result};
 
 const CLIENT_ID: &str = "openresearch-desktop";
@@ -123,7 +125,7 @@ pub struct Authorization {
 
 impl Authorization {
     pub fn new(port: u16) -> Result<Self> {
-        let api_url = config::alphaxiv_api_url();
+        let api_url = crate::credentials::alphaxiv_api_url();
         let redirect_uri = format!("http://127.0.0.1:{port}/callback");
         let verifier = format!(
             "{}{}",
@@ -200,9 +202,9 @@ struct DeviceCode {
 
 impl DeviceAuthorization {
     pub async fn start() -> Result<Self> {
-        let api_url = config::alphaxiv_api_url();
+        let api_url = crate::credentials::alphaxiv_api_url();
         let resource = format!("{api_url}/mcp/v1");
-        let response = crate::client::http()
+        let response = crate::openresearch::http()
             .post(format!("{api_url}/auth/device/code"))
             .form(&[
                 ("client_id", CLIENT_ID),
@@ -212,7 +214,7 @@ impl DeviceAuthorization {
             .timeout(REQUEST_TIMEOUT)
             .send()
             .await
-            .map_err(|e| crate::client::transport_error(&api_url, e.without_url()))?;
+            .map_err(|e| crate::openresearch::transport_error(&api_url, e.without_url()))?;
 
         let status = response.status();
         if status == reqwest::StatusCode::NOT_FOUND {
@@ -241,7 +243,7 @@ impl DeviceAuthorization {
             })
             .ok_or_else(|| anyhow!("alphaXiv returned an incorrect sign-in code."))?;
 
-        let site = url::Url::parse(&config::alphaxiv_web_url())?;
+        let site = url::Url::parse(&crate::credentials::alphaxiv_web_url())?;
         let bare = |url: &url::Url| {
             url.host_str()
                 .map(|host| host.trim_start_matches("www.").to_owned())
@@ -310,7 +312,7 @@ fn id_token_nonce(id_token: &str) -> Option<String> {
     jwt_claim(id_token, "nonce")
 }
 
-pub(crate) fn jwt_claim(token: &str, name: &str) -> Option<String> {
+pub fn jwt_claim(token: &str, name: &str) -> Option<String> {
     let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(token.split('.').nth(1)?)
         .ok()?;
@@ -324,13 +326,13 @@ async fn token_request(api_url: &str, grant: &[(&str, &str)]) -> Result<TokenRes
     let resource = format!("{api_url}/mcp/v1");
     let mut form = grant.to_vec();
     form.extend([("client_id", CLIENT_ID), ("resource", resource.as_str())]);
-    let response = crate::client::http()
+    let response = crate::openresearch::http()
         .post(format!("{api_url}/auth/oauth2/token"))
         .form(&form)
         .timeout(REQUEST_TIMEOUT)
         .send()
         .await
-        .map_err(|e| crate::client::transport_error(api_url, e.without_url()))?;
+        .map_err(|e| crate::openresearch::transport_error(api_url, e.without_url()))?;
 
     let status = response.status();
     if status.is_success() {
@@ -395,12 +397,15 @@ async fn lock() -> Result<system::file_lock::FileLock> {
     .await??)
 }
 
-pub async fn store(tokens: &Tokens, credentials: Option<&config::Credentials>) -> Result<()> {
+pub async fn store(
+    tokens: &Tokens,
+    credentials: Option<&crate::credentials::Credentials>,
+) -> Result<()> {
     let lock = lock().await?;
     let previous = load();
     save(tokens)?;
     if let Some(credentials) = credentials {
-        if let Err(error) = config::save_credentials(credentials).await {
+        if let Err(error) = crate::credentials::save_credentials(credentials).await {
             let _ = previous
                 .as_ref()
                 .map_or_else(|| remove(tokens_path()), save);
@@ -416,7 +421,7 @@ pub async fn store(tokens: &Tokens, credentials: Option<&config::Credentials>) -
 }
 
 pub async fn revoke(tokens: &Tokens) {
-    let _ = crate::client::http()
+    let _ = crate::openresearch::http()
         .post(format!("{}/auth/oauth2/revoke", tokens.api_url))
         .form(&[
             ("token", tokens.refresh_token.as_str()),
@@ -451,7 +456,7 @@ pub fn keep_forwarded(body: &[u8]) -> Result<()> {
                 && access.access_token.bytes().all(|b| b.is_ascii_graphic())
         })
         .ok_or_else(|| rejected("The forwarded alphaXiv sign-in is malformed.".into()))?;
-    let here = config::alphaxiv_api_url();
+    let here = crate::credentials::alphaxiv_api_url();
     if access.api_url != here {
         return Err(rejected(format!(
             "This computer uses alphaXiv at {here}, not {}.",
@@ -544,7 +549,7 @@ pub async fn send(request: impl Fn(&str) -> reqwest::RequestBuilder) -> Result<r
         let sent = request(&api_url).bearer_auth(&access.access_token).send();
         async move {
             sent.await
-                .map_err(|e| crate::client::transport_error(&api_url, e.without_url()))
+                .map_err(|e| crate::openresearch::transport_error(&api_url, e.without_url()))
         }
     };
     let first = access(None).await?;
@@ -588,7 +593,7 @@ pub async fn send(request: impl Fn(&str) -> reqwest::RequestBuilder) -> Result<r
 
 async fn get(path: &str, query: &[(&str, &str)]) -> Result<Value> {
     send(|api| {
-        crate::client::http()
+        crate::openresearch::http()
             .get(format!("{api}{path}"))
             .query(query)
             .timeout(REQUEST_TIMEOUT)
@@ -637,7 +642,7 @@ pub async fn papers(
             if let Some(id) = paper.get("universalId").and_then(Value::as_str) {
                 let url = format!(
                     "{}/abs/{}",
-                    config::alphaxiv_web_url().trim_end_matches('/'),
+                    crate::credentials::alphaxiv_web_url().trim_end_matches('/'),
                     id
                 );
                 paper["url"] = url.into();
@@ -870,4 +875,54 @@ pub async fn print_library(json: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub async fn forward_mcp(message: &Value, signed_in: bool) -> Result<Value> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    let client = CLIENT.get_or_init(|| {
+        system::net::remote_client()
+            .connect_timeout(Duration::from_secs(5))
+            .build()
+            .expect("http client")
+    });
+    let request = |api: &str, path: &str| {
+        client
+            .post(format!("{api}{path}"))
+            .header("Accept", "application/json, text/event-stream")
+            .json(message)
+    };
+    let response = if signed_in {
+        send(|api| request(api, "/mcp/v1")).await?
+    } else {
+        request(&crate::credentials::alphaxiv_api_url(), "/mcp/v1/anonymous")
+            .send()
+            .await?
+            .error_for_status()?
+    };
+    if !response
+        .headers()
+        .get("content-type")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/event-stream"))
+    {
+        return Ok(response.json().await?);
+    }
+    let stream = response.bytes_stream().map_err(std::io::Error::other);
+    let mut lines = BufReader::new(tokio_util::io::StreamReader::new(stream)).lines();
+    let mut data = String::new();
+    while let Some(line) = lines.next_line().await? {
+        if line.is_empty() {
+            if !data.is_empty() {
+                let reply: Value = serde_json::from_str(&data)?;
+                if reply.get("id") == message.get("id") {
+                    return Ok(reply);
+                }
+                data.clear();
+            }
+        } else if let Some(value) = line.strip_prefix("data:") {
+            data.push_str(value.strip_prefix(' ').unwrap_or(value));
+            data.push('\n');
+        }
+    }
+    Err(anyhow!("alphaXiv closed the stream before replying."))
 }

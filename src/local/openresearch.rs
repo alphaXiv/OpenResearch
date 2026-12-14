@@ -1,6 +1,6 @@
-use crate::client::list_orgs;
 use crate::jobs::openresearch;
 use crate::local::ssh_identity;
+use account::openresearch::list_orgs;
 use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
@@ -33,7 +33,7 @@ pub async fn launch_spec(args: &crate::ExpRunArgs) -> Result<LaunchSpec> {
         None => 4 * 3600,
     };
 
-    let creds = crate::config::load_credentials()
+    let creds = account::credentials::load_credentials()
         .await?
         .ok_or_else(|| anyhow!("OpenResearch requires `orx login`."))?;
 

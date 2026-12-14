@@ -85,3 +85,22 @@ pub fn atomic_write_with_mode(path: &Path, contents: &[u8], mode: Option<u32>) -
     }
     result
 }
+
+pub fn digest_file(path: &Path) -> std::io::Result<(String, u64)> {
+    use sha2::{Digest as _, Sha256};
+    use std::io::Read as _;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut size = 0u64;
+    let mut buf = [0u8; 128 * 1024];
+    loop {
+        let read = file.read(&mut buf)?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buf[..read]);
+        size += read as u64;
+    }
+    Ok((format!("{:x}", hasher.finalize()), size))
+}

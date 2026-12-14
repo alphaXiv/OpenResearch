@@ -67,13 +67,13 @@ fn descriptor(handle: &Handle) -> Result<&BackendDescriptor> {
     }
 }
 
-async fn lookup(descriptor: &BackendDescriptor) -> Result<Option<crate::client::Sandbox>> {
+async fn lookup(descriptor: &BackendDescriptor) -> Result<Option<account::openresearch::Sandbox>> {
     let (org, id) = descriptor.openresearch_ref()?;
-    let creds = crate::config::load_credentials()
+    let creds = account::credentials::load_credentials()
         .await?
         .ok_or_else(|| anyhow!("Missing OpenResearch credentials"))?;
     let lookup = async {
-        match crate::client::get_sandbox(&creds, id).await {
+        match account::openresearch::get_sandbox(&creds, id).await {
             Ok(envelope) => Ok(Some(envelope.sandbox)),
             Err(error) if crate::jobs::openresearch::is_not_found_error(&error.to_string()) => {
                 crate::jobs::openresearch::confirm_gone(&creds, org, id)
@@ -88,7 +88,7 @@ async fn lookup(descriptor: &BackendDescriptor) -> Result<Option<crate::client::
         .map_err(|_| anyhow!("OpenResearch did not answer about box {id} within 15 s"))?
 }
 
-fn box_quote(sandbox: &crate::client::Sandbox) -> Result<Quote> {
+fn box_quote(sandbox: &account::openresearch::Sandbox) -> Result<Quote> {
     let dollars = sandbox
         .price_per_hour
         .filter(|price| price.is_finite() && *price >= 0.0)
@@ -106,7 +106,7 @@ async fn rental_deleted(descriptor: &BackendDescriptor) -> bool {
     matches!(lookup(descriptor).await, Ok(None))
 }
 
-fn box_failure(sandbox: &crate::client::Sandbox) -> Option<String> {
+fn box_failure(sandbox: &account::openresearch::Sandbox) -> Option<String> {
     match sandbox.status.as_str() {
         "failed" => Some(format!(
             "{}: {}",
@@ -184,7 +184,7 @@ fn kept_page(
 pub struct OpenResearch {
     engine: Arc<Engine>,
     transport: TransportFactory,
-    bootstrap: tokio::sync::Mutex<Option<crate::jobs::rental::Heartbeat>>,
+    bootstrap: tokio::sync::Mutex<Option<account::rental::Heartbeat>>,
 }
 
 const COLLECTION_GRACE: Duration = Duration::from_secs(15 * 60);
@@ -250,7 +250,7 @@ impl OpenResearch {
                 }
             }
         }
-        let creds = crate::config::load_credentials()
+        let creds = account::credentials::load_credentials()
             .await?
             .ok_or_else(|| anyhow!("Missing OpenResearch credentials"))?;
         let (org, id) = descriptor.openresearch_ref()?;
@@ -421,7 +421,7 @@ impl OpenResearch {
             };
             let path = ssh::sh_quote(&directory);
             let setup = format!("umask 077; mkdir -p {path}; cat > {path}/rental.json.tmp && mv {path}/rental.json.tmp {path}/rental.json");
-            let config = crate::jobs::rental::RemoteConfig {
+            let config = account::rental::RemoteConfig {
                 rental: rental.clone(),
                 directory,
             };
@@ -537,7 +537,7 @@ impl OpenResearch {
             .as_deref()
             .unwrap_or("no connection was attempted");
         let reason = if crate::engine::transport::key_refused(cause) {
-            let creds = crate::config::load_credentials()
+            let creds = account::credentials::load_credentials()
                 .await?
                 .ok_or_else(|| anyhow!("Missing OpenResearch credentials"))?;
             crate::local::ssh_identity::explain_refusal(&creds, id).await
@@ -622,16 +622,16 @@ impl Backend for OpenResearch {
         let collection_grace = COLLECTION_GRACE
             .as_secs()
             .min(MAX_ACTIVE_SECONDS.saturating_sub(timeout));
-        let creds = crate::config::load_credentials()
+        let creds = account::credentials::load_credentials()
             .await
             .map_err(super::api::rejected)?
             .ok_or_else(|| super::api::rejected("Missing OpenResearch credentials"))?;
-        let created = crate::client::create_sandbox(
+        let created = account::openresearch::create_sandbox(
             &creds,
-            &crate::client::CreateSandboxBody {
+            &account::openresearch::CreateSandboxBody {
                 organization_id: org.clone(),
                 target,
-                rental_lease: Some(crate::client::CreateRentalLease {
+                rental_lease: Some(account::openresearch::CreateRentalLease {
                     version: 1,
                     max_active_seconds: timeout + collection_grace,
                 }),
@@ -640,7 +640,7 @@ impl Backend for OpenResearch {
         .await
         .map_err(|error| {
             let refused = error
-                .downcast_ref::<crate::client::ApiResponseError>()
+                .downcast_ref::<account::openresearch::ApiResponseError>()
                 .is_some_and(|response| super::api::refuses(response.0));
             if refused {
                 super::api::rejected(crate::local::openresearch::billing_friendly(error))
@@ -684,7 +684,7 @@ impl Backend for OpenResearch {
                 }
             },
         };
-        descriptor.rental_lease = Some(crate::jobs::rental::Rental {
+        descriptor.rental_lease = Some(account::rental::Rental {
             api_url: creds.api_url,
             sandbox_id: created.sandbox.id,
             token: lease.token,

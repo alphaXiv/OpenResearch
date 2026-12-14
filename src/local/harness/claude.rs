@@ -1075,7 +1075,7 @@ impl Harness for ClaudeCode {
                 model: ctx.model.clone(),
                 native_store: native_session.store,
                 profile: ctx.profile.clone(),
-                alphaxiv_signed_in: crate::alphaxiv::signed_in(),
+                alphaxiv_signed_in: account::alphaxiv::signed_in(),
                 bridge_active: uses_permission_bridge(ctx.permission_mode)
                     && ctx.host.up_port().is_some(),
                 bin: find_claude(),
@@ -2429,7 +2429,7 @@ fn spawn_config(ctx: &TurnCtx, native_store: NativeStore) -> SpawnConfig {
         model: ctx.model.clone(),
         native_store,
         profile: ctx.profile.clone(),
-        alphaxiv_signed_in: crate::alphaxiv::signed_in(),
+        alphaxiv_signed_in: account::alphaxiv::signed_in(),
         bridge_active: uses_permission_bridge(ctx.permission_mode) && ctx.host.up_port().is_some(),
         bin: find_claude(),
     }

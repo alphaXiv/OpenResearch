@@ -2,9 +2,9 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
 use system::error::anyhow;
 
-use crate::client::{list_catalog, list_cpu_catalog, Disk};
-use crate::error::require_credentials;
 use crate::plane::local_plane::api;
+use account::credentials::require_credentials;
+use account::openresearch::{list_catalog, list_cpu_catalog, Disk};
 use system::error::Result;
 use system::output::print_table;
 
@@ -97,7 +97,7 @@ fn fmt_disk(disk: &Disk) -> String {
     value.unwrap_or_else(|| "—".to_string())
 }
 
-async fn run_cpu(creds: &crate::config::Credentials, json: bool) -> Result<()> {
+async fn run_cpu(creds: &account::credentials::Credentials, json: bool) -> Result<()> {
     let offers = list_cpu_catalog(creds).await?.offers;
 
     if json {

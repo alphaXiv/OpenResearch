@@ -39,13 +39,13 @@ enum Build {
 }
 
 fn compare_build(version: &str, build_id: Option<&str>) -> Build {
-    let ours = crate::updates::current_build_id();
+    let ours = account::updates::current_build_id();
     let theirs = build_id.unwrap_or(version);
     if theirs == ours {
         return Build::Same;
     }
     let newer = semver::Version::parse(version).is_ok_and(|version| {
-        crate::updates::build_is_newer((&version, theirs), env!("CARGO_PKG_VERSION"), Some(ours))
+        account::updates::build_is_newer((&version, theirs), env!("CARGO_PKG_VERSION"), Some(ours))
     });
     if newer {
         Build::Newer
@@ -435,7 +435,7 @@ impl RemoteSessionManager {
 
     pub(crate) async fn update_saved_remotes(&self) {
         let marker = system::data_dir::data_dir().join("remotes-updated-to");
-        let build = crate::updates::current_build_id();
+        let build = account::updates::current_build_id();
         match std::fs::read_to_string(&marker) {
             Ok(updated) if updated == build => return,
             Ok(_) => {}
@@ -621,7 +621,7 @@ fn laptop_outdated(host: &str, build_id: Option<&str>, version: &str) -> String 
     format!(
         "'{host}' runs OpenResearch {}, newer than this computer's {}. Update OpenResearch on this computer, then reconnect.",
         build_id.unwrap_or(version),
-        crate::updates::current_build_id()
+        account::updates::current_build_id()
     )
 }
 
@@ -848,7 +848,7 @@ async fn install_matching_build(
             "After installing, OpenResearch at {} on '{host}' runs {}, not this computer's {}. Replace that binary and try again.",
             remote_orx.path,
             remote_orx.build_id.as_deref().unwrap_or(&remote_orx.version),
-            crate::updates::current_build_id()
+            account::updates::current_build_id()
         ));
     }
     Ok(remote_orx)
@@ -1464,7 +1464,7 @@ async fn forward_alphaxiv(
     let url = format!("http://127.0.0.1:{port}/_orx/alphaxiv");
     let mut forwarded = None;
     loop {
-        match crate::alphaxiv::forwardable().await {
+        match account::alphaxiv::forwardable().await {
             Err(error) => {
                 eprintln!("orx: could not renew the alphaXiv sign-in for {host}: {error}")
             }
@@ -1797,7 +1797,7 @@ async fn gateway_runtime(State(session): State<Arc<RemoteSession>>) -> Json<serd
     Json(serde_json::json!({
         "kind": "ssh",
         "version": env!("CARGO_PKG_VERSION"),
-        "buildChannel": crate::telemetry::build_channel(),
+        "buildChannel": account::telemetry::build_channel(),
         "session": session.info.read().await.clone(),
     }))
 }
@@ -2101,7 +2101,7 @@ fn sanitized_request_headers(source: HeaderMap, origin: &str, bearer: Option<&st
         }
         headers.insert(
             BUILD_HEADER,
-            HeaderValue::from_static(crate::updates::current_build_id()),
+            HeaderValue::from_static(account::updates::current_build_id()),
         );
     }
     headers
@@ -2237,7 +2237,7 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
                         .as_deref()
                         .or(current.version.as_deref())
                         .unwrap_or("unknown"),
-                    crate::updates::current_build_id()
+                    account::updates::current_build_id()
                 ));
             }
             RemoteSessionStatus::NeedsLocalUpdate => {
@@ -2261,7 +2261,10 @@ pub async fn run(host: &str, args: UpArgs) -> Result<()> {
     };
     eprintln!("orx up --remote: dashboard on {}", session.gateway_url);
     if !args.no_browser {
-        browser::open_dashboard(&session.gateway_url, crate::telemetry::UpLaunchMode::Remote);
+        browser::open_dashboard(
+            &session.gateway_url,
+            account::telemetry::UpLaunchMode::Remote,
+        );
     }
     eprintln!("orx up --remote: press Ctrl-C to stop.");
     let _ = tokio::signal::ctrl_c().await;
@@ -2739,8 +2742,8 @@ pub(crate) async fn install_remote_orx(
     let (cargo, _, _) = validated_roots(paths)?;
     if let Some(tag) = option_env!("ORX_DESKTOP_CANARY_TAG") {
         install_canary_orx(target, host, &paths.binary, tag).await?;
-    } else if crate::telemetry::build_channel() != "production" {
-        let tag = crate::updates::latest_canary_tag(Duration::from_secs(15))
+    } else if account::telemetry::build_channel() != "production" {
+        let tag = account::updates::latest_canary_tag(Duration::from_secs(15))
             .await
             .with_context(|| {
                 format!("Could not find the latest canary build to install on '{host}'")
@@ -2767,7 +2770,7 @@ pub(crate) async fn install_remote_orx(
 pub(crate) fn remote_installer(version: &str) -> String {
     format!(
         "curl --proto '=https' --tlsv1.2 -LsSf {}/releases/download/v{version}/openresearch-cli-installer.sh | sh",
-        crate::updates::REPO_URL
+        account::updates::REPO_URL
     )
 }
 
@@ -2805,13 +2808,13 @@ async fn install_canary_orx(target: &SshTarget, host: &str, binary: &str, tag: &
         )
     })?;
 
-    let url = crate::updates::canary_cli_url(tag, triple);
-    let sha256 = match crate::updates::published_sha256(&url).await? {
+    let url = account::updates::canary_cli_url(tag, triple);
+    let sha256 = match account::updates::published_sha256(&url).await? {
         Some(sha256) => sha256,
         None => {
-            let reference = crate::updates::canary_cli_url(tag, CANARY_REFERENCE_TARGET);
+            let reference = account::updates::canary_cli_url(tag, CANARY_REFERENCE_TARGET);
             let published = reference != url
-                && crate::updates::published_sha256(&reference)
+                && account::updates::published_sha256(&reference)
                     .await?
                     .is_some();
             return Err(canary_cli_missing(host, tag, triple, published));

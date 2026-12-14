@@ -5,7 +5,6 @@ pub(crate) mod managed_env;
 pub mod modal;
 pub mod openresearch;
 pub mod ray;
-pub mod rental;
 pub mod slurm;
 pub mod ssh;
 pub mod tinker;
@@ -68,7 +67,7 @@ pub struct BackendDescriptor {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_container: Option<ssh::ContainerRun>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub rental_lease: Option<rental::Rental>,
+    pub rental_lease: Option<account::rental::Rental>,
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub namespace: Option<String>,

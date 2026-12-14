@@ -90,7 +90,7 @@ pub(crate) fn prepare(dir: &Path) -> Result<()> {
                      {}/releases/tag/v{LAST_LEGACY_VERSION}, start it once so it updates \
                      {path}, then install this version again and start it. {path} has not been \
                      changed.",
-                    crate::updates::REPO_URL
+                    account::updates::REPO_URL
                 );
             }
         },

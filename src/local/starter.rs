@@ -523,10 +523,10 @@ fn brief_parts(
 }
 
 async fn researcher_profile() -> system::settings::ResearchProfile {
-    if crate::alphaxiv::signed_in() {
+    if account::alphaxiv::signed_in() {
         let fetched = tokio::time::timeout(
             ALPHAXIV_PROFILE_TIMEOUT,
-            crate::alphaxiv::research_profile(),
+            account::alphaxiv::research_profile(),
         )
         .await;
         if let Ok(Ok(profile)) = fetched {
@@ -598,7 +598,7 @@ async fn paper_text(paper_id: &str) -> Option<String> {
     }
     let fetch = async {
         for kind in ["overview", "abs"] {
-            if let Ok(Some(text)) = crate::client::fetch_paper_markdown(kind, paper_id).await {
+            if let Ok(Some(text)) = account::papers::fetch_paper_markdown(kind, paper_id).await {
                 if !text.trim().is_empty() {
                     return Some(text);
                 }

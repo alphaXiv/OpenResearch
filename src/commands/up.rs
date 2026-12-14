@@ -84,7 +84,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
             let url = format!("http://127.0.0.1:{}", server.port);
             eprintln!("orx up: dashboard on {url}");
             if !args.no_browser {
-                browser::open_dashboard(&url, crate::telemetry::UpLaunchMode::of(&args));
+                browser::open_dashboard(&url, crate::telemetry::launch_mode(&args));
             }
             return Ok(());
         }
@@ -96,7 +96,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let dashboard_lock = DashboardLock::acquire(&data_dir)?;
     let _store_owner = store::claim_owner();
     if persistent_host {
-        if let Err(error) = crate::alphaxiv::forget_forwarded() {
+        if let Err(error) = account::alphaxiv::forget_forwarded() {
             eprintln!("orx up: could not forget the alphaXiv sign-in forwarded to the previous host: {error}");
         }
     }
@@ -374,7 +374,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
                     hostname: crate::commands::remote_host::hostname(),
                     port: actual_port,
                     version: env!("CARGO_PKG_VERSION").into(),
-                    build_id: Some(crate::updates::current_build_id().into()),
+                    build_id: Some(account::updates::current_build_id().into()),
                     dashboard_protocol: crate::commands::up_remote::DASHBOARD_PROTOCOL,
                     control_protocol: crate::commands::remote_host::CONTROL_PROTOCOL,
                 },
@@ -403,11 +403,11 @@ pub async fn run(args: UpArgs) -> Result<()> {
         if !args.app_window && !persistent_host && std::io::stderr().is_terminal() {
             eprintln!(
                 "orx up: the OpenResearch desktop app opens these same projects: {}",
-                crate::updates::desktop_app_download_url()
+                account::updates::desktop_app_download_url()
             );
         }
         if !args.no_browser && !args.app_window {
-            browser::open_dashboard(&url, crate::telemetry::UpLaunchMode::of(&args));
+            browser::open_dashboard(&url, crate::telemetry::launch_mode(&args));
         }
     }
 
@@ -1699,7 +1699,7 @@ async fn require_remote_auth(
 }
 
 fn laptop_build_mismatch(laptop: Option<&str>) -> Option<String> {
-    let ours = crate::updates::current_build_id();
+    let ours = account::updates::current_build_id();
     match laptop {
         Some(laptop) if laptop == ours => None,
         Some(laptop) => Some(format!(
@@ -1712,17 +1712,17 @@ fn laptop_build_mismatch(laptop: Option<&str>) -> Option<String> {
 }
 
 async fn keep_forwarded_alphaxiv(body: axum::body::Bytes) -> Result<StatusCode, ApiError> {
-    crate::alphaxiv::keep_forwarded(&body).map_err(|error| {
-        match error.downcast_ref::<crate::alphaxiv::HttpFailure>() {
-            Some(failure) => ApiError(failure.status, failure.message.clone()),
-            None => error.into(),
-        }
+    account::alphaxiv::keep_forwarded(&body).map_err(|error| match error
+        .downcast_ref::<account::alphaxiv::HttpFailure>(
+    ) {
+        Some(failure) => ApiError(failure.status, failure.message.clone()),
+        None => error.into(),
     })?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn forget_forwarded_alphaxiv() -> Result<StatusCode, ApiError> {
-    crate::alphaxiv::forget_forwarded()?;
+    account::alphaxiv::forget_forwarded()?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -2069,9 +2069,9 @@ async fn complete_onboarding(
     .await
     .map_err(|e| ApiError::from(anyhow!("demo seed task failed: {e}")))??;
     if completion.newly_created {
-        crate::telemetry::capture_onboarding_completed();
+        account::telemetry::capture_onboarding_completed();
         if let Some(profile) = &profile_for_event {
-            crate::telemetry::capture_onboarding_research_profile(profile);
+            account::telemetry::capture_onboarding_research_profile(profile);
         }
     }
     Ok(Json(json!({
@@ -2493,7 +2493,7 @@ async fn search_papers_api(Query(q): Query<PaperSearchQ>) -> ApiResult {
     if query.is_empty() {
         return Ok(Json(json!({ "papers": [] })));
     }
-    let papers = crate::client::search_papers_fast(query)
+    let papers = account::papers::search_papers_fast(query)
         .await
         .map_err(bad_request)?;
     Ok(Json(json!({ "papers": papers })))
@@ -2509,7 +2509,7 @@ async fn resolve_paper_api(Query(q): Query<PaperResolveQ>) -> ApiResult {
     if id.is_empty() {
         return Err(bad_request("paper id is required"));
     }
-    let paper = crate::client::resolve_paper(&id)
+    let paper = account::papers::resolve_paper(&id)
         .await
         .map_err(bad_request)?;
     Ok(Json(json!({ "paper": paper })))
@@ -2518,7 +2518,7 @@ async fn resolve_paper_api(Query(q): Query<PaperResolveQ>) -> ApiResult {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct CreateProjectReq {
-    creation_mode: Option<crate::telemetry::ProjectCreationMode>,
+    creation_mode: Option<account::telemetry::ProjectCreationMode>,
     name: String,
     path: String,
     run_command: Option<String>,
@@ -2556,7 +2556,7 @@ async fn create_project(
         .filter(|paper_id| !paper_id.is_empty());
     let paper_pdf = match (paper_id.as_deref(), clone_url.as_deref()) {
         (Some(id), None) => Some(
-            crate::client::fetch_paper_pdf(id)
+            account::papers::fetch_paper_pdf(id)
                 .await
                 .map_err(bad_request)?,
         ),
@@ -2611,7 +2611,7 @@ async fn create_project(
     } else {
         (project, None)
     };
-    crate::telemetry::capture_project_created(true, req.creation_mode);
+    account::telemetry::capture_project_created(true, req.creation_mode);
     Ok(Json(json!({
         "project": project_json(&project),
         "githubPublicationError": github_publication_error,
@@ -3065,13 +3065,16 @@ fn export_shared_project(
     local::share::export(&Store::open()?, project, &options, out)
 }
 
-async fn openresearch_credentials() -> std::result::Result<crate::config::Credentials, ApiError> {
-    crate::config::load_credentials().await?.ok_or_else(|| {
-        ApiError(
-            StatusCode::UNAUTHORIZED,
-            "Sign in to OpenResearch to publish a link.".into(),
-        )
-    })
+async fn openresearch_credentials(
+) -> std::result::Result<account::credentials::Credentials, ApiError> {
+    account::credentials::load_credentials()
+        .await?
+        .ok_or_else(|| {
+            ApiError(
+                StatusCode::UNAUTHORIZED,
+                "Sign in to OpenResearch to publish a link.".into(),
+            )
+        })
 }
 
 async fn publish_project_link(
@@ -3101,11 +3104,14 @@ async fn publish_project_link(
             .map_err(|error| anyhow!("Preparing the project stopped unexpectedly: {error}"))??;
             progress.phase("uploading");
             let reporter = progress.clone();
-            let link =
-                crate::client::publish_project(&creds, &id, &manifest, &out, move |sent, total| {
-                    reporter.bytes(sent, Some(total))
-                })
-                .await?;
+            let link = account::openresearch::publish_project(
+                &creds,
+                &id,
+                &manifest,
+                &out,
+                move |sent, total| reporter.bytes(sent, Some(total)),
+            )
+            .await?;
             Ok(json!({
                 "sharedProject": link,
                 "skipped": manifest.skipped,
@@ -3118,13 +3124,13 @@ async fn publish_project_link(
 }
 
 async fn get_project_link(Path(id): Path<String>) -> ApiResult {
-    let Some(creds) = crate::config::load_credentials().await? else {
+    let Some(creds) = account::credentials::load_credentials().await? else {
         return Ok(Json(json!({ "signedIn": false, "sharedProject": null })));
     };
-    match crate::client::find_published_project(&creds, &id).await {
+    match account::openresearch::find_published_project(&creds, &id).await {
         Err(error)
             if error
-                .downcast_ref::<crate::client::Unauthorized>()
+                .downcast_ref::<account::openresearch::Unauthorized>()
                 .is_some() =>
         {
             Ok(Json(json!({ "signedIn": false, "sharedProject": null })))
@@ -3136,12 +3142,14 @@ async fn get_project_link(Path(id): Path<String>) -> ApiResult {
 }
 
 async fn get_published_project(Path(slug): Path<String>) -> ApiResult {
-    let slug =
-        crate::client::published_project_slug(&slug).ok_or_else(|| not_found("project link"))?;
-    let project =
-        crate::client::get_public_project(&crate::config::openresearch_api_url().await, slug)
-            .await
-            .map_err(bad_request)?;
+    let slug = account::openresearch::published_project_slug(&slug)
+        .ok_or_else(|| not_found("project link"))?;
+    let project = account::openresearch::get_public_project(
+        &account::credentials::openresearch_api_url().await,
+        slug,
+    )
+    .await
+    .map_err(bad_request)?;
     Ok(Json(json!({ "sharedProject": project })))
 }
 
@@ -3285,7 +3293,7 @@ async fn import_shared_project(
             None,
         ),
         (None, Some(shared)) => {
-            let slug = crate::client::published_project_slug(&shared)
+            let slug = account::openresearch::published_project_slug(&shared)
                 .ok_or_else(|| bad_request("That is not an OpenResearch project link."))?
                 .to_owned();
             let download = local::git::TemporaryDirectory::new("orx-import")?;
@@ -3337,8 +3345,8 @@ async fn import_shared_project(
         phase,
         move |progress| async move {
             if let Some(slug) = &slug {
-                crate::client::download_public_project(
-                    &crate::config::openresearch_api_url().await,
+                account::openresearch::download_public_project(
+                    &account::credentials::openresearch_api_url().await,
                     slug,
                     &file,
                     |received, total| progress.bytes(received, total),
@@ -3616,7 +3624,7 @@ async fn delete_project_inner(state: AppState, id: String, query: DeleteProjectQ
     .map_err(|error| anyhow!("project row deletion task failed: {error}"))??;
     drop(swarm_dispatch);
     for (started_at, members) in ending_swarms {
-        crate::telemetry::capture_swarm_ended(
+        account::telemetry::capture_swarm_ended(
             "deleted",
             system::now_ms().saturating_sub(started_at),
             members,
@@ -3962,7 +3970,7 @@ pub(crate) async fn launch_settings(
             (LaunchSettings::from([("address".into(), address)]), set)
         }
         "openresearch" => {
-            let credentials = crate::config::load_credentials().await?;
+            let credentials = account::credentials::load_credentials().await?;
             let set = credentials.is_some();
             let (url, token) = credentials
                 .map(|credentials| {
@@ -5848,7 +5856,7 @@ fn spawn_background_tasks(check_updates: bool) {
     tokio::spawn(async {
         loop {
             tokio::time::sleep(Duration::from_secs(60)).await;
-            crate::telemetry::retry_outbox();
+            account::telemetry::retry_outbox();
         }
     });
 }
@@ -6926,14 +6934,14 @@ async fn set_git_settings(Json(req): Json<SetGitSettingsReq>) -> ApiResult {
 }
 
 fn telemetry_settings_json() -> Value {
-    let preference_enabled = crate::telemetry::preference_enabled();
-    match crate::telemetry::effective_disabled_reason() {
+    let preference_enabled = account::telemetry::preference_enabled();
+    match account::telemetry::effective_disabled_reason() {
         None => {
             json!({ "enabled": true, "preferenceEnabled": preference_enabled, "locked": false, "reason": null })
         }
         Some(r) => {
             let reason = r.as_str();
-            let locked = !matches!(r, crate::telemetry::DisabledReason::Persisted);
+            let locked = !matches!(r, account::telemetry::DisabledReason::Persisted);
             json!({ "enabled": false, "preferenceEnabled": preference_enabled, "locked": locked, "reason": reason })
         }
     }
@@ -6983,52 +6991,52 @@ async fn record_ui_event(Json(req): Json<UiEventReq>) -> ApiResult {
     match req.name.as_str() {
         "demo_welcome_choice" => {
             if let Some(choice) = req.choice.as_deref() {
-                crate::telemetry::capture_demo_welcome_choice(choice);
+                account::telemetry::capture_demo_welcome_choice(choice);
             }
         }
         "onboarding_step_viewed" => {
             if let Some(step) = req.step.as_deref() {
-                crate::telemetry::capture_onboarding_step_viewed(step);
+                account::telemetry::capture_onboarding_step_viewed(step);
             }
         }
         "demo_experiment_started" => {
             if let (Some(kind), Some(experiment)) = (req.kind.as_deref(), req.experiment.as_deref())
             {
-                crate::telemetry::capture_demo_experiment_started(kind, experiment);
+                account::telemetry::capture_demo_experiment_started(kind, experiment);
             }
         }
         "project_starter_clicked" => {
             if let Some(slot) = req.slot {
-                crate::telemetry::capture_project_starter_clicked(slot);
+                account::telemetry::capture_project_starter_clicked(slot);
             }
         }
         "first_action" => {
             if let (Some(surface), Some(action)) = (req.surface.as_deref(), req.action.as_deref()) {
-                crate::telemetry::capture_first_action(surface, action);
+                account::telemetry::capture_first_action(surface, action);
             }
         }
         "model_callout" => {
             if let (Some(kind), Some(action), Some(model), Some(harness)) =
                 (&req.kind, &req.action, &req.model, &req.harness)
             {
-                crate::telemetry::capture_model_callout(kind, action, model, harness);
+                account::telemetry::capture_model_callout(kind, action, model, harness);
             }
         }
         "model_picked" => {
             if let (Some(section), Some(model), Some(harness), Some(new), Some(free)) =
                 (&req.section, &req.model, &req.harness, req.new, req.free)
             {
-                crate::telemetry::capture_model_picked(section, model, harness, new, free);
+                account::telemetry::capture_model_picked(section, model, harness, new, free);
             }
         }
         "announcement" => {
             if let (Some(id), Some(action)) = (&req.announcement, &req.action) {
-                crate::telemetry::capture_announcement(id, action);
+                account::telemetry::capture_announcement(id, action);
             }
         }
         "pane_opened" => {
             if let Some(pane) = req.pane.as_deref() {
-                crate::telemetry::capture_pane_opened(pane);
+                account::telemetry::capture_pane_opened(pane);
             }
         }
         _ => return Ok(Json(json!({ "ok": false }))),
@@ -7043,9 +7051,9 @@ struct SetTelemetryReq {
 
 async fn set_telemetry_settings(Json(req): Json<SetTelemetryReq>) -> ApiResult {
     let enabled = req.enabled;
-    crate::telemetry::record_consent(enabled).await;
+    account::telemetry::record_consent(enabled).await;
     tokio::task::spawn_blocking(move || {
-        crate::telemetry::set_persisted_disabled(!enabled)
+        account::telemetry::set_persisted_disabled(!enabled)
             .map_err(|e| ApiError::from(anyhow!("could not save telemetry setting: {e}")))?;
         Ok(Json(telemetry_settings_json()))
     })
@@ -7093,7 +7101,7 @@ async fn set_dashboard_locale(Json(SetLocaleReq { locale }): Json<SetLocaleReq>)
     tokio::task::spawn_blocking(move || {
         system::settings::set_dashboard_locale(&locale)
             .map_err(|e| ApiError::from(anyhow!("could not save the dashboard locale: {e}")))?;
-        crate::telemetry::capture("dashboard_locale", json!({}));
+        account::telemetry::capture("dashboard_locale", json!({}));
         Ok(Json(json!({ "locale": locale })))
     })
     .await
@@ -7107,7 +7115,7 @@ async fn update_status() -> ApiResult {
 }
 
 async fn update_notes() -> ApiResult {
-    Ok(Json(json!(updates::fetch_build_notes().await?)))
+    Ok(Json(json!(account::updates::fetch_build_notes().await?)))
 }
 
 #[derive(Deserialize)]
@@ -7157,7 +7165,7 @@ async fn set_update_channel(Json(req): Json<SetUpdateChannelReq>) -> ApiResult {
                 "An update is in progress. Try again when it finishes.".into(),
             )
         })?;
-        if req.channel != crate::updates::update_channel() {
+        if req.channel != account::updates::update_channel() {
             if updates::channel_change_blocked_by_installed() {
                 return Err(ApiError(
                     StatusCode::CONFLICT,
@@ -8373,9 +8381,9 @@ pub(crate) async fn alphaxiv_login(headers: HeaderMap, ws: WebSocketUpgrade) -> 
 }
 
 fn alphaxiv_error(error: system::error::Error) -> ApiError {
-    let status = if error.is::<crate::alphaxiv::NotConnected>() {
+    let status = if error.is::<account::alphaxiv::NotConnected>() {
         StatusCode::UNAUTHORIZED
-    } else if let Some(failure) = error.downcast_ref::<crate::alphaxiv::HttpFailure>() {
+    } else if let Some(failure) = error.downcast_ref::<account::alphaxiv::HttpFailure>() {
         failure.status
     } else {
         StatusCode::BAD_GATEWAY
@@ -8384,14 +8392,14 @@ fn alphaxiv_error(error: system::error::Error) -> ApiError {
 }
 
 async fn alphaxiv_me() -> ApiResult {
-    crate::alphaxiv::me()
+    account::alphaxiv::me()
         .await
         .map(Json)
         .map_err(alphaxiv_error)
 }
 
 pub(crate) async fn alphaxiv_folders() -> ApiResult {
-    crate::alphaxiv::folders()
+    account::alphaxiv::folders()
         .await
         .map(Json)
         .map_err(alphaxiv_error)
@@ -8405,7 +8413,7 @@ pub(crate) struct AlphaXivPapersQuery {
 }
 
 pub(crate) async fn alphaxiv_papers(Query(query): Query<AlphaXivPapersQuery>) -> ApiResult {
-    crate::alphaxiv::papers(
+    account::alphaxiv::papers(
         query.folder.as_deref(),
         query.cursor.as_deref(),
         query.search.as_deref(),
@@ -8733,7 +8741,7 @@ async fn local_runtime() -> Json<Value> {
     Json(json!({
         "kind": "local",
         "version": env!("CARGO_PKG_VERSION"),
-        "buildChannel": crate::telemetry::build_channel(),
+        "buildChannel": account::telemetry::build_channel(),
     }))
 }
 
@@ -11460,9 +11468,9 @@ async fn submit_chat_message(
         (json!({ "ok": true, "turn": result }), capture)
     };
     if capture_message {
-        crate::telemetry::capture_chat_message_sent(&harness);
+        account::telemetry::capture_chat_message_sent(&harness);
         for skill in slash_skills {
-            crate::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
+            account::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
         }
     }
     Ok(Json(response))
@@ -11567,9 +11575,9 @@ async fn fork_chat_turn(
         .map_err(bad_request)?;
     if started {
         if let Some((harness, skills)) = invocation {
-            crate::telemetry::capture_chat_message_sent(&harness);
+            account::telemetry::capture_chat_message_sent(&harness);
             for skill in skills {
-                crate::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
+                account::telemetry::capture_skill_invoked(skill, "slash", Some(&harness));
             }
         }
     }

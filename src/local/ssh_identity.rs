@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use std::process::Stdio;
 use std::time::Duration;
 
-use crate::client::{list_ssh_keys, SshKey};
-use crate::config::Credentials;
+use account::credentials::Credentials;
+use account::openresearch::{list_ssh_keys, SshKey};
 
 pub fn fingerprint(line: &str) -> Option<String> {
     let mut parts = line.split_whitespace();

@@ -1,6 +1,6 @@
-use super::*;
-use serde_json::Value;
-use system::settings::InitialSnapshot;
+use account::telemetry::*;
+use serde_json::{json, Value};
+use system::settings::{load_settings, mutate_settings, InitialSnapshot, Settings};
 
 pub(crate) const IDS: [&str; 5] = ["claude-code", "codex", "opencode", "cursor", "antigravity"];
 

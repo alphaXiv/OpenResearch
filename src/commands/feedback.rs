@@ -34,7 +34,7 @@ struct Context {
 }
 
 pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
-    if let Some(reason) = crate::telemetry::effective_disabled_reason() {
+    if let Some(reason) = account::telemetry::effective_disabled_reason() {
         println!(
             "Feedback not sent: analytics are off ({}).",
             reason.as_str()
@@ -67,12 +67,15 @@ pub async fn run(args: crate::FeedbackArgs) -> Result<()> {
                 .filter(|version| !version.is_empty()),
             os: std::env::consts::OS,
             arch: std::env::consts::ARCH,
-            build_channel: crate::telemetry::build_channel(),
-            install_id: crate::telemetry::install_id(),
+            build_channel: account::telemetry::build_channel(),
+            install_id: account::telemetry::install_id(),
         },
     };
-    let creds = crate::config::load_credentials().await.ok().flatten();
-    crate::client::submit_feedback(creds.as_ref(), &feedback).await?;
+    let creds = account::credentials::load_credentials()
+        .await
+        .ok()
+        .flatten();
+    account::openresearch::submit_feedback(creds.as_ref(), &feedback).await?;
     println!("Feedback submitted.");
     Ok(())
 }

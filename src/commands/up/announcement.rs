@@ -7,7 +7,7 @@ use serde_json::json;
 use super::model_feed::{known_item, Day};
 use super::public_feed::PublicFeed;
 use super::{bad_request, ApiResult};
-use crate::telemetry::{bounded_label, LABEL_CHARS};
+use account::telemetry::{bounded_label, LABEL_CHARS};
 use store::Store;
 
 pub(super) static FEED: PublicFeed = PublicFeed {

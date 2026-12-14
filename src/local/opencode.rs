@@ -217,7 +217,7 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
         .to_string_lossy()
         .into_owned();
     let paper_line = project.paper_id.as_deref().map_or(String::new(), |p| {
-        let source = if crate::client::is_arxiv_id(crate::client::versionless_id(p)) {
+        let source = if account::papers::is_arxiv_id(account::papers::versionless_id(p)) {
             format!("arXiv {p} (https://arxiv.org/abs/{p})")
         } else {
             format!("{p} ({})", crate::commands::paper::alphaxiv_paper_url(p))
@@ -566,7 +566,7 @@ async fn spawn_agent(
         model: model.map(str::to_string),
         config,
         native_store,
-        alphaxiv_signed_in: crate::alphaxiv::signed_in(),
+        alphaxiv_signed_in: account::alphaxiv::signed_in(),
         skills,
         database: database.path().to_path_buf(),
         binary,
@@ -1248,7 +1248,7 @@ impl AgentHost {
                 agent.last_used = std::time::Instant::now();
                 let resident = &agent.resident;
                 if resident.project_id == project.id
-                    && resident.alphaxiv_signed_in == crate::alphaxiv::signed_in()
+                    && resident.alphaxiv_signed_in == account::alphaxiv::signed_in()
                     && !crate::local::user_skills::changed(resident.skills, skills)
                     && resident.native_store == native_store
                     && resident.binary == binary

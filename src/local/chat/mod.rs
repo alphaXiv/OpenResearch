@@ -4864,7 +4864,7 @@ impl ChatHost {
             .remove(session_id);
         drop(_mutation);
         self.emit_queued(session_id);
-        crate::telemetry::capture(
+        account::telemetry::capture(
             "chat_recovery_action",
             json!({
                 "harness": harness,
@@ -5360,7 +5360,7 @@ impl ChatHost {
                         .map(|session| session.harness)
                         .unwrap_or_else(|| "unknown".into());
                     if item.dispatch_attempts == 1 {
-                        crate::telemetry::capture(
+                        account::telemetry::capture(
                             "chat_retry_started",
                             json!({
                                 "harness": &harness,
@@ -5378,7 +5378,7 @@ impl ChatHost {
                     item.next_retry_at =
                         retry_delay.map(|delay| now_ms() + delay.as_millis() as i64);
                     if retry_delay.is_none() {
-                        crate::telemetry::capture(
+                        account::telemetry::capture(
                             "chat_retry_exhausted",
                             json!({
                                 "harness": &harness,
@@ -5882,7 +5882,7 @@ impl ChatHost {
                 session.reasoning_level = settings.reasoning_level.clone();
                 self.emit("chat.message", message_json(&assistant, session_id));
                 self.emit_busy(session_id, true, Self::delegator(&store, session_id));
-                crate::telemetry::capture(
+                account::telemetry::capture(
                     "chat_recovery_action",
                     json!({
                         "harness": session.harness,
@@ -6004,7 +6004,7 @@ impl ChatHost {
                         existing: true,
                     });
                 }
-                crate::telemetry::capture(
+                account::telemetry::capture(
                     "chat_recovery_action",
                     json!({
                         "harness": session.harness,
@@ -6940,7 +6940,7 @@ impl ChatHost {
             pending.finish();
         }
         if starts_session {
-            crate::telemetry::capture_chat_session_started(&session.harness);
+            account::telemetry::capture_chat_session_started(&session.harness);
         }
         if let Some(user_msg) = user_msg.as_ref() {
             self.emit("chat.message", message_json(user_msg, &session.id));
@@ -7119,7 +7119,7 @@ impl ChatHost {
                             .map(|reset_at| (reset_at, failed_at));
                     }
                     if let Some(properties) = ctx.exhausted_retry_properties(&retry_owner, &kind) {
-                        crate::telemetry::capture("chat_retry_exhausted", properties);
+                        account::telemetry::capture("chat_retry_exhausted", properties);
                     }
                 }
                 changed
@@ -7133,7 +7133,7 @@ impl ChatHost {
                 let _ = Store::open()
                     .and_then(|store| store.finalize_turn_usage(&ctx.turn_id, usage_outcome));
             }
-            crate::telemetry::retry_outbox();
+            account::telemetry::retry_outbox();
             ctx.assistant.completed_at = Some(now_ms());
             let _ = ctx.flush();
             if let Some(path) = ctx.target_event_path.as_ref() {
@@ -7573,7 +7573,7 @@ impl ChatHost {
                         if cancel { "cancelled" } else { "failed" },
                     )
                 });
-                crate::telemetry::retry_outbox();
+                account::telemetry::retry_outbox();
                 let mut message = reconcile_target_file(&session_id, &active.message_id);
                 if let Some(reconcile) = interrupted_items {
                     message =
@@ -8351,7 +8351,7 @@ impl ChatHost {
                 let member_ids: Vec<String> = members.iter().map(|m| m.id.clone()).collect();
                 store.update_swarm_status(&fresh_swarm.id, "stopped", Some("Swarm deleted."))?;
                 if matches!(fresh_swarm.status.as_str(), "running" | "paused") {
-                    crate::telemetry::capture_swarm_ended(
+                    account::telemetry::capture_swarm_ended(
                         "deleted",
                         system::now_ms().saturating_sub(fresh_swarm.started_at),
                         members.len(),
@@ -9279,7 +9279,7 @@ impl TurnCtx {
     ) {
         if self.durable && !self.retry_started_emitted {
             self.retry_started_emitted = true;
-            crate::telemetry::capture(
+            account::telemetry::capture(
                 "chat_retry_started",
                 json!({
                     "harness": self.harness,

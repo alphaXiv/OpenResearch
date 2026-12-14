@@ -1,9 +1,9 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use crate::client::SandboxTarget;
 use crate::engine::{estimate, monitor, view};
 use crate::local::spend::cost;
+use account::openresearch::SandboxTarget;
 use store::{Per, Quote, Store};
 use system::error::{anyhow, Result};
 
@@ -136,7 +136,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
         "hf" => hf::hardware_price(&hf::endpoint(), flavor()?).await?,
         "modal" => modal::hourly_price(&modal::resolve_flavor(flavor()?)).await?,
         "openresearch" => {
-            let creds = crate::config::load_credentials()
+            let creds = account::credentials::load_credentials()
                 .await?
                 .ok_or_else(|| anyhow!("OpenResearch requires `orx login`."))?;
             let target = openresearch::parse_flavor(
@@ -151,7 +151,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                     disk_gb,
                     provider,
                 } => {
-                    let offers = crate::client::list_catalog(&creds).await?.offers;
+                    let offers = account::openresearch::list_catalog(&creds).await?.offers;
                     let cheapest = offers
                         .iter()
                         .filter(|offer| {
@@ -180,7 +180,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                 SandboxTarget::NewCpu {
                     cpu_flavor,
                     vcpu_count,
-                } => crate::client::list_cpu_catalog(&creds)
+                } => account::openresearch::list_cpu_catalog(&creds)
                     .await?
                     .offers
                     .into_iter()

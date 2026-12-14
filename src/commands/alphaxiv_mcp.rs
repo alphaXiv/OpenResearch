@@ -1,7 +1,5 @@
-use std::sync::OnceLock;
 use std::time::Duration;
 
-use futures::TryStreamExt;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
@@ -79,7 +77,7 @@ fn listing_is_complete(reply: &Value) -> bool {
     let Some(tools) = reply.pointer("/result/tools").and_then(Value::as_array) else {
         return false;
     };
-    !crate::alphaxiv::signed_in()
+    !account::alphaxiv::signed_in()
         || tools
             .iter()
             .any(|tool| LIBRARY_READ_TOOLS.contains(&tool["name"].as_str().unwrap_or("")))
@@ -101,7 +99,7 @@ async fn handle(message: Value) -> Value {
         }),
         Some("ping") => json!({}),
         Some(method @ ("tools/list" | "tools/call")) => {
-            let signed_in = crate::alphaxiv::signed_in();
+            let signed_in = account::alphaxiv::signed_in();
             let listing = method == "tools/list";
             let name = message["params"]["name"].as_str().unwrap_or("");
             if !listing && !allowed(name, signed_in) {
@@ -114,13 +112,13 @@ async fn handle(message: Value) -> Value {
             }
             let anonymous_ok = listing || RESEARCH_TOOLS.contains(&name);
             let attempt = async {
-                match forward(&message, signed_in).await {
+                match account::alphaxiv::forward_mcp(&message, signed_in).await {
                     Err(error)
                         if signed_in
                             && anonymous_ok
-                            && error.is::<crate::alphaxiv::NotConnected>() =>
+                            && error.is::<account::alphaxiv::NotConnected>() =>
                     {
-                        (false, forward(&message, false).await)
+                        (false, account::alphaxiv::forward_mcp(&message, false).await)
                     }
                     reply => (signed_in, reply),
                 }
@@ -141,9 +139,9 @@ async fn handle(message: Value) -> Value {
                     return reply;
                 }
                 Err(error) => {
-                    let error = match error.downcast_ref::<crate::alphaxiv::NotConnected>() {
-                        Some(crate::alphaxiv::NotConnected::SignedOut) => SIGNED_OUT.to_owned(),
-                        Some(crate::alphaxiv::NotConnected::ForwardedLapsed) => {
+                    let error = match error.downcast_ref::<account::alphaxiv::NotConnected>() {
+                        Some(account::alphaxiv::NotConnected::SignedOut) => SIGNED_OUT.to_owned(),
+                        Some(account::alphaxiv::NotConnected::ForwardedLapsed) => {
                             FORWARDED_LAPSED.to_owned()
                         }
                         None => format!("alphaXiv tools are unavailable: {error}"),
@@ -204,7 +202,7 @@ pub async fn print_tools(name: Option<String>) -> Result<()> {
         .ok_or_else(|| {
             if !allowed(&name, true) {
                 unknown_tool(&name)
-            } else if crate::alphaxiv::signed_in() {
+            } else if account::alphaxiv::signed_in() {
                 anyhow!("{FORWARDED_LAPSED}")
             } else {
                 anyhow!("{SIGNED_OUT}")
@@ -263,54 +261,4 @@ fn unknown_tool(name: &str) -> anyhow::Error {
 
 fn tool_error(id: Value, text: &str) -> Value {
     json!({"jsonrpc":"2.0", "id":id, "result":{"isError":true,"content":[{"type":"text","text":text}]}})
-}
-
-async fn forward(message: &Value, signed_in: bool) -> Result<Value> {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    let client = CLIENT.get_or_init(|| {
-        system::net::remote_client()
-            .connect_timeout(Duration::from_secs(5))
-            .build()
-            .expect("http client")
-    });
-    let request = |api: &str, path: &str| {
-        client
-            .post(format!("{api}{path}"))
-            .header("Accept", "application/json, text/event-stream")
-            .json(message)
-    };
-    let response = if signed_in {
-        crate::alphaxiv::send(|api| request(api, "/mcp/v1")).await?
-    } else {
-        request(&crate::config::alphaxiv_api_url(), "/mcp/v1/anonymous")
-            .send()
-            .await?
-            .error_for_status()?
-    };
-    if !response
-        .headers()
-        .get("content-type")
-        .and_then(|v| v.to_str().ok())
-        .is_some_and(|v| v.starts_with("text/event-stream"))
-    {
-        return Ok(response.json().await?);
-    }
-    let stream = response.bytes_stream().map_err(std::io::Error::other);
-    let mut lines = BufReader::new(tokio_util::io::StreamReader::new(stream)).lines();
-    let mut data = String::new();
-    while let Some(line) = lines.next_line().await? {
-        if line.is_empty() {
-            if !data.is_empty() {
-                let reply: Value = serde_json::from_str(&data)?;
-                if reply.get("id") == message.get("id") {
-                    return Ok(reply);
-                }
-                data.clear();
-            }
-        } else if let Some(value) = line.strip_prefix("data:") {
-            data.push_str(value.strip_prefix(' ').unwrap_or(value));
-            data.push('\n');
-        }
-    }
-    Err(anyhow!("alphaXiv closed the stream before replying."))
 }

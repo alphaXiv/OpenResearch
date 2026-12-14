@@ -1,6 +1,6 @@
-use crate::client::{create_ssh_key, list_ssh_keys};
-use crate::config::Credentials;
 use crate::local::ssh_identity::{self, fingerprint, key_comment};
+use account::credentials::Credentials;
+use account::openresearch::{create_ssh_key, list_ssh_keys};
 use system::error::{anyhow, Result};
 use system::output::print_table;
 
@@ -132,7 +132,7 @@ fn device_name(line: &str) -> String {
 }
 
 pub async fn add(path: Option<String>) -> Result<()> {
-    let creds = crate::error::require_credentials().await;
+    let creds = account::credentials::require_credentials().await;
     match path {
         Some(path) => add_with_creds(&creds, path).await,
         None => {
@@ -190,7 +190,7 @@ async fn add_with_creds(creds: &Credentials, path: String) -> Result<()> {
 
     let name = device_name(line);
     let key = create_ssh_key(creds, &name, line).await.map_err(|err| {
-        if err.is::<crate::client::Unauthorized>() {
+        if err.is::<account::openresearch::Unauthorized>() {
             anyhow!(
                 "The server wouldn't register a key with this token.\n  \
                  • It may predate `orx ssh-key add` — add the key to your OpenResearch account instead.\n  \
@@ -210,7 +210,7 @@ async fn add_with_creds(creds: &Credentials, path: String) -> Result<()> {
 }
 
 pub async fn list() -> Result<()> {
-    let creds = crate::error::require_credentials().await;
+    let creds = account::credentials::require_credentials().await;
     let keys = list_ssh_keys(&creds).await?.ssh_keys;
     if keys.is_empty() {
         println!("No SSH keys registered. Add this computer's key:");

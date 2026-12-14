@@ -704,7 +704,7 @@ pub async fn start_swarm(
         coordinator.notify();
     }
 
-    crate::telemetry::capture_swarm_started(
+    account::telemetry::capture_swarm_started(
         members.len() as u64,
         members.iter().map(|member| member.harness.as_str()),
         swarm.config.compute_backend.as_deref(),
@@ -1027,7 +1027,7 @@ pub async fn propose_swarm_setup(
         .upsert_open_card(session_id, &prompt_id, prompt)
         .await?;
     if !updated_existing {
-        crate::telemetry::capture_swarm_proposed(
+        account::telemetry::capture_swarm_proposed(
             normalized.agents.iter().map(|a| u64::from(a.count)).sum(),
             normalized
                 .agents
@@ -2300,7 +2300,7 @@ async fn control_swarm_inner(
                 "Swarm stopped by operator."
             });
             if store.end_swarm_and_dismiss_questions(swarm_id, next_status, msg)? {
-                crate::telemetry::capture_swarm_ended(
+                account::telemetry::capture_swarm_ended(
                     limit_reached.unwrap_or(if reason == Some(ARCHIVED_REASON) {
                         "archived"
                     } else {

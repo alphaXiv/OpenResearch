@@ -611,7 +611,7 @@ pub fn prepare_env(cmd: &mut tokio::process::Command, model: Option<&str>) -> Re
     merge_hosted(
         &mut config,
         &hosted,
-        crate::alphaxiv::user_id_on_disk().as_deref(),
+        account::alphaxiv::user_id_on_disk().as_deref(),
     )?;
     cmd.env("OPENCODE_CONFIG_CONTENT", serde_json::to_string(&config)?);
     Ok(())

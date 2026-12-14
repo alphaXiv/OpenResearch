@@ -1,4 +1,3 @@
-use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -7,7 +6,6 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
 use async_trait::async_trait;
 use serde::Serialize;
-use sha2::{Digest as _, Sha256};
 
 use crate::jobs::BackendDescriptor;
 use store::{LaunchSpec, Store, StoredRun};
@@ -37,14 +35,14 @@ impl SourceSnapshot {
         let nonce = uuid::Uuid::new_v4();
         let tar_tmp = dir.join(format!(".{nonce}.tar"));
         archive(repo, &revision, "tar", &tar_tmp)?;
-        let (digest, size) = digest_file(&tar_tmp)?;
+        let (digest, size) = system::digest_file(&tar_tmp)?;
         let path = dir.join(format!("{digest}.tar"));
         install_content_addressed(&tar_tmp, &path, &digest, size)?;
 
         let ray_package = if include_ray_package {
             let zip_tmp = dir.join(format!(".{nonce}.zip"));
             archive(repo, &revision, "zip", &zip_tmp)?;
-            let (zip_digest, zip_size) = digest_file(&zip_tmp)?;
+            let (zip_digest, zip_size) = system::digest_file(&zip_tmp)?;
             let zip_path = dir.join(format!("{zip_digest}.zip"));
             install_content_addressed(&zip_tmp, &zip_path, &zip_digest, zip_size)?;
             Some((zip_digest, zip_path))
@@ -99,7 +97,7 @@ impl SourceSnapshot {
             .source_size
             .or_else(|| std::fs::metadata(&path).ok().map(|m| m.len()))
             .unwrap_or(0);
-        let (actual_digest, actual_size) = digest_file(&path)?;
+        let (actual_digest, actual_size) = system::digest_file(&path)?;
         if actual_digest != digest || (size != 0 && actual_size != size) {
             return Err(anyhow!(
                 "Run {} source archive failed its digest check.",
@@ -161,22 +159,6 @@ fn prepare_snapshot_dir(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn digest_file(path: &Path) -> Result<(String, u64)> {
-    let mut file = std::fs::File::open(path)?;
-    let mut hasher = Sha256::new();
-    let mut size = 0u64;
-    let mut buf = [0u8; 128 * 1024];
-    loop {
-        let read = file.read(&mut buf)?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buf[..read]);
-        size += read as u64;
-    }
-    Ok((format!("{:x}", hasher.finalize()), size))
-}
-
 fn install_content_addressed(
     source: &Path,
     destination: &Path,
@@ -184,7 +166,7 @@ fn install_content_addressed(
     expected_size: u64,
 ) -> Result<()> {
     if destination.exists() {
-        let (digest, size) = digest_file(destination)?;
+        let (digest, size) = system::digest_file(destination)?;
         if digest == expected_digest && size == expected_size {
             std::fs::remove_file(source)?;
             restrict_snapshot_file(destination)?;
@@ -195,7 +177,7 @@ fn install_content_addressed(
     match std::fs::rename(source, destination) {
         Ok(()) => restrict_snapshot_file(destination),
         Err(_err) if destination.exists() => {
-            let (digest, size) = digest_file(destination)?;
+            let (digest, size) = system::digest_file(destination)?;
             std::fs::remove_file(source)?;
             if digest == expected_digest && size == expected_size {
                 restrict_snapshot_file(destination)
@@ -581,15 +563,15 @@ backend_adapter!(
         let Some(flavor) = args.flavor.as_deref() else {
             return Ok(not_ready("OpenResearch requires --flavor."));
         };
-        let Some(creds) = crate::config::load_credentials().await? else {
+        let Some(creds) = account::credentials::load_credentials().await? else {
             return Ok(not_ready("OpenResearch requires `orx login`."));
         };
-        if let crate::client::SandboxTarget::New { gpu, .. } =
+        if let account::openresearch::SandboxTarget::New { gpu, .. } =
             crate::jobs::openresearch::parse_flavor(flavor, 0, None)?
         {
             if let Ok(Ok(catalog)) = tokio::time::timeout(
                 std::time::Duration::from_secs(10),
-                crate::client::list_catalog(&creds),
+                account::openresearch::list_catalog(&creds),
             )
             .await
             {
@@ -824,7 +806,7 @@ where
     let identity = args.invocation_identity()?;
     let report = (backend_id != "openresearch")
         .then(|| {
-            crate::telemetry::pending_event_payload(
+            account::telemetry::pending_event_payload(
                 "experiment_finished",
                 run_attribution(
                     identity.as_ref(),

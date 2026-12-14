@@ -1659,7 +1659,7 @@ pub(super) enum SshReadiness {
 
 pub(super) async fn openresearch_ssh_readiness() -> SshReadiness {
     use crate::local::ssh_identity::KeyStatus;
-    let Ok(Some(creds)) = crate::config::load_credentials().await else {
+    let Ok(Some(creds)) = account::credentials::load_credentials().await else {
         return SshReadiness::NoUsableKey;
     };
     match crate::local::ssh_identity::check(&creds).await {
@@ -1707,7 +1707,7 @@ pub(super) fn compute_settings_json(ssh: SshReadiness) -> Value {
         crate::jobs::ray::AddressSource::RayEnv => "RAY_DASHBOARD_URL",
         crate::jobs::ray::AddressSource::Default => "Default localhost:8265",
     };
-    let or_logged_in = crate::config::credentials_present().unwrap_or(false);
+    let or_logged_in = account::credentials::credentials_present().unwrap_or(false);
 
     let source_label = |s: &crate::jobs::huggingface::TokenSource| match s {
         crate::jobs::huggingface::TokenSource::Env => "HF_TOKEN env var",
@@ -1918,7 +1918,7 @@ pub(super) async fn local_machine_settings() -> ApiResult {
 }
 
 pub(super) async fn openresearch_settings() -> ApiResult {
-    let Some(creds) = crate::config::load_credentials().await? else {
+    let Some(creds) = account::credentials::load_credentials().await? else {
         return Ok(Json(json!({
             "loggedIn": false,
             "apiUrl": null,
@@ -1929,7 +1929,7 @@ pub(super) async fn openresearch_settings() -> ApiResult {
         })));
     };
     let mut error: Option<String> = None;
-    let orgs = match crate::client::list_orgs(&creds).await {
+    let orgs = match account::openresearch::list_orgs(&creds).await {
         Ok(o) => Some(o.orgs),
         Err(e) => {
             error = Some(e.to_string());
@@ -1982,7 +1982,7 @@ pub(super) async fn openresearch_settings() -> ApiResult {
 }
 
 pub(super) async fn add_openresearch_ssh_key() -> ApiResult {
-    let creds = crate::config::load_credentials()
+    let creds = account::credentials::load_credentials()
         .await?
         .ok_or_else(|| bad_request("Sign in to OpenResearch first."))?;
     crate::commands::ssh_key::ensure_default_registered(&creds).await?;
@@ -1990,30 +1990,30 @@ pub(super) async fn add_openresearch_ssh_key() -> ApiResult {
 }
 
 pub(crate) async fn openresearch_account() -> ApiResult {
-    account_response(crate::config::load_credentials().await?).await
+    account_response(account::credentials::load_credentials().await?).await
 }
 
-async fn account_response(creds: Option<crate::config::Credentials>) -> ApiResult {
+async fn account_response(creds: Option<account::credentials::Credentials>) -> ApiResult {
     let Some(creds) = creds else {
         return Ok(Json(
             json!({ "loggedIn": false, "apiUrl": null, "user": null }),
         ));
     };
-    match crate::client::current_user(&creds).await {
+    match account::openresearch::current_user(&creds).await {
         Ok(response) => Ok(Json(
             json!({ "loggedIn": true, "apiUrl": creds.api_url, "user": response.user }),
         )),
-        Err(error) if error.is::<crate::client::Unauthorized>() => Ok(Json(
+        Err(error) if error.is::<account::openresearch::Unauthorized>() => Ok(Json(
             json!({ "loggedIn": false, "apiUrl": null, "user": null }),
         )),
         Err(error) => {
-            let kind = if error.is::<crate::client::ApiTransportError>() {
+            let kind = if error.is::<account::openresearch::ApiTransportError>() {
                 "offline"
             } else {
                 "server"
             };
             let status = error
-                .downcast_ref::<crate::client::ApiResponseError>()
+                .downcast_ref::<account::openresearch::ApiResponseError>()
                 .map(|e| e.0);
             Ok(Json(
                 json!({ "failure": { "kind": kind, "apiUrl": creds.api_url, "status": status } }),
@@ -2023,8 +2023,8 @@ async fn account_response(creds: Option<crate::config::Credentials>) -> ApiResul
 }
 
 pub(crate) async fn openresearch_logout() -> ApiResult {
-    crate::config::clear_credentials().await?;
-    crate::alphaxiv::sign_out().await?;
+    account::credentials::clear_credentials().await?;
+    account::alphaxiv::sign_out().await?;
     Ok(Json(json!({ "ok": true })))
 }
 

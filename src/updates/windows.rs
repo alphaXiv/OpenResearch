@@ -19,19 +19,19 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use super::LatestRelease;
+use account::updates::LatestRelease;
 use system::error::{anyhow, Result};
 
 pub(crate) async fn fetch_manifest(
     timeout: std::time::Duration,
-) -> Result<Option<super::SingleAssetManifest>> {
-    Ok(super::fetch_canary_manifest(timeout)
+) -> Result<Option<account::updates::SingleAssetManifest>> {
+    Ok(account::updates::fetch_canary_manifest(timeout)
         .await?
         .and_then(|mut manifest| {
             manifest
                 .assets
                 .remove("windows")
-                .map(|asset| super::SingleAssetManifest {
+                .map(|asset| account::updates::SingleAssetManifest {
                     version: manifest.version,
                     tag: manifest.tag,
                     asset: asset.asset,
@@ -130,7 +130,7 @@ pub(crate) fn stage_binary(
     release: &LatestRelease,
     bytes: &[u8],
 ) -> Result<PathBuf> {
-    if crate::telemetry::build_channel() != "production" {
+    if account::telemetry::build_channel() != "production" {
         return Err(anyhow!("This OpenResearch app is not an official build."));
     }
     stage(installed, release, |scratch| {

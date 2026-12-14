@@ -1,5 +1,5 @@
-use crate::client::list_orgs;
-use crate::error::require_credentials;
+use account::credentials::require_credentials;
+use account::openresearch::list_orgs;
 use system::error::Result;
 use system::output::print_table;
 

@@ -120,7 +120,7 @@ A run on an OpenResearch box rents a machine through openresearch.sh for that ru
 3. `orx-host wrap` activates the rental, starting billing, before it starts the payload, then heartbeats on its own; the service expires a rental whose heartbeats stop.
 4. After the payload exits, the wrapper waits a bounded grace for the laptop to keep the log and final notices, then releases the rental. The lease reserves that grace beyond the run's time limit, up to the service's maximum, so a run near the maximum has less time to be collected.
 
-The rules around it (`crates/orx-host/src/rental.rs`, `src/engine/adapters/openresearch.rs`, `src/jobs/rental.rs`):
+The rules around it (`crates/orx-host/src/rental.rs`, `src/engine/adapters/openresearch.rs`, `crates/account/src/rental.rs`):
 
 - **An uncertain start is never repeated;** the engine inspects the run's intent on the box instead.
 - **Cancel and Abandon release the rental** from the laptop too, so stopping billing never waits on the box. A successful release is stop proof.
