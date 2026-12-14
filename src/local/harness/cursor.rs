@@ -17,15 +17,18 @@ use super::options::{
 };
 use super::prepare_env;
 use super::{
-    Harness, OneShot, OneShotQuality, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
-    TURN_WATCHDOG,
+    Adoption, CompactOutcome, Harness, OneShot, OneShotQuality, OneShotReply, ResumeAction,
+    TurnFailure, TurnOutcome, TurnResult, TURN_WATCHDOG,
 };
-use crate::local::chat::{set_chat_session_env, ResumeCtx, TurnCtx};
+use crate::keep::KeptHandle;
 use crate::local::harness::api::{
-    find_part_mut, DeliveryState, PromptAnswer, WirePart, WirePrompt, WireToolState,
+    find_part_mut, Agent, AgentCaps, AgentSpec, CompactInput, DeliveryState, EndReason,
+    InterruptOutcome, MessagePhase, PromptAnswer, SessionEvents, SessionRef, TokenCounts,
+    TurnInput, TurnSink, UsageSample, WirePart, WirePrompt, WireToolState,
 };
 use crate::local::native_store::{self, NativeStore};
-use crate::local::opencode::{ensure_playbook, PLAYBOOK_REL};
+use crate::local::opencode::PLAYBOOK_REL;
+use std::sync::Arc;
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -131,78 +134,39 @@ impl Cursor {
     }
 }
 
+static SPEC: AgentSpec = AgentSpec {
+    id: "cursor",
+    name: "Cursor",
+    caps: AgentCaps {
+        steering: false,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: false,
+        forks_at_message: false,
+    },
+};
+
 #[async_trait]
-impl Harness for Cursor {
-    fn id(&self) -> &'static str {
-        "cursor"
+impl Agent for Cursor {
+    fn spec(&self) -> &AgentSpec {
+        &SPEC
     }
 
-    fn name(&self) -> &'static str {
-        "Cursor"
+    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo> {
+        self.detect_at(snapshot).await
     }
 
-    fn supports_chat(&self) -> bool {
-        true
-    }
-
-    fn supports_resume(&self) -> bool {
-        true
-    }
-
-    async fn adopt(
-        &self,
-        _chat: &std::sync::Arc<crate::local::chat::ChatHost>,
-        adoption: super::Adoption,
-    ) -> Result<()> {
-        if adoption.resume_at.is_none() || adoption.state["per_turn"] != true {
-            return Err(anyhow!("Cursor child has no turn checkpoint"));
-        }
-        Ok(())
-    }
-
-    fn supports_compaction(&self) -> bool {
-        true
-    }
-
-    async fn detect(&self) -> Option<HarnessInfo> {
-        self.detect_at(false).await
-    }
-
-    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
-        self.detect_at(true).await
-    }
-
-    async fn run_turn(&self, ctx: &mut TurnCtx) -> TurnResult {
-        run_turn(ctx)
+    async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
+        let mut ctx = Turn { input, sink };
+        run_turn(&mut ctx)
             .await
             .map(|()| TurnOutcome::Completed)
-            .map_err(|error| TurnFailure::adapter(error, ctx.delivery_state()))
+            .map_err(|error| TurnFailure::adapter(error, ctx.sink.delivery()))
     }
 
-    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
-        let bin = find_cursor().ok_or_else(|| anyhow!("{} is not installed", self.name()))?;
-        cursor_one_shot(&bin, request).await
-    }
-
-    fn options(&self) -> HarnessOptions {
-        HarnessOptions::none().with_permission_choices(
-            vec![
-                OptionChoice::described("ask", "Ask", "Answer questions without changing files"),
-                OptionChoice::described("auto", "Auto", "Allow commands unless explicitly denied"),
-                OptionChoice::described(
-                    "full-access",
-                    "Full access",
-                    "Allow commands and disable the sandbox",
-                ),
-            ],
-            "auto",
-            PlanActivation::Command,
-        )
-    }
-
-    async fn resume_from_prompt(
+    async fn answer(
         &self,
-        _ctx: &ResumeCtx,
+        _session: &SessionRef,
         prompt: &WirePrompt,
         answer: &PromptAnswer,
     ) -> Result<ResumeAction> {
@@ -227,6 +191,93 @@ impl Harness for Cursor {
             mode: None,
             plan_mode: Some(plan_mode),
         })
+    }
+
+    async fn interrupt(&self, _session_id: &str, _steers: &[String]) -> InterruptOutcome {
+        InterruptOutcome::default()
+    }
+
+    async fn adopt(&self, adoption: Adoption, _events: Arc<dyn SessionEvents>) -> Result<()> {
+        if adoption.resume_at.is_none() || adoption.state["per_turn"] != true {
+            return Err(anyhow!("Cursor child has no turn checkpoint"));
+        }
+        Ok(())
+    }
+
+    async fn compact(
+        &self,
+        _input: CompactInput,
+        _events: Arc<dyn SessionEvents>,
+    ) -> Result<CompactOutcome> {
+        Ok(CompactOutcome::Fallback)
+    }
+
+    async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
+        if !tools {
+            return Err(anyhow!("{} cannot run a request without tools", SPEC.name));
+        }
+        let bin = find_cursor().ok_or_else(|| anyhow!("{} is not installed", SPEC.name))?;
+        let text = cursor_one_shot(&bin, request).await?;
+        Ok(OneShotReply { text, usage: None })
+    }
+
+    async fn end_session(&self, _session_id: &str, _why: EndReason) {}
+
+    async fn shutdown(&self) {}
+}
+
+#[async_trait]
+impl Harness for Cursor {
+    fn id(&self) -> &'static str {
+        SPEC.id
+    }
+
+    fn name(&self) -> &'static str {
+        SPEC.name
+    }
+
+    fn supports_chat(&self) -> bool {
+        true
+    }
+
+    fn agent(&self) -> Option<&dyn Agent> {
+        Some(self)
+    }
+
+    fn supports_resume(&self) -> bool {
+        SPEC.caps.resume
+    }
+
+    fn supports_compaction(&self) -> bool {
+        SPEC.caps.compaction
+    }
+
+    async fn detect(&self) -> Option<HarnessInfo> {
+        Agent::detect(self, false).await
+    }
+
+    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
+        Agent::detect(self, true).await
+    }
+
+    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
+        Ok(Agent::one_shot(self, request, true).await?.text)
+    }
+
+    fn options(&self) -> HarnessOptions {
+        HarnessOptions::none().with_permission_choices(
+            vec![
+                OptionChoice::described("ask", "Ask", "Answer questions without changing files"),
+                OptionChoice::described("auto", "Auto", "Allow commands unless explicitly denied"),
+                OptionChoice::described(
+                    "full-access",
+                    "Full access",
+                    "Allow commands and disable the sandbox",
+                ),
+            ],
+            "auto",
+            PlanActivation::Command,
+        )
     }
 
     fn config_home(&self) -> Option<PathBuf> {
@@ -652,7 +703,81 @@ fn first_turn_prompt(text: &str) -> String {
     )
 }
 
-async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
+struct Turn<'a> {
+    input: TurnInput,
+    sink: &'a mut dyn TurnSink,
+}
+
+impl std::ops::Deref for Turn<'_> {
+    type Target = TurnInput;
+
+    fn deref(&self) -> &TurnInput {
+        &self.input
+    }
+}
+
+impl Turn<'_> {
+    fn parts(&mut self) -> &mut Vec<WirePart> {
+        self.sink.parts()
+    }
+
+    fn flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &TurnState) -> Result<()> {
+        let state = serde_json::to_value(state)?;
+        self.sink.checkpoint(keeper, offset, &state)
+    }
+
+    fn maybe_flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &TurnState) {
+        match serde_json::to_value(state) {
+            Ok(state) => self.sink.maybe_checkpoint(keeper, offset, &state),
+            Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id),
+        }
+    }
+
+    fn upsert_part(&mut self, part: WirePart) {
+        self.sink.upsert(part);
+    }
+
+    fn append_part_text(&mut self, part_id: &str, delta: &str) {
+        self.sink.append(part_id, delta);
+    }
+
+    fn set_native_session_id(&mut self, native_id: &str) {
+        self.input.native_session_id = Some(native_id.to_string());
+        self.sink.native_session(Some(native_id));
+    }
+
+    fn record_usage(&mut self, model: Option<&str>, tokens: TokenCounts) {
+        let id = format!("cursor-result-{}", self.sink.usage_attempt());
+        self.sink.usage_sample(UsageSample {
+            id,
+            model: model.map(str::to_string),
+            provider: None,
+            tokens,
+            cost_usd: None,
+        });
+    }
+
+    fn mark_final_text_tail(&mut self) {
+        let parts = self.parts();
+        let tail = parts
+            .iter()
+            .rev()
+            .take_while(|part| matches!(part.kind.as_str(), "text" | "reasoning"))
+            .count();
+        let start = parts.len() - tail;
+        for (index, part) in parts.iter_mut().enumerate() {
+            if part.kind == "text" {
+                part.phase = Some(if index >= start {
+                    MessagePhase::FinalAnswer
+                } else {
+                    MessagePhase::Commentary
+                });
+            }
+        }
+    }
+}
+
+async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     let (mut child, mut state, mut offset) = if let Some(resume) = &ctx.resume {
         (
             crate::keep::attach(&resume.keep_id).await?,
@@ -665,13 +790,10 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
                 "cursor-agent not found on PATH — install Cursor CLI and run `agent login` first"
             )
         })?;
-        let project = ctx.project.clone();
-        let session_id = ctx.session_id.clone();
-        let skills_dir = Cursor.session_skills_dir();
-        let (repo, _playbook) =
-            tokio::task::spawn_blocking(move || ensure_playbook(&project, &session_id, skills_dir))
-                .await
-                .map_err(|e| anyhow!("playbook task failed: {e}"))??;
+        let (repo, _playbook) = ctx
+            .events
+            .playbook_file(Cursor.session_skills_dir())
+            .await?;
 
         let native_session = match ctx.native_session_id.clone() {
             Some(id) => tokio::task::spawn_blocking(move || native_store::cursor_session(&id))
@@ -694,7 +816,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
             .filter(|_| native_session.is_some());
         let mut prompt = ctx.text.clone();
         if ctx.native_session_id.is_some() && resume.is_none() {
-            if let Some(recovery) = super::native_recovery_context(ctx, "Cursor")? {
+            if let Some(recovery) = ctx.sink.recovery_context("Cursor")? {
                 prompt = format!("{recovery}\n\n{prompt}");
             }
         }
@@ -742,9 +864,9 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
             cmd.env("CURSOR_DATA_DIR", &cursor_home);
         }
         cmd.env("NO_COLOR", "1");
-        set_chat_session_env(&mut cmd, &ctx.session_id, "cursor", ctx.host.up_port())?;
+        ctx.events.prepare_command(&mut cmd)?;
 
-        ctx.persist_delivery(DeliveryState::Unknown)?;
+        ctx.sink.persist_delivery(DeliveryState::Unknown)?;
         let mut child = crate::keep::spawn(crate::keep::Keep {
             command: cmd.as_std(),
             io: crate::keep::Io::Pipes {
@@ -760,7 +882,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         })
         .await
         .inspect_err(|_| {
-            ctx.mark_delivery(DeliveryState::NotSent);
+            ctx.sink.mark_delivery(DeliveryState::NotSent);
         })?;
         let mut stdin = child
             .take_stdin()
@@ -786,7 +908,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
             biased;
             next = tokio::time::timeout(TURN_WATCHDOG, lines.next_line()) => next,
             _ = keeper.wait() => break,
-            _ = ctx.flush_due() => {
+            _ = ctx.sink.flush_due() => {
                 ctx.flush_at(&keeper, offset, &state)?;
                 continue;
             }
@@ -797,7 +919,7 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
                 let Ok(event) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
-                ctx.mark_delivery(DeliveryState::Accepted);
+                ctx.sink.mark_delivery(DeliveryState::Accepted);
                 let terminal = apply_event(ctx, &mut state, &event);
                 if let Some(sid) = state.native_session_id.as_deref() {
                     ctx.set_native_session_id(sid);
@@ -826,19 +948,19 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         return Err(anyhow!("{}", cursor_exit_detail(&status, log_path)));
     }
     if ctx.plan_mode {
-        if let Some(card) = plan_card(&ctx.assistant.parts, &ctx.assistant.id, state.turn_errored) {
+        let id = ctx.sink.message_id().to_string();
+        if let Some(card) = plan_card(ctx.parts(), &id, state.turn_errored) {
             ctx.upsert_part(card);
         }
     }
     if state.turn_errored {
         let message = ctx
-            .assistant
-            .parts
+            .parts()
             .iter()
             .rev()
             .find_map(|part| part.state.as_ref()?.error.clone())
             .unwrap_or_else(|| "Cursor reported a terminal turn error".into());
-        ctx.mark_terminal_failure("cursor_terminal", message);
+        ctx.sink.fail("cursor_terminal", message);
     } else if status.code == Some(0) {
         let _ = std::fs::remove_file(log_path);
     }
@@ -846,16 +968,16 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     Ok(())
 }
 
-fn result_usage(result: &Value, is_error: bool) -> Option<store::TokenUsage> {
+fn result_usage(result: &Value, is_error: bool) -> Option<TokenCounts> {
     result
         .get("usage")
         .map(cursor_native_usage)
-        .or_else(|| (!is_error).then(store::TokenUsage::default))
+        .or_else(|| (!is_error).then(TokenCounts::default))
 }
 
-fn cursor_native_usage(usage: &Value) -> store::TokenUsage {
+fn cursor_native_usage(usage: &Value) -> TokenCounts {
     let field = |key| usage.get(key).and_then(Value::as_u64);
-    store::TokenUsage {
+    TokenCounts {
         input_tokens: field("inputTokens")
             .and_then(|input| input.checked_add(field("cacheReadTokens")?))
             .and_then(|input| input.checked_add(field("cacheWriteTokens")?)),
@@ -881,20 +1003,14 @@ struct TurnState {
     saw_result: bool,
 }
 
-fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool {
+fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) -> bool {
     if let Some(sid) = event.get("session_id").and_then(Value::as_str) {
         state.native_session_id = Some(sid.to_string());
     }
     let kind = event.get("type").and_then(Value::as_str);
     if !state.executed && matches!(kind, Some("assistant" | "thinking" | "tool_call")) {
         state.executed = true;
-        ctx.record_native_usage(
-            &format!("cursor-result-{}", ctx.attempt_count_for_usage()),
-            state.init_model.as_deref(),
-            None,
-            store::TokenUsage::default(),
-            None,
-        );
+        ctx.record_usage(state.init_model.as_deref(), TokenCounts::default());
     }
     match kind {
         Some("system") if event.get("subtype").and_then(Value::as_str) == Some("init") => {
@@ -936,13 +1052,13 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
         Some("retry") => {
             if let (Some(id), Some(len)) = (&state.text_part_id, state.text_len_before_delta) {
                 if let Some(text) = ctx
-                    .assistant
-                    .parts
+                    .parts()
                     .iter()
                     .find(|part| &part.id == id)
                     .and_then(|part| part.text.as_deref())
+                    .map(|text| text[..len].to_string())
                 {
-                    ctx.upsert_part(WirePart::text(id.clone(), &text[..len]));
+                    ctx.upsert_part(WirePart::text(id.clone(), text));
                 }
             }
             close_text_segment(state);
@@ -956,13 +1072,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                 .unwrap_or(false)
                 || event.get("subtype").and_then(Value::as_str) == Some("error");
             if let Some(usage) = result_usage(event, is_error) {
-                ctx.record_native_usage(
-                    &format!("cursor-result-{}", ctx.attempt_count_for_usage()),
-                    state.init_model.as_deref(),
-                    None,
-                    usage,
-                    None,
-                );
+                ctx.record_usage(state.init_model.as_deref(), usage);
             }
             if is_error {
                 state.turn_errored = true;
@@ -972,7 +1082,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
                     .or_else(|| event.get("error").and_then(Value::as_str))
                     .unwrap_or("Cursor reported an error")
                     .to_string();
-                ctx.push_error(detail);
+                ctx.sink.push_error(detail);
             } else {
                 ctx.mark_final_text_tail();
             }
@@ -982,7 +1092,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
     }
 }
 
-fn apply_assistant(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) {
+fn apply_assistant(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) {
     let text = assistant_text(event);
     if text.is_empty() {
         return;
@@ -1007,12 +1117,11 @@ fn apply_assistant(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) {
                 id
             }
         };
-        if ctx.assistant.parts.iter().all(|part| part.id != id) {
+        if ctx.parts().iter().all(|part| part.id != id) {
             ctx.upsert_part(WirePart::text(id.clone(), ""));
         }
         state.text_len_before_delta = ctx
-            .assistant
-            .parts
+            .parts()
             .iter()
             .find(|part| part.id == id)
             .and_then(|part| part.text.as_ref())
@@ -1028,7 +1137,7 @@ fn apply_assistant(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) {
     }
 }
 
-fn apply_tool_call(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) {
+fn apply_tool_call(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) {
     state.reasoning_part_id = None;
     close_text_segment(state);
     let subtype = event.get("subtype").and_then(Value::as_str).unwrap_or("");
@@ -1063,7 +1172,7 @@ fn apply_tool_call(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) {
                 .as_ref()
                 .map(tool_result_text)
                 .unwrap_or((true, String::new()));
-            if let Some(part) = find_part_mut(&mut ctx.assistant.parts, &call_id) {
+            if let Some(part) = find_part_mut(ctx.parts(), &call_id) {
                 if let Some(part_state) = part.state.as_mut() {
                     part_state.status = if ok { "completed" } else { "error" }.into();
                     if ok {

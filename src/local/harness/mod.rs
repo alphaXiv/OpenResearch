@@ -503,8 +503,8 @@ fn registry_with_acp(definitions: Vec<crate::local::acp::Definition>) -> Vec<Box
     harnesses
 }
 
-pub fn builtin_agents() -> [&'static dyn api::Agent; 2] {
-    [&claude::ClaudeCode, &codex::Codex]
+pub fn builtin_agents() -> [&'static dyn api::Agent; 3] {
+    [&claude::ClaudeCode, &codex::Codex, &cursor::Cursor]
 }
 
 pub static ONE_SHOTS: std::sync::LazyLock<OneShots> = std::sync::LazyLock::new(OneShots::new);

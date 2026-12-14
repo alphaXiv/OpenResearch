@@ -8475,8 +8475,8 @@ impl ChatHost {
     pub fn purge_native_history_blocking(store: &Store, session_ids: &[String]) -> Result<()> {
         let (ids, retained) = store.native_sessions_for_deletion(session_ids, &["opencode"])?;
         crate::local::native_store::delete_opencode_sessions(&ids, &retained)?;
-        let (ids, _) =
-            store.native_sessions_for_deletion(session_ids, &["claude-code", "codex", "cursor"])?;
+        let harnesses = crate::local::harness::builtin_agents().map(|agent| agent.spec().id);
+        let (ids, _) = store.native_sessions_for_deletion(session_ids, &harnesses)?;
         crate::local::native_store::delete_isolated_sessions(
             &ids,
             &store.native_ids_outside(session_ids)?,
