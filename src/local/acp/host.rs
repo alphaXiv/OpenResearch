@@ -650,7 +650,7 @@ impl Host {
         if let Some(client) = saved.take() {
             client.shutdown().await;
         }
-        let client = spawn(definition, cwd, session_id, Some(events.clone()), skills).await?;
+        let client = spawn(definition, cwd, session_id, events.clone(), skills).await?;
         *client.idle_since.lock().unwrap() = None;
         *saved = Some(client.clone());
         Ok(client)
@@ -844,13 +844,11 @@ pub(super) async fn spawn(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
-    events: Option<Arc<dyn SessionEvents>>,
+    events: Arc<dyn SessionEvents>,
     skills: Option<u64>,
 ) -> Result<Arc<Client>> {
     let (mut command, executable) = command(definition, cwd)?;
-    if let Some(events) = &events {
-        events.prepare_command(&mut command)?;
-    }
+    events.prepare_command(&mut command)?;
     let owner = owner(definition, cwd, session_id, skills);
     let stderr = StderrLog::at(stderr_path(definition, session_id), false);
     let kept = crate::keep::spawn(crate::keep::Keep {
@@ -864,7 +862,14 @@ pub(super) async fn spawn(
     .await
     .map_err(|error| start_error(definition, &executable, error))?;
     connect(
-        definition, cwd, session_id, events, kept, owner, None, stderr,
+        definition,
+        cwd,
+        session_id,
+        Some(events),
+        kept,
+        owner,
+        None,
+        stderr,
     )
     .await
 }
@@ -1070,16 +1075,18 @@ async fn connect(
                                     Some("config_option_update" | "current_mode_update")
                                 )
                             {
-                                if let Some(events) = &events {
-                                    let busy = notifications.events.lock().unwrap().is_some();
-                                    events
-                                        .configure_natively(NativeConfiguration::Update(update))
-                                        .map_err(|error| {
-                                            agent_client_protocol::Error::internal_error()
-                                                .data(error.to_string())
-                                        })?;
-                                    events.session_changed(busy);
-                                }
+                                let events = events.as_ref().ok_or_else(|| {
+                                    agent_client_protocol::Error::internal_error()
+                                        .data("ACP session no longer exists")
+                                })?;
+                                let busy = notifications.events.lock().unwrap().is_some();
+                                events
+                                    .configure_natively(NativeConfiguration::Update(update))
+                                    .map_err(|error| {
+                                        agent_client_protocol::Error::internal_error()
+                                            .data(error.to_string())
+                                    })?;
+                                events.session_changed(busy);
                             }
                             let delivered = notifications.emit(Event::Update(update.clone()));
                             if !delivered && update["sessionUpdate"] == "session_info_update" {

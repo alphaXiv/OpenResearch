@@ -782,13 +782,30 @@ pub fn is_chat_harness(id: &str) -> bool {
     registry().iter().any(|h| h.id() == id && h.supports_chat())
 }
 
-async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo> {
+pub(crate) fn free_models_offered() -> bool {
+    match store::Store::open().and_then(|store| store.ui_state()) {
+        Ok(state) => state.opencode_free_models,
+        Err(error) => {
+            eprintln!("orx up: could not read whether free models are offered: {error:#}");
+            true
+        }
+    }
+}
+
+pub(crate) async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo> {
     let timing = detect::detect_timing();
     let start = std::time::Instant::now();
-    let detected = if snapshot {
-        harness.detect_snapshot().await
-    } else {
-        harness.detect().await
+    let detected = match harness.agent() {
+        Some(agent) => {
+            agent
+                .detect(&api::DetectInput {
+                    snapshot,
+                    offer_free_models: free_models_offered,
+                })
+                .await
+        }
+        None if snapshot => harness.detect_snapshot().await,
+        None => harness.detect().await,
     };
     if timing {
         eprintln!(

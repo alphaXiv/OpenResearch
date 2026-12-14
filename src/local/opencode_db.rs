@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -849,32 +850,33 @@ fn ensure_no_external_users(database: &Path) -> Result<()> {
     Ok(())
 }
 
+type SessionSource = Box<dyn Fn() -> Result<Vec<String>> + Send + Sync>;
+
+static CHAT_SESSIONS: OnceLock<SessionSource> = OnceLock::new();
+
+pub fn provide_chat_sessions(source: impl Fn() -> Result<Vec<String>> + Send + Sync + 'static) {
+    if CHAT_SESSIONS.set(Box::new(source)).is_err() {
+        eprintln!("orx up: OpenCode chat sessions were already provided");
+    }
+}
+
 fn referenced_sessions(database: &Path) -> Result<BTreeSet<String>> {
     let mut ids = BTreeSet::new();
     if inspect(database)? == DatabaseState::Empty {
         return Ok(ids);
     }
-    let store = store::Store::open()?;
+    let source = CHAT_SESSIONS.get().ok_or_else(|| {
+        anyhow!(
+            "OpenResearch cannot upgrade OpenCode database {} before its chats are loaded; retry once `orx up` has started",
+            database.display()
+        )
+    })?;
     let connection = open_readonly(database)?;
-    for (id, _) in store.list_chat_session_project_ids()? {
-        let Some(session) = store
-            .get_chat_session(&id)?
-            .filter(|session| session.harness == "opencode")
-        else {
-            continue;
-        };
-        let mut candidates = Vec::new();
-        candidates.extend(session.native_session_id);
-        for message in store.list_chat_messages(&id)? {
-            candidates.extend(message.base_native_session_id);
-            candidates.extend(message.result_native_session_id);
-        }
-        for id in candidates {
-            if table_has_session(&connection, "session", &id)?
-                || table_has_session(&connection, "session_v2", &id)?
-            {
-                ids.insert(id);
-            }
+    for id in source()? {
+        if table_has_session(&connection, "session", &id)?
+            || table_has_session(&connection, "session_v2", &id)?
+        {
+            ids.insert(id);
         }
     }
     Ok(ids)

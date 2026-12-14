@@ -16,7 +16,7 @@ use super::{
     TurnOutcome, TurnResult,
 };
 use crate::local::harness::api::{
-    Agent, AgentCaps, AgentSpec, CompactInput, ContextUsage, DeliveryState, EndReason,
+    Agent, AgentCaps, AgentSpec, CompactInput, ContextUsage, DeliveryState, DetectInput, EndReason,
     InterruptOutcome, PromptAnswer, SessionEvents, SessionRef, Steering, TokenCounts, TurnInput,
     TurnSink, WirePart, WirePrompt, WireQuestionOption, WireToolState,
 };
@@ -31,7 +31,8 @@ mod v2;
 pub struct OpenCode;
 
 impl OpenCode {
-    async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
+    async fn detect_at(&self, input: &DetectInput) -> Option<HarnessInfo> {
+        let snapshot = input.snapshot;
         let mut info = HarnessInfo::new(self.id(), self.name());
         let mut config = Value::Null;
         if let Ok(discovered) = find_opencode() {
@@ -51,7 +52,7 @@ impl OpenCode {
                             &binary.path,
                             BinProbe::Answered(Some(binary.version.clone())),
                         );
-                        return Some(v2::detect(binary, info).await);
+                        return Some(v2::detect(binary, info, input.offer_free_models).await);
                     }
                     Err(error) => info.record_bin(&discovered, BinProbe::Broken(error.to_string())),
                 }
@@ -135,8 +136,8 @@ impl Agent for OpenCode {
         &SPEC
     }
 
-    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo> {
-        self.detect_at(snapshot).await
+    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
+        self.detect_at(input).await
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -280,14 +281,6 @@ impl Harness for OpenCode {
 
     async fn one_shot_without_tools(&self, request: OneShot<'_>) -> Result<OneShotReply> {
         Agent::one_shot(self, request, false).await
-    }
-
-    async fn detect(&self) -> Option<HarnessInfo> {
-        self.detect_at(false).await
-    }
-
-    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
-        self.detect_at(true).await
     }
 
     fn supports_resume(&self) -> bool {
@@ -787,12 +780,6 @@ fn snapshot_config() -> (Value, bool) {
         let _ = crate::local::local_models::merge_config(&mut config, &connections, None);
     }
     (config, unresolved)
-}
-
-pub(crate) fn free_models_offered() -> bool {
-    store::Store::open()
-        .and_then(|store| store.ui_state())
-        .map_or(true, |state| state.opencode_free_models)
 }
 
 fn opencode_providers() -> Vec<String> {

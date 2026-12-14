@@ -22,8 +22,9 @@ use crate::local::acp::{
     Definition,
 };
 use crate::local::harness::api::{
-    Agent, AgentCaps, AgentSpec, CompactInput, EndReason, InterruptOutcome, PromptAnswer,
-    SessionEvents, SessionRef, TokenCounts, TurnInput, TurnSink, UsageSample, WirePart, WirePrompt,
+    Agent, AgentCaps, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome,
+    PromptAnswer, SessionEvents, SessionRef, TokenCounts, TurnInput, TurnSink, UsageSample,
+    WirePart, WirePrompt,
 };
 use system::error::{anyhow, Context, Result};
 use system::shell_env::installs;
@@ -60,7 +61,8 @@ impl Agent for Antigravity {
         &SPEC
     }
 
-    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo> {
+    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
+        let snapshot = input.snapshot;
         let mut info = HarnessInfo::new(SPEC.id.as_ref(), SPEC.name.as_ref());
         super::detect::record_selected(
             &mut info,
@@ -246,14 +248,6 @@ impl Harness for Antigravity {
 
     fn supports_compaction(&self) -> bool {
         SPEC.caps.compaction
-    }
-
-    async fn detect(&self) -> Option<HarnessInfo> {
-        Agent::detect(self, false).await
-    }
-
-    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
-        Agent::detect(self, true).await
     }
 
     fn supports_resume(&self) -> bool {

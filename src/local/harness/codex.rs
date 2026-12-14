@@ -13,10 +13,10 @@ use tokio::process::Command;
 
 use super::api::{
     find_part_mut, next_steer, upsert_preserving_children, Agent, AgentCaps, AgentSpec,
-    CompactInput, ContextUsage, DeliveryState, EndReason, FlushDue, InterruptOutcome, MessagePhase,
-    OrxTools, PromptAnswer, Reconcile, SessionEvents, SessionRef, SteerMessage, Steering,
-    TokenCounts, TurnInput, TurnSink, UsageEvent, WirePart, WirePrompt, WireQuestionOption,
-    WireToolState,
+    CompactInput, ContextUsage, DeliveryState, DetectInput, EndReason, FlushDue, InterruptOutcome,
+    MessagePhase, OrxTools, PromptAnswer, Reconcile, SessionEvents, SessionRef, SteerMessage,
+    Steering, TokenCounts, TurnInput, TurnSink, UsageEvent, WirePart, WirePrompt,
+    WireQuestionOption, WireToolState,
 };
 use super::detect::{
     bin_version, jwt_payload, nonempty_str, parse_version, read_json, resolve_symlinks, title_case,
@@ -1170,8 +1170,8 @@ impl Agent for Codex {
         &SPEC
     }
 
-    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo> {
-        self.detect_at(snapshot).await
+    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
+        self.detect_at(input.snapshot).await
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -1482,14 +1482,6 @@ impl Harness for Codex {
 
     fn supports_resume(&self) -> bool {
         SPEC.caps.resume
-    }
-
-    async fn detect(&self) -> Option<HarnessInfo> {
-        Agent::detect(self, false).await
-    }
-
-    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
-        Agent::detect(self, true).await
     }
 
     async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {

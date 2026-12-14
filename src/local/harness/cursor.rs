@@ -22,9 +22,9 @@ use super::{
 };
 use crate::keep::KeptHandle;
 use crate::local::harness::api::{
-    find_part_mut, Agent, AgentCaps, AgentSpec, CompactInput, DeliveryState, EndReason,
-    InterruptOutcome, MessagePhase, PromptAnswer, SessionEvents, SessionRef, TokenCounts,
-    TurnInput, TurnSink, UsageSample, WirePart, WirePrompt, WireToolState,
+    find_part_mut, Agent, AgentCaps, AgentSpec, CompactInput, DeliveryState, DetectInput,
+    EndReason, InterruptOutcome, MessagePhase, PromptAnswer, SessionEvents, SessionRef,
+    TokenCounts, TurnInput, TurnSink, UsageSample, WirePart, WirePrompt, WireToolState,
 };
 use crate::local::native_store::{self, NativeStore};
 use crate::local::opencode::PLAYBOOK_REL;
@@ -154,8 +154,8 @@ impl Agent for Cursor {
         &SPEC
     }
 
-    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo> {
-        self.detect_at(snapshot).await
+    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
+        self.detect_at(input.snapshot).await
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -257,14 +257,6 @@ impl Harness for Cursor {
 
     fn supports_compaction(&self) -> bool {
         SPEC.caps.compaction
-    }
-
-    async fn detect(&self) -> Option<HarnessInfo> {
-        Agent::detect(self, false).await
-    }
-
-    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
-        Agent::detect(self, true).await
     }
 
     async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {

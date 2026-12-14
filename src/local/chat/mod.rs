@@ -990,24 +990,26 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
             })
         })
         .unwrap_or_default();
-    let acp = s
-        .harness
-        .starts_with("acp:")
-        .then(|| store?.acp_session_state(&s.id).ok().flatten())
-        .flatten();
-    let pending_handoff = acp.is_some()
+    let native = store.and_then(|store| native_harness(store, s).ok().flatten());
+    let pending_handoff = native.is_some()
         && store
             .and_then(|store| handoff::position_for(store, s).ok())
             .is_some_and(|position| position.switched);
-    let native_configuration = acp
-        .as_ref()
+    let native = native.as_ref();
+    let native_configuration = native
         .filter(|_| !pending_handoff)
-        .map(|state| &state.configuration);
+        .map(|(_, configuration)| configuration);
+    let native_options = native
+        .filter(|_| !pending_handoff)
+        .and_then(|(harness, configuration)| harness.agent()?.native_options(configuration));
     let context_usage = s.context_usage_json.clone();
-    let native_model = native_configuration.and_then(crate::local::harness::acp::current_model);
-    let native_models = native_configuration
-        .map(|configuration| {
-            let mut models = json!(crate::local::harness::acp::advertised_models(configuration));
+    let native_model = native_options
+        .as_ref()
+        .and_then(|options| options.model.as_deref());
+    let native_models = native_options
+        .as_ref()
+        .map(|options| {
+            let mut models = json!(options.models);
             crate::local::model_routes::name_models(&s.harness, &mut models);
             models
         })
@@ -1040,8 +1042,8 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         "pendingProject": pending_project,
         "harness": s.harness,
         "profile": s.profile_id,
-        "harnessName": acp.as_ref().map(|state| state.launch.name.as_str()),
-        "harnessOptions": acp.as_ref().map(|_| crate::local::harness::acp::approval_options()),
+        "harnessName": native.map(|(harness, _)| harness.name()),
+        "harnessOptions": native.map(|(harness, _)| harness.options()),
         "nativeConfiguration": native_configuration,
         "nativeModels": native_models,
         "title": s.title,
@@ -1067,6 +1069,22 @@ pub fn session_json_with(store: Option<&Store>, s: &StoredChatSession, busy: boo
         "goal": s.goal,
         "limitTimerStopped": limit_timer_stopped,
     })
+}
+
+fn native_harness(
+    store: &Store,
+    session: &StoredChatSession,
+) -> Result<Option<(Box<dyn crate::local::harness::Harness>, Value)>> {
+    let Some(state) = store
+        .acp_session_state(&session.id)?
+        .filter(|state| state.launch.id == session.harness)
+    else {
+        return Ok(None);
+    };
+    Ok(
+        crate::local::harness::resolve(&session.harness, Some(state.launch))
+            .map(|harness| (harness, state.configuration)),
+    )
 }
 
 pub(crate) fn project_model(value: &mut Value, session: &StoredChatSession, catalog: &Value) {
@@ -3371,6 +3389,9 @@ impl Drop for SteerRoute {
 
 impl ChatHost {
     pub fn new() -> Self {
+        crate::local::native_store::opencode_database::provide_chat_sessions(|| {
+            bridge::native_sessions("opencode")
+        });
         let (events, _) = broadcast::channel(256);
         let mut restored_queue: HashMap<String, VecDeque<QueuedMessage>> = HashMap::new();
         if let Ok(rows) = Store::open().and_then(|store| store.list_queued_chat_messages()) {
@@ -6612,15 +6633,11 @@ impl ChatHost {
         {
             let catalog = self.harnesses.lock().await.clone();
             let payload = catalog.as_ref().map(|(_, payload)| payload);
-            let native = store
-                .acp_session_state(&session.id)?
-                .as_ref()
-                .filter(|state| state.launch.id == session.harness)
-                .and_then(|state| {
-                    crate::local::harness::acp::current_model(&state.configuration)
-                        .filter(|model| crate::local::harness::concrete_model(model))
-                        .map(str::to_owned)
-                });
+            let native = native_harness(&store, &session)?
+                .and_then(|(harness, configuration)| {
+                    harness.agent()?.native_options(&configuration)?.model
+                })
+                .filter(|model| crate::local::harness::concrete_model(model));
             let recovered = match (payload, session.native_session_id.as_deref()) {
                 (Some(payload), Some(id)) if native.is_none() => {
                     crate::local::native_chats::selection_model(
@@ -7833,10 +7850,10 @@ impl ChatHost {
             .get_chat_session(&req.session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let Some(prompt) = unresolved_prompt(&req.session_id, &req.prompt_id)? else {
-            if session.harness.starts_with("acp:") {
-                return Err(anyhow!(
-                    "This agent permission request is no longer pending"
-                ));
+            if let Some(harness) = bridge::session_harness(&session.harness, &session.id) {
+                if let Some(agent) = harness.agent() {
+                    agent.missing_prompt()?;
+                }
             }
             return Ok(());
         };
@@ -10362,9 +10379,9 @@ async fn send_run_notice_batch(
         let session = store
             .get_chat_session(session_id)?
             .ok_or_else(|| PermanentRunNoticeError("Chat was deleted".into()))?;
-        let harness: Box<dyn crate::local::harness::Harness> =
-            if session.harness.starts_with("acp:") {
-                let state = match store.acp_session_state(session_id)? {
+        let launch = if session.harness.starts_with("acp:") {
+            Some(
+                match store.acp_session_state(session_id)? {
                     Some(state) => Some(state),
                     None if session.native_session_id.is_some()
                         || !crate::local::acp::registered_definitions()
@@ -10378,15 +10395,17 @@ async fn send_run_notice_batch(
                 .filter(|state| state.launch.id == session.harness)
                 .ok_or_else(|| {
                     PermanentRunNoticeError("Chat harness is no longer configured".into())
-                })?;
-                Box::new(crate::local::harness::acp::Acp::new(state.launch))
-            } else {
-                crate::local::harness::chat_harness(&session.harness).ok_or_else(|| {
-                    PermanentRunNoticeError("Chat harness is no longer configured".into())
                 })?
-            };
-        let info = harness
-            .detect_snapshot()
+                .launch,
+            )
+        } else {
+            None
+        };
+        let harness =
+            crate::local::harness::resolve(&session.harness, launch).ok_or_else(|| {
+                PermanentRunNoticeError("Chat harness is no longer configured".into())
+            })?;
+        let info = crate::local::harness::detect_one(harness.as_ref(), true)
             .await
             .ok_or_else(|| anyhow!("Could not determine chat harness availability"))?;
         if !info.installed {

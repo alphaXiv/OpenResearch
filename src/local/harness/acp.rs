@@ -22,9 +22,10 @@ use crate::local::acp::{
     Definition,
 };
 use crate::local::harness::api::{
-    next_steer, Agent, AgentCaps, AgentSpec, CompactInput, DeliveryState, EndReason,
-    InterruptOutcome, NativeConfiguration, NativePermissionChoice, NativeUsage, OrxTools,
-    PromptAnswer, SessionEvents, SessionRef, Steering, TurnInput, TurnSink, WirePart, WirePrompt,
+    next_steer, Agent, AgentCaps, AgentSpec, CompactInput, DeliveryState, DetectInput, EndReason,
+    InterruptOutcome, NativeConfiguration, NativeOptions, NativePermissionChoice, NativeUsage,
+    OrxTools, PromptAnswer, SessionEvents, SessionRef, Steering, TurnInput, TurnSink, WirePart,
+    WirePrompt,
 };
 use store::TokenUsage;
 use system::error::{anyhow, Result};
@@ -117,8 +118,8 @@ impl Agent for Acp {
         &self.spec
     }
 
-    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo> {
-        if snapshot {
+    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
+        if input.snapshot {
             return Some(self.detection());
         }
         super::managed::select(&self.launch.id).await;
@@ -248,6 +249,19 @@ impl Agent for Acp {
         Ok(())
     }
 
+    fn native_options(&self, configuration: &Value) -> Option<NativeOptions> {
+        Some(NativeOptions {
+            model: current_model(configuration).map(str::to_owned),
+            models: advertised_models(configuration),
+        })
+    }
+
+    fn missing_prompt(&self) -> Result<()> {
+        Err(anyhow!(
+            "This agent permission request is no longer pending"
+        ))
+    }
+
     async fn configure(
         &self,
         session: &SessionRef,
@@ -281,14 +295,6 @@ impl Harness for Acp {
 
     fn session_skills_dir(&self) -> Option<&'static str> {
         Some(SESSION_SKILLS_DIR)
-    }
-
-    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
-        Agent::detect(self, true).await
-    }
-
-    async fn detect(&self) -> Option<HarnessInfo> {
-        Agent::detect(self, false).await
     }
 
     fn supports_resume(&self) -> bool {

@@ -620,6 +620,18 @@ pub enum NativeUsage {
     },
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct DetectInput {
+    pub snapshot: bool,
+    pub offer_free_models: fn() -> bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct NativeOptions {
+    pub model: Option<String>,
+    pub models: Vec<super::ModelInfo>,
+}
+
 pub enum NativeConfiguration<'a> {
     Replace(&'a Value),
     Update(&'a Value),
@@ -839,7 +851,7 @@ pub trait HostEvents: Send + Sync {
 #[async_trait]
 pub trait Agent: Send + Sync {
     fn spec(&self) -> &AgentSpec;
-    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo>;
+    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo>;
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult;
     async fn answer(
         &self,
@@ -895,6 +907,14 @@ pub trait Agent: Send + Sync {
         _model: Option<&str>,
         _native_session_id: Option<&str>,
     ) -> Result<()> {
+        Ok(())
+    }
+
+    fn native_options(&self, _configuration: &Value) -> Option<NativeOptions> {
+        None
+    }
+
+    fn missing_prompt(&self) -> Result<()> {
         Ok(())
     }
 

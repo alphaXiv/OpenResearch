@@ -1497,6 +1497,7 @@ fn image_input(model: &Value) -> Option<bool> {
 pub(super) async fn detect(
     binary: crate::local::opencode::ResolvedBinary,
     mut info: HarnessInfo,
+    offer_free_models: fn() -> bool,
 ) -> HarnessInfo {
     info.configured_model = super::snapshot_config().0["model"]
         .as_str()
@@ -1535,7 +1536,7 @@ pub(super) async fn detect(
                 })
                 .filter_map(|integration| integration["id"].as_str())
                 .collect();
-            let free = super::free_models_offered();
+            let free = offer_free_models();
             info.models = models["data"]
                 .as_array()
                 .into_iter()

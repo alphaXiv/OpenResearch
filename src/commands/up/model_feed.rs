@@ -196,7 +196,7 @@ fn cached() -> Option<ModelFeed> {
 }
 
 pub(crate) fn hosted_endpoints() -> Vec<HostedEndpoint> {
-    if !crate::local::harness::opencode::free_models_offered() {
+    if !crate::local::harness::free_models_offered() {
         return Vec::new();
     }
     cached().map(|feed| feed.endpoints).unwrap_or_default()
@@ -220,7 +220,7 @@ pub(crate) fn ensure_offered(model: &str) -> Result<()> {
         None => Err(anyhow!(
             "{model} is no longer one of OpenResearch's free models. Choose another model for this chat."
         )),
-        Some(hosted) if !crate::local::harness::opencode::free_models_offered() => Err(anyhow!(
+        Some(hosted) if !crate::local::harness::free_models_offered() => Err(anyhow!(
             "{} is one of OpenResearch's free models, which are turned off. Turn on Free Models in Settings → Agents, or choose another model for this chat.",
             hosted.name
         )),

@@ -28,10 +28,10 @@ use crate::local::claude::{
 };
 use crate::local::harness::api::{
     find_part_mut, next_steer, upsert_preserving_children, Agent, AgentCaps, AgentSpec,
-    BackgroundTasks, CompactInput, ContextUsage, DeliveryState, EndReason, FlushDue, HeldReply,
-    HostEvents, InterruptOutcome, MessagePhase, OrxTools, PermissionDecision, PromptAnswer,
-    SessionEvents, SessionRef, SteerMessage, Steering, TokenCounts, TurnInput, TurnSink,
-    UsageSample, WirePart, WirePrompt, WireQuestionOption, WireToolState,
+    BackgroundTasks, CompactInput, ContextUsage, DeliveryState, DetectInput, EndReason, FlushDue,
+    HeldReply, HostEvents, InterruptOutcome, MessagePhase, OrxTools, PermissionDecision,
+    PromptAnswer, SessionEvents, SessionRef, SteerMessage, Steering, TokenCounts, TurnInput,
+    TurnSink, UsageSample, WirePart, WirePrompt, WireQuestionOption, WireToolState,
 };
 use crate::local::native_store::{self, NativeStore};
 use crate::local::usage::{
@@ -1033,8 +1033,8 @@ impl Agent for ClaudeCode {
         &SPEC
     }
 
-    async fn detect(&self, snapshot: bool) -> Option<HarnessInfo> {
-        self.detect_at(snapshot).await
+    async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
+        self.detect_at(input.snapshot).await
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -1315,14 +1315,6 @@ impl Harness for ClaudeCode {
 
     fn supports_steering(&self) -> bool {
         SPEC.caps.steering
-    }
-
-    async fn detect(&self) -> Option<HarnessInfo> {
-        Agent::detect(self, false).await
-    }
-
-    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
-        Agent::detect(self, true).await
     }
 
     async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
