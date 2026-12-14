@@ -1,6 +1,7 @@
 pub mod askpass;
 mod ssh;
 
+#[cfg(unix)]
 pub use orx_system::host_binary::local_binary;
 pub use ssh::read_stderr;
 
