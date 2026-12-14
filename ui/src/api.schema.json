@@ -1,6 +1,334 @@
 {
   "commands": [
     {
+      "name": "account.addSshKey",
+      "method": "POST",
+      "path": "/api/settings/openresearch/ssh-key",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/OkReply"
+      }
+    },
+    {
+      "name": "account.logout",
+      "method": "POST",
+      "path": "/api/settings/openresearch/logout",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/OkReply"
+      }
+    },
+    {
+      "name": "account.openresearch",
+      "method": "GET",
+      "path": "/api/account/openresearch",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/OpenResearchAccount"
+      }
+    },
+    {
+      "name": "account.settings",
+      "method": "GET",
+      "path": "/api/settings/openresearch",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/OpenResearchSettings"
+      }
+    },
+    {
+      "name": "alphaxiv.folders",
+      "method": "GET",
+      "path": "/api/alphaxiv/folders",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": true
+    },
+    {
+      "name": "alphaxiv.me",
+      "method": "GET",
+      "path": "/api/alphaxiv/me",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": true
+    },
+    {
+      "name": "alphaxiv.papers",
+      "method": "GET",
+      "path": "/api/alphaxiv/papers",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/AlphaXivPapersQuery"
+        }
+      },
+      "output": true
+    },
+    {
+      "name": "app.announcement",
+      "method": "GET",
+      "path": "/api/announcement",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/AnnouncementReply"
+      }
+    },
+    {
+      "name": "app.applyUpdate",
+      "method": "POST",
+      "path": "/api/update/apply",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/UpdateStatus"
+      }
+    },
+    {
+      "name": "app.autoUpdate",
+      "method": "POST",
+      "path": "/api/update/auto",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/SetAutoUpdateReq"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/UpdateStatus"
+      }
+    },
+    {
+      "name": "app.completeOnboarding",
+      "method": "POST",
+      "path": "/api/onboarding/complete",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/CompleteOnboardingReq"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OnboardingCompleted"
+      }
+    },
+    {
+      "name": "app.dismissAnnouncement",
+      "method": "POST",
+      "path": "/api/announcement/dismiss",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/DismissReq"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OkReply"
+      }
+    },
+    {
+      "name": "app.fileManager",
+      "method": "GET",
+      "path": "/api/file-manager",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/FileManagerInfo"
+      }
+    },
+    {
+      "name": "app.installCli",
+      "method": "POST",
+      "path": "/api/update/install-cli",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/InstallCliReq"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/InstalledCli"
+      }
+    },
+    {
+      "name": "app.modelFeed",
+      "method": "GET",
+      "path": "/api/model-feed",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/ModelFeed"
+      }
+    },
+    {
+      "name": "app.search",
+      "method": "GET",
+      "path": "/api/search",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "query",
+        "schema": {
+          "$ref": "#/inputs/ChatSearchQuery"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/ChatSearchPage"
+      }
+    },
+    {
+      "name": "app.telemetryEvent",
+      "method": "POST",
+      "path": "/api/telemetry/event",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/UiEventReq"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/OkReply"
+      }
+    },
+    {
+      "name": "app.telemetryLocale",
+      "method": "POST",
+      "path": "/api/telemetry/locale",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/SetLocaleReq"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/LocaleReply"
+      }
+    },
+    {
+      "name": "app.update",
+      "method": "GET",
+      "path": "/api/update",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/UpdateStatus"
+      }
+    },
+    {
+      "name": "app.updateChannel",
+      "method": "POST",
+      "path": "/api/update/channel",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/SetUpdateChannelReq"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/UpdateStatus"
+      }
+    },
+    {
+      "name": "app.updateNotes",
+      "method": "GET",
+      "path": "/api/update/notes",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "anyOf": [
+          {
+            "$ref": "#/outputs/BuildNotes"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    {
       "name": "compute.addSshHost",
       "method": "POST",
       "path": "/api/settings/ssh/hosts",
@@ -635,6 +963,150 @@
       }
     },
     {
+      "name": "remote.addHost",
+      "method": "POST",
+      "path": "/api/remote/hosts",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/AddRemoteHostReq"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/AddedHost"
+      }
+    },
+    {
+      "name": "remote.disconnect",
+      "method": "POST",
+      "path": "/api/remote/sessions/{id}/disconnect",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/RemoteSessionInfo"
+      }
+    },
+    {
+      "name": "remote.hosts",
+      "method": "GET",
+      "path": "/api/remote/hosts",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/RemoteHosts"
+      }
+    },
+    {
+      "name": "remote.reconnect",
+      "method": "POST",
+      "path": "/api/remote/sessions/{id}/reconnect",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/RemoteSessionInfo"
+      }
+    },
+    {
+      "name": "remote.removeHost",
+      "method": "DELETE",
+      "path": "/api/remote/hosts/{host}",
+      "params": [
+        "host"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/OkReply"
+      }
+    },
+    {
+      "name": "remote.session",
+      "method": "GET",
+      "path": "/api/remote/sessions/{id}",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/RemoteSessionInfo"
+      }
+    },
+    {
+      "name": "remote.sessions",
+      "method": "GET",
+      "path": "/api/remote/sessions",
+      "params": [],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/RemoteSessions"
+      }
+    },
+    {
+      "name": "remote.update",
+      "method": "POST",
+      "path": "/api/remote/sessions/{id}/update",
+      "params": [
+        "id"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "none"
+      },
+      "output": {
+        "$ref": "#/outputs/RemoteSessionInfo"
+      }
+    },
+    {
+      "name": "remote.updateHost",
+      "method": "PUT",
+      "path": "/api/remote/hosts/{host}",
+      "params": [
+        "host"
+      ],
+      "agent": "no",
+      "status": 200,
+      "input": {
+        "in": "body",
+        "schema": {
+          "$ref": "#/inputs/AddSshHostReq"
+        }
+      },
+      "output": {
+        "$ref": "#/outputs/UpdatedHost"
+      }
+    },
+    {
       "name": "settings.bugReports",
       "method": "GET",
       "path": "/api/settings/bug-reports",
@@ -1019,6 +1491,31 @@
     "$ref": "#/outputs/UiEvent"
   },
   "outputs": {
+    "AccountFailure": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "apiUrl": {
+          "type": "string"
+        },
+        "status": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint16",
+          "minimum": 0,
+          "maximum": 65535
+        }
+      },
+      "required": [
+        "kind",
+        "apiUrl",
+        "status"
+      ]
+    },
     "ActiveRuns": {
       "type": "object",
       "properties": {
@@ -1140,6 +1637,74 @@
         "pink"
       ]
     },
+    "Announcement": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "link": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/AnnouncementLink"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/Day"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "message"
+      ]
+    },
+    "AnnouncementLink": {
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "url"
+      ]
+    },
+    "AnnouncementReply": {
+      "type": "object",
+      "properties": {
+        "announcement": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/Announcement"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "announcement"
+      ]
+    },
     "BugReportSettings": {
       "type": "object",
       "properties": {
@@ -1149,6 +1714,110 @@
       },
       "required": [
         "linear"
+      ]
+    },
+    "BuildNotes": {
+      "type": "object",
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "commits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "base",
+        "commits"
+      ]
+    },
+    "ChatSearchHit": {
+      "type": "object",
+      "properties": {
+        "sessionId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "partId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "spawnPartId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "chatTitle": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "onActiveBranch": {
+          "type": "boolean"
+        },
+        "snippet": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sessionId",
+        "projectId",
+        "messageId",
+        "partId",
+        "spawnPartId",
+        "role",
+        "createdAt",
+        "chatTitle",
+        "archived",
+        "onActiveBranch",
+        "snippet"
+      ]
+    },
+    "ChatSearchPage": {
+      "type": "object",
+      "properties": {
+        "hits": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/ChatSearchHit"
+          }
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "requiresLongerQuery": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "hits",
+        "cursor",
+        "requiresLongerQuery"
       ]
     },
     "ComputeGpu": {
@@ -1354,6 +2023,42 @@
         "githubPublicationError"
       ]
     },
+    "CurrentUser": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "firstName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lastName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "alphaxivUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "firstName",
+        "lastName",
+        "alphaxivUrl"
+      ]
+    },
     "DataDirSettings": {
       "type": "object",
       "properties": {
@@ -1425,6 +2130,9 @@
         "ok"
       ]
     },
+    "Day": {
+      "type": "string"
+    },
     "DeletedProject": {
       "type": "object",
       "properties": {
@@ -1440,6 +2148,45 @@
       },
       "required": [
         "ok"
+      ]
+    },
+    "DemoSelection": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "profile",
+        "harness",
+        "model",
+        "permissionMode",
+        "reasoningLevel"
       ]
     },
     "EnvSettings": {
@@ -1520,6 +2267,17 @@
         }
       ]
     },
+    "FeaturedModel": {
+      "type": "object",
+      "properties": {
+        "model": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model"
+      ]
+    },
     "FieldErrors": {
       "type": "object",
       "properties": {
@@ -1565,6 +2323,24 @@
         "code",
         "currentVersion",
         "exists"
+      ]
+    },
+    "FileManagerInfo": {
+      "type": "object",
+      "properties": {
+        "os": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "os",
+        "name"
       ]
     },
     "GitSettings": {
@@ -1737,6 +2513,33 @@
         "namespaceSource",
         "namespaceError",
         "orgs"
+      ]
+    },
+    "InstalledCli": {
+      "type": "object",
+      "properties": {
+        "link": {
+          "type": "string"
+        },
+        "dir": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "onPath": {
+          "type": "boolean"
+        },
+        "alreadyCurrent": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "link",
+        "dir",
+        "target",
+        "onPath",
+        "alreadyCurrent"
       ]
     },
     "K8sPreflight": {
@@ -1917,6 +2720,17 @@
         "gpus"
       ]
     },
+    "LocaleReply": {
+      "type": "object",
+      "properties": {
+        "locale": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "locale"
+      ]
+    },
     "Message": {
       "type": "object",
       "properties": {
@@ -1964,6 +2778,102 @@
         "processEnv"
       ]
     },
+    "ModelFeed": {
+      "type": "object",
+      "properties": {
+        "featured": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/FeaturedModel"
+          }
+        },
+        "nudge": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/ModelNudge"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "releases": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/outputs/Day"
+          },
+          "default": {}
+        }
+      },
+      "required": [
+        "featured",
+        "nudge",
+        "releases"
+      ]
+    },
+    "ModelNudge": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "model": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/outputs/NudgeKind"
+        },
+        "until": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "message": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "colors": {
+          "$ref": "#/outputs/NudgeColors"
+        }
+      },
+      "required": [
+        "id",
+        "model",
+        "kind",
+        "colors"
+      ]
+    },
+    "NudgeColors": {
+      "type": "object",
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        },
+        "icon": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "from",
+        "to"
+      ]
+    },
+    "NudgeKind": {
+      "type": "string",
+      "enum": [
+        "new",
+        "trial"
+      ]
+    },
     "OkReply": {
       "type": "object",
       "properties": {
@@ -1973,6 +2883,146 @@
       },
       "required": [
         "ok"
+      ]
+    },
+    "OnboardingCompleted": {
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/outputs/Project"
+        },
+        "selection": {
+          "$ref": "#/outputs/DemoSelection"
+        }
+      },
+      "required": [
+        "project",
+        "selection"
+      ]
+    },
+    "OpenResearchAccount": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "loggedIn": {
+              "type": "boolean"
+            },
+            "apiUrl": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "user": {
+              "anyOf": [
+                {
+                  "$ref": "#/outputs/CurrentUser"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "loggedIn",
+            "apiUrl",
+            "user"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "failure": {
+              "$ref": "#/outputs/AccountFailure"
+            }
+          },
+          "required": [
+            "failure"
+          ]
+        }
+      ]
+    },
+    "OpenResearchSettings": {
+      "type": "object",
+      "properties": {
+        "loggedIn": {
+          "type": "boolean"
+        },
+        "apiUrl": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "orgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "organizations": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "$ref": "#/outputs/Org"
+          }
+        },
+        "sshKeyStatus": {
+          "type": "string"
+        },
+        "sshKeyPath": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "sshKeyToAdd": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/SshKeyToAdd"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "loggedIn",
+        "apiUrl",
+        "orgs",
+        "organizations",
+        "sshKeyStatus",
+        "error"
+      ]
+    },
+    "Org": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "createdBy": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "createdBy"
       ]
     },
     "PageUnavailable": {
@@ -2351,6 +3401,170 @@
         "source"
       ]
     },
+    "ReleaseChannel": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "canary"
+      ]
+    },
+    "RemoteHosts": {
+      "type": "object",
+      "properties": {
+        "hosts": {
+          "type": "array",
+          "items": true
+        }
+      },
+      "required": [
+        "hosts"
+      ]
+    },
+    "RemoteInstallPaths": {
+      "type": "object",
+      "properties": {
+        "binary": {
+          "type": "string"
+        },
+        "database": {
+          "type": "string"
+        },
+        "cache": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "binary",
+        "database",
+        "cache"
+      ]
+    },
+    "RemoteSessionInfo": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "user": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "status": {
+          "$ref": "#/outputs/RemoteSessionStatus"
+        },
+        "version": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "buildId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "gatewayUrl": {
+          "type": "string"
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "repairCommand": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installPaths": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/RemoteInstallPaths"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uiPreferences": {
+          "$ref": "#/outputs/RemoteUiPreferences"
+        },
+        "canStartNewHost": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "host",
+        "user",
+        "status",
+        "version",
+        "buildId",
+        "gatewayUrl",
+        "error",
+        "repairCommand",
+        "installPaths",
+        "uiPreferences",
+        "canStartNewHost"
+      ]
+    },
+    "RemoteSessionStatus": {
+      "type": "string",
+      "enum": [
+        "connecting",
+        "needsInstall",
+        "needsUpdate",
+        "needsLocalUpdate",
+        "applying",
+        "connected",
+        "reconnecting",
+        "restarting",
+        "disconnected"
+      ]
+    },
+    "RemoteSessions": {
+      "type": "object",
+      "properties": {
+        "sessions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/outputs/RemoteSessionInfo"
+          }
+        }
+      },
+      "required": [
+        "sessions"
+      ]
+    },
+    "RemoteUiPreferences": {
+      "type": "object",
+      "properties": {
+        "theme": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "locale": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "theme",
+        "locale"
+      ]
+    },
     "ResearchProfile": {
       "type": "object",
       "properties": {
@@ -2618,6 +3832,24 @@
         "error",
         "testedAt",
         "container"
+      ]
+    },
+    "SshKeyToAdd": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string"
+        },
+        "fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "path",
+        "fingerprint"
       ]
     },
     "SshMasterStatus": {
@@ -3705,6 +4937,148 @@
         "code"
       ]
     },
+    "UpdateChanges": {
+      "type": "object",
+      "properties": {
+        "features": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "fixes": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "other": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "features",
+        "fixes",
+        "other"
+      ]
+    },
+    "UpdateStatus": {
+      "type": "object",
+      "properties": {
+        "current": {
+          "type": "string"
+        },
+        "latest": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latestTag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "channel": {
+          "type": "string"
+        },
+        "releaseChannel": {
+          "$ref": "#/outputs/ReleaseChannel"
+        },
+        "releaseChannelsAvailable": {
+          "type": "boolean"
+        },
+        "waitingForStable": {
+          "type": "boolean"
+        },
+        "waitingForCanary": {
+          "type": "boolean"
+        },
+        "selfUpdates": {
+          "type": "boolean"
+        },
+        "autoUpdate": {
+          "type": "boolean"
+        },
+        "envDisabled": {
+          "type": "boolean"
+        },
+        "updateAvailable": {
+          "type": "boolean"
+        },
+        "changes": {
+          "anyOf": [
+            {
+              "$ref": "#/outputs/UpdateChanges"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "installedVersion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "installedTag": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "restartRequired": {
+          "type": "boolean"
+        },
+        "canRestart": {
+          "type": "boolean"
+        },
+        "instance": {
+          "type": "string"
+        },
+        "build": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "current",
+        "latest",
+        "latestTag",
+        "channel",
+        "releaseChannel",
+        "releaseChannelsAvailable",
+        "waitingForStable",
+        "waitingForCanary",
+        "selfUpdates",
+        "autoUpdate",
+        "envDisabled",
+        "updateAvailable",
+        "changes",
+        "installedVersion",
+        "installedTag",
+        "restartRequired",
+        "canRestart",
+        "instance",
+        "build"
+      ]
+    },
+    "UpdatedHost": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "changed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "host",
+        "changed"
+      ]
+    },
     "VercelPlan": {
       "type": "string",
       "enum": [
@@ -3832,6 +5206,21 @@
     }
   },
   "inputs": {
+    "AddRemoteHostReq": {
+      "type": "object",
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "keepMatched": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "command",
+        "keepMatched"
+      ]
+    },
     "AddSshHostReq": {
       "type": "object",
       "properties": {
@@ -3934,6 +5323,29 @@
         "pink"
       ]
     },
+    "AlphaXivPapersQuery": {
+      "type": "object",
+      "properties": {
+        "folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "search": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
     "BugReportSettings": {
       "type": "object",
       "properties": {
@@ -3943,6 +5355,110 @@
       },
       "required": [
         "linear"
+      ]
+    },
+    "ChatSearchQuery": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string"
+        },
+        "scope": {
+          "$ref": "#/inputs/SearchScope"
+        },
+        "sessionId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint",
+          "minimum": 0
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "q",
+        "scope"
+      ]
+    },
+    "CompleteOnboardingReq": {
+      "type": "object",
+      "properties": {
+        "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "harness": {
+          "type": "string"
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "permissionMode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "reasoningLevel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "researchAreas": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": []
+        },
+        "otherArea": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "background": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "papers": {
+          "type": "array",
+          "items": {
+            "$ref": "#/inputs/ProfilePaper"
+          },
+          "default": []
+        }
+      },
+      "required": [
+        "harness"
       ]
     },
     "DataDirReq": {
@@ -3965,6 +5481,17 @@
         }
       }
     },
+    "DismissReq": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id"
+      ]
+    },
     "EnvQuery": {
       "type": "object",
       "properties": {
@@ -3986,6 +5513,15 @@
       "required": [
         "backend"
       ]
+    },
+    "InstallCliReq": {
+      "type": "object",
+      "properties": {
+        "force": {
+          "type": "boolean",
+          "default": false
+        }
+      }
     },
     "LitSourcesSettings": {
       "type": "object",
@@ -4173,6 +5709,13 @@
         }
       }
     },
+    "ReleaseChannel": {
+      "type": "string",
+      "enum": [
+        "stable",
+        "canary"
+      ]
+    },
     "SaveSshConfigReq": {
       "type": "object",
       "properties": {
@@ -4227,6 +5770,25 @@
       },
       "required": [
         "host"
+      ]
+    },
+    "SearchScope": {
+      "type": "string",
+      "enum": [
+        "chat",
+        "project",
+        "all"
+      ]
+    },
+    "SetAutoUpdateReq": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
       ]
     },
     "SetEnvVarReq": {
@@ -4313,6 +5875,17 @@
           ]
         }
       }
+    },
+    "SetLocaleReq": {
+      "type": "object",
+      "properties": {
+        "locale": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "locale"
+      ]
     },
     "SetModalTokenReq": {
       "type": "object",
@@ -4623,6 +6196,17 @@
         }
       }
     },
+    "SetUpdateChannelReq": {
+      "type": "object",
+      "properties": {
+        "channel": {
+          "$ref": "#/inputs/ReleaseChannel"
+        }
+      },
+      "required": [
+        "channel"
+      ]
+    },
     "SetVercelReq": {
       "type": "object",
       "properties": {
@@ -4742,6 +6326,118 @@
       },
       "required": [
         "harness"
+      ]
+    },
+    "UiEventReq": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "choice": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "step": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "kind": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "experiment": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "slot": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint8",
+          "minimum": 0,
+          "maximum": 255,
+          "default": null
+        },
+        "surface": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "action": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "harness": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "section": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "new": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "free": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "pane": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        },
+        "announcement": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "name"
       ]
     },
     "VercelScopesReq": {

@@ -37,7 +37,7 @@ pub const REPO_URL: &str = "https://github.com/alphaXiv/OpenResearch";
 
 pub const APP_NAME: &str = "openresearch-cli";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ReleaseChannel {
     Stable,
@@ -131,7 +131,8 @@ fn http() -> &'static reqwest::Client {
     CLIENT.get_or_init(|| crate::net::remote_client().build().expect("http client"))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "UpdateChanges")]
 pub struct Changes {
     pub features: u32,
     pub fixes: u32,
@@ -805,7 +806,7 @@ fn cache_checked_release(cache: &mut CheckCache, latest: &LatestRelease, identit
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 pub struct BuildNotes {
     pub base: String,
     pub commits: Vec<String>,
@@ -1207,7 +1208,7 @@ pub fn periodic_check_interval() -> Duration {
     Duration::from_secs(minutes * 60)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
     pub current: String,

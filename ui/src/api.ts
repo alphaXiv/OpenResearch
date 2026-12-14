@@ -9,9 +9,22 @@ import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
 import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
-import { commands, type AgentIcon, type ComputeGpus, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
+import { commands, type AgentIcon, type ReleaseChannel, type ComputeGpus, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
 export type { LitSource };
 export type { AgentIcon, AgentIconColor, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
+export type {
+  Announcement,
+  BuildNotes,
+  ChatSearchHit,
+  ChatSearchPage,
+  InstalledCli,
+  ModelFeed,
+  ModelNudge,
+  ReleaseChannel,
+  RemoteInstallPaths,
+  RemoteSessionInfo,
+  RemoteSessionStatus,
+} from "./api.gen";
 export type {
   BugReportSettings,
   ComputeGpu,
@@ -192,27 +205,6 @@ export interface UiState {
   machineNames?: Record<string, string>;
 }
 
-export interface ModelFeed {
-  featured: { model: string }[];
-  nudge: ModelNudge | null;
-  releases?: Record<string, string>;
-}
-
-export interface Announcement {
-  id: string;
-  message: string;
-  link?: { label: string; url: string };
-  until?: string;
-}
-
-export interface ModelNudge {
-  id: string;
-  model: string;
-  kind: "new" | "trial";
-  until?: string;
-  message?: string;
-  colors: { from: string; to: string; icon?: string };
-}
 
 export type RunBannerLevel = "line" | "strip";
 
@@ -442,17 +434,11 @@ export type InstallChannel =
   | "homebrew"
   | "nix"
   | "unknown";
-export type ReleaseChannel = "stable" | "canary";
 
 export interface Changes {
   features: number;
   fixes: number;
   other: number;
-}
-
-export interface BuildNotes {
-  base: string;
-  commits: string[];
 }
 
 export type AfterQuit = "reports" | "continues" | "needsApp";
@@ -505,14 +491,6 @@ export interface UpdateStatus {
   build: string;
 }
 
-export interface InstalledCli {
-  link: string;
-  dir: string;
-  target: string;
-  onPath: boolean;
-  alreadyCurrent: boolean;
-}
-
 export type ModalTokenSource = "env" | "syncedEnv" | "modalToml";
 
 export type VercelPlan = "hobby" | "pro" | "enterprise";
@@ -539,37 +517,6 @@ export interface SshHost {
 export interface SshSettings { hosts: SshHost[]; defaultHost: string | null }
 export interface SshExecutionPreflight extends SshPreflight {
   container: { reference: string; ready: boolean; error: string | null } | null;
-}
-export type RemoteSessionStatus =
-  | "connecting"
-  | "needsInstall"
-  | "needsUpdate"
-  | "needsLocalUpdate"
-  | "applying"
-  | "connected"
-  | "restarting"
-  | "reconnecting"
-  | "disconnected";
-
-export interface RemoteInstallPaths {
-  binary: string;
-  database: string;
-  cache: string;
-}
-
-export interface RemoteSessionInfo {
-  id: string;
-  host: string;
-  user: string | null;
-  status: RemoteSessionStatus;
-  version: string | null;
-  buildId: string | null;
-  gatewayUrl: string;
-  error: string | null;
-  repairCommand: string | null;
-  installPaths: RemoteInstallPaths | null;
-  uiPreferences: { theme: string | null; locale: string | null };
-  canStartNewHost: boolean;
 }
 
 export type BuildChannel = "production" | "development";
@@ -693,11 +640,7 @@ export interface SlurmDefaults {
 
 export type ProjectSettingsEdit = { [Key in Exclude<keyof ProjectSettings, "slurm">]?: ProjectSettings[Key] | null } & { slurm?: SlurmDefaults };
 
-export interface OpenResearchAccount {
-  loggedIn: boolean;
-  apiUrl: string | null;
-  user: { id: string; email: string; firstName: string | null; lastName: string | null; alphaxivUrl: string | null } | null;
-}
+export type OpenResearchAccount = Extract<GenOpenResearchAccount, { loggedIn: boolean }>;
 
 export class OpenResearchAccountError extends Error {
   constructor(public kind: "offline" | "server", public apiUrl: string, public status: number | null) { super(kind); }
@@ -1572,24 +1515,6 @@ export interface ChatSearchParams {
   sessionId?: string;
   projectId?: string;
 }
-export interface ChatSearchHit {
-  sessionId: string;
-  projectId: string;
-  messageId: string;
-  partId: string | null;
-  spawnPartId: string | null;
-  role: string;
-  createdAt: number;
-  chatTitle: string | null;
-  archived: boolean;
-  onActiveBranch: boolean;
-  snippet: string;
-}
-export interface ChatSearchPage {
-  hits: ChatSearchHit[];
-  cursor: string | null;
-  requiresLongerQuery: boolean;
-}
 export interface SidebarChatCursor { updatedAt: number; id: string }
 export interface SidebarChatTotals { active: number; archived: number }
 export interface SidebarCard { sessionId: string; session: ChatSession | null; atWork: boolean }
@@ -1936,12 +1861,12 @@ export function createApi(
 
   const getUiState = (signal?: AbortSignal) => cmd.settings.uiState(signal) as Promise<UiState>;
 
-  const getModelFeed = (signal?: AbortSignal) => get<ModelFeed>("/api/model-feed", signal);
+  const getModelFeed = (signal?: AbortSignal) => cmd.app.modelFeed(signal);
 
   const getAnnouncement = (signal?: AbortSignal) =>
-    get<{ announcement: Announcement | null }>("/api/announcement", signal).then(({ announcement }) => announcement);
+    cmd.app.announcement(signal).then(({ announcement }) => announcement);
 
-  const dismissAnnouncement = (id: string) => post<{ ok: boolean }>("/api/announcement/dismiss", { id });
+  const dismissAnnouncement = (id: string) => cmd.app.dismissAnnouncement({ id });
 
   const getProjectUiState = (projectId: string, signal?: AbortSignal) =>
     get<ProjectWorkspace | null>(`/api/projects/${encodeURIComponent(projectId)}/ui-state`, signal);
@@ -1972,7 +1897,7 @@ export function createApi(
   }) => cmd.settings.setUiState(body) as Promise<UiState>;
 
   const completeOnboarding = (selection: OnboardingSelection) =>
-    post<{ project: Project; selection: OnboardingSelection }>("/api/onboarding/complete", selection);
+    cmd.app.completeOnboarding(selection) as Promise<{ project: Project; selection: OnboardingSelection }>;
 
   const getProjectPathStatus = (path = "", signal?: AbortSignal) => {
     const query = path ? `?path=${encodeURIComponent(path)}` : "";
@@ -2145,7 +2070,7 @@ export function createApi(
     });
 
   const getFileManager = (locale: string, signal?: AbortSignal) =>
-    get<{ os: string; name: string | null }>(`/api/file-manager?locale=${encodeURIComponent(locale)}`, signal);
+    cmd.app.fileManager({ locale }, signal);
 
   const revealFileInManager = (
     projectId: string,
@@ -2273,7 +2198,7 @@ export function createApi(
   const getTinkerSettings = (signal?: AbortSignal) => cmd.compute.tinker(signal);
   const saveTinkerKey = (key: string) => cmd.compute.saveTinker({ key });
 
-  const getUpdateStatus = (signal?: AbortSignal) => get<UpdateStatus>("/api/update", signal);
+  const getUpdateStatus = (signal?: AbortSignal) => cmd.app.update(signal) as Promise<UpdateStatus>;
 
   const getUsage = (chat: string | null, signal?: AbortSignal) =>
     fetch(chat ? `/api/usage?${new URLSearchParams({ chat })}` : "/api/usage", { signal }).then((r) => r.status === 404 ? null : json<UsageReport>(r));
@@ -2288,21 +2213,21 @@ export function createApi(
 
   const getPendingWork = (signal?: AbortSignal) => get<PendingWork>("/api/pending-work", signal);
 
-  const getBuildNotes = (signal?: AbortSignal) => get<BuildNotes | null>("/api/update/notes", signal);
+  const getBuildNotes = (signal?: AbortSignal) => cmd.app.updateNotes(signal);
 
-  const applyUpdate = () => post<UpdateStatus>("/api/update/apply");
+  const applyUpdate = () => cmd.app.applyUpdate() as Promise<UpdateStatus>;
 
   const restartApp = (stopAgents = false) =>
     post<{ restarting: boolean; version: string }>("/api/update/restart", { stopAgents });
 
   const setAutoUpdate = (enabled: boolean) =>
-    post<UpdateStatus>("/api/update/auto", { enabled });
+    cmd.app.autoUpdate({ enabled }) as Promise<UpdateStatus>;
 
   const setReleaseChannel = (channel: ReleaseChannel) =>
-    post<UpdateStatus>("/api/update/channel", { channel });
+    cmd.app.updateChannel({ channel }) as Promise<UpdateStatus>;
 
   const installCli = (force = false) =>
-    post<InstalledCli>("/api/update/install-cli", { force });
+    cmd.app.installCli({ force });
 
   const getK8sSettings = (signal?: AbortSignal) => cmd.compute.k8s(signal);
 
@@ -2345,29 +2270,23 @@ export function createApi(
   const removeComputeHost = (host: string) => cmd.compute.removeSshHost(host);
 
   const listRemoteHosts = (signal?: AbortSignal) =>
-    get<{ hosts: SshHost[] }>("/api/remote/hosts", signal).then((r) => r.hosts);
+    cmd.remote.hosts(signal).then((r) => r.hosts as SshHost[]);
 
   const addRemoteHost = (command: string, keepMatched: boolean) =>
-    post<{ host: string }>("/api/remote/hosts", { command, keepMatched }).then((r) => r.host);
+    cmd.remote.addHost({ command, keepMatched }).then((r) => r.host);
 
   const updateRemoteHost = (host: string, command: string) =>
-    writeResponse(`/api/remote/hosts/${encodeURIComponent(host)}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ command }),
-    }).then((r) => json<{ host: string; changed: boolean }>(r));
+    cmd.remote.updateHost(host, { command });
 
   const removeRemoteHost = (host: string) =>
-    writeResponse(`/api/remote/hosts/${encodeURIComponent(host)}`, { method: "DELETE" }).then((r) =>
-      json<{ ok: boolean }>(r),
-    );
+    cmd.remote.removeHost(host);
 
   const getSshMasterStatus = (host: string, signal?: AbortSignal) => cmd.compute.sshMaster({ host }, signal);
 
   const getRuntime = (signal?: AbortSignal) => get<RuntimeInfo>("/_orx/runtime", signal);
 
   const listRemoteSessions = (signal?: AbortSignal) =>
-    get<{ sessions: RemoteSessionInfo[] }>("/api/remote/sessions", signal).then((r) => r.sessions);
+    cmd.remote.sessions(signal).then((r) => r.sessions);
 
   const createRemoteSession = (
     host: string,
@@ -2375,13 +2294,13 @@ export function createApi(
   ) => post<RemoteSessionInfo>("/api/remote/sessions", { host, uiPreferences });
 
   const reconnectRemoteSession = (id: string) =>
-    post<RemoteSessionInfo>(`/api/remote/sessions/${encodeURIComponent(id)}/reconnect`);
+    cmd.remote.reconnect(id);
 
   const updateRemoteSession = (id: string) =>
-    post<RemoteSessionInfo>(`/api/remote/sessions/${encodeURIComponent(id)}/update`);
+    cmd.remote.update(id);
 
   const disconnectRemoteSession = (id: string) =>
-    post<RemoteSessionInfo>(`/api/remote/sessions/${encodeURIComponent(id)}/disconnect`);
+    cmd.remote.disconnect(id);
 
   const installRemoteSession = (paths: RemoteInstallPaths) =>
     post<RemoteSessionInfo>("/_orx/install", paths);
@@ -2458,8 +2377,8 @@ export function createApi(
   const getLocalMachine = (signal?: AbortSignal) => cmd.compute.local(signal);
 
   const getOpenResearchAccount = async (signal?: AbortSignal) => {
-    const result = await get<OpenResearchAccount | { failure: { kind: "offline" | "server"; apiUrl: string; status: number | null } }>("/api/account/openresearch", signal);
-    if ("failure" in result) throw new OpenResearchAccountError(result.failure.kind, result.failure.apiUrl, result.failure.status);
+    const result = await cmd.account.openresearch(signal);
+    if ("failure" in result) throw new OpenResearchAccountError(result.failure.kind as "offline" | "server", result.failure.apiUrl, result.failure.status);
     return result;
   };
 
@@ -2478,11 +2397,11 @@ export function createApi(
     return alphaXivGet<AlphaXivPage>(`/api/alphaxiv/papers?${params}`, signal);
   };
 
-  const logoutOpenResearch = () => post<{ ok: boolean }>("/api/settings/openresearch/logout");
-  const addOpenResearchSshKey = () => post<{ ok: boolean }>("/api/settings/openresearch/ssh-key");
+  const logoutOpenResearch = () => cmd.account.logout();
+  const addOpenResearchSshKey = () => cmd.account.addSshKey();
 
   const getOpenResearchSettings = (signal?: AbortSignal) =>
-    get<OpenResearchSettings>("/api/settings/openresearch", signal);
+    cmd.account.settings(signal) as Promise<OpenResearchSettings>;
 
   const getArtifacts = (projectId: string, signal?: AbortSignal) =>
     get<ProjectArtifacts>(`/api/projects/${projectId}/files`, signal);
@@ -2654,7 +2573,7 @@ export function createApi(
   const setTelemetry = (enabled: boolean) => cmd.settings.setTelemetry({ enabled });
 
   const captureUiEvent = (event: UiEvent): void => {
-    void post<{ ok: boolean }>("/api/telemetry/event", event).catch(() => {});
+    void cmd.app.telemetryEvent(event).catch(() => {});
   };
 
   const reportLocale = (locale: string, signal?: AbortSignal) =>
@@ -2761,13 +2680,8 @@ export function createApi(
   const listAllChatSessions = (signal?: AbortSignal) =>
     get<{ sessions: ChatSession[] }>("/api/chat/sessions?scope=all", signal).then((r) => r.sessions);
 
-  const searchChatMessages = (query: ChatSearchParams, cursor: string | null, signal?: AbortSignal) => {
-    const params = new URLSearchParams({ q: query.q, scope: query.scope });
-    if (query.sessionId) params.set("sessionId", query.sessionId);
-    if (query.projectId) params.set("projectId", query.projectId);
-    if (cursor) params.set("cursor", cursor);
-    return get<ChatSearchPage>(`/api/search?${params}`, signal);
-  };
+  const searchChatMessages = (query: ChatSearchParams, cursor: string | null, signal?: AbortSignal) =>
+    cmd.app.search({ q: query.q, scope: query.scope, sessionId: query.sessionId || undefined, projectId: query.projectId || undefined, cursor: cursor || undefined }, signal);
 
   const listSidebarChatSessions = (filter: "active" | "archived" | "all", before: SidebarChatCursor | null, signal?: AbortSignal) => {
     const params = new URLSearchParams({ scope: "sidebar" });

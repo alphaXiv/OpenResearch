@@ -175,7 +175,7 @@ struct EvidenceAssets;
 const BOTTLENECK_REPORT: &str =
     include_str!("../../demo/nanochat/reports/nanochat-bottleneck-diagnosis.md");
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DemoSelection {
     pub profile: Option<String>,

@@ -8,7 +8,7 @@ use super::rows::IdRow;
 use super::Store;
 use crate::error::{anyhow, Result};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum SearchScope {
     Chat,
@@ -16,8 +16,9 @@ enum SearchScope {
     All,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "ChatSearchQuery")]
 pub(crate) struct SearchRequest {
     q: String,
     scope: SearchScope,
@@ -78,16 +79,18 @@ impl SearchRequest {
     }
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "ChatSearchPage")]
 pub(crate) struct SearchPage {
     pub(crate) hits: Vec<SearchHit>,
     pub(crate) cursor: Option<String>,
     pub(crate) requires_longer_query: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "ChatSearchHit")]
 pub(crate) struct SearchHit {
     pub(crate) session_id: String,
     project_id: String,

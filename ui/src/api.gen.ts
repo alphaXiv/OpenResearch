@@ -1,3 +1,9 @@
+export interface AccountFailure {
+  kind: string;
+  apiUrl: string;
+  status: number | null;
+}
+
 export interface ActiveRuns {
   count: number;
   runs: unknown[];
@@ -11,8 +17,49 @@ export type AgentIcon = { color?: AgentIconColor; } & ({ brand: true; } | { glyp
 
 export type AgentIconColor = "gray" | "red" | "orange" | "amber" | "green" | "teal" | "blue" | "indigo" | "purple" | "pink";
 
+export interface Announcement {
+  id: string;
+  message: string;
+  link?: AnnouncementLink | null;
+  until?: Day | null;
+}
+
+export interface AnnouncementLink {
+  label: string;
+  url: string;
+}
+
+export interface AnnouncementReply {
+  announcement: Announcement | null;
+}
+
 export interface BugReportSettings {
   linear: boolean;
+}
+
+export interface BuildNotes {
+  base: string;
+  commits: string[];
+}
+
+export interface ChatSearchHit {
+  sessionId: string;
+  projectId: string;
+  messageId: string;
+  partId: string | null;
+  spawnPartId: string | null;
+  role: string;
+  createdAt: number;
+  chatTitle: string | null;
+  archived: boolean;
+  onActiveBranch: boolean;
+  snippet: string;
+}
+
+export interface ChatSearchPage {
+  hits: ChatSearchHit[];
+  cursor: string | null;
+  requiresLongerQuery: boolean;
 }
 
 export interface ComputeGpu {
@@ -54,6 +101,14 @@ export interface CreatedProject {
   githubPublicationError: string | null;
 }
 
+export interface CurrentUser {
+  id: string;
+  email: string;
+  firstName: string | null;
+  lastName: string | null;
+  alphaxivUrl: string | null;
+}
+
 export interface DataDirSettings {
   current: string;
   defaultPath: string;
@@ -71,9 +126,19 @@ export interface DataDirValidation {
   sameFilesystem?: boolean | null;
 }
 
+export type Day = string;
+
 export interface DeletedProject {
   ok: boolean;
   artifactsError?: string | null;
+}
+
+export interface DemoSelection {
+  profile: string | null;
+  harness: string;
+  model: string | null;
+  permissionMode: string | null;
+  reasoningLevel: string | null;
 }
 
 export interface EnvSettings {
@@ -97,6 +162,10 @@ export type ErrorBody =
   | PageUnavailable
   | Message;
 
+export interface FeaturedModel {
+  model: string;
+}
+
 export interface FieldErrors {
   error: string;
   fields: Record<string, string[]>;
@@ -107,6 +176,11 @@ export interface FileChanged {
   code: string;
   currentVersion: string | null;
   exists: boolean;
+}
+
+export interface FileManagerInfo {
+  os: string;
+  name: string | null;
 }
 
 export interface GitSettings {
@@ -140,6 +214,14 @@ export interface HfSettings {
   namespaceSource: string | null;
   namespaceError: string | null;
   orgs: HfOrg[];
+}
+
+export interface InstalledCli {
+  link: string;
+  dir: string;
+  target: string;
+  onPath: boolean;
+  alreadyCurrent: boolean;
 }
 
 export interface K8sPreflight {
@@ -184,6 +266,10 @@ export interface LocalHardware {
   gpus: LocalGpu[];
 }
 
+export interface LocaleReply {
+  locale: string;
+}
+
 export interface Message {
   error: string;
 }
@@ -196,8 +282,57 @@ export interface ModalSettings {
   processEnv: boolean;
 }
 
+export interface ModelFeed {
+  featured: FeaturedModel[];
+  nudge: ModelNudge | null;
+  releases: Record<string, Day>;
+}
+
+export interface ModelNudge {
+  id: string;
+  model: string;
+  kind: NudgeKind;
+  until?: string | null;
+  message?: string | null;
+  colors: NudgeColors;
+}
+
+export interface NudgeColors {
+  from: string;
+  to: string;
+  icon?: string | null;
+}
+
+export type NudgeKind = "new" | "trial";
+
 export interface OkReply {
   ok: boolean;
+}
+
+export interface OnboardingCompleted {
+  project: Project;
+  selection: DemoSelection;
+}
+
+export type OpenResearchAccount =
+  | { loggedIn: boolean; apiUrl: string | null; user: CurrentUser | null; }
+  | { failure: AccountFailure; };
+
+export interface OpenResearchSettings {
+  loggedIn: boolean;
+  apiUrl: string | null;
+  orgs: string[];
+  organizations: Org[] | null;
+  sshKeyStatus: string;
+  sshKeyPath?: string | null;
+  sshKeyToAdd?: SshKeyToAdd | null;
+  error: string | null;
+}
+
+export interface Org {
+  id: string;
+  name: string;
+  createdBy: string;
 }
 
 export interface PageUnavailable {
@@ -291,6 +426,44 @@ export interface RaySettings {
   source: string;
 }
 
+export type ReleaseChannel = "stable" | "canary";
+
+export interface RemoteHosts {
+  hosts: unknown[];
+}
+
+export interface RemoteInstallPaths {
+  binary: string;
+  database: string;
+  cache: string;
+}
+
+export interface RemoteSessionInfo {
+  id: string;
+  host: string;
+  user: string | null;
+  status: RemoteSessionStatus;
+  version: string | null;
+  buildId: string | null;
+  gatewayUrl: string;
+  error: string | null;
+  repairCommand: string | null;
+  installPaths: RemoteInstallPaths | null;
+  uiPreferences: RemoteUiPreferences;
+  canStartNewHost: boolean;
+}
+
+export type RemoteSessionStatus = "connecting" | "needsInstall" | "needsUpdate" | "needsLocalUpdate" | "applying" | "connected" | "reconnecting" | "restarting" | "disconnected";
+
+export interface RemoteSessions {
+  sessions: RemoteSessionInfo[];
+}
+
+export interface RemoteUiPreferences {
+  theme: string | null;
+  locale: string | null;
+}
+
 export interface ResearchProfile {
   researchAreas: string[];
   otherArea: string | null;
@@ -348,6 +521,11 @@ export interface SshExecutionPreflight {
   error: string | null;
   testedAt: number;
   container: ContainerCheck | null;
+}
+
+export interface SshKeyToAdd {
+  path: string;
+  fingerprint: string | null;
 }
 
 export interface SshMasterStatus {
@@ -472,6 +650,39 @@ export interface Unlisted {
   code: string;
 }
 
+export interface UpdateChanges {
+  features: number;
+  fixes: number;
+  other: number;
+}
+
+export interface UpdateStatus {
+  current: string;
+  latest: string | null;
+  latestTag: string | null;
+  channel: string;
+  releaseChannel: ReleaseChannel;
+  releaseChannelsAvailable: boolean;
+  waitingForStable: boolean;
+  waitingForCanary: boolean;
+  selfUpdates: boolean;
+  autoUpdate: boolean;
+  envDisabled: boolean;
+  updateAvailable: boolean;
+  changes: UpdateChanges | null;
+  installedVersion: string | null;
+  installedTag: string | null;
+  restartRequired: boolean;
+  canRestart: boolean;
+  instance: string;
+  build: string;
+}
+
+export interface UpdatedHost {
+  host: string;
+  changed: boolean;
+}
+
 export type VercelPlan = "hobby" | "pro" | "enterprise";
 
 export interface VercelProject {
@@ -501,8 +712,40 @@ export interface VercelTeam {
   plan: VercelPlan | null;
 }
 
+export interface AddRemoteHostReq {
+  command: string;
+  keepMatched: boolean;
+}
+
 export interface AddSshHostReq {
   command: string;
+}
+
+export interface AlphaXivPapersQuery {
+  folder?: string | null;
+  cursor?: string | null;
+  search?: string | null;
+}
+
+export interface ChatSearchQuery {
+  q: string;
+  scope: SearchScope;
+  sessionId?: string | null;
+  projectId?: string | null;
+  limit?: number | null;
+  cursor?: string | null;
+}
+
+export interface CompleteOnboardingReq {
+  profile?: string | null;
+  harness: string;
+  model?: string | null;
+  permissionMode?: string | null;
+  reasoningLevel?: string | null;
+  researchAreas?: string[];
+  otherArea?: string | null;
+  background?: string | null;
+  papers?: ProfilePaperInput[];
 }
 
 export interface DataDirReq {
@@ -513,12 +756,20 @@ export interface DeleteProjectQuery {
   deleteArtifacts?: boolean;
 }
 
+export interface DismissReq {
+  id: string;
+}
+
 export interface EnvQuery {
   projectId?: string | null;
 }
 
 export interface GpusQuery {
   backend: string;
+}
+
+export interface InstallCliReq {
+  force?: boolean;
 }
 
 export interface NewProject {
@@ -566,6 +817,12 @@ export interface SaveSshSettingsReq {
   keepRemoteRuns?: boolean | null;
 }
 
+export type SearchScope = "chat" | "project" | "all";
+
+export interface SetAutoUpdateReq {
+  enabled: boolean;
+}
+
 export interface SetEnvVarReq {
   key: string;
   value?: string | null;
@@ -589,6 +846,10 @@ export interface SetHfTokenReq {
 export interface SetK8sSettingsReq {
   context?: string | null;
   namespace?: string | null;
+}
+
+export interface SetLocaleReq {
+  locale: string;
 }
 
 export interface SetModalTokenReq {
@@ -655,6 +916,10 @@ export interface SetUiStateReq {
   machineNames?: Record<string, string> | null;
 }
 
+export interface SetUpdateChannelReq {
+  channel: ReleaseChannel;
+}
+
 export interface SetVercelReq {
   token?: string | null;
   teamId: string;
@@ -686,6 +951,24 @@ export interface StoredAgentSelectionReq {
   reasoningLevel?: string | null;
 }
 
+export interface UiEventReq {
+  name: string;
+  choice?: string | null;
+  step?: string | null;
+  kind?: string | null;
+  experiment?: string | null;
+  slot?: number | null;
+  surface?: string | null;
+  action?: string | null;
+  model?: string | null;
+  harness?: string | null;
+  section?: string | null;
+  new?: boolean | null;
+  free?: boolean | null;
+  pane?: string | null;
+  announcement?: string | null;
+}
+
 export interface VercelScopesReq {
   token?: string | null;
   teamId?: string | null;
@@ -705,6 +988,33 @@ function query(input: object) {
 
 export function commands(send: Send) {
   return {
+    account: {
+      addSshKey: (signal?: AbortSignal) => send<OkReply>("POST", `/api/settings/openresearch/ssh-key`, undefined, signal),
+      logout: (signal?: AbortSignal) => send<OkReply>("POST", `/api/settings/openresearch/logout`, undefined, signal),
+      openresearch: (signal?: AbortSignal) => send<OpenResearchAccount>("GET", `/api/account/openresearch`, undefined, signal),
+      settings: (signal?: AbortSignal) => send<OpenResearchSettings>("GET", `/api/settings/openresearch`, undefined, signal),
+    },
+    alphaxiv: {
+      folders: (signal?: AbortSignal) => send<unknown>("GET", `/api/alphaxiv/folders`, undefined, signal),
+      me: (signal?: AbortSignal) => send<unknown>("GET", `/api/alphaxiv/me`, undefined, signal),
+      papers: (input: AlphaXivPapersQuery = {}, signal?: AbortSignal) => send<unknown>("GET", `/api/alphaxiv/papers${query(input)}`, undefined, signal),
+    },
+    app: {
+      announcement: (signal?: AbortSignal) => send<AnnouncementReply>("GET", `/api/announcement`, undefined, signal),
+      applyUpdate: (signal?: AbortSignal) => send<UpdateStatus>("POST", `/api/update/apply`, undefined, signal),
+      autoUpdate: (input: SetAutoUpdateReq, signal?: AbortSignal) => send<UpdateStatus>("POST", `/api/update/auto`, input, signal),
+      completeOnboarding: (input: CompleteOnboardingReq, signal?: AbortSignal) => send<OnboardingCompleted>("POST", `/api/onboarding/complete`, input, signal),
+      dismissAnnouncement: (input: DismissReq, signal?: AbortSignal) => send<OkReply>("POST", `/api/announcement/dismiss`, input, signal),
+      fileManager: (input: Record<string, string> = {}, signal?: AbortSignal) => send<FileManagerInfo>("GET", `/api/file-manager${query(input)}`, undefined, signal),
+      installCli: (input: InstallCliReq, signal?: AbortSignal) => send<InstalledCli>("POST", `/api/update/install-cli`, input, signal),
+      modelFeed: (signal?: AbortSignal) => send<ModelFeed>("GET", `/api/model-feed`, undefined, signal),
+      search: (input: ChatSearchQuery, signal?: AbortSignal) => send<ChatSearchPage>("GET", `/api/search${query(input)}`, undefined, signal),
+      telemetryEvent: (input: UiEventReq, signal?: AbortSignal) => send<OkReply>("POST", `/api/telemetry/event`, input, signal),
+      telemetryLocale: (input: SetLocaleReq, signal?: AbortSignal) => send<LocaleReply>("POST", `/api/telemetry/locale`, input, signal),
+      update: (signal?: AbortSignal) => send<UpdateStatus>("GET", `/api/update`, undefined, signal),
+      updateChannel: (input: SetUpdateChannelReq, signal?: AbortSignal) => send<UpdateStatus>("POST", `/api/update/channel`, input, signal),
+      updateNotes: (signal?: AbortSignal) => send<BuildNotes | null>("GET", `/api/update/notes`, undefined, signal),
+    },
     compute: {
       addSshHost: (input: AddSshHostReq, signal?: AbortSignal) => send<AddedHost>("POST", `/api/settings/ssh/hosts`, input, signal),
       configure: (backend: string, input: unknown, signal?: AbortSignal) => send<unknown>("POST", `/api/compute/configure/${encodeURIComponent(backend)}`, input, signal),
@@ -748,6 +1058,17 @@ export function commands(send: Send) {
       open: (id: string, signal?: AbortSignal) => send<ProjectReply>("POST", `/api/projects/${encodeURIComponent(id)}/open`, undefined, signal),
       scratch: (signal?: AbortSignal) => send<ProjectReply>("POST", `/api/projects/scratch`, undefined, signal),
       update: (id: string, input: ProjectEdit, signal?: AbortSignal) => send<ProjectReply>("PATCH", `/api/projects/${encodeURIComponent(id)}`, input, signal),
+    },
+    remote: {
+      addHost: (input: AddRemoteHostReq, signal?: AbortSignal) => send<AddedHost>("POST", `/api/remote/hosts`, input, signal),
+      disconnect: (id: string, signal?: AbortSignal) => send<RemoteSessionInfo>("POST", `/api/remote/sessions/${encodeURIComponent(id)}/disconnect`, undefined, signal),
+      hosts: (signal?: AbortSignal) => send<RemoteHosts>("GET", `/api/remote/hosts`, undefined, signal),
+      reconnect: (id: string, signal?: AbortSignal) => send<RemoteSessionInfo>("POST", `/api/remote/sessions/${encodeURIComponent(id)}/reconnect`, undefined, signal),
+      removeHost: (host: string, signal?: AbortSignal) => send<OkReply>("DELETE", `/api/remote/hosts/${encodeURIComponent(host)}`, undefined, signal),
+      session: (id: string, signal?: AbortSignal) => send<RemoteSessionInfo>("GET", `/api/remote/sessions/${encodeURIComponent(id)}`, undefined, signal),
+      sessions: (signal?: AbortSignal) => send<RemoteSessions>("GET", `/api/remote/sessions`, undefined, signal),
+      update: (id: string, signal?: AbortSignal) => send<RemoteSessionInfo>("POST", `/api/remote/sessions/${encodeURIComponent(id)}/update`, undefined, signal),
+      updateHost: (host: string, input: AddSshHostReq, signal?: AbortSignal) => send<UpdatedHost>("PUT", `/api/remote/hosts/${encodeURIComponent(host)}`, input, signal),
     },
     settings: {
       bugReports: (signal?: AbortSignal) => send<BugReportSettings>("GET", `/api/settings/bug-reports`, undefined, signal),

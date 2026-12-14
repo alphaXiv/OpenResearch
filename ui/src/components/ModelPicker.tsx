@@ -402,7 +402,7 @@ export function ModelPicker({
       line: nudgeLine,
       text: nudgeText,
       colors: nudge.colors,
-      mark: <span className="contents" style={{ color: nudge.colors.icon }}><ModelGlyph model={nudgeLine.offers[0].model} size={24} /></span>,
+      mark: <span className="contents" style={{ color: nudge.colors.icon ?? undefined }}><ModelGlyph model={nudgeLine.offers[0].model} size={24} /></span>,
     }] : []),
   ];
   const seenNudges = uiState?.seenNudges;

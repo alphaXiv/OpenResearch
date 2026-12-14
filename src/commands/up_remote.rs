@@ -70,7 +70,7 @@ pub(crate) fn set_keeps_matched(host: &str, keep: bool) -> Result<()> {
     .with_context(|| format!("Could not save whether to keep '{host}' on this computer's version"))
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum RemoteSessionStatus {
     Connecting,
@@ -84,15 +84,16 @@ pub(crate) enum RemoteSessionStatus {
     Disconnected,
 }
 
-#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RemoteUiPreferences {
     pub theme: Option<String>,
     pub locale: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "RemoteInstallPaths")]
 pub(crate) struct RemoteInstallPathsInfo {
     pub binary: String,
     pub database: String,
@@ -109,7 +110,7 @@ impl From<&RemoteInstallPaths> for RemoteInstallPathsInfo {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RemoteSessionInfo {
     pub id: String,

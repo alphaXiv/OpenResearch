@@ -1,12 +1,11 @@
 use std::time::Duration;
 
-use axum::Json;
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
+use super::compute_settings::OkReply;
 use super::model_feed::{known_item, Day};
 use super::public_feed::PublicFeed;
-use super::{bad_request, ApiResult};
+use super::{bad_request, ApiError};
 use crate::store::Store;
 use crate::telemetry::{bounded_label, LABEL_CHARS};
 
@@ -24,9 +23,9 @@ struct Feed {
     announcement: Option<Announcement>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "AnnouncementWire")]
-struct Announcement {
+pub(crate) struct Announcement {
     id: String,
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -35,7 +34,7 @@ struct Announcement {
     until: Option<Day>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 struct AnnouncementWire {
     id: String,
     message: String,
@@ -64,14 +63,15 @@ impl TryFrom<AnnouncementWire> for Announcement {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(try_from = "LinkWire")]
+#[schemars(rename = "AnnouncementLink")]
 struct Link {
     label: String,
     url: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, schemars::JsonSchema)]
 struct LinkWire {
     label: String,
     url: String,
@@ -100,20 +100,27 @@ pub(super) fn spawn_refresh() {
     FEED.spawn_refresh::<Feed, _, _>(|| async {});
 }
 
-pub(super) async fn announcement() -> ApiResult {
+#[derive(Serialize, schemars::JsonSchema)]
+pub(crate) struct AnnouncementReply {
+    announcement: Option<Announcement>,
+}
+
+pub(super) async fn announcement() -> Result<AnnouncementReply, ApiError> {
     let shown = match FEED.read::<Feed>()?.announcement {
         Some(live) if !Store::open()?.announcement_dismissed(&live.id)? => Some(live),
         _ => None,
     };
-    Ok(Json(json!({ "announcement": shown })))
+    Ok(AnnouncementReply {
+        announcement: shown,
+    })
 }
 
-#[derive(Deserialize)]
-pub(super) struct DismissReq {
+#[derive(Deserialize, schemars::JsonSchema)]
+pub(crate) struct DismissReq {
     id: String,
 }
 
-pub(super) async fn dismiss_announcement(Json(req): Json<DismissReq>) -> ApiResult {
+pub(super) async fn dismiss_announcement(req: DismissReq) -> Result<OkReply, ApiError> {
     let id = bounded_label(&req.id).ok_or_else(|| {
         bad_request(format!(
             "{:?} is not an announcement id: use 1 to {LABEL_CHARS} characters.",
@@ -121,5 +128,5 @@ pub(super) async fn dismiss_announcement(Json(req): Json<DismissReq>) -> ApiResu
         ))
     })?;
     Store::open()?.dismiss_announcement(id)?;
-    Ok(Json(json!({ "ok": true })))
+    Ok(OkReply { ok: true })
 }

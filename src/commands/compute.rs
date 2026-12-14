@@ -3,7 +3,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
 
 use crate::client::{list_catalog, list_cpu_catalog, Disk};
-use crate::commands::up::cmd::{compute as cmd, Command};
+use crate::commands::up::cmd::{app, compute as cmd, Command};
 use crate::commands::up::compute_settings::SaveSshConfigReq;
 use crate::error::{require_credentials, Result};
 use crate::output::print_table;
@@ -526,7 +526,7 @@ async fn show(backend: Backend) -> Result<Value> {
         Backend::Tinker => read::<cmd::Tinker>().await,
         Backend::K8s => read::<cmd::K8s>().await,
         Backend::Vercel => read::<cmd::Vercel>().await,
-        Backend::Openresearch => api(reqwest::Method::GET, "settings/openresearch", None).await,
+        Backend::Openresearch => read::<app::AccountSettings>().await,
     }
 }
 
