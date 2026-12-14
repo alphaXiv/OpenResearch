@@ -3,10 +3,11 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use crate::local::chat::ChatHost;
 use crate::local::codex::CodexHost;
+use crate::ui_event::UiEvent;
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -565,7 +566,7 @@ pub fn observed(host: &Arc<ChatHost>, harness: &str, profile: Option<&str>) {
             return;
         }
         PLANS.read(claimed, crate::local::codex::host()).await;
-        host.emit_event("usage.changed", json!({}));
+        host.emit(UiEvent::UsageChanged {});
     });
 }
 

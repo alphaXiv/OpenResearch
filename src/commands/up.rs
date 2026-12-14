@@ -27,6 +27,7 @@ use crate::local;
 use crate::local::chat::ChatHost;
 use crate::local::opencode::AgentHost;
 use crate::local::overleaf::LinkedProject;
+use crate::ui_event::UiEvent;
 use crate::updates;
 use crate::workspace_state::{GlobalWorkspaceState, ProjectWorkspace, WorkspaceState};
 use crate::{browser, UpArgs};
@@ -332,9 +333,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         spawn_restart_when_idle(state.clone());
     }
     let live_events = state.chat.clone();
-    local::overleaf_live::set_event_sink(Box::new(move |name, data| {
-        live_events.emit_event(name, data)
-    }));
+    local::overleaf_live::set_event_sink(Box::new(move |event| live_events.emit(event)));
 
     let app = router(state.clone(), api.clone(), remote_auth.clone(), reach)
         .into_make_service_with_connect_info::<SocketAddr>();
@@ -6383,10 +6382,10 @@ fn spawn_claude_auth_monitor(
             if before.generation != observed_generation {
                 observed_generation = before.generation;
                 if claude.claim_auth_announcement(before.generation) {
-                    chat.emit_event(
-                        "harness.auth",
-                        json!({ "harness": "claude-code", "authState": before.state }),
-                    );
+                    chat.emit(UiEvent::HarnessAuth {
+                        harness: "claude-code".to_string(),
+                        auth_state: before.state,
+                    });
                 }
             }
             if fill_in_flight.load(std::sync::atomic::Ordering::Acquire)
@@ -6406,13 +6405,13 @@ fn spawn_claude_auth_monitor(
             if after.generation != observed_generation {
                 observed_generation = after.generation;
                 if claude.claim_auth_announcement(after.generation) {
-                    chat.emit_event(
-                        "harness.auth",
-                        json!({ "harness": "claude-code", "authState": after.state }),
-                    );
+                    chat.emit(UiEvent::HarnessAuth {
+                        harness: "claude-code".to_string(),
+                        auth_state: after.state,
+                    });
                 }
             } else if changed {
-                chat.emit_event("harness.catalog", json!({}));
+                chat.emit(UiEvent::HarnessCatalog {});
             }
             delay = if after.auth_check_failed {
                 (delay * 2).min(Duration::from_secs(60))
@@ -6843,7 +6842,7 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
             let is_edge = p.copied_bytes == 0 || p.copied_bytes >= p.total_bytes;
             if is_edge || now - *guard >= 120 {
                 *guard = now;
-                chat_for_progress.emit_event("datadir.move.progress", json!(p));
+                chat_for_progress.emit(UiEvent::DataDirMoveProgress(p));
             }
         };
         let target_for_move = target.clone();
@@ -6856,14 +6855,15 @@ async fn move_data_dir(State(state): State<AppState>, Json(req): Json<DataDirReq
             Ok(Ok(outcome)) => {
                 dashboard_locks.lock().unwrap().push(next_lock);
                 chat.shutdown_harnesses().await;
-                chat.emit_event("datadir.move.done", json!(outcome));
+                chat.emit(UiEvent::DataDirMoveDone(outcome));
                 reopen.store(true, Ordering::SeqCst);
             }
-            Ok(Err(e)) => chat.emit_event("datadir.move.error", json!({ "error": e.to_string() })),
-            Err(e) => chat.emit_event(
-                "datadir.move.error",
-                json!({ "error": format!("move task panicked: {e}") }),
-            ),
+            Ok(Err(e)) => chat.emit(UiEvent::DataDirMoveError {
+                error: e.to_string(),
+            }),
+            Err(e) => chat.emit(UiEvent::DataDirMoveError {
+                error: format!("move task panicked: {e}"),
+            }),
         }
         if source_data_dir.exists() {
             if let Ok(store) = Store::open_at(source_data_dir) {
@@ -7659,7 +7659,7 @@ async fn set_ui_state(
     .map_err(|error| ApiError::from(anyhow!("UI state task failed: {error}")))?
     .map_err(bad_request)?;
     if switched {
-        state.chat.emit_event("harness.catalog", json!({}));
+        state.chat.emit(UiEvent::HarnessCatalog {});
     }
     Ok(saved)
 }
@@ -8972,7 +8972,7 @@ async fn recheck_opencode(state: &AppState) {
         if let Some(info) = local::harness::detect_harness("opencode").await {
             publish_harness(&state, &info).await;
         }
-        state.chat.emit_event("harness.catalog", json!({}));
+        state.chat.emit(UiEvent::HarnessCatalog {});
     });
 }
 
@@ -9369,7 +9369,7 @@ fn enqueue_claude_catalog(
                 object.remove("agentNote");
             }
             drop(cache);
-            state.chat.emit_event("harness.catalog", json!({}));
+            state.chat.emit(UiEvent::HarnessCatalog {});
         }
     });
 }
@@ -9434,7 +9434,7 @@ async fn list_harnesses(State(state): State<AppState>, Query(q): Query<HarnessQu
 async fn allow_claude_root_full_access(State(state): State<AppState>) -> ApiResult {
     system::settings::set_claude_root_full_access(true)
         .map_err(|e| anyhow!("could not save the full access confirmation: {e}"))?;
-    state.chat.emit_event("harness.catalog", json!({}));
+    state.chat.emit(UiEvent::HarnessCatalog {});
     Ok(Json(json!({})))
 }
 
@@ -9456,7 +9456,7 @@ async fn create_agent_profile(
     .await
     .map_err(|e| anyhow!("Agent account creation failed: {e}"))?
     .map_err(bad_request)?;
-    state.chat.emit_event("harness.catalog", json!({}));
+    state.chat.emit(UiEvent::HarnessCatalog {});
     Ok(Json(json!({"id": id})))
 }
 
@@ -9475,7 +9475,7 @@ async fn remove_harness_install(
             let result = local::harness::managed::uninstall(&id).await;
 
             *state.harnesses.lock().await = None;
-            state.chat.emit_event("harness.catalog", json!({}));
+            state.chat.emit(UiEvent::HarnessCatalog {});
 
             result
         })
@@ -9503,7 +9503,7 @@ async fn edit_agent(
     if relabels {
         recheck_opencode(&state).await;
     } else {
-        state.chat.emit_event("harness.catalog", json!({}));
+        state.chat.emit(UiEvent::HarnessCatalog {});
     }
     Ok(Json(json!({})))
 }
@@ -9540,7 +9540,7 @@ async fn delete_agent_profile(State(state): State<AppState>, Path(id): Path<Stri
         .await
         .map_err(|e| anyhow!("Agent account removal failed: {e}"))?
         .map_err(bad_request)?;
-    state.chat.emit_event("harness.catalog", json!({}));
+    state.chat.emit(UiEvent::HarnessCatalog {});
     Ok(Json(json!({"ok": true})))
 }
 
@@ -9724,7 +9724,7 @@ async fn publish_harness(state: &AppState, info: &local::harness::HarnessInfo) {
     if let Some(catalog) = catalog {
         enqueue_claude_catalog(state.clone(), cached_at, catalog);
     }
-    state.chat.emit_event("harness.catalog", json!({}));
+    state.chat.emit(UiEvent::HarnessCatalog {});
 }
 
 async fn seed_harnesses_locked(
@@ -9811,10 +9811,10 @@ async fn finish_harnesses_payload(
 fn emit_auth_announcement(state: &AppState, announce: Option<local::claude::AuthSnapshot>) {
     if let Some(snap) = announce {
         if state.claude.claim_auth_announcement(snap.generation) {
-            state.chat.emit_event(
-                "harness.auth",
-                json!({ "harness": "claude-code", "authState": snap.state }),
-            );
+            state.chat.emit(UiEvent::HarnessAuth {
+                harness: "claude-code".to_string(),
+                auth_state: snap.state,
+            });
         }
     }
 }
@@ -9915,7 +9915,7 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
                 ordered.push((index, info));
                 continue;
             }
-            state.chat.emit_event("harness.catalog", json!({}));
+            state.chat.emit(UiEvent::HarnessCatalog {});
             if first_ready_ms.is_none()
                 && info.agent_ready
                 && (info.id != "claude-code"
@@ -9976,7 +9976,7 @@ fn spawn_catalog_fill(state: AppState, snapshot_at: std::time::Instant, fill_id:
         if let (Some(catalog), Some(at)) = (catalog, catalog_at) {
             enqueue_claude_catalog(state.clone(), at, catalog);
         }
-        state.chat.emit_event("harness.catalog", json!({}));
+        state.chat.emit(UiEvent::HarnessCatalog {});
         emit_auth_announcement(&state, announce);
     });
 }
@@ -10038,22 +10038,24 @@ fn sidebar_totals(store: &Store) -> Result<Value> {
     }))
 }
 
-fn sidebar_change(name: &str, data: &Value) -> Option<String> {
-    let id = match name {
-        "chat.session" => &data["session"]["id"],
-        "chat.session.deleted" | "chat.busy" | "chat.background" | "chat.branch" => {
-            &data["sessionId"]
-        }
-        "chat.message"
-            if data["message"]["parts"]
-                .as_array()
-                .is_some_and(|parts| parts.iter().any(|part| part["type"] == "prompt")) =>
+fn sidebar_change(event: &UiEvent) -> Option<String> {
+    match event {
+        UiEvent::ChatSession { session } => session["id"].as_str().map(str::to_owned),
+        UiEvent::ChatSessionDeleted { session_id }
+        | UiEvent::ChatBusy { session_id, .. }
+        | UiEvent::ChatBackground { session_id }
+        | UiEvent::ChatBranch { session_id, .. } => Some(session_id.clone()),
+        UiEvent::ChatMessage {
+            session_id,
+            message,
+        } if message["parts"]
+            .as_array()
+            .is_some_and(|parts| parts.iter().any(|part| part["type"] == "prompt")) =>
         {
-            &data["sessionId"]
+            Some(session_id.clone())
         }
-        _ => return None,
-    };
-    id.as_str().map(str::to_owned)
+        _ => None,
+    }
 }
 
 #[derive(Default)]
@@ -10070,10 +10072,10 @@ impl SidebarChanges {
 
     fn chat_event(
         &mut self,
-        event: std::result::Result<(&'static str, Value), broadcast::error::RecvError>,
+        event: std::result::Result<UiEvent, broadcast::error::RecvError>,
     ) -> bool {
         match event {
-            Ok((name, data)) => self.chats.extend(sidebar_change(name, &data)),
+            Ok(event) => self.chats.extend(sidebar_change(&event)),
             Err(broadcast::error::RecvError::Lagged(_)) => self.lagged = true,
             Err(broadcast::error::RecvError::Closed) => return false,
         }
@@ -10096,7 +10098,7 @@ impl SidebarChanges {
 
 async fn publish_sidebar_rows(
     state: AppState,
-    mut events: broadcast::Receiver<(&'static str, Value)>,
+    mut events: broadcast::Receiver<UiEvent>,
     mut runs: broadcast::Receiver<crate::engine::bus::RunEvent>,
 ) {
     loop {
@@ -10118,7 +10120,7 @@ async fn publish_sidebar_rows(
         }
         let _data_dir_guard = state.data_dir_gate.lock().await;
         if changes.lagged {
-            state.chat.emit_event("resync.required", json!({}));
+            state.chat.emit(UiEvent::ResyncRequired {});
             continue;
         }
         let busy = state.chat.busy_sessions().await;
@@ -10128,7 +10130,7 @@ async fn publish_sidebar_rows(
                 eprintln!(
                     "orx up: could not read chats' background work for the sidebar: {error:#}"
                 );
-                state.chat.emit_event("resync.required", json!({}));
+                state.chat.emit(UiEvent::ResyncRequired {});
                 continue;
             }
         };
@@ -10139,7 +10141,7 @@ async fn publish_sidebar_rows(
             .as_ref()
             .map(|(_, catalog)| catalog.clone())
             .unwrap_or(Value::Null);
-        let batch = tokio::task::spawn_blocking(move || -> Result<Value> {
+        let batch = tokio::task::spawn_blocking(move || -> Result<UiEvent> {
             let store = Store::open()?;
             let mut chats = changes.chats;
             for run_id in &changes.runs {
@@ -10186,16 +10188,16 @@ async fn publish_sidebar_rows(
                     }))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            Ok(json!({ "cards": cards, "totals": totals }))
+            Ok(UiEvent::ChatSidebar { cards, totals })
         })
         .await
         .map_err(anyhow::Error::from)
         .and_then(|batch| batch);
         match batch {
-            Ok(batch) => state.chat.emit_event("chat.sidebar", batch),
+            Ok(batch) => state.chat.emit(batch),
             Err(error) => {
                 eprintln!("orx up: could not read changed sidebar rows: {error:#}");
-                state.chat.emit_event("resync.required", json!({}));
+                state.chat.emit(UiEvent::ResyncRequired {});
             }
         }
     }
@@ -11271,7 +11273,7 @@ async fn update_chat_session(
         if let Some(parent) = parent {
             state
                 .chat
-                .emit_event("chat.background", json!({ "sessionId": parent }));
+                .emit(UiEvent::ChatBackground { session_id: parent });
         }
         session
     } else {
@@ -11999,7 +12001,7 @@ async fn events(State(state): State<AppState>) -> Response {
     let Ok(client) = api_v2::event_client() else {
         return axum::http::StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    let (tx, rx) = mpsc::channel::<Event>(16);
+    let (tx, rx) = mpsc::channel::<UiEvent>(16);
     // Subscribed before the snapshot, so no run change between them is lost.
     let runs = api_v2::run_events().ok();
     let chat = tx.clone();
@@ -12009,7 +12011,12 @@ async fn events(State(state): State<AppState>) -> Response {
     });
     tokio::spawn(forward_chat_events(state.chat.subscribe(), chat));
     let stream = futures::stream::unfold(rx, |mut rx| async move {
-        rx.recv().await.map(|ev| (Ok::<_, Infallible>(ev), rx))
+        loop {
+            let event = rx.recv().await?;
+            if let Some(event) = sse_event(&event) {
+                return Some((Ok::<_, Infallible>(event), rx));
+            }
+        }
     });
     Sse::new(stream)
         .keep_alive(KeepAlive::default())
@@ -12017,8 +12024,8 @@ async fn events(State(state): State<AppState>) -> Response {
 }
 
 async fn forward_chat_events(
-    mut chat_rx: tokio::sync::broadcast::Receiver<(&'static str, Value)>,
-    tx: mpsc::Sender<Event>,
+    mut chat_rx: tokio::sync::broadcast::Receiver<UiEvent>,
+    tx: mpsc::Sender<UiEvent>,
 ) {
     loop {
         let event = tokio::select! {
@@ -12026,17 +12033,13 @@ async fn forward_chat_events(
             event = chat_rx.recv() => event,
         };
         match event {
-            Ok((name, data)) => {
-                if tx.send(json_event(name, &data)).await.is_err() {
+            Ok(event) => {
+                if tx.send(event).await.is_err() {
                     return;
                 }
             }
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
-                if tx
-                    .send(json_event("resync.required", &json!({})))
-                    .await
-                    .is_err()
-                {
+                if tx.send(UiEvent::ResyncRequired {}).await.is_err() {
                     break;
                 }
                 continue;
@@ -12064,7 +12067,7 @@ struct EventCursor {
 const UPDATE_SAMPLE_INTERVAL: Duration = Duration::from_secs(10);
 
 async fn event_loop(
-    tx: mpsc::Sender<Event>,
+    tx: mpsc::Sender<UiEvent>,
     mut runs: Option<tokio::sync::broadcast::Receiver<crate::engine::bus::RunEvent>>,
 ) {
     use crate::engine::bus::RunEvent;
@@ -12095,15 +12098,21 @@ async fn event_loop(
         };
         match &event {
             Some(Ok(RunEvent::Monitor { event, .. })) => {
-                if tx.send(json_event("run.monitor", event)).await.is_err() {
+                if tx
+                    .send(UiEvent::RunMonitor(event.as_ref().clone()))
+                    .await
+                    .is_err()
+                {
                     return;
                 }
             }
             Some(Ok(RunEvent::Grew { run_id, len, .. })) => {
-                let event = json_event(
-                    "run.log",
-                    &json!({"runId": run_id, "dataBase64": "", "offset": len}),
-                );
+                let event = UiEvent::RunLog {
+                    run_id: run_id.clone(),
+                    data_base64: String::new(),
+                    offset: *len,
+                    generation: None,
+                };
                 if tx.send(event).await.is_err() {
                     return;
                 }
@@ -12158,11 +12167,25 @@ async fn event_loop(
     }
 }
 
-fn json_event(name: &str, data: &Value) -> Event {
-    Event::default().event(name).data(data.to_string())
+#[derive(Deserialize)]
+struct TaggedEvent {
+    event: String,
+    data: Value,
 }
 
-fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>> {
+fn sse_event(event: &UiEvent) -> Option<Event> {
+    match serde_json::to_value(event).and_then(serde_json::from_value::<TaggedEvent>) {
+        Ok(TaggedEvent { event, data }) => {
+            Some(Event::default().event(event).data(data.to_string()))
+        }
+        Err(error) => {
+            eprintln!("orx up: could not encode a dashboard event: {error}");
+            None
+        }
+    }
+}
+
+fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<UiEvent>> {
     let mut out = Vec::new();
 
     let sampled_update = cursor
@@ -12174,7 +12197,7 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
         })
         .filter(|update| cursor.update.as_ref() != Some(update));
     if let Some(update) = &sampled_update {
-        out.push(json_event("update.status", &json!(update)));
+        out.push(UiEvent::UpdateStatus(json!(update)));
     }
 
     for project in store.list_local_projects()? {
@@ -12182,19 +12205,17 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
             cursor
                 .projects
                 .insert(project.id.clone(), project.updated_at);
-            out.push(json_event(
-                "project.updated",
-                &json!({ "project": project_json(&project) }),
-            ));
+            out.push(UiEvent::ProjectUpdated {
+                project: project_json(&project),
+            });
         }
         push_experiment_events(store, &project.id, cursor, &mut out)?;
         let fp = local::files::fingerprint(&project);
         if cursor.files.get(&project.id) != Some(&fp) {
             cursor.files.insert(project.id.clone(), fp);
-            out.push(json_event(
-                "files.updated",
-                &json!({ "projectId": project.id }),
-            ));
+            out.push(UiEvent::FilesUpdated {
+                project_id: project.id.to_string(),
+            });
         }
     }
 
@@ -12220,11 +12241,11 @@ fn collect_events(store: &Store, cursor: &mut EventCursor) -> Result<Vec<Event>>
 fn push_chat_run_events(
     store: &Store,
     cursor: &mut EventCursor,
-    out: &mut Vec<Event>,
+    out: &mut Vec<UiEvent>,
 ) -> Result<()> {
     let shown_runs = chat_shown_runs_json(store)?;
     if cursor.chat_shown_runs.as_ref() != Some(&shown_runs) {
-        out.push(json_event("chat.runs", &json!({})));
+        out.push(UiEvent::ChatRuns {});
         cursor.chat_shown_runs = Some(shown_runs);
     }
     Ok(())
@@ -12234,7 +12255,7 @@ fn run_events(
     store: &Store,
     cursor: &mut EventCursor,
     event: Option<crate::engine::bus::RunEvent>,
-) -> Result<Vec<Event>> {
+) -> Result<Vec<UiEvent>> {
     use crate::engine::bus::RunEvent;
     let first = event.is_none() && cursor.runs.is_empty();
     let runs = match &event {
@@ -12243,19 +12264,17 @@ fn run_events(
             store.get_run(run_id)?.into_iter().collect()
         }
         Some(RunEvent::Host { alias, root, state }) => {
-            return Ok(vec![json_event(
-                "host.updated",
-                &api_v2::host_view(store, alias, root, state)?,
-            )])
+            return Ok(vec![UiEvent::HostUpdated(api_v2::host_view(
+                store, alias, root, state,
+            )?)])
         }
         Some(RunEvent::Monitor { run_id, .. }) => {
             let Some(run) = store.get_run(run_id)? else {
                 return Ok(Vec::new());
             };
-            return Ok(vec![json_event(
-                "run.updated",
-                &json!({ "run": ApiRun::new(store, &run)? }),
-            )]);
+            return Ok(vec![UiEvent::RunUpdated {
+                run: json!(ApiRun::new(store, &run)?),
+            }]);
         }
         Some(RunEvent::Grew { .. } | RunEvent::Notices { .. } | RunEvent::FlagReview { .. }) => {
             return Ok(Vec::new())
@@ -12264,10 +12283,9 @@ fn run_events(
     let mut out = Vec::new();
     if event.is_none() {
         for (alias, root, state) in store.host_roots()? {
-            out.push(json_event(
-                "host.updated",
-                &api_v2::host_view(store, &alias, &root, &state)?,
-            ));
+            out.push(UiEvent::HostUpdated(api_v2::host_view(
+                store, &alias, &root, &state,
+            )?));
         }
     }
     for run in runs {
@@ -12290,10 +12308,9 @@ fn run_events(
         } else {
             cursor.followed.remove(&run.id);
         }
-        out.push(json_event(
-            "run.updated",
-            &json!({ "run": ApiRun::new(store, &run)? }),
-        ));
+        out.push(UiEvent::RunUpdated {
+            run: json!(ApiRun::new(store, &run)?),
+        });
     }
     push_chat_run_events(store, cursor, &mut out)?;
     Ok(out)
@@ -12303,15 +12320,14 @@ fn push_experiment_events(
     store: &Store,
     project_id: &str,
     cursor: &mut EventCursor,
-    out: &mut Vec<Event>,
+    out: &mut Vec<UiEvent>,
 ) -> Result<()> {
     for exp in store.list_experiments_by_project(project_id)? {
         if cursor.experiments.get(&exp.id) != Some(&exp.updated_at) {
             cursor.experiments.insert(exp.id.clone(), exp.updated_at);
-            out.push(json_event(
-                "experiment.updated",
-                &json!({ "experiment": exp }),
-            ));
+            out.push(UiEvent::ExperimentUpdated {
+                experiment: json!(exp),
+            });
         }
     }
     Ok(())
@@ -12320,7 +12336,7 @@ fn push_experiment_events(
 fn push_log_delta(
     run_id: &str,
     cursor: &mut EventCursor,
-    out: &mut Vec<Event>,
+    out: &mut Vec<UiEvent>,
     budget: &mut u64,
 ) -> bool {
     let offset = *cursor.log_offsets.entry(run_id.to_owned()).or_insert(0);
@@ -12342,10 +12358,12 @@ fn push_log_delta(
     cursor
         .log_generations
         .insert(run_id.to_owned(), snapshot.generation.clone());
-    out.push(json_event("run.log", &json!({
-        "runId":run_id, "dataBase64":base64::engine::general_purpose::STANDARD.encode(&snapshot.bytes),
-        "offset":snapshot.offset, "generation":snapshot.generation,
-    })));
+    out.push(UiEvent::RunLog {
+        run_id: run_id.to_owned(),
+        data_base64: base64::engine::general_purpose::STANDARD.encode(&snapshot.bytes),
+        offset: snapshot.offset,
+        generation: Some(snapshot.generation),
+    });
     true
 }
 

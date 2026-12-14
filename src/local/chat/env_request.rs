@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::{mark_prompt_resolved, message_json, ChatHost};
+use super::{mark_prompt_resolved, message_event, ChatHost};
 use crate::local::harness::api::{
     EnvRequestVar, EnvScope, PermissionDecision, PromptAnswer, WirePrompt,
 };
@@ -88,7 +88,7 @@ impl ChatHost {
                 &req.prompt_id,
                 result.is_ok().then_some(&req),
             ) {
-                Ok(Some(msg)) => host.emit("chat.message", message_json(&msg, &session.id)),
+                Ok(Some(msg)) => host.emit(message_event(&msg, &session.id)),
                 Ok(None) => {}
                 Err(error) => eprintln!("orx up: env request {} could not be marked resolved: {error:#}", req.prompt_id),
             }

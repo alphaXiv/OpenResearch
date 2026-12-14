@@ -2926,10 +2926,10 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         };
         let snapshot = ctx.host.claude.auth_snapshot();
         if ctx.host.claude.claim_auth_announcement(snapshot.generation) {
-            ctx.host.emit_event(
-                "harness.auth",
-                serde_json::json!({ "harness": "claude-code", "authState": snapshot.state }),
-            );
+            ctx.host.emit(crate::ui_event::UiEvent::HarnessAuth {
+                harness: "claude-code".to_string(),
+                auth_state: snapshot.state,
+            });
         }
         if auth == HarnessAuthState::Ready
             && !attempt.had_activity

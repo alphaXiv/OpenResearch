@@ -1,11 +1,10 @@
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use serde_json::json;
-
 use super::{session_json, ChatHost, TurnGuard, TurnOverrides, TurnState, ORX_MESSAGE_PREFIX};
 use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource};
 use crate::local::projects;
+use crate::ui_event::UiEvent;
 use store::LocalProject;
 use store::Store;
 use system::error::{anyhow, Result};
@@ -303,7 +302,7 @@ impl ChatHost {
         for id in sessions {
             if let Ok(Some(session)) = store.get_chat_session(id) {
                 let session = session_json(&session, busy.contains(id));
-                self.emit("chat.session", json!({ "session": session }));
+                self.emit(UiEvent::ChatSession { session });
             }
         }
     }

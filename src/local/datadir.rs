@@ -91,7 +91,7 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
     })
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum MovePhase {
     Preparing,
@@ -100,7 +100,7 @@ pub enum MovePhase {
     Finalizing,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveOutcome {
     pub path: String,
@@ -108,7 +108,7 @@ pub struct MoveOutcome {
     pub old_path_left: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveProgress {
     pub phase: MovePhase,

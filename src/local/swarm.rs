@@ -4,13 +4,14 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::sync::{broadcast, Mutex, Notify};
 
 use crate::local::chat::{ChatHost, TurnOverrides};
 use crate::local::harness::api::ORX_MESSAGE_PREFIX;
 use crate::local::harness::api::{OrxDisplay, OrxKind, OrxSource, WirePrompt};
 use crate::local::harness::{self, FailureCause, PermissionMode};
+use crate::ui_event::UiEvent;
 use store::{
     is_terminal_status, Store, StoredAgentSelection, StoredChatSession, StoredRun, StoredSwarm,
     StoredSwarmMember, StoredSwarmPost, StoredSwarmQuestion, SwarmAgentConfig, SwarmConfig,
@@ -386,15 +387,12 @@ fn derive_title(explicit: Option<&str>, goal: &str) -> String {
 }
 
 pub fn emit_swarm_updated(chat: &ChatHost, swarm: &StoredSwarm) {
-    chat.emit_event(
-        "swarm.updated",
-        json!({
-            "swarmId": swarm.id,
-            "sessionId": swarm.session_id,
-            "projectId": swarm.project_id,
-            "status": swarm.status,
-        }),
-    );
+    chat.emit(UiEvent::SwarmUpdated {
+        swarm_id: swarm.id.to_string(),
+        session_id: swarm.session_id.to_string(),
+        project_id: swarm.project_id.to_string(),
+        status: swarm.status.to_string(),
+    });
 }
 
 pub async fn start_swarm(
@@ -2998,7 +2996,7 @@ pub async fn run_coordinator(
                 Err(broadcast::error::RecvError::Closed) => return,
             },
             event = chats.recv() => match event {
-                Ok(("chat.busy", data)) if data["busy"] == false => {},
+                Ok(UiEvent::ChatBusy { busy: false, .. }) => {},
                 Err(broadcast::error::RecvError::Lagged(_)) => {},
                 Err(broadcast::error::RecvError::Closed) => return,
                 _ => continue,

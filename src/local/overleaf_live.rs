@@ -14,6 +14,7 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::local::overleaf::{
     confined_path, hash, text_doc, to_checkout, write_pulled, Baseline, Project, CLOUD_HOST,
 };
+use crate::ui_event::UiEvent;
 use system::error::{anyhow, Result};
 
 const DEFAULT_COOKIE_NAME: &str = "overleaf_session2";
@@ -1307,15 +1308,12 @@ impl<'a> Connection<'a> {
             self.config.scope.folder.as_deref(),
             &std::mem::take(&mut self.pulled),
         );
-        emit_event(
-            "overleaf.pulled",
-            json!({
-                "key": self.shared.key,
-                "projectId": self.config.scope.project_id,
-                "sessionId": self.config.scope.session_id,
-                "paths": paths,
-            }),
-        );
+        emit_event(UiEvent::OverleafPulled {
+            key: self.shared.key.to_string(),
+            project_id: self.config.scope.project_id.to_string(),
+            session_id: self.config.scope.session_id.clone(),
+            paths,
+        });
     }
 
     fn expire_inflight(&mut self) {
@@ -1597,10 +1595,10 @@ impl Shared {
 
     fn set_status(&self, status: Status) {
         *lock(&self.status) = status.clone();
-        emit_event(
-            "overleaf.live",
-            json!({ "key": self.key, "status": status.json() }),
-        );
+        emit_event(UiEvent::OverleafLive {
+            key: self.key.to_string(),
+            status: status.json(),
+        });
     }
 
     fn base(&self, path: &str) -> Option<Text> {
@@ -1669,16 +1667,16 @@ static SESSIONS: LazyLock<Mutex<HashMap<String, Entry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static REAPER: Once = Once::new();
 
-type EventSink = Box<dyn Fn(&'static str, Value) + Send + Sync>;
+type EventSink = Box<dyn Fn(UiEvent) + Send + Sync>;
 static EVENT_SINK: OnceLock<EventSink> = OnceLock::new();
 
 pub fn set_event_sink(sink: EventSink) {
     let _ = EVENT_SINK.set(sink);
 }
 
-fn emit_event(name: &'static str, data: Value) {
+fn emit_event(event: UiEvent) {
     if let Some(sink) = EVENT_SINK.get() {
-        sink(name, data);
+        sink(event);
     }
 }
 

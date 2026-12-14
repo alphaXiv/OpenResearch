@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use super::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use crate::local::chat::ChatHost;
 use crate::local::harness::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
+use crate::ui_event::UiEvent;
 use store::LocalExperiment;
 use store::{ChatReport, ReportOutcome, ReportTaken, Store, StoredChatSession};
 use system::error::{anyhow, Result};
@@ -149,7 +150,10 @@ pub(crate) fn picked_model(host: &ChatHost, store: &Store, chat: &str) -> Result
 
 fn emit(host: &ChatHost, chat: &str) {
     match Store::open().and_then(|store| report_json(&store, chat)) {
-        Ok(report) => host.emit_event("chat.report", json!({"sessionId": chat, "report": report})),
+        Ok(report) => host.emit(UiEvent::ChatReport {
+            session_id: chat.to_string(),
+            report: json!(report),
+        }),
         Err(error) => eprintln!("orx up: report: reading chat {chat}'s report: {error:#}"),
     }
 }

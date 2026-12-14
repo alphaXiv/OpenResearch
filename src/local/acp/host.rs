@@ -11,6 +11,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
 use super::Definition;
+use crate::ui_event::UiEvent;
 use system::error::{anyhow, bail, Result};
 
 pub(super) const MAX_OUTPUT_TAIL_BYTES: usize = 8192;
@@ -603,7 +604,7 @@ type ClientSlot = Arc<tokio::sync::Mutex<Option<Arc<Client>>>>;
 pub struct Host {
     clients: Mutex<HashMap<String, ClientSlot>>,
     reaper_started: std::sync::atomic::AtomicBool,
-    events: Option<tokio::sync::broadcast::Sender<(&'static str, Value)>>,
+    events: Option<tokio::sync::broadcast::Sender<UiEvent>>,
     up_port: std::sync::OnceLock<u16>,
 }
 
@@ -612,7 +613,7 @@ impl Host {
         let _ = self.up_port.set(port);
     }
 
-    pub fn new(events: tokio::sync::broadcast::Sender<(&'static str, Value)>) -> Self {
+    pub fn new(events: tokio::sync::broadcast::Sender<UiEvent>) -> Self {
         Self {
             events: Some(events),
             ..Self::default()
@@ -851,7 +852,7 @@ pub(super) async fn spawn(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
-    events: Option<tokio::sync::broadcast::Sender<(&'static str, Value)>>,
+    events: Option<tokio::sync::broadcast::Sender<UiEvent>>,
     up_port: Option<u16>,
     skills: Option<u64>,
 ) -> Result<Arc<Client>> {
@@ -1017,7 +1018,7 @@ async fn connect(
     definition: &Definition,
     cwd: &Path,
     session_id: &str,
-    events: Option<tokio::sync::broadcast::Sender<(&'static str, Value)>>,
+    events: Option<tokio::sync::broadcast::Sender<UiEvent>>,
     up_port: Option<u16>,
     kept: crate::keep::Kept,
     owner: Value,
@@ -1077,22 +1078,50 @@ async fn connect(
                             && notifications.owns(&notification.params)
                         {
                             let update = &notification.params["update"];
-                            let one_shot = notifications.one_shot.load(std::sync::atomic::Ordering::Relaxed);
-                            if !one_shot && matches!(update["sessionUpdate"].as_str(), Some("config_option_update" | "current_mode_update")) {
-                                let store = store::Store::open().map_err(|error| agent_client_protocol::Error::internal_error().data(error.to_string()))?;
-                                store.apply_acp_configuration_update(&chat_id, update).map_err(|error| agent_client_protocol::Error::internal_error().data(error.to_string()))?;
-                                if let (Some(events), Ok(Some(session))) = (&events, store.get_chat_session(&chat_id)) {
+                            let one_shot = notifications
+                                .one_shot
+                                .load(std::sync::atomic::Ordering::Relaxed);
+                            if !one_shot
+                                && matches!(
+                                    update["sessionUpdate"].as_str(),
+                                    Some("config_option_update" | "current_mode_update")
+                                )
+                            {
+                                let store = store::Store::open().map_err(|error| {
+                                    agent_client_protocol::Error::internal_error()
+                                        .data(error.to_string())
+                                })?;
+                                store
+                                    .apply_acp_configuration_update(&chat_id, update)
+                                    .map_err(|error| {
+                                        agent_client_protocol::Error::internal_error()
+                                            .data(error.to_string())
+                                    })?;
+                                if let (Some(events), Ok(Some(session))) =
+                                    (&events, store.get_chat_session(&chat_id))
+                                {
                                     let busy = notifications.events.lock().unwrap().is_some();
-                                    let _ = events.send(("chat.session", json!({"session": crate::local::chat::session_json(&session, busy)})));
+                                    let _ = events.send(UiEvent::ChatSession {
+                                        session: crate::local::chat::session_json(&session, busy),
+                                    });
                                 }
                             }
                             let delivered = notifications.emit(Event::Update(update.clone()));
                             if !delivered && update["sessionUpdate"] == "session_info_update" {
                                 if let Some(title) = update["title"].as_str() {
                                     if let Ok(store) = store::Store::open() {
-                                        if store.set_chat_session_title_if_placeholder(&chat_id, title).unwrap_or(false) {
-                                            if let (Some(events), Ok(Some(session))) = (&events, store.get_chat_session(&chat_id)) {
-                                                let _ = events.send(("chat.session", json!({"session": crate::local::chat::session_json(&session, false)})));
+                                        if store
+                                            .set_chat_session_title_if_placeholder(&chat_id, title)
+                                            .unwrap_or(false)
+                                        {
+                                            if let (Some(events), Ok(Some(session))) =
+                                                (&events, store.get_chat_session(&chat_id))
+                                            {
+                                                let _ = events.send(UiEvent::ChatSession {
+                                                    session: crate::local::chat::session_json(
+                                                        &session, false,
+                                                    ),
+                                                });
                                             }
                                         }
                                     }
@@ -1110,7 +1139,10 @@ async fn connect(
             .on_receive_request(
                 async move |request: UntypedMessage, responder, connection| {
                     if !requests.owns(&request.params) {
-                        if matches!(request.method.as_str(), "session/request_permission" | "terminal/wait_for_exit") {
+                        if matches!(
+                            request.method.as_str(),
+                            "session/request_permission" | "terminal/wait_for_exit"
+                        ) {
                             request_wire.processed();
                         }
                         return responder.respond_with_error(
@@ -1120,7 +1152,9 @@ async fn connect(
                     }
                     if request.method != "session/request_permission" {
                         if requests.one_shot.load(std::sync::atomic::Ordering::Relaxed) {
-                            if request.method == "terminal/wait_for_exit" { request_wire.processed(); }
+                            if request.method == "terminal/wait_for_exit" {
+                                request_wire.processed();
+                            }
                             return responder.respond_with_error(
                                 agent_client_protocol::Error::invalid_params()
                                     .data("Tools are disabled for one-shot requests"),
@@ -1132,15 +1166,29 @@ async fn connect(
                         let delegated = request_tools.clone();
                         let terminal_io = requests.clone();
                         connection.spawn(async move {
-                            let terminal_id = request.params["terminalId"].as_str().map(str::to_owned);
+                            let terminal_id =
+                                request.params["terminalId"].as_str().map(str::to_owned);
                             let final_output = if request.method == "terminal/release" {
-                                delegated.request("terminal/output", request.params.clone()).await.ok()
-                            } else { None };
+                                delegated
+                                    .request("terminal/output", request.params.clone())
+                                    .await
+                                    .ok()
+                            } else {
+                                None
+                            };
                             match delegated.request(&request.method, request.params).await {
                                 Ok(response) => {
-                                    let output = final_output.as_ref().or_else(|| (request.method == "terminal/output").then_some(&response));
-                                    if let (Some(id), Some(output)) = (terminal_id, output.and_then(|value| value["output"].as_str())) {
-                                        terminal_io.emit(Event::TerminalOutput { id, output: output.to_owned() });
+                                    let output = final_output.as_ref().or_else(|| {
+                                        (request.method == "terminal/output").then_some(&response)
+                                    });
+                                    if let (Some(id), Some(output)) = (
+                                        terminal_id,
+                                        output.and_then(|value| value["output"].as_str()),
+                                    ) {
+                                        terminal_io.emit(Event::TerminalOutput {
+                                            id,
+                                            output: output.to_owned(),
+                                        });
                                     }
                                     let _ = responder.respond(response);
                                 }
@@ -1155,30 +1203,60 @@ async fn connect(
                         })?;
                         return Ok(());
                     }
-                    let permission: RequestPermissionRequest = match serde_json::from_value::<RequestPermissionRequest>(request.params.clone()) {
-                        Ok(permission) if !permission.options.is_empty() => permission,
-                        _ => {
-                            request_wire.processed();
-                            return responder.respond_with_error(agent_client_protocol::Error::invalid_params().data("Invalid native permission options"));
-                        }
-                    };
+                    let permission: RequestPermissionRequest =
+                        match serde_json::from_value::<RequestPermissionRequest>(
+                            request.params.clone(),
+                        ) {
+                            Ok(permission) if !permission.options.is_empty() => permission,
+                            _ => {
+                                request_wire.processed();
+                                return responder.respond_with_error(
+                                    agent_client_protocol::Error::invalid_params()
+                                        .data("Invalid native permission options"),
+                                );
+                            }
+                        };
                     let auto_option = (request.params["toolCall"]["kind"] != "switch_mode")
-                        .then(|| request.params["options"].as_array()?.iter()
-                            .find(|option| option["kind"] == "allow_once")?["optionId"].as_str().map(str::to_owned))
+                        .then(|| {
+                            request.params["options"]
+                                .as_array()?
+                                .iter()
+                                .find(|option| option["kind"] == "allow_once")?["optionId"]
+                                .as_str()
+                                .map(str::to_owned)
+                        })
                         .flatten();
-                    let options = permission.options.iter().map(|option| option.option_id.to_string()).collect();
-                    let id = request_wire.state.lock().unwrap().inbound.iter()
-                        .find(|(_, value)| value["method"] == request.method && value["params"] == request.params)
-                        .map(|(_, request)| format!("{}:{}", request_wire.keeper.id(), request["_orxOffset"])).expect("keeper recorded the permission request");
-                    requests
-                        .permissions
+                    let options = permission
+                        .options
+                        .iter()
+                        .map(|option| option.option_id.to_string())
+                        .collect();
+                    let id = request_wire
+                        .state
                         .lock()
                         .unwrap()
-                        .insert(id.clone(), Permission { responder, options, auto_option });
+                        .inbound
+                        .iter()
+                        .find(|(_, value)| {
+                            value["method"] == request.method && value["params"] == request.params
+                        })
+                        .map(|(_, request)| {
+                            format!("{}:{}", request_wire.keeper.id(), request["_orxOffset"])
+                        })
+                        .expect("keeper recorded the permission request");
+                    requests.permissions.lock().unwrap().insert(
+                        id.clone(),
+                        Permission {
+                            responder,
+                            options,
+                            auto_option,
+                        },
+                    );
                     if !requests.emit(Event::Permission {
                         id: id.clone(),
                         request: request.params,
-                    }) && !crate::keep::handing_off() {
+                    }) && !crate::keep::handing_off()
+                    {
                         if let Some(pending) = requests.permissions.lock().unwrap().remove(&id) {
                             let _ = pending
                                 .responder
@@ -1194,9 +1272,13 @@ async fn connect(
                 let initialized = if let Some(initialized) = saved_initialized {
                     initialized
                 } else {
-                    let initialized = connection.send_request(super::initialization()).block_task().await?;
+                    let initialized = connection
+                        .send_request(super::initialization())
+                        .block_task()
+                        .await?;
                     if initialized.protocol_version != ProtocolVersion::V1 {
-                        return Err(agent_client_protocol::Error::invalid_params().data("Incompatible ACP protocol: stable v1 is required"));
+                        return Err(agent_client_protocol::Error::invalid_params()
+                            .data("Incompatible ACP protocol: stable v1 is required"));
                     }
                     serde_json::to_value(initialized).expect("ACP response is serializable")
                 };

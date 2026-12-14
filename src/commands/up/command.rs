@@ -193,11 +193,13 @@ fn schema() -> serde_json::Value {
     let mut generator = SchemaGenerator::default();
     let commands = describe(&mut generator);
     let errors = generator.subschema_for::<ErrorDetail>();
+    let events = generator.subschema_for::<crate::ui_event::UiEvent>();
     let mut definitions = generator.take_definitions(true);
     definitions.sort_keys();
     serde_json::json!({
         "commands": commands,
         "errors": errors,
+        "events": events,
         "$defs": definitions,
     })
 }

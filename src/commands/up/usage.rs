@@ -63,7 +63,7 @@ async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
         )
         .await;
     drop(sweep);
-    state.chat.emit_event("usage.changed", json!({}));
+    state.chat.emit(UiEvent::UsageChanged {});
 }
 
 async fn readers(state: &AppState) -> Vec<Reader> {
@@ -75,7 +75,7 @@ async fn readers(state: &AppState) -> Vec<Reader> {
         let checked = async {
             loop {
                 match events.recv().await {
-                    Ok(("harness.catalog", _)) | Err(RecvError::Lagged(_)) => return true,
+                    Ok(UiEvent::HarnessCatalog {}) | Err(RecvError::Lagged(_)) => return true,
                     Ok(_) => {}
                     Err(RecvError::Closed) => return false,
                 }
@@ -165,7 +165,7 @@ pub(super) async fn reset(
 
     let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
     PLANS.read(claimed, crate::local::codex::host()).await;
-    state.chat.emit_event("usage.changed", json!({}));
+    state.chat.emit(UiEvent::UsageChanged {});
 
     let outcome = consumed.map_err(|error| match error {
         AccountError::Unsupported => ApiError(

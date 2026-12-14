@@ -14,7 +14,11 @@ const typeName = (name) =>
     .map((word) => word[0].toUpperCase() + word.slice(1))
     .join("");
 const prop = (name) => (/^[A-Za-z_$][\w$]*$/.test(name) ? name : JSON.stringify(name));
-const group = (type) => (/[|&]/.test(type) ? `(${type})` : type);
+function group(type) {
+  let top = type;
+  while (/\{[^{}]*\}|\([^()]*\)|\[[^[\]]*\]/.test(top)) top = top.replace(/\{[^{}]*\}|\([^()]*\)|\[[^[\]]*\]/g, "");
+  return /[|&]/.test(top) ? `(${type})` : type;
+}
 
 function union(types) {
   const unique = [...new Set(types)];

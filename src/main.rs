@@ -13,6 +13,7 @@ mod plane;
 mod store_hooks;
 mod store_import;
 mod telemetry;
+mod ui_event;
 mod updates;
 mod workspace_state;
 
