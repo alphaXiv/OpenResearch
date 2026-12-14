@@ -56,7 +56,7 @@ if (problems.length) {
 }
 
 const names = { outputs: {}, inputs: {} };
-const reserved = new Set(["Method", "Send", "commands"]);
+const reserved = new Set(["Method", "Send", "Init", "commands"]);
 for (const name of Object.keys(schema.outputs)) names.outputs[name] = name;
 for (const [name, definition] of Object.entries(schema.inputs)) {
   const shared = JSON.stringify(definition).replaceAll('"#/inputs/', '"#/outputs/') === JSON.stringify(schema.outputs[name]);
@@ -146,8 +146,8 @@ for (const command of schema.commands) {
       url = `\`${path}\${query(input)}\``;
     } else body = "input";
   }
-  params.push("signal?: AbortSignal");
-  const fn = `(${params.join(", ")}) => send<${ts(command.output)}>("${command.method}", ${url}, ${body}, signal)`;
+  params.push("init?: Init");
+  const fn = `(${params.join(", ")}) => send<${ts(command.output)}>("${command.method}", ${url}, ${body}, init)`;
   const parts = command.name.split(".");
   let node = tree;
   for (const part of parts.slice(0, -1)) node = node[part] ??= {};
@@ -172,7 +172,9 @@ const queryHelper = `function query(input: object) {
 const out = `${declarations.join("\n")}
 export type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-export type Send = <T>(method: Method, path: string, body: unknown, signal?: AbortSignal) => Promise<T>;
+export type Init = AbortSignal | { signal?: AbortSignal; keepalive?: boolean };
+
+export type Send = <T>(method: Method, path: string, body: unknown, init?: Init) => Promise<T>;
 
 ${usesQuery ? queryHelper : ""}export function commands(send: Send) {
   return ${render(tree, "  ")};

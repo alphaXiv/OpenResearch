@@ -9,7 +9,7 @@ import { getLocale } from "./paraglide/runtime.js";
 import { fmtNumber } from "./i18n";
 import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
-import { commands, type AcpDefinition, type SkillListing, type UsageReport, type CompleteOnboardingReq as OnboardingSelection, type ComputeDefault, type ComputeTargetId, type HarnessId, type ProjectSettingsEdit, type RunBannerLevel, type StoredAgentSelectionReq as AgentSelection, type UiState, type SidebarCursor, type AgentIcon, type ReleaseChannel, type ComputeGpus, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
+import { commands, type Init, type AcpDefinition, type SkillListing, type CompleteOnboardingReq as OnboardingSelection, type ComputeDefault, type ComputeTargetId, type HarnessId, type ProjectSettingsEdit, type RunBannerLevel, type StoredAgentSelectionReq as AgentSelection, type SidebarCursor, type AgentIcon, type ReleaseChannel, type FilePresentation, type PublishedProject, type DiffPayload, type LocalExperiment as Experiment, type TrackioRuns, type OpenResearchAccount as GenOpenResearchAccount, type RemoteInstallPaths, type RemoteSessionInfo, type CreatedProject, type LitSourcesSettings, type Method, type NewProject, type Project, type ProjectActivity, type ProjectIcon } from "./api.gen";
 export type { LitSource };
 export type { AcpDefinition, AcpPreset, AgentSpend, BackendSpend, ChatCompute, ChatSpend, HarnessSetupCommands, LocalModelConnection, Money, OpenCodeProvider, OpenCodeSignIn, PlanResets, PlanUsage, PlanWindow, ResetCredit, ResetOutcome, SkillDiscovery, UsageLimit, UsageReport, AgentIcon, AgentIconColor, Instructions, LatexTemplate, UserSkill, CreatedProject, NewProject, Project, ProjectActivity, ProjectIcon } from "./api.gen";
 export type {
@@ -170,7 +170,12 @@ export interface Run {
   outcome?: RunOutcome | null;
 }
 
-export class RejectedResponseError extends Error {}
+export class HttpError extends Error {
+  status = 0;
+  body: unknown = null;
+}
+
+export class RejectedResponseError extends HttpError {}
 
 export class LookTooSoonError extends RejectedResponseError {
   constructor(message: string, readonly notBefore: number) {
@@ -1243,8 +1248,10 @@ export function createApi(
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       let message = text;
+      let body: unknown = null;
       try {
         const parsed: unknown = JSON.parse(text);
+        body = parsed;
         if (typeof parsed === "object" && parsed !== null) {
           if ("error" in parsed && typeof parsed.error === "string") message = parsed.error;
           if (
@@ -1270,10 +1277,13 @@ export function createApi(
       } catch (error) {
         if (error instanceof FileChangedError || error instanceof RejectedResponseError) throw error;
       }
-      const ErrorType = res.status >= 400 && res.status < 500 ? RejectedResponseError : Error;
-      throw new ErrorType(message || `HTTP ${res.status}`);
+      const ErrorType = res.status >= 400 && res.status < 500 ? RejectedResponseError : HttpError;
+      const error = new ErrorType(message || `HTTP ${res.status}`);
+      error.status = res.status;
+      error.body = body;
+      throw error;
     }
-    const data = await (res.json() as Promise<T>);
+    const data = res.status === 204 ? null as T : await (res.json() as Promise<T>);
     if (!isCurrentScope(workspaceScope()))
       throw new DOMException("Workspace changed", "AbortError");
     return data;
@@ -1290,10 +1300,9 @@ export function createApi(
     if (response.ok) invalidateWrite(url, scope);
     return response;
   }
-  const post = <T>(url: string, body?: unknown, keepalive = false) =>
+  const post = <T>(url: string, body?: unknown) =>
     writeResponse(url, {
       method: "POST",
-      keepalive,
       headers: body === undefined ? {} : { "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
     }).then((r) => json<T>(r));
@@ -1303,18 +1312,20 @@ export function createApi(
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
     }).then((r) => json<T>(r));
-  const put = <T>(url: string, body: unknown) =>
-    writeResponse(url, {
-      method: "PUT",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    }).then((r) => json<T>(r));
-  const send = <T>(method: Method, url: string, body: unknown, signal?: AbortSignal): Promise<T> => {
+  const send = <T>(method: Method, url: string, body: unknown, init?: Init): Promise<T> => {
+    const { signal, keepalive } = init instanceof AbortSignal ? { signal: init, keepalive: undefined } : init ?? {};
     if (method === "GET") return get<T>(url, signal);
-    if (method === "POST") return post<T>(url, body);
-    if (method === "PATCH") return patch<T>(url, body);
-    if (method === "PUT") return put<T>(url, body);
-    return writeResponse(url, { method }).then((r) => json<T>(r));
+    return writeResponse(url, {
+      method,
+      signal,
+      keepalive,
+      headers: body === undefined ? {} : { "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }).then((r) => json<T>(r));
+  };
+  const unless = <const F>(status: number, fallback: F) => (error: unknown): F => {
+    if (error instanceof HttpError && error.status === status) return fallback;
+    throw error;
   };
   const cmd = commands(send);
 
@@ -1381,9 +1392,9 @@ export function createApi(
     cmd.workspace.get(projectId, signal);
 
   const saveProjectUiState = (projectId: string, state: ProjectWorkspace, keepalive = false) =>
-    post<ProjectWorkspace>(`/api/projects/${encodeURIComponent(projectId)}/ui-state`, state, keepalive);
+    cmd.workspace.save(projectId, state, { keepalive });
   const saveGlobalWorkspace = (workspace: GlobalWorkspace, keepalive = false) =>
-    post<UiState>("/api/settings/ui-state", { workspace }, keepalive);
+    cmd.settings.setUiState({ workspace }, { keepalive });
 
   const updateUiState = (body: {
     workspace?: GlobalWorkspace;
@@ -1491,19 +1502,15 @@ export function createApi(
 
   const abandonRun = (runId: string) => cmd.runs.abandon(runId).then((run) => run as Run);
 
-  async function fetchLogPage(runId: string, start: number, end: number, ident: LogIdent | null, signal?: AbortSignal): Promise<LogPage> {
-    const query = new URLSearchParams({ start: String(start), end: String(end) });
-    if (ident !== null) query.set("ident", ident);
-    const response = await fetch(`/api/runs/${runId}/log?${query}`, { signal });
-    if (response.status === 503) {
-      const body: unknown = await response.clone().json().catch(() => null);
+  const fetchLogPage = (runId: string, start: number, end: number, ident: LogIdent | null, signal?: AbortSignal) =>
+    (cmd.runs.log(runId, { start, end, ident }, signal) as Promise<LogPage>).catch((error: unknown) => {
+      const body = error instanceof HttpError && error.status === 503 ? error.body : null;
       if (typeof body === "object" && body !== null && "since" in body && typeof body.since === "number" && "contact" in body && (body.contact === "unreachable" || body.contact === "needs_auth")) {
         const host = "host" in body && typeof body.host === "string" ? body.host : null;
         throw new LogPageUnavailable(host, body.since, body.contact);
       }
-    }
-    return json<LogPage>(response);
-  }
+      throw error;
+    });
 
   const listEngineHosts = (signal?: AbortSignal) => cmd.compute.hosts(signal);
 
@@ -1667,7 +1674,7 @@ export function createApi(
   const getUpdateStatus = (signal?: AbortSignal) => cmd.app.update(signal);
 
   const getUsage = (chat: string | null, signal?: AbortSignal) =>
-    fetch(chat ? `/api/usage?${new URLSearchParams({ chat })}` : "/api/usage", { signal }).then((r) => r.status === 404 ? null : json<UsageReport>(r));
+    cmd.usage.get({ chat: chat || undefined }, signal).catch(unless(404, null));
 
   const refreshUsage = () => cmd.usage.refresh().then(() => undefined);
 
@@ -1847,20 +1854,16 @@ export function createApi(
     return result;
   };
 
-  async function alphaXivGet<T>(url: string, signal?: AbortSignal): Promise<T> {
-    const response = await fetch(url, { signal });
-    if (response.status === 401) throw new AlphaXivNotConnectedError();
-    return json<T>(response);
-  }
-  const getAlphaXivMe = (signal?: AbortSignal) => alphaXivGet<{ avatarUrl: string | null }>("/api/alphaxiv/me", signal);
-  const getAlphaXivFolders = (signal?: AbortSignal) => alphaXivGet<AlphaXivFolder[]>("/api/alphaxiv/folders", signal);
-  const getAlphaXivPapers = (folder: string | null, cursor: string | null, search?: string, signal?: AbortSignal) => {
-    const params = new URLSearchParams();
-    if (folder) params.set("folder", folder);
-    if (cursor) params.set("cursor", cursor);
-    if (search) params.set("search", search);
-    return alphaXivGet<AlphaXivPage>(`/api/alphaxiv/papers?${params}`, signal);
+  const notConnected = (error: unknown): never => {
+    if (error instanceof HttpError && error.status === 401) throw new AlphaXivNotConnectedError();
+    throw error;
   };
+  const getAlphaXivMe = (signal?: AbortSignal) =>
+    (cmd.alphaxiv.me(signal) as Promise<{ avatarUrl: string | null }>).catch(notConnected);
+  const getAlphaXivFolders = (signal?: AbortSignal) =>
+    (cmd.alphaxiv.folders(signal) as Promise<AlphaXivFolder[]>).catch(notConnected);
+  const getAlphaXivPapers = (folder: string | null, cursor: string | null, search?: string, signal?: AbortSignal) =>
+    (cmd.alphaxiv.papers({ folder: folder || undefined, cursor: cursor || undefined, search: search || undefined }, signal) as Promise<AlphaXivPage>).catch(notConnected);
 
   const logoutOpenResearch = () => cmd.account.logout();
   const addOpenResearchSshKey = () => cmd.account.addSshKey();
@@ -2038,12 +2041,7 @@ export function createApi(
   };
 
   const reportLocale = (locale: string, signal?: AbortSignal) =>
-    writeResponse("/api/telemetry/locale", {
-      method: "POST",
-      signal,
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ locale }),
-    }).then((r) => json<{ locale: string }>(r));
+    cmd.app.telemetryLocale({ locale }, signal);
 
   const getHarnessSetupCommands = (signal?: AbortSignal) =>
     cmd.harnesses.setupCommands(signal);
@@ -2062,9 +2060,7 @@ export function createApi(
     ? cmd.harnesses.updateAcp(id, definition)
     : cmd.harnesses.createAcp(definition);
   const removeAcpHarness = (id: string) => cmd.harnesses.deleteAcp(id);
-  const removeHarnessInstall = (id: HarnessId) => writeResponse(`/api/harnesses/${encodeURIComponent(id)}/install`, { method: "DELETE" }).then(async (response) => {
-    if (!response.ok) await json(response);
-  });
+  const removeHarnessInstall = (id: HarnessId) => cmd.harnesses.removeInstall(id).then(() => undefined);
   const testAcpHarness = (definition: Omit<AcpDefinition, "id">) =>
     cmd.harnesses.testAcp(definition).then((result) => ({ ...result, agentInfo: result.agentInfo as { version?: string } | null }));
   const setChatConfiguration = (sessionId: string, optionId: string, value: string) => cmd.chats.configure(sessionId, { optionId, value }) as Promise<ChatSession>;
@@ -2254,18 +2250,13 @@ export function createApi(
   const listChatActiveRuns = (signal?: AbortSignal) =>
     cmd.chats.activeRuns(signal) as Promise<ChatActiveRun[]>;
 
-  const listChatShownRuns = async (signal?: AbortSignal) => {
-    const response = await fetch("/api/chat/shown-runs?includeFailures=true", { signal });
-    if (response.status === 404) return null;
-    const data = await json<ChatShownRun[] | { runs: ChatShownRun[]; failedSessions: string[] }>(response);
-    return Array.isArray(data) ? { runs: data } : data;
-  };
+  const listChatShownRuns = (signal?: AbortSignal) =>
+    (cmd.chats.shownRuns({ includeFailures: true }, signal) as Promise<ChatShownRun[] | { runs: ChatShownRun[]; failedSessions: string[] }>)
+      .then((data) => Array.isArray(data) ? { runs: data } : data)
+      .catch(unless(404, null));
 
-  const getChatReport = async (sessionId: string, signal?: AbortSignal): Promise<ChatReport | null | false> => {
-    const response = await fetch(`/api/chat/sessions/${sessionId}/report`, { signal });
-    if (response.status === 404) return false;
-    return json<ChatReport | null>(response);
-  };
+  const getChatReport = (sessionId: string, signal?: AbortSignal) =>
+    (cmd.chats.report(sessionId, signal) as Promise<ChatReport | null>).catch(unless(404, false));
 
   const listChatReportModels = (sessionId: string, signal?: AbortSignal) =>
     cmd.chats.reportModels(sessionId, signal).then((r) => r.models as ChatReportRoute[]);
@@ -2363,8 +2354,7 @@ export function createApi(
   const getSystemMetrics = () => cmd.compute.systemMetrics();
 
   const getComputeGpus = (backend: string, signal?: AbortSignal) =>
-    fetch(`/api/compute/gpus?${new URLSearchParams({ backend })}`, { signal })
-      .then((r) => r.status === 404 ? null : json<ComputeGpus>(r));
+    cmd.compute.gpus({ backend }, signal).catch(unless(404, null));
 
   return {
     projectFileUrl,
