@@ -2,11 +2,12 @@ use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
 use system::error::anyhow;
 
-use crate::commands::up::api_v2::{Compute, ComputeActionPath, ComputeArgs};
+use crate::commands::up::api_v2::ComputeArgs;
 use crate::commands::up::compute_settings as settings;
 use crate::plane::local_plane::{invoke, relay};
 use account::credentials::require_credentials;
 use account::openresearch::{list_catalog, list_cpu_catalog, Disk};
+use runs::commands::engine::{Compute, ComputeActionPath};
 use system::error::Result;
 use system::output::print_table;
 

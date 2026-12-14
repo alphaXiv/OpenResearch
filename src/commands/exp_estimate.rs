@@ -9,12 +9,11 @@ use store::Store;
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
-    let path = crate::commands::up::runs::ExperimentPath {
+    let path = runs::commands::ExperimentPath {
         id: args.exp_id.clone(),
     };
     let estimate =
-        crate::plane::local_plane::invoke::<crate::commands::up::api_v2::Estimate>(&path, &args)
-            .await?;
+        crate::plane::local_plane::invoke::<runs::commands::engine::Estimate>(&path, &args).await?;
     print!("{}", estimate.text);
     Ok(())
 }

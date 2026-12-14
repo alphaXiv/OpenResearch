@@ -31,6 +31,7 @@ projects = { path = "../projects" }
 regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
 unicode-segmentation = "1"
 remote = { path = "../remote" }
+reqwest.workspace = true
 roxmltree = "0.21"
 schemars.workspace = true
 serde.workspace = true

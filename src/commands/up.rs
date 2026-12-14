@@ -49,11 +49,12 @@ mod harness_setup;
 pub(crate) mod model_feed;
 mod network;
 mod public_feed;
-pub(crate) mod runs;
+mod runs;
 mod search;
 mod system_metrics;
 mod terminals;
 pub(crate) mod usage;
+use ::runs::commands::refused;
 use ::runs::run::ApiRun;
 use api::ErrorBody as _;
 pub(crate) use api::ProjectIdPath;
@@ -1247,13 +1248,6 @@ fn remote_route_forbidden(path: &str) -> bool {
             && (path.ends_with("/file/open")
                 || path.ends_with("/file/reveal")
                 || path.ends_with("/files/reveal")))
-}
-
-fn refused(err: system::error::Error) -> ApiError {
-    match ApiError::from(err) {
-        ApiError(StatusCode::INTERNAL_SERVER_ERROR, message) => bad_request(message),
-        error => error,
-    }
 }
 
 type ApiResult = std::result::Result<Json<Value>, ApiError>;
@@ -7551,9 +7545,9 @@ fn run_events(
             store.get_run(run_id)?.into_iter().collect()
         }
         Some(RunEvent::Host { alias, root, state }) => {
-            return Ok(vec![UiEvent::HostUpdated(api_v2::host_view(
-                store, alias, root, state,
-            )?)])
+            return Ok(vec![UiEvent::HostUpdated(
+                ::runs::commands::engine::host_view(store, alias, root, state)?,
+            )])
         }
         Some(RunEvent::Monitor { run_id, .. }) => {
             let Some(run) = store.get_run(run_id)? else {
@@ -7570,7 +7564,7 @@ fn run_events(
     let mut out = Vec::new();
     if event.is_none() {
         for (alias, root, state) in store.host_roots()? {
-            out.push(UiEvent::HostUpdated(api_v2::host_view(
+            out.push(UiEvent::HostUpdated(::runs::commands::engine::host_view(
                 store, &alias, &root, &state,
             )?));
         }

@@ -1,4 +1,5 @@
 pub mod bus;
+pub mod commands;
 pub mod estimate;
 pub mod experiments;
 pub mod flags;

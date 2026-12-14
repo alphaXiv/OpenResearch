@@ -1,7 +1,7 @@
 use std::io::{Read as _, SeekFrom, Write as _};
 
-use crate::commands::up::api_v2::{ListRuns, LogQuery, ReadLog, RunLog, RunRows, RunsQuery};
-use crate::commands::up::runs::RunPath;
+use runs::commands::engine::{ListRuns, LogQuery, ReadLog, RunLog, RunRows, RunsQuery};
+use runs::commands::RunPath;
 
 use crate::plane::local_plane::ApiClient;
 use system::error::{anyhow, Result};

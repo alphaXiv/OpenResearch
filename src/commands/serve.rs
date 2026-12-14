@@ -285,13 +285,13 @@ struct Listing {
 }
 
 async fn runs(client: &ApiClient, id: Option<&str>) -> Result<Vec<serde_json::Value>> {
-    let query = crate::commands::up::api_v2::RunsQuery {
+    let query = runs::commands::engine::RunsQuery {
         run: id.map(str::to_owned),
         ..Default::default()
     };
     let listing: Listing = serde_json::from_value(
         client
-            .relay::<crate::commands::up::api_v2::ListRuns>(&(), &query)
+            .relay::<runs::commands::engine::ListRuns>(&(), &query)
             .await?,
     )?;
     Ok(listing.runs)

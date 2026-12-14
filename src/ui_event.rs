@@ -36,7 +36,7 @@ pub enum UiEvent {
     #[serde(rename = "files.updated", rename_all = "camelCase")]
     FilesUpdated { project_id: String },
     #[serde(rename = "host.updated")]
-    HostUpdated(crate::commands::up::api_v2::HostView),
+    HostUpdated(runs::commands::engine::HostView),
     #[serde(rename = "chat.runs")]
     ChatRuns {},
     #[serde(rename = "chat.session")]

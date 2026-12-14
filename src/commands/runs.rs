@@ -1,6 +1,6 @@
-use crate::commands::up::runs::{ListProjectRuns, ProjectRunsQuery};
 use crate::commands::up::ProjectIdPath;
 use crate::plane::local_plane::invoke;
+use runs::commands::{ListProjectRuns, ProjectRunsQuery};
 use runs::run::Run;
 use system::error::Result;
 use system::output::{format_duration, print_table};

@@ -3,15 +3,15 @@ use std::time::{Duration, Instant};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::commands::up::api_v2 as v2;
-use crate::commands::up::runs::{
+use crate::commands::up::LaunchSettings;
+use crate::plane::local_plane::{api, invoke, ApiClient};
+use crate::{ExpCommand, ViewCommand};
+use runs::commands::engine as v2;
+use runs::commands::{
     ArchiveExperiment, ArchiveExperimentRequest, CancelRun, CancelRunReq, CancelledRun,
     DeleteExperiment, ExperimentPath, GetExperiment, RunPath, UpdateExperiment,
     UpdateExperimentReq,
 };
-use crate::commands::up::LaunchSettings;
-use crate::plane::local_plane::{api, invoke, ApiClient};
-use crate::{ExpCommand, ViewCommand};
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ExpArgs) -> Result<()> {
@@ -887,7 +887,7 @@ async fn wait(exp_id: Option<String>, project: Option<String>, timeout: Option<u
                  `orx exp wait --project <projectId>` (any run in a project)."
             ))
         }
-        (experiment, project) => crate::commands::up::api_v2::Filter {
+        (experiment, project) => runs::commands::engine::Filter {
             experiment,
             project,
             wait: true,
@@ -901,36 +901,4 @@ async fn wait(exp_id: Option<String>, project: Option<String>, timeout: Option<u
     .await
     .map_err(|_| anyhow!("Timed out waiting for the OpenResearch server to start."))??;
     client.wait(filter, deadline).await
-}
-
-const MAX_REASON: usize = 2048;
-
-pub(crate) fn exp_cancel_stop(
-    chat_session_id: Option<&str>,
-    reason: Option<&str>,
-) -> std::result::Result<(String, store::StopContext), String> {
-    let reason = reason.map(str::trim);
-    if let Some(reason) = reason.filter(|r| r.is_empty() || r.len() > MAX_REASON) {
-        return Err(format!(
-            "--reason must be 1 to {MAX_REASON} bytes of text (got {} bytes).",
-            reason.len()
-        ));
-    }
-    let asked = match chat_session_id {
-        Some(id) => format!("Cancel requested by agent session {id} with `orx exp cancel`"),
-        None => "Cancel requested with `orx exp cancel`".into(),
-    };
-    let words = match reason {
-        Some(reason) => format!("{asked}: {reason}"),
-        None => format!("{asked}."),
-    };
-    let by = match chat_session_id {
-        Some(_) => store::StopBy::Agent,
-        None => store::StopBy::User,
-    };
-    let stop = store::StopContext {
-        reason: reason.map(str::to_owned),
-        ..store::StopContext::by(by)
-    };
-    Ok((words, stop))
 }

@@ -244,6 +244,56 @@ impl agents::commands::App for AppState {
     }
 }
 
+impl From<Cx> for runs::commands::Cx {
+    fn from(cx: Cx) -> Self {
+        Self {
+            chat: cx.caller().map(|caller| caller.chat_session_id),
+            app: std::sync::Arc::new(cx.state),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl runs::commands::App for AppState {
+    fn runs(&self) -> system::error::Result<std::sync::Arc<runs::commands::RunHost>> {
+        Ok(super::api_v2::installed()?.runs.clone())
+    }
+
+    fn admit_project(&self, project_id: &str) -> Result<Box<dyn Send>, super::ApiError> {
+        Ok(Box::new(AppState::admit_project(self, project_id)?))
+    }
+
+    fn reject_if_moving(&self) -> Result<(), super::ApiError> {
+        super::reject_if_moving(self)
+    }
+
+    async fn emit_session(&self, session: Option<StoredChatSession>) {
+        self.chat.emit_session(session).await;
+    }
+
+    async fn launch(
+        &self,
+        experiment: &store::LocalExperiment,
+        args: runs::submit::ExpRunArgs,
+    ) -> system::error::Result<(String, String, Vec<String>)> {
+        super::api_v2::installed()?.launch(experiment, args).await
+    }
+
+    fn demo_run_label(&self, experiment: &store::LocalExperiment) -> Option<&'static str> {
+        crate::local::demo::run_label(experiment)
+    }
+
+    fn estimate(&self, args: runs::submit::ExpRunArgs) -> system::error::Result<String> {
+        crate::commands::exp_estimate::estimate(args)
+    }
+
+    fn resume_chats(&self, chats: &[String]) {
+        for chat in chats {
+            self.chat.turns.stopped.lock().unwrap().remove(chat);
+        }
+    }
+}
+
 #[derive(Serialize)]
 pub(super) struct Descriptor {
     name: &'static str,
@@ -480,7 +530,7 @@ commands![
     super::EffectiveLitSources,
     super::MoveDataDir,
     super::CloseProjectTerminal,
-    super::api_v2::Abandon,
+    runs::commands::engine::Abandon,
     super::compute_settings::AddComputeHost,
     agents::commands::opencode::AddOpenCodeProvider,
     super::compute_settings::AddOpenResearchSshKey,
@@ -492,11 +542,11 @@ commands![
     super::AlphaXivPapers,
     chats::commands::swarm::AnswerSwarmQuestion,
     super::ApplyUpdate,
-    super::runs::ArchiveExperiment,
+    runs::commands::ArchiveExperiment,
     chats::commands::CancelChatProjectMove,
     agents::commands::opencode::CancelOpenCodeSignIn,
     chats::commands::CancelQueuedChat,
-    super::runs::CancelRun,
+    runs::commands::CancelRun,
     chats::commands::ChatActiveRuns,
     chats::commands::ChatMessagesList,
     chats::commands::ChatReport,
@@ -507,14 +557,14 @@ commands![
     chats::commands::ChatSubmission,
     chats::commands::ChatWorktree,
     agents::commands::models::CheckLocalModel,
-    super::api_v2::ChooseFlag,
+    runs::commands::engine::ChooseFlag,
     chats::commands::CitedChatMessage,
-    super::api_v2::Cleanup,
+    runs::commands::engine::Cleanup,
     super::usage::ClearUsageLimit,
     chats::commands::CompactChatSession,
     projects::commands::latex::CompileProjectLatex,
     super::CompleteOnboarding,
-    super::api_v2::Compute,
+    runs::commands::engine::Compute,
     super::runs::ComputeBackends,
     super::compute_settings::ConfigureBackend,
     agents::commands::models::ConnectLocalModel,
@@ -523,10 +573,10 @@ commands![
     agents::commands::acp::CreateAcpHarness,
     agents::commands::profiles::CreateAgentProfile,
     chats::commands::CreateChatSession,
-    super::runs::CreateExperiment,
+    runs::commands::CreateExperiment,
     projects::commands::CreateProject,
     super::compute_settings::CreateRemoteSession,
-    super::api_v2::CreateRun,
+    runs::commands::engine::CreateRun,
     projects::commands::CreateScratchProject,
     chats::commands::swarm::CreateSwarm,
     agents::commands::acp::DeleteAcpHarness,
@@ -534,7 +584,7 @@ commands![
     projects::commands::files::DeleteArtifact,
     chats::commands::DeleteChatSession,
     super::DeleteEnvVar,
-    super::runs::DeleteExperiment,
+    runs::commands::DeleteExperiment,
     projects::commands::skills::DeleteLatexTemplate,
     projects::commands::latex::DeleteOverleafSession,
     projects::commands::latex::DeleteOverleafToken,
@@ -547,11 +597,11 @@ commands![
     chats::commands::DismissShownRun,
     agents::commands::profiles::EditAgent,
     projects::commands::git::EnableProjectGithub,
-    super::api_v2::Estimate,
-    super::runs::ExperimentCommitDiff,
-    super::runs::ExperimentCommits,
-    super::runs::ExperimentDiff,
-    super::api_v2::ExperimentStatus,
+    runs::commands::engine::Estimate,
+    runs::commands::ExperimentCommitDiff,
+    runs::commands::ExperimentCommits,
+    runs::commands::ExperimentDiff,
+    runs::commands::engine::ExperimentStatus,
     super::FileManager,
     chats::commands::ForkChatTurn,
     projects::commands::files::GetAbsoluteFile,
@@ -563,7 +613,7 @@ commands![
     super::compute_settings::GetComputeSettings,
     super::GetDataDir,
     super::GetEnvSettings,
-    super::runs::GetExperiment,
+    runs::commands::GetExperiment,
     super::GetGitSettings,
     super::compute_settings::GetHfSettings,
     super::compute_settings::GetK8sSettings,
@@ -587,7 +637,7 @@ commands![
     super::GetPublishedProject,
     super::compute_settings::GetRaySettings,
     super::compute_settings::GetRemoteSession,
-    super::runs::GetRun,
+    runs::commands::GetRun,
     chats::commands::swarm::GetSessionSwarm,
     projects::commands::skills::GetSkill,
     super::compute_settings::GetSlurmSettings,
@@ -608,7 +658,7 @@ commands![
     projects::commands::git::GithubRepoAccess,
     agents::commands::HarnessSnapshot,
     super::Health,
-    super::api_v2::Hosts,
+    runs::commands::engine::Hosts,
     chats::commands::ImportNativeChat,
     projects::commands::latex::ImportOverleafSession,
     projects::commands::git::InitializeProjectGit,
@@ -621,25 +671,25 @@ commands![
     agents::commands::acp::ListAcpPresets,
     projects::commands::files::ListArtifacts,
     chats::commands::ListChatSessions,
-    super::runs::ListExperiments,
+    runs::commands::ListExperiments,
     agents::commands::ListHarnesses,
-    super::runs::ListInstances,
+    runs::commands::ListInstances,
     projects::commands::skills::ListLatexTemplates,
     agents::commands::models::ListLocalModels,
     chats::commands::ListNativeChats,
     agents::commands::opencode::ListOpenCodeIntegrations,
     agents::commands::opencode::ListOpenCodeProviders,
     projects::commands::ListProjectActivity,
-    super::runs::ListProjectRuns,
+    runs::commands::ListProjectRuns,
     chats::commands::swarm::ListProjectSwarms,
     projects::commands::ListProjects,
     super::compute_settings::ListRemoteHosts,
     super::compute_settings::ListRemoteSessions,
-    super::api_v2::ListRuns,
+    runs::commands::engine::ListRuns,
     projects::commands::skills::ListSkills,
     projects::commands::skills::ListUserSkills,
     super::compute_settings::LogoutOpenResearch,
-    super::api_v2::Look,
+    runs::commands::engine::Look,
     projects::commands::files::ManageArtifactFile,
     projects::commands::files::ManageProjectFile,
     chats::commands::MarkChatReportRead,
@@ -661,7 +711,7 @@ commands![
     projects::commands::files::ProjectWorkingTree,
     projects::commands::git::PushProjectGithub,
     super::compute_settings::RayPreflightCheck,
-    super::api_v2::ReadLog,
+    runs::commands::engine::ReadLog,
     super::compute_settings::ReconnectRemoteSession,
     agents::commands::usage::RecordAntigravityInvocation,
     super::RecordUiEvent,
@@ -678,17 +728,17 @@ commands![
     super::ResolvePaper,
     chats::commands::RespondChat,
     super::RestartAfterUpdate,
-    super::api_v2::RetryHost,
+    runs::commands::engine::RetryHost,
     chats::commands::RetryQueuedChat,
     projects::commands::files::RevealArtifactFile,
     projects::commands::files::RevealProjectFile,
-    super::api_v2::Revise,
-    super::runs::RunDiff,
-    super::runs::RunEngineSettings,
-    super::api_v2::RunLog,
-    super::runs::RunLogs,
+    runs::commands::engine::Revise,
+    runs::commands::RunDiff,
+    runs::commands::RunEngineSettings,
+    runs::commands::engine::RunLog,
+    runs::commands::RunLogs,
     chats::commands::RunShellCommand,
-    super::runs::RunTensorboard,
+    runs::commands::RunTensorboard,
     super::compute_settings::SaveSshConfig,
     super::compute_settings::SaveSshDefault,
     super::compute_settings::SaveSshSettings,
@@ -720,7 +770,7 @@ commands![
     super::SetProjectDefaults,
     super::SetProjectUiState,
     super::compute_settings::SetRaySettings,
-    super::runs::SetRunEngine,
+    runs::commands::SetRunEngine,
     super::compute_settings::SetSlurmSettings,
     super::SetTelemetrySettings,
     super::compute_settings::SetTinkerKey,
@@ -731,7 +781,7 @@ commands![
     super::compute_settings::SlurmPreflightCheck,
     super::compute_settings::SshMasterStatus,
     super::compute_settings::SshPreflightCheck,
-    super::runs::SshServiceActiveRuns,
+    runs::commands::SshServiceActiveRuns,
     agents::commands::opencode::StartOpenCodeSignIn,
     projects::commands::latex::StartOverleafLive,
     chats::commands::SteerQueuedChat,
@@ -749,7 +799,7 @@ commands![
     projects::commands::latex::UnlinkOverleaf,
     agents::commands::acp::UpdateAcpHarness,
     chats::commands::UpdateChatSession,
-    super::runs::UpdateExperiment,
+    runs::commands::UpdateExperiment,
     projects::commands::UpdateProject,
     projects::commands::settings::UpdateProjectSettings,
     super::compute_settings::UpdateRemoteHost,
@@ -758,7 +808,7 @@ commands![
     projects::commands::skills::UploadLatexTemplate,
     projects::commands::skills::UploadUserSkill,
     super::ValidateDataDir,
-    super::api_v2::Wake,
+    runs::commands::engine::Wake,
     projects::commands::files::WriteProjectFile,
     ;
     tools:

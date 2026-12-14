@@ -109,8 +109,8 @@ pub(crate) async fn connect(
     );
     let mut server = tokio::task::JoinSet::new();
     server.spawn(async move { axum::serve(listener, app).await });
-    invoke::<crate::commands::up::api_v2::Compute>(
-        &crate::commands::up::api_v2::ComputeActionPath {
+    invoke::<runs::commands::engine::Compute>(
+        &runs::commands::engine::ComputeActionPath {
             action: "connect".to_owned(),
         },
         &body,
@@ -335,7 +335,7 @@ impl ApiClient {
 
     pub async fn wait(
         &self,
-        filter: crate::commands::up::api_v2::Filter,
+        filter: runs::commands::engine::Filter,
         deadline: Instant,
     ) -> Result<()> {
         let waiting_on = std::cell::RefCell::new(format!(
@@ -349,7 +349,7 @@ impl ApiClient {
 
     async fn follow(
         &self,
-        filter: &crate::commands::up::api_v2::Filter,
+        filter: &runs::commands::engine::Filter,
         deadline: Instant,
         waiting_on: &std::cell::RefCell<String>,
     ) -> Result<()> {
@@ -441,7 +441,7 @@ impl ApiClient {
 
     pub async fn events(
         &self,
-        filter: &crate::commands::up::api_v2::Filter,
+        filter: &runs::commands::engine::Filter,
         deadline: Option<Instant>,
     ) -> Result<impl futures::Stream<Item = Result<serde_json::Value>>> {
         use futures::{StreamExt, TryStreamExt};
@@ -511,7 +511,7 @@ impl ApiClient {
         use futures::StreamExt;
         use std::io::Write;
         let output = &mut std::io::stdout();
-        let filter = crate::commands::up::api_v2::Filter {
+        let filter = runs::commands::engine::Filter {
             run: Some(id.into()),
             follow: true,
             ..Default::default()
