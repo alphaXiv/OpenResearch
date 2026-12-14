@@ -2,7 +2,7 @@ use account::telemetry::*;
 use serde_json::{json, Value};
 use system::settings::{load_settings, mutate_settings, InitialSnapshot, Settings};
 
-pub(crate) const IDS: [&str; 5] = ["claude-code", "codex", "opencode", "cursor", "antigravity"];
+pub(crate) use agents::BUILTIN_HARNESSES as IDS;
 
 pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
     if id.starts_with("acp:") {

@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use super::AppState;
 pub(crate) use api::{
     error_response, Agent, Command, ErrorBody, ErrorDetail, FileChangedCode, SwarmToolAccess,
-    UnlistedCode,
 };
 use store::StoredChatSession;
 
@@ -93,6 +92,80 @@ impl chats::commands::App for AppState {
 
     fn lit_sources(&self, names: Vec<String>) -> system::error::Result<Vec<String>> {
         super::project_settings::lit_sources(names)
+    }
+}
+
+impl From<Cx> for agents::commands::Cx {
+    fn from(cx: Cx) -> Self {
+        Self {
+            agent: cx.state.agent.clone(),
+            opencode_signins: cx.state.opencode_signins.clone(),
+            app: std::sync::Arc::new(cx.state),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl agents::commands::App for AppState {
+    async fn catalog(&self, query: &agents::commands::HarnessQuery) -> serde_json::Value {
+        super::harnesses_payload(self, query).await
+    }
+
+    async fn cached_catalog(&self) -> Option<serde_json::Value> {
+        self.harnesses
+            .lock()
+            .await
+            .as_ref()
+            .map(|(_, payload)| payload.clone())
+    }
+
+    async fn forget_catalog(&self) {
+        *self.harnesses.lock().await = None;
+    }
+
+    fn catalog_changed(&self) {
+        self.events
+            .emit(crate::ui_event::UiEvent::HarnessCatalog {});
+    }
+
+    async fn recheck_opencode(&self) {
+        super::recheck_opencode(self).await
+    }
+
+    fn reject_if_moving(&self) -> Result<(), super::ApiError> {
+        super::reject_if_moving(self)
+    }
+
+    fn hidden_agents(&self) -> system::error::Result<Vec<String>> {
+        Ok(store::Store::open()?.ui_state()?.hidden_agents)
+    }
+
+    fn chat_agents_used(&self) -> system::error::Result<Vec<(String, Option<String>)>> {
+        store::Store::open()?.chat_agents_used()
+    }
+
+    async fn remove_harness_install(&self, id: String) -> Result<(), super::ApiError> {
+        super::remove_harness_install(self.clone(), id).await
+    }
+
+    fn model_feed(&self) -> system::error::Result<agents::commands::model_feed::ModelFeed> {
+        super::model_feed::FEED.read()
+    }
+
+    fn usage_changed(&self) {
+        self.events.emit(crate::ui_event::UiEvent::UsageChanged {});
+    }
+
+    fn lift_usage_limit(&self, harness: &str, profile: Option<&str>) {
+        self.chat.lift_usage_limit((harness, profile));
+    }
+
+    fn record_antigravity_invocation(
+        &self,
+        payload: &serde_json::Value,
+        execution_id: Option<&str>,
+    ) -> system::error::Result<()> {
+        crate::commands::mcp::record_post_invocation(&store::Store::open()?, payload, execution_id)
     }
 }
 
@@ -328,17 +401,17 @@ commands![
     super::AppWindowState,
     super::SaveInstructions,
     super::GetInstructions,
-    super::RemoveHarnessInstall,
+    agents::commands::RemoveHarnessInstall,
     super::EffectiveLitSources,
     super::MoveDataDir,
     super::CloseProjectTerminal,
     super::api_v2::Abandon,
     super::compute_settings::AddComputeHost,
-    super::AddOpenCodeProvider,
+    agents::commands::opencode::AddOpenCodeProvider,
     super::compute_settings::AddOpenResearchSshKey,
     super::compute_settings::AddRemoteHost,
-    super::AgentStatus,
-    super::AllowClaudeRootFullAccess,
+    agents::commands::AgentStatus,
+    agents::commands::AllowClaudeRootFullAccess,
     super::AlphaXivFolders,
     super::AlphaXivMe,
     super::AlphaXivPapers,
@@ -346,7 +419,7 @@ commands![
     super::ApplyUpdate,
     super::runs::ArchiveExperiment,
     chats::commands::CancelChatProjectMove,
-    super::CancelOpenCodeSignIn,
+    agents::commands::opencode::CancelOpenCodeSignIn,
     chats::commands::CancelQueuedChat,
     super::runs::CancelRun,
     chats::commands::ChatActiveRuns,
@@ -358,7 +431,7 @@ commands![
     chats::commands::ChatSubagent,
     chats::commands::ChatSubmission,
     chats::commands::ChatWorktree,
-    super::CheckLocalModel,
+    agents::commands::models::CheckLocalModel,
     super::api_v2::ChooseFlag,
     chats::commands::CitedChatMessage,
     super::api_v2::Cleanup,
@@ -369,11 +442,11 @@ commands![
     super::api_v2::Compute,
     super::runs::ComputeBackends,
     super::compute_settings::ConfigureBackend,
-    super::ConnectLocalModel,
+    agents::commands::models::ConnectLocalModel,
     chats::commands::swarm::ControlSwarm,
     chats::commands::swarm::ControlSwarmCheckin,
-    super::CreateAcpHarness,
-    super::CreateAgentProfile,
+    agents::commands::acp::CreateAcpHarness,
+    agents::commands::profiles::CreateAgentProfile,
     chats::commands::CreateChatSession,
     super::runs::CreateExperiment,
     super::CreateProject,
@@ -381,8 +454,8 @@ commands![
     super::api_v2::CreateRun,
     super::CreateScratchProject,
     chats::commands::swarm::CreateSwarm,
-    super::DeleteAcpHarness,
-    super::DeleteAgentProfile,
+    agents::commands::acp::DeleteAcpHarness,
+    agents::commands::profiles::DeleteAgentProfile,
     super::DeleteArtifact,
     chats::commands::DeleteChatSession,
     super::DeleteEnvVar,
@@ -394,10 +467,10 @@ commands![
     super::DeleteUserSkill,
     super::DisableProjectGithub,
     super::compute_settings::DisconnectRemoteSession,
-    super::DiscoverLocalModels,
+    agents::commands::models::DiscoverLocalModels,
     super::announcement::DismissAnnouncement,
     chats::commands::DismissShownRun,
-    super::EditAgent,
+    agents::commands::profiles::EditAgent,
     super::EnableProjectGithub,
     super::api_v2::Estimate,
     super::runs::ExperimentCommitDiff,
@@ -422,7 +495,7 @@ commands![
     super::GetLitSources,
     super::compute_settings::GetLocalSettings,
     super::compute_settings::GetModalSettings,
-    super::model_feed::GetModelFeed,
+    agents::commands::model_feed::GetModelFeed,
     super::compute_settings::GetOpenResearchAccount,
     super::compute_settings::GetOpenResearchSettings,
     super::GetOperation,
@@ -458,7 +531,7 @@ commands![
     super::GithubOrganizations,
     super::GithubProjectRepoPreview,
     super::GithubRepoAccess,
-    super::HarnessSnapshot,
+    agents::commands::HarnessSnapshot,
     super::Health,
     super::api_v2::Hosts,
     chats::commands::ImportNativeChat,
@@ -469,18 +542,18 @@ commands![
     chats::commands::InterruptChat,
     super::LatexEngine,
     super::LinkOverleaf,
-    super::ListAcpHarnesses,
-    super::ListAcpPresets,
+    agents::commands::acp::ListAcpHarnesses,
+    agents::commands::acp::ListAcpPresets,
     super::ListArtifacts,
     chats::commands::ListChatSessions,
     super::runs::ListExperiments,
-    super::ListHarnesses,
+    agents::commands::ListHarnesses,
     super::runs::ListInstances,
     super::ListLatexTemplates,
-    super::ListLocalModels,
+    agents::commands::models::ListLocalModels,
     chats::commands::ListNativeChats,
-    super::ListOpenCodeIntegrations,
-    super::ListOpenCodeProviders,
+    agents::commands::opencode::ListOpenCodeIntegrations,
+    agents::commands::opencode::ListOpenCodeProviders,
     super::ListProjectActivity,
     super::runs::ListProjectRuns,
     chats::commands::swarm::ListProjectSwarms,
@@ -498,7 +571,7 @@ commands![
     chats::commands::swarm::MarkSwarmRead,
     super::api_v2::Milestone,
     chats::commands::MoveChatToProject,
-    super::OpenCodeSignInStatus,
+    agents::commands::opencode::OpenCodeSignInStatus,
     super::OpenProject,
     super::OpenProjectFile,
     chats::commands::OpenSideChat,
@@ -515,18 +588,18 @@ commands![
     super::compute_settings::RayPreflightCheck,
     super::api_v2::ReadLog,
     super::compute_settings::ReconnectRemoteSession,
-    super::usage::RecordAntigravityInvocation,
+    agents::commands::usage::RecordAntigravityInvocation,
     super::RecordUiEvent,
     chats::commands::RecoverChatTurn,
     chats::commands::RefreshChatReport,
     super::usage::RefreshUsage,
     super::compute_settings::RemoveComputeHost,
-    super::RemoveFoundProvider,
-    super::RemoveLocalModel,
-    super::RemoveOpenCodeProvider,
+    agents::commands::opencode::RemoveFoundProvider,
+    agents::commands::models::RemoveLocalModel,
+    agents::commands::opencode::RemoveOpenCodeProvider,
     super::compute_settings::RemoveRemoteHost,
-    super::ReplaceOpenCodeKey,
-    super::usage::ResetUsage,
+    agents::commands::opencode::ReplaceOpenCodeKey,
+    agents::commands::usage::ResetUsage,
     super::ResolvePaper,
     chats::commands::RespondChat,
     super::RestartAfterUpdate,
@@ -548,7 +621,7 @@ commands![
     super::SearchPapers,
     chats::commands::SelectChatBranch,
     chats::commands::SendChatMessage,
-    super::SendOpenCodeSignInCode,
+    agents::commands::opencode::SendOpenCodeSignInCode,
     super::SetAutoUpdate,
     super::SetBugReportSettings,
     chats::commands::SetChatConfiguration,
@@ -579,12 +652,12 @@ commands![
     super::SetUiState,
     super::SetUpdateChannel,
     super::compute_settings::SetVercel,
-    super::harness_setup::SetupCommands,
+    agents::commands::setup::SetupCommands,
     super::compute_settings::SlurmPreflightCheck,
     super::compute_settings::SshMasterStatus,
     super::compute_settings::SshPreflightCheck,
     super::runs::SshServiceActiveRuns,
-    super::StartOpenCodeSignIn,
+    agents::commands::opencode::StartOpenCodeSignIn,
     super::StartOverleafLive,
     chats::commands::SteerQueuedChat,
     chats::commands::StopAndArchiveChat,
@@ -593,13 +666,13 @@ commands![
     chats::commands::swarm::SwitchMemberAgent,
     super::SyncOverleaf,
     chats::commands::TakeOverChat,
-    super::TestAcpHarness,
+    agents::commands::acp::TestAcpHarness,
     super::compute_settings::TrackioMetrics,
     super::compute_settings::TrackioPreflight,
     super::compute_settings::TrackioProjectRuns,
     super::compute_settings::TrackioRunMetrics,
     super::UnlinkOverleaf,
-    super::UpdateAcpHarness,
+    agents::commands::acp::UpdateAcpHarness,
     chats::commands::UpdateChatSession,
     super::runs::UpdateExperiment,
     super::UpdateProject,

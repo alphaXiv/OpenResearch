@@ -3,10 +3,10 @@ use std::time::Duration;
 use axum::http::Method;
 use serde::{Deserialize, Serialize};
 
-use super::model_feed::{known_item, Day};
 use super::public_feed::PublicFeed;
 use super::{bad_request, command, Acknowledged, ApiError};
 use account::telemetry::{bounded_label, LABEL_CHARS};
+use agents::commands::model_feed::{known_item, Day};
 use store::Store;
 
 pub(super) static FEED: PublicFeed = PublicFeed {

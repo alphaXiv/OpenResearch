@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
-use crate::commands::up::usage::{AntigravityInvocation, RecordAntigravityInvocation};
+use agents::commands::usage::{AntigravityInvocation, RecordAntigravityInvocation};
 use system::error::{anyhow, Result};
 
 struct GateEnv {

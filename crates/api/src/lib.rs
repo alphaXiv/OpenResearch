@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Serialize)]
 pub struct Agent {
@@ -246,3 +246,11 @@ pub struct OkReply {
 }
 
 pub const OK: OkReply = OkReply { ok: true };
+
+#[derive(Serialize, JsonSchema)]
+pub struct Empty {}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ProjectIdPath {
+    pub id: String,
+}

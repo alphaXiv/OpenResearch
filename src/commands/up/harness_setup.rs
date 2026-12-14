@@ -1,135 +1,20 @@
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::Query;
 use axum::extract::State;
-use axum::http::{HeaderMap, Method};
+use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use portable_pty::PtySize;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{bad_request, command, ApiError, AppState};
+use super::{bad_request, AppState};
 use crate::telemetry::harness::{InstallStep, SetupAttempt, MANAGED_INSTALL, MANAGED_LOOKUP};
+use agents::commands::setup::{login_command, update_command};
 use agents::managed;
 use system::data_dir::human_bytes;
 
 mod sign_in;
 pub(super) use sign_in::SignInPage;
-
-fn login_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
-    match harness {
-        "claude-code" => Some(("claude auth login", vec!["auth".into(), "login".into()])),
-        "codex" => Some(("codex login", vec!["login".into()])),
-        "opencode" => Some(("opencode auth login", vec!["auth".into(), "login".into()])),
-        "antigravity" => Some(("agy", vec![])),
-        "cursor" => Some(("agent login", vec!["login".into()])),
-        _ => None,
-    }
-}
-
-fn update_command(harness: &str) -> Option<(&'static str, Vec<String>)> {
-    match harness {
-        "claude-code" => Some(("claude update", vec!["update".into()])),
-        "codex" => Some(("codex update", vec!["update".into()])),
-        "opencode" => Some(("opencode upgrade", vec!["upgrade".into()])),
-        "antigravity" => Some(("agy update", vec!["update".into()])),
-        "cursor" => Some(("agent update", vec!["update".into()])),
-        _ => None,
-    }
-}
-
-pub(super) struct SetupCommands;
-
-#[derive(serde::Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct SetupCommand {
-    install: &'static str,
-    #[schemars(schema_with = "system::schema::nullable::<String>")]
-    install_url: Option<String>,
-    managed_from: String,
-    login: &'static str,
-    update: &'static str,
-    requires_npm: bool,
-}
-
-impl SetupCommand {
-    fn managed(managed_from: String, login: &'static str, update: &'static str) -> Self {
-        Self {
-            install: "",
-            install_url: None,
-            managed_from,
-            login,
-            update,
-            requires_npm: false,
-        }
-    }
-}
-
-pub(super) struct SetupCommandMap(Vec<(String, SetupCommand)>);
-
-impl serde::Serialize for SetupCommandMap {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_map(self.0.iter().map(|(id, command)| (id, command)))
-    }
-}
-
-impl schemars::JsonSchema for SetupCommandMap {
-    fn inline_schema() -> bool {
-        true
-    }
-
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "SetupCommandMap".into()
-    }
-
-    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        generator.subschema_for::<std::collections::BTreeMap<String, SetupCommand>>()
-    }
-}
-
-impl command::Command for SetupCommands {
-    const NAME: &'static str = "harnesses.setup.commands";
-    const METHOD: Option<Method> = Some(Method::GET);
-    const PATH: &'static str = "/api/harnesses/setup/commands";
-    type Path = ();
-    type Input = ();
-    type Output = SetupCommandMap;
-    type Error = ApiError;
-    type Cx = super::command::Cx;
-
-    async fn handle(_: command::Cx, (): (), (): ()) -> Result<SetupCommandMap, ApiError> {
-        let mut result: Vec<(String, SetupCommand)> = Vec::new();
-        let mut insert = |id: String, command: SetupCommand| match result
-            .iter_mut()
-            .find(|(known, _)| *known == id)
-        {
-            Some(slot) => slot.1 = command,
-            None => result.push((id, command)),
-        };
-        for harness in crate::telemetry::harness::IDS {
-            let Some(host) = managed::source(harness).filter(|_| managed::supported(harness))
-            else {
-                continue;
-            };
-            let login = login_command(harness)
-                .map(|(label, _)| label)
-                .unwrap_or_default();
-            let update = update_command(harness)
-                .map(|(label, _)| label)
-                .unwrap_or_default();
-            insert(
-                harness.to_string(),
-                SetupCommand::managed(host.to_string(), login, update),
-            );
-        }
-        for preset in agents::acp::runtime::presets() {
-            let id = preset.launch.id;
-            if let Some(host) = managed::source(&id).filter(|_| managed::supported(&id)) {
-                insert(id, SetupCommand::managed(host.to_string(), "", ""));
-            }
-        }
-        Ok(SetupCommandMap(result))
-    }
-}
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]

@@ -3,6 +3,7 @@ pub mod antigravity;
 pub mod api;
 pub mod claude;
 pub mod codex;
+pub mod commands;
 pub mod cursor;
 mod detect;
 pub mod hooks;
@@ -46,6 +47,9 @@ pub use selection::{
     selected_model, ModelSelectionError,
 };
 pub use system::settings::HarnessId;
+
+pub const BUILTIN_HARNESSES: [&str; 5] =
+    ["claude-code", "codex", "opencode", "cursor", "antigravity"];
 
 pub const TURN_WATCHDOG: Duration = Duration::from_secs(30 * 60);
 

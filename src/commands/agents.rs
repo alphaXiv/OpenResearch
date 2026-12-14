@@ -125,16 +125,16 @@ pub async fn run(args: crate::AgentsArgs) -> Result<()> {
 
 async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
     let (harnesses, providers, endpoints, ui) = tokio::try_join!(
-        client.relay::<up::ListHarnesses>(
+        client.relay::<agents::commands::ListHarnesses>(
             &(),
-            &up::HarnessQuery {
+            &agents::commands::HarnessQuery {
                 refresh: None,
                 retry: None,
                 harness: None,
             }
         ),
-        client.relay::<up::ListOpenCodeProviders>(&(), &()),
-        client.relay::<up::ListLocalModels>(&(), &()),
+        client.relay::<agents::commands::opencode::ListOpenCodeProviders>(&(), &()),
+        client.relay::<agents::commands::models::ListLocalModels>(&(), &()),
         client.relay::<up::GetUiState>(&(), &()),
     )?;
     let harnesses = harnesses["harnesses"]
@@ -266,8 +266,8 @@ async fn label(client: &ApiClient, key: &str, edit: Edit) -> Result<Value> {
         bail!("Pass --name, --logo, --emoji, --clear-name or --clear-logo.");
     }
     client
-        .relay::<up::EditAgent>(
-            &up::AgentKeyPath {
+        .relay::<agents::commands::profiles::EditAgent>(
+            &agents::commands::profiles::AgentKeyPath {
                 key: key.to_owned(),
             },
             &edit,
@@ -278,7 +278,7 @@ async fn label(client: &ApiClient, key: &str, edit: Edit) -> Result<Value> {
 
 async fn add_endpoint(client: &ApiClient, request: Connect, logo: Option<String>) -> Result<Value> {
     let added = client
-        .invoke::<up::ConnectLocalModel>(&(), &request)
+        .invoke::<agents::commands::models::ConnectLocalModel>(&(), &request)
         .await?;
     let id = added
         .model

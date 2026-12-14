@@ -101,6 +101,7 @@ dependencies = [
  "account",
  "agent-client-protocol",
  "anyhow",
+ "api",
  "async-trait",
  "base64 0.22.1",
  "fd-lock",
