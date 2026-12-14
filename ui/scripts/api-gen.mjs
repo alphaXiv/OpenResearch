@@ -103,6 +103,8 @@ function fieldsOf(s) {
 function declare(name, s) {
   const plain = s.type === "object" && s.properties && !s.additionalProperties && !s.anyOf && !s.oneOf && !s.allOf;
   if (plain) return `export interface ${name} {\n${fieldsOf(s).map((field) => `  ${field}`).join("\n")}\n}\n`;
+  const members = s.anyOf ?? s.oneOf;
+  if (members) return `export type ${name} =\n${[...new Set(members.map(ts))].map((member) => `  | ${member}`).join("\n")};\n`;
   return `export type ${name} = ${ts(s)};\n`;
 }
 

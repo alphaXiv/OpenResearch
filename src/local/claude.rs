@@ -18,6 +18,7 @@ use crate::local::harness::claude::{
 };
 use crate::local::harness::{HarnessAuthState, PermissionMode, SetupFailure};
 use crate::local::native_store::NativeStore;
+use crate::ui_event::UiEvent;
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 const TERMINATION_TIMEOUT: Duration = Duration::from_secs(5);
@@ -814,7 +815,9 @@ async fn read_loop(client: Arc<ClaudeClient>, mut lines: KeptLines) {
         if background_changed {
             client.publish_record();
             if let Some(chat) = client.chat.upgrade() {
-                chat.emit_event("chat.background", json!({ "sessionId": client.session_id }));
+                chat.emit_event(UiEvent::ChatBackground {
+                    session_id: client.session_id.clone(),
+                });
             }
         }
         if dropped {
@@ -859,7 +862,9 @@ async fn end_detached(client: &ClaudeClient, interrupt: bool) {
         !std::mem::take(&mut turn.background).is_empty()
     };
     if let Some(chat) = client.chat.upgrade().filter(|_| abandoned) {
-        chat.emit_event("chat.background", json!({ "sessionId": client.session_id }));
+        chat.emit_event(UiEvent::ChatBackground {
+            session_id: client.session_id.clone(),
+        });
     }
     let input_closed = client
         .stdin

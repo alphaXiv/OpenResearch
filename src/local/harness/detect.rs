@@ -89,7 +89,7 @@ pub(crate) async fn detect_spawn_child(
     spawn_with_permit(cmd, permit).await
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum HarnessAuthState {
     Ready,

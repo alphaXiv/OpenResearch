@@ -11,6 +11,7 @@ use crate::error::{anyhow, Result};
 use crate::local::model::LocalProject;
 use crate::local::projects;
 use crate::store::Store;
+use crate::ui_event::UiEvent;
 
 pub type ProjectChangeGuard = Box<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;
 
@@ -300,7 +301,9 @@ impl ChatHost {
         for id in sessions {
             if let Ok(Some(session)) = store.get_chat_session(id) {
                 let session = session_json(&session, busy.contains(id));
-                self.emit("chat.session", json!({ "session": session }));
+                self.emit(UiEvent::ChatSession {
+                    session: json!(session),
+                });
             }
         }
     }

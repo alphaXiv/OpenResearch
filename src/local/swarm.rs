@@ -4,7 +4,7 @@ use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use tokio::sync::{broadcast, Mutex, Notify};
 
 use crate::error::{anyhow, bail, Result};
@@ -17,6 +17,7 @@ use crate::store::{
     StoredSwarm, StoredSwarmMember, StoredSwarmPost, StoredSwarmQuestion, SwarmAgentConfig,
     SwarmConfig, SwarmPostMeta, SwarmProvider, SwarmQuestionOption, DIRECTOR_SUBSCRIBER_ID,
 };
+use crate::ui_event::UiEvent;
 
 pub const SWARM_MEMBER_NO_BLOCKING_QUESTION: &str =
     "Swarm members must not block on interactive questions. Call `swarm_ask` instead and continue working on another lane while waiting for an answer.";
@@ -385,15 +386,12 @@ fn derive_title(explicit: Option<&str>, goal: &str) -> String {
 }
 
 pub fn emit_swarm_updated(chat: &ChatHost, swarm: &StoredSwarm) {
-    chat.emit_event(
-        "swarm.updated",
-        json!({
-            "swarmId": swarm.id,
-            "sessionId": swarm.session_id,
-            "projectId": swarm.project_id,
-            "status": swarm.status,
-        }),
-    );
+    chat.emit_event(UiEvent::SwarmUpdated {
+        swarm_id: swarm.id.clone(),
+        session_id: swarm.session_id.clone(),
+        project_id: swarm.project_id.clone(),
+        status: swarm.status.clone(),
+    });
 }
 
 pub async fn start_swarm(
@@ -2997,7 +2995,7 @@ pub async fn run_coordinator(
                 Err(broadcast::error::RecvError::Closed) => return,
             },
             event = chats.recv() => match event {
-                Ok(("chat.busy", data)) if data["busy"] == false => {},
+                Ok(UiEvent::ChatBusy { busy: false, .. }) => {},
                 Err(broadcast::error::RecvError::Lagged(_)) => {},
                 Err(broadcast::error::RecvError::Closed) => return,
                 _ => continue,

@@ -3,6 +3,7 @@ use tokio::sync::broadcast::error::RecvError;
 use super::*;
 use crate::local::harness::codex::{AccountError, ResetOutcome};
 use crate::local::usage::{ChatSpend, Reader, Sweep, UsageReport, PLANS};
+use crate::ui_event::UiEvent;
 
 const SIGN_IN_CHECK: Duration = Duration::from_secs(120);
 
@@ -63,7 +64,7 @@ async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
         )
         .await;
     drop(sweep);
-    state.chat.emit_event("usage.changed", json!({}));
+    state.chat.emit_event(UiEvent::UsageChanged {});
 }
 
 async fn readers(state: &AppState) -> Vec<Reader> {
@@ -75,7 +76,7 @@ async fn readers(state: &AppState) -> Vec<Reader> {
         let checked = async {
             loop {
                 match events.recv().await {
-                    Ok(("harness.catalog", _)) | Err(RecvError::Lagged(_)) => return true,
+                    Ok(UiEvent::HarnessCatalog {}) | Err(RecvError::Lagged(_)) => return true,
                     Ok(_) => {}
                     Err(RecvError::Closed) => return false,
                 }
@@ -165,7 +166,7 @@ pub(super) async fn reset(
 
     let claimed = PLANS.claim(Some(("codex", profile)), std::time::Instant::now(), true);
     PLANS.read(claimed, &state.chat.codex).await;
-    state.chat.emit_event("usage.changed", json!({}));
+    state.chat.emit_event(UiEvent::UsageChanged {});
 
     let outcome = consumed.map_err(|error| match error {
         AccountError::Unsupported => ApiError(

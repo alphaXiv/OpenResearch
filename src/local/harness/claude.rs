@@ -33,6 +33,7 @@ use crate::local::shell_env::installs;
 use crate::local::usage::{
     remaining_percent, PlanExtraUsage, PlanWindow, Read, Snapshot, Unanswered,
 };
+use crate::ui_event::UiEvent;
 
 const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -2920,10 +2921,10 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
         };
         let snapshot = ctx.host.claude.auth_snapshot();
         if ctx.host.claude.claim_auth_announcement(snapshot.generation) {
-            ctx.host.emit_event(
-                "harness.auth",
-                serde_json::json!({ "harness": "claude-code", "authState": snapshot.state }),
-            );
+            ctx.host.emit_event(UiEvent::HarnessAuth {
+                harness: "claude-code",
+                auth_state: snapshot.state,
+            });
         }
         if auth == HarnessAuthState::Ready
             && !attempt.had_activity

@@ -12,7 +12,13 @@ export interface DeletedProject {
   artifactsError?: string | null;
 }
 
-export type ErrorBody = FileChanged | Unlisted | FieldErrors | TooSoon | PageUnavailable | Message;
+export type ErrorBody =
+  | FileChanged
+  | Unlisted
+  | FieldErrors
+  | TooSoon
+  | PageUnavailable
+  | Message;
 
 export interface FieldErrors {
   error: string;
@@ -25,6 +31,8 @@ export interface FileChanged {
   currentVersion: string | null;
   exists: boolean;
 }
+
+export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
 
 export interface Message {
   error: string;
@@ -75,7 +83,9 @@ export interface ProjectActivityList {
   activity: ProjectActivity[];
 }
 
-export type ProjectIcon = AgentIcon | { color?: AgentIconColor; file: string; };
+export type ProjectIcon =
+  | AgentIcon
+  | { color?: AgentIconColor; file: string; };
 
 export interface ProjectList {
   projects: Project[];
@@ -89,6 +99,37 @@ export interface TooSoon {
   error: string;
   notBefore: number;
 }
+
+export type UiEvent =
+  | { event: "chat.message"; data: unknown; }
+  | { event: "chat.session"; data: { session: unknown; }; }
+  | { event: "chat.session.deleted"; data: { sessionId: string; }; }
+  | { event: "chat.busy"; data: { sessionId: string; busy: boolean; }; }
+  | { event: "chat.background"; data: { sessionId: string; }; }
+  | { event: "chat.usage"; data: { sessionId: string; usage: unknown; }; }
+  | { event: "chat.branch"; data: { sessionId: string; activeLeafId: string | null; }; }
+  | { event: "chat.queued"; data: unknown; }
+  | { event: "chat.report"; data: { sessionId: string; report: unknown; }; }
+  | { event: "chat.sidebar"; data: unknown; }
+  | { event: "chat.runs"; data: Record<string, never>; }
+  | { event: "swarm.updated"; data: { swarmId: string; sessionId: string; projectId: string; status: string; }; }
+  | { event: "harness.auth"; data: { harness: string; authState: HarnessAuthState; }; }
+  | { event: "harness.catalog"; data: Record<string, never>; }
+  | { event: "usage.changed"; data: Record<string, never>; }
+  | { event: "resync.required"; data: Record<string, never>; }
+  | { event: "datadir.move.progress"; data: unknown; }
+  | { event: "datadir.move.done"; data: unknown; }
+  | { event: "datadir.move.error"; data: { error: string; }; }
+  | { event: "overleaf.pulled"; data: { key: string; projectId: string; sessionId: string | null; paths: string[]; }; }
+  | { event: "overleaf.live"; data: { key: string; status: unknown; }; }
+  | { event: "update.status"; data: unknown; }
+  | { event: "project.updated"; data: { project: unknown; }; }
+  | { event: "files.updated"; data: { projectId: string; }; }
+  | { event: "experiment.updated"; data: { experiment: unknown; }; }
+  | { event: "run.updated"; data: { run: unknown; }; }
+  | { event: "run.log"; data: { runId: string; dataBase64: string; offset: number; generation?: string | null; }; }
+  | { event: "run.monitor"; data: unknown; }
+  | { event: "host.updated"; data: unknown; };
 
 export interface Unlisted {
   error: string;

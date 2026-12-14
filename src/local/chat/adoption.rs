@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::{json, Value};
+use serde_json::Value;
 
 use super::{
     materialize_unfinished_turns, message_json, stored_to_wire, turn_ctx_from_stored, ChatHost,
@@ -12,6 +12,7 @@ use crate::error::{anyhow, bail, Result};
 use crate::keep::{self, Liveness, Owner, Record};
 use crate::local::harness::{session_harness, Adoption, Harness};
 use crate::store::{Store, StoredChatTurn};
+use crate::ui_event::UiEvent;
 
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -331,7 +332,7 @@ pub(super) async fn resume_turns(
         .cloned()
         .collect();
     for (session_id, message) in materialize_unfinished_turns(&store, unfinished)? {
-        chat.emit("chat.message", message_json(&message, &session_id));
+        chat.emit(UiEvent::ChatMessage(message_json(&message, &session_id)));
     }
 
     for (ctx, guard) in claimed {
@@ -341,10 +342,10 @@ pub(super) async fn resume_turns(
         {
             *reserved = Some(turn_id.clone());
         }
-        chat.emit(
-            "chat.busy",
-            json!({ "sessionId": &session_id, "busy": true }),
-        );
+        chat.emit(UiEvent::ChatBusy {
+            session_id: session_id.clone(),
+            busy: true,
+        });
         match chat.launch_turn_ctx(ctx, guard, None).await {
             Ok(TurnSubmission::Started(_)) => {}
             Ok(_) => eprintln!("orx up: turn {turn_id} of chat {session_id} did not resume"),

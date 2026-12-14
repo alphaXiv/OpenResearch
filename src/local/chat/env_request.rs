@@ -10,6 +10,7 @@ use super::{
 };
 use crate::error::{anyhow, bail, Context, Result};
 use crate::store::{Store, StoredChatSession};
+use crate::ui_event::UiEvent;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -131,7 +132,7 @@ impl ChatHost {
                 &req.prompt_id,
                 result.is_ok().then_some(&req),
             ) {
-                Ok(Some(msg)) => host.emit("chat.message", message_json(&msg, &session.id)),
+                Ok(Some(msg)) => host.emit(UiEvent::ChatMessage(message_json(&msg, &session.id))),
                 Ok(None) => {}
                 Err(error) => eprintln!("orx up: env request {} could not be marked resolved: {error:#}", req.prompt_id),
             }

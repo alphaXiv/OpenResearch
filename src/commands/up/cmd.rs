@@ -345,9 +345,11 @@ pub(crate) fn schema() -> Result<Value> {
         ));
     }
     let errors = describe.outputs.subschema_for::<ErrorBody>();
+    let events = describe.outputs.subschema_for::<crate::ui_event::UiEvent>();
     Ok(json!({
         "commands": describe.commands.into_values().collect::<Vec<_>>(),
         "errors": errors,
+        "events": events,
         "outputs": sorted(describe.outputs.take_definitions(true)),
         "inputs": sorted(describe.inputs.take_definitions(true)),
     }))

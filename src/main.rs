@@ -23,6 +23,7 @@ mod process;
 mod remote;
 mod store;
 mod telemetry;
+mod ui_event;
 mod updates;
 mod workspace_state;
 

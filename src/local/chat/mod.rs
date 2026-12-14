@@ -30,6 +30,7 @@ use crate::store::{
     now_ms, ChatTurnAdmission, Store, StoredChatMessage, StoredChatSession, StoredChatTurn,
     StoredQueuedChatMessage,
 };
+use crate::ui_event::UiEvent;
 
 const FLUSH_INTERVAL: Duration = Duration::from_millis(75);
 
@@ -2020,10 +2021,10 @@ impl ChatHost {
         )?;
         drop(store);
         self.end_agents(session_id).await;
-        self.emit(
-            "chat.message",
-            message_json(&stored_to_wire(&marker), session_id),
-        );
+        self.emit(UiEvent::ChatMessage(message_json(
+            &stored_to_wire(&marker),
+            session_id,
+        )));
         Store::open()?
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))
@@ -2162,9 +2163,10 @@ impl ChatHost {
                     }
                 }
                 match events.recv().await {
-                    Ok(("chat.busy", data))
-                        if data["sessionId"].as_str() == Some(session_id.as_str())
-                            && data["busy"] == false => {}
+                    Ok(UiEvent::ChatBusy {
+                        session_id: busy_id,
+                        busy: false,
+                    }) if busy_id == session_id => {}
                     Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => return,
                 }
@@ -2223,10 +2225,10 @@ impl ChatHost {
             store.set_chat_session_native_id(session_id, None)?;
             store.clear_chat_session_context_usage(session_id)?;
         }
-        self.emit(
-            "chat.usage",
-            json!({ "sessionId": session_id, "usage": serde_json::Value::Null }),
-        );
+        self.emit(UiEvent::ChatUsage {
+            session_id: session_id.into(),
+            usage: serde_json::Value::Null,
+        });
 
         if !has_history {
             return Ok(true);
@@ -2459,10 +2461,10 @@ impl ChatHost {
             store.set_chat_session_native_id(session_id, None)?;
         }
         store.clear_chat_session_context_usage(session_id)?;
-        self.emit(
-            "chat.usage",
-            json!({ "sessionId": session_id, "usage": serde_json::Value::Null }),
-        );
+        self.emit(UiEvent::ChatUsage {
+            session_id: session_id.into(),
+            usage: serde_json::Value::Null,
+        });
         Ok(())
     }
 
@@ -2708,7 +2710,7 @@ impl ChatHost {
         } else {
             message.parent_id = store.upsert_chat_message_on_branch(&stored)?;
         }
-        self.emit("chat.message", message_json(&message, session_id));
+        self.emit(UiEvent::ChatMessage(message_json(&message, session_id)));
         Ok(message)
     }
 
@@ -2831,7 +2833,7 @@ impl ChatHost {
             native_harness: None,
         })?;
         store.touch_chat_session(session_id)?;
-        self.emit("chat.message", message_json(&message, session_id));
+        self.emit(UiEvent::ChatMessage(message_json(&message, session_id)));
         self.emit_session(store.get_chat_session(session_id)?).await;
         Ok(message)
     }
@@ -2932,7 +2934,7 @@ impl Drop for PendingGuard {
             None,
         ) {
             self.host
-                .emit("chat.message", message_json(&msg, &self.session_id));
+                .emit(UiEvent::ChatMessage(message_json(&msg, &self.session_id)));
         }
     }
 }
@@ -2990,7 +2992,7 @@ pub struct ChatHost {
     pub claude: Arc<crate::local::claude::ClaudeHost>,
     pub acp: Arc<crate::local::acp::host::Host>,
     http: reqwest::Client,
-    events: broadcast::Sender<(&'static str, Value)>,
+    events: broadcast::Sender<UiEvent>,
     turns: Mutex<HashMap<String, TurnState>>,
     durable_turns: std::sync::Mutex<HashMap<String, String>>,
     exiting: std::sync::atomic::AtomicBool,
@@ -4269,7 +4271,7 @@ impl ChatHost {
             result_native_message_id: None,
             native_harness: None,
         })?;
-        self.emit("chat.message", message_json(&msg, session_id));
+        self.emit(UiEvent::ChatMessage(message_json(&msg, session_id)));
         self.emit_session(Store::open()?.get_chat_session(session_id)?)
             .await;
         Ok(())
@@ -4330,7 +4332,7 @@ impl ChatHost {
                     ..stored
                 };
                 store.upsert_chat_message(&next)?;
-                self.emit("chat.message", message_json(&msg, session_id));
+                self.emit(UiEvent::ChatMessage(message_json(&msg, session_id)));
                 self.emit_session(store.get_chat_session(session_id)?).await;
                 return Ok(true);
             }
@@ -4439,12 +4441,12 @@ impl ChatHost {
             .clone()
     }
 
-    pub fn subscribe(&self) -> broadcast::Receiver<(&'static str, Value)> {
+    pub fn subscribe(&self) -> broadcast::Receiver<UiEvent> {
         self.events.subscribe()
     }
 
-    fn emit(&self, name: &'static str, data: Value) {
-        let _ = self.events.send((name, data));
+    fn emit(&self, event: UiEvent) {
+        let _ = self.events.send(event);
     }
 
     fn delegator(store: &Store, session_id: &str) -> Option<String> {
@@ -4452,17 +4454,17 @@ impl ChatHost {
     }
 
     fn emit_busy(&self, session_id: &str, busy: bool, delegator: Option<String>) {
-        self.emit(
-            "chat.busy",
-            json!({ "sessionId": session_id, "busy": busy }),
-        );
+        self.emit(UiEvent::ChatBusy {
+            session_id: session_id.into(),
+            busy,
+        });
         if let Some(parent) = delegator {
-            self.emit("chat.background", json!({ "sessionId": parent }));
+            self.emit(UiEvent::ChatBackground { session_id: parent });
         }
     }
 
-    pub fn emit_event(&self, name: &'static str, data: Value) {
-        self.emit(name, data);
+    pub(crate) fn emit_event(&self, event: UiEvent) {
+        self.emit(event);
     }
 
     pub async fn shutdown_harnesses(&self) {
@@ -4904,7 +4906,7 @@ impl ChatHost {
     }
 
     fn emit_queued(&self, session_id: &str) {
-        self.emit("chat.queued", self.queued_json(session_id));
+        self.emit(UiEvent::ChatQueued(self.queued_json(session_id)));
     }
 
     fn refresh_persisted_queue(&self, session_id: &str) -> Result<()> {
@@ -6456,7 +6458,7 @@ impl ChatHost {
                     session.plan_reset_pending = reset_pending;
                 }
                 session.reasoning_level = settings.reasoning_level.clone();
-                self.emit("chat.message", message_json(&assistant, session_id));
+                self.emit(UiEvent::ChatMessage(message_json(&assistant, session_id)));
                 self.emit_busy(session_id, true, Self::delegator(&store, session_id));
                 crate::telemetry::capture(
                     "chat_recovery_action",
@@ -6571,7 +6573,10 @@ impl ChatHost {
                         &recovered_by,
                         &updated,
                     )? {
-                        self.emit("chat.message", message_json(&failed_assistant, session_id));
+                        self.emit(UiEvent::ChatMessage(message_json(
+                            &failed_assistant,
+                            session_id,
+                        )));
                     }
                 } else if !store.mark_chat_turn_recovered(turn_id, &recovered_by)? {
                     return Ok(SendMessageResult {
@@ -6694,10 +6699,10 @@ impl ChatHost {
         } else if let Some(native) = &rewind {
             store.set_chat_session_native_id(session_id, native.as_deref())?;
         }
-        self.emit(
-            "chat.branch",
-            json!({ "sessionId": session_id, "activeLeafId": leaf }),
-        );
+        self.emit(UiEvent::ChatBranch {
+            session_id: session_id.into(),
+            active_leaf_id: leaf,
+        });
         let submitted = self
             .send_message_showing(
                 session_id,
@@ -6726,10 +6731,10 @@ impl ChatHost {
             }
             let _ =
                 store.set_chat_session_active_leaf(session_id, session.active_leaf_id.as_deref());
-            self.emit(
-                "chat.branch",
-                json!({ "sessionId": session_id, "activeLeafId": session.active_leaf_id }),
-            );
+            self.emit(UiEvent::ChatBranch {
+                session_id: session_id.into(),
+                active_leaf_id: session.active_leaf_id,
+            });
         }
         submitted.map(|_| started)
     }
@@ -6772,10 +6777,10 @@ impl ChatHost {
                 });
             store.set_chat_session_native_id(session_id, resume.as_deref())?;
         }
-        self.emit(
-            "chat.branch",
-            json!({ "sessionId": session_id, "activeLeafId": tip.id }),
-        );
+        self.emit(UiEvent::ChatBranch {
+            session_id: session_id.into(),
+            active_leaf_id: Some(tip.id.clone()),
+        });
         Ok(())
     }
 
@@ -7062,10 +7067,9 @@ impl ChatHost {
                     drop(turns);
                     self.emit_queued(session_id);
                     if let Some(session) = store.get_chat_session(session_id)? {
-                        self.emit(
-                            "chat.session",
-                            json!({ "session": session_json(&session, busy) }),
-                        );
+                        self.emit(UiEvent::ChatSession {
+                            session: session_json(&session, busy),
+                        });
                     }
                     return Ok(TurnSubmission::Queued(client_turn_id));
                 }
@@ -7519,7 +7523,7 @@ impl ChatHost {
             crate::telemetry::capture_chat_session_started(&session.harness);
         }
         if let Some(user_msg) = user_msg.as_ref() {
-            self.emit("chat.message", message_json(user_msg, &session.id));
+            self.emit(UiEvent::ChatMessage(message_json(user_msg, &session.id)));
         }
         let _ = store.touch_chat_session(&session.id);
         let session = store
@@ -7527,10 +7531,9 @@ impl ChatHost {
             .ok()
             .flatten()
             .unwrap_or(session);
-        self.emit(
-            "chat.session",
-            json!({ "session": session_json(&session, true) }),
-        );
+        self.emit(UiEvent::ChatSession {
+            session: session_json(&session, true),
+        });
         self.emit_busy(session_id, true, delegator);
         self.launch_turn_ctx_locked(ctx, guard, title_seed, turns)
     }
@@ -7800,7 +7803,9 @@ impl ChatHost {
             let busy = next != SlotHolder::None;
             if let Some(mut session) = session {
                 session["busy"] = Value::Bool(busy);
-                self.emit("chat.session", json!({ "session": session }));
+                self.emit(UiEvent::ChatSession {
+                    session: json!(session),
+                });
             }
             self.emit_busy(session_id, busy, delegator);
             next
@@ -7991,7 +7996,7 @@ impl ChatHost {
                             native_harness: None,
                         });
                     }
-                    self.emit("chat.message", message_json(&assistant, session_id));
+                    self.emit(UiEvent::ChatMessage(message_json(&assistant, session_id)));
                 }
             }
             active.handle.abort();
@@ -8124,7 +8129,7 @@ impl ChatHost {
                     .or(message);
                 }
                 if let Some(message) = message {
-                    host.emit("chat.message", message_json(&message, &session_id));
+                    host.emit(UiEvent::ChatMessage(message_json(&message, &session_id)));
                 }
                 let recorded_notices = if !read_steers.is_empty()
                     || !retained_steers.is_empty()
@@ -8353,7 +8358,7 @@ impl ChatHost {
         });
         match recorded {
             Ok(message) => {
-                self.emit("chat.message", message_json(&message, session_id));
+                self.emit(UiEvent::ChatMessage(message_json(&message, session_id)));
                 true
             }
             Err(error) => {
@@ -8404,7 +8409,7 @@ impl ChatHost {
         };
         if let Some(parent) = persisted {
             msg.parent_id = parent;
-            self.emit("chat.message", message_json(&msg, session_id));
+            self.emit(UiEvent::ChatMessage(message_json(&msg, session_id)));
         }
     }
 
@@ -8582,10 +8587,9 @@ impl ChatHost {
             ResumeAction::Nothing => {
                 self.resolve_prompt_card(&req);
                 if let Ok(Some(session)) = Store::open()?.get_chat_session(&req.session_id) {
-                    self.emit(
-                        "chat.session",
-                        json!({ "session": session_json(&session, false) }),
-                    );
+                    self.emit(UiEvent::ChatSession {
+                        session: session_json(&session, false),
+                    });
                 }
                 Ok(())
             }
@@ -8594,7 +8598,7 @@ impl ChatHost {
 
     pub fn resolve_zombie_prompt(&self, session_id: &str, prompt_id: &str) {
         if let Ok(Some(msg)) = mark_prompt_resolved(&self.msg_write, session_id, prompt_id, None) {
-            self.emit("chat.message", message_json(&msg, session_id));
+            self.emit(UiEvent::ChatMessage(message_json(&msg, session_id)));
         }
     }
 
@@ -8603,17 +8607,16 @@ impl ChatHost {
             mark_prompt_resolved(&self.msg_write, &req.session_id, &req.prompt_id, Some(req))
                 .and_then(|m| m.ok_or_else(|| anyhow!("prompt not found")));
         match resolved {
-            Ok(msg) => self.emit("chat.message", message_json(&msg, &req.session_id)),
+            Ok(msg) => self.emit(UiEvent::ChatMessage(message_json(&msg, &req.session_id))),
             Err(e) => eprintln!("orx up: answered prompt not marked resolved: {e}"),
         }
         let _ = self.prompt_answered.send(req.session_id.clone());
         if let Ok(Some(session)) =
             Store::open().and_then(|store| store.get_chat_session(&req.session_id))
         {
-            self.emit(
-                "chat.session",
-                json!({ "session": session_json(&session, true) }),
-            );
+            self.emit(UiEvent::ChatSession {
+                session: session_json(&session, true),
+            });
         }
     }
 
@@ -8631,10 +8634,9 @@ impl ChatHost {
     ) -> Option<StoredChatSession> {
         let session = session?;
         let busy = self.is_busy(&session.id).await;
-        self.emit(
-            "chat.session",
-            json!({ "session": self.session_json(&session, busy).await }),
-        );
+        self.emit(UiEvent::ChatSession {
+            session: self.session_json(&session, busy).await,
+        });
         if self.steering.lock().unwrap().contains_key(&session.id)
             && self
                 .queued
@@ -8946,7 +8948,9 @@ impl ChatHost {
         store.delete_chat_session(session_id)?;
         drop(native_deletion);
         self.claude.forget_session(session_id).await;
-        self.emit("chat.session.deleted", json!({ "sessionId": session_id }));
+        self.emit(UiEvent::ChatSessionDeleted {
+            session_id: session_id.into(),
+        });
         if let Some(companion_id) = preserved_companion_id {
             if let Ok(Some(preserved)) = store.get_chat_session(&companion_id) {
                 self.emit_session(Some(preserved)).await;
@@ -9251,7 +9255,7 @@ fn resolve_stale_prompts_in_parts(parts: &mut [WirePart], native_only: bool) -> 
 impl ChatHost {
     pub fn resolve_stale_prompts(&self, session_id: &str, native_only: bool) -> Result<()> {
         for msg in resolve_stale_prompts(&self.msg_write, session_id, native_only)? {
-            self.emit("chat.message", message_json(&msg, session_id));
+            self.emit(UiEvent::ChatMessage(message_json(&msg, session_id)));
         }
         Ok(())
     }
@@ -9967,10 +9971,10 @@ impl TurnCtx {
                         result_native_message_id: None,
                         native_harness: None,
                     });
-                    self.host.emit(
-                        "chat.message",
-                        message_json(&self.assistant, &self.session_id),
-                    );
+                    self.host.emit(UiEvent::ChatMessage(message_json(
+                        &self.assistant,
+                        &self.session_id,
+                    )));
                 }
             } else {
                 let _ = self.flush();
@@ -10124,10 +10128,9 @@ impl TurnCtx {
                 _ => return,
             }
             if let Ok(Some(session)) = store.get_chat_session(&self.session_id) {
-                self.host.emit(
-                    "chat.session",
-                    json!({ "session": session_json(&session, true) }),
-                );
+                self.host.emit(UiEvent::ChatSession {
+                    session: session_json(&session, true),
+                });
             }
         }
     }
@@ -10175,10 +10178,10 @@ impl TurnCtx {
             });
         }
         self.context_usage = Some(usage.clone());
-        self.host.emit(
-            "chat.usage",
-            json!({ "sessionId": self.session_id, "usage": usage }),
-        );
+        self.host.emit(UiEvent::ChatUsage {
+            session_id: self.session_id.clone(),
+            usage: json!(usage),
+        });
     }
 
     pub fn upsert_part(&mut self, part: WirePart) {
@@ -10534,10 +10537,10 @@ impl TurnCtx {
                     },
                     checkpoint,
                 )?;
-                self.host.emit(
-                    "chat.message",
-                    message_json(&wire_assistant, &self.session_id),
-                );
+                self.host.emit(UiEvent::ChatMessage(message_json(
+                    &wire_assistant,
+                    &self.session_id,
+                )));
             }
             self.last_saved = Some(snapshot);
         }
@@ -10549,10 +10552,9 @@ impl TurnCtx {
         });
         if asking != self.asking {
             if let Some(session) = store.get_chat_session(&self.session_id)? {
-                self.host.emit(
-                    "chat.session",
-                    json!({ "session": session_json(&session, true) }),
-                );
+                self.host.emit(UiEvent::ChatSession {
+                    session: session_json(&session, true),
+                });
             }
             self.asking = asking;
         }
@@ -11304,13 +11306,12 @@ pub async fn watch_run_notices(
                 _ => continue,
             },
             event = chats.recv() => match event {
-                Ok(("chat.busy", data)) => {
-                    let Some(session_id) = data["sessionId"].as_str() else { continue };
-                    if data["busy"] == true {
-                        busy.insert(session_id.to_string());
+                Ok(UiEvent::ChatBusy { session_id, busy: now_busy }) => {
+                    if now_busy {
+                        busy.insert(session_id);
                         continue;
                     }
-                    if !busy.remove(session_id) {
+                    if !busy.remove(&session_id) {
                         continue;
                     }
                 },

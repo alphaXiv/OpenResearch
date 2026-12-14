@@ -2,12 +2,11 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde_json::json;
-
 use super::{session_json, ChatHost, RecoveryOverrides};
 use crate::error::{anyhow, Result};
 use crate::local::harness::{failure_cause, FailureCause};
 use crate::store::{now_ms, Store, UsageLimit};
+use crate::ui_event::UiEvent;
 
 pub(crate) type Account<'a> = (&'a str, Option<&'a str>);
 
@@ -25,7 +24,7 @@ impl ChatHost {
         });
         match recorded {
             Ok(Some(limit)) => {
-                self.emit_event("usage.changed", json!({}));
+                self.emit_event(UiEvent::UsageChanged {  });
                 self.wait_for_reset(limit);
             }
             Ok(None) => {}
@@ -51,7 +50,7 @@ impl ChatHost {
         let lifted =
             Store::open().and_then(|store| store.clear_usage_limit(harness, profile, reset_at))?;
         if let Some(limit) = lifted {
-            self.emit_event("usage.changed", json!({}));
+            self.emit_event(UiEvent::UsageChanged {});
             self.release_account(limit);
         }
         Ok(())
@@ -189,10 +188,9 @@ impl ChatHost {
             .get_chat_session(session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         store.set_chat_limit_timer_stopped(session_id, stopped)?;
-        self.emit(
-            "chat.session",
-            json!({ "session": session_json(&session, self.is_busy(session_id).await) }),
-        );
+        self.emit(UiEvent::ChatSession {
+            session: session_json(&session, self.is_busy(session_id).await),
+        });
         let limited = store
             .usage_limit(&session.harness, session.profile_id.as_deref())?
             .is_some();
