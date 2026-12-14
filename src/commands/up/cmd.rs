@@ -104,6 +104,18 @@ impl Provide<orx_turns::commands::Cx> for AppState {
     }
 }
 
+impl Provide<orx_chats::commands::Cx> for AppState {
+    fn provide(&self) -> orx_chats::commands::Cx {
+        orx_chats::commands::Cx {
+            chat: self.chat.clone(),
+            harnesses: self.catalog.clone(),
+            gates: self.gates(),
+            swarm_coordinator: self.swarm_coordinator.clone(),
+            project_creation_lock: self.project_creation_lock.clone(),
+        }
+    }
+}
+
 pub(crate) fn respond(error: impl IntoErrorBody) -> Response {
     let (status, body) = error.into_error_body();
     (status, Json(body)).into_response()

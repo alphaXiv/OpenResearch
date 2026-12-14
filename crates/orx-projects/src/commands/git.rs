@@ -505,3 +505,24 @@ impl Command for GetSettings {
         Ok(store.project_settings(&id)?)
     }
 }
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[schemars(rename = "DiffPayload")]
+pub struct DiffReply {
+    pub diff: String,
+    pub truncated: bool,
+    pub bytes_read: usize,
+    pub byte_limit: usize,
+}
+
+impl DiffReply {
+    pub fn of(d: crate::git::DiffPayload) -> Self {
+        Self {
+            diff: d.diff,
+            truncated: d.truncated,
+            bytes_read: d.bytes_read,
+            byte_limit: crate::git::MAX_DIFF_BYTES,
+        }
+    }
+}

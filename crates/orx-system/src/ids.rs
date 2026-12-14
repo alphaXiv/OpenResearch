@@ -77,3 +77,16 @@ impl LitSource {
         }
     }
 }
+
+pub fn lit_sources(mut names: Vec<String>) -> anyhow::Result<Vec<String>> {
+    if let Some(unknown) = names.iter().find(|name| {
+        !<LitSource as clap::ValueEnum>::value_variants()
+            .iter()
+            .any(|source| source.as_str() == name.as_str())
+    }) {
+        return Err(anyhow::anyhow!("Unknown literature source '{unknown}'."));
+    }
+    names.sort();
+    names.dedup();
+    Ok(names)
+}

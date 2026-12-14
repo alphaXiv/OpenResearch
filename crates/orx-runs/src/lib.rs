@@ -1,6 +1,7 @@
 pub use orx_compute::jobs;
 pub use orx_system::{error, invocation, paths};
 
+pub mod commands;
 pub mod compute;
 pub mod engine;
 pub mod env;

@@ -717,3 +717,73 @@ impl Drop for FillGuard {
         self.0.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
+
+pub fn preferred_permission_mode(harness: &str, mode: Option<String>) -> Option<String> {
+    match mode.as_deref() {
+        Some("plan") => crate::harness::effective_permission_id(harness, None),
+        _ => mode,
+    }
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredAgentSelectionReq {
+    pub profile: Option<String>,
+    #[schemars(with = "crate::harness::HarnessId")]
+    pub harness: String,
+    pub model: Option<String>,
+    pub service_tier: Option<String>,
+    pub permission_mode: Option<String>,
+    pub reasoning_level: Option<String>,
+}
+
+pub fn stored_agent_selection(
+    selection: StoredAgentSelectionReq,
+) -> crate::error::Result<crate::store::StoredAgentSelection> {
+    if !crate::harness::is_chat_harness(&selection.harness) {
+        return Err(crate::error::anyhow!(
+            "unknown agent: {}",
+            selection.harness
+        ));
+    }
+    let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
+    let permission_mode = nonempty(selection.permission_mode);
+    let service_tier = nonempty(selection.service_tier);
+    if permission_mode
+        .as_deref()
+        .is_some_and(|mode| crate::harness::permission_mode_for(&selection.harness, mode).is_none())
+    {
+        return Err(crate::error::anyhow!(
+            "invalid permission mode for the selected agent"
+        ));
+    }
+    if service_tier
+        .as_deref()
+        .is_some_and(|tier| crate::harness::service_tier_for(&selection.harness, tier).is_none())
+    {
+        return Err(crate::error::anyhow!(
+            "invalid speed for the selected agent"
+        ));
+    }
+    if let Some(id) = &selection.profile {
+        crate::agent_profiles::home(id, &selection.harness)?;
+    }
+    Ok(crate::store::StoredAgentSelection {
+        profile: selection.profile,
+        harness: selection.harness.clone(),
+        model: nonempty(selection.model),
+        service_tier,
+        permission_mode: preferred_permission_mode(&selection.harness, permission_mode),
+        reasoning_level: nonempty(selection.reasoning_level),
+    })
+}
+
+pub async fn selected_chat_model(
+    state: &Arc<Harnesses>,
+    harness: &str,
+    profile: Option<&str>,
+    model: Option<&str>,
+) -> crate::error::Result<Option<String>> {
+    let payload = harnesses_payload(state, &HarnessQuery::default()).await;
+    crate::harness::selected_model(&payload, harness, profile, model)
+}

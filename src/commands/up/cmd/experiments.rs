@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::projects::Project;
+pub(crate) use orx_projects::commands::git::DiffReply;
 use super::{Command, Cx, Method, ENGINE_BODY_LIMIT};
 use crate::commands::up::{bad_request, blocking_api, double_option, refused, ApiError, ApiRun};
 use crate::error::Result;
@@ -16,27 +17,6 @@ use crate::local::model::LocalExperiment;
 use crate::store::Store;
 
 commands!(List, Get, Update, Delete, Archive, Diff, Commits, CommitDiff, Status, Estimate);
-
-#[derive(Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "camelCase")]
-#[schemars(rename = "DiffPayload")]
-pub(crate) struct DiffReply {
-    pub(crate) diff: String,
-    pub(crate) truncated: bool,
-    pub(crate) bytes_read: usize,
-    pub(crate) byte_limit: usize,
-}
-
-impl DiffReply {
-    pub(crate) fn of(d: local::git::DiffPayload) -> Self {
-        Self {
-            diff: d.diff,
-            truncated: d.truncated,
-            bytes_read: d.bytes_read,
-            byte_limit: local::git::MAX_DIFF_BYTES,
-        }
-    }
-}
 
 #[derive(Serialize, Deserialize, JsonSchema)]
 pub(crate) struct ExperimentList {

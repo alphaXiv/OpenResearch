@@ -22,7 +22,7 @@ use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest as _, Sha256};
-use tokio::sync::{broadcast, mpsc};
+use tokio::sync::mpsc;
 
 use crate::commands::remote_host::{DashboardLock, HostDescriptor, RemoteAuth};
 use crate::commands::up_remote::{self, RemoteSessionStatus};
@@ -31,12 +31,19 @@ use crate::local;
 use crate::local::chat::ChatHost;
 use crate::local::harness::NewChatHost as _;
 use crate::local::opencode::AgentHost;
-use crate::store::{
-    is_terminal_status, now_ms, SshHostTest, Store, StoredAgentSelection, StoredChatSession,
-    StoredRun,
-};
+use crate::store::{is_terminal_status, now_ms, SshHostTest, Store};
 use crate::ui_event::{PageEvent, UiEvent};
 use crate::updates;
+
+async fn selected_chat_model(
+    state: &AppState,
+    harness: &str,
+    profile: Option<&str>,
+    model: Option<&str>,
+) -> Result<Option<String>> {
+    orx_turns::commands::harnesses::selected_chat_model(&state.catalog, harness, profile, model)
+        .await
+}
 use crate::{browser, UpArgs};
 use orx_projects::commands::files::{
     resolve_checkout_root, resolve_project_tex, session_checkout_root,
@@ -44,9 +51,11 @@ use orx_projects::commands::files::{
     ArtifactPathQuery, OverleafFileQ, ProjectFileQuery,
 };
 use orx_projects::commands::gate::{Gates, ProjectAdmissionLease, ProjectLifecycle};
+pub(crate) use orx_runs::commands::ApiRun;
 pub(crate) use orx_turns::commands::harnesses::{
-    detected_harnesses, harnesses_payload, payload_is_provisional, publish_harness,
-    recheck_opencode, HarnessQuery, Harnesses, HARNESS_CACHE_TTL,
+    detected_harnesses, harnesses_payload, payload_is_provisional, preferred_permission_mode,
+    publish_harness, recheck_opencode, stored_agent_selection, HarnessQuery, Harnesses,
+    StoredAgentSelectionReq, HARNESS_CACHE_TTL,
 };
 
 pub(crate) mod agent_tools;
@@ -61,7 +70,6 @@ pub(crate) mod model_feed;
 mod network;
 mod project_settings;
 mod public_feed;
-mod swarm;
 mod system_metrics;
 mod terminals;
 mod usage;
@@ -303,8 +311,9 @@ pub async fn run(args: UpArgs) -> Result<()> {
         let gate = state.data_dir_gate.clone();
         tokio::task::spawn_blocking(move || local::demo::prewarm(move_in_progress, gate));
     }
-    tokio::spawn(publish_sidebar_rows(
-        state.clone(),
+    tokio::spawn(orx_chats::commands::chats::publish_sidebar_rows(
+        state.chat.clone(),
+        state.data_dir_gate.clone(),
         state.chat.subscribe(),
         engine.bus.subscribe(),
     ));
@@ -1188,93 +1197,6 @@ impl IntoResponse for RawError {
 
 type ApiResult = std::result::Result<Json<Value>, RawError>;
 
-#[derive(Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ApiRun {
-    #[serde(flatten)]
-    pub(crate) run: crate::plane::Run,
-    pub(crate) project_id: String,
-    pub(crate) backend: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) command: Option<String>,
-    pub(crate) lost_reason: Option<String>,
-    pub(crate) notice_error: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) chat_session_id: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) log_collection: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) log_collection_error: Option<String>,
-    pub(crate) monitor: Option<Value>,
-    pub(crate) outcome: Option<Value>,
-}
-
-impl ApiRun {
-    pub(crate) fn new(store: &Store, run: &StoredRun) -> Result<Self> {
-        let launch = store
-            .engine_run_state(&run.id)?
-            .filter(|_| crate::engine::is_engine_row(run))
-            .and_then(|state| state.launch);
-        let collection = store.log_collection(&run.id)?;
-        Ok(Self {
-            run: crate::plane::Run::new(store, run)?,
-            project_id: run.project_id.clone(),
-            backend: crate::store::public_backend(&run.backend_json, launch.as_ref()),
-            command: Some(run.command.clone()).filter(|c| !c.is_empty()),
-            lost_reason: run
-                .result_markdown
-                .as_ref()
-                .filter(|_| run.status == "lost")
-                .map(|reason| {
-                    if reason == crate::engine::reconcile::ABANDONED {
-                        "abandoned".into()
-                    } else {
-                        reason.clone()
-                    }
-                }),
-            notice_error: store.run_notice_error(&run.id)?,
-            chat_session_id: run.chat_session_id.clone(),
-            log_collection: collection
-                .as_ref()
-                .map(|(failed, _)| if *failed { "failed" } else { "pending" }.to_owned()),
-            log_collection_error: collection.and_then(|(_, error)| error),
-            monitor: run_monitor_summary(store, run),
-            outcome: run_outcome(store, run),
-        })
-    }
-}
-
-fn run_outcome(store: &Store, run: &StoredRun) -> Option<Value> {
-    if run.status != "cancelled" {
-        return None;
-    }
-    let stop = match store.run_stop(&run.id) {
-        Ok(stop) => stop?,
-        Err(error) => {
-            eprintln!("orx up: run {}: {error:#}", run.id);
-            return None;
-        }
-    };
-    let mut outcome = json!({"by": stop.by, "at": stop.at, "reason": stop.reason});
-    if let Some(rule) = stop.rule {
-        outcome["rule"] = match crate::engine::rules::parse_rule(&rule) {
-            Ok(rule) => rule.shown(),
-            Err(_) => rule,
-        };
-    }
-    Some(outcome)
-}
-
-fn run_monitor_summary(store: &Store, run: &StoredRun) -> Option<Value> {
-    match crate::engine::monitor::current(store, run) {
-        Ok(projection) => projection.map(|projection| projection.summary().clone()),
-        Err(error) => {
-            eprintln!("orx up: run {} monitor: {error:#}", run.id);
-            None
-        }
-    }
-}
-
 async fn health(State(state): State<AppState>) -> Json<Value> {
     Json(json!({
         "ok": true,
@@ -1285,13 +1207,6 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
 }
 
 const RESEARCH_AREAS: [&str; 4] = ["AI/ML", "Biology", "Physics", "Other"];
-
-fn preferred_permission_mode(harness: &str, mode: Option<String>) -> Option<String> {
-    match mode.as_deref() {
-        Some("plan") => local::harness::effective_permission_id(harness, None),
-        _ => mode,
-    }
-}
 
 fn normalize_research_profile(
     research_areas: Vec<String>,
@@ -1451,6 +1366,10 @@ async fn push_project_for_sync(
     Store::open()?.set_project_github_sync(&project.id, true)?;
     project.github_sync_enabled = true;
     Ok((project, github_status))
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Deserialize)]
@@ -2193,10 +2112,6 @@ async fn cancel_run(
     ))
 }
 
-fn diff_json(d: local::git::DiffPayload) -> Value {
-    json!(cmd::experiments::DiffReply::of(d))
-}
-
 async fn overleaf_upload(Path(id): Path<String>, Query(q): Query<OverleafFileQ>) -> Response {
     let built = tokio::task::spawn_blocking(move || {
         let (_, _, full) = resolve_project_tex(&id, &q.path, q.session_id.as_deref())
@@ -2930,10 +2845,6 @@ fn reject_if_moving(state: &AppState) -> std::result::Result<(), ApiError> {
     state.gates().reject_if_moving()
 }
 
-fn reject_if_stopping(state: &AppState) -> std::result::Result<(), ApiError> {
-    state.gates().reject_if_stopping()
-}
-
 fn git_out(args: &[&str]) -> Option<String> {
     let out = local::git::git_command().args(args).output().ok()?;
     if !out.status.success() {
@@ -3006,50 +2917,6 @@ async fn restart_after_update(
         restart.notify_one();
     });
     Ok(Json(json!({ "restarting": true, "version": version })))
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct StoredAgentSelectionReq {
-    profile: Option<String>,
-    #[schemars(with = "crate::local::harness::HarnessId")]
-    harness: String,
-    model: Option<String>,
-    service_tier: Option<String>,
-    permission_mode: Option<String>,
-    reasoning_level: Option<String>,
-}
-
-fn stored_agent_selection(selection: StoredAgentSelectionReq) -> Result<StoredAgentSelection> {
-    if !local::harness::is_chat_harness(&selection.harness) {
-        return Err(anyhow!("unknown agent: {}", selection.harness));
-    }
-    let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());
-    let permission_mode = nonempty(selection.permission_mode);
-    let service_tier = nonempty(selection.service_tier);
-    if permission_mode
-        .as_deref()
-        .is_some_and(|mode| local::harness::permission_mode_for(&selection.harness, mode).is_none())
-    {
-        return Err(anyhow!("invalid permission mode for the selected agent"));
-    }
-    if service_tier
-        .as_deref()
-        .is_some_and(|tier| local::harness::service_tier_for(&selection.harness, tier).is_none())
-    {
-        return Err(anyhow!("invalid speed for the selected agent"));
-    }
-    if let Some(id) = &selection.profile {
-        local::agent_profiles::home(id, &selection.harness)?;
-    }
-    Ok(StoredAgentSelection {
-        profile: selection.profile,
-        harness: selection.harness.clone(),
-        model: nonempty(selection.model),
-        service_tier,
-        permission_mode: preferred_permission_mode(&selection.harness, permission_mode),
-        reasoning_level: nonempty(selection.reasoning_level),
-    })
 }
 
 async fn effective_lit_sources(caller: caller::Caller) -> ApiResult {
@@ -4113,382 +3980,6 @@ async fn local_runtime() -> Json<Value> {
     }))
 }
 
-fn sidebar_session_json(
-    store: &Store,
-    session: &StoredChatSession,
-    busy: bool,
-    background: Option<&Value>,
-    catalog: &Value,
-) -> Result<Value> {
-    let mut value = local::chat::session_json_with(Some(store), session, busy);
-    value["background"] = background.cloned().unwrap_or(Value::Null);
-    local::chat::project_model(&mut value, session, catalog);
-    value["awaitingInput"] = json!(store.chat_session_awaiting_input(&session.id, busy)?);
-    value["lastTurn"] = json!(store.latest_chat_turn(&session.id)?.map(|turn| json!({
-        "state": turn.state,
-        "startedAt": turn.created_at,
-        "errorKind": turn.error_kind,
-        "error": turn.error_message,
-    })));
-    Ok(value)
-}
-
-fn sidebar_row_json(
-    store: &Store,
-    session: &StoredChatSession,
-    busy: bool,
-    background: Option<&Value>,
-    catalog: &Value,
-) -> Result<Value> {
-    let mut value = sidebar_session_json(store, session, busy, background, catalog)?;
-    value["lastRun"] = last_run_json(store, &session.id)?;
-    Ok(value)
-}
-
-fn sidebar_totals(store: &Store) -> Result<Value> {
-    Ok(json!({
-        "active": store.count_sidebar_chat_sessions(Some(false))?,
-        "archived": store.count_sidebar_chat_sessions(Some(true))?,
-    }))
-}
-
-fn sidebar_change(event: &UiEvent) -> Option<String> {
-    let id = match event {
-        UiEvent::ChatSession { session } => &session["id"],
-        UiEvent::ChatSessionDeleted { session_id }
-        | UiEvent::ChatBusy { session_id, .. }
-        | UiEvent::ChatBackground { session_id }
-        | UiEvent::ChatBranch { session_id, .. } => return Some(session_id.clone()),
-        UiEvent::ChatMessage(data)
-            if data["message"]["parts"]
-                .as_array()
-                .is_some_and(|parts| parts.iter().any(|part| part["type"] == "prompt")) =>
-        {
-            &data["sessionId"]
-        }
-        _ => return None,
-    };
-    id.as_str().map(str::to_owned)
-}
-
-#[derive(Default)]
-struct SidebarChanges {
-    chats: HashSet<String>,
-    runs: HashSet<String>,
-    lagged: bool,
-}
-
-impl SidebarChanges {
-    fn is_empty(&self) -> bool {
-        self.chats.is_empty() && self.runs.is_empty() && !self.lagged
-    }
-
-    fn chat_event(
-        &mut self,
-        event: std::result::Result<UiEvent, broadcast::error::RecvError>,
-    ) -> bool {
-        match event {
-            Ok(event) => self.chats.extend(sidebar_change(&event)),
-            Err(broadcast::error::RecvError::Lagged(_)) => self.lagged = true,
-            Err(broadcast::error::RecvError::Closed) => return false,
-        }
-        true
-    }
-
-    fn run_event(
-        &mut self,
-        event: std::result::Result<crate::engine::bus::RunEvent, broadcast::error::RecvError>,
-    ) {
-        match event {
-            Ok(crate::engine::bus::RunEvent::Changed { run_id, .. }) => {
-                self.runs.insert(run_id);
-            }
-            Err(broadcast::error::RecvError::Lagged(_)) => self.lagged = true,
-            _ => {}
-        }
-    }
-}
-
-async fn publish_sidebar_rows(
-    state: AppState,
-    mut events: broadcast::Receiver<UiEvent>,
-    mut runs: broadcast::Receiver<crate::engine::bus::RunEvent>,
-) {
-    loop {
-        let mut changes = SidebarChanges::default();
-        while changes.is_empty() {
-            tokio::select! {
-                event = events.recv() => if !changes.chat_event(event) { return },
-                event = runs.recv() => changes.run_event(event),
-            }
-        }
-        let window = tokio::time::sleep(crate::config::paced(Duration::from_millis(50)));
-        tokio::pin!(window);
-        loop {
-            tokio::select! {
-                _ = &mut window => break,
-                event = events.recv() => if !changes.chat_event(event) { return },
-                event = runs.recv() => changes.run_event(event),
-            }
-        }
-        let _data_dir_guard = state.data_dir_gate.lock().await;
-        if changes.lagged {
-            state.chat.emit_event(UiEvent::ResyncRequired {});
-            continue;
-        }
-        let busy = state.chat.busy_sessions().await;
-        let background = match state.chat.waiting_on().await {
-            Ok(background) => background,
-            Err(error) => {
-                eprintln!(
-                    "orx up: could not read chats' background work for the sidebar: {error:#}"
-                );
-                state.chat.emit_event(UiEvent::ResyncRequired {});
-                continue;
-            }
-        };
-        let catalog = state
-            .harnesses
-            .lock()
-            .await
-            .as_ref()
-            .map(|(_, catalog)| catalog.clone())
-            .unwrap_or(Value::Null);
-        let batch = tokio::task::spawn_blocking(move || -> Result<Value> {
-            let store = Store::open()?;
-            let mut chats = changes.chats;
-            for run_id in &changes.runs {
-                chats.extend(store.run_followers(run_id)?);
-            }
-            let mut climbing: Vec<String> = chats.iter().cloned().collect();
-            while let Some(id) = climbing.pop() {
-                if let Some(parent) = store.delegation(&id)?.parent {
-                    if chats.insert(parent.clone()) {
-                        climbing.push(parent);
-                    }
-                }
-            }
-            let totals = sidebar_totals(&store)?;
-            let live: Vec<&str> = busy
-                .iter()
-                .chain(background.keys())
-                .map(String::as_str)
-                .collect();
-            let at_work: HashSet<String> = store
-                .sidebar_chat_sessions_at_work(None, &live)?
-                .into_iter()
-                .map(|session| session.id)
-                .collect();
-            let cards = chats
-                .into_iter()
-                .map(|id| {
-                    let row = store
-                        .get_sidebar_chat_session(&id)?
-                        .map(|session| {
-                            sidebar_row_json(
-                                &store,
-                                &session,
-                                busy.contains(&session.id),
-                                background.get(&session.id),
-                                &catalog,
-                            )
-                        })
-                        .transpose()?;
-                    Ok(json!({
-                        "sessionId": id,
-                        "session": row,
-                        "atWork": at_work.contains(&id),
-                    }))
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok(json!({ "cards": cards, "totals": totals }))
-        })
-        .await
-        .map_err(anyhow::Error::from)
-        .and_then(|batch| batch);
-        match batch {
-            Ok(batch) => state.chat.emit_event(UiEvent::ChatSidebar(batch)),
-            Err(error) => {
-                eprintln!("orx up: could not read changed sidebar rows: {error:#}");
-                state.chat.emit_event(UiEvent::ResyncRequired {});
-            }
-        }
-    }
-}
-
-fn last_run_json(store: &Store, session_id: &str) -> Result<Value> {
-    let Some(run) = store.latest_chat_run(session_id)? else {
-        return Ok(Value::Null);
-    };
-    Ok(match ApiRun::new(store, &run) {
-        Ok(run) => json!(run),
-        Err(error) => {
-            eprintln!(
-                "orx up: could not show run {} on chat {session_id}'s card: {error:#}",
-                run.id
-            );
-            Value::Null
-        }
-    })
-}
-
-async fn selected_chat_model(
-    state: &AppState,
-    harness: &str,
-    profile: Option<&str>,
-    model: Option<&str>,
-) -> Result<Option<String>> {
-    let payload = harnesses_payload(&state.catalog, &HarnessQuery::default()).await;
-    local::harness::selected_model(&payload, harness, profile, model)
-}
-
-fn new_chat_settings(
-    project_id: String,
-    preferences: crate::store::StoredUiState<crate::workspace_state::GlobalWorkspaceState>,
-    catalog: &Value,
-) -> Result<cmd::chats::NewChat> {
-    let harnesses = catalog
-        .get("harnesses")
-        .and_then(Value::as_array)
-        .ok_or_else(|| anyhow!("OpenResearch could not load New Chat settings."))?;
-    let saved = preferences.preferred_agent;
-    let selected = match saved.as_ref() {
-        Some(saved) => harnesses.iter().find(|h| {
-            h.get("id").and_then(Value::as_str) == Some(&saved.harness)
-                && h.get("profile")
-                    .and_then(|p| p.get("id"))
-                    .and_then(Value::as_str)
-                    == saved.profile.as_deref()
-        }),
-        None => harnesses.iter().find(|h| {
-            h.get("agentReady").and_then(Value::as_bool) == Some(true)
-                && h["defaultModel"].is_string()
-        }),
-    }
-    .ok_or_else(|| {
-        anyhow!("Your New Chat agent is unavailable. Select an available agent in New Chat.")
-    })?;
-    if selected.get("agentReady").and_then(Value::as_bool) != Some(true) {
-        return Err(anyhow!("Your New Chat agent is unavailable. Check its installation and sign-in in OpenResearch."));
-    }
-    let string = |value: Option<&Value>| value.and_then(Value::as_str).map(str::to_string);
-    let harness = string(selected.get("id"));
-    let models = selected.get("models").and_then(Value::as_array);
-    let model = saved
-        .as_ref()
-        .and_then(|s| s.model.clone())
-        .filter(|model| local::harness::concrete_model(model))
-        .or_else(|| string(selected.get("defaultModel")));
-    let metadata = models.and_then(|models| {
-        models
-            .iter()
-            .find(|m| m.get("id").and_then(Value::as_str) == model.as_deref())
-    });
-    let options = selected.get("options");
-    let choices = metadata
-        .and_then(|m| m.get("reasoningLevels"))
-        .or_else(|| options.and_then(|o| o.get("reasoningLevels")))
-        .and_then(Value::as_array);
-    let has = |choices: Option<&Vec<Value>>, id: &str| {
-        choices.is_some_and(|choices| {
-            choices
-                .iter()
-                .any(|c| c.get("id").and_then(Value::as_str) == Some(id))
-        })
-    };
-    let model_default = string(metadata.and_then(|m| m.get("defaultReasoningLevel")));
-    let default_reasoning = model_default
-        .filter(|id| has(choices, id))
-        .or_else(|| has(choices, "default").then(|| "default".to_string()))
-        .or_else(|| string(options.and_then(|o| o.get("defaultReasoningLevel"))))
-        .or_else(|| string(choices.and_then(|c| c.first()).and_then(|c| c.get("id"))));
-    let reasoning_level = if choices.is_none_or(Vec::is_empty) {
-        Some("default".to_string())
-    } else {
-        saved
-            .as_ref()
-            .and_then(|s| s.reasoning_level.clone())
-            .filter(|id| has(choices, id))
-            .or(default_reasoning)
-    };
-    let tiers = metadata
-        .and_then(|m| m.get("serviceTiers"))
-        .and_then(Value::as_array);
-    let service_tier = if harness.as_deref() == Some("codex") && tiers.is_some() {
-        Some(
-            saved
-                .as_ref()
-                .and_then(|s| s.service_tier.clone())
-                .filter(|id| id == "default" || has(tiers, id))
-                .unwrap_or_else(|| "default".to_string()),
-        )
-    } else {
-        None
-    };
-    let permission_mode = match saved.as_ref() {
-        Some(saved) => saved.permission_mode.clone(),
-        None => string(options.and_then(|o| o.get("defaultPermissionMode"))),
-    };
-    Ok(cmd::chats::NewChat {
-        profile: string(selected.get("profile").and_then(|p| p.get("id"))),
-        project_id,
-        harness,
-        model,
-        service_tier,
-        permission_mode,
-        plan_mode: false,
-        reasoning_level,
-        disabled_lit_sources: None,
-    })
-}
-
-fn report_routes(
-    store: &Store,
-    catalog: &Value,
-) -> std::result::Result<Vec<crate::engine::watch::WatchRoute>, ApiError> {
-    crate::engine::watch::watch_routes(catalog, &store.ui_state_raw()?)?.ok_or_else(|| {
-        ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "orx is still reading which models your agents offer. Try again in a moment.".into(),
-        )
-    })
-}
-
-fn check_agent(agent: &crate::store::StoredAgentSelection) -> Result<(), ApiError> {
-    if !local::harness::is_chat_harness(&agent.harness) {
-        return Err(bad_request("Choose an available agent"));
-    }
-    if let Some(profile) = &agent.profile {
-        local::agent_profiles::home(profile, &agent.harness).map_err(bad_request)?;
-    }
-    if agent
-        .permission_mode
-        .as_deref()
-        .is_some_and(|mode| local::harness::permission_mode_for(&agent.harness, mode).is_none())
-    {
-        return Err(bad_request(
-            "invalid permission mode for the selected agent",
-        ));
-    }
-    if agent
-        .service_tier
-        .as_deref()
-        .is_some_and(|tier| local::harness::service_tier_for(&agent.harness, tier).is_none())
-    {
-        return Err(bad_request("invalid speed for the selected agent"));
-    }
-    Ok(())
-}
-
-fn present_nullable_string<'de, D>(
-    deserializer: D,
-) -> std::result::Result<Option<Option<String>>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    Option::<String>::deserialize(deserializer).map(Some)
-}
-
 async fn chat_attachment(
     Path(name): Path<String>,
     method: Method,
@@ -4519,10 +4010,6 @@ async fn chat_attachment(
     )
     .await
     .map_err(ApiError::from)?)
-}
-
-fn default_true() -> bool {
-    true
 }
 
 async fn bridge_permission(

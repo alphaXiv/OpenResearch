@@ -44,16 +44,3 @@ pub(super) fn k8s_namespace(namespace: String) -> Result<String> {
     }
     Ok(namespace)
 }
-
-pub(super) fn lit_sources(mut names: Vec<String>) -> Result<Vec<String>> {
-    if let Some(unknown) = names.iter().find(|name| {
-        !<crate::LitSource as clap::ValueEnum>::value_variants()
-            .iter()
-            .any(|source| source.as_str() == name.as_str())
-    }) {
-        return Err(anyhow!("Unknown literature source '{unknown}'."));
-    }
-    names.sort();
-    names.dedup();
-    Ok(names)
-}

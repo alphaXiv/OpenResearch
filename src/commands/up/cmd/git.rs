@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use super::projects::Project;
 use super::{Command, Cx, Method};
 use crate::client::ResolvedPaper;
+use orx_system::ids::lit_sources;
 use crate::commands::up::project_settings::{
-    compute_default, k8s_namespace, lit_sources, nonempty, slurm_defaults,
+    compute_default, k8s_namespace, nonempty, slurm_defaults,
 };
 use crate::commands::up::{
     bad_request, not_found, project_publication_lock, push_project, push_project_for_sync,
