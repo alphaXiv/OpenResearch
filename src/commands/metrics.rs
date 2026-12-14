@@ -17,16 +17,15 @@ pub(crate) struct RunReport {
 }
 
 pub async fn run(args: crate::MetricsArgs) -> Result<()> {
-    let answer =
-        crate::plane::local_plane::invoke::<crate::commands::up::compute_settings::TrackioMetrics>(
-            &(),
-            &crate::commands::up::compute_settings::MetricsRequest {
-                runs: args.run_ids,
-                metrics: args.metrics,
-                points: args.points,
-            },
-        )
-        .await?;
+    let answer = crate::plane::local_plane::invoke::<crate::commands::up::trackio::TrackioMetrics>(
+        &(),
+        &crate::commands::up::trackio::MetricsRequest {
+            runs: args.run_ids,
+            metrics: args.metrics,
+            points: args.points,
+        },
+    )
+    .await?;
     let mut reports = Vec::new();
     let mut text = Vec::new();
     for RunReport { report, target } in answer.runs {

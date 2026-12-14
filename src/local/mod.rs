@@ -51,9 +51,10 @@ pub fn disabled_lit_sources(
 }
 
 pub async fn disabled_lit_sources_here() -> Result<Vec<String>> {
-    let effective =
-        crate::plane::local_plane::invoke::<crate::commands::up::EffectiveLitSources>(&(), &())
-            .await?;
+    let effective = crate::plane::local_plane::invoke::<
+        crate::commands::up::lit_sources::EffectiveLitSources,
+    >(&(), &())
+    .await?;
     Ok(effective.disabled_lit_sources)
 }
 

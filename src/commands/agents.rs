@@ -135,7 +135,7 @@ async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
         ),
         client.relay::<agents::commands::opencode::ListOpenCodeProviders>(&(), &()),
         client.relay::<agents::commands::models::ListLocalModels>(&(), &()),
-        client.relay::<up::GetUiState>(&(), &()),
+        client.relay::<up::ui_state::GetUiState>(&(), &()),
     )?;
     let harnesses = harnesses["harnesses"]
         .as_array()

@@ -525,7 +525,8 @@ async fn show(backend: Backend) -> Result<Value> {
         Backend::K8s => relay::<settings::GetK8sSettings>(&(), &()).await,
         Backend::Vercel => relay::<settings::GetVercelSettings>(&(), &()).await,
         Backend::Openresearch => {
-            relay::<crate::commands::up::compute_settings::GetOpenResearchSettings>(&(), &()).await
+            relay::<crate::commands::up::openresearch_settings::GetOpenResearchSettings>(&(), &())
+                .await
         }
     }
 }

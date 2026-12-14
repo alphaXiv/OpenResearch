@@ -111,7 +111,7 @@ async fn stop_idle_server() -> Result<Option<u32>> {
         .build()?
         .post(format!(
             "http://127.0.0.1:{port}{}",
-            <crate::commands::up::StopHeadlessIfIdle as crate::commands::up::command::Command>::PATH
+            <crate::commands::up::app_window::StopHeadlessIfIdle as crate::commands::up::command::Command>::PATH
         ))
         .bearer_auth(&server.token)
         .timeout(Duration::from_secs(10))

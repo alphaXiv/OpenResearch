@@ -90,11 +90,11 @@ impl remote::gateway::Hooks for Orx {
             )
             .route(
                 "/api/settings/openresearch/login",
-                get(crate::commands::up::openresearch_login),
+                get(crate::commands::up::sign_in::openresearch_login),
             )
             .route(
                 "/api/settings/alphaxiv/login",
-                get(crate::commands::up::alphaxiv_login),
+                get(crate::commands::up::sign_in::alphaxiv_login),
             )
             .route(
                 "/api/alphaxiv/folders",
@@ -124,7 +124,7 @@ async fn gateway_ssh_connect(
     State(session): State<Arc<RemoteSession>>,
     headers: HeaderMap,
     ws: WebSocketUpgrade,
-    Query(req): Query<crate::commands::up::SshConnectReq>,
+    Query(req): Query<crate::commands::up::pty::SshConnectReq>,
 ) -> Response {
     let expected_host = session.info.read().await.host.clone();
     if req.host.trim() != expected_host {
@@ -133,7 +133,7 @@ async fn gateway_ssh_connect(
             "SSH host does not match this session.".into(),
         );
     }
-    crate::commands::up::ssh_connect_to_target(headers, ws, req, session.target.clone()).await
+    crate::commands::up::pty::ssh_connect_to_target(headers, ws, req, session.target.clone()).await
 }
 
 async fn gateway_ssh_repair(
@@ -151,7 +151,8 @@ async fn gateway_ssh_repair(
             "No repair is pending for this session.".into(),
         );
     };
-    crate::commands::up::ssh_run_to_target(headers, ws, host, session.target.clone(), command).await
+    crate::commands::up::pty::ssh_run_to_target(headers, ws, host, session.target.clone(), command)
+        .await
 }
 
 #[derive(Clone, Copy)]
