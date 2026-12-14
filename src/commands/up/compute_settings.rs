@@ -1058,7 +1058,7 @@ pub(crate) struct SaveSshConfigReq {
 
 pub(super) async fn save_ssh_config(req: SaveSshConfigReq) -> Result<OkReply, ApiError> {
     blocking_api(move || {
-        if req.content.len() as u64 > FILE_WRITE_LIMIT {
+        if req.content.len() as u64 > orx_projects::commands::files::FILE_WRITE_LIMIT {
             return Err(bad_request("SSH config is too large to save"));
         }
         let path = ssh_config_path()?;

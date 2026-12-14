@@ -1022,3 +1022,16 @@ fn mime_for(name: &str) -> &'static str {
         _ => "text/plain",
     }
 }
+
+pub trait OverleafLinkExt {
+    fn project(&self) -> Project;
+}
+
+impl OverleafLinkExt for crate::store::OverleafLink {
+    fn project(&self) -> Project {
+        Project {
+            id: self.overleaf_project_id.clone(),
+            host: self.host.clone(),
+        }
+    }
+}

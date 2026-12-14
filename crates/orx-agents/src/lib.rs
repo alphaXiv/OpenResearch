@@ -7,7 +7,6 @@ pub mod agent_lifecycle;
 pub mod agent_profiles;
 pub mod alphaxiv_tools;
 pub mod api;
-pub mod browser_cookies;
 pub mod codex;
 pub mod harness;
 pub mod local_models;

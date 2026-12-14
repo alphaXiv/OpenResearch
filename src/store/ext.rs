@@ -7,24 +7,10 @@ use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
 pub(crate) use orx_account::reports::Reports;
 use orx_runs::store::LocalRunFiles;
 use orx_store::{
-    EngineRunState, OrphanPass, OverleafLink, Store, StoredChatSession, StoredUiState,
-    ORPHAN_PASS_BUDGET,
+    EngineRunState, OrphanPass, Store, StoredChatSession, StoredUiState, ORPHAN_PASS_BUDGET,
 };
 
 const NATIVE_SESSION_SETTLE: Duration = Duration::from_secs(24 * 60 * 60);
-
-pub(crate) trait OverleafLinkExt {
-    fn project(&self) -> crate::local::overleaf::Project;
-}
-
-impl OverleafLinkExt for OverleafLink {
-    fn project(&self) -> crate::local::overleaf::Project {
-        crate::local::overleaf::Project {
-            id: self.overleaf_project_id.clone(),
-            host: self.host.clone(),
-        }
-    }
-}
 
 pub(crate) trait StoreExt: Sized {
     fn open() -> Result<Self>;

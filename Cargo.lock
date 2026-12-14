@@ -2984,17 +2984,14 @@ dependencies = [
 name = "orx-agents"
 version = "0.2.32"
 dependencies = [
- "aes",
  "anyhow",
  "async-trait",
  "base64 0.22.1",
- "cbc",
  "fd-lock",
  "flate2",
  "futures",
  "libc",
  "orx-system",
- "pbkdf2",
  "reqwest",
  "rusqlite",
  "ruzstd",
@@ -3003,7 +3000,6 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
- "sha1",
  "sha2",
  "tar",
  "tokio",
@@ -3108,16 +3104,21 @@ dependencies = [
 name = "orx-projects"
 version = "0.2.32"
 dependencies = [
+ "aes",
  "anyhow",
  "base64 0.22.1",
+ "cbc",
  "futures",
  "libc",
  "orx-store",
  "orx-system",
+ "pbkdf2",
  "reqwest",
+ "rusqlite",
  "schemars 1.2.2",
  "serde",
  "serde_json",
+ "sha1",
  "sha2",
  "tokio",
  "tokio-tungstenite",

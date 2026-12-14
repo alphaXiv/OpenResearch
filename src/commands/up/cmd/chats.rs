@@ -8,11 +8,12 @@ use serde_json::{json, Value};
 
 use super::projects::Project;
 use super::{Command, Cx, Method, ENGINE_BODY_LIMIT};
+use orx_projects::commands::files::{resolve_checkout_root, session_checkout_root, CheckoutRoot};
 use crate::commands::up::{
-    api_v2, bad_request, blocking_api, check_agent, CheckoutRoot, delete_project_inner, diff_json,
+    api_v2, bad_request, blocking_api, check_agent, delete_project_inner, diff_json,
     harnesses_payload, new_chat_settings, not_found, present_nullable_string, project_settings,
-    reject_if_moving, reject_if_stopping, report_routes, resolve_checkout_root,
-    session_checkout_root, sidebar_row_json, sidebar_session_json, sidebar_totals, swarm,
+    reject_if_moving, reject_if_stopping, report_routes, 
+    sidebar_row_json, sidebar_session_json, sidebar_totals, swarm,
     ApiError, ApiRun, DeleteProjectQuery, HarnessQuery,
 };
 use crate::error::{anyhow, Result};

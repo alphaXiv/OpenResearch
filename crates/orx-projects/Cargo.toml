@@ -24,6 +24,17 @@ urlencoding = "2"
 uuid = { version = "1", features = ["v4", "v5"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Import the Overleaf editor session cookie from a local browser store, so the
+# user need not paste it. Chromium on macOS encrypts cookies with AES-128-CBC
+# under a Keychain-held key (PBKDF2-HMAC-SHA1). Pure-Rust RustCrypto crates, so
+# the static musl builds are untouched.
+aes = "0.8"
+cbc = "0.1"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+sha1 = "0.10"
+rusqlite = { version = "0.32", features = ["bundled", "backup"] }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

@@ -86,6 +86,14 @@ impl Provide<Cx> for AppState {
     }
 }
 
+impl Provide<orx_projects::commands::Cx> for AppState {
+    fn provide(&self) -> orx_projects::commands::Cx {
+        orx_projects::commands::Cx {
+            gates: self.gates(),
+        }
+    }
+}
+
 pub(crate) fn respond(error: impl IntoErrorBody) -> Response {
     let (status, body) = error.into_error_body();
     (status, Json(body)).into_response()
