@@ -139,7 +139,7 @@ async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
         client.invoke::<Harnesses>(&[], &query),
         client.invoke::<OpenCodeProviders>(&[], &()),
         client.invoke::<LocalModels>(&[], &()),
-        client.call::<Value>(reqwest::Method::GET, "settings/ui-state", None),
+        client.invoke::<crate::commands::up::cmd::settings::UiState>(&[], &()),
     )?;
     let harnesses = harnesses["harnesses"]
         .as_array()
@@ -170,7 +170,7 @@ async fn rows(client: &ApiClient) -> Result<Vec<Value>> {
             let name = entry["label"]["name"]
                 .as_str()
                 .unwrap_or("OpenCode free models");
-            let free = ui["opencodeFreeModels"] != false;
+            let free = ui.opencode_free_models;
             rows.push(row(
                 &json!(id),
                 "free-models",

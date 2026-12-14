@@ -141,16 +141,17 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
 
 async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
     let page = |start: u64, end: u64| async move {
-        client
-            .call::<crate::engine::LogPage>(
-                Method::GET,
-                &format!(
-                    "runs/{}/log?start={start}&end={end}",
-                    urlencoding::encode(run_id)
-                ),
-                None,
+        let page = client
+            .invoke::<crate::commands::up::cmd::runs::Log>(
+                &[run_id],
+                &crate::commands::up::cmd::runs::LogQuery {
+                    start,
+                    end,
+                    ident: None,
+                },
             )
-            .await
+            .await?;
+        Ok::<_, crate::error::Error>(serde_json::from_value::<crate::engine::LogPage>(page)?)
     };
     let total = match page(u64::MAX - 1, u64::MAX).await? {
         crate::engine::LogPage::Reset { info: Some(info) } => info.len,
