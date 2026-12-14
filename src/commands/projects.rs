@@ -1,4 +1,4 @@
-use crate::local::model::LocalProject;
+use store::LocalProject;
 use system::error::Result;
 
 pub async fn run(args: crate::ProjectsArgs) -> Result<()> {

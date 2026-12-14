@@ -2541,7 +2541,7 @@ fn validated_roots(paths: &RemoteInstallPaths) -> Result<(String, String, String
         return Err(anyhow!("OpenResearch binary must end in /bin/orx"));
     }
     let cargo = posix_parent(cargo);
-    let data = storage_root(&paths.database, crate::store::STORE_FILE, "Database")?;
+    let data = storage_root(&paths.database, store::STORE_FILE, "Database")?;
     let cache = storage_root(&paths.cache, "repos", "Repository storage path")?;
     Ok((cargo, data, cache))
 }
@@ -2641,7 +2641,7 @@ fn apply_remote_settings(
     }
     if let Some(data) = settings.get("dataDir").and_then(|value| value.as_str()) {
         if is_posix_absolute(data) {
-            paths.database = posix_join(data, crate::store::STORE_FILE);
+            paths.database = posix_join(data, store::STORE_FILE);
         }
     }
     if let Some(cache) = settings.get("cacheDir").and_then(|value| value.as_str()) {

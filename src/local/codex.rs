@@ -783,7 +783,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                     if keep::handing_off() {
                         continue;
                     }
-                    match crate::store::Store::open().and_then(|store| {
+                    match store::Store::open().and_then(|store| {
                         for (_, method, params) in &deferred_usage {
                             crate::local::harness::codex::record_unowned_in(
                                 &store,

@@ -5,10 +5,10 @@ use serde_json::json;
 use crate::client::PublishedProject;
 use crate::commands::up::caller::Caller;
 use crate::config::Credentials;
-use crate::local::model::{LocalExperiment, LocalProject};
 use crate::local::resolve::CURRENT_PROJECT;
 use crate::plane::local_plane::api;
 use crate::ProjectCommand;
+use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Result};
 
 #[derive(Deserialize)]

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::keep::{self, Liveness, Owner, Record};
 use crate::local::harness::{session_harness, Adoption, Harness};
-use crate::store::{Store, StoredChatTurn};
+use store::{Store, StoredChatTurn};
 use system::error::{anyhow, bail, Result};
 
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -327,7 +327,7 @@ pub(super) async fn resume_turns(
     };
     let on_their_own = unfinished
         .iter()
-        .filter(|turn| turn.error_kind.as_deref() == Some(crate::store::QUIT_ERROR_KIND))
+        .filter(|turn| turn.error_kind.as_deref() == Some(store::QUIT_ERROR_KIND))
         .cloned()
         .collect();
     for (session_id, message) in materialize_unfinished_turns(&store, unfinished)? {

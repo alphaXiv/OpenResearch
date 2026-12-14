@@ -23,7 +23,7 @@ use crate::local::acp::{
 use crate::local::chat::{
     DeliveryState, NativePermissionChoice, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt,
 };
-use crate::store::{Store, TokenUsage};
+use store::{Store, TokenUsage};
 use system::error::{anyhow, Result};
 
 mod auth;
@@ -1060,7 +1060,7 @@ struct ToolUpdates {
     calls: HashMap<String, Value>,
     terminals: HashMap<String, String>,
     text_break: bool,
-    session_cost: Option<crate::store::Cost>,
+    session_cost: Option<store::Cost>,
 }
 
 impl ToolUpdates {
@@ -1194,8 +1194,8 @@ fn apply_event(ctx: &mut TurnCtx, event: Event, tools: &mut ToolUpdates) -> Resu
     Ok(())
 }
 
-fn usage_cost(cost: &Value) -> Option<crate::store::Cost> {
-    crate::store::Cost::of(cost["amount"].as_f64()?, cost["currency"].as_str()?)
+fn usage_cost(cost: &Value) -> Option<store::Cost> {
+    store::Cost::of(cost["amount"].as_f64()?, cost["currency"].as_str()?)
 }
 
 fn permission_input(tool: &Value) -> Option<Value> {

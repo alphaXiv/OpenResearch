@@ -21,7 +21,6 @@ pub mod latex_templates;
 pub mod local_models;
 pub mod localrun;
 pub mod modal;
-pub mod model;
 pub mod model_routes;
 pub mod native_chats;
 pub mod native_store;
@@ -50,7 +49,7 @@ pub mod usage;
 pub mod user_skills;
 pub mod vercel;
 
-use crate::store::{Store, StoredRun};
+use store::{Store, StoredRun};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
@@ -100,7 +99,7 @@ pub fn run_labels(
     experiment_id: &str,
     run_id: &str,
 ) -> Result<std::collections::HashMap<String, String>> {
-    let experiment = crate::store::Store::open()?
+    let experiment = store::Store::open()?
         .get_local_experiment(experiment_id)?
         .ok_or_else(|| anyhow!("Local experiment {experiment_id} not found."))?;
     Ok(std::collections::HashMap::from([
@@ -145,7 +144,7 @@ pub fn compute_default(store: &Store, project_id: &str) -> Result<Option<Compute
     })
 }
 
-pub fn experiment_project_settings(exp_id: &str) -> Result<crate::store::ProjectSettings> {
+pub fn experiment_project_settings(exp_id: &str) -> Result<store::ProjectSettings> {
     let store = Store::open()?;
     match store.get_local_experiment(exp_id)? {
         Some(experiment) => store.project_settings(&experiment.project_id),
@@ -246,7 +245,7 @@ pub fn run_duration_ms(run: &StoredRun, started_at: Option<i64>) -> i64 {
 
 pub fn elapsed_ms(status: &str, start: i64, updated_at: i64, ended_at: Option<i64>) -> i64 {
     let end = ended_at.unwrap_or_else(|| {
-        if crate::store::is_terminal_status(status) {
+        if store::is_terminal_status(status) {
             updated_at
         } else {
             now_ms()

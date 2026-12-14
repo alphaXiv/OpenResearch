@@ -11,7 +11,7 @@ use crate::local::chat::{
     ChatHost, OrxDisplay, OrxKind, OrxSource, TurnOverrides, WirePrompt, ORX_MESSAGE_PREFIX,
 };
 use crate::local::harness::{self, FailureCause, PermissionMode};
-use crate::store::{
+use store::{
     is_terminal_status, Store, StoredAgentSelection, StoredChatSession, StoredRun, StoredSwarm,
     StoredSwarmMember, StoredSwarmPost, StoredSwarmQuestion, SwarmAgentConfig, SwarmConfig,
     SwarmPostMeta, SwarmProvider, SwarmQuestionOption, DIRECTOR_SUBSCRIBER_ID,
@@ -1876,9 +1876,9 @@ async fn cancel_metered_runs(swarm: &StoredSwarm, reason: &str) -> Result<()> {
         }
     }
 
-    let stop = crate::store::StopContext {
+    let stop = store::StopContext {
         reason: Some(reason.to_string()),
-        ..crate::store::StopContext::by(crate::store::StopBy::User)
+        ..store::StopContext::by(store::StopBy::User)
     };
     let cancel_reason = format!("Cancel requested because the swarm stopped: {reason}");
     let mut cancelled = Vec::new();

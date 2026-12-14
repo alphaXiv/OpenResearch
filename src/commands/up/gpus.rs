@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{ApiError, ApiResult};
 use crate::engine::handle::Handle;
 use crate::jobs::ssh::{ssh_run, SshTarget};
-use crate::store::Store;
+use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 

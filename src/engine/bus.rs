@@ -1,7 +1,7 @@
 use tokio::sync::broadcast;
 
 use super::Phase;
-use crate::store::Contact;
+use store::Contact;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RunEvent {

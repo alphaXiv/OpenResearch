@@ -55,7 +55,7 @@ pub(crate) fn capture_initial(harnesses: &Value) {
     }) {
         return;
     }
-    if !crate::store::Store::open()
+    if !store::Store::open()
         .and_then(|store| store.ui_state())
         .is_ok_and(|ui| !ui.onboarding_completed)
     {

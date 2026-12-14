@@ -44,6 +44,19 @@ pub struct Project {
     pub host: String,
 }
 
+pub trait LinkedProject {
+    fn project(&self) -> Project;
+}
+
+impl LinkedProject for store::OverleafLink {
+    fn project(&self) -> Project {
+        Project {
+            id: self.overleaf_project_id.clone(),
+            host: self.host.clone(),
+        }
+    }
+}
+
 impl Project {
     fn is_cloud(&self) -> bool {
         self.host == CLOUD_HOST || self.host == "overleaf.com"

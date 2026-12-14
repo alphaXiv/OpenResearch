@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::Raise;
+use store::Raise;
 
 const ERROR_WORDS: [&str; 8] = [
     "exception",

@@ -21,7 +21,7 @@ use super::ApiError;
 use crate::engine::bus::RunEvent;
 use crate::engine::handle::Handle;
 use crate::engine::{handle_of, Backend, ByteRange, Engine, LogFile, LogPage, Phase, WatchedRun};
-use crate::store::{Contact, Store, StoredRun};
+use store::{Contact, Store, StoredRun};
 use system::error::{anyhow, Context, Result};
 
 static SERVER: OnceLock<Arc<Api>> = OnceLock::new();
@@ -34,7 +34,7 @@ pub(crate) trait Commands: Send + Sync {
         &self,
         run: &StoredRun,
         reason: &str,
-        stop: Option<&crate::store::StopContext>,
+        stop: Option<&store::StopContext>,
     ) -> Result<()>;
     async fn cleanup(&self, run: &WatchedRun) -> Result<Value>;
     async fn compute(
@@ -96,7 +96,7 @@ impl Api {
 
     async fn launch(
         &self,
-        experiment: &crate::local::model::LocalExperiment,
+        experiment: &store::LocalExperiment,
         mut args: crate::ExpRunArgs,
     ) -> Result<(String, String, Vec<String>)> {
         let project = experiment.project_id.clone();
@@ -183,7 +183,7 @@ impl Api {
                 };
                 let mut unsettled = false;
                 for run in runs {
-                    if run.after_quit != crate::store::AfterQuit::NeedsApp {
+                    if run.after_quit != store::AfterQuit::NeedsApp {
                         continue;
                     }
                     let stored = match self.run(&run.run_id) {
@@ -224,7 +224,7 @@ impl Api {
         }
     }
 
-    pub(crate) async fn pending_work(&self) -> Result<crate::store::PendingWork> {
+    pub(crate) async fn pending_work(&self) -> Result<store::PendingWork> {
         let working = self.chat.busy_sessions().await;
         let stopped = self.chat.stopped_by_restart().await;
         let mut work = self.store().pending_work(&working)?;
@@ -397,7 +397,7 @@ pub(crate) async fn force_stop_runs() {
 pub(crate) async fn cancel_run(
     run: &StoredRun,
     reason: &str,
-    stop: Option<&crate::store::StopContext>,
+    stop: Option<&store::StopContext>,
 ) -> Result<()> {
     installed()?.commands.cancel(run, reason, stop).await
 }
@@ -682,11 +682,11 @@ async fn wake(
         } else {
             let now = system::now_ms();
             store.subscribe_run(&run.id, session_id, now)?;
-            if !crate::store::is_terminal_status(&run.status) {
+            if !store::is_terminal_status(&run.status) {
                 "scheduled"
             } else {
                 let body = crate::engine::notify::terminal_notice_body(&store, &run)?;
-                let terminal = crate::store::TERMINAL;
+                let terminal = store::TERMINAL;
                 if store.insert_run_notice(&run.id, session_id, terminal, terminal, &body, now)? {
                     notices_queued(vec![session_id.to_owned()]);
                     "queued"
@@ -822,7 +822,7 @@ async fn revise(
         .publish(crate::engine::bus::RunEvent::Changed {
             run_id: id.clone(),
             phase: Phase::Cancelled,
-            contact: state.map_or(crate::store::Contact::Live, |state| state.contact),
+            contact: state.map_or(store::Contact::Live, |state| state.contact),
             cancelling: false,
         });
     let run = api.run(&id)?;
@@ -879,18 +879,18 @@ async fn choose(
     let stopping = (choice == "stop").then_some((stop_words.as_str(), &stop));
     let chosen = api.store().record_flag_choices(&choices, stopping, now)?;
     match chosen {
-        crate::store::Chosen::Settled => {
+        store::Chosen::Settled => {
             let run = api.run(id)?;
             let flag = reread(&api.store(), &run)?;
             return Err(ApiError(StatusCode::CONFLICT, settled(&run, &flag)));
         }
-        crate::store::Chosen::Repeated => {}
-        crate::store::Chosen::Recorded if choice == "stop" => {
+        store::Chosen::Repeated => {}
+        store::Chosen::Recorded if choice == "stop" => {
             if let Err(error) = api.commands.cancel(&run, &stop_words, Some(&stop)).await {
                 eprintln!("orx up: stopping run {id} at flag {flag_id}: {error:#}");
             }
         }
-        crate::store::Chosen::Recorded => {}
+        store::Chosen::Recorded => {}
     }
     let store = api.store();
     let woken: Vec<String> = choices
@@ -913,7 +913,7 @@ async fn choose(
             .publish(crate::engine::bus::RunEvent::Changed {
                 run_id: touched.id.clone(),
                 phase,
-                contact: state.map_or(crate::store::Contact::Live, |state| state.contact),
+                contact: state.map_or(store::Contact::Live, |state| state.contact),
                 cancelling: choice == "stop" && touched.id == id,
             });
     }
@@ -944,7 +944,7 @@ fn plan_choice(
     choice: &str,
     chat: Option<&str>,
     request: &FlagRequest,
-) -> std::result::Result<Option<(Vec<crate::store::FlagChoice>, Vec<StoredRun>)>, ApiError> {
+) -> std::result::Result<Option<(Vec<store::FlagChoice>, Vec<StoredRun>)>, ApiError> {
     use crate::engine::flags;
     let id = run.id.as_str();
     let exp = &run.experiment_id;
@@ -970,7 +970,7 @@ fn plan_choice(
     if flags::settled(flag) {
         return Err(ApiError(StatusCode::CONFLICT, settled(run, flag)));
     }
-    if choice == "stop" && crate::store::is_terminal_status(&run.status) {
+    if choice == "stop" && store::is_terminal_status(&run.status) {
         return Err(ApiError(
             StatusCode::CONFLICT,
             format!(
@@ -988,7 +988,7 @@ fn plan_choice(
             "requestId": request.request_id,
         })
     };
-    let mut choices = vec![crate::store::FlagChoice {
+    let mut choices = vec![store::FlagChoice {
         run_id: id.to_owned(),
         body: body(flag_id),
         wakes: Vec::new(),
@@ -1010,7 +1010,7 @@ fn plan_choice(
                     .iter()
                     .find(|f| f["lookId"] == flag["lookId"] && !flags::settled(f))
                 {
-                    choices.push(crate::store::FlagChoice {
+                    choices.push(store::FlagChoice {
                         run_id: other.id.clone(),
                         body: body(open["id"].as_str().unwrap_or_default()),
                         wakes: Vec::new(),
@@ -1065,7 +1065,7 @@ fn abandon_run(api: &Api, id: &str) -> ApiResult<()> {
     };
 
     let run = api.run(id)?;
-    if crate::store::is_terminal_status(&run.status) {
+    if store::is_terminal_status(&run.status) {
         return Err(ended(&run));
     }
     let contact = api
@@ -1150,7 +1150,7 @@ async fn retry_host(
 
 async fn cleanup(State(api): State<Arc<Api>>, Path(id): Path<String>) -> ApiResult<Json<Value>> {
     let run = api.run(&id)?;
-    if !crate::store::is_terminal_status(&run.status) {
+    if !store::is_terminal_status(&run.status) {
         return Err(ApiError(
             StatusCode::CONFLICT,
             "Cleanup requires a finished run".into(),
@@ -1854,8 +1854,8 @@ async fn read_log_summary(
         let store = Store::open_at(api.data_dir.clone())?;
         let run = crate::local::resolve::resolve_run(&store, &id)?;
         if let Some(chat) = &caller.chat_session_id {
-            if crate::store::is_terminal_status(&run.status)
-                && !store.collection_pending(&run.id, crate::store::CollectionKind::Log)?
+            if store::is_terminal_status(&run.status)
+                && !store.collection_pending(&run.id, store::CollectionKind::Log)?
             {
                 store.result_read_by_agent(&run.id, chat, system::now_ms())?;
             }
@@ -1878,10 +1878,10 @@ async fn read_log(
         ));
     }
     let run = api.run(id)?;
-    let terminal = crate::store::is_terminal_status(&run.status)
+    let terminal = store::is_terminal_status(&run.status)
         && !api
             .store()
-            .collection_pending(id, crate::store::CollectionKind::Log)?;
+            .collection_pending(id, store::CollectionKind::Log)?;
     let kept = kept_log(&api.data_dir, id)?;
     match kept_page(&kept, &range, expected.as_ref())? {
         Some(LogPage::Data {
@@ -2034,16 +2034,16 @@ async fn events(
     };
     let completed: HashSet<_> = rows
         .iter()
-        .filter(|run| crate::store::is_terminal_status(&run.status))
+        .filter(|run| store::is_terminal_status(&run.status))
         .map(|run| run.id.clone())
         .collect();
     let initial = if filter.wait && filter.project.is_some() && filter.experiment.is_none() {
         rows.iter()
-            .all(|run| crate::store::is_terminal_status(&run.status))
+            .all(|run| store::is_terminal_status(&run.status))
             .then(|| json!({"drained":true}))
     } else if filter.wait {
         rows.first()
-            .filter(|run| crate::store::is_terminal_status(&run.status))
+            .filter(|run| store::is_terminal_status(&run.status))
             .map(|run| api.view(run))
             .transpose()?
     } else if filter.run.is_some() {
@@ -2139,7 +2139,7 @@ async fn events(
                             filter.rows(api).and_then(|rows| {
                                 rows.iter()
                                     .find(|run| {
-                                        crate::store::is_terminal_status(&run.status)
+                                        store::is_terminal_status(&run.status)
                                             && !completed.contains(&run.id)
                                     })
                                     .map(|run| api.view(run))
@@ -2153,7 +2153,7 @@ async fn events(
                 match result {
                     Ok(Some(value)) => {
                         let done = filter.wait
-                            && crate::store::is_terminal_status(
+                            && store::is_terminal_status(
                                 value["status"].as_str().unwrap_or_default(),
                             );
                         return Some((

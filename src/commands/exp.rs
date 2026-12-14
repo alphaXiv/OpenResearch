@@ -4,10 +4,10 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::commands::up::LaunchSettings;
-use crate::local::model::LocalExperiment;
 use crate::plane::local_plane::{api, ApiClient};
 use crate::plane::Run;
 use crate::{ExpCommand, ViewCommand};
+use store::LocalExperiment;
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ExpArgs) -> Result<()> {
@@ -379,7 +379,7 @@ async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool)
     }
     for row in rows.iter().skip(1) {
         let run = &row.run;
-        if matches!(run.contact, Some(crate::store::Contact::Stopping { .. }))
+        if matches!(run.contact, Some(store::Contact::Stopping { .. }))
             || run.cancel_unconfirmed.is_some()
         {
             println!("  run {}: {}", run.id, run.display_status());
@@ -439,7 +439,7 @@ async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<Stri
     let in_flight: Vec<&str> = listing
         .runs
         .iter()
-        .filter(|run| !crate::store::is_terminal_status(&run.status))
+        .filter(|run| !store::is_terminal_status(&run.status))
         .map(|run| run.id.as_str())
         .collect();
     if in_flight.is_empty() {
@@ -842,7 +842,7 @@ fn checked(report: &serde_json::Value) -> String {
         ));
         return lines.join("\n");
     }
-    let active = !crate::store::is_terminal_status(status);
+    let active = !store::is_terminal_status(status);
     for block in report["tree"]["blocks"].as_array().into_iter().flatten() {
         if let Some(glob) = block["media"].as_str() {
             let last = block["last"].as_u64().unwrap_or_default() as usize;
@@ -963,7 +963,7 @@ const MAX_REASON: usize = 2048;
 pub(crate) fn exp_cancel_stop(
     chat_session_id: Option<&str>,
     reason: Option<&str>,
-) -> std::result::Result<(String, crate::store::StopContext), String> {
+) -> std::result::Result<(String, store::StopContext), String> {
     let reason = reason.map(str::trim);
     if let Some(reason) = reason.filter(|r| r.is_empty() || r.len() > MAX_REASON) {
         return Err(format!(
@@ -980,12 +980,12 @@ pub(crate) fn exp_cancel_stop(
         None => format!("{asked}."),
     };
     let by = match chat_session_id {
-        Some(_) => crate::store::StopBy::Agent,
-        None => crate::store::StopBy::User,
+        Some(_) => store::StopBy::Agent,
+        None => store::StopBy::User,
     };
-    let stop = crate::store::StopContext {
+    let stop = store::StopContext {
         reason: reason.map(str::to_owned),
-        ..crate::store::StopContext::by(by)
+        ..store::StopContext::by(by)
     };
     Ok((words, stop))
 }

@@ -341,7 +341,7 @@ async fn stage(context: Option<&str>, namespace: &str, job: &str, run: &str) -> 
 }
 
 fn launch_spec(run: &str) -> Result<k8s::ManifestSpec> {
-    let launch = crate::store::Store::open()?
+    let launch = store::Store::open()?
         .engine_run_state(run)?
         .and_then(|state| state.launch)
         .ok_or_else(|| anyhow!("Run {run} has no launch spec to start it from"))?;

@@ -23,9 +23,9 @@ use sha2::{Digest as _, Sha256};
 use tokio::sync::{broadcast, mpsc, watch, Mutex};
 
 use crate::local::harness::ResumeAction;
-use crate::local::model::LocalProject;
 use crate::local::opencode::AgentHost;
-use crate::store::{
+use store::LocalProject;
+use store::{
     ChatTurnAdmission, Store, StoredChatMessage, StoredChatSession, StoredChatTurn,
     StoredQueuedChatMessage,
 };
@@ -976,7 +976,7 @@ pub struct SavedAttachment {
     pub display_name: String,
 }
 
-pub const ATTACHMENTS_DIR: &str = "chat-attachments";
+pub use store::CHAT_ATTACHMENTS_DIR as ATTACHMENTS_DIR;
 
 pub const ORX_MESSAGE_PREFIX: &str = "[orx] ";
 
@@ -1673,7 +1673,7 @@ impl ChatHost {
     pub async fn set_agent(
         self: &Arc<Self>,
         session_id: &str,
-        agent: crate::store::StoredAgentSelection,
+        agent: store::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
         let mut guard = TurnGuard::claim_idle(self, session_id, TurnState::Switching)
             .await
@@ -1711,7 +1711,7 @@ impl ChatHost {
     async fn switch_agent(
         self: &Arc<Self>,
         session: StoredChatSession,
-        mut agent: crate::store::StoredAgentSelection,
+        mut agent: store::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
         let session_id = session.id.as_str();
         let context_window = self
@@ -2948,7 +2948,7 @@ struct QueuedMessage {
     #[serde(default)]
     next_retry_at: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    agent: Option<crate::store::StoredAgentSelection>,
+    agent: Option<store::StoredAgentSelection>,
 }
 
 pub(crate) fn legacy_opening_message(
@@ -2956,7 +2956,7 @@ pub(crate) fn legacy_opening_message(
     text: String,
     created_at: i64,
     brief_recorded: bool,
-) -> Result<crate::store::StoredQueuedChatMessage> {
+) -> Result<store::StoredQueuedChatMessage> {
     let id = format!("legacy_spawn_{session_id}");
     let transcript_text = brief_recorded.then(String::new);
     let overrides = TurnOverrides::default();
@@ -2990,7 +2990,7 @@ pub(crate) fn legacy_opening_message(
         next_retry_at: None,
         agent: None,
     };
-    Ok(crate::store::StoredQueuedChatMessage {
+    Ok(store::StoredQueuedChatMessage {
         id: id.clone(),
         session_id: session_id.to_string(),
         client_turn_id: id,
@@ -4612,10 +4612,7 @@ impl ChatHost {
         })
     }
 
-    pub fn queued_agent_switch(
-        &self,
-        session_id: &str,
-    ) -> Option<crate::store::StoredAgentSelection> {
+    pub fn queued_agent_switch(&self, session_id: &str) -> Option<store::StoredAgentSelection> {
         self.queued
             .lock()
             .unwrap()
@@ -5414,7 +5411,7 @@ impl ChatHost {
     pub async fn take_over(
         self: &Arc<Self>,
         session_id: &str,
-        agent: crate::store::StoredAgentSelection,
+        agent: store::StoredAgentSelection,
         text: String,
         overrides: TurnOverrides,
         images: Vec<ImageAttachment>,
@@ -5512,7 +5509,7 @@ impl ChatHost {
         self: &Arc<Self>,
         session_id: &str,
         item_id: &str,
-        agent: crate::store::StoredAgentSelection,
+        agent: store::StoredAgentSelection,
     ) -> Result<()> {
         let session = Store::open()?
             .get_chat_session(session_id)?
@@ -8436,7 +8433,7 @@ impl ChatHost {
     pub async fn open_side_chat(
         &self,
         parent: &StoredChatSession,
-        agent: Option<crate::store::StoredAgentSelection>,
+        agent: Option<store::StoredAgentSelection>,
     ) -> Result<StoredChatSession> {
         let catalog = self.harnesses.lock().await.clone();
         let store = Store::open()?;
@@ -9270,7 +9267,7 @@ pub struct TurnCtx {
     asking: Option<String>,
     durable: bool,
     usage_execution_id: String,
-    pub(crate) native_message_models: HashMap<String, crate::store::InvocationIdentity>,
+    pub(crate) native_message_models: HashMap<String, store::InvocationIdentity>,
     pub(crate) native_usage_scopes: HashSet<String>,
     delivery_state: DeliveryState,
     retry_delivery_at: Option<Instant>,
@@ -9337,7 +9334,7 @@ pub(crate) struct CtxCheckpoint {
     delivery_state: Option<DeliveryState>,
     attempt_count: i64,
     usage_execution_id: String,
-    native_message_models: HashMap<String, crate::store::InvocationIdentity>,
+    native_message_models: HashMap<String, store::InvocationIdentity>,
     native_usage_scopes: HashSet<String>,
     retry_owner: Option<String>,
     retry_started_emitted: bool,
@@ -9478,8 +9475,8 @@ impl TurnCtx {
         native_scope: &str,
         native_turn: &str,
         model: Option<&str>,
-        total: crate::store::TokenUsage,
-        last: crate::store::TokenUsage,
+        total: store::TokenUsage,
+        last: store::TokenUsage,
     ) {
         if !self.durable {
             return;
@@ -9506,8 +9503,8 @@ impl TurnCtx {
         samples: &[(
             String,
             Option<String>,
-            crate::store::TokenUsage,
-            Option<crate::store::Cost>,
+            store::TokenUsage,
+            Option<store::Cost>,
         )],
     ) {
         if !self.durable {
@@ -9539,15 +9536,15 @@ impl TurnCtx {
         sample_id: &str,
         model: Option<&str>,
         provider: Option<&str>,
-        usage: crate::store::TokenUsage,
-        cost: Option<crate::store::Cost>,
+        usage: store::TokenUsage,
+        cost: Option<store::Cost>,
     ) {
         if !self.durable {
             return;
         }
         let cost = match &cost {
-            Some(cost) => crate::store::SampleCost::Reported(cost),
-            None => crate::store::SampleCost::Unreported { one_request: false },
+            Some(cost) => store::SampleCost::Reported(cost),
+            None => store::SampleCost::Unreported { one_request: false },
         };
         if let Err(error) = Store::open().and_then(|store| {
             store.record_usage_sample(
@@ -9601,9 +9598,7 @@ impl TurnCtx {
                 None,
             )
         });
-        if delivery == DeliveryState::Accepted
-            && saved.as_ref().is_err_and(crate::store::is_db_locked)
-        {
+        if delivery == DeliveryState::Accepted && saved.as_ref().is_err_and(store::is_db_locked) {
             if !retrying {
                 eprintln!(
                     "orx up: store busy recording acceptance of turn {}. Retrying.",
@@ -10147,7 +10142,7 @@ impl TurnCtx {
             "ctx": self.ctx_checkpoint(),
             "harness": state,
         });
-        self.flush_with(crate::store::TurnCheckpointWrite::Set {
+        self.flush_with(store::TurnCheckpointWrite::Set {
             turn_id: &self.turn_id.clone(),
             keep_id: keeper.id(),
             offset,
@@ -10182,7 +10177,7 @@ impl TurnCtx {
 
     pub(crate) fn restore_checkpoint(
         &mut self,
-        checkpoint: &crate::store::StoredTurnCheckpoint,
+        checkpoint: &store::StoredTurnCheckpoint,
     ) -> Result<()> {
         let mut state = checkpoint.state_json.clone();
         let ctx: CtxCheckpoint = serde_json::from_value(state["ctx"].take()).map_err(|error| {
@@ -10225,16 +10220,16 @@ impl TurnCtx {
         let turn_id = self.turn_id.clone();
         let stale = self.checkpointed && self.deferred_flush;
         let checkpoint = if stale {
-            crate::store::TurnCheckpointWrite::Clear { turn_id: &turn_id }
+            store::TurnCheckpointWrite::Clear { turn_id: &turn_id }
         } else {
-            crate::store::TurnCheckpointWrite::Keep
+            store::TurnCheckpointWrite::Keep
         };
         self.flush_with(checkpoint)?;
         self.checkpointed &= !stale;
         Ok(())
     }
 
-    fn flush_with(&mut self, checkpoint: crate::store::TurnCheckpointWrite<'_>) -> Result<()> {
+    fn flush_with(&mut self, checkpoint: store::TurnCheckpointWrite<'_>) -> Result<()> {
         self.save(checkpoint)?;
         let host = self.host.clone();
         let session_id = self.session_id.clone();
@@ -10243,7 +10238,7 @@ impl TurnCtx {
         Ok(())
     }
 
-    fn save(&mut self, checkpoint: crate::store::TurnCheckpointWrite<'_>) -> Result<()> {
+    fn save(&mut self, checkpoint: store::TurnCheckpointWrite<'_>) -> Result<()> {
         self.last_flush = Instant::now();
         self.deferred_flush = false;
         if self
@@ -10750,7 +10745,7 @@ impl std::error::Error for PermanentRunNoticeError {}
 async fn send_run_notice_batch(
     chat: &Arc<ChatHost>,
     session_id: &str,
-    notices: &[crate::store::RunNotice],
+    notices: &[store::RunNotice],
     mut guard: TurnGuard,
 ) -> Result<TurnSubmission> {
     let store = Store::open()?;
@@ -10821,7 +10816,7 @@ async fn send_run_notice_batch(
 
 fn run_notice_request(
     store: &Store,
-    notices: &[crate::store::RunNotice],
+    notices: &[store::RunNotice],
     guard: TurnGuard,
 ) -> Result<SendTurnRequest> {
     let flag_wake = notices[0].is_flag_wake();
@@ -10865,10 +10860,9 @@ fn run_notice_request(
         .iter()
         .map(|notice| {
             let mut body = std::borrow::Cow::Borrowed(notice.body.as_str());
-            if notice.kind == crate::store::TERMINAL
+            if notice.kind == store::TERMINAL
                 && !notices.iter().any(|other| {
-                    other.run_id == notice.run_id
-                        && other.dedupe == crate::store::INCOMPLETE_SIGNAL_NOTICE
+                    other.run_id == notice.run_id && other.dedupe == store::INCOMPLETE_SIGNAL_NOTICE
                 })
             {
                 let availability =
@@ -10880,7 +10874,7 @@ fn run_notice_request(
                         });
                 if let Some(reason) = availability {
                     let body = body.to_mut();
-                    body.push_str(crate::store::SIGNAL_AVAILABILITY_PREFIX);
+                    body.push_str(store::SIGNAL_AVAILABILITY_PREFIX);
                     body.push_str(&reason);
                 }
             }
@@ -10909,7 +10903,7 @@ fn run_notice_request(
 async fn deliver_run_notice_batch(
     chat: &Arc<ChatHost>,
     session_id: &str,
-    notices: &[crate::store::RunNotice],
+    notices: &[store::RunNotice],
     guard: TurnGuard,
 ) -> Result<bool> {
     let flagged = notices[0].is_flag_wake();
@@ -10934,7 +10928,7 @@ async fn deliver_run_notice_batch(
                     || (turn.state == "failed" && turn.delivery_state == "unknown")
                 {
                     let reason = if flagged && turn.delivery_state == "accepted" {
-                        crate::store::FLAG_DELIVERY_UNCONFIRMED
+                        store::FLAG_DELIVERY_UNCONFIRMED
                     } else if turn.state == "interrupted" {
                         "Notice delivery was interrupted before confirmation"
                     } else {

@@ -1227,7 +1227,7 @@ impl Harness for ClaudeCode {
         }
         let (text, mode) = synthesize_resume(&prompt.kind, answer);
         let session_mode = || -> Result<Option<PermissionMode>> {
-            let session = crate::store::Store::open()?.get_chat_session(&ctx.session_id)?;
+            let session = store::Store::open()?.get_chat_session(&ctx.session_id)?;
             Ok(session
                 .and_then(|session| session.permission_mode)
                 .and_then(|id| PermissionMode::from_id(&id)))
@@ -2263,7 +2263,7 @@ fn record_message(ctx: &TurnCtx, message: &Value) {
         &format!("claude-{}:{id}", ctx.attempt_count_for_usage()),
         model,
         None,
-        crate::store::TokenUsage {
+        store::TokenUsage {
             input_tokens: field("input_tokens")
                 .and_then(|input| input.checked_add(field("cache_read_input_tokens")?))
                 .and_then(|input| input.checked_add(field("cache_creation_input_tokens")?)),
@@ -2281,8 +2281,8 @@ fn claude_result_usage_samples(
 ) -> Vec<(
     String,
     Option<String>,
-    crate::store::TokenUsage,
-    Option<crate::store::Cost>,
+    store::TokenUsage,
+    Option<store::Cost>,
 )> {
     event
         .get("modelUsage")
@@ -2297,7 +2297,7 @@ fn claude_result_usage_samples(
                     .get("provider")
                     .and_then(Value::as_str)
                     .map(str::to_string),
-                crate::store::TokenUsage {
+                store::TokenUsage {
                     input_tokens: field("inputTokens")
                         .and_then(|input| input.checked_add(field("cacheReadInputTokens")?))
                         .and_then(|input| input.checked_add(field("cacheCreationInputTokens")?)),
@@ -2309,7 +2309,7 @@ fn claude_result_usage_samples(
                 usage
                     .get("costUSD")
                     .and_then(Value::as_f64)
-                    .and_then(|dollars| crate::store::Cost::of(dollars, "USD")),
+                    .and_then(|dollars| store::Cost::of(dollars, "USD")),
             )
         })
         .collect()
@@ -2577,7 +2577,7 @@ async fn run_attempt(ctx: &mut TurnCtx, spec: SpawnSpec) -> Result<(TurnState, u
         ..Default::default()
     });
     if let Some(execution) = ctx.usage_execution_id().filter(|_| !resumed) {
-        crate::store::Store::open()?.begin_native_usage_attempt(
+        store::Store::open()?.begin_native_usage_attempt(
             execution,
             &format!("claude-{}:", ctx.attempt_count_for_usage()),
             "claude-code",
@@ -2824,7 +2824,7 @@ fn abandon_fork(ctx: &mut TurnCtx, spec: &SpawnSpec, log: &Path) -> system::erro
     ctx.mark_delivery(DeliveryState::Rejected);
     ctx.native_session_id = None;
     ctx.native_fork_at = None;
-    let cleared = crate::store::Store::open()
+    let cleared = store::Store::open()
         .and_then(|store| store.set_chat_session_native_id(&ctx.session_id, None));
     match cleared {
         Ok(()) => anyhow!(

@@ -113,16 +113,12 @@ fn http() -> &'static Client {
     })
 }
 
-pub async fn hardware_price(endpoint: &str, flavor: &str) -> Result<crate::store::Quote> {
+pub async fn hardware_price(endpoint: &str, flavor: &str) -> Result<store::Quote> {
     hardware_price_with(http(), endpoint, flavor).await
 }
 
-async fn hardware_price_with(
-    http: &Client,
-    endpoint: &str,
-    flavor: &str,
-) -> Result<crate::store::Quote> {
-    use crate::store::Per;
+async fn hardware_price_with(http: &Client, endpoint: &str, flavor: &str) -> Result<store::Quote> {
+    use store::Per;
 
     let url = format!("{}/api/jobs/hardware", endpoint.trim_end_matches('/'));
     let response = http.get(&url).send().await?;
@@ -152,7 +148,7 @@ async fn hardware_price_with(
             ))
         }
     };
-    Ok(crate::store::Quote {
+    Ok(store::Quote {
         amount_micros: amount.round() as u64,
         per,
         currency: "USD".into(),

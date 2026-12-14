@@ -1,4 +1,4 @@
-use crate::store::{Store, StoredRun};
+use store::{Store, StoredRun};
 use system::error::Result;
 
 pub(crate) static LABELS: std::sync::LazyLock<std::collections::HashMap<String, String>> =
@@ -22,7 +22,7 @@ pub struct Run {
     pub started_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i64>,
-    pub contact: Option<crate::store::Contact>,
+    pub contact: Option<store::Contact>,
     pub cancelling: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cancel_error: Option<String>,
@@ -49,7 +49,7 @@ impl Run {
             .is_some_and(|state| state.cancel_accepted_at.is_some());
         let (contact, cancel_unconfirmed, waiting_reason) = match state {
             Some(state) => (
-                Some(state.contact).filter(|contact| *contact != crate::store::Contact::Live),
+                Some(state.contact).filter(|contact| *contact != store::Contact::Live),
                 state.cancel_unconfirmed,
                 state.waiting_reason,
             ),
@@ -68,7 +68,7 @@ impl Run {
             started_at,
             exit_code: run.exit_code,
             contact,
-            cancelling: !crate::store::is_terminal_status(&run.status)
+            cancelling: !store::is_terminal_status(&run.status)
                 && (run.cancel_requested || accepted),
             cancel_error: crate::commands::up::api_v2::cancel_error(&run.id),
             cancel_unconfirmed,
@@ -101,7 +101,7 @@ impl Run {
     }
 
     pub fn contact_detail(&self) -> Option<String> {
-        use crate::store::Contact;
+        use store::Contact;
         let (contact, since, cause) = match self.contact.as_ref()? {
             Contact::Live | Contact::Stopping { .. } => return None,
             Contact::Unreachable { since, cause } => ("unreachable", since, cause),
@@ -110,7 +110,7 @@ impl Run {
         };
         Some(format!(
             "contact: {contact}, since {}: {cause}",
-            crate::telemetry::iso8601_utc(*since)
+            system::iso8601_utc(*since)
         ))
     }
 
@@ -134,7 +134,7 @@ impl Run {
 
     pub fn display_status(&self) -> std::borrow::Cow<'_, str> {
         if self.status == "cancelled" {
-            if let Some(crate::store::Contact::Stopping { count, .. }) = self.contact {
+            if let Some(store::Contact::Stopping { count, .. }) = self.contact {
                 let host = self.host.as_deref().unwrap_or("localhost");
                 let key = if count == 1 {
                     "status_stopping_one"
@@ -157,9 +157,9 @@ impl Run {
                 || matches!(
                     self.contact,
                     Some(
-                        crate::store::Contact::Unreachable { .. }
-                            | crate::store::Contact::NeedsAuth { .. }
-                            | crate::store::Contact::Unreconciled { .. }
+                        store::Contact::Unreachable { .. }
+                            | store::Contact::NeedsAuth { .. }
+                            | store::Contact::Unreconciled { .. }
                     )
                 );
             let key = if pending {
@@ -173,8 +173,8 @@ impl Run {
     }
 
     pub fn next_step(&self) -> Option<String> {
-        use crate::store::Contact;
-        if crate::store::is_terminal_status(&self.status) {
+        use store::Contact;
+        if store::is_terminal_status(&self.status) {
             return None;
         }
         let abandon = format!("if the job is gone for good, `orx exp abandon {}`", self.id);

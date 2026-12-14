@@ -2,9 +2,7 @@ use std::collections::BTreeSet;
 
 use serde_json::{json, Value};
 
-use crate::store::{
-    flag_ask_dedupe, FlagEvent, FlagWake, NewFlag, Store, StoredChatSession, StoredRun,
-};
+use store::{flag_ask_dedupe, FlagEvent, FlagWake, NewFlag, Store, StoredChatSession, StoredRun};
 use system::error::Result;
 
 pub(crate) const UNTRUSTED: &str =
@@ -86,7 +84,7 @@ pub(crate) fn read(store: &Store, run: &StoredRun) -> Result<Vec<Value>> {
     }
     let notices = store.run_flag_wakes(&run.id)?;
     let home = home(store, run)?;
-    let live = !crate::store::is_terminal_status(&run.status);
+    let live = !store::is_terminal_status(&run.status);
     let accepted = store
         .engine_run_state(&run.id)?
         .and_then(|state| state.cancel_accepted_at);
@@ -289,10 +287,7 @@ pub(crate) fn follow_up_flags(store: &Store, now: i64) -> Result<()> {
                         && notice.flag_id == id
                         && notice.dedupe == REMIND
                 });
-                if latest.retired
-                    && !latest.claimed
-                    && crate::store::is_terminal_status(&run.status)
-                {
+                if latest.retired && !latest.claimed && store::is_terminal_status(&run.status) {
                     let ended = run.ended_at.unwrap_or(run.updated_at);
                     let body = if reminded {
                         remind(&run, flag, chat)
@@ -315,7 +310,7 @@ pub(crate) fn follow_up_flags(store: &Store, now: i64) -> Result<()> {
                     if run.chat_session_id.as_deref() != Some(chat) {
                         continue;
                     }
-                    let keep = crate::store::FlagChoice {
+                    let keep = store::FlagChoice {
                         run_id: run_id.clone(),
                         body: json!({
                             "flagId": id, "c": "keep", "by": "agent", "reason": null,
@@ -323,8 +318,8 @@ pub(crate) fn follow_up_flags(store: &Store, now: i64) -> Result<()> {
                         }),
                         wakes: Vec::new(),
                     };
-                    changed |= store.record_flag_choices(&[keep], None, now)?
-                        == crate::store::Chosen::Recorded;
+                    changed |=
+                        store.record_flag_choices(&[keep], None, now)? == store::Chosen::Recorded;
                     break;
                 }
                 changed |= store.queue_flag_follow_up(
@@ -480,7 +475,7 @@ fn review_steps(run: &StoredRun, flag: &Value, asked: bool) -> String {
     } else {
         "Settle this review before ending the turn."
     };
-    let action = if crate::store::is_terminal_status(&run.status) {
+    let action = if store::is_terminal_status(&run.status) {
         format!(
             "Run {id} has ended ({}). Check its result and say what you found. \
              If it does not stand, fix experiment {exp} and run it again.",
@@ -511,7 +506,7 @@ fn tuning(run: &StoredRun, flag: &Value) -> String {
              `::orx:: {\"phase\":\"eval\",\"step\":1,\"of\":10}` and advancing steps."
                 .into()
         }
-        Some("look") if !crate::store::is_terminal_status(&run.status) => format!(
+        Some("look") if !store::is_terminal_status(&run.status) => format!(
             "For recurring watcher noise, read `orx exp view get {exp} --json` and use \
              `orx exp view set {exp} --config PATH` to edit the brief's `noise` or `worth_a_flag`, \
              or increase `watch.minGapS` to space out change-triggered looks. Changes apply to the \

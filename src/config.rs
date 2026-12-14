@@ -365,24 +365,22 @@ pub fn list_synced_env() -> Vec<(String, String)> {
 pub const RUN_ID_ENV: &str = "ORX_RUN_ID";
 
 pub fn saved_project_env(
-    store: &crate::store::Store,
+    store: &store::Store,
     project_id: &str,
 ) -> Result<std::collections::HashMap<String, String>> {
     Ok(merge_saved_env(store.project_env(project_id)?))
 }
 
 pub fn merge_saved_env(
-    project_vars: Vec<crate::store::ProjectEnvVar>,
+    project_vars: Vec<store::ProjectEnvVar>,
 ) -> std::collections::HashMap<String, String> {
     let mut env: std::collections::HashMap<_, _> = list_synced_env().into_iter().collect();
     env.extend(project_vars.into_iter().map(|var| (var.key, var.value)));
     env
 }
 
-pub fn saved_run_env(
-    run: &crate::store::StoredRun,
-) -> Result<std::collections::HashMap<String, String>> {
-    crate::store::Store::open()
+pub fn saved_run_env(run: &store::StoredRun) -> Result<std::collections::HashMap<String, String>> {
+    store::Store::open()
         .and_then(|store| saved_project_env(&store, &run.project_id))
         .with_context(|| {
             format!(
@@ -392,9 +390,7 @@ pub fn saved_run_env(
         })
 }
 
-pub fn launch_env(
-    run: &crate::store::StoredRun,
-) -> Result<std::collections::HashMap<String, String>> {
+pub fn launch_env(run: &store::StoredRun) -> Result<std::collections::HashMap<String, String>> {
     let mut env = saved_run_env(run)?;
     let context = run_context_env(run, &env);
     env.extend(context);
@@ -410,7 +406,7 @@ const PARENT_EXPERIMENT_ENV: &str = "ORX_PARENT_EXPERIMENT";
 const COMMIT_ENV: &str = "ORX_COMMIT";
 
 pub fn run_context_env(
-    run: &crate::store::StoredRun,
+    run: &store::StoredRun,
     saved: &std::collections::HashMap<String, String>,
 ) -> Vec<(String, String)> {
     use crate::local::trackio::PROJECT;
@@ -431,10 +427,10 @@ pub fn run_context_env(
 }
 
 fn stored_run_context(
-    run: &crate::store::StoredRun,
+    run: &store::StoredRun,
     needs_trackio_project: bool,
 ) -> Result<Vec<(String, String)>> {
-    let store = crate::store::Store::open()?;
+    let store = store::Store::open()?;
     let mut env = Vec::new();
     if let Some(experiment) = store.get_local_experiment(&run.experiment_id)? {
         let parent = match &experiment.parent_experiment_id {

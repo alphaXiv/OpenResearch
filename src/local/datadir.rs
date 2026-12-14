@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::store::Store;
+use store::Store;
 use system::data_dir::human_bytes;
 use system::error::{anyhow, Result};
 

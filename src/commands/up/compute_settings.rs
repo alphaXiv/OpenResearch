@@ -1835,7 +1835,7 @@ pub(super) struct ComputeSettingsQuery {
 fn requested_project(
     caller: &caller::Caller,
     id: Option<&str>,
-) -> std::result::Result<Option<(Store, crate::local::model::LocalProject)>, ApiError> {
+) -> std::result::Result<Option<(Store, store::LocalProject)>, ApiError> {
     let Some(id) = id else {
         return Ok(None);
     };
@@ -1848,11 +1848,7 @@ fn requested_project(
     Ok(project.map(|project| (store, project)))
 }
 
-fn with_project(
-    payload: &mut Value,
-    store: &Store,
-    project: &crate::local::model::LocalProject,
-) -> Result<()> {
+fn with_project(payload: &mut Value, store: &Store, project: &store::LocalProject) -> Result<()> {
     let own = store.project_settings(&project.id)?;
     payload["projectDefault"] = json!(own.compute);
     payload["projectSlurm"] = json!(own.slurm);
@@ -1905,7 +1901,7 @@ pub(super) async fn set_compute_default(
             crate::config::set_compute_default(backend, flavor)?;
             return Ok(Json(compute_settings_json(ssh)));
         };
-        let target = backend.map(|backend| crate::store::ComputeDefault { backend, flavor });
+        let target = backend.map(|backend| store::ComputeDefault { backend, flavor });
         store.update_project_settings(&project.id, |settings| settings.compute = target)?;
         let mut payload = compute_settings_json(ssh);
         with_project(&mut payload, &store, &project)?;

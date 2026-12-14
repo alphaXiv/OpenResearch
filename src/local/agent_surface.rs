@@ -3,8 +3,8 @@ use clap::CommandFactory;
 use serde_json::{json, Value};
 
 use super::agent_skills::{self, SkillSet};
-use super::model::LocalProject;
 use super::opencode::{playbook_md, ProjectState};
+use store::LocalProject;
 
 fn sample_project() -> LocalProject {
     LocalProject {

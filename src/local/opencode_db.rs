@@ -854,7 +854,7 @@ fn referenced_sessions(database: &Path) -> Result<BTreeSet<String>> {
     if inspect(database)? == DatabaseState::Empty {
         return Ok(ids);
     }
-    let store = crate::store::Store::open()?;
+    let store = store::Store::open()?;
     let connection = open_readonly(database)?;
     for (id, _) in store.list_chat_session_project_ids()? {
         let Some(session) = store

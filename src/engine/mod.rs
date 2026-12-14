@@ -26,63 +26,13 @@ use serde::Deserialize;
 use tokio::sync::OwnedMutexGuard;
 
 use crate::jobs::BackendDescriptor;
-use crate::store::{Contact, EngineRunState, LaunchSpec, Quote, Store, StoredRun, SubmissionFence};
 use bus::Bus;
 use clock::Clock;
 use handle::Handle;
 pub use orx_host_proto::{ByteRange, FileIdent, LogFile, LogPage};
+pub use store::Phase;
+use store::{Contact, EngineRunState, LaunchSpec, Quote, Store, StoredRun, SubmissionFence};
 use system::error::{anyhow, Result};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Phase {
-    Submitting,
-    Starting,
-    Running,
-    Done,
-    Failed,
-    Cancelled,
-    Lost,
-}
-
-impl Phase {
-    pub fn parse(status: &str) -> Option<Self> {
-        Some(match status {
-            "submitting" => Self::Submitting,
-            "starting" => Self::Starting,
-            "running" => Self::Running,
-            "done" => Self::Done,
-            "failed" => Self::Failed,
-            "cancelled" => Self::Cancelled,
-            "lost" => Self::Lost,
-            _ => return None,
-        })
-    }
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Submitting => "submitting",
-            Self::Starting => "starting",
-            Self::Running => "running",
-            Self::Done => "done",
-            Self::Failed => "failed",
-            Self::Cancelled => "cancelled",
-            Self::Lost => "lost",
-        }
-    }
-
-    fn rank(self) -> u8 {
-        match self {
-            Self::Submitting => 0,
-            Self::Starting => 1,
-            Self::Running => 2,
-            Self::Done | Self::Failed | Self::Cancelled | Self::Lost => 3,
-        }
-    }
-
-    pub fn is_terminal(self) -> bool {
-        self.rank() == 3
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Observation {
@@ -174,13 +124,13 @@ pub enum CancelOutcome {
 #[derive(Debug)]
 pub enum LaunchError {
     Rejected { reason: String },
-    Blocked { contact: crate::store::Contact },
+    Blocked { contact: store::Contact },
     Interrupted { detail: String },
 }
 
 impl std::fmt::Display for LaunchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        use crate::store::Contact;
+        use store::Contact;
         match self {
             Self::Rejected { reason: text } | Self::Interrupted { detail: text } => {
                 f.write_str(text)

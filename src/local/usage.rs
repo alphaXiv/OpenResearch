@@ -15,7 +15,7 @@ pub struct UsageReport {
     pub days: Vec<String>,
     pub agents: Vec<AgentSpend>,
     pub compute: Vec<BackendSpend>,
-    pub limits: Vec<crate::store::UsageLimit>,
+    pub limits: Vec<store::UsageLimit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat: Option<ChatSpend>,
 }
@@ -108,7 +108,7 @@ pub struct BackendSpend {
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatSpend {
-    pub agent: Vec<crate::store::Cost>,
+    pub agent: Vec<store::Cost>,
     pub compute: Option<ChatCompute>,
 }
 
@@ -493,7 +493,7 @@ impl Plans {
                 reader,
                 read,
                 Instant::now(),
-                crate::telemetry::iso8601_utc(system::now_ms()),
+                system::iso8601_utc(system::now_ms()),
             );
         }))
         .await;

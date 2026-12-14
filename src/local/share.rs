@@ -7,8 +7,8 @@ use regex::{Captures, Regex};
 use serde::{Deserialize, Serialize};
 
 use super::git;
-use super::model::{LocalExperiment, LocalProject};
-use crate::store::{log_path, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use store::{log_path, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
 
@@ -237,7 +237,7 @@ fn stage(
     let runs = store
         .list_runs_by_project(&project.id)?
         .into_iter()
-        .filter(|run| crate::store::is_terminal_status(&run.status))
+        .filter(|run| store::is_terminal_status(&run.status))
         .map(|run| {
             let log = options.logs
                 && copy_capped(
@@ -814,7 +814,7 @@ fn import_staged(
     for run in manifest
         .runs
         .iter()
-        .filter(|run| crate::store::is_terminal_status(&run.status))
+        .filter(|run| store::is_terminal_status(&run.status))
     {
         let Some(experiment_id) = experiment_ids.get(run.experiment_id.as_str()) else {
             continue;

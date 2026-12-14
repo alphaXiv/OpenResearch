@@ -13,7 +13,7 @@ use super::{apply_resize, close_socket, send_terminal_error, AppState, DEFAULT_P
 use crate::keep::{
     self, Exit, Io, Keep, Kept, KeptHandle, KeptStdin, KeptStdout, Liveness, Owner, Record, Retain,
 };
-use crate::store::Store;
+use store::Store;
 use system::error::{anyhow, Result};
 
 const SCROLLBACK: usize = 2 << 20;

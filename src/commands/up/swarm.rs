@@ -12,7 +12,7 @@ use super::{
 };
 use crate::local::harness;
 use crate::local::swarm::{self, StartSwarmRequest, SwapBy};
-use crate::store::{is_terminal_status, Store, StoredAgentSelection, StoredSwarm, SwarmConfig};
+use store::{is_terminal_status, Store, StoredAgentSelection, StoredSwarm, SwarmConfig};
 use system::now_ms;
 
 #[derive(Deserialize)]

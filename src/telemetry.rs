@@ -367,7 +367,7 @@ fn build_payload_with_id(
         "events": [{
             "eventId": event_id.to_string(),
             "name": format!("{EVENT_PREFIX}{event}"),
-            "occurredAt": iso8601_utc(system::now_ms()),
+            "occurredAt": system::iso8601_utc(system::now_ms()),
             "properties": properties,
         }],
     });
@@ -396,28 +396,6 @@ fn build_payload(
     properties: serde_json::Value,
 ) -> serde_json::Value {
     build_payload_with_id(event, install_id, uuid::Uuid::new_v4(), properties)
-}
-
-pub(crate) fn iso8601_utc(ms: i64) -> String {
-    let ms = ms.max(0);
-    let secs = ms / 1000;
-    let millis = ms % 1000;
-    let days = secs.div_euclid(86_400);
-    let tod = secs.rem_euclid(86_400);
-    let (hh, mm, ss) = (tod / 3600, (tod % 3600) / 60, tod % 60);
-
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z.rem_euclid(146_097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if m <= 2 { y + 1 } else { y };
-
-    format!("{year:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}.{millis:03}Z")
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -540,13 +518,13 @@ pub(crate) fn pending_event_payload(
 }
 
 fn transfer_pending_events() {
-    if !crate::store::is_owner() {
+    if !store::is_owner() {
         return;
     }
     let marker = purge_marker(&outbox_dir());
     let requested = marker.try_exists().unwrap_or(true);
     if requested || !preference_enabled() {
-        let purged = crate::store::Store::open()
+        let purged = store::Store::open()
             .and_then(|store| store.purge_pending_telemetry())
             .map_err(|error| format!("could not drop queued analytics events after analytics were turned off: {error:#}"))
             .and_then(|()| {
@@ -571,7 +549,7 @@ fn transfer_pending_events() {
     if !is_enabled(flag()) {
         return;
     }
-    let Ok(store) = crate::store::Store::open() else {
+    let Ok(store) = store::Store::open() else {
         return;
     };
     let Ok(events) = store.pending_telemetry() else {

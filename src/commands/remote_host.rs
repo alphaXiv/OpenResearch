@@ -20,8 +20,8 @@ use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::watch;
 
 use crate::local::chat::ChatHost;
-use crate::store::Store;
 use crate::{RemoteHostArgs, RemoteHostCommand};
+use store::Store;
 use system::error::{anyhow, Result};
 
 pub(crate) const CONTROL_PROTOCOL: u32 = 2;

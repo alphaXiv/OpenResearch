@@ -262,6 +262,24 @@ impl GlobalWorkspaceState {
     }
 }
 
+pub trait ProjectWorkspace {
+    fn project_workspace_state(&self, id: &str) -> Result<Option<WorkspaceState>>;
+    fn set_project_workspace_state(&self, id: &str, workspace: &WorkspaceState) -> Result<bool>;
+}
+
+impl ProjectWorkspace for store::Store {
+    fn project_workspace_state(&self, id: &str) -> Result<Option<WorkspaceState>> {
+        Ok(self
+            .project_workspace_json(id)?
+            .and_then(WorkspaceState::from_stored))
+    }
+
+    fn set_project_workspace_state(&self, id: &str, workspace: &WorkspaceState) -> Result<bool> {
+        workspace.validate()?;
+        self.set_project_workspace_json(id, workspace)
+    }
+}
+
 fn decode(part: &str) -> Option<std::borrow::Cow<'_, str>> {
     let well_formed = part.split('%').skip(1).all(|escape| {
         escape

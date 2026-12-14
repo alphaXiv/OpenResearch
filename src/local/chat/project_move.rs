@@ -7,9 +7,9 @@ use super::{
     session_json, ChatHost, OrxDisplay, OrxKind, OrxSource, TurnGuard, TurnOverrides, TurnState,
     ORX_MESSAGE_PREFIX,
 };
-use crate::local::model::LocalProject;
 use crate::local::projects;
-use crate::store::Store;
+use store::LocalProject;
+use store::Store;
 use system::error::{anyhow, Result};
 
 pub type ProjectChangeGuard = Box<dyn Fn(&str) -> Option<Box<dyn Send>> + Send + Sync>;

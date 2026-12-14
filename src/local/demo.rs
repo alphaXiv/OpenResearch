@@ -4,12 +4,12 @@ use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::store::{Store, StoredChatMessage, StoredChatSession, StoredRun};
+use store::{Store, StoredChatMessage, StoredChatSession, StoredRun};
 use system::error::{anyhow, Context, Result};
 use system::now_ms;
 
 use super::chat::{WirePart, WireToolState};
-use super::model::{LocalExperiment, LocalProject};
+use store::{LocalExperiment, LocalProject};
 
 pub const PROJECT_ID: &str = "demo_nanochat_v1";
 pub const PROJECT_SLUG: &str = "nanochat";

@@ -366,7 +366,7 @@ fn launch(bin: &Path, session_id: &str, skip_permissions: bool) -> Definition {
 }
 
 async fn prepare(
-    project: &crate::local::model::LocalProject,
+    project: &store::LocalProject,
     session_id: &str,
     permission_mode: Option<PermissionMode>,
     plan_mode: bool,
@@ -604,7 +604,7 @@ fn logged_error(line: &str) -> Option<&str> {
 }
 
 fn turn_model(session_id: &str, started: i64) -> Option<String> {
-    let models = crate::store::Store::open()
+    let models = store::Store::open()
         .and_then(|store| store.chat_invocation_models("antigravity", session_id, started))
         .inspect_err(|error| {
             eprintln!("orx up: could not read Antigravity's invocation models: {error}")
@@ -618,11 +618,11 @@ fn turn_model(session_id: &str, started: i64) -> Option<String> {
     }
 }
 
-fn turn_usage(result: &Value) -> Option<crate::store::TokenUsage> {
+fn turn_usage(result: &Value) -> Option<store::TokenUsage> {
     let usage = &result["usage"];
     let cache_read = usage["cachedReadTokens"].as_u64();
     let cache_write = usage["cachedWriteTokens"].as_u64();
-    let tokens = crate::store::TokenUsage {
+    let tokens = store::TokenUsage {
         input_tokens: Some(
             usage["inputTokens"]
                 .as_u64()?

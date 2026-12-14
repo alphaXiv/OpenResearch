@@ -1,6 +1,6 @@
 use super::*;
 use crate::local::agent_profiles::present;
-use crate::store::{ComputeDefault, SlurmDefaults};
+use store::{ComputeDefault, SlurmDefaults};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]

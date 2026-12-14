@@ -845,16 +845,16 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     Ok(())
 }
 
-fn result_usage(result: &Value, is_error: bool) -> Option<crate::store::TokenUsage> {
+fn result_usage(result: &Value, is_error: bool) -> Option<store::TokenUsage> {
     result
         .get("usage")
         .map(cursor_native_usage)
-        .or_else(|| (!is_error).then(crate::store::TokenUsage::default))
+        .or_else(|| (!is_error).then(store::TokenUsage::default))
 }
 
-fn cursor_native_usage(usage: &Value) -> crate::store::TokenUsage {
+fn cursor_native_usage(usage: &Value) -> store::TokenUsage {
     let field = |key| usage.get(key).and_then(Value::as_u64);
-    crate::store::TokenUsage {
+    store::TokenUsage {
         input_tokens: field("inputTokens")
             .and_then(|input| input.checked_add(field("cacheReadTokens")?))
             .and_then(|input| input.checked_add(field("cacheWriteTokens")?)),
@@ -891,7 +891,7 @@ fn apply_event(ctx: &mut TurnCtx, state: &mut TurnState, event: &Value) -> bool 
             &format!("cursor-result-{}", ctx.attempt_count_for_usage()),
             state.init_model.as_deref(),
             None,
-            crate::store::TokenUsage::default(),
+            store::TokenUsage::default(),
             None,
         );
     }

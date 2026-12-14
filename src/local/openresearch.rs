@@ -1,7 +1,7 @@
 use crate::client::list_orgs;
 use crate::jobs::openresearch;
 use crate::local::ssh_identity;
-use crate::store::LaunchSpec;
+use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub async fn launch_spec(args: &crate::ExpRunArgs) -> Result<LaunchSpec> {

@@ -40,8 +40,8 @@ pub struct ProjectTracker {
 }
 
 pub fn project_for(
-    store: &crate::store::Store,
-    project: super::model::LocalProject,
+    store: &store::Store,
+    project: store::LocalProject,
 ) -> system::error::Result<ProjectTracker> {
     let variables = store.project_env(&project.id)?;
     let hf_token = variables
@@ -915,7 +915,7 @@ async fn start_local() -> Result<(LocalChild, String), String> {
 }
 
 pub(crate) fn launch_warnings(
-    store: &crate::store::Store,
+    store: &store::Store,
     project_id: &str,
     backend: &str,
 ) -> system::error::Result<Vec<String>> {

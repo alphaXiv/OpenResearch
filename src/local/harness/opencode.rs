@@ -651,7 +651,7 @@ fn snapshot_config() -> (Value, bool) {
 }
 
 pub(crate) fn free_models_offered() -> bool {
-    crate::store::Store::open()
+    store::Store::open()
         .and_then(|store| store.ui_state())
         .map_or(true, |state| state.opencode_free_models)
 }
@@ -912,12 +912,12 @@ async fn run_turn(ctx: &mut TurnCtx) -> Result<()> {
     v2::run_turn(ctx, store, binary, database).await
 }
 
-fn opencode_native_usage(tokens: &Value) -> crate::store::TokenUsage {
+fn opencode_native_usage(tokens: &Value) -> store::TokenUsage {
     let field = |name| tokens.get(name).and_then(Value::as_u64);
     let cache_read_tokens = tokens.pointer("/cache/read").and_then(Value::as_u64);
     let cache_write_tokens = tokens.pointer("/cache/write").and_then(Value::as_u64);
     let reasoning_tokens = field("reasoning");
-    crate::store::TokenUsage {
+    store::TokenUsage {
         input_tokens: field("input").and_then(|input| {
             input
                 .checked_add(cache_read_tokens?)
@@ -930,11 +930,11 @@ fn opencode_native_usage(tokens: &Value) -> crate::store::TokenUsage {
     }
 }
 
-fn opencode_cost(value: &Value) -> Option<crate::store::Cost> {
+fn opencode_cost(value: &Value) -> Option<store::Cost> {
     value
         .get("cost")
         .and_then(Value::as_f64)
-        .and_then(|dollars| crate::store::Cost::of(dollars, "USD"))
+        .and_then(|dollars| store::Cost::of(dollars, "USD"))
 }
 
 fn opencode_used_tokens(tokens: Option<&Value>) -> Option<u64> {

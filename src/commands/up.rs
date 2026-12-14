@@ -26,13 +26,14 @@ use crate::commands::up_remote::{self, RemoteSessionStatus};
 use crate::local;
 use crate::local::chat::ChatHost;
 use crate::local::opencode::AgentHost;
-use crate::store::{
+use crate::local::overleaf::LinkedProject;
+use crate::updates;
+use crate::workspace_state::{GlobalWorkspaceState, ProjectWorkspace, WorkspaceState};
+use crate::{browser, UpArgs};
+use store::{
     is_terminal_status, SshHostTest, Store, StoredAgentSelection, StoredChatSession, StoredRun,
     UiStateChanges,
 };
-use crate::updates;
-use crate::workspace_state::{GlobalWorkspaceState, WorkspaceState};
-use crate::{browser, UpArgs};
 use system::error::{anyhow, Context as _, Result};
 use system::now_ms;
 
@@ -93,7 +94,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
     let persistent_host = args.remote_host;
     let data_dir = crate::commands::remote_host::canonical_data_dir()?;
     let dashboard_lock = DashboardLock::acquire(&data_dir)?;
-    let _store_owner = crate::store::claim_owner();
+    let _store_owner = store::claim_owner();
     if persistent_host {
         if let Err(error) = crate::alphaxiv::forget_forwarded() {
             eprintln!("orx up: could not forget the alphaXiv sign-in forwarded to the previous host: {error}");
@@ -258,7 +259,7 @@ pub async fn run(args: UpArgs) -> Result<()> {
         let gate = state.data_dir_gate.clone();
         tokio::spawn(async move {
             let interval =
-                system::config::paced(crate::store::CHAT_TURN_LEASE_TTL + Duration::from_secs(1));
+                system::config::paced(store::CHAT_TURN_LEASE_TTL + Duration::from_secs(1));
             loop {
                 tokio::time::sleep(interval).await;
                 if moving.load(std::sync::atomic::Ordering::SeqCst) {
@@ -1778,7 +1779,7 @@ impl From<system::error::Error> for ApiError {
             Ok(error) => return error,
             Err(err) => err,
         };
-        if crate::store::is_db_locked(&err) {
+        if store::is_db_locked(&err) {
             return Self(StatusCode::SERVICE_UNAVAILABLE, DB_BUSY.into());
         }
         if err.is::<local::resolve::NotFound>() {
@@ -1853,7 +1854,7 @@ impl ApiRun {
         Ok(Self {
             run: crate::plane::Run::new(store, run)?,
             project_id: run.project_id.clone(),
-            backend: crate::store::public_backend(&run.backend_json, launch.as_ref()),
+            backend: store::public_backend(&run.backend_json, launch.as_ref()),
             command: Some(run.command.clone()).filter(|c| !c.is_empty()),
             lost_reason: run
                 .result_markdown
@@ -2342,11 +2343,11 @@ async fn delete_latex_template(Query(q): Query<DeleteByNameQ>) -> ApiResult {
     Ok(Json(json!({ "ok": true })))
 }
 
-fn project_json(p: &local::model::LocalProject) -> Value {
+fn project_json(p: &store::LocalProject) -> Value {
     project_json_with_artifacts_dir(p, local::files::files_dir_display(p))
 }
 
-fn project_json_with_artifacts_dir(p: &local::model::LocalProject, artifacts_dir: String) -> Value {
+fn project_json_with_artifacts_dir(p: &store::LocalProject, artifacts_dir: String) -> Value {
     let mut v = serde_json::to_value(p).expect("LocalProject serializes");
     if let Value::Object(map) = &mut v {
         let dir = Value::String(artifacts_dir);
@@ -2683,10 +2684,7 @@ async fn cancel_chat_project_move(
     Ok(Json(json!({ "ok": true })))
 }
 
-fn project_git_json(
-    project: &local::model::LocalProject,
-    github_status: local::github::Status,
-) -> Value {
+fn project_git_json(project: &store::LocalProject, github_status: local::github::Status) -> Value {
     let path = std::path::Path::new(&project.repo_path);
     let initialized = local::git::is_repository(path);
     let branch = initialized
@@ -2775,7 +2773,7 @@ async fn initialize_project_git(
     .map_err(|error| ApiError::from(anyhow!("git task failed: {error}")))?
 }
 
-fn push_project(project: &local::model::LocalProject) -> Result<()> {
+fn push_project(project: &store::LocalProject) -> Result<()> {
     if !project.github_enabled() {
         return Err(anyhow!(
             "Enable GitHub syncing for this project before pushing."
@@ -2804,10 +2802,10 @@ fn github_push_was_rejected(error: &str) -> bool {
 }
 
 async fn create_independent_project_repository(
-    mut project: local::model::LocalProject,
+    mut project: store::LocalProject,
     chat: &ChatHost,
     organization: Option<&str>,
-) -> Result<local::model::LocalProject> {
+) -> Result<store::LocalProject> {
     let store = Store::open()?;
     let mut legacy = Vec::new();
     for session in store.list_chat_sessions_by_project(&project.id)? {
@@ -2843,10 +2841,10 @@ async fn create_independent_project_repository(
 }
 
 async fn push_project_for_sync(
-    mut project: local::model::LocalProject,
+    mut project: store::LocalProject,
     chat: &ChatHost,
     organization: Option<&str>,
-) -> Result<(local::model::LocalProject, local::github::Status)> {
+) -> Result<(store::LocalProject, local::github::Status)> {
     let github_status = local::github::status().await;
     if !github_status.installed {
         return Err(anyhow!(
@@ -2871,7 +2869,7 @@ async fn push_project_for_sync(
         using_existing_repository = false;
     }
 
-    let push_once = |project: &local::model::LocalProject| {
+    let push_once = |project: &store::LocalProject| {
         let mut project = project.clone();
         project.github_sync_enabled = true;
         tokio::task::spawn_blocking(move || push_project(&project))
@@ -3046,7 +3044,7 @@ async fn share_project(
 }
 
 fn export_shared_project(
-    project: &local::model::LocalProject,
+    project: &store::LocalProject,
     req: ShareProjectReq,
     out: &std::path::Path,
 ) -> Result<local::share::Manifest> {
@@ -4093,7 +4091,7 @@ async fn cancel_run(
         .map_err(bad_request)?,
         None => (
             "Cancel requested through orx up (dashboard or an older orx CLI).".into(),
-            crate::store::StopContext::by(crate::store::StopBy::User),
+            store::StopContext::by(store::StopBy::User),
         ),
     };
     api_v2::cancel_run(&run, &reason, Some(&stop)).await?;
@@ -4113,7 +4111,7 @@ async fn run_logs(Path(id): Path<String>, Query(q): Query<LogsQuery>) -> ApiResu
     let store = Store::open()?;
     let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
     let complete = is_terminal_status(&run.status)
-        && !store.collection_pending(&id, crate::store::CollectionKind::Log)?;
+        && !store.collection_pending(&id, store::CollectionKind::Log)?;
     let snapshot = crate::jobs::ssh::service::logs::read(
         &run.id,
         q.cursor.unwrap_or(0),
@@ -4366,7 +4364,7 @@ const FILE_READ_LIMIT: u64 = 512 * 1024;
 
 fn resolve_checkout_root(
     store: &Store,
-    project: &local::model::LocalProject,
+    project: &store::LocalProject,
     session_id: Option<&str>,
 ) -> std::result::Result<(std::path::PathBuf, &'static str), ApiError> {
     let session_id = session_id.map(str::trim).filter(|s| !s.is_empty());
@@ -5086,7 +5084,7 @@ struct OverleafFileReq {
     retry: bool,
 }
 
-fn overleaf_link_json(link: Option<&crate::store::OverleafLink>) -> Value {
+fn overleaf_link_json(link: Option<&store::OverleafLink>) -> Value {
     let Some(link) = link else {
         return Value::Null;
     };
@@ -5098,7 +5096,7 @@ fn overleaf_link_json(link: Option<&crate::store::OverleafLink>) -> Value {
     })
 }
 
-fn overleaf_state_json(link: Option<&crate::store::OverleafLink>) -> Value {
+fn overleaf_state_json(link: Option<&store::OverleafLink>) -> Value {
     json!({
         "hasToken": local::overleaf::token().is_some(),
         "hasSession": local::overleaf_live::session().is_some(),
@@ -5305,7 +5303,7 @@ async fn link_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>)
         let project = local::overleaf::parse_project(&raw).map_err(bad_request)?;
         local::overleaf::probe(&project, &token).map_err(|e| bad_request(e.to_string()))?;
         let store = Store::open()?;
-        let link = crate::store::OverleafLink {
+        let link = store::OverleafLink {
             overleaf_project_id: project.id,
             host: project.host,
             head: String::new(),
@@ -5368,7 +5366,7 @@ async fn sync_overleaf(Path(id): Path<String>, Json(req): Json<OverleafFileReq>)
         store.set_overleaf_link(
             &id,
             &rel,
-            &crate::store::OverleafLink {
+            &store::OverleafLink {
                 head: outcome.head.clone(),
                 baseline: outcome.baseline.clone(),
                 root,
@@ -5397,10 +5395,7 @@ async fn overleaf_status(Path(id): Path<String>, Query(q): Query<OverleafFileQ>)
     .await
 }
 
-fn linked(
-    id: &str,
-    path: &str,
-) -> std::result::Result<(String, crate::store::OverleafLink), ApiError> {
+fn linked(id: &str, path: &str) -> std::result::Result<(String, store::OverleafLink), ApiError> {
     let token = local::overleaf::token()
         .ok_or_else(|| bad_request("Add an Overleaf Git authentication token first."))?;
     let link = Store::open()?
@@ -7441,7 +7436,7 @@ async fn set_ui_state(
         .run_banner
         .as_deref()
         .map(|level| {
-            crate::store::RunBannerLevel::parse(level)
+            store::RunBannerLevel::parse(level)
                 .ok_or_else(|| bad_request("Choose line or strip for the run banner."))
         })
         .transpose()?;
@@ -7541,7 +7536,7 @@ async fn set_ui_state(
             model_section_order: list(req.model_section_order)?,
             collapsed_model_sections: list(req.collapsed_model_sections)?,
             model_sightings: req.model_sightings,
-            run_banner: run_banner.map(crate::store::RunBannerLevel::as_str),
+            run_banner: run_banner.map(store::RunBannerLevel::as_str),
             run_watching: req.run_watching,
             seen_nudges: list(req.seen_nudges)?,
             status_for_new_chats: req.status_for_new_chats,
@@ -8289,7 +8284,7 @@ fn project_terminal_root(project_id: &str, session_id: Option<&str>) -> Result<s
 
 fn session_checkout_root(
     store: &Store,
-    project: &local::model::LocalProject,
+    project: &store::LocalProject,
     session_id: &str,
 ) -> std::result::Result<std::path::PathBuf, ApiError> {
     match local::git::ensure_session_worktree(store, project, session_id) {
@@ -10183,9 +10178,9 @@ async fn dismiss_shown_run(Path((session_id, run_id)): Path<(String, String)>) -
         }
         local::resolve::resolve_run(&store, &run_id)?;
         match store.dismiss_chat_run(&session_id, &run_id)? {
-            crate::store::RunDismissal::Dismissed => Ok(Json(json!({ "dismissed": true }))),
-            crate::store::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
-            crate::store::RunDismissal::Refused(reason) => {
+            store::RunDismissal::Dismissed => Ok(Json(json!({ "dismissed": true }))),
+            store::RunDismissal::NotAssociated => Err(not_found("run in this chat")),
+            store::RunDismissal::Refused(reason) => {
                 Err(ApiError(StatusCode::CONFLICT, reason.into()))
             }
         }
@@ -10301,7 +10296,7 @@ async fn selected_chat_model(
 
 fn new_chat_settings(
     project_id: String,
-    preferences: crate::store::StoredUiState,
+    preferences: store::StoredUiState,
     catalog: &Value,
 ) -> Result<CreateChatSessionReq> {
     let harnesses = catalog
@@ -10785,7 +10780,7 @@ async fn import_native_chat(
 
 #[derive(Deserialize)]
 struct OpenSideChatReq {
-    agent: Option<crate::store::StoredAgentSelection>,
+    agent: Option<store::StoredAgentSelection>,
 }
 
 async fn open_side_chat(
@@ -10830,7 +10825,7 @@ async fn delete_chat_session(State(state): State<AppState>, Path(id): Path<Strin
         .map(|session| store.get_local_project(&session.project_id))
         .transpose()?
         .flatten()
-        .filter(super::super::local::model::LocalProject::is_unnamed_scratch);
+        .filter(store::LocalProject::is_unnamed_scratch);
     drop(store);
     tokio::spawn(async move {
         chat.delete_session(&id).await?;
@@ -10866,7 +10861,7 @@ async fn delete_chat_session(State(state): State<AppState>, Path(id): Path<Strin
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct UpdateChatSessionReq {
-    agent: Option<crate::store::StoredAgentSelection>,
+    agent: Option<store::StoredAgentSelection>,
     harness: Option<String>,
     #[serde(default, deserialize_with = "present_nullable_string")]
     profile: Option<Option<String>>,
@@ -10972,7 +10967,7 @@ async fn set_chat_configuration(
     ))
 }
 
-fn check_agent(agent: &crate::store::StoredAgentSelection) -> Result<(), ApiError> {
+fn check_agent(agent: &store::StoredAgentSelection) -> Result<(), ApiError> {
     if !local::harness::is_chat_harness(&agent.harness) {
         return Err(bad_request("Choose an available agent"));
     }
@@ -11259,7 +11254,7 @@ struct SendChatReq {
 
 #[derive(Deserialize)]
 struct TakeOverChatReq {
-    agent: crate::store::StoredAgentSelection,
+    agent: store::StoredAgentSelection,
     #[serde(flatten)]
     message: SendChatReq,
 }
@@ -11350,7 +11345,7 @@ async fn submit_chat_message(
     state: AppState,
     id: String,
     req: SendChatReq,
-    agent: Option<crate::store::StoredAgentSelection>,
+    agent: Option<store::StoredAgentSelection>,
 ) -> ApiResult {
     reject_if_stopping(&state)?;
     reject_if_moving(&state)?;
@@ -11710,7 +11705,7 @@ async fn stop_and_archive_chat(State(state): State<AppState>, Path(id): Path<Str
                 api_v2::cancel_run(
                     &run,
                     &reason,
-                    Some(&crate::store::StopContext::by(crate::store::StopBy::User)),
+                    Some(&store::StopContext::by(store::StopBy::User)),
                 )
                 .await
                 .map_err(|error| anyhow!("Could not stop experiment run {}: {error}", run.id))?;

@@ -1,4 +1,4 @@
-use crate::store::LaunchSpec;
+use store::LaunchSpec;
 use system::error::Result;
 
 pub fn launch_spec(args: &crate::ExpRunArgs, command: &str) -> Result<LaunchSpec> {

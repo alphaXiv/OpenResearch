@@ -8,7 +8,7 @@ OpenResearch turns the coding agents a researcher already has (Claude Code, Code
 | `src/local/` | Projects and Git, chats (`chat/`), agent harnesses (`harness/`), skills, papers. |
 | `src/engine/`, `crates/orx-host*` | The run engine in `orx up` and the `orx-host` binary that runs jobs on hosts. |
 | `src/jobs/`, `src/compute.rs` | Backend clients, SSH config sharing, and the SSH service. |
-| `src/store.rs`, `src/store/`, `migrations/` | The SQLite store, its migrations and the Diesel schema generated from them. |
+| `crates/store/` | The SQLite store, its migrations and the Diesel schema generated from them. |
 | `src/client.rs`, `src/config.rs` | The openresearch.sh client, credentials, settings paths. |
 | `src/updates*` | Self-update for the CLI and the desktop apps. |
 | `ui/` | The dashboard: React, TanStack Router and Query, Paraglide messages. |

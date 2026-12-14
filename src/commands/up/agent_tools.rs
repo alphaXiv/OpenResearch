@@ -12,8 +12,8 @@ use crate::local::chat::{
     ORX_MESSAGE_PREFIX,
 };
 use crate::local::model_routes;
-use crate::store::search::SearchRequest;
-use crate::store::{Store, StoredChatSession};
+use store::search::SearchRequest;
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Result};
 
 #[derive(Deserialize)]
@@ -983,13 +983,13 @@ async fn swarm_swap_model(
 
     let available = models(state, None).await?;
     let route = resolve_swarm_agent_route(&available, model_id, optional_text(args, "route"))?;
-    let target = crate::store::SwarmProvider {
+    let target = store::SwarmProvider {
         harness: route.harness.clone(),
         profile: route.profile.clone(),
     };
     let (swarm, member) =
         crate::local::swarm::check_director_swap(&caller.id, member_name, &target)?;
-    let agent = crate::store::StoredAgentSelection {
+    let agent = store::StoredAgentSelection {
         profile: route.profile.clone(),
         harness: route.harness.clone(),
         model: Some(route.model.clone()),

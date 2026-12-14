@@ -10,8 +10,8 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 
 use crate::jobs::BackendDescriptor;
-use crate::local::model::{LocalExperiment, LocalProject};
-use crate::store::{LaunchSpec, Store, StoredRun};
+use store::{LaunchSpec, Store, StoredRun};
+use store::{LocalExperiment, LocalProject};
 use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone)]
@@ -784,7 +784,7 @@ where
         ));
     }
     let artifacts_lock = store.run_artifacts_lock()?;
-    let deadline = std::time::Instant::now() + crate::store::RUN_ARTIFACTS_WAIT;
+    let deadline = std::time::Instant::now() + store::RUN_ARTIFACTS_WAIT;
     let _artifacts_guard = loop {
         match artifacts_lock.try_read() {
             Ok(guard) => break guard,
@@ -792,7 +792,7 @@ where
                 if error.kind() == std::io::ErrorKind::WouldBlock
                     && std::time::Instant::now() < deadline =>
             {
-                tokio::time::sleep(crate::store::RUN_ARTIFACTS_POLL).await;
+                tokio::time::sleep(store::RUN_ARTIFACTS_POLL).await;
             }
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                 return Err(anyhow!("Run artifacts are busy; retry the run submission."))
@@ -850,7 +850,7 @@ where
         if let Some(run) = store
             .list_runs_by_experiment(&experiment.id)?
             .into_iter()
-            .find(|run| !crate::store::is_terminal_status(&run.status))
+            .find(|run| !store::is_terminal_status(&run.status))
         {
             return Err(anyhow!(
                 "Run {} is already in flight for this experiment ({}). Wait for it with \
@@ -895,7 +895,7 @@ where
 }
 
 fn run_attribution(
-    identity: Option<&crate::store::InvocationIdentity>,
+    identity: Option<&store::InvocationIdentity>,
     chat_harness: Option<String>,
     agent_origin: Option<&str>,
 ) -> serde_json::Value {

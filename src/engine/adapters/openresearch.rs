@@ -8,7 +8,7 @@ use orx_host_proto::{LogTarget, Request, Response};
 use super::ssh::Ssh;
 use crate::engine::*;
 use crate::jobs::{ssh, BackendDescriptor};
-use crate::store::StoredRun;
+use store::StoredRun;
 use system::error::{anyhow, Result};
 
 pub type TransportFactory =
@@ -95,7 +95,7 @@ fn box_quote(sandbox: &crate::client::Sandbox) -> Result<Quote> {
         .ok_or_else(|| anyhow!("OpenResearch gave box {} no hourly price", sandbox.id))?;
     Ok(Quote {
         amount_micros: (dollars * 1e6).round() as u64,
-        per: crate::store::Per::Hour,
+        per: store::Per::Hour,
         currency: "USD".into(),
         source: "openresearch.sh".into(),
         quoted_at: system::now_ms(),
@@ -199,11 +199,11 @@ enum Refusal {
 
 fn refusal(
     run: &StoredRun,
-    contact: &crate::store::Contact,
+    contact: &store::Contact,
     host: &crate::engine::transport::HostState,
     now: i64,
 ) -> Option<Refusal> {
-    let crate::store::Contact::NeedsAuth { since, .. } = contact else {
+    let store::Contact::NeedsAuth { since, .. } = contact else {
         return None;
     };
     if host.status != crate::engine::transport::Status::NeedsAuth
@@ -290,7 +290,7 @@ impl OpenResearch {
             let mut bootstrap = self.bootstrap.lock().await;
             if matches!(watched.handle, Handle::OpenResearch { .. })
                 && state.started_at.is_none()
-                && state.contact == crate::store::Contact::Live
+                && state.contact == store::Contact::Live
                 && !remaining.is_zero()
             {
                 if bootstrap.is_none() {
@@ -456,7 +456,7 @@ impl OpenResearch {
     async fn end_rejected_key(
         &self,
         run: &StoredRun,
-        contact: &crate::store::Contact,
+        contact: &store::Contact,
         descriptor: &BackendDescriptor,
     ) -> Result<bool> {
         let Some(target) = descriptor.openresearch_ssh_target() else {
@@ -789,7 +789,7 @@ impl Backend for OpenResearch {
                     run,
                     false,
                     self.engine.clock.wall_ms(),
-                    || self.engine.store().run_patterns(&run.id),
+                    || crate::engine::view::run_patterns(&self.engine.store(), &run.id),
                 );
                 match tokio::time::timeout(Duration::from_secs(3), signals).await {
                     Ok(Ok(_)) => {}
@@ -826,7 +826,7 @@ impl Backend for OpenResearch {
         self.bootstrap.lock().await.take();
         let descriptor = descriptor(&run.handle)?;
         let (_, state) = self.engine.load(&run.id)?;
-        if state.cancel_accepted_at.is_some() && state.contact == crate::store::Contact::Live {
+        if state.cancel_accepted_at.is_some() && state.contact == store::Contact::Live {
             return Ok(());
         }
         let transport = descriptor
@@ -894,7 +894,7 @@ impl Backend for OpenResearch {
         let (stored, state) = self.engine.load(&run.id)?;
         let released = phase_of(&stored)?.is_terminal()
             && state.cancel_accepted_at.is_some()
-            && state.contact == crate::store::Contact::Live;
+            && state.contact == store::Contact::Live;
         if released {
             let gone = "The rental was released before final signal collection finished";
             return Err(super::signals::HostGone(gone.into()).into());
@@ -931,7 +931,7 @@ impl Backend for OpenResearch {
         let (stored, state) = self.engine.load(&run.id)?;
         let released = phase_of(&stored)?.is_terminal()
             && state.cancel_accepted_at.is_some()
-            && state.contact == crate::store::Contact::Live;
+            && state.contact == store::Contact::Live;
         let page = if released {
             Err(anyhow!("Rental released"))
         } else if matches!(run.handle, Handle::OpenResearch { .. }) {

@@ -17,7 +17,7 @@ struct Paths {
 impl Paths {
     fn new(run: &str) -> Self {
         Self {
-            base: crate::store::log_path(&system::data_dir::data_dir(), run),
+            base: store::log_path(&system::data_dir::data_dir(), run),
         }
     }
     fn cursor(&self) -> PathBuf {
@@ -70,7 +70,7 @@ pub(crate) fn read_from(
 ) -> Result<Snapshot> {
     read_at(
         &Paths {
-            base: crate::store::log_path(data_dir, run),
+            base: store::log_path(data_dir, run),
         },
         offset,
         limit,

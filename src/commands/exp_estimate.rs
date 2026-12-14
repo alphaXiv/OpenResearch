@@ -4,7 +4,7 @@ use std::time::Duration;
 use crate::client::SandboxTarget;
 use crate::engine::{estimate, monitor, view};
 use crate::local::spend::cost;
-use crate::store::{Per, Quote, Store};
+use store::{Per, Quote, Store};
 use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
@@ -93,7 +93,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
                     None
                 }
             };
-            let ran = crate::store::public_backend(&run.backend_json, launch.as_ref());
+            let ran = store::public_backend(&run.backend_json, launch.as_ref());
             let gpu = launch.as_ref().and_then(|launch| launch.options["gpu"].as_str());
             let ran_on = match ran["kind"].as_str() {
                 Some(kind) => flags(

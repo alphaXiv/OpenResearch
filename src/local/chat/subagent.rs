@@ -5,7 +5,7 @@ use serde_json::Value;
 
 use super::{WirePart, WireToolState};
 use crate::local::native_store;
-use crate::store::StoredChatSession;
+use store::StoredChatSession;
 use system::error::Result;
 
 pub fn snapshot(session: &StoredChatSession, spawn: &WirePart) -> Result<Option<WirePart>> {

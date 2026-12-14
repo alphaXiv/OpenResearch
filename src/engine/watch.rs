@@ -13,7 +13,7 @@ use super::{lock, ByteRange, LogPage, Phase};
 use crate::local::harness::{
     sign_in_revision, OneShot, OneShotAuthError, OneShotQuality, OneShotUsage,
 };
-use crate::store::{
+use store::{
     LookResult, Store, StoredChatSession, StoredRun, StoredUiState, WatchCount, WatchLook,
     WatchLookRun,
 };
@@ -520,7 +520,7 @@ impl Now {
     }
 
     fn live(&self) -> bool {
-        !crate::store::is_terminal_status(&self.run.status)
+        !store::is_terminal_status(&self.run.status)
     }
 
     fn answered(&self) -> Option<&(WatchLook, WatchLookRun)> {
@@ -664,7 +664,7 @@ async fn instrumentation(
     run: &Now,
     now: i64,
 ) -> Result<Option<Instrumentation>> {
-    let ended = crate::store::is_terminal_status(&run.run.status);
+    let ended = store::is_terminal_status(&run.run.status);
     if !ended && (run.run.status != "running" || run.body["availability"]["state"] != "live") {
         return Ok(None);
     }
@@ -962,7 +962,7 @@ async fn pass(state: &mut State) -> Result<()> {
             if never_started(&store, &run)? {
                 continue;
             }
-            let live = !crate::store::is_terminal_status(&run.status);
+            let live = !store::is_terminal_status(&run.status);
             let found = owner(&store, &run)?;
             for id in store.run_followers(&run.id)? {
                 if let Some(chat) = store
@@ -1860,7 +1860,7 @@ fn due(store: &Store, state: &State, owned: &Owned, now: i64) -> Result<Vec<Plan
     for (run, _) in owned.runs.iter().filter(|(run, _)| !run.live()) {
         let ended_at = run.run.ended_at.unwrap_or(run.run.updated_at);
         let collected = now - ended_at >= paced_ms(TERMINAL_WAIT_S)
-            || !store.collection_pending(&run.run.id, crate::store::CollectionKind::Log)?;
+            || !store.collection_pending(&run.run.id, store::CollectionKind::Log)?;
         let rested = failed_at(run).is_none_or(|at| now - at >= gaps(&run.settings).0);
         if collected && rested {
             ended.push((ended_at, run));
@@ -2872,7 +2872,7 @@ async fn take(id: i64) -> Result<()> {
         id,
         state,
         now,
-        usage.as_ref(),
+        usage.as_ref().map(serde_json::to_value).transpose()?,
         error.as_deref(),
         summary
             .as_ref()
@@ -3149,7 +3149,7 @@ fn read_facts(
             .map(|(_, name)| name.clone().unwrap_or_default())
             .collect();
         let share = (others.len() + 1) as f64;
-        if let Some(usage) = &look.usage {
+        if let Some(usage) = look.usage::<OneShotUsage>() {
             tokens += ((usage.input_tokens + usage.output_tokens) as f64 / share) as u64;
             if let Some(cost) = usage.cost_usd {
                 spent = Some(spent.unwrap_or(0.0) + cost / share);

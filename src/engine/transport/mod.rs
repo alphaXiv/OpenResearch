@@ -7,7 +7,6 @@ pub(crate) use ssh::read_stderr;
 
 use anyhow::{anyhow, bail, Result};
 use orx_host_proto::{Message, Request, Response};
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,8 +16,10 @@ use std::time::Duration;
 use crate::engine::clock::{Clock, JumpDetector};
 use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::store::Store;
 pub use askpass::Prompt;
+pub(crate) use store::AuthState;
+use store::Store;
+pub use store::{HostClass, HostState, Status};
 
 fn deadline() -> Duration {
     system::config::paced(Duration::from_secs(35))
@@ -68,56 +69,6 @@ pub(crate) fn key_refused(cause: &str) -> bool {
         .starts_with("permission denied (publickey")
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum HostClass {
-    Key,
-    Interactive,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Status {
-    Idle,
-    Connecting,
-    Live,
-    Backoff,
-    NeedsAuth,
-}
-
-impl Status {
-    pub fn severity(&self) -> u8 {
-        match self {
-            Status::Idle => 0,
-            Status::Live => 1,
-            Status::Connecting => 2,
-            Status::Backoff => 3,
-            Status::NeedsAuth => 4,
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HostState {
-    pub status: Status,
-    pub failures: usize,
-    pub next_retry_ms: Option<i64>,
-    pub since_ms: i64,
-    pub last_live_ms: Option<i64>,
-    pub cause: Option<String>,
-}
-
-impl Default for HostState {
-    fn default() -> Self {
-        Self {
-            status: Status::Idle,
-            failures: 0,
-            next_retry_ms: None,
-            since_ms: 0,
-            last_live_ms: None,
-            cause: None,
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct Unavailable {
     pub state: HostState,
@@ -152,13 +103,6 @@ pub struct Config {
     pub sharing_home: Option<PathBuf>,
     pub binary_dir: Option<PathBuf>,
     pub askpass_executable: PathBuf,
-}
-
-#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct AuthState {
-    pub blocked: Option<(i64, String)>,
-    pub class: Option<HostClass>,
-    pub route: Option<String>,
 }
 
 pub(crate) struct Auth {

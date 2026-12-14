@@ -22,11 +22,11 @@ use super::{
 };
 use crate::commands::up::api_v2::{Commands, KeptRange};
 use crate::jobs::ssh::SshTarget;
-use crate::store::{
+use orx_host_proto::LogInfo;
+use store::{
     CollectionKind, LaunchSpec, RunNotice, Store, StoredRun, SubmittingRun,
     INCOMPLETE_SIGNAL_NOTICE,
 };
-use orx_host_proto::LogInfo;
 use system::error::{anyhow, bail, Result};
 
 const DEFAULT_ROOT: &str = "~/.orx/engine";
@@ -440,8 +440,7 @@ impl Runtime {
             };
             #[cfg(windows)]
             {
-                local_unfinished |=
-                    key == Key::Local && !crate::store::is_terminal_status(&run.status);
+                local_unfinished |= key == Key::Local && !store::is_terminal_status(&run.status);
             }
             match handle_of(&run) {
                 Some(handle) => watch
@@ -748,7 +747,7 @@ impl Runtime {
                 run,
                 false,
                 self.engine.clock.wall_ms(),
-                || self.store()?.run_patterns(&run.id),
+                || super::view::run_patterns(&*self.store()?, &run.id),
             );
             let collected = if remaining.is_zero() {
                 None
@@ -899,7 +898,10 @@ impl Runtime {
                     store.finish_collection(run_id, kind)?;
                 }
                 if store.signal_refold_ready(run_id)? {
-                    store.finish_signal_refold(run_id, &store.run_patterns(run_id)?)?;
+                    let config = super::view::run_patterns(&store, run_id)?;
+                    store.finish_signal_refold(run_id, |store| {
+                        Ok(super::view::run_patterns(store, run_id)? == config)
+                    })?;
                 }
                 return Ok(());
             };
@@ -917,7 +919,7 @@ impl Runtime {
                     return Ok(());
                 }
                 let (_, state) = self.engine.load(run_id)?;
-                if state.contact != crate::store::Contact::Live {
+                if state.contact != store::Contact::Live {
                     return Ok(());
                 }
                 if !self.engine.deliver_notify(backend.as_ref(), run_id).await? {
@@ -1012,7 +1014,7 @@ impl Runtime {
             id: row.id.clone(),
             handle,
         };
-        let desired = || self.store()?.run_patterns(&run.id);
+        let desired = || super::view::run_patterns(&*self.store()?, &run.id);
         let config = desired()?;
         let pass = async {
             if crate::commands::up::api_v2::kept_log(&self.data_dir, &run.id)?
@@ -1049,7 +1051,7 @@ impl Runtime {
                 let notify = {
                     let store = self.store()?;
                     let tx = store.begin_immediate()?;
-                    if store.run_patterns(&run.id)? != config {
+                    if super::view::run_patterns(&store, &run.id)? != config {
                         return Ok(());
                     }
                     let notify =
@@ -1074,7 +1076,9 @@ impl Runtime {
         if let Some(reason) = reason {
             availability(&self.data_dir, &run.id, REFOLD_FAILED, Some(&reason))?;
         }
-        self.store()?.finish_signal_refold(&run.id, &config)?;
+        self.store()?.finish_signal_refold(&run.id, |store| {
+            Ok(super::view::run_patterns(store, &run.id)? == config)
+        })?;
         self.collect_now.notify_one();
         Ok(())
     }
@@ -1100,7 +1104,7 @@ impl Runtime {
                 &kept,
             );
             let before = self.signal_progress(&run.id);
-            let desired = || self.store()?.run_patterns(&run.id);
+            let desired = || super::view::run_patterns(&*self.store()?, &run.id);
             let read = match next {
                 SignalNext::AskHost => {
                     super::adapters::signals::collect(
@@ -1542,7 +1546,7 @@ impl Commands for Runtime {
                 id: &submission.run_id,
                 experiment_id: &submission.experiment.id,
                 project_id: &submission.experiment.project_id,
-                metadata: &metadata,
+                backend_json: super::handle::backend_json(&submission.run_id, None, &metadata)?,
                 command: &submission.command,
                 created_at: system::now_ms(),
                 commit_sha: Some(&submission.source.revision),
@@ -1585,7 +1589,7 @@ impl Commands for Runtime {
         &self,
         run: &StoredRun,
         reason: &str,
-        stop: Option<&crate::store::StopContext>,
+        stop: Option<&store::StopContext>,
     ) -> Result<()> {
         match self.key(run).and_then(|key| self.backend_for(&key)) {
             Ok(backend) => {

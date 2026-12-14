@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::jobs::modal;
 use crate::local::usage::{AgentSpend, BackendSpend, ChatCompute, PlanUsage, UsageReport};
-use crate::store::{BilledRun, Cost, Store};
+use store::{BilledRun, Cost, Store};
 use system::error::Result;
 
 pub(crate) const BILLED: [&str; 3] = ["openresearch_job", "hf_job", "modal_job"];
@@ -232,7 +232,7 @@ pub(crate) async fn keep_modal_bills(data_dir: std::path::PathBuf) {
     }
 }
 
-pub(crate) fn cost(quote: &crate::store::Quote, millis: i64) -> u64 {
+pub(crate) fn cost(quote: &store::Quote, millis: i64) -> u64 {
     let micros = u128::from(quote.amount_micros) * millis.max(0) as u128;
     let per = u128::from(quote.per.millis());
     ((micros + per / 2) / per) as u64

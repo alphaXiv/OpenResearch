@@ -2865,7 +2865,6 @@ dependencies = [
  "cbc",
  "clap",
  "diesel",
- "diesel_migrations",
  "dirs 5.0.1",
  "embed-resource",
  "fd-lock",
@@ -2908,6 +2907,7 @@ dependencies = [
  "sha1",
  "sha2",
  "shell-words",
+ "store",
  "system",
  "tao",
  "tar",
@@ -4211,6 +4211,20 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "store"
+version = "0.2.32"
+dependencies = [
+ "diesel",
+ "diesel_migrations",
+ "fd-lock",
+ "orx-host-proto",
+ "serde",
+ "serde_json",
+ "system",
+ "uuid",
+]
 
 [[package]]
 name = "string_cache"

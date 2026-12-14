@@ -7,7 +7,7 @@ use super::{
     ChatHost, OrxDisplay, OrxKind, OrxSource, PromptAnswer, TurnOverrides, WirePrompt,
     ORX_MESSAGE_PREFIX,
 };
-use crate::store::StoredChatSession;
+use store::StoredChatSession;
 use system::error::{anyhow, bail, Context, Result};
 
 pub fn path() -> PathBuf {

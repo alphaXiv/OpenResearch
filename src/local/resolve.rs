@@ -1,5 +1,5 @@
-use crate::local::model::{LocalExperiment, LocalProject};
-use crate::store::{Store, StoredRun};
+use store::{LocalExperiment, LocalProject};
+use store::{Store, StoredRun};
 use system::error::Result;
 
 #[derive(Debug)]

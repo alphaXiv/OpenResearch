@@ -1,5 +1,5 @@
 use super::*;
-use crate::store::search::SearchRequest;
+use store::search::SearchRequest;
 
 pub(super) async fn search(Query(request): Query<SearchRequest>) -> ApiResult {
     let query = request.prepare().map_err(bad_request)?;

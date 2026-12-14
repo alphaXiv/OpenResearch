@@ -1152,6 +1152,16 @@ pub(crate) fn stored_patterns(
     })
 }
 
+pub(crate) fn run_patterns(
+    store: &store::Store,
+    run: &str,
+) -> system::error::Result<orx_signals::Config> {
+    match store.run_monitor_settings(run)? {
+        Some((experiment, raw)) => stored_patterns(&experiment, raw.as_ref()),
+        None => Ok(orx_signals::Config::default()),
+    }
+}
+
 pub(crate) fn stored_plan(
     experiment: &str,
     raw: Option<&Value>,
@@ -1432,7 +1442,7 @@ impl Source<'_> {
 const NEWEST_RUNS: usize = 16;
 
 fn seen_on(
-    store: &crate::store::Store,
+    store: &store::Store,
     experiment: &str,
 ) -> system::error::Result<(Seen, Option<String>)> {
     let mut seen = Seen::default();
@@ -1450,14 +1460,11 @@ fn seen_on(
     Ok((seen, newest))
 }
 
-fn experiment_of(
-    store: &crate::store::Store,
-    id: &str,
-) -> Result<crate::local::model::LocalExperiment, Refusal> {
+fn experiment_of(store: &store::Store, id: &str) -> Result<store::LocalExperiment, Refusal> {
     Ok(crate::local::resolve::resolve_experiment(store, id)?)
 }
 
-pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, Refusal> {
+pub(crate) fn described(store: &store::Store, id: &str) -> Result<Value, Refusal> {
     experiment_of(store, id)?;
     let raw = store.experiment_monitor_settings(id)?;
     let mut described = view_of(store, id, raw.as_ref())?;
@@ -1477,7 +1484,7 @@ pub(crate) fn described(store: &crate::store::Store, id: &str) -> Result<Value, 
     Ok(described)
 }
 
-fn view_of(store: &crate::store::Store, id: &str, raw: Option<&Value>) -> Result<Value, Refusal> {
+fn view_of(store: &store::Store, id: &str, raw: Option<&Value>) -> Result<Value, Refusal> {
     let etag = etag(raw);
     if let Some(markup) = stored(raw) {
         let tree = compile(&markup)
@@ -1505,7 +1512,7 @@ fn view_of(store: &crate::store::Store, id: &str, raw: Option<&Value>) -> Result
 }
 
 pub(crate) fn set(
-    store: &crate::store::Store,
+    store: &store::Store,
     id: &str,
     expected: &str,
     markup: Option<&str>,
@@ -1576,7 +1583,7 @@ pub(crate) fn set(
         }
         None => Config::default(),
     };
-    let saved = store.patch_experiment_monitor_settings(id, expected, |raw| {
+    let patch = |raw: Option<&Value>| -> system::error::Result<Value> {
         let mut settings = match raw {
             Some(Value::Object(settings)) => settings.clone(),
             None => Map::new(),
@@ -1623,6 +1630,15 @@ pub(crate) fn set(
             }
         }
         Ok(Value::Object(settings))
+    };
+    let saved = store.patch_experiment_monitor_settings(id, |raw| {
+        if etag(raw) != expected {
+            return Ok(None);
+        }
+        let next = patch(raw)?;
+        let desired = stored_patterns(id, Some(&next))?;
+        let refold = !stored_patterns(id, raw).is_ok_and(|old| old == desired);
+        Ok(Some((next, refold)))
     })?;
     let Some(saved) = saved else {
         return Err(Refusal::Changed(format!(
@@ -1653,7 +1669,7 @@ pub(crate) fn set(
 }
 
 pub(crate) fn check(
-    store: &crate::store::Store,
+    store: &store::Store,
     run: &str,
     markup: Option<&str>,
     folded: Option<&orx_signals::Snapshot>,
@@ -1753,7 +1769,7 @@ pub(crate) fn check(
 }
 
 pub(crate) fn shown(
-    run: &crate::store::StoredRun,
+    run: &store::StoredRun,
     monitor: &Value,
     summary: &Value,
     declared: &[orx_signals::Stage],
@@ -1898,7 +1914,7 @@ pub(crate) fn shown(
         monitor["availability"]["state"]
             .as_str()
             .unwrap_or("unknown"),
-        crate::telemetry::iso8601_utc(monitor["asOf"].as_i64().unwrap_or(run.updated_at))
+        system::iso8601_utc(monitor["asOf"].as_i64().unwrap_or(run.updated_at))
     ));
     if let Some(reason) = monitor["availability"]["reason"].as_str() {
         lines.push(format!("Availability: {reason}"));
@@ -1980,7 +1996,7 @@ pub(crate) fn shown(
             duration("hiMs"),
             eta["at"]
                 .as_i64()
-                .map(crate::telemetry::iso8601_utc)
+                .map(system::iso8601_utc)
                 .unwrap_or_else(|| "unknown".into())
         )
     } else {
@@ -1990,13 +2006,10 @@ pub(crate) fn shown(
         lines.push(format!("Untimed work: {}", eta["untimed"]));
     }
     if let Some(at) = summary["limitEndsAt"].as_i64() {
-        lines.push(format!(
-            "Time limit ends at: {}.",
-            crate::telemetry::iso8601_utc(at)
-        ));
+        lines.push(format!("Time limit ends at: {}.", system::iso8601_utc(at)));
     }
     let empty = Map::new();
-    let terminal = crate::store::is_terminal_status(&run.status);
+    let terminal = store::is_terminal_status(&run.status);
     let comparison = |name: &str, by: Option<&str>| {
         let by = by
             .or_else(|| signals[name]["vs"].as_str())
@@ -2257,7 +2270,7 @@ pub(crate) fn shown(
             .unwrap_or_default();
         if let Some(glob) = block["media"].as_str() {
             let last = block["last"].as_u64().unwrap_or_default() as usize;
-            let active = !crate::store::is_terminal_status(&run.status);
+            let active = !store::is_terminal_status(&run.status);
             let shown =
                 super::media::describe(glob, &monitor["media"][glob], last, active, &run.id);
             lines.push(format!("media{scope} {glob}: {shown}"));

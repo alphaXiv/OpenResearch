@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::{session_json, ChatHost, RecoveryOverrides};
 use crate::local::harness::{failure_cause, FailureCause};
-use crate::store::{Store, UsageLimit};
+use store::{Store, UsageLimit};
 use system::error::{anyhow, Result};
 use system::now_ms;
 

@@ -7,8 +7,8 @@ use serde_json::{json, Value};
 use super::{digest, paced_ms, refresh_catalogs, watching_model, Watching, MIN_GAP_S};
 use crate::local::chat::ChatHost;
 use crate::local::harness::{sign_in_revision, OneShot, OneShotAuthError, OneShotQuality};
-use crate::local::model::LocalExperiment;
-use crate::store::{ChatReport, ReportOutcome, ReportTaken, Store, StoredChatSession};
+use store::LocalExperiment;
+use store::{ChatReport, ReportOutcome, ReportTaken, Store, StoredChatSession};
 use system::error::{anyhow, Result};
 
 const CARD_PX: usize = 430;
@@ -701,7 +701,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
     let (goal, conversation, notices, listed, extra_milestone) = if let Some(swarm) = swarm.as_ref()
     {
         let members = store.list_swarm_members(&swarm.id)?;
-        let member_by_id: HashMap<&str, &crate::store::StoredSwarmMember> =
+        let member_by_id: HashMap<&str, &store::StoredSwarmMember> =
             members.iter().map(|m| (m.id.as_str(), m)).collect();
         let member_sessions: HashSet<&str> =
             members.iter().map(|m| m.session_id.as_str()).collect();
@@ -756,7 +756,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
             .collect();
         let active_count = swarm_runs
             .iter()
-            .filter(|r| !crate::store::is_terminal_status(&r.status))
+            .filter(|r| !store::is_terminal_status(&r.status))
             .count();
         let done_count = swarm_runs.iter().filter(|r| r.status == "done").count();
         swarm_runs.sort_by_key(|a| std::cmp::Reverse(a.updated_at));
@@ -862,7 +862,7 @@ fn inputs(store: &Store, chat: &StoredChatSession, report: &ChatReport) -> Resul
                     .take(MEASURES)
                     .collect();
                 if !measures.is_empty() {
-                    let ended = crate::store::is_terminal_status(&run.status);
+                    let ended = store::is_terminal_status(&run.status);
                     if ended {
                         said["figure"] = json!(true);
                     }

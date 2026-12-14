@@ -2,13 +2,13 @@ use super::adapters::signals::{cached_status, REFOLD_FAILED};
 use super::estimate;
 use super::Phase;
 use crate::local::share::find_secret;
-use crate::store::{Contact, Store, StoredRun};
 use orx_signals::Snapshot;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
+use store::{Contact, Store, StoredRun};
 use system::error::{anyhow, Context, Result};
 
 const STALE_AFTER_MS: i64 = 90_000;
@@ -139,7 +139,7 @@ struct Lifecycle {
     earlier: Option<StoredRun>,
     log_error: Option<String>,
     rules: std::result::Result<Vec<super::rules::Rule>, String>,
-    stop: std::result::Result<Option<crate::store::StopContext>, String>,
+    stop: std::result::Result<Option<store::StopContext>, String>,
     revising: bool,
     watch: Value,
     flags: Vec<Value>,
@@ -151,7 +151,7 @@ impl Lifecycle {
             .engine_run_state(&row.id)?
             .filter(|_| super::is_engine_row(row));
         let launch = state.as_ref().and_then(|state| state.launch.as_ref());
-        let backend = crate::store::public_backend(&row.backend_json, launch);
+        let backend = store::public_backend(&row.backend_json, launch);
         let run = crate::plane::Run::from_store(store, row)?;
         let state_word = run.display_status().into_owned();
         let experiment = store.get_local_experiment(&row.experiment_id)?;
@@ -343,12 +343,10 @@ fn availability(fold: &Fold, life: &Lifecycle, now: i64) -> (&'static str, Optio
 pub(crate) fn terminal_signal_note(store: &Store, run: &str) -> Result<Option<String>> {
     let status = super::adapters::signals::read_availability(store.data_dir(), run)?;
     if let Some(reason) = status.as_ref().and_then(|value| value["reason"].as_str()) {
-        return Ok(Some(crate::store::RunNotice::terminal_signal_details(
-            run, reason,
-        )));
+        return Ok(Some(store::RunNotice::terminal_signal_details(run, reason)));
     }
     Ok(store
-        .collection_pending(run, crate::store::CollectionKind::Signal)?
+        .collection_pending(run, store::CollectionKind::Signal)?
         .then(|| READING_FINAL_LOG.to_owned()))
 }
 
@@ -987,7 +985,7 @@ fn evaluate(
     let parent_ended = life
         .parent
         .as_ref()
-        .is_some_and(|p| crate::store::is_terminal_status(&p.status));
+        .is_some_and(|p| store::is_terminal_status(&p.status));
     let compared = parent.map(|parent| (parent, parent_ended));
     let at_step = versus(&view, snapshot, compared, Compare::Step);
     let at_end = if life.live() {
@@ -1971,11 +1969,7 @@ fn watch(
         None => {
             let mut ids = held.clone();
             ids.extend(store.list_active_runs()?.into_iter().map(|run| run.id));
-            ids.extend(store.pending_collections(
-                crate::store::CollectionKind::Signal,
-                false,
-                1024,
-            )?);
+            ids.extend(store.pending_collections(store::CollectionKind::Signal, false, 1024)?);
             ids.extend(store.pending_flag_review_runs()?);
             ids
         }
@@ -2006,7 +2000,7 @@ fn watch(
             }
         }
         let failed = advanced.is_err();
-        let ended = crate::store::is_terminal_status(&run.status);
+        let ended = store::is_terminal_status(&run.status);
         let agent_work = advanced.as_ref().is_ok_and(|projection| {
             projection.summary["tone"] == "revising"
                 || matches!(
@@ -2121,10 +2115,10 @@ fn check_rules(
     }
     let stop = stop.map(|trip| {
         let stopped = super::rules::stopped(trip);
-        let context = crate::store::StopContext {
+        let context = store::StopContext {
             reason: Some(trip.evidence.clone()),
             rule: Some(trip.rule.json()),
-            ..crate::store::StopContext::by(crate::store::StopBy::Rule)
+            ..store::StopContext::by(store::StopBy::Rule)
         };
         (stopped, context)
     });
@@ -2728,7 +2722,7 @@ fn status_text(life: &Lifecycle, fold: &Fold, watch: &Value, facts: &StatusFacts
 }
 
 fn stop_text(life: &Lifecycle) -> Option<String> {
-    use crate::store::StopBy;
+    use store::StopBy;
     let stop = match &life.stop {
         Ok(stop) => stop.as_ref()?,
         Err(error) => return Some(error.clone()),
@@ -2997,7 +2991,7 @@ pub(crate) fn short(ms: i64) -> String {
 }
 
 pub(crate) fn clock_text(ms: i64) -> String {
-    let iso = crate::telemetry::iso8601_utc(ms);
+    let iso = system::iso8601_utc(ms);
     format!("{} UTC", &iso[11..16])
 }
 
@@ -3141,7 +3135,7 @@ fn signal_notes(
             if let Some(at) = availability["retryAt"].as_i64() {
                 notes.push(format!(
                     "Reading the saved log again at {}.",
-                    crate::telemetry::iso8601_utc(at)
+                    system::iso8601_utc(at)
                 ));
             }
         } else {
@@ -3155,7 +3149,7 @@ fn signal_notes(
                 _ => match availability["retryAt"].as_i64() {
                     Some(at) => format!(
                         "Final signal collection is retrying; next attempt at {}.",
-                        crate::telemetry::iso8601_utc(at)
+                        system::iso8601_utc(at)
                     ),
                     None => "Signal collection is delayed; orx keeps retrying.".to_owned(),
                 },
@@ -3173,7 +3167,7 @@ fn signal_notes(
     if let Some(collected) = availability["lastCollectedAt"].as_i64() {
         notes.push(format!(
             "Last collected at {}.",
-            crate::telemetry::iso8601_utc(collected)
+            system::iso8601_utc(collected)
         ));
     }
     let Some(snapshot) = snapshot else {
@@ -3181,7 +3175,7 @@ fn signal_notes(
     };
     notes.push(format!(
         "Data as of {}.",
-        crate::telemetry::iso8601_utc(snapshot.updated_at)
+        system::iso8601_utc(snapshot.updated_at)
     ));
     let settled = (availability["state"] == "incomplete")
         .then_some("collection_incomplete")

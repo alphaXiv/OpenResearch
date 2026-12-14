@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use super::bus::RunEvent;
 use super::{handle_of, phase_of, Backend, ByteRange, Engine, LogFile, LogPage, WatchedRun};
-use crate::store::{NotifyCursor, StopBy, Store, StoredRun, NOTIFY};
+use store::{NotifyCursor, StopBy, Store, StoredRun, NOTIFY};
 use system::error::{anyhow, Result};
 use system::now_ms;
 

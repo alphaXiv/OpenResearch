@@ -84,7 +84,7 @@ fn legacy_session_worktree_path(owner: &str, repo: &str, session_id: &str) -> Pa
 }
 
 pub fn migrate_legacy_project_worktrees(
-    project: &crate::local::model::LocalProject,
+    project: &store::LocalProject,
     session_ids: &[String],
 ) -> Result<()> {
     if !project.has_github_repository() {
@@ -120,15 +120,15 @@ pub fn migrate_legacy_project_worktrees(
 }
 
 pub fn existing_session_worktree_path(
-    store: &crate::store::Store,
-    project: &crate::local::model::LocalProject,
+    store: &store::Store,
+    project: &store::LocalProject,
     session_id: &str,
 ) -> Result<PathBuf> {
     let owner = store.chat_worktree_owner(session_id)?;
     Ok(owner_worktree_path(project, &owner))
 }
 
-fn owner_worktree_path(project: &crate::local::model::LocalProject, session_id: &str) -> PathBuf {
+fn owner_worktree_path(project: &store::LocalProject, session_id: &str) -> PathBuf {
     let current = session_worktree_path(&project.id, session_id);
     if current.exists() || !project.has_github_repository() {
         return current;
@@ -1214,8 +1214,8 @@ pub(crate) fn restore_local_repository(
 }
 
 pub fn ensure_session_worktree(
-    store: &crate::store::Store,
-    project: &crate::local::model::LocalProject,
+    store: &store::Store,
+    project: &store::LocalProject,
     session_id: &str,
 ) -> Result<PathBuf> {
     let repo_path = Path::new(&project.repo_path);
@@ -1398,7 +1398,7 @@ fn lost_worktree_head(repo: &Path, dir: &Path) -> Option<String> {
     })
 }
 
-pub fn remove_session_worktree(project: &crate::local::model::LocalProject, session_id: &str) {
+pub fn remove_session_worktree(project: &store::LocalProject, session_id: &str) {
     let repo_path = Path::new(&project.repo_path);
     let dir = owner_worktree_path(project, session_id);
     remove_session_worktree_at(repo_path, &dir);

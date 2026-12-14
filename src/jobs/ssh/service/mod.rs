@@ -68,7 +68,7 @@ pub(crate) struct ActiveRuns {
     runs: Vec<Value>,
 }
 
-pub(crate) fn active_runs(store: &crate::store::Store) -> Result<ActiveRuns> {
+pub(crate) fn active_runs(store: &store::Store) -> Result<ActiveRuns> {
     Ok(ActiveRuns {
         count: store.count_active_runs()?,
         runs: Vec::new(),

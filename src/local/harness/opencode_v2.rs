@@ -145,7 +145,7 @@ pub(super) async fn run_turn(
         id.clone()
     } else {
         let directory = crate::local::git::existing_session_worktree_path(
-            &crate::store::Store::open()?,
+            &store::Store::open()?,
             &ctx.project,
             &ctx.session_id,
         )?;
@@ -1136,9 +1136,7 @@ async fn prompts(
         }
         let approved = opencode_auto_approve(ctx.permission_mode)
             || (ctx.permission_mode == Some(PermissionMode::Auto) && {
-                let configured = crate::store::Store::open()?
-                    .ui_state()?
-                    .opencode_review_model;
+                let configured = store::Store::open()?.ui_state()?.opencode_review_model;
                 let chat = ctx.model.as_deref();
                 let local = match (&configured, chat) {
                     (Some(_), Some(chat)) => !serves_remotely(endpoint, chat).await,
@@ -1345,7 +1343,7 @@ pub(super) async fn reply(
         .as_array()
         .ok_or_else(|| anyhow!("OpenCode V2 form has no fields"))?;
     let mut values = serde_json::Map::new();
-    let messages = crate::store::Store::open()?.list_chat_messages(&ctx.session_id)?;
+    let messages = store::Store::open()?.list_chat_messages(&ctx.session_id)?;
     for message in messages {
         let parts = Vec::<WirePart>::deserialize(&message.parts_json)?;
         saved_form_answers(&form_id, fields, &parts, &mut values)?;

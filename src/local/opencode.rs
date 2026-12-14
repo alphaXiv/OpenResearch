@@ -10,9 +10,8 @@ use crate::keep::KeptHandle;
 
 use crate::local::git;
 use crate::local::harness::PermissionMode;
-use crate::local::model::LocalProject;
 use crate::local::native_store::{self, NativeStore};
-use crate::store;
+use store::LocalProject;
 use system::error::{anyhow, Context, Result};
 
 #[path = "opencode_runtime.rs"]
@@ -281,7 +280,7 @@ pub(super) fn playbook_md(project: &LocalProject, state: &ProjectState) -> Strin
     )
 }
 
-fn append_director_playbook(playbook: String, swarm: &crate::store::StoredSwarm) -> String {
+fn append_director_playbook(playbook: String, swarm: &store::StoredSwarm) -> String {
     let mut facts = vec![
         format!(
             "- Swarm: **{}** (`{}` · status: `{}`)",
@@ -356,7 +355,7 @@ pub fn ensure_playbook(
     session_id: &str,
     session_skills_dir: Option<&str>,
 ) -> Result<(PathBuf, PathBuf)> {
-    let store = crate::store::Store::open()?;
+    let store = store::Store::open()?;
     let workdir = git::ensure_session_worktree(&store, project, session_id)?;
     let playbook = workdir.join(PLAYBOOK_REL);
     if let Some(parent) = playbook.parent() {
@@ -617,7 +616,7 @@ fn prepare_chat_env(
 ) -> Result<()> {
     use crate::local::harness::{effective_permission_id, permission_mode_for};
     crate::local::local_models::prepare_generation_env(cmd, model)?;
-    let stored = crate::store::Store::open()?
+    let stored = store::Store::open()?
         .get_chat_session(session_id)?
         .and_then(|session| session.permission_mode);
     let mode = effective_permission_id("opencode", stored.as_deref())

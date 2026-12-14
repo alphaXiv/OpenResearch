@@ -8,7 +8,7 @@ use axum::response::{IntoResponse, Response};
 
 use super::{bad_request, blocking_api, ApiError};
 use crate::local::resolve::CURRENT_PROJECT;
-use crate::store::Store;
+use store::Store;
 use system::error::{anyhow, Result};
 
 pub(crate) const VERSION_HEADER: &str = "x-orx-version";

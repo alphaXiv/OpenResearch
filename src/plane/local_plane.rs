@@ -274,7 +274,7 @@ impl ApiClient {
                     let original = original_in_flight.get_or_insert_with(|| {
                         rows.iter()
                             .filter(|run| {
-                                !crate::store::is_terminal_status(
+                                !store::is_terminal_status(
                                     run["status"].as_str().unwrap_or_default(),
                                 )
                             })
@@ -287,7 +287,7 @@ impl ApiClient {
                         }
                         if let Some(run) = rows.iter().find(|run| {
                             run["id"].as_str().is_some_and(|id| original.contains(id))
-                                && crate::store::is_terminal_status(
+                                && store::is_terminal_status(
                                     run["status"].as_str().unwrap_or_default(),
                                 )
                         }) {
@@ -310,7 +310,7 @@ impl ApiClient {
                     return Ok(());
                 }
                 let run: Run = serde_json::from_value(value)?;
-                if crate::store::is_terminal_status(&run.status) {
+                if store::is_terminal_status(&run.status) {
                     println!("{} {}", run.id, run.display_status());
                     if let Some(detail) = run.contact_detail() {
                         eprintln!("{detail}");
@@ -505,9 +505,8 @@ impl ApiClient {
             }
             match events.next().await {
                 Some(Ok(event)) => {
-                    finished = crate::store::is_terminal_status(
-                        event["status"].as_str().unwrap_or_default(),
-                    )
+                    finished =
+                        store::is_terminal_status(event["status"].as_str().unwrap_or_default())
                 }
                 Some(Err(error))
                     if !error.chain().any(|cause| {

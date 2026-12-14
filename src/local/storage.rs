@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::store::Store;
+use store::Store;
 use system::error::{anyhow, Context, Result};
 
 use super::git;
@@ -29,7 +29,7 @@ pub async fn prepare() -> Result<()> {
         let _guard = lock.try_write().map_err(|_| {
             anyhow!("Repository storage needs to move. Close other OpenResearch processes and retry; no live files were moved.")
         })?;
-        let _owner = crate::store::claim_owner();
+        let _owner = store::claim_owner();
         migrate(&source, &target, false)
     })
     .await
@@ -285,7 +285,7 @@ fn scan(
     let mut repos = BTreeSet::new();
     repositories(&data.join("repos"), &mut repos)?;
     repositories(&data.join("worktrees"), &mut repos)?;
-    let database = [crate::store::STORE_FILE, crate::store::LEGACY_STORE_FILE]
+    let database = [store::STORE_FILE, store::LEGACY_STORE_FILE]
         .map(|name| data.join(name))
         .into_iter()
         .find(|path| path.exists());
@@ -303,12 +303,14 @@ fn scan(
         let mut projects = connection
             .prepare("SELECT repo_path FROM local_projects")
             .map_err(|error| {
-                crate::store::not_a_database(&database, &error.to_string()).unwrap_or_else(|| {
-                    anyhow!(error).context(format!(
-                        "Could not read project folders from {}",
-                        database.display()
-                    ))
-                })
+                crate::store_import::not_a_database(&database, &error.to_string()).unwrap_or_else(
+                    || {
+                        anyhow!(error).context(format!(
+                            "Could not read project folders from {}",
+                            database.display()
+                        ))
+                    },
+                )
             })?;
         for path in projects.query_map([], |row| row.get::<_, String>(0))? {
             let path = path?;

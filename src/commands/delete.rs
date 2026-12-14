@@ -64,7 +64,7 @@ pub async fn run(args: DeleteArgs) -> Result<()> {
     }
 
     for database in &targets.databases {
-        crate::store::remove_with_sidecars(database)?;
+        crate::store_import::remove_with_sidecars(database)?;
         println!("✓ Deleted {} and its SQLite sidecars.", database.display());
     }
     if let Some(executable) = &targets.executable {
@@ -233,8 +233,8 @@ impl DeleteTargets {
         Ok(Self {
             databases: if delete_database {
                 let dir = system::data_dir::data_dir();
-                let legacy = dir.join(crate::store::LEGACY_STORE_FILE);
-                let importing = dir.join(crate::store::IMPORTING_STORE_FILE);
+                let legacy = dir.join(store::LEGACY_STORE_FILE);
+                let importing = dir.join(store::IMPORTING_STORE_FILE);
                 let mut databases = Vec::new();
                 for leftover in [legacy, importing] {
                     if leftover
@@ -244,7 +244,7 @@ impl DeleteTargets {
                         databases.push(leftover);
                     }
                 }
-                databases.push(dir.join(crate::store::STORE_FILE));
+                databases.push(dir.join(store::STORE_FILE));
                 databases
             } else {
                 Vec::new()

@@ -22,7 +22,7 @@ use futures::StreamExt;
 use crate::local::chat::{
     DeliveryState, PromptAnswer, ResumeCtx, SteerMessage, SteerReceiver, TurnCtx, WirePrompt,
 };
-use crate::store::Store;
+use store::Store;
 use system::error::{anyhow, Error, Result};
 
 pub(crate) use claude::{
@@ -672,7 +672,7 @@ pub struct CompactCtx {
     pub session_id: String,
     pub native_session_id: Option<String>,
     pub model: Option<String>,
-    pub project: crate::local::model::LocalProject,
+    pub project: store::LocalProject,
     pub permission_mode: Option<PermissionMode>,
     pub plan_mode: bool,
     pub service_tier: Option<String>,

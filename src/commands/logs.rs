@@ -127,7 +127,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
         return acknowledge().await;
     }
 
-    let log_path = crate::store::log_path(&system::data_dir::data_dir(), &run.id);
+    let log_path = store::log_path(&system::data_dir::data_dir(), &run.id);
     let (mut file, path, total) = match crate::jobs::ssh::service::logs::open_current(log_path) {
         Ok(current) => current,
         Err(error)
@@ -135,7 +135,7 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
         {
-            if !crate::store::is_terminal_status(&run.status) {
+            if !store::is_terminal_status(&run.status) {
                 return host_preview(&client, &run.id).await;
             }
             eprintln!("[local file] no log captured yet for this run.");

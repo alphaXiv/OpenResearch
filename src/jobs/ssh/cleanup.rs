@@ -7,10 +7,10 @@ use super::{
 };
 use crate::engine::handle::Handle;
 use crate::jobs::BackendDescriptor;
+use store::SOURCE_IDLE_MINUTES;
 use system::error::{anyhow, Result};
 use system::settings::validate_remote_root;
 
-pub(crate) const SOURCE_IDLE_MINUTES: i64 = 60;
 const HOST_TIMEOUT: Duration = Duration::from_secs(120);
 
 pub(crate) type SourceCache = (Option<String>, bool);

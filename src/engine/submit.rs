@@ -4,7 +4,7 @@ use super::{
     handle_of, phase_of, process, Backend, Engine, Fence, Handle, LaunchError, Phase, Recovery,
     RunIntent,
 };
-use crate::store::{Contact, EngineRunState, SubmissionFence, SubmittingRun};
+use store::{Contact, EngineRunState, SubmissionFence, SubmittingRun};
 use system::error::Result;
 
 fn end_attempt(
@@ -242,7 +242,7 @@ impl Engine {
         backend: &dyn Backend,
         run_id: &str,
         reason: &str,
-        stop: Option<&crate::store::StopContext>,
+        stop: Option<&store::StopContext>,
     ) -> Result<bool> {
         if !self.accept_stop(run_id, |store| {
             store.accept_run_stop(run_id, Some(reason), stop)
@@ -256,7 +256,7 @@ impl Engine {
     pub fn accept_stop(
         &self,
         run_id: &str,
-        accept: impl FnOnce(&crate::store::Store) -> Result<Option<i64>>,
+        accept: impl FnOnce(&store::Store) -> Result<Option<i64>>,
     ) -> Result<bool> {
         if accept(&self.store())?.is_none() {
             return Ok(false);

@@ -8,7 +8,7 @@ use serde::Serialize;
 use system::data_dir::data_dir;
 use system::error::{anyhow, Context as _, Result};
 
-use super::model::LocalProject;
+use store::LocalProject;
 
 const IGNORED: &[&str] = &[".DS_Store", "Thumbs.db"];
 

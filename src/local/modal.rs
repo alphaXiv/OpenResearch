@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::compute::SourceSnapshot;
 use crate::jobs::{huggingface as hf, modal};
-use crate::store::LaunchSpec;
+use store::LaunchSpec;
 use system::error::{anyhow, Result};
 
 pub fn launch_spec(

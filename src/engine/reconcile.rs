@@ -5,8 +5,8 @@ use diesel::prelude::*;
 
 use super::bus::RunEvent;
 use super::{load, phase_of, CancelOutcome, Engine, Handle, Observation, Phase};
-use crate::store::schema::runs;
-use crate::store::{Contact, EngineRunState, StoredRun, ATTENTION, RECOVERED, TERMINAL};
+use store::schema::runs;
+use store::{Contact, EngineRunState, StoredRun, ATTENTION, RECOVERED, TERMINAL};
 use system::error::{anyhow, Result};
 
 const OUTAGE_ATTENTION: Duration = Duration::from_secs(10 * 60);
@@ -232,7 +232,7 @@ fn attention_body(run_id: &str, contact: &Contact) -> String {
     match contact {
         Contact::Unreachable { since, cause } => format!(
             "[orx] Run `{run_id}` has been unreachable since {} ({cause}). Its status is unchanged and orx keeps retrying.",
-            crate::telemetry::iso8601_utc(*since)
+            system::iso8601_utc(*since)
         ),
         Contact::NeedsAuth { cause, .. } => format!(
             "[orx] Run `{run_id}` needs authentication ({cause}). Its status is unchanged."
@@ -452,7 +452,10 @@ impl Engine {
             };
 
             let recorded = match &change.handle {
-                Some((attempt, handle)) => store.record_run_handle(run_id, *attempt, handle)?,
+                Some((attempt, handle)) => store.record_run_handle(run_id, *attempt, |run| {
+                    let metadata = crate::jobs::BackendDescriptor::from_value(&run.backend_json)?;
+                    super::handle::backend_json(run_id, Some(handle), &metadata)
+                })?,
                 None => false,
             };
             let phase = if recorded && old_phase == Phase::Submitting {

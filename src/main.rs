@@ -14,7 +14,8 @@ mod keep;
 #[allow(dead_code)]
 mod local;
 mod plane;
-mod store;
+mod store_hooks;
+mod store_import;
 mod telemetry;
 mod updates;
 mod workspace_state;
@@ -876,8 +877,8 @@ pub(crate) fn agent_origin() -> Option<String> {
 impl ExpRunArgs {
     pub(crate) fn invocation_identity(
         &self,
-    ) -> system::error::Result<Option<crate::store::InvocationIdentity>> {
-        let identity: Option<crate::store::InvocationIdentity> = match &self.invocation_context {
+    ) -> system::error::Result<Option<store::InvocationIdentity>> {
+        let identity: Option<store::InvocationIdentity> = match &self.invocation_context {
             Some(json) => Some(serde_json::from_str(json)?),
             None => self
                 .codex_thread_id
@@ -1362,6 +1363,7 @@ fn main() {
         eprintln!("Could not prepare server readiness: {error}");
         std::process::exit(1);
     }
+    store::install_hooks(&store_hooks::Orx);
     run_cli();
     commands::up::flush_stderr();
 }

@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::compute::SourceSnapshot;
 use crate::jobs::{huggingface as hf, kubernetes as k8s};
 use crate::local::git;
-use crate::store::{LaunchSpec, Store};
+use store::{LaunchSpec, Store};
 use system::error::{anyhow, Result};
 
 const DEFAULT_MANIFEST: &str = ".orx/k8s.yaml";

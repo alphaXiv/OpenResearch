@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use serde::Deserialize;
 use serde_json::Value;
 
-use crate::store::{Cost, TokenUsage};
+use store::{Cost, TokenUsage};
 use system::error::{anyhow, Result};
 
 const URL: &str = "https://models.dev/api.json";

@@ -1,13 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
-use crate::store::Store;
+use store::Store;
 use system::error::{anyhow, Result};
 use system::now_ms;
 
 use super::git;
-use super::model::{LocalExperiment, LocalProject};
 use super::slugify;
+use store::{LocalExperiment, LocalProject};
 
 fn unique_slug(store: &Store, project: &LocalProject, base: &str) -> Result<String> {
     let mut taken: HashSet<String> = store

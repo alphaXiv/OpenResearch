@@ -137,7 +137,7 @@ impl Client {
             client: self,
             was_idle: self.idle_since.lock().unwrap().take().is_some(),
         };
-        let state = crate::store::Store::open()?
+        let state = store::Store::open()?
             .acp_session_state(session_id)?
             .ok_or_else(|| anyhow!("ACP session no longer exists"))?;
         let native_id = self
@@ -163,7 +163,7 @@ impl Client {
             if !response["configOptions"].is_array() {
                 bail!("Agent did not return its updated configuration");
             }
-            crate::store::Store::open()?.apply_acp_configuration_update(
+            store::Store::open()?.apply_acp_configuration_update(
                 session_id,
                 &json!({"sessionUpdate": "config_option_update", "configOptions": response["configOptions"]}),
             )?;
@@ -198,7 +198,7 @@ impl Client {
             }
             self.request(method, json!({"sessionId": native_id, key: value}))
                 .await?;
-            crate::store::Store::open()?.set_acp_configuration_value(
+            store::Store::open()?.set_acp_configuration_value(
                 session_id,
                 &format!("$.{section}.{current}"),
                 &json!(value),
@@ -215,7 +215,7 @@ impl Client {
                 else {
                     continue;
                 };
-                let current = crate::store::Store::open()?
+                let current = store::Store::open()?
                     .acp_session_state(session_id)?
                     .map(|state| state.configuration)
                     .unwrap_or_default();
@@ -247,7 +247,7 @@ impl Client {
                 let Some(value) = saved[section][current].as_str() else {
                     continue;
                 };
-                let configuration = crate::store::Store::open()?
+                let configuration = store::Store::open()?
                     .acp_session_state(session_id)?
                     .map(|state| state.configuration)
                     .unwrap_or_default();
@@ -1079,7 +1079,7 @@ async fn connect(
                             let update = &notification.params["update"];
                             let one_shot = notifications.one_shot.load(std::sync::atomic::Ordering::Relaxed);
                             if !one_shot && matches!(update["sessionUpdate"].as_str(), Some("config_option_update" | "current_mode_update")) {
-                                let store = crate::store::Store::open().map_err(|error| agent_client_protocol::Error::internal_error().data(error.to_string()))?;
+                                let store = store::Store::open().map_err(|error| agent_client_protocol::Error::internal_error().data(error.to_string()))?;
                                 store.apply_acp_configuration_update(&chat_id, update).map_err(|error| agent_client_protocol::Error::internal_error().data(error.to_string()))?;
                                 if let (Some(events), Ok(Some(session))) = (&events, store.get_chat_session(&chat_id)) {
                                     let busy = notifications.events.lock().unwrap().is_some();
@@ -1089,7 +1089,7 @@ async fn connect(
                             let delivered = notifications.emit(Event::Update(update.clone()));
                             if !delivered && update["sessionUpdate"] == "session_info_update" {
                                 if let Some(title) = update["title"].as_str() {
-                                    if let Ok(store) = crate::store::Store::open() {
+                                    if let Ok(store) = store::Store::open() {
                                         if store.set_chat_session_title_if_placeholder(&chat_id, title).unwrap_or(false) {
                                             if let (Some(events), Ok(Some(session))) = (&events, store.get_chat_session(&chat_id)) {
                                                 let _ = events.send(("chat.session", json!({"session": crate::local::chat::session_json(&session, false)})));

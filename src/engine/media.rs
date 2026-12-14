@@ -6,7 +6,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::local::files::{self, artifact_version};
-use crate::store::{Store, StoredRun};
+use store::{Store, StoredRun};
 use system::error::{anyhow, Context as _, Error, Result};
 
 pub(super) const LAST: usize = 6;
@@ -142,7 +142,7 @@ pub(super) fn backend(store: &Store, run: &StoredRun) -> Result<String> {
         .engine_run_state(&run.id)?
         .filter(|_| super::is_engine_row(run));
     let launch = state.as_ref().and_then(|state| state.launch.as_ref());
-    let descriptor = crate::store::public_backend(&run.backend_json, launch);
+    let descriptor = store::public_backend(&run.backend_json, launch);
     Ok(descriptor["kind"].as_str().unwrap_or_default().to_owned())
 }
 

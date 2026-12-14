@@ -8,7 +8,7 @@ use super::{
     default_true, mark_prompt_resolved, message_json, ChatHost, PermissionDecision, PromptAnswer,
     WirePrompt,
 };
-use crate::store::{Store, StoredChatSession};
+use store::{Store, StoredChatSession};
 use system::error::{anyhow, bail, Context, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

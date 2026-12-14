@@ -17,7 +17,7 @@ use super::super::{
 use super::api::interrupted;
 use crate::jobs::ssh::sh_quote;
 use crate::jobs::BackendDescriptor;
-use crate::store::Contact;
+use store::Contact;
 use system::error::{anyhow, bail, Result};
 
 #[derive(Default, Serialize, Deserialize)]
@@ -180,13 +180,13 @@ impl Ssh {
                 code: ErrorCode::Busy,
                 ..
             }) if !submitting => Err(LaunchError::Blocked {
-                contact: crate::store::Contact::Live,
+                contact: store::Contact::Live,
             }),
             Ok(Response::Error {
                 code: ErrorCode::NotFound,
                 ..
             }) if pinning => Err(LaunchError::Blocked {
-                contact: crate::store::Contact::Live,
+                contact: store::Contact::Live,
             }),
             Ok(Response::Error { message, .. }) if !submitting => Err(rejected(format!(
                 "Couldn't stage the source on {}: {message}",

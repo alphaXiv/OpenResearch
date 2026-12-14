@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::harness::{OneShot, OneShotQuality};
-use super::model::LocalProject;
+use store::LocalProject;
 
 const PAPER_PDF: &str = "paper.pdf";
 const ALPHAXIV_PROFILE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -251,7 +251,7 @@ async fn generate_uncached(
 }
 
 pub(crate) fn preferred_agent() -> Option<Agent> {
-    crate::store::Store::open()
+    store::Store::open()
         .and_then(|store| store.ui_state())
         .ok()
         .and_then(|state| state.preferred_agent)

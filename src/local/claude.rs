@@ -1002,7 +1002,7 @@ async fn spawn_client(
         cmd.env("IS_SANDBOX", "1");
     }
     cmd.env("CLAUDE_CODE_ENTRYPOINT", CLAUDE_ENTRYPOINT);
-    let delegated = crate::store::Store::open()
+    let delegated = store::Store::open()
         .and_then(|store| store.delegation(&spec.session_id))
         .is_ok_and(|delegation| delegation.parent.is_some());
     if let Some(ttl) = delegated
@@ -1034,7 +1034,7 @@ async fn spawn_client(
         spec.chat.up_port(),
     )?;
     if let Some(model) = &invocation_model {
-        let identity = crate::store::InvocationIdentity {
+        let identity = store::InvocationIdentity {
             harness: "claude-code".into(),
             model: model.clone(),
             provider: None,

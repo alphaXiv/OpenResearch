@@ -1,7 +1,7 @@
 use std::{collections::HashSet, fmt::Write};
 
 use super::{active_path, delegation, stored_to_wire, WirePart};
-use crate::store::{Store, StoredChatMessage, StoredChatSession};
+use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::Result;
 
 pub(super) const SWITCH_TOOL: &str = "provider_switch";

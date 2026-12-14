@@ -1,11 +1,10 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use crate::store::{ChatProjectMove, Store};
+use store::{scratch_root, ChatProjectMove, LocalProject, Store, UNNAMED_SCRATCH};
 use system::error::Result;
 use system::now_ms;
 
-use super::model::LocalProject;
 use super::{git, slugify};
 
 fn unique_project_slug(store: &Store, base: &str) -> Result<String> {
@@ -221,12 +220,6 @@ pub fn create_project(
     store.create_local_project(&project)?;
     Ok(project)
 }
-
-pub fn scratch_root() -> PathBuf {
-    system::data_dir::data_dir().join("scratch")
-}
-
-pub const UNNAMED_SCRATCH: &str = "No project";
 
 pub fn scratch_project(store: &Store) -> Result<LocalProject> {
     for project in store.list_local_projects()? {

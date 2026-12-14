@@ -453,7 +453,7 @@ fn invocation_overwrite(input: &str) -> Option<Value> {
         return None;
     }
     let command = payload.pointer("/toolCall/args/CommandLine")?.as_str()?;
-    let identity = crate::store::InvocationIdentity {
+    let identity = store::InvocationIdentity {
         harness: "antigravity".into(),
         model: payload.get("modelName")?.as_str()?.to_string(),
         provider: None,
@@ -467,7 +467,7 @@ fn invocation_overwrite(input: &str) -> Option<Value> {
 }
 
 pub(crate) fn record_post_invocation(
-    store: &crate::store::Store,
+    store: &store::Store,
     payload: &Value,
     execution: Option<&str>,
 ) -> Result<()> {
@@ -484,7 +484,7 @@ pub(crate) fn record_post_invocation(
         .get("modelName")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("Missing native invocation model"))?;
-    let identity = crate::store::InvocationIdentity {
+    let identity = store::InvocationIdentity {
         harness: "antigravity".into(),
         model: model.to_string(),
         provider: None,
@@ -502,7 +502,7 @@ pub(crate) fn record_post_invocation(
             Some(model),
             None,
             &Default::default(),
-            crate::store::SampleCost::Unreported { one_request: false },
+            store::SampleCost::Unreported { one_request: false },
         )?;
     }
     Ok(())

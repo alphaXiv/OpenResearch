@@ -8,7 +8,7 @@ use super::{
 };
 use crate::local::harness::{self, PermissionMode};
 use crate::local::model_routes::Route;
-use crate::store::{Store, StoredChatMessage, StoredChatSession};
+use store::{Store, StoredChatMessage, StoredChatSession};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
