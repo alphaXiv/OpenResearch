@@ -81,7 +81,16 @@ fn registry_path() -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-pub fn registry_string(
+pub fn machine_registry_string(key: &str, value: &str) -> Option<OsString> {
+    registry_string(
+        windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE,
+        key,
+        value,
+    )
+}
+
+#[cfg(windows)]
+fn registry_string(
     root: windows_sys::Win32::System::Registry::HKEY,
     key: &str,
     value: &str,

@@ -406,9 +406,7 @@ fn model(_: &dyn Fn(&str, &[&str]) -> Option<String>) -> Option<String> {
 
 #[cfg(windows)]
 fn windows_machine_string(key: &str, value: &str) -> Option<String> {
-    use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
-
-    crate::shell_env::registry_string(HKEY_LOCAL_MACHINE, key, value)
+    crate::shell_env::machine_registry_string(key, value)
         .map(|value| value.to_string_lossy().trim().to_string())
         .filter(|value| !value.is_empty())
 }
