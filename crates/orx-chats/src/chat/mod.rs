@@ -5754,4 +5754,15 @@ impl orx_runs::server::Sessions for ChatHost {
     fn run_launched(&self, store: &Store, session: &str) -> Result<()> {
         crate::report::after_turn(store, session)
     }
+
+    async fn changed(&self, id: &str) {
+        match Store::open().and_then(|store| store.get_chat_session(id)) {
+            Ok(session) => {
+                self.emit_session(session).await;
+            }
+            Err(error) => eprintln!(
+                "orx up: could not refresh chat {id}'s sidebar card after deleting its runs: {error:#}"
+            ),
+        }
+    }
 }

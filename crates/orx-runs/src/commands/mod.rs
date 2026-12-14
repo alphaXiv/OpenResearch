@@ -1,8 +1,20 @@
+use std::sync::Arc;
+
+pub mod experiments;
+pub mod runs;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::error::Result;
 use crate::store::{RunStoreExt, Store, StoredRun};
+
+#[derive(Clone)]
+pub struct Cx {
+    pub api: Arc<crate::server::Api>,
+    pub trackio: Arc<orx_compute::trackio::LocalServer>,
+    pub remote: bool,
+}
 
 #[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]

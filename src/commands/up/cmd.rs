@@ -50,7 +50,7 @@ areas!(
 
 pub(crate) use orx_system::command::{
     params, source, Acknowledged, Agent, Command, ErrorBody, FieldErrors, IntoErrorBody, Message,
-    Method, Role, Source, TooSoon, ENGINE_BODY_LIMIT,
+    Method, Role, Source, ENGINE_BODY_LIMIT,
 };
 
 fn filter(method: Method) -> MethodFilter {
@@ -100,6 +100,16 @@ impl Provide<orx_turns::commands::Cx> for AppState {
             harnesses: self.catalog.clone(),
             gates: self.gates(),
             opencode_signins: self.opencode_signins.clone(),
+        }
+    }
+}
+
+impl Provide<orx_runs::commands::Cx> for AppState {
+    fn provide(&self) -> orx_runs::commands::Cx {
+        orx_runs::commands::Cx {
+            api: self.api.clone(),
+            trackio: self.trackio.clone(),
+            remote: self.remote_instance_id.is_some(),
         }
     }
 }

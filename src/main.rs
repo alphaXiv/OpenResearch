@@ -1,6 +1,5 @@
 mod browser;
 mod commands;
-mod compute;
 mod config;
 mod engine;
 mod error;

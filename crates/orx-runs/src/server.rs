@@ -37,6 +37,7 @@ pub trait Sessions: Send + Sync {
     async fn stopped_by_restart(&self) -> HashSet<String>;
     fn woken(&self, session: &str);
     fn run_launched(&self, store: &Store, session: &str) -> Result<()>;
+    async fn changed(&self, session: &str);
 }
 
 pub struct Api {
