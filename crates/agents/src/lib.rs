@@ -553,7 +553,7 @@ pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> 
     use sha2::{Digest, Sha256};
 
     let mut vars: Vec<&str> = match harness {
-        "claude-code" => claude::CLAUDE_CREDENTIAL_VARS.into(),
+        "claude-code" if profile.is_none() => claude::CLAUDE_CREDENTIAL_VARS.into(),
         "codex" => vec!["OPENAI_API_KEY", "CODEX_API_KEY"],
         _ => Vec::new(),
     };

@@ -283,6 +283,10 @@ impl Plans {
         })
     }
 
+    pub fn accounts_changed(&self) {
+        self.0.lock().unwrap().swept_at = None;
+    }
+
     pub fn begin_sweep(&self, now: Instant, force: bool) -> Option<Sweep<'_>> {
         let mut state = self.0.lock().unwrap();
         let due = force

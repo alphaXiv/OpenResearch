@@ -155,18 +155,12 @@ pub fn parse_auth_status(exit_code: Option<i32>, stdout: &[u8], sequence: u64) -
     }
 }
 
-async fn probe_auth(bin: &Path, sequence: u64) -> AuthProbe {
-    probe_auth_at(bin, sequence, None).await
-}
-
 async fn probe_auth_at(bin: &Path, sequence: u64, home: Option<&Path>) -> AuthProbe {
-    let mut cmd = system::process::tokio_command(bin);
+    let mut cmd = probe_command(bin, home);
     cmd.args(["auth", "status", "--json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    prepare_env(&mut cmd);
-    profile_env(&mut cmd, home);
     match super::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT).await {
         Some(Ok(out)) => parse_auth_status(out.status.code(), &out.stdout, sequence),
         _ => AuthProbe::unknown(sequence),
@@ -225,9 +219,9 @@ pub async fn profile_auth(bin: Option<&Path>, home: &Path, version: Option<&str>
     entry
 }
 
-fn apply_env_credential_override(mut probe: AuthProbe, home: Option<&Path>) -> AuthProbe {
+fn apply_env_credential_override(mut probe: AuthProbe) -> AuthProbe {
     if probe.token {
-        probe.method = token_method(home);
+        probe.method = token_method();
         return probe;
     }
     if has_api_credential()
@@ -245,11 +239,8 @@ fn apply_env_credential_override(mut probe: AuthProbe, home: Option<&Path>) -> A
     probe
 }
 
-fn token_method(home: Option<&Path>) -> Option<&'static str> {
-    let home = home.map_or_else(
-        || native_store::claude_home(NativeStore::Legacy),
-        Path::to_path_buf,
-    );
+fn token_method() -> Option<&'static str> {
+    let home = native_store::claude_home(NativeStore::Legacy);
     let settings = read_json(home.join("settings.json"));
     let set = |key: &str| {
         super::detect::api_key(key).is_some()
@@ -268,7 +259,7 @@ fn token_method(home: Option<&Path>) -> Option<&'static str> {
 }
 
 async fn effective_auth_probe(bin: &Path, sequence: u64) -> AuthProbe {
-    apply_env_credential_override(probe_auth(bin, sequence).await, None)
+    apply_env_credential_override(probe_auth_at(bin, sequence, None).await)
 }
 
 fn has_oauth_credentials() -> bool {
@@ -331,13 +322,11 @@ async fn probe_auth_and_ultracode(
     sequence: u64,
     home: Option<&Path>,
 ) -> (AuthProbe, bool) {
-    let mut cmd = system::process::tokio_command(bin);
+    let mut cmd = probe_command(bin, home);
     cmd.args(["--effort", CLAUDE_ULTRACODE, "auth", "status", "--json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    prepare_env(&mut cmd);
-    profile_env(&mut cmd, home);
     let out = match super::detect::detect_spawn_output_timed(cmd, AUTH_STATUS_TIMEOUT).await {
         Some(Ok(out)) => out,
         _ => return (AuthProbe::unknown(sequence), false),
@@ -353,14 +342,44 @@ async fn probe_auth_and_ultracode(
     if warned && probe.state == HarnessAuthState::Unknown {
         probe = probe_auth_at(bin, sequence, home).await;
     }
-    (apply_env_credential_override(probe, home), ultracode)
+    if home.is_none() {
+        probe = apply_env_credential_override(probe);
+    }
+    (probe, ultracode)
 }
 
-fn profile_env(cmd: &mut Command, home: Option<&Path>) {
+fn launch_settings(profile: bool) -> Value {
+    if !profile {
+        return json!({});
+    }
+
+    let mut settings = json!({"apiKeyHelper": "", "env": {}});
+    for key in CLAUDE_CREDENTIAL_VARS.into_iter().chain([
+        "ANTHROPIC_BASE_URL",
+        "ANTHROPIC_CUSTOM_HEADERS",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CODE_USE_BEDROCK",
+        "CLAUDE_CODE_USE_VERTEX",
+        "CLAUDE_CODE_USE_FOUNDRY",
+    ]) {
+        settings["env"][key] = json!("");
+    }
+    settings
+}
+
+pub fn profile_args() -> [String; 2] {
+    ["--settings".into(), launch_settings(true).to_string()]
+}
+
+fn probe_command(bin: &Path, home: Option<&Path>) -> Command {
+    let mut cmd = system::process::tokio_command(bin);
+    prepare_env(&mut cmd);
     if let Some(home) = home {
-        cmd.env("CLAUDE_CONFIG_DIR", home)
+        cmd.args(profile_args())
+            .env("CLAUDE_CONFIG_DIR", home)
             .env("CLAUDE_SECURESTORAGE_CONFIG_DIR", home);
     }
+    cmd
 }
 
 async fn claude_models_response(bin: PathBuf, home: Option<PathBuf>) -> Option<Value> {
@@ -382,7 +401,7 @@ async fn claude_control(
             return;
         }
         let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
-        let mut cmd = system::process::tokio_command(&bin);
+        let mut cmd = probe_command(&bin, home.as_deref());
         cmd.args([
             "--print",
             "--input-format",
@@ -391,8 +410,6 @@ async fn claude_control(
             "stream-json",
             "--verbose",
         ]);
-        prepare_env(&mut cmd);
-        profile_env(&mut cmd, home.as_deref());
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
@@ -494,7 +511,6 @@ struct RateLimits {
     seven_day: Option<UsageWindow>,
     seven_day_opus: Option<UsageWindow>,
     seven_day_sonnet: Option<UsageWindow>,
-    seven_day_overage_included: Option<UsageWindow>,
     model_scoped: Option<Vec<ModelWindow>>,
     extra_usage: Option<ExtraUsage>,
 }
@@ -554,7 +570,6 @@ fn parse_plan(usage: &Value, subscription: bool) -> Read {
         (limits.seven_day, 10080, None),
         (limits.seven_day_opus, 10080, Some("Opus")),
         (limits.seven_day_sonnet, 10080, Some("Sonnet")),
-        (limits.seven_day_overage_included, 10080, Some("Fable")),
     ]
     .into_iter()
     .filter_map(|(window, minutes, model)| window?.left(minutes, model))
@@ -791,6 +806,9 @@ async fn claude_one_shot_output(
         OneShotQuality::Cheap => "haiku",
         OneShotQuality::Standard => "sonnet",
     };
+    let mut settings = launch_settings(request.profile.is_some());
+    settings["disableAllHooks"] = json!(true);
+
     let mut cmd = system::process::tokio_command(bin);
     cmd.args([
         "-p",
@@ -806,7 +824,7 @@ async fn claude_one_shot_output(
         "--setting-sources",
         "user",
         "--settings",
-        r#"{"disableAllHooks":true}"#,
+        &settings.to_string(),
         "--system-prompt",
         request.system,
     ])
@@ -1559,11 +1577,9 @@ pub fn uses_permission_bridge(mode: Option<PermissionMode>) -> bool {
     )
 }
 
-const PLAN_SETTINGS_REL: &str = ".openresearch/agent/claude-plan-settings.json";
-
 const MCP_CONFIG_DIR_REL: &str = ".openresearch/agent";
 
-pub fn write_settings(repo: &std::path::Path, plan: bool, tools: &OrxTools) -> Result<PathBuf> {
+fn chat_settings(plan: bool, tools: &OrxTools, profile: bool) -> Result<String> {
     let orx = system::paths::spawnable_exe()
         .map_err(|e| anyhow!("cannot resolve orx binary path for native hooks: {e}"))?;
     let hook = serde_json::json!([{
@@ -1588,8 +1604,9 @@ pub fn write_settings(repo: &std::path::Path, plan: bool, tools: &OrxTools) -> R
         .iter()
         .map(|name| format!("mcp__alphaxiv__{name}"))
         .collect();
-    let mut settings =
-        serde_json::json!({"hooks":{"PreToolUse":hooks}, "permissions":{"allow":allow, "ask":ask}});
+    let mut settings = launch_settings(profile);
+    settings["hooks"] = json!({"PreToolUse": hooks});
+    settings["permissions"] = json!({"allow": allow, "ask": ask});
     if cfg!(debug_assertions) {
         if let Ok(checkout) =
             system::paths::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -1599,14 +1616,7 @@ pub fn write_settings(repo: &std::path::Path, plan: bool, tools: &OrxTools) -> R
                 serde_json::json!([format!("{checkout}/*"), format!("{checkout}/.claude/**")]);
         }
     }
-    let path = repo.join(PLAN_SETTINGS_REL);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| anyhow!("cannot create {}: {e}", parent.display()))?;
-    }
-    std::fs::write(&path, serde_json::to_vec_pretty(&settings).unwrap())
-        .map_err(|e| anyhow!("cannot write {}: {e}", path.display()))?;
-    Ok(path)
+    Ok(settings.to_string())
 }
 
 pub fn write_mcp_config(
@@ -2485,22 +2495,36 @@ fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) -> bool
 
 fn record_limit(ctx: &mut Turn<'_>, info: &Value) {
     let reset = |window: &Value| window.get("resetsAt")?.as_i64()?.checked_mul(1000);
+    let windows = &info["unifiedWindows"];
     let shared = ["five_hour", "seven_day"]
         .into_iter()
-        .map(|name| &info["unifiedWindows"][name])
+        .map(|name| &windows[name])
         .filter(|window| window["status"] == "rejected")
         .filter_map(reset)
         .max();
-    let model_only = matches!(
-        info["rateLimitType"].as_str(),
-        Some("seven_day_opus" | "seven_day_sonnet" | "seven_day_overage_included")
-    );
-    let account = shared.max(reset(info).filter(|_| !model_only));
+
+    let claimed = &info["usageScopes"]["claimed"];
+    let mut model = claimed["resets_at"]
+        .as_i64()
+        .filter(|_| claimed["at_limit"] == true)
+        .and_then(|seconds| seconds.checked_mul(1000));
+    let selected = ctx.model.as_deref().unwrap_or_default();
+    for (family, name) in [
+        ("opus", "seven_day_opus"),
+        ("sonnet", "seven_day_sonnet"),
+        ("fable", "seven_day_overage_included"),
+    ] {
+        if info["rateLimitType"] == name {
+            model = model.max(reset(info));
+        }
+        if selected.contains(family) && windows[name]["status"] == "rejected" {
+            model = model.max(reset(&windows[name]));
+        }
+    }
+    let account = shared.max(reset(info).filter(|_| model.is_none()));
     let resets = ctx.sink.usage_resets();
     resets.account = resets.account.max(account);
-    if model_only {
-        resets.model = resets.model.max(reset(info));
-    }
+    resets.model = resets.model.max(model);
 }
 
 fn is_transient_api_error(event: &Value, detail: &str) -> bool {

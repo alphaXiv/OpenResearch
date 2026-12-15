@@ -268,3 +268,33 @@ test('switching a waiting first message keeps it paused until Send now', async (
   await expect(page.getByText('The second baseline is ready.')).toBeVisible()
   expect(residents(orx).at(-1)!.argv).toContain('claude-sonnet-4-6')
 })
+
+test('a named Claude subscription shows Fable usage and chats independently of the default API key', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true, env: { ANTHROPIC_API_KEY: 'e2e', ANTHROPIC_BASE_URL: 'https://provider.invalid' } })
+  await orx.onboard('', { harness: 'claude-code' })
+  await expect.poll(async () => (await (await page.request.get(orx.url + '/api/usage')).json()).plans).toEqual([])
+
+  const headers = { origin: orx.url }
+  const created = await page.request.post(orx.url + '/api/agent-profiles', { headers, data: { harness: 'claude-code', name: 'Research' } })
+  await expect(created).toBeOK()
+  const { id } = await created.json()
+  const catalog = await (await page.request.get(orx.url + '/api/harnesses?refresh=1')).json()
+  const claude = catalog.harnesses.filter((entry: { id: string }) => entry.id === 'claude-code')
+  expect(claude).toMatchObject([{ authMethod: 'apiKey' }, { profile: { id }, authMethod: 'oauth' }])
+
+  const project = await orx.createProject('claude-profile')
+  await project.open(page)
+  await page.getByRole('button', { name: /^Usage on/ }).click()
+  const usage = page.getByRole('dialog', { name: /^Usage on/ })
+  await expect(usage.getByText('Research', { exact: true })).toBeVisible()
+  await expect(usage.getByText('Fable weekly', { exact: true })).toHaveCount(1)
+  await expect(usage.getByText('63% left', { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /Agent and model for this chat/ }).click()
+  await page.getByRole('button', { name: /Fable 5.2 on Research/ }).click()
+  agent.script('Check the curves.', [{ say: 'They converge.' }])
+  await send(page, 'Check the curves.')
+  await expect(page.getByText('They converge.')).toBeVisible()
+  const init = messages(orx, '→', 'system').find((message) => message.subtype === 'init')
+  expect(init.apiKeySource).toBe('none')
+})

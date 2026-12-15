@@ -14,6 +14,7 @@ const reverse = new Map<string, (message: Message) => void>()
 const turns = new Map<string, Turn>()
 let nextId = 0
 let active: Turn | undefined
+let weeklyReset: number | undefined
 
 function send(message: Message) {
   const line = JSON.stringify(message)
@@ -90,7 +91,9 @@ async function play(turn: Turn, text: string) {
     for (const step of steps) {
       if ('usageLimit' in step) {
         const delay = existsSync(process.env.HOME + '/hold-reset') ? 7200 : 3600
-        const primary = { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.ceil(Date.now() / 1000) + delay }
+        const resetsAt = Math.ceil(Date.now() / 1000) + delay
+        if (step.usageLimit === 'weekly') weeklyReset = resetsAt
+        const primary = { usedPercent: 100, windowDurationMins: weeklyReset ? 10080 : 300, resetsAt }
         notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary } })
         const error = { message: 'You hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' }
         active = undefined
@@ -178,6 +181,10 @@ async function handle(message: Message) {
       const held = existsSync(process.env.HOME + '/hold-reset')
       const reset = held || existsSync(process.env.HOME + '/reset')
       if (held) await fetch(`${control}/hold/usage-report`, { method: 'POST' })
+      if (weeklyReset) {
+        const primary = { usedPercent: 5, windowDurationMins: 10080, resetsAt: reset ? weeklyReset : weeklyReset + 3600 }
+        return reply({ rateLimits: { limitId: 'codex', primary } })
+      }
       const window = { usedPercent: 5, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }
       const primary = { ...window, windowDurationMins: 300 }
       const secondary = reset ? { ...window, windowDurationMins: 10080 } : undefined

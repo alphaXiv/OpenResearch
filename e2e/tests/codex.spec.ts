@@ -258,3 +258,26 @@ test('a Codex refresh cannot clear a newer rejection of the same account', async
   await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
   expect(requests(orx, 'turn/start')).toHaveLength(2)
 })
+
+test('a weekly-only usage report releases the chat only for the matching reset time', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  await openCodex(orx, page, 'weekly-only')
+  agent.script('Review the figures.', [{ usageLimit: 'weekly' }])
+  await send(page, 'Review the figures.')
+  const timer = page.getByRole('button', { name: 'Stop timer' })
+  await expect(timer).toBeVisible()
+
+  const refresh = () => page.request.post(orx.url + '/api/usage/refresh', { headers: { origin: orx.url } })
+  await expect(await refresh()).toBeOK()
+  await expect.poll(async () => {
+    const report = await (await page.request.get(orx.url + '/api/usage')).json()
+    return report.plans?.find((plan: { harness: string }) => plan.harness === 'codex')?.windows[0]?.minutes
+  }).toBe(10080)
+  await expect(timer).toBeVisible()
+
+  agent.script(/.*/, [{ say: 'The figures are ready.' }])
+  writeFileSync(orx.root + '/home/reset', '')
+  await expect(await refresh()).toBeOK()
+  await expect(page.getByText('The figures are ready.')).toBeVisible()
+  await expect(timer).toHaveCount(0)
+})

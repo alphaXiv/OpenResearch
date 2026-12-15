@@ -63,24 +63,24 @@ impl ChatHost {
     pub fn reconcile_usage_limit(self: &Arc<Self>, plan: &agents::usage::PlanUsage) {
         let now = now_ms();
         let mut session = false;
-        let mut weekly = false;
+        let mut weekly = None;
         for window in plan.windows.iter().filter(|window| window.model.is_none()) {
             if window.remaining_percent <= 0.0 {
                 return;
             }
             let reset_at = window.resets_at.as_deref().and_then(system::parse_iso_ms);
             if reset_at.is_none_or(|at| at <= now) {
-                continue;
+                return;
             }
             match window.minutes {
                 Some(300) => session = true,
-                Some(10080) => weekly = true,
+                Some(10080) => weekly = reset_at,
                 _ => {}
             }
         }
-        if !session || !weekly {
+        let Some(weekly) = weekly else {
             return;
-        }
+        };
 
         let mut checks = self.pending_usage_checks.lock().unwrap();
         if !checks.remove(&(plan.harness.clone(), plan.profile.clone())) {
@@ -88,7 +88,8 @@ impl ChatHost {
         }
 
         let account = (plan.harness.as_str(), plan.profile.as_deref());
-        if let Err(error) = self.clear_usage_limit(account, None) {
+        let matching_deadline = (!session).then_some(weekly);
+        if let Err(error) = self.lift(account, None, matching_deadline) {
             eprintln!(
                 "orx up: could not clear {}'s usage limit after checking the plan: {error:#}",
                 plan.harness
