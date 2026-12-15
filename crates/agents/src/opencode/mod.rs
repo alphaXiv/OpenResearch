@@ -1,5 +1,5 @@
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -28,6 +28,40 @@ use system::error::{anyhow, Result};
 pub mod host;
 pub mod signin;
 mod v2;
+
+const PROVIDER_KEYS: &[(&str, &str)] = &[
+    ("anthropic", "ANTHROPIC_API_KEY"),
+    ("openai", "OPENAI_API_KEY"),
+    ("openrouter", "OPENROUTER_API_KEY"),
+    ("google", "GEMINI_API_KEY"),
+    ("google", "GOOGLE_API_KEY"),
+    ("groq", "GROQ_API_KEY"),
+    ("xai", "XAI_API_KEY"),
+    ("deepseek", "DEEPSEEK_API_KEY"),
+];
+
+fn saved_provider_keys() -> Result<BTreeMap<String, String>> {
+    let records = crate::local_models::providers()?;
+    let mut keys: BTreeMap<String, String> = records
+        .iter()
+        .filter_map(|(id, record)| match &record.credential {
+            crate::local_models::ProviderCredential::Key {
+                key,
+                canonical: None,
+                ..
+            } => Some((id.clone(), key.clone())),
+            _ => None,
+        })
+        .collect();
+    for (id, name) in PROVIDER_KEYS {
+        if !records.contains_key(*id) && !keys.contains_key(*id) {
+            if let Some(key) = system::synced_env::synced_env_var(name) {
+                keys.insert((*id).to_owned(), key);
+            }
+        }
+    }
+    Ok(keys)
+}
 
 pub struct OpenCode;
 
@@ -68,16 +102,6 @@ impl OpenCode {
             info.auth_method = Some("oauth");
             info.account = Some(providers.join(", "));
         }
-        const PROVIDER_KEYS: &[(&str, &str)] = &[
-            ("anthropic", "ANTHROPIC_API_KEY"),
-            ("openai", "OPENAI_API_KEY"),
-            ("openrouter", "OPENROUTER_API_KEY"),
-            ("google", "GEMINI_API_KEY"),
-            ("google", "GOOGLE_API_KEY"),
-            ("groq", "GROQ_API_KEY"),
-            ("xai", "XAI_API_KEY"),
-            ("deepseek", "DEEPSEEK_API_KEY"),
-        ];
         if !info.authenticated
             && (crate::local_models::configures_remote()
                 || PROVIDER_KEYS.iter().any(|(id, key)| {

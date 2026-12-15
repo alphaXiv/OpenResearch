@@ -537,7 +537,7 @@ async fn prepare_database_waiting(
         }
     };
     if !lease.requires_migration() {
-        copy_user_credentials(&lease).await;
+        sync_credentials(&lease).await?;
         return Ok(lease);
     }
     progress("Backing up and preparing the OpenCode database");
@@ -582,28 +582,43 @@ async fn prepare_database_waiting(
         }
         return Err(error);
     }
-    copy_user_credentials(&lease).await;
+    sync_credentials(&lease).await?;
     Ok(lease)
 }
 
-async fn copy_user_credentials(lease: &DatabaseLease) {
+async fn sync_credentials(lease: &DatabaseLease) -> Result<()> {
     use crate::native_store::{opencode_database, opencode_db, NativeStore};
     let user = match system::paths::canonicalize(opencode_db(NativeStore::Legacy)) {
-        Ok(user) => user,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+        Ok(user) => Some(user),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
             let path = opencode_db(NativeStore::Legacy);
             eprintln!(
                 "orx up: could not read OpenCode database {}: {error}",
                 path.display()
             );
-            return;
+            None
         }
     };
     let orx = lease.path().to_path_buf();
-    if user == orx {
-        return;
+    if user.as_ref() == Some(&orx) {
+        return Ok(());
     }
+    let keys = crate::opencode::saved_provider_keys()?;
+    let keys_db = orx.clone();
+    tokio::task::spawn_blocking(move || {
+        opencode_database::prefer_saved_keys(&keys_db, &keys).map_err(|error| {
+            anyhow!(
+                "Could not give OpenCode the API keys saved in OpenResearch ({}): {error:#}. Retry when other OpenCode work finishes; if it keeps failing, check that this file is writable.",
+                keys_db.display()
+            )
+        })
+    })
+    .await
+    .map_err(|error| anyhow!("OpenCode API key task failed: {error}"))??;
+    let Some(user) = user else {
+        return Ok(());
+    };
     let copied =
         tokio::task::spawn_blocking(move || opencode_database::copy_credentials(&user, &orx)).await;
     match copied {
@@ -611,6 +626,7 @@ async fn copy_user_credentials(lease: &DatabaseLease) {
         Ok(Err(error)) => eprintln!("orx up: could not copy OpenCode sign-ins: {error:#}"),
         Err(error) => eprintln!("orx up: OpenCode sign-in copy task failed: {error}"),
     }
+    Ok(())
 }
 
 async fn wait_migration(

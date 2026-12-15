@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::OpenOptions;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -216,6 +216,52 @@ pub fn copy_credentials(user: &Path, orx: &Path) -> Result<usize> {
     )?;
     transaction.commit()?;
     Ok(updated + inserted)
+}
+
+pub fn prefer_saved_keys(orx: &Path, keys: &BTreeMap<String, String>) -> Result<()> {
+    let _writing = CREDENTIALS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut connection = Connection::open_with_flags(orx, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    connection.busy_timeout(std::time::Duration::from_secs(5))?;
+    let columns: Vec<&str> = CREDENTIAL_COLUMNS.split(", ").collect();
+    if !has_columns(&connection, "credential", &columns)? {
+        if !keys.is_empty() {
+            eprintln!(
+                "orx up: OpenCode database {} has no credential table orx can write, so OpenCode may not use the API keys saved in OpenResearch",
+                orx.display()
+            );
+        }
+        return Ok(());
+    }
+    let now = system::now_ms();
+    let transaction = connection.transaction()?;
+    let saved: Vec<(String, String)> = transaction
+        .prepare("SELECT id, integration_id FROM credential WHERE id LIKE 'cred_openresearch_%'")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    for (id, integration) in saved {
+        if !keys.contains_key(&integration) {
+            transaction.execute("DELETE FROM credential WHERE id = ?1", [id])?;
+        }
+    }
+    for (integration, key) in keys {
+        let value = serde_json::json!({"type": "key", "key": key}).to_string();
+        transaction.execute(
+            &format!(
+                "INSERT OR REPLACE INTO credential ({CREDENTIAL_COLUMNS})
+                 VALUES (?1, ?2, 'OpenResearch', ?3, NULL, NULL, 1, ?4, ?4)"
+            ),
+            rusqlite::params![
+                format!("cred_openresearch_{integration}"),
+                integration,
+                value,
+                now
+            ],
+        )?;
+    }
+    transaction.commit()?;
+    Ok(())
 }
 
 pub fn credential_integrations(path: &Path) -> Result<Vec<String>> {

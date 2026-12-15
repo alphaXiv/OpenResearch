@@ -183,6 +183,8 @@ struct Resident {
     alphaxiv_signed_in: bool,
     #[serde(default)]
     skills: Option<u64>,
+    #[serde(default)]
+    keys: String,
     binary: ResolvedBinary,
     database: PathBuf,
     base_url: String,
@@ -265,6 +267,7 @@ async fn spawn_agent(
     database: native_store::opencode_database::DatabaseLease,
     skills: Option<u64>,
 ) -> Result<AgentChild> {
+    let keys = saved_keys_fingerprint()?;
     let (repo, config_override) = write_agent_files(model, launch).await?;
     if let Err(err) = crate::opencode::install_shim().await {
         eprintln!("warning: could not install the orx opencode skill: {err}");
@@ -302,6 +305,7 @@ async fn spawn_agent(
         native_store,
         alphaxiv_signed_in: account::alphaxiv::signed_in(),
         skills,
+        keys,
         database: database.path().to_path_buf(),
         binary,
         base_url: endpoint.base_url.clone(),
@@ -351,6 +355,12 @@ fn prepare_chat_env(
 ) -> Result<()> {
     crate::local_models::prepare_generation_env(cmd, model)?;
     crate::local_models::merge_permission_asks(cmd, asks(mode.unwrap_or(PermissionMode::Bypass)))
+}
+
+fn saved_keys_fingerprint() -> Result<String> {
+    use sha2::{Digest, Sha256};
+    let keys = serde_json::to_vec(&crate::opencode::saved_provider_keys()?)?;
+    Ok(format!("{:x}", Sha256::digest(keys)))
 }
 
 fn launch_config(cmd: &tokio::process::Command) -> Option<String> {
@@ -968,6 +978,7 @@ impl AgentHost {
         let mut current = system::process::tokio_command(&binary.path);
         prepare_chat_env(&mut current, model, launch.permission_mode)?;
         let config = launch_config(&current);
+        let keys = saved_keys_fingerprint()?;
         let skills = tokio::task::spawn_blocking(|| {
             use crate::Harness;
             crate::hooks::hooks().skills_fingerprint(crate::opencode::OpenCode.id())
@@ -987,6 +998,7 @@ impl AgentHost {
                     && agent.database.path() == database_path
                     && resident.model.as_deref() == model
                     && resident.config == config
+                    && resident.keys == keys
                     && agent.alive()
                 {
                     let status = agent.status();

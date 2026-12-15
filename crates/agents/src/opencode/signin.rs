@@ -33,11 +33,15 @@ impl Server {
         let mut cmd = system::process::tokio_command(&binary.path);
         if let Some((base, key)) = provider {
             local_models::prepare_provider_probe(&mut cmd, base, key)?;
+            cmd.env("OPENCODE_DB", ":memory:");
+            for (_, name) in super::PROVIDER_KEYS.iter().filter(|(id, _)| *id == base) {
+                cmd.env_remove(name);
+            }
         } else {
             local_models::prepare_env(&mut cmd, None)?;
+            cmd.env("OPENCODE_DB", lease.path());
         }
-        cmd.env("OPENCODE_DB", lease.path())
-            .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
+        cmd.env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
             .current_dir(&directory);
         let (child, endpoint) = host::start_server(binary, cmd).await?;
         Ok(Self {
