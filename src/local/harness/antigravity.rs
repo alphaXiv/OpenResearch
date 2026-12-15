@@ -15,7 +15,9 @@ use super::{
 };
 use crate::error::{anyhow, Context, Result};
 use crate::local::acp::{host::Event, Definition};
-use crate::local::chat::{prepare_env, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt};
+use crate::local::chat::{
+    prepare_env, PromptAnswer, ResumeCtx, TurnCtx, WirePart, WirePrompt, WireQuestionOption,
+};
 use crate::local::opencode::ensure_playbook;
 use crate::local::shell_env::installs;
 
@@ -198,6 +200,24 @@ impl Harness for Antigravity {
                     .ok_or_else(|| anyhow!("Select an agent permission option"))?,
             };
             ctx.host.acp.answer(&ctx.session_id, id, &selected).await?;
+            return Ok(ResumeAction::Handled { plan_mode: None });
+        }
+        if prompt.kind == "question" {
+            if answer.approve {
+                let (text, shown) =
+                    answer.as_written(super::codex::async_question_answer(prompt, answer)?);
+                ctx.host
+                    .steer_message(
+                        &ctx.session_id,
+                        text,
+                        Default::default(),
+                        Vec::new(),
+                        Vec::new(),
+                        None,
+                        shown,
+                    )
+                    .await?;
+            }
             return Ok(ResumeAction::Handled { plan_mode: None });
         }
         if prompt.kind != "plan" {
@@ -478,6 +498,7 @@ async fn turn(ctx: &mut TurnCtx, log: &Path, logged: u64, prompted: &mut bool) -
             ctx.record_native_usage(&sample, model.as_deref(), None, usage, None);
         }
     }
+    drop_question_fallback(ctx);
     if take_notices(ctx) {
         let cause = read_stop_error(&ctx.session_id, &native_id)
             .or_else(|| logged_network_failure(log, logged));
@@ -827,6 +848,7 @@ pub(crate) fn normalize_tool<'a>(
         ),
         "read_url_content" => ("WebFetch", &[("Url", "url")]),
         "search_web" => ("WebSearch", &[]),
+        "ask_question" => ("AskUserQuestion", &[]),
         _ => (name, &[]),
     };
     let mut input = params.cloned();
@@ -838,6 +860,98 @@ pub(crate) fn normalize_tool<'a>(
         }
     }
     (tool.into(), input)
+}
+
+pub(crate) fn question_parts(tool_id: &str, input: &Value, prior: &[WirePart]) -> Vec<WirePart> {
+    input["questions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, question)| {
+            let text = question["question"].as_str()?;
+            let id = format!("acp-question-{tool_id}-{index}");
+            let prompt = prior
+                .iter()
+                .find(|part| part.id == id)
+                .and_then(|part| part.prompt.clone())
+                .unwrap_or_else(|| WirePrompt {
+                    kind: "question".into(),
+                    question: Some(text.to_owned()),
+                    options: question["options"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(|label| WireQuestionOption {
+                            label: match label.strip_prefix("(Recommended)") {
+                                Some(rest) => format!("{} (Recommended)", rest.trim_start()),
+                                None => label.to_owned(),
+                            },
+                            description: None,
+                        })
+                        .collect(),
+                    multi_select: question["is_multi_select"].as_bool().unwrap_or(false),
+                    ..Default::default()
+                });
+            Some(WirePart::prompt(id, prompt))
+        })
+        .collect()
+}
+
+fn drop_question_fallback(ctx: &mut TurnCtx) {
+    let asked: Vec<&Value> = ctx
+        .assistant
+        .parts
+        .iter()
+        .filter(|part| part.kind == "tool" && part.tool.as_deref() == Some("AskUserQuestion"))
+        .filter_map(|part| part.state.as_ref()?.input.as_ref()?["questions"].as_array())
+        .flatten()
+        .collect();
+    if asked.is_empty() {
+        return;
+    }
+    let is_fallback_line = |line: &str| {
+        let line = line.trim();
+        let option = line
+            .strip_prefix("- [")
+            .and_then(|rest| rest.split_once("] "))
+            .map(|(_, option)| option);
+        asked.iter().any(|question| {
+            question["question"].as_str() == Some(line)
+                || option.is_some_and(|option| {
+                    question["options"].as_array().is_some_and(|options| {
+                        options.iter().any(|item| item.as_str() == Some(option))
+                    })
+                })
+        })
+    };
+    let mut edits = Vec::new();
+    for part in &ctx.assistant.parts {
+        let Some(text) = part.text.as_deref().filter(|_| part.kind == "text") else {
+            continue;
+        };
+        let mut lines = text.lines().peekable();
+        let mut dropped = false;
+        while let Some(line) = lines.peek() {
+            if line.trim().is_empty() || is_fallback_line(line) {
+                dropped |= !line.trim().is_empty();
+                lines.next();
+            } else {
+                break;
+            }
+        }
+        if dropped {
+            edits.push((part.id.clone(), lines.collect::<Vec<_>>().join("\n")));
+        }
+    }
+    for (id, kept) in edits {
+        if kept.trim().is_empty() {
+            ctx.assistant.parts.retain(|part| part.id != id);
+        } else {
+            ctx.upsert_part(WirePart::text(&id, kept.trim().to_string()));
+        }
+    }
 }
 
 pub(crate) fn invocation_sample_id(conversation: &str, step: i64) -> String {

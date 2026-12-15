@@ -1233,7 +1233,22 @@ fn render_tool(ctx: &mut TurnCtx, id: &str, tool: &Value, terminals: &HashMap<St
             raw_input.cloned(),
         ),
     };
-    let mut part = WirePart::tool(format!("acp-tool-{id}"), name, status, None);
+    let part_id = format!("acp-tool-{id}");
+    if native == Some("ask_question") && !ctx.assistant.parts.iter().any(|part| part.id == part_id)
+    {
+        match crate::local::chat::earlier_message_has_part(
+            &ctx.session_id,
+            &ctx.assistant.id,
+            &part_id,
+        ) {
+            Ok(true) => return,
+            Ok(false) => {}
+            Err(error) => eprintln!(
+                "orx up: could not check whether Antigravity question {id} was already shown: {error:#}"
+            ),
+        }
+    }
+    let mut part = WirePart::tool(part_id, name, status, None);
     if let Some(state) = part.state.as_mut() {
         state.title = tool["title"]
             .as_str()
@@ -1245,7 +1260,19 @@ fn render_tool(ctx: &mut TurnCtx, id: &str, tool: &Value, terminals: &HashMap<St
             output => output,
         };
     }
+    let questions = match (
+        native,
+        part.state.as_ref().and_then(|state| state.input.as_ref()),
+    ) {
+        (Some("ask_question"), Some(input)) => {
+            super::antigravity::question_parts(id, input, &ctx.assistant.parts)
+        }
+        _ => Vec::new(),
+    };
     ctx.upsert_part(part);
+    for question in questions {
+        ctx.upsert_part(question);
+    }
 }
 
 fn tool_output(tool: &Value, terminals: &HashMap<String, String>) -> Option<String> {

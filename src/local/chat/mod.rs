@@ -9081,6 +9081,18 @@ impl ResumeCtx {
     }
 }
 
+pub(crate) fn earlier_message_has_part(
+    session_id: &str,
+    message_id: &str,
+    part_id: &str,
+) -> Result<bool> {
+    Ok(Store::open()?
+        .list_chat_messages(session_id)?
+        .iter()
+        .filter(|msg| msg.role == "assistant" && msg.id != message_id)
+        .any(|msg| stored_parts(msg).iter().any(|part| part.id == part_id)))
+}
+
 fn unresolved_prompt(session_id: &str, prompt_id: &str) -> Result<Option<WirePrompt>> {
     let store = Store::open()?;
     for msg in store.list_chat_messages(session_id)?.iter().rev() {

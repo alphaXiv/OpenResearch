@@ -2177,7 +2177,7 @@ fn part_text_is_empty(part: &WirePart) -> bool {
     part.text.as_deref().unwrap_or("").is_empty()
 }
 
-fn async_question_answer(prompt: &WirePrompt, answer: &PromptAnswer) -> Result<String> {
+pub(crate) fn async_question_answer(prompt: &WirePrompt, answer: &PromptAnswer) -> Result<String> {
     let text = answer.contextualized_answer(answer.plain_answer_text());
     if text.trim().is_empty() {
         return Err(anyhow!("choose an option or enter an answer"));
