@@ -7,9 +7,9 @@
   "scripts": {
     "dev": "vite",
     "gallery": "vite --open /gallery.html",
-    "build": "pnpm lint:i18n && pnpm typecheck && vite build",
+    "build": "pnpm lint:i18n && vite build && tsc",
     "routes:generate": "tsr generate",
-    "typecheck": "paraglide-js compile --silent --emit-ts-declarations && pnpm routes:generate && tsc --noEmit",
+    "typecheck": "paraglide-js compile --silent --emit-ts-declarations && pnpm routes:generate && tsc",
     "lint:i18n": "node scripts/check-i18n.mjs",
     "lint:styles": "node scripts/check-styles.mjs",
     "lint:api": "node scripts/check-api.mjs",
