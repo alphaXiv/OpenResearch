@@ -298,11 +298,29 @@ function separateTableTrailingProse(text: string): string {
   return out.join("\n");
 }
 
+const CODEX_VISUALIZE = /\uE200visualize\uE202(\{[^\uE201]*\})\uE201/g;
+
+function codexVisualizeFigures(text: string): string {
+  return text.replace(CODEX_VISUALIZE, (directive, json: string) => {
+    let reference: unknown;
+    try {
+      reference = JSON.parse(json);
+    } catch {
+      return directive;
+    }
+    if (typeof reference !== "object" || reference === null) return directive;
+    const { path, title } = reference as { path?: unknown; title?: unknown };
+    if (typeof path !== "string" || !/\.html?$/i.test(path) || /[<>\n]/.test(path)) return directive;
+    const name = typeof title === "string" && title.trim() ? title : path.split("/").pop() ?? path;
+    return `\n\n![${name.replace(/[[\]\\\n]/g, " ")}](<${path.replaceAll("%", "%25")}>)\n\n`;
+  });
+}
+
 export function normalizeMarkdownForRendering(
   text: string,
   options: NormalizationOptions = {},
 ): string {
-  const source = separateTableTrailingProse(text);
+  const source = separateTableTrailingProse(codexVisualizeFigures(text));
   let normalized = "";
   let proseStart = 0;
   let index = 0;

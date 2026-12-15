@@ -8,7 +8,10 @@ and the paths inside them.
 Show an image you created inline with Markdown, such as
 `![Description](artifacts/figure.svg)`; this works for SVG, PNG and the other
 image formats, and viewing an image with a tool does not show it in your
-answer. Keep a separate clickable file link beside the preview. Place the image
+answer. The same syntax embeds a self-contained HTML page or fragment,
+`![Walkthrough](artifacts/walkthrough.html)`, as a sandboxed interactive
+figure; use it for walkthroughs, simulations and explorable charts instead of
+linking the file. Keep a separate clickable file link beside the preview. Place the image
 paragraphs of several related images consecutively and the chat groups them
 into a carousel; keep their file links outside that group.
 

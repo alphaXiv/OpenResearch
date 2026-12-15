@@ -84,7 +84,9 @@ inference as one:
   `<file path="artifacts/<relative-path>" />`; tag every project file you name.
 - `<run id="<runId>" />`, optionally with `label="+3.65pp"`. Read the run's log
   first; status alone is not evidence.
-- Show an image you made inline with `![Description](artifacts/figure.svg)`.
+- Show an image you made inline with `![Description](artifacts/figure.svg)`; the
+  same syntax shows an HTML file, `![Walkthrough](artifacts/walkthrough.html)`,
+  as an interactive figure in the chat.
   Before a caption, several images, or a path with spaces, read `{chat_format}`.
 
 Math is `$...$` inline and `$$...$$` for display; escape a currency sign as

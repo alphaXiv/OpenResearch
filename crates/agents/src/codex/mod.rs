@@ -2965,11 +2965,19 @@ async fn codex_playbook(events: &dyn SessionEvents) -> Result<(PathBuf, String)>
     events.playbook(Codex.session_skills_dir()).await
 }
 
+const UNRENDERED_SKILLS: &[&str] = &["visualize:visualize"];
+
 fn add_orx_servers(setup: &mut Value, codex_config: &Value, tools: &OrxTools) -> Result<()> {
-    setup["config"] = json!({"mcp_servers": crate::codex::host::alphaxiv_config(
-        &codex_config["config"]["mcp_servers"],
-        &tools.alphaxiv_write_tools,
-    )?});
+    setup["config"] = json!({
+        "mcp_servers": crate::codex::host::alphaxiv_config(
+            &codex_config["config"]["mcp_servers"],
+            &tools.alphaxiv_write_tools,
+        )?,
+        "skills": {"config": UNRENDERED_SKILLS
+            .iter()
+            .map(|name| json!({"name": name, "enabled": false}))
+            .collect::<Vec<_>>()},
+    });
     let Some(server) = &tools.mcp else {
         return Ok(());
     };
