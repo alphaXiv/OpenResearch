@@ -1723,7 +1723,6 @@
   "chat_session_limit_reached": "సెషన్ పరిమితిని చేరుకున్నారు",
   "chat_try_again": "మళ్లీ ప్రయత్నించండి",
   "chat_limit_title": "{agent} వినియోగం అయిపోయింది",
-  "chat_limit_back_title": "{agent} వినియోగం మళ్లీ అందుబాటులో ఉంది",
   "chat_limit_continues": "రీసెట్: {time}. అప్పుడు ఈ చాట్ కొనసాగుతుంది.",
   "chat_limit_waits": "రీసెట్: {time}. ఈ చాట్ మీ కోసం వేచి ఉంటుంది.",
   "chat_limit_new_chat": "రీసెట్: {time}. అప్పుడు సందేశాలు పంపబడతాయి.",

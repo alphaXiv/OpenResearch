@@ -1723,7 +1723,6 @@
   "chat_session_limit_reached": "به سقف مصرف نشست رسیده‌اید",
   "chat_try_again": "دوباره تلاش کن",
   "chat_limit_title": "مصرف {agent} تمام شده است",
-  "chat_limit_back_title": "{agent} دوباره سهمیه دارد",
   "chat_limit_continues": "بازنشانی در {time}. این گفتگو آن موقع ادامه می‌یابد.",
   "chat_limit_waits": "بازنشانی در {time}. این گفتگو منتظر شما می‌ماند.",
   "chat_limit_new_chat": "بازنشانی در {time}. پیام‌ها آن موقع فرستاده می‌شوند.",

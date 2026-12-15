@@ -1958,7 +1958,7 @@ fn apply_notification(ctx: &mut Turn<'_>, method: &str, params: &Value) -> Optio
     match method {
         "account/rateLimits/updated" => {
             if let Some(reset_at) = used_up_until(&params["rateLimits"]) {
-                ctx.sink.usage_reset_at(reset_at);
+                ctx.sink.usage_resets().account = Some(reset_at);
             }
             ctx.sink.plan_limits_changed();
         }

@@ -1723,7 +1723,6 @@
   "chat_session_limit_reached": "Límite de la sesión alcanzado",
   "chat_try_again": "Intentar de nuevo",
   "chat_limit_title": "{agent} se quedó sin uso",
-  "chat_limit_back_title": "{agent} vuelve a tener uso",
   "chat_limit_continues": "Se renueva {time}. Este chat seguirá entonces.",
   "chat_limit_waits": "Se renueva {time}. Este chat te esperará.",
   "chat_limit_new_chat": "Se renueva {time}. Los mensajes se enviarán entonces.",

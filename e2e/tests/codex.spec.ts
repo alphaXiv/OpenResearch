@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
 import { expect, send, test } from '../src/test.ts'
@@ -192,4 +192,92 @@ test('native Codex compaction runs thread/compact/start and keeps the same threa
   await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toHaveCount(1)
   await expect(feed.getByText('Context compacted', { exact: true })).toHaveCount(1)
   await expect(page.getByText('Switching to cosine decay.', { exact: true })).toHaveCount(1)
+})
+
+function codexSubscription(root: string) {
+  const claims = Buffer.from(JSON.stringify({ email: 'researcher@example.com' })).toString('base64url')
+  writeFileSync(root + '/home/.codex/auth.json', JSON.stringify({ tokens: { id_token: 'fake.' + claims + '.fake' } }))
+}
+
+async function usageWindows(page: Page, orx: Orx) {
+  const report = await (await page.request.get(orx.url + '/api/usage')).json()
+  return report.plans?.find((plan: { harness: string }) => plan.harness === 'codex')?.windows.length
+}
+
+test('an external Codex reset resumes a held thread after restart, while a partial report leaves it held', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  await openCodex(orx, page, 'codex-reset')
+  agent.script('Review the results.', [{ usageLimit: 'account' }])
+  await send(page, 'Review the results.')
+  const timer = page.getByRole('button', { name: 'Stop timer' })
+  await expect(timer).toBeVisible()
+  const url = page.url()
+  const thread = requests(orx, 'turn/start')[0]!.message.params.threadId
+  await page.goto('about:blank')
+  await orx.restart()
+  await page.goto(url)
+  await expect(timer).toBeVisible()
+  await expect.poll(() => usageWindows(page, orx)).toBe(1)
+  await expect(timer).toBeVisible()
+  agent.script(/.*/, [{ say: 'The results are ready.' }])
+  writeFileSync(orx.root + '/home/reset', '')
+  await page.getByRole('button', { name: /^Usage on/ }).click()
+  await page.getByRole('button', { name: 'Refresh usage' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('The results are ready.')).toBeVisible()
+  await expect(timer).toHaveCount(0)
+  expect(requests(orx, 'turn/start').map(({ message }) => message.params.threadId)).toEqual([thread, thread])
+})
+
+test('a Codex refresh cannot clear a newer rejection of the same account', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  await openCodex(orx, page, 'codex-renewed')
+  agent.script('Check the results.', [{ usageLimit: 'account' }])
+  await send(page, 'Check the results.')
+  const retry = page.getByRole('button', { name: 'Try again', exact: true })
+  await expect(retry).toBeEnabled()
+  await expect.poll(() => usageWindows(page, orx)).toBe(1)
+
+  const resetAt = async () => {
+    const report = await (await page.request.get(orx.url + '/api/usage')).json()
+    return report.limits[0]?.resetAt
+  }
+  const original = await resetAt()
+  agent.script(/.*/, [{ hold: 'retry' }, { usageLimit: 'account' }])
+  await retry.click()
+  await agent.reached('retry')
+  writeFileSync(orx.root + '/home/hold-reset', '')
+  await expect(await page.request.post(orx.url + '/api/usage/refresh', { headers: { origin: orx.url } })).toBeOK()
+  await agent.reached('usage-report')
+  agent.release('retry')
+  await expect.poll(resetAt).toBeGreaterThan(original)
+  agent.release('usage-report')
+
+  await expect.poll(() => usageWindows(page, orx)).toBe(2)
+  expect(await resetAt()).toBeGreaterThan(original)
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+  expect(requests(orx, 'turn/start')).toHaveLength(2)
+})
+
+test('a weekly-only usage report releases the chat only for the matching reset time', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ codex: true, seed: codexSubscription })
+  await openCodex(orx, page, 'weekly-only')
+  agent.script('Review the figures.', [{ usageLimit: 'weekly' }])
+  await send(page, 'Review the figures.')
+  const timer = page.getByRole('button', { name: 'Stop timer' })
+  await expect(timer).toBeVisible()
+
+  const refresh = () => page.request.post(orx.url + '/api/usage/refresh', { headers: { origin: orx.url } })
+  await expect(await refresh()).toBeOK()
+  await expect.poll(async () => {
+    const report = await (await page.request.get(orx.url + '/api/usage')).json()
+    return report.plans?.find((plan: { harness: string }) => plan.harness === 'codex')?.windows[0]?.minutes
+  }).toBe(10080)
+  await expect(timer).toBeVisible()
+
+  agent.script(/.*/, [{ say: 'The figures are ready.' }])
+  writeFileSync(orx.root + '/home/reset', '')
+  await expect(await refresh()).toBeOK()
+  await expect(page.getByText('The figures are ready.')).toBeVisible()
+  await expect(timer).toHaveCount(0)
 })

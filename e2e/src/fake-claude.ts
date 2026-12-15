@@ -16,6 +16,15 @@ const option = (name: string) => {
 }
 const note = (line: string) => log && appendFileSync(log, `claude ${process.pid} ${line}\n`)
 
+const settings = option('--settings')
+const overrides = settings && JSON.parse(settings)
+const apiKey = overrides?.env?.ANTHROPIC_API_KEY ?? process.env.ANTHROPIC_API_KEY
+const endpoint = overrides?.env?.ANTHROPIC_BASE_URL ?? process.env.ANTHROPIC_BASE_URL
+if (args.includes('auth') && args.includes('status')) {
+  console.log(JSON.stringify({ loggedIn: true, authMethod: apiKey ? 'api_key' : 'claude.ai', apiProvider: 'firstParty', subscriptionType: apiKey ? null : 'max' }))
+  process.exit(0)
+}
+
 const model = option('--model') ?? 'claude-e2e'
 const resumed = option('--resume')
 const sessionId = resumed && !args.includes('--fork-session') ? resumed : crypto.randomUUID()
@@ -119,12 +128,33 @@ async function permission(command: string) {
 async function turn(uuid: string, text: string) {
   busy = true
   emit({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
-  emit({ type: 'system', subtype: 'init', session_id: sessionId, cwd: process.cwd(), model, permissionMode: option('--permission-mode') ?? 'default', tools: ['Bash'], mcp_servers: [] })
+  emit({ type: 'system', subtype: 'init', session_id: sessionId, apiKeySource: apiKey ? 'ANTHROPIC_API_KEY' : 'none', cwd: process.cwd(), model, permissionMode: option('--permission-mode') ?? 'default', tools: ['Bash'], mcp_servers: [] })
   emit({ type: 'user', uuid, session_id: sessionId, isReplay: true, message: { role: 'user', content: [{ type: 'text', text }] } })
   remember(text)
   const steps = control ? ((await (await fetch(`${control}/turn`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as Step[]) : []
   let last = ''
   for (const step of steps) {
+    if ('usageLimit' in step) {
+      const credits = step.usageLimit === 'credits'
+      const resetsAt = Math.ceil(Date.now() / 1000) + 3600
+      const scoped = step.usageLimit === 'fable'
+      const unifiedWindows = scoped
+        ? { seven_day: { status: 'allowed', resetsAt }, seven_day_overage_included: { status: 'rejected', resetsAt } }
+        : { five_hour: { status: 'rejected', resetsAt } }
+      const rateLimitType = scoped ? 'seven_day' : credits ? 'overage' : 'seven_day_overage_included'
+      const info = { status: 'rejected', rateLimitType, resetsAt: resetsAt + 3600, unifiedWindows }
+      const rejection = { type: 'rate_limit_event', rate_limit_info: info, session_id: sessionId }
+      emit(rejection)
+      const text = credits ? 'Fable requires usage credits' : 'Fable limit reached'
+      emit({
+        type: 'assistant', session_id: sessionId, error: 'rate_limit', api_error: credits ? 'model_requires_usage_credits' : undefined,
+        api_error_params: { rate_limit_info: info }, message: { content: [{ type: 'text', text }] },
+      })
+      if (credits) emit(rejection)
+      busy = false
+      emit({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sessionId })
+      return
+    }
     if ('say' in step) {
       stream('text', step.say)
       last = step.say
@@ -157,6 +187,8 @@ async function steer(uuid: string, text: string) {
 
 const models = {
   models: [
+    { value: 'claude-fable-5-2[1m]', displayName: 'Fable 5.2' },
+    { value: 'claude-sonnet-4-6', displayName: 'Sonnet 4.6' },
     { value: 'default', displayName: 'Default', description: 'Claude E2E · Recommended', resolvedModel: 'claude-e2e' },
     { value: 'claude-e2e', displayName: 'Claude E2E', description: 'Claude E2E · For end-to-end tests', supportedEffortLevels: ['low', 'medium', 'high'], contextWindow: 200000 },
   ],
@@ -167,6 +199,13 @@ function answer(request: { request_id: string; request: { subtype: string } }) {
   switch (request.request.subtype) {
     case 'list_models':
       return success(models)
+    case 'get_usage': {
+      if (apiKey || endpoint) return success({ rate_limits_available: false })
+      const resets_at = new Date(Date.now() + 4 * 86_400_000).toISOString()
+      const seven_day = { utilization: 20, resets_at }
+      const model_scoped = [{ display_name: 'Fable', utilization: 37, resets_at }]
+      return success({ rate_limits_available: true, rate_limits: { seven_day, model_scoped } })
+    }
     case 'get_context_usage':
       return success({ isAutoCompactEnabled: true, autoCompactThreshold: 180000 })
     case 'stop_task':

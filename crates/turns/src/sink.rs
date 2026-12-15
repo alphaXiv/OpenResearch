@@ -439,12 +439,8 @@ impl TurnSink for TurnCtx {
         self.report_compact_at(compact_at);
     }
 
-    fn usage_reset_at(&mut self, reset_at: i64) {
-        self.mark_usage_reset_at(reset_at);
-    }
-
-    fn clear_usage_reset_at(&mut self) {
-        self.usage_reset_at = None;
+    fn usage_resets(&mut self) -> &mut agents::api::UsageResets {
+        &mut self.usage_resets
     }
 
     fn plan_limits_changed(&mut self) {
