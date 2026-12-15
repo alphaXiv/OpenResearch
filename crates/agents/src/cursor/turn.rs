@@ -6,8 +6,7 @@ use tokio::io::AsyncWriteExt;
 
 use super::cards::plan_card;
 use super::config::find_cursor;
-use super::events::apply_event;
-use super::one_shot::cursor_cli_error;
+use super::events::{apply_event, cursor_cli_error};
 use super::Cursor;
 use crate::api::{
     DeliveryState, MessagePhase, TokenCounts, TurnInput, TurnSink, UsageSample, WirePart,

@@ -4,11 +4,17 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::config::cursor_command;
-use crate::detect::{api_key, ModelInfo};
+use super::config::{
+    bundled_launch, cursor_candidates, cursor_command, cursor_configured_model, find_cursor,
+    find_cursor_working,
+};
+use crate::detect::{api_key, nonempty_str, read_json, HarnessAuthState, HarnessInfo, ModelInfo};
+use crate::native_store::{self, NativeStore};
 use crate::options::REASONING_DEFAULT_ID;
 use crate::prepare_env;
 use system::error::Result;
+
+const CURSOR_REINSTALL: &str = "Reinstall it from cursor.com/install";
 
 const AUTH_STATUS_TIMEOUT: Duration = Duration::from_secs(10);
 const MODELS_TIMEOUT: Duration = Duration::from_secs(15);
@@ -163,4 +169,128 @@ fn parse_cursor_model_list(text: &str) -> Vec<ModelInfo> {
             Some(ModelInfo::new(id).with_label((!label.is_empty()).then_some(label), None))
         })
         .collect()
+}
+
+pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<HarnessInfo> {
+    let mut spec = None;
+    if snapshot {
+        crate::detect::record_selected(
+            &mut info,
+            true,
+            "cursor",
+            find_cursor,
+            find_cursor_working(),
+        )
+        .await;
+    } else {
+        let mut candidates: Option<Vec<PathBuf>> = None;
+        let shim_pick = if crate::managed::installed("cursor").is_some() {
+            None
+        } else {
+            crate::detect::remembered_bin("cursor")
+                .and_then(|b| bundled_launch(&b).map(|l| (b, l)))
+                .or_else(|| {
+                    let discovered = cursor_candidates();
+                    let pick = crate::detect::selected_bin("cursor", discovered.clone())
+                        .and_then(|b| bundled_launch(&b).map(|l| (b, l)))
+                        .or_else(|| {
+                            discovered
+                                .iter()
+                                .find_map(|c| bundled_launch(c).map(|l| (c.clone(), l)))
+                        });
+                    candidates = Some(discovered);
+                    pick
+                })
+        };
+        let (selected, probes) = match shim_pick {
+            Some((bin, launch)) => {
+                crate::detect::remember_selected("cursor", &bin);
+                let probes = cursor_spec_probes(bin.clone()).await;
+                (
+                    Some((bin, crate::detect::BinProbe::Answered(launch.version))),
+                    Some(probes),
+                )
+            }
+            None => {
+                crate::detect::select_and_speculate(
+                    "cursor",
+                    candidates.unwrap_or_else(cursor_candidates),
+                    None,
+                    cursor_spec_probes,
+                )
+                .await
+            }
+        };
+        if let Some((bin, probe)) = selected {
+            info.record_bin(&bin, probe);
+        }
+        spec = probes;
+    }
+    let (status, models, details) = match spec {
+        Some((status, models, details)) => (Some(status), models, details),
+        None => (None, None, None),
+    };
+    if info.installed && !info.install_broken {
+        apply_auth(&mut info, status.and_then(Result::ok));
+        if info.auth_state == HarnessAuthState::Unknown {
+            info.cursor_status_error = status.and_then(Result::err);
+        }
+    }
+
+    info.agent_ready = info.ready();
+    if info.agent_ready {
+        if let Some(details) = details {
+            info.account = nonempty_str(&details, "userEmail").or(info.account);
+            info.plan = nonempty_str(&details, "subscriptionTier").or(info.plan);
+        }
+        if models.is_none() && !snapshot {
+            info.models_failed = true;
+            info.agent_note = Some(
+                "Could not load Cursor models. Re-check this agent or update Cursor.".to_string(),
+            );
+        }
+        let (models, default) = models.unwrap_or_default();
+        info.configured_model =
+            read_json(native_store::cursor_home(NativeStore::Legacy).join("cli-config.json"))
+                .as_ref()
+                .and_then(cursor_configured_model)
+                .or(default);
+        info = info.with_models(models);
+        info.catalog_empty = !snapshot && !info.models_failed && info.models.is_empty();
+    } else if info.install_broken {
+        info.agent_note = Some(info.broken_note(CURSOR_REINSTALL));
+    } else if info.installed {
+        info.agent_note = Some(if info.auth_state == HarnessAuthState::Unknown {
+            "Could not check Cursor sign-in status. Re-check when connected.".to_string()
+        } else {
+            "Sign in with `agent login`, then re-check this agent.".to_string()
+        });
+    } else {
+        info.agent_note = Some(
+            "Install Cursor CLI with `curl https://cursor.com/install -fsS | bash`, then sign in with `agent login`."
+                .to_string(),
+        );
+    }
+    Some(info)
+}
+
+pub(super) fn apply_auth(info: &mut HarnessInfo, logged_in: Option<bool>) {
+    let api = api_key("CURSOR_API_KEY");
+    if api.is_some() {
+        info.authenticated = true;
+        info.auth_state = HarnessAuthState::Ready;
+        info.auth_method = Some("apiKey");
+    } else if logged_in == Some(true) {
+        info.authenticated = true;
+        info.auth_state = HarnessAuthState::Ready;
+        info.auth_method = Some("oauth");
+    } else if logged_in == Some(false) && info.installed && !info.install_broken {
+        info.auth_state = HarnessAuthState::NeedsLogin;
+    }
+
+    let cfg = read_json(native_store::cursor_home(NativeStore::Legacy).join("cli-config.json"));
+    info.account = cfg
+        .as_ref()
+        .and_then(|cfg| cfg.get("authInfo"))
+        .and_then(|auth| nonempty_str(auth, "email"));
 }

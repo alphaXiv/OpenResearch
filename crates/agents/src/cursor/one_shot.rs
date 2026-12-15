@@ -3,24 +3,11 @@ use std::process::Stdio;
 
 use tokio::io::AsyncWriteExt;
 
+use super::events::cursor_cli_error;
 use crate::native_store::{self, NativeStore};
 use crate::prepare_env;
 use crate::{OneShot, OneShotQuality, TURN_WATCHDOG};
 use system::error::{anyhow, Result};
-
-pub(super) fn cursor_cli_error(stderr: &str) -> Option<String> {
-    let line = stderr
-        .lines()
-        .rev()
-        .map(str::trim)
-        .find(|line| !line.is_empty())?;
-    let detail = line
-        .strip_prefix("ActionRequiredError:")
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .unwrap_or(line);
-    Some(detail.to_string())
-}
 
 pub(super) async fn cursor_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
     let message = format!("{}\n\n{}", request.system, request.prompt);
