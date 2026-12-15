@@ -91,17 +91,17 @@ async fn report(
 
 async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
     PLANS.sync(readers(&state).await);
-    let started_at = system::now_ms();
-    let plans = PLANS
-        .read(
-            PLANS.claim(None, std::time::Instant::now(), force),
-            agents::codex::host::host(),
-        )
-        .await;
-    drop(sweep);
+    let readers = PLANS.claim(None, std::time::Instant::now(), force);
+    *state.chat.pending_usage_checks.lock().unwrap() = readers
+        .iter()
+        .map(|reader| (reader.harness.clone(), reader.profile.clone()))
+        .collect();
+
+    let plans = PLANS.read(readers, agents::codex::host::host()).await;
     for plan in plans {
-        state.chat.reconcile_usage_limit(&plan, started_at);
+        state.chat.reconcile_usage_limit(&plan);
     }
+    drop(sweep);
     state.events.emit(UiEvent::UsageChanged {});
 }
 

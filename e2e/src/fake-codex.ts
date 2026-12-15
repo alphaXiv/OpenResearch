@@ -89,7 +89,8 @@ async function play(turn: Turn, text: string) {
   try {
     for (const step of steps) {
       if ('usageLimit' in step) {
-        const primary = { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }
+        const delay = existsSync(process.env.HOME + '/hold-reset') ? 7200 : 3600
+        const primary = { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.ceil(Date.now() / 1000) + delay }
         notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary } })
         const error = { message: 'You hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' }
         active = undefined
@@ -159,7 +160,7 @@ async function compact(request: Message) {
 
 const model = { id: 'gpt-e2e', model: 'gpt-e2e', displayName: 'GPT E2E', description: 'E2E model', isDefault: true, contextWindow: 200000 }
 
-function handle(message: Message) {
+async function handle(message: Message) {
   if (message.method === undefined) {
     reverse.get(String(message.id))?.(message)
     reverse.delete(String(message.id))
@@ -174,7 +175,9 @@ function handle(message: Message) {
     case 'model/list':
       return reply({ data: [model] })
     case 'account/rateLimits/read': {
-      const reset = existsSync(process.env.HOME + '/reset')
+      const held = existsSync(process.env.HOME + '/hold-reset')
+      const reset = held || existsSync(process.env.HOME + '/reset')
+      if (held) await fetch(`${control}/hold/usage-report`, { method: 'POST' })
       const window = { usedPercent: 5, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }
       const primary = { ...window, windowDurationMins: 300 }
       const secondary = reset ? { ...window, windowDurationMins: 10080 } : undefined
@@ -211,6 +214,6 @@ function handle(message: Message) {
 const input = createInterface({ input: process.stdin })
 input.on('line', (line) => {
   if (log) appendFileSync(log, `codex ${process.pid} ← ${line}\n`)
-  handle(JSON.parse(line))
+  void handle(JSON.parse(line))
 })
 input.on('close', () => process.exit(0))

@@ -41,8 +41,14 @@ impl ChatHost {
         since: i64,
     ) {
         let (harness, profile) = account;
+        let mut checks = self.pending_usage_checks.lock().unwrap();
+        if model.is_none() {
+            checks.remove(&(harness.to_owned(), profile.map(str::to_owned)));
+        }
         let recorded = Store::open()
             .and_then(|store| store.record_usage_limit(harness, profile, model, reset_at, since));
+        drop(checks);
+
         match recorded {
             Ok(limit) => {
                 self.emit(turns::TurnEvent::UsageChanged {});
@@ -54,11 +60,8 @@ impl ChatHost {
         }
     }
 
-    pub fn reconcile_usage_limit(
-        self: &Arc<Self>,
-        plan: &agents::usage::PlanUsage,
-        started_at: i64,
-    ) {
+    pub fn reconcile_usage_limit(self: &Arc<Self>, plan: &agents::usage::PlanUsage) {
+        let now = now_ms();
         let mut session = false;
         let mut weekly = false;
         for window in plan.windows.iter().filter(|window| window.model.is_none()) {
@@ -66,7 +69,7 @@ impl ChatHost {
                 return;
             }
             let reset_at = window.resets_at.as_deref().and_then(system::parse_iso_ms);
-            if reset_at.is_none_or(|at| at <= started_at) {
+            if reset_at.is_none_or(|at| at <= now) {
                 continue;
             }
             match window.minutes {
@@ -79,16 +82,13 @@ impl ChatHost {
             return;
         }
 
+        let mut checks = self.pending_usage_checks.lock().unwrap();
+        if !checks.remove(&(plan.harness.clone(), plan.profile.clone())) {
+            return;
+        }
+
         let account = (plan.harness.as_str(), plan.profile.as_deref());
-        let result = Store::open().and_then(|store| {
-            if let Some(limit) = store.usage_limit(account.0, account.1, None)? {
-                if limit.since < started_at {
-                    self.lift(account, None, Some(limit.reset_at))?;
-                }
-            }
-            Ok(())
-        });
-        if let Err(error) = result {
+        if let Err(error) = self.clear_usage_limit(account, None) {
             eprintln!(
                 "orx up: could not clear {}'s usage limit after checking the plan: {error:#}",
                 plan.harness
