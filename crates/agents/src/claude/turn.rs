@@ -1,182 +1,30 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use super::account::login_eligible_state;
 use super::cards::should_synthesize_plan;
-use super::config::{find_claude, launch_settings, login_eligible_state};
-use super::events::{apply_event, TurnState};
-use super::session_files;
+use super::config::{claude_effort, find_claude, uses_permission_bridge, RootBypassUnconfirmed};
+use super::events::apply_event;
+use super::{ClaudeCode, SPEC};
 use crate::api::{
-    find_part_mut, next_steer, upsert_preserving_children, ContextUsage, DeliveryState, FlushDue,
-    MessagePhase, OrxTools, SteerMessage, Steering, TurnInput, TurnSink, WirePart, WirePrompt,
+    find_part_mut, next_steer, upsert_preserving_children, CompactInput, ContextUsage,
+    DeliveryState, FlushDue, MessagePhase, SessionEvents, SteerMessage, Steering, TurnInput,
+    TurnSink, WirePart, WirePrompt,
 };
 use crate::claude::host::{
     host, started_command, starts_segment, SpawnConfig, SpawnSpec, TurnEvent,
 };
 use crate::detect::HarnessAuthState;
 use crate::native_store::{self, NativeStore};
-use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
-use crate::{Waited, ORX_MAX_ATTEMPTS};
+use crate::options::PermissionMode;
+use crate::{CompactOutcome, Harness, Waited, ORX_MAX_ATTEMPTS};
 use remote::keep::KeptHandle;
 use system::error::{anyhow, Result};
-
-pub fn claude_permission_mode(mode: Option<PermissionMode>) -> &'static str {
-    match mode.unwrap_or(PermissionMode::Auto) {
-        PermissionMode::Ask => "manual",
-        PermissionMode::AcceptEdits => "acceptEdits",
-        PermissionMode::Plan => "plan",
-        PermissionMode::Auto => "auto",
-        PermissionMode::Bypass => "bypassPermissions",
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FullAccess {
-    Allowed,
-    NeedsRootConsent,
-    RootConsented,
-}
-
-pub fn full_access() -> FullAccess {
-    if !runs_as_root() {
-        FullAccess::Allowed
-    } else if system::settings::claude_root_full_access() {
-        FullAccess::RootConsented
-    } else {
-        FullAccess::NeedsRootConsent
-    }
-}
-
-#[derive(Debug)]
-pub struct RootBypassUnconfirmed;
-
-impl std::fmt::Display for RootBypassUnconfirmed {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(
-            "Bypass permissions needs your confirmation on this machine because OpenResearch \
-             runs as root. Choose Bypass permissions in the permissions menu to confirm, or pick \
-             another mode.",
-        )
-    }
-}
-
-impl std::error::Error for RootBypassUnconfirmed {}
-
-pub fn check_full_access(mode: Option<PermissionMode>) -> Result<()> {
-    if mode == Some(PermissionMode::Bypass) && full_access() == FullAccess::NeedsRootConsent {
-        return Err(RootBypassUnconfirmed.into());
-    }
-    Ok(())
-}
-
-fn runs_as_root() -> bool {
-    // SAFETY: getuid has no failure mode. Claude checks the real uid too.
-    #[cfg(unix)]
-    return unsafe { libc::getuid() } == 0;
-    #[cfg(not(unix))]
-    false
-}
-
-pub fn uses_permission_bridge(mode: Option<PermissionMode>) -> bool {
-    matches!(
-        mode.unwrap_or(PermissionMode::Auto),
-        PermissionMode::Ask
-            | PermissionMode::AcceptEdits
-            | PermissionMode::Plan
-            | PermissionMode::Auto
-            | PermissionMode::Bypass
-    )
-}
-
-const MCP_CONFIG_DIR_REL: &str = ".openresearch/agent";
-
-pub(super) fn chat_settings(plan: bool, tools: &OrxTools, profile: bool) -> Result<String> {
-    let orx = system::paths::spawnable_exe()
-        .map_err(|e| anyhow!("cannot resolve orx binary path for native hooks: {e}"))?;
-    let hook = serde_json::json!([{
-        "type": "command",
-        "command": format!(
-            "{} plan-gate",
-            remote::ssh::sh_quote(&orx.to_string_lossy())
-        ),
-    }]);
-    let mut hooks = Vec::new();
-    if plan {
-        hooks.push(serde_json::json!({"matcher":"Bash","hooks":hook}));
-        hooks.push(serde_json::json!({"matcher":"ExitPlanMode","hooks":hook}));
-    }
-    let allow: Vec<_> = tools
-        .alphaxiv_read_tools
-        .iter()
-        .map(|name| format!("mcp__alphaxiv__{name}"))
-        .collect();
-    let ask: Vec<_> = tools
-        .alphaxiv_write_tools
-        .iter()
-        .map(|name| format!("mcp__alphaxiv__{name}"))
-        .collect();
-    let mut settings = launch_settings(profile);
-    settings["hooks"] = json!({"PreToolUse": hooks});
-    settings["permissions"] = json!({"allow": allow, "ask": ask});
-    if cfg!(debug_assertions) {
-        if let Ok(checkout) =
-            system::paths::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
-        {
-            let checkout = checkout.to_string_lossy();
-            settings["claudeMdExcludes"] =
-                serde_json::json!([format!("{checkout}/*"), format!("{checkout}/.claude/**")]);
-        }
-    }
-    Ok(settings.to_string())
-}
-
-pub fn write_mcp_config(
-    repo: &std::path::Path,
-    session_id: &str,
-    agent_token: &str,
-    gate: Option<(u16, &str)>,
-) -> Result<PathBuf> {
-    let orx = system::paths::spawnable_exe()
-        .map_err(|e| anyhow!("cannot resolve orx binary path for the mcp bridge: {e}"))?;
-    let orx = orx.to_string_lossy();
-    let mut config = serde_json::json!({"mcpServers": {
-        "alphaxiv": {"type":"stdio", "command":orx, "args":["alphaxiv-mcp"]}
-    }});
-    if let Some((up_port, token)) = gate {
-        config["mcpServers"]["orx"] = serde_json::json!({
-            "type": "stdio",
-            "command": orx,
-            "args": ["mcp"],
-            "alwaysLoad": true,
-            "env": {
-                "ORX_UP_PORT": up_port.to_string(),
-                "ORX_SESSION_ID": session_id,
-                "ORX_GATE_TOKEN": token,
-                "ORX_AGENT_TOKEN": agent_token,
-            },
-        });
-    }
-    let path = repo
-        .join(MCP_CONFIG_DIR_REL)
-        .join(format!("claude-mcp-{session_id}.json"));
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| anyhow!("cannot create {}: {e}", parent.display()))?;
-    }
-    system::atomic_write_with_mode(
-        &path,
-        &serde_json::to_vec_pretty(&config).unwrap(),
-        Some(0o600),
-    )
-    .map_err(|e| anyhow!("cannot protect {}: {e}", path.display()))?;
-    Ok(path)
-}
-
-pub(super) fn claude_effort(level: Option<&str>) -> Option<&str> {
-    level.filter(|l| *l != REASONING_DEFAULT_ID)
-}
 
 pub(super) struct Turn<'a> {
     pub(super) input: TurnInput,
@@ -915,4 +763,92 @@ pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     }
     let _ = ctx.sink.save();
     Ok(())
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(super) struct TurnState {
+    pub(super) bridge_active: bool,
+    pub(super) saw_result: bool,
+    pub(super) saw_prompt: bool,
+    pub(super) turn_errored: bool,
+    pub(super) auth_failed: bool,
+    pub(super) usage_limited: bool,
+    pub(super) model_limited: bool,
+    pub(super) had_activity: bool,
+    pub(super) cache_warmed_this_turn: bool,
+    pub(super) cache_ttl_seen_this_turn: bool,
+    #[serde(skip)]
+    pub(super) last_text: String,
+    pub(super) native_session_id: Option<String>,
+    pub(super) native_message_id: Option<String>,
+    pub(super) stream_mid: Option<String>,
+    pub(super) sub_stream_mid: std::collections::HashMap<String, String>,
+    pub(super) assistant_blocks_seen: HashMap<String, usize>,
+    pub(super) pending_tasks: HashMap<String, PendingTask>,
+    pub(super) saw_background_task: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PendingTask {
+    pub(super) tool_use_id: Option<String>,
+}
+
+const CLAUDE_COMPACT_TIMEOUT: Duration = Duration::from_secs(180);
+
+pub(super) async fn compact(
+    input: CompactInput,
+    events: Arc<dyn SessionEvents>,
+) -> Result<CompactOutcome> {
+    let Some(native_id) = input.native_session_id.clone() else {
+        return Ok(CompactOutcome::Fallback);
+    };
+    let lookup_id = native_id.clone();
+    let native_session =
+        tokio::task::spawn_blocking(move || native_store::claude_session(&lookup_id))
+            .await
+            .map_err(|error| anyhow!("Claude session lookup failed: {error}"))??
+            .ok_or_else(|| {
+                anyhow!("Claude Code's saved conversation is unavailable for compaction")
+            })?;
+    if input.profile.is_some() && native_session.store == NativeStore::Legacy {
+        return Ok(CompactOutcome::Fallback);
+    }
+    let (skills, (repo, playbook)) = session_files(events.as_ref()).await?;
+    let spec = SpawnSpec {
+        session_id: input.session_id.clone(),
+        repo,
+        playbook,
+        resume: Some(native_id),
+        fork_at: None,
+        config: SpawnConfig {
+            permission_mode: input.permission_mode,
+            effort: claude_effort(input.reasoning_level.as_deref()).map(str::to_string),
+            model: input.model.clone(),
+            native_store: native_session.store,
+            profile: input.profile.clone(),
+            alphaxiv_signed_in: ::account::alphaxiv::signed_in(),
+            bridge_active: uses_permission_bridge(input.permission_mode)
+                && events.up_port().is_some(),
+            bin: find_claude(),
+        },
+        skills,
+        tools: input.tools,
+        events,
+    };
+    host().compact_session(spec, CLAUDE_COMPACT_TIMEOUT).await?;
+    Ok(CompactOutcome::Native)
+}
+
+pub(super) async fn session_files(
+    events: &dyn SessionEvents,
+) -> Result<(Option<u64>, (PathBuf, PathBuf))> {
+    let skills = tokio::task::spawn_blocking(|| crate::hooks::hooks().skills_fingerprint(&SPEC.id))
+        .await
+        .map_err(|error| anyhow!("playbook task failed: {error}"))?;
+    let files = events
+        .playbook_file(ClaudeCode.session_skills_dir())
+        .await?;
+    Ok((skills, files))
 }

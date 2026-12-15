@@ -9,7 +9,6 @@ mod turn;
 mod usage;
 
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -27,130 +26,34 @@ use crate::api::{
     TurnInput, TurnSink, WirePrompt,
 };
 pub use crate::claude::host::{host, AuthSnapshot};
-use crate::claude::host::{SpawnConfig, SpawnSpec};
 use crate::native_store::{self, NativeStore};
-use account::{apply_claude_models, populate_account};
+pub(crate) use account::apply_local_identity;
+pub use account::{
+    auth_barrier_sequence, auth_recovery_note, current_auth_state, detect_profile, login_eligible,
+    login_eligible_state, overlay_auth, parse_auth_status, AuthProbe,
+};
 pub use account::{claude_default_model, read_plan};
 use cards::question_answer_input;
 pub use cards::{
     question_prompt, should_synthesize_plan, synthesize_resume, SKIPPED_QUESTION_MESSAGE,
 };
-pub(crate) use config::{apply_local_identity, claude_candidates};
+pub(crate) use config::claude_candidates;
+pub(super) use config::CLAUDE_CREDENTIAL_VARS;
 pub use config::{
-    auth_barrier_sequence, auth_recovery_note, current_auth_state, detect_profile, find_claude,
-    login_eligible, login_eligible_state, overlay_auth, parse_auth_status, profile_args, AuthProbe,
-};
-use config::{
-    auth_failure_note, claude_spec_probes, find_claude_working, gate_oauth_version,
-    next_auth_sequence, MIN_CLAUDE_VERSION,
-};
-use one_shot::{claude_one_shot, claude_one_shot_reply};
-use std::sync::Arc;
-use system::error::{anyhow, Result};
-use turn::{chat_settings, claude_effort, run_turn, Turn};
-pub use turn::{
     check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
     write_mcp_config, FullAccess, RootBypassUnconfirmed,
 };
+pub use config::{find_claude, profile_args, CLAUDE_ENTRYPOINT};
+use one_shot::{claude_one_shot, claude_one_shot_reply};
+use std::sync::Arc;
+use system::error::{anyhow, Result};
+use turn::{run_turn, Turn};
 
 const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
 const CLAUDE_ULTRACODE: &str = "ultracode";
 
 pub struct ClaudeCode;
-
-pub const CLAUDE_ENTRYPOINT: &str = "openresearch";
-
-pub(super) const CLAUDE_CREDENTIAL_VARS: [&str; 2] = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"];
-
-impl ClaudeCode {
-    async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
-        let mut info = HarnessInfo::new(self.id(), self.name());
-        let mut spec_probes = None;
-        if snapshot {
-            super::detect::record_selected(
-                &mut info,
-                true,
-                "claude-code",
-                find_claude,
-                find_claude_working(),
-            )
-            .await;
-        } else {
-            let sequence = next_auth_sequence();
-            let (selected, probes) = super::detect::select_and_speculate(
-                "claude-code",
-                claude_candidates(),
-                Some(MIN_CLAUDE_VERSION),
-                |bin| claude_spec_probes(bin, sequence),
-            )
-            .await;
-            if let Some((bin, probe)) = selected {
-                info.record_bin(&bin, probe);
-            }
-            spec_probes = probes;
-        }
-        let (spec_auth, ultracode, spec_models) = spec_probes
-            .map(|(auth, ultracode, models)| (Some(auth), ultracode, models))
-            .unwrap_or((None, false, None));
-        if info.installed && !info.install_broken {
-            let bin = info.bin_path.as_deref().map(Path::new);
-            let probe = match (bin, snapshot) {
-                (Some(_), false) => gate_oauth_version(
-                    spec_auth.unwrap_or_else(|| AuthProbe::unknown(next_auth_sequence())),
-                    info.version.as_deref(),
-                ),
-                (Some(_), true) => AuthProbe::unknown(0),
-                (None, _) => AuthProbe::unknown(0),
-            };
-            info.auth_state = probe.state;
-            info.auth_method = probe.method;
-            info.auth_provider = probe.provider.clone();
-            info.auth_observation = (!snapshot).then_some(probe.clone());
-            info.login_eligible = login_eligible(&probe);
-            info.auth_check_failed = probe.failed_check;
-            info.needs_config_repair = probe.credential_conflict;
-            if info.auth_state == HarnessAuthState::Ready {
-                info.authenticated = true;
-                if probe.method == Some("oauth") {
-                    populate_account(
-                        &mut info,
-                        &probe,
-                        native_store::claude_config_file(),
-                        (!cfg!(target_os = "macos")).then(|| {
-                            native_store::claude_home(NativeStore::Legacy).join(".credentials.json")
-                        }),
-                    );
-                }
-            } else if info.auth_state == HarnessAuthState::Unknown && !probe.token {
-                apply_local_identity(&mut info, native_store::claude_config_file(), None);
-            }
-        }
-
-        info.agent_ready = info.ready();
-        if info.agent_ready {
-            info.supports_steering = true;
-            let home = crate::native_store::claude_home(crate::native_store::NativeStore::Legacy);
-            apply_claude_models(&mut info, &home, spec_models.as_ref(), ultracode, snapshot);
-        } else if info.install_broken {
-            info.agent_note = Some(info.broken_note("Reinstall it"));
-        } else if info.installed {
-            info.agent_note = Some(auth_failure_note(
-                info.auth_state,
-                info.auth_method,
-                info.auth_provider.as_deref(),
-                info.needs_config_repair,
-                false,
-            ));
-        } else {
-            info.agent_note =
-                Some("Install Claude Code, then sign in with `claude auth login`.".to_string());
-        }
-        Some(info)
-    }
-}
-
-const CLAUDE_COMPACT_TIMEOUT: Duration = Duration::from_secs(180);
 
 static SPEC: AgentSpec = AgentSpec {
     id: std::borrow::Cow::Borrowed("claude-code"),
@@ -173,7 +76,7 @@ impl Agent for ClaudeCode {
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
-        self.detect_at(input.snapshot).await
+        account::detect_at(HarnessInfo::new(self.id(), self.name()), input.snapshot).await
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -294,44 +197,7 @@ impl Agent for ClaudeCode {
         input: CompactInput,
         events: Arc<dyn SessionEvents>,
     ) -> Result<CompactOutcome> {
-        let Some(native_id) = input.native_session_id.clone() else {
-            return Ok(CompactOutcome::Fallback);
-        };
-        let lookup_id = native_id.clone();
-        let native_session =
-            tokio::task::spawn_blocking(move || native_store::claude_session(&lookup_id))
-                .await
-                .map_err(|error| anyhow!("Claude session lookup failed: {error}"))??
-                .ok_or_else(|| {
-                    anyhow!("Claude Code's saved conversation is unavailable for compaction")
-                })?;
-        if input.profile.is_some() && native_session.store == NativeStore::Legacy {
-            return Ok(CompactOutcome::Fallback);
-        }
-        let (skills, (repo, playbook)) = session_files(events.as_ref()).await?;
-        let spec = SpawnSpec {
-            session_id: input.session_id.clone(),
-            repo,
-            playbook,
-            resume: Some(native_id),
-            fork_at: None,
-            config: SpawnConfig {
-                permission_mode: input.permission_mode,
-                effort: claude_effort(input.reasoning_level.as_deref()).map(str::to_string),
-                model: input.model.clone(),
-                native_store: native_session.store,
-                profile: input.profile.clone(),
-                alphaxiv_signed_in: ::account::alphaxiv::signed_in(),
-                bridge_active: uses_permission_bridge(input.permission_mode)
-                    && events.up_port().is_some(),
-                bin: find_claude(),
-            },
-            skills,
-            tools: input.tools,
-            events,
-        };
-        host().compact_session(spec, CLAUDE_COMPACT_TIMEOUT).await?;
-        Ok(CompactOutcome::Native)
+        turn::compact(input, events).await
     }
 
     async fn one_shot(&self, request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
@@ -519,16 +385,6 @@ impl Harness for ClaudeCode {
             .map(|home| installed_plugin_skills_dirs(&home))
             .unwrap_or_default()
     }
-}
-
-async fn session_files(events: &dyn SessionEvents) -> Result<(Option<u64>, (PathBuf, PathBuf))> {
-    let skills = tokio::task::spawn_blocking(|| crate::hooks::hooks().skills_fingerprint(&SPEC.id))
-        .await
-        .map_err(|error| anyhow!("playbook task failed: {error}"))?;
-    let files = events
-        .playbook_file(ClaudeCode.session_skills_dir())
-        .await?;
-    Ok((skills, files))
 }
 
 fn installed_plugin_skills_dirs(config_home: &Path) -> Vec<(String, PathBuf)> {

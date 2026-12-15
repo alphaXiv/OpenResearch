@@ -3,8 +3,7 @@ use std::process::Stdio;
 
 use serde_json::{json, Value};
 
-use super::config::launch_settings;
-use super::CLAUDE_ENTRYPOINT;
+use super::config::{launch_settings, CLAUDE_ENTRYPOINT};
 use crate::native_store::{self, NativeStore};
 use crate::{prepare_env, OneShot, OneShotQuality, OneShotReply, OneShotUsage};
 use system::error::{anyhow, Result};
