@@ -39,6 +39,10 @@ impl account::openresearch::PublishedSummary for Manifest {
         &self.project.name
     }
 
+    fn paper_id(&self) -> Option<&str> {
+        self.project.paper_id.as_deref()
+    }
+
     fn experiments(&self) -> usize {
         self.experiments.len()
     }
