@@ -1,4 +1,3 @@
-import { encodeMarkdownPath } from "./markdownTarget";
 const CURRENCY_AMOUNT = /^\d+(?:,\d{3})*(?:\.\d+)?(?:\s*[–—-]\s*\$?\d+(?:,\d{3})*(?:\.\d+)?)?(?:\/[A-Za-z][A-Za-z0-9-]*)?/;
 
 interface NormalizationOptions {
@@ -230,29 +229,10 @@ export function normalizeCurrencyDollars(
   return normalized;
 }
 
-const CODEX_VISUALIZE = /\uE200visualize\uE202(\{[^\uE201]*\})\uE201/g;
-
-function codexVisualizeFigures(text: string): string {
-  return text.replace(CODEX_VISUALIZE, (directive, json: string) => {
-    let reference: unknown;
-    try {
-      reference = JSON.parse(json);
-    } catch {
-      return directive;
-    }
-    if (typeof reference !== "object" || reference === null) return directive;
-    const { path, title } = reference as { path?: unknown; title?: unknown };
-    if (typeof path !== "string" || !/\.html?$/i.test(path) || /[<>\n]/.test(path)) return directive;
-    const drive = /^[a-z]:(?=[\\/])/i.exec(path)?.[0] ?? "";
-    const name = typeof title === "string" && title.trim() ? title : path.split("/").pop() ?? path;
-    return `\n\n![${name.replace(/[[\]\\\n]/g, " ")}](<${drive}${encodeMarkdownPath(path.slice(drive.length))}>)\n\n`;
-  });
-}
-
 function normalizeProse(source: string, start: number, end: number, options: NormalizationOptions): string {
   const startsLine = start === 0 || source[start - 1] === "\n";
   const endsLine = end === source.length || source[end] === "\n";
-  let normalizedMath = codexVisualizeFigures(source.slice(start, end))
+  let normalizedMath = source.slice(start, end)
     .replace(/\uE200cite\uE202([^\uE200\uE201]*)\uE201/g, (_, sources: string) =>
       sources.split("\uE202")
         .filter((source) => /^https?:\/\/[^\s<>]+$/i.test(source))
