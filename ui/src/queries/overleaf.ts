@@ -1,4 +1,5 @@
-import type { OverleafResolution, OverleafSettings, OverleafState } from "../api";
+import type { OverleafResolution } from "../api";
+import type { OverleafSettings, OverleafState } from "../api.gen";
 import type { Workspace } from "../workspace";
 import { mutations } from "./mutations";
 

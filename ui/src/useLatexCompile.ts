@@ -99,14 +99,14 @@ export function useLatexCompile({
             source: built,
           }));
           setBuiltWithErrors(result.hadErrors);
-          setNote(result.note);
+          setNote(result.note ?? null);
           if (result.hadErrors) setLog(result.log.trim() || null);
           showPdfPane(true);
           return;
         }
         setCompiled(null);
         setBuiltWithErrors(false);
-        setNote(result.note);
+        setNote(result.note ?? null);
         setShowPdf(false);
         setLog(result.log.trim() || m.latex_no_pdf_or_log());
       })

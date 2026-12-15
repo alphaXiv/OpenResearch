@@ -1,10 +1,10 @@
-use crate::error::{anyhow, Result};
-use crate::local::agent_skills::{self, SkillSet};
+use projects::agent_skills::{self, SkillSet};
+use system::error::{anyhow, Result};
 
 pub(crate) const SKILL_MD: &str = include_str!("../../SKILL.md");
 
 fn current_skill_set() -> SkillSet {
-    if crate::local::chat::in_local_session() {
+    if system::session::in_local_session() {
         SkillSet::Local
     } else {
         SkillSet::Full
@@ -12,8 +12,8 @@ fn current_skill_set() -> SkillSet {
 }
 
 fn capture_invocation(skill: &str) {
-    let harness = crate::local::chat::launching_chat_harness();
-    crate::telemetry::capture_skill_invoked(skill, "orx_skill", harness.as_deref());
+    let harness = system::session::launching_chat_harness();
+    account::telemetry::capture_skill_invoked(skill, "orx_skill", harness.as_deref());
 }
 
 pub async fn run(args: crate::SkillArgs) -> Result<()> {

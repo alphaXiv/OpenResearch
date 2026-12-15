@@ -94,7 +94,7 @@ export function StatusReport({ sessionId, onOpenFile, onOpenRunPage, onOpenSetti
   const { getChatReportQuery, getUiStateQuery } = workspace.queries;
   const query = useQuery(getChatReportQuery(sessionId));
   const forNewChats = useQuery(getUiStateQuery()).data?.statusForNewChats;
-  const openKey = `status-open:${workspace.url("/api/")}:${sessionId}`;
+  const openKey = `status-open:${workspace.storageScope}:${sessionId}`;
   const [open, setOpen] = useState(() => {
     try {
       return sessionStorage.getItem(openKey) === "1";

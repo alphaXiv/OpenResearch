@@ -24,10 +24,10 @@ import { GitHubMark } from "./BackendLogos";
 import {
   githubBranchUrl,
   fmtNumber,
-  type Experiment,
   type Project,
   type Run,
 } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import type { ExperimentView } from "./DetailDrawer";
 import type { CodeView } from "./CodeTab";
 import { ExpHoverCard, dismissTreeHoverCards, useHoverIntent } from "./ExpHoverCard";
@@ -58,7 +58,7 @@ const ARCHIVED_W = 160;
 const ARCHIVED_GAP_Y = 64;
 
 type ExpNodeData = {
-  exp: Experiment;
+  exp: LocalExperiment;
   latestRun: Run | null;
   runs: Run[]; // oldest → newest
   isBaseline: boolean;
@@ -93,16 +93,16 @@ type ElidedFlowNode = Node<ElidedNodeData, "elided">;
 type FlowNode = ExpFlowNode | ArchivedFlowNode | ElidedFlowNode;
 
 interface TreeNode {
-  exp: Experiment;
+  exp: LocalExperiment;
   children: TreeNode[];
 }
 
 type DisplayNode =
-  | { kind: "exp"; exp: Experiment; children: DisplayNode[] }
+  | { kind: "exp"; exp: LocalExperiment; children: DisplayNode[] }
   | { kind: "archived"; id: string; rootId: string; count: number; children: DisplayNode[] }
   | { kind: "elided"; id: string; count: number; children: DisplayNode[] };
 
-function buildForest(experiments: Experiment[]): TreeNode[] {
+function buildForest(experiments: LocalExperiment[]): TreeNode[] {
   const byId = new Map(experiments.map((e) => [e.id, { exp: e, children: [] as TreeNode[] }]));
   const roots: TreeNode[] = [];
   for (const e of experiments) {
@@ -454,7 +454,7 @@ export function TreeView({
   viewport,
   onViewportChange,
 }: {
-  experiments: Experiment[];
+  experiments: LocalExperiment[];
   archiveActions: Map<string, ArchiveActions>;
   showArchived: boolean;
   runs: Run[];

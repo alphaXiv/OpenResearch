@@ -1,0 +1,181 @@
+//! Canonicalization minus Windows' `\\?\` prefix, which `CreateProcessW` rejects as a cwd.
+//! Every canonicalization goes through here so containment checks compare one spelling.
+//! Also the running binary's spawnable path, minus Linux's replaced-binary marker.
+
+#[cfg(windows)]
+use std::path::{Component, Prefix};
+use std::path::{Path, PathBuf};
+
+pub fn absolute(path: &Path) -> std::io::Result<PathBuf> {
+    std::path::absolute(path).map(plain)
+}
+
+pub fn canonicalize<P: AsRef<Path>>(path: P) -> std::io::Result<PathBuf> {
+    std::fs::canonicalize(path).map(plain)
+}
+
+/// `std::fs::create_dir_all`, its error naming the directory. Windows reports a directory
+/// this process may not inspect, as in an agent's sandbox, as one that already exists.
+pub fn create_dir_all(dir: &Path) -> crate::error::Result<()> {
+    std::fs::create_dir_all(dir).map_err(|error| match error.kind() {
+        std::io::ErrorKind::AlreadyExists => crate::error::anyhow!(
+            "{} exists but is not a directory this process can open ({error}).",
+            dir.display()
+        ),
+        _ => crate::error::anyhow!("Could not create {}: {error}", dir.display()),
+    })
+}
+
+/// `std::env::current_exe`, as a path to spawn. Linux reports a binary replaced
+/// under a live process as `<path> (deleted)`; its replacement, if any, is at `<path>`.
+pub fn spawnable_exe() -> std::io::Result<PathBuf> {
+    std::env::current_exe().map(undeleted)
+}
+
+fn undeleted(exe: PathBuf) -> PathBuf {
+    exe.to_str()
+        .and_then(|exe| exe.strip_suffix(" (deleted)"))
+        .map(PathBuf::from)
+        .unwrap_or(exe)
+}
+
+pub fn in_appimage_mount(path: &Path, appdir: Option<&std::ffi::OsStr>) -> bool {
+    let Some(appdir) = appdir.map(Path::new) else {
+        return false;
+    };
+    if !appdir.is_absolute() || appdir.parent().is_none() {
+        return false;
+    }
+    let appdir = canonicalize(appdir).unwrap_or_else(|_| appdir.to_path_buf());
+    path.starts_with(appdir)
+}
+
+#[cfg(not(windows))]
+fn plain(path: PathBuf) -> PathBuf {
+    path
+}
+
+#[cfg(windows)]
+fn plain(path: PathBuf) -> PathBuf {
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return path;
+    };
+    let head = match prefix.kind() {
+        Prefix::VerbatimDisk(drive) => std::ffi::OsString::from(format!("{}:\\", drive as char)),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut head = std::ffi::OsString::from(r"\\");
+            head.push(server);
+            head.push(r"\");
+            head.push(share);
+            head.push(r"\");
+            head
+        }
+        _ => return path,
+    };
+    let mut out = PathBuf::from(head);
+    out.extend(components.filter(|part| !matches!(part, Component::RootDir)));
+    out
+}
+
+pub fn copy_verified(source: &Path, target: &Path) -> crate::error::Result<()> {
+    std::fs::create_dir(target)?;
+    for entry in std::fs::read_dir(source)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = target.join(entry.file_name());
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            copy_verified(&from, &to)?;
+        } else if kind.is_symlink() {
+            copy_symlink(&from, &to)?;
+            if std::fs::read_link(&from)? != std::fs::read_link(&to)? {
+                return Err(crate::error::anyhow!(
+                    "Symlink copy verification failed: {}",
+                    from.display()
+                ));
+            }
+        } else if kind.is_file() {
+            let file = std::fs::File::create_new(&to)?;
+            // Keep a writable handle for Windows after copy applies read-only source permissions.
+            std::fs::copy(&from, &to)?;
+            verify_file(&from, &to)?;
+            file.sync_all()?;
+        } else {
+            return Err(crate::error::anyhow!(
+                "Cannot migrate special file: {}",
+                from.display()
+            ));
+        }
+    }
+    std::fs::set_permissions(target, std::fs::metadata(source)?.permissions())?;
+    sync_directory(target)?;
+    Ok(())
+}
+
+pub fn sync_directory(path: &Path) -> crate::error::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(path)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+fn verify_file(source: &Path, target: &Path) -> crate::error::Result<()> {
+    if hash(source)? != hash(target)? {
+        return Err(crate::error::anyhow!(
+            "Copy verification failed: {}",
+            source.display()
+        ));
+    }
+    Ok(())
+}
+
+fn hash(path: &Path) -> crate::error::Result<Vec<u8>> {
+    use sha2::Digest as _;
+    use std::io::Read as _;
+
+    let mut file = std::fs::File::open(path)?;
+    let mut digest = sha2::Sha256::new();
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = file.read(&mut buffer)?;
+        if count == 0 {
+            return Ok(digest.finalize().to_vec());
+        }
+        digest.update(&buffer[..count]);
+    }
+}
+
+pub fn copy_symlink(source: &Path, destination: &Path) -> std::io::Result<()> {
+    let target = std::fs::read_link(source)?;
+    #[cfg(unix)]
+    return std::os::unix::fs::symlink(target, destination);
+    #[cfg(windows)]
+    if source.metadata()?.is_dir() {
+        std::os::windows::fs::symlink_dir(target, destination)
+    } else {
+        std::os::windows::fs::symlink_file(target, destination)
+    }
+}
+
+pub struct TemporaryDirectory(PathBuf);
+
+impl TemporaryDirectory {
+    pub fn new(prefix: &str) -> crate::error::Result<Self> {
+        let base = std::env::temp_dir();
+        let path = base.join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path)?;
+        Ok(Self(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TemporaryDirectory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}

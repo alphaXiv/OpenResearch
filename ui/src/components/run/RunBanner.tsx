@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import type { Run, RunBannerLevel } from "../../api";
+import type { Run } from "../../api";
+import type { RunBannerLevel } from "../../api.gen";
 import { hostForRun } from "../../engineHosts";
 import { m } from "../../paraglide/messages.js";
 import { mutUpdateUiState } from "../../queries/settings";
@@ -82,7 +83,7 @@ export function RunBanner({ sessionId, agent, onOpenRun, onOpenRunPage }: {
   const section = useRef<HTMLElement>(null);
   const refocus = useRef<string | null>(null);
   const [level, setLevel] = useState<RunBannerLevel | null>(null);
-  const collapseKey = `run-cards:${workspace.url("/api/")}:${sessionId}`;
+  const collapseKey = `run-cards:${workspace.storageScope}:${sessionId}`;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => {
     try {
       const stored: unknown = JSON.parse(sessionStorage.getItem(collapseKey) ?? "[]");

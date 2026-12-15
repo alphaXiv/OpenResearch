@@ -10,11 +10,11 @@ use tokio::io::AsyncWriteExt as _;
 use tokio::sync::mpsc;
 
 use super::{apply_resize, close_socket, send_terminal_error, AppState, DEFAULT_PTY_SIZE};
-use crate::error::{anyhow, Result};
-use crate::keep::{
+use remote::keep::{
     self, Exit, Io, Keep, Kept, KeptHandle, KeptStdin, KeptStdout, Liveness, Owner, Record, Retain,
 };
-use crate::store::Store;
+use store::Store;
+use system::error::{anyhow, Result};
 
 const SCROLLBACK: usize = 2 << 20;
 const CURSOR_QUERY: &[u8] = b"\x1b[6n";
@@ -312,7 +312,7 @@ async fn spawn(
     root: PathBuf,
     (shell, args): (String, Vec<String>),
 ) -> Result<(Arc<Terminal>, KeptStdout)> {
-    let mut command = crate::process::command(&shell);
+    let mut command = system::process::command(&shell);
     command.args(args).current_dir(&root);
     for (key, value) in super::terminal_env() {
         match value {

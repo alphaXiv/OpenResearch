@@ -1,0 +1,253 @@
+pub mod adoption;
+pub mod answer;
+pub mod compaction;
+pub mod ctx;
+pub mod env;
+pub mod hooks;
+pub mod interrupt;
+pub mod launch;
+pub mod permissions;
+pub mod restart;
+pub mod sink;
+pub mod slot;
+pub mod steer;
+pub mod subagent;
+pub mod targets;
+pub mod view;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock, Weak};
+
+use serde::Deserialize;
+use serde_json::{json, Value};
+use tokio::sync::{broadcast, Mutex};
+
+use crate::adoption::Resumable;
+use crate::ctx::TurnOverrides;
+use crate::permissions::{GateToken, PendingPermission};
+use crate::slot::{SlotHolder, TurnState};
+use crate::steer::SteerSink;
+use crate::targets::cap_tool_parts;
+use crate::view::ChatSessionView;
+use agents::api::{ContextUsage, SessionEvents, SteerMessage, WireMessage, WirePart};
+use store::{LocalProject, Store, StoredChatMessage, StoredChatSession, StoredChatTurn};
+use system::error::Result;
+
+pub struct Turns {
+    observer: Weak<dyn TurnObserver>,
+    pub http: reqwest::Client,
+    forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
+    events: broadcast::Sender<TurnEvent>,
+    pub slots: Mutex<HashMap<String, TurnState>>,
+    pub durable_turns: std::sync::Mutex<HashMap<String, String>>,
+    pub exiting: AtomicBool,
+    pub resuming_quit_turns: AtomicBool,
+    pub deleting_sessions: Arc<std::sync::Mutex<HashSet<String>>>,
+    pub respond_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    pub msg_write: std::sync::Mutex<()>,
+    pub prompt_answered: broadcast::Sender<String>,
+    pub pending_permissions: std::sync::Mutex<HashMap<String, PendingPermission>>,
+    pub permission_review_locks: Mutex<HashMap<String, Arc<Mutex<()>>>>,
+    pub gate_tokens: std::sync::Mutex<HashMap<String, GateToken>>,
+    pub bridge_prompted: std::sync::Mutex<HashSet<String>>,
+    pub up_port: OnceLock<u16>,
+    pub steering: std::sync::Mutex<HashMap<String, SteerSink>>,
+    pub resumable: std::sync::Mutex<HashMap<String, Resumable>>,
+    pub stopped: std::sync::Mutex<HashSet<String>>,
+}
+
+impl Turns {
+    pub fn new(
+        observer: Weak<dyn TurnObserver>,
+        forward: Box<dyn Fn(TurnEvent) + Send + Sync>,
+    ) -> Self {
+        let (events, _) = broadcast::channel(256);
+        Self {
+            observer,
+            http: system::net::loopback_client()
+                .build()
+                .expect("loopback http client"),
+            forward,
+            events,
+            slots: Mutex::new(HashMap::new()),
+            durable_turns: std::sync::Mutex::new(HashMap::new()),
+            exiting: AtomicBool::new(false),
+            resuming_quit_turns: AtomicBool::new(false),
+            deleting_sessions: Arc::new(std::sync::Mutex::new(HashSet::new())),
+            respond_locks: Mutex::new(HashMap::new()),
+            msg_write: std::sync::Mutex::new(()),
+            prompt_answered: broadcast::channel(16).0,
+            pending_permissions: std::sync::Mutex::new(HashMap::new()),
+            permission_review_locks: Mutex::new(HashMap::new()),
+            gate_tokens: std::sync::Mutex::new(HashMap::new()),
+            bridge_prompted: std::sync::Mutex::new(HashSet::new()),
+            up_port: OnceLock::new(),
+            steering: std::sync::Mutex::new(HashMap::new()),
+            resumable: std::sync::Mutex::new(HashMap::new()),
+            stopped: std::sync::Mutex::new(HashSet::new()),
+        }
+    }
+
+    pub fn observer(&self) -> Arc<dyn TurnObserver> {
+        self.observer
+            .upgrade()
+            .expect("the chat host outlives its turns")
+    }
+
+    pub fn subscribe(&self) -> broadcast::Receiver<TurnEvent> {
+        self.events.subscribe()
+    }
+
+    pub fn emit(&self, event: TurnEvent) {
+        (self.forward)(event.clone());
+        let _ = self.events.send(event);
+    }
+
+    pub fn delegator(store: &Store, session_id: &str) -> Option<String> {
+        store.delegation(session_id).ok()?.parent
+    }
+
+    pub fn emit_busy(&self, session_id: &str, busy: bool, delegator: Option<String>) {
+        self.emit(TurnEvent::ChatBusy {
+            session_id: session_id.to_string(),
+            busy,
+        });
+        if let Some(parent) = delegator {
+            self.emit(TurnEvent::ChatBackground { session_id: parent });
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum TurnEvent {
+    ChatSession {
+        session: Box<ChatSessionView>,
+    },
+    ChatMessage {
+        session_id: String,
+        message: WireMessage,
+    },
+    ChatBusy {
+        session_id: String,
+        busy: bool,
+    },
+    ChatBackground {
+        session_id: String,
+    },
+    ChatUsage {
+        session_id: String,
+        usage: Option<ContextUsage>,
+    },
+    UsageChanged {},
+}
+
+#[async_trait::async_trait]
+pub trait TurnObserver: Send + Sync {
+    async fn turn_ended(self: Arc<Self>, session_id: &str, next: SlotHolder);
+    async fn slot_passed(self: Arc<Self>, session_id: &str, next: SlotHolder);
+    async fn drain_queue(self: Arc<Self>, session_id: &str);
+    fn usage_limit(self: Arc<Self>, account: (&str, Option<&str>), hold: Option<(i64, i64)>);
+    async fn stopped_by_user(self: Arc<Self>, session_id: &str);
+    fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides);
+    fn refresh_queue(&self, session_id: &str) -> bool;
+    fn drains_queue(&self, session_id: &str) -> bool;
+    fn queued_sessions(&self) -> Vec<String>;
+    fn dispatching(&self, session_id: &str) -> bool;
+    fn steering_changed(&self, session_id: &str);
+    fn pending_steers(&self, session_id: &str) -> Vec<SteerMessage>;
+    fn hold_steers(&self, session_id: &str, steers: Vec<SteerMessage>)
+        -> Result<Vec<SteerMessage>>;
+    fn steer_pending(&self, session_id: &str, steer_id: &str) -> bool;
+    fn forget_steer(&self, session_id: &str, steer_id: &str) -> bool;
+    fn release_steer(self: Arc<Self>, session_id: &str, steer_id: &str);
+    fn release_steers(self: Arc<Self>, session_id: &str);
+    fn release_steers_except(self: Arc<Self>, session_id: &str, keep: &HashSet<String>);
+    fn block_stop_steer(&self, session_id: &str, steer_id: &str, reason: &str) -> bool;
+    fn session_events(
+        self: Arc<Self>,
+        session_id: &str,
+        harness: &str,
+        project: Option<LocalProject>,
+    ) -> Arc<dyn SessionEvents>;
+    fn session_json(
+        &self,
+        store: Option<&Store>,
+        session: &StoredChatSession,
+        busy: bool,
+    ) -> ChatSessionView;
+    async fn emit_session(&self, session: Option<StoredChatSession>);
+    fn turn_text(
+        &self,
+        store: &Store,
+        session: &StoredChatSession,
+        turn: &StoredChatTurn,
+    ) -> Result<String>;
+    fn context_snapshot(&self, session_id: &str, current_turn_id: &str) -> Result<String>;
+}
+
+pub fn message_event(m: &WireMessage, session_id: &str) -> TurnEvent {
+    TurnEvent::ChatMessage {
+        session_id: session_id.to_string(),
+        message: m.clone(),
+    }
+}
+
+pub fn stored_parts(m: &StoredChatMessage) -> Vec<WirePart> {
+    Deserialize::deserialize(&m.parts_json).unwrap_or_else(|error| {
+        eprintln!(
+            "orx up: message {} of chat {} has unreadable parts, read as none: {error}",
+            m.id, m.session_id
+        );
+        Vec::new()
+    })
+}
+
+pub fn stored_to_wire(m: &StoredChatMessage) -> WireMessage {
+    let mut message = WireMessage {
+        id: m.id.clone(),
+        role: m.role.clone(),
+        parts: stored_parts(m),
+        created_at: m.created_at,
+        completed_at: m.completed_at,
+        parent_id: m.parent_id.clone(),
+    };
+    for part in &mut message.parts {
+        if part.id == "turn-recovery" {
+            classify_turn_failure(part);
+        }
+    }
+    cap_tool_parts(&mut message.parts);
+    message
+}
+
+pub fn classify_turn_failure(part: &mut WirePart) {
+    let Some(state) = part.state.as_mut() else {
+        return;
+    };
+    let Some((input, message)) = state
+        .input
+        .as_mut()
+        .and_then(Value::as_object_mut)
+        .zip(state.error.as_deref())
+    else {
+        return;
+    };
+    if input.contains_key("cause") {
+        return;
+    }
+    let kind = input.get("errorKind").and_then(Value::as_str);
+    if let Some(cause) = agents::failure_cause(kind.unwrap_or_default(), message) {
+        input.insert("cause".into(), json!(cause));
+    }
+}
+
+pub fn native_recovery_context(ctx: &crate::ctx::TurnCtx, harness: &str) -> Result<Option<String>> {
+    let snapshot = ctx
+        .host
+        .observer()
+        .context_snapshot(&ctx.session_id, &ctx.turn_id)?;
+    Ok((!snapshot.is_empty()).then(|| format!(
+        "<orx-recovery-context>\nThe native {harness} session was unavailable. Continue from the saved conversation and inspect completed work before repeating actions.\n{snapshot}\n</orx-recovery-context>"
+    )))
+}

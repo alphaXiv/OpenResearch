@@ -5,7 +5,8 @@ import { useWorkspace, WorkspaceContext, type Workspace } from "../workspace";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Server, Trash2, X } from "lucide-react";
 
-import type { RemoteSessionInfo, RuntimeInfo, SshHost, SshPreflight } from "../api";
+import type { RuntimeInfo, SshHost } from "../api";
+import type { RemoteSessionInfo, SshPreflight } from "../api.gen";
 import { createDialogs, type DialogContentProps } from "../dialog";
 import { autoDir, ltr } from "../i18n";
 import { getLocale } from "../paraglide/runtime.js";

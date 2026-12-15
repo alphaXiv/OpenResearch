@@ -2,16 +2,16 @@
 
 Research runs where the GPUs are, on machines reached over SSH. orx brings the dashboard and the run engine there without listening on a public interface and without asking for anything SSH does not already hold. On-disk and wire formats are frozen in [FROZEN.md](../crates/orx-host-proto/FROZEN.md); the run lifecycle belongs to [experiments](experiments.md).
 
-**orx binds only loopback unless the user asks.** Servers stay on `127.0.0.1` and SSH carries the user to them; `orx up --host` is the user's own opt-in for a trusted private network ([dashboard](dashboard.md#the-loopback-guard)). Inside an SSH session, plain `orx up` prints the `ssh -L` command to run on the laptop (`src/remote.rs`), and the rest of this essay automates that command.
+**orx binds only loopback unless the user asks.** Servers stay on `127.0.0.1` and SSH carries the user to them; `orx up --host` is the user's own opt-in for a trusted private network ([dashboard](dashboard.md#the-loopback-guard)). Inside an SSH session, plain `orx up` prints the `ssh -L` command to run on the laptop (`crates/system/src/ssh_session.rs`), and the rest of this essay automates that command.
 
 ## A remote workspace
 
-The laptop's dashboard opens a remote machine as a workspace, from a host saved in Connect to remote ([saved hosts](#saved-hosts), `src/commands/up_remote.rs`): `/_orx/workspaces/<session>/…` on the laptop's origin → the session's gateway → SSH forward → remote `orx` on its loopback. `orx up --remote` serves the same routes on a loopback gateway port of its own.
+The laptop's dashboard opens a remote machine as a workspace, from a host saved in Connect to remote ([saved hosts](#saved-hosts), `crates/remote/src/gateway.rs`): `/_orx/workspaces/<session>/…` on the laptop's origin → the session's gateway → SSH forward → remote `orx` on its loopback. `orx up --remote` serves the same routes on a loopback gateway port of its own.
 
 - **The laptop serves the UI.** Only `/api` reaches the remote, which runs the laptop's own build ([one version](#one-version-on-both-ends)).
 - **The session holds the credential.** The gateway adds the bearer token to API requests, events, file resources and websockets, and drops the browser's own credentials; the page never sees the token. The local API's guard protects these paths ([dashboard](dashboard.md)).
 - **Accounts stay on the laptop.** The gateway answers account and paper library routes itself. Agent installs and sign-ins belong to each machine, and agent setup runs on the host from an allowlist (`src/commands/up/harness_setup.rs`).
-- **The laptop lends its alphaXiv sign-in to the host's agents.** While attached, it forwards a short-lived access token on a route outside `/api`, so no page reaches it. The refresh token never leaves the laptop, because two machines refreshing one sign-in retire each other's tokens; a host's own sign-in wins over a lent one. Signing out on the laptop withdraws it; detaching does not, so a host keeps it until it expires (`src/alphaxiv.rs`).
+- **The laptop lends its alphaXiv sign-in to the host's agents.** While attached, it forwards a short-lived access token on a route outside `/api`, so no page reaches it. The refresh token never leaves the laptop, because two machines refreshing one sign-in retire each other's tokens; a host's own sign-in wins over a lent one. Signing out on the laptop withdraws it; detaching does not, so a host keeps it until it expires (`crates/account/src/alphaxiv.rs`).
 - **A host signs itself in with a code.** alphaXiv sends a sign-in back only to a browser on the machine that started it, so `orx login` inside SSH shows a link and code to approve on any device instead.
 - **The host refuses what only makes sense locally:** those account routes, file pickers, self-update, data-directory moves, the general settings command runner. A route that acts on the machine in front of the user joins the forbidden list in `src/commands/up.rs`.
 
@@ -19,13 +19,13 @@ The laptop's dashboard opens a remote machine as a workspace, from a host saved 
 
 ## Saved hosts
 
-**orx reaches every host through its own `ssh -F` file and never edits the user's SSH configuration** (`src/jobs/ssh/hosts.rs`), which may be read-only, as a Nix-managed `~/.ssh/config` is. The generated file includes the hosts saved in orx, then `~/.ssh/config` and the system file, so plain `ssh` and orx resolve every other alias alike.
+**orx reaches every host through its own `ssh -F` file and never edits the user's SSH configuration** (`crates/remote/src/ssh/hosts.rs`), which may be read-only, as a Nix-managed `~/.ssh/config` is. The generated file includes the hosts saved in orx, then `~/.ssh/config` and the system file, so plain `ssh` and orx resolve every other alias alike.
 
 - **A host is added the way the user already reaches it:** a hostname, an alias, `user@host:port`, or a pasted `ssh …` command, which becomes the `Host` block that makes `ssh <alias>` connect the same way. Options that shape one session (forwards, a remote command) are dropped; options orx can't keep are refused by name.
 - **The alias stays the key.** Engine state, the auth breaker, the route pin and compute settings all name a host by alias, so a saved host is indistinguishable from a configured one. An alias saved in orx means one thing in both lists, so a conflicting second definition is refused; a saved alias overrides the same alias in `~/.ssh/config`, for orx only.
 - **Forgetting a remote never stops its host.** A saved remote stays listed until the user forgets it, which ends its session and leaves the [persistent host](#the-persistent-host) running.
 - **Two lists, one file each:** `remotes` for Connect to remote, `compute` for SSH and Slurm compute, which also lists `~/.ssh/config`. A machine for agents and one only for runs are set up in different places, each pointing at the other.
-- **Passwords are saved, one try at a time.** A password or key passphrase that let a login through is kept in the system credential store under the alias (`src/local/keychain.rs`); one-time codes and host-key answers never are. A saved answer is offered only within one login attempt, a failed login forgets it, Linux without `secret-tool` asks every time, and the [auth breaker](#transport-and-the-auth-breaker) still opens on failure (`src/engine/transport/askpass.rs`).
+- **Passwords are saved, one try at a time.** A password or key passphrase that let a login through is kept in the system credential store under the alias (`crates/system/src/keychain.rs`); one-time codes and host-key answers never are. A saved answer is offered only within one login attempt, a failed login forgets it, Linux without `secret-tool` asks every time, and the [auth breaker](#transport-and-the-auth-breaker) still opens on failure (`crates/remote/src/transport/askpass.rs`).
 
 ## The persistent host
 
@@ -60,7 +60,7 @@ The rules around it:
 
 ## orx-host
 
-**A host keeps files and one wrapper per run; there is no daemon to install, upgrade or restart.** `orx-host` (`crates/orx-host`) drives SSH, Slurm and OpenResearch box runs on Linux and macOS, needing only `/bin/sh`, Bash, tar and coreutils there. Releases embed it, named by SHA-256, so one root holds several versions and the SSH bootstrap (`src/engine/transport/ssh.rs`) uploads each once.
+**A host keeps files and one wrapper per run; there is no daemon to install, upgrade or restart.** `orx-host` (`crates/orx-host`) drives SSH, Slurm and OpenResearch box runs on Linux and macOS, needing only `/bin/sh`, Bash, tar and coreutils there. Releases embed it, named by SHA-256, so one root holds several versions and the SSH bootstrap (`crates/remote/src/transport/ssh.rs`) uploads each once.
 
 A root, `~/.orx/engine` or `<remote root>/engine` beside the 0.2.x run directories, holds the binaries, content-addressed source archives and one directory per run; FROZEN.md defines every file in it.
 
@@ -81,7 +81,7 @@ Their rules:
 
 ## Slurm authority
 
-**The login node never judges liveness,** because `serve` runs there and the payload runs on a compute node it cannot see. The batch script execs `orx-host wrap`, and receipts cross the shared filesystem. Evidence, strongest first (`crates/orx-host/src/server.rs`, `src/engine/adapters/slurm.rs`):
+**The login node never judges liveness,** because `serve` runs there and the payload runs on a compute node it cannot see. The batch script execs `orx-host wrap`, and receipts cross the shared filesystem. Evidence, strongest first (`crates/orx-host/src/server.rs`, `crates/compute/src/adapters/slurm.rs`):
 
 1. `exit.json` on the shared filesystem: the outcome.
 2. `squeue --states=all`: starting, running, or terminal until `MinJobAge`.
@@ -93,7 +93,7 @@ Jobs are submitted with `--no-requeue`, named by the run ID so a lost submission
 
 ## Transport and the auth breaker
 
-**The engine reaches each host root over one system `ssh` child, multiplexing every request on it** (`src/engine/transport/`), with orx's [SSH file](#saved-hosts) over the user's own config, agent and keys; orx never reads a key. Requests queue in lanes (control, feed, logs, upload), and cheaper lanes stop dispatching first, so bulk uploads and log pages can never take the slots a cancel needs.
+**The engine reaches each host root over one system `ssh` child, multiplexing every request on it** (`crates/remote/src/transport/`), with orx's [SSH file](#saved-hosts) over the user's own config, agent and keys; orx never reads a key. Requests queue in lanes (control, feed, logs, upload), and cheaper lanes stop dispatching first, so bulk uploads and log pages can never take the slots a cancel needs.
 
 - Idle → Connecting → Live.
 - Connecting → Backoff on a network failure.
@@ -102,7 +102,7 @@ Jobs are submitted with `--no-requeue`, named by the run ID so a lost submission
 - Backoff → Connecting when the jittered retry, persisted per root, comes due.
 - Any state → NeedsAuth when the alias's breaker opens; only Connect clears it.
 
-An OpenResearch box is a key-only host orx rents and forgets once nothing needs it; it has no Connect, so it retries on a tighter schedule and gives a fresh box time to accept its key before the breaker opens (`src/engine/transport/mod.rs`).
+An OpenResearch box is a key-only host orx rents and forgets once nothing needs it; it has no Connect, so it retries on a tighter schedule and gives a fresh box time to accept its key before the breaker opens (`crates/remote/src/transport/mod.rs`).
 
 **After an authentication failure, no automatic login.** Repeated logins lock accounts and trip MFA, so the breaker is one per SSH alias, shared by its roots and kept in the store. Only the user's Connect closes it, except that on Unix a saved password logs an ended master back in once; a retry resets a key host's backoff and nothing more.
 
@@ -111,11 +111,11 @@ An OpenResearch box is a key-only host orx rents and forgets once nothing needs 
 - **The route is pinned.** A fingerprint of `ssh -G` covers destination, identity, proxy and host-key settings, and a change opens the breaker until Connect approves it.
 - **Background `ssh` never prompts.** It runs without a terminal and with askpass disabled, because a jump host ignores the outer batch mode and would otherwise prompt.
 
-Workspace tunnels and probes take a separate path (`src/jobs/ssh.rs`): batch mode over the ControlMaster shared with compute settings, ending at an authentication failure instead of retrying.
+Workspace tunnels and probes take a separate path (`crates/remote/src/ssh.rs`): batch mode over the ControlMaster shared with compute settings, ending at an authentication failure instead of retrying.
 
-**Plain ssh can share an authenticated master.** On OpenSSH 8.4 and later, a live master is published through a managed file, `~/.ssh/openresearch_config`, which the user's SSH config may include; orx never adds that line (`src/jobs/ssh/sharing.rs`). A `Match … exec` check selects the socket only while its pinned route matches and the socket exists; without a live master, `ssh` authenticates as usual and never starts an engine login.
+**Plain ssh can share an authenticated master.** On OpenSSH 8.4 and later, a live master is published through a managed file, `~/.ssh/openresearch_config`, which the user's SSH config may include; orx never adds that line (`crates/remote/src/ssh/sharing.rs`). A `Match … exec` check selects the socket only while its pinned route matches and the socket exists; without a live master, `ssh` authenticates as usual and never starts an engine login.
 
-**On Windows the SSH service holds the login,** because Win32-OpenSSH cannot multiplex. Connect starts each root's `ssh` inside the detached `orx ssh-service` (`src/jobs/ssh/service/hold.rs`), reached on loopback with the token in its owner-only directory, and `orx up` talks to orx-host through it. A restarted or updated server reattaches with no prompt while the control protocol matches; the older orx-host then serves, and wraps new runs, until the login ends. It ends when the user signs out of Windows, Connect replaces it, its route changes, or no server has attached for a long while. Plain `ssh` does not share it.
+**On Windows the SSH service holds the login,** because Win32-OpenSSH cannot multiplex. Connect starts each root's `ssh` inside the detached `orx ssh-service` (`crates/remote/src/ssh/service/hold.rs`), reached on loopback with the token in its owner-only directory, and `orx up` talks to orx-host through it. A restarted or updated server reattaches with no prompt while the control protocol matches; the older orx-host then serves, and wraps new runs, until the login ends. It ends when the user signs out of Windows, Connect replaces it, its route changes, or no server has attached for a long while. Plain `ssh` does not share it.
 
 ## Advisory run signals
 

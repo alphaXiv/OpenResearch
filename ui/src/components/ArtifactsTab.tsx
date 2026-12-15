@@ -24,7 +24,8 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
-import { FILE_PREVIEW_BYTES, type ArtifactEntry, type FileAction, type Project, type ProjectArtifacts } from "../api";
+import { FILE_PREVIEW_BYTES, type FileAction, type Project } from "../api";
+import type { ArtifactEntry, ArtifactsListing } from "../api.gen";
 import { mutDeleteArtifact, mutManageArtifactFile } from "../queries/files";
 import { CodeView } from "./CodeView";
 import { FileTypeIcon, isMarkdownFile } from "./FileTypeIcon";
@@ -169,7 +170,7 @@ type PreviewKind = "markdown" | MediaPreviewKind | "text" | "download";
 
 function previewKind(entry: ArtifactEntry): PreviewKind {
   if (entry.presentation === "text" && isMarkdownFile(entry.name)) return "markdown";
-  return mediaPreviewKind(entry.presentation) ??
+  return mediaPreviewKind(entry.presentation ?? undefined) ??
     (entry.presentation === "text" || entry.presentation === "unknown" ? "text" : "download");
 }
 
@@ -217,7 +218,7 @@ function PreviewPane({
   const { artifactUrl } = useWorkspace().api;
 
   const kind = previewKind(entry);
-  const version = useFileVersion(artifactUrl(projectId, entry.path));
+  const version = useFileVersion(projectId, artifactUrl(projectId, entry.path));
   const { text, binary, truncated, error, wantsText } = useTextBody(projectId, entry, kind, version);
   const [showSource, setShowSource] = useState(false);
   const [mediaToolbarSlot, setMediaToolbarSlot] = useState<HTMLDivElement | null>(null);
@@ -503,7 +504,7 @@ export function ArtifactsTab({
   remote = false,
 }: {
   project: Project;
-  artifacts: ProjectArtifacts | null;
+  artifacts: ArtifactsListing | null;
   onOpenFile: (path: string) => void;
   canRenameFile: (path: string) => boolean;
   remote?: boolean;

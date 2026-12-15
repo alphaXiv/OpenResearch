@@ -3,7 +3,8 @@ import { useWorkspace } from "./workspace";
 import { useQuery } from "@tanstack/react-query";
 
 import { useCallback, useMemo, useEffect, useRef, useState } from "react";
-import type { OverleafLink, OverleafLiveStatus, OverleafResolution, OverleafSyncResult } from "./api";
+import type { OverleafResolution } from "./api";
+import type { OverleafLinkView, OverleafLiveStatus, OverleafSynced } from "./api.gen";
 import { mutImportOverleafSession, mutLinkOverleaf, mutSaveOverleafSession, mutSaveOverleafToken, mutSyncOverleaf, mutUnlinkOverleaf } from "./queries/overleaf";
 
 const POLL_MS = 30_000;
@@ -17,10 +18,10 @@ export interface OverleafSync {
   hasSession: boolean;
   live: OverleafLiveStatus | null;
   retryLive: () => void;
-  link: OverleafLink | null;
+  link: OverleafLinkView | null;
   loaded: boolean;
   syncing: boolean;
-  last: OverleafSyncResult | null;
+  last: OverleafSynced | null;
   error: string | null;
   blocked: boolean;
   staleOnDisk: boolean;
@@ -70,7 +71,7 @@ export function useOverleafSync({
   const [live, setLive] = useState<OverleafLiveStatus | null>(null);
   const [liveAttempt, setLiveAttempt] = useState(0);
   const [syncing, setSyncing] = useState(false);
-  const [last, setLast] = useState<OverleafSyncResult | null>(null);
+  const [last, setLast] = useState<OverleafSynced | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [staleOnDisk, setStaleOnDisk] = useState(false);
 
@@ -166,7 +167,7 @@ export function useOverleafSync({
           .then((result) => {
             if (cancelled) return;
             if (liveKey.current === null || result.status?.state === "stopped") {
-              setLive(result.status);
+              setLive(result.status ?? null);
             }
             liveKey.current = result.key;
           })

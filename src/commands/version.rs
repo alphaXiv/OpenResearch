@@ -1,30 +1,30 @@
 use std::time::Duration;
 
-use crate::error::Result;
 use crate::updates;
+use system::error::Result;
 
 pub async fn run(args: crate::VersionArgs) -> Result<()> {
     if args.build_id {
-        println!("{}", updates::current_build_id());
+        println!("{}", account::updates::current_build_id());
         return Ok(());
     }
     if args.dashboard_protocol {
         println!(
             "ORX_DASHBOARD_PROTOCOL={}",
-            crate::commands::up_remote::DASHBOARD_PROTOCOL
+            remote::gateway::DASHBOARD_PROTOCOL
         );
         return Ok(());
     }
     if args.build_channel {
-        println!("{}", crate::telemetry::build_channel());
+        println!("{}", account::telemetry::build_channel());
         return Ok(());
     }
 
-    let current = updates::current_version();
+    let current = account::updates::current_version();
     let current_display = if updates::current_channel()
         .is_ok_and(super::super::updates::InstallChannel::has_release_channels)
     {
-        updates::current_build_id().to_string()
+        account::updates::current_build_id().to_string()
     } else {
         current.to_string()
     };
@@ -63,12 +63,12 @@ pub async fn run(args: crate::VersionArgs) -> Result<()> {
             "A new release is available: {} → {}. Run `{} update` to upgrade. Release notes: {}/releases/tag/{}",
             current_display,
             if latest.tag.starts_with("canary-") { latest.tag.clone() } else { latest.version.to_string() },
-            crate::invocation::orx(),
-            updates::REPO_URL,
+            system::invocation::orx(),
+            account::updates::REPO_URL,
             if latest.tag.starts_with("canary-") { "canary" } else { &latest.tag },
         ),
         Some(latest) if !latest.compatible => {
-            println!("{}", updates::compatibility_wait_message(&latest.tag));
+            println!("{}", account::updates::compatibility_wait_message(&latest.tag));
         }
         _ => println!("orx is up to date."),
     }
