@@ -1,14 +1,36 @@
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::{json, Value};
 use tokio::process::Command;
 
-use crate::api::OrxTools;
+use crate::api::{AgentCaps, AgentSpec, OrxTools};
 use crate::detect::read_json;
-use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
+use crate::options::{
+    HarnessOptions, OptionChoice, PermissionMode, PlanActivation, REASONING_DEFAULT_ID,
+};
 use crate::prepare_env;
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
+
+pub(super) static SPEC: AgentSpec = AgentSpec {
+    id: std::borrow::Cow::Borrowed("claude-code"),
+    name: std::borrow::Cow::Borrowed("Claude Code"),
+    caps: AgentCaps {
+        steering: true,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: true,
+        forks_at_message: true,
+        fresh_branches: false,
+        requires_model: false,
+    },
+};
+
+const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
+
+pub(super) const CLAUDE_ULTRACODE: &str = "ultracode";
+
+pub(super) const SESSION_SKILLS_DIR: &str = ".claude/skills";
 
 pub(super) const MIN_CLAUDE_VERSION: (u64, u64, u64) = (2, 1, 211);
 
@@ -228,4 +250,125 @@ pub fn write_mcp_config(
 
 pub(super) fn claude_effort(level: Option<&str>) -> Option<&str> {
     level.filter(|l| *l != REASONING_DEFAULT_ID)
+}
+
+pub(super) fn options() -> HarnessOptions {
+    HarnessOptions::none()
+        .with_permission_choices(
+            vec![
+                OptionChoice::described("manual", "Manual", "Always ask before making changes"),
+                OptionChoice::described(
+                    "acceptEdits",
+                    "Accept edits",
+                    "Automatically accept all file edits",
+                ),
+                OptionChoice::described("plan", "Plan", "Create a plan before making changes"),
+                OptionChoice::described("auto", "Auto", "Claude handles permission decisions"),
+                OptionChoice::described(
+                    "bypassPermissions",
+                    "Bypass permissions",
+                    "Accepts all permissions",
+                ),
+            ],
+            "auto",
+            PlanActivation::Permission,
+        )
+        .with_reasoning_levels(&CLAUDE_EFFORT_LEVELS)
+}
+
+pub(super) fn installed_plugin_skills_dirs(config_home: &Path) -> Vec<(String, PathBuf)> {
+    let manifest = config_home.join("plugins").join("installed_plugins.json");
+    let Ok(text) = std::fs::read_to_string(&manifest) else {
+        return Vec::new();
+    };
+    let Ok(json) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    let Some(plugins) = json.get("plugins").and_then(|v| v.as_object()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<(String, PathBuf)> = Vec::new();
+    for (key, installs) in plugins {
+        let label = key.rsplit_once('@').map_or(key.as_str(), |(name, _)| name);
+        let Some(installs) = installs.as_array() else {
+            continue;
+        };
+        for install in installs {
+            let Some(path) = install.get("installPath").and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let root = PathBuf::from(path);
+            if !root.is_absolute() {
+                continue;
+            }
+            for dir in plugin_skill_roots(&root) {
+                if !out.iter().any(|(_, existing)| *existing == dir) {
+                    out.push((label.to_string(), dir));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+fn plugin_skill_roots(root: &Path) -> Vec<PathBuf> {
+    let Ok(real_root) = root.canonicalize() else {
+        return Vec::new();
+    };
+    let manifest = root.join(".claude-plugin/plugin.json");
+    let declared = if manifest.exists() {
+        let paths = std::fs::read_to_string(&manifest)
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|manifest| manifest_skill_paths(&manifest));
+        let Some(paths) = paths else {
+            return Vec::new();
+        };
+        paths
+    } else {
+        Vec::new()
+    };
+    if declared.is_empty() && !root.join("skills").is_dir() && root.join("SKILL.md").is_file() {
+        return vec![root.to_path_buf()];
+    }
+    let mut dirs = Vec::new();
+    let skills = root.join("skills");
+    if skills.is_dir() {
+        dirs.push(skills);
+    }
+    for dir in declared.into_iter().map(|path| root.join(path)) {
+        let inside = dir
+            .canonicalize()
+            .is_ok_and(|real| real.starts_with(&real_root));
+        if inside && dir.is_dir() && !dirs.contains(&dir) {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
+fn manifest_skill_paths(manifest: &Value) -> Option<Vec<PathBuf>> {
+    let paths = match manifest.get("skills") {
+        None => return Some(Vec::new()),
+        Some(Value::String(path)) => vec![path.as_str()],
+        Some(Value::Array(paths)) => paths.iter().map(Value::as_str).collect::<Option<_>>()?,
+        Some(_) => return None,
+    };
+    paths
+        .into_iter()
+        .map(|path| {
+            let mut normal = PathBuf::new();
+            let inside = Path::new(path).components().all(|part| match part {
+                Component::CurDir => true,
+                Component::Normal(part) => {
+                    normal.push(part);
+                    true
+                }
+                Component::ParentDir => normal.pop(),
+                _ => false,
+            });
+            ((path == "." || path.starts_with("./")) && inside).then_some(normal)
+        })
+        .collect()
 }

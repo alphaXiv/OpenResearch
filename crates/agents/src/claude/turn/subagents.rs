@@ -1,8 +1,17 @@
 use serde_json::Value;
 
-use super::events::normalize_input;
 use crate::api::{WirePart, WireToolState};
 use crate::kit::Turn;
+
+pub(super) fn normalize_input(input: &Value) -> Value {
+    let mut input = input.clone();
+    if let Some(obj) = input.as_object_mut() {
+        if let Some(fp) = obj.get("file_path").cloned() {
+            obj.entry("filePath").or_insert(fp);
+        }
+    }
+    input
+}
 
 pub(super) fn subagent_parent(event: &Value) -> Option<&str> {
     event.get("parent_tool_use_id").and_then(Value::as_str)

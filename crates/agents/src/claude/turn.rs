@@ -1,3 +1,9 @@
+pub(super) mod cards;
+mod events;
+mod state;
+mod subagents;
+mod usage;
+
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -5,23 +11,25 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::account::login_eligible_state;
-use super::cards::should_synthesize_plan;
-use super::config::{claude_effort, find_claude, uses_permission_bridge, RootBypassUnconfirmed};
-use super::events::apply_event;
-use super::state::TurnState;
-use super::{ClaudeCode, SPEC};
+use super::process::auth::login_eligible_state;
+use super::process::host::{
+    host, started_command, starts_segment, ClaudeClient, SpawnConfig, SpawnSpec, TurnEvent,
+};
+use super::spec::{
+    claude_effort, find_claude, uses_permission_bridge, RootBypassUnconfirmed, SESSION_SKILLS_DIR,
+    SPEC,
+};
 use crate::api::{
     next_steer, CompactInput, DeliveryState, SessionEvents, SteerMessage, WirePart, WirePrompt,
-};
-use crate::claude::host::{
-    host, started_command, starts_segment, SpawnConfig, SpawnSpec, TurnEvent,
 };
 use crate::detect::HarnessAuthState;
 use crate::kit::Turn;
 use crate::native_store::{self, NativeStore};
 use crate::options::PermissionMode;
-use crate::{CompactOutcome, Harness, Waited, ORX_MAX_ATTEMPTS};
+use crate::{CompactOutcome, Waited, ORX_MAX_ATTEMPTS};
+use cards::should_synthesize_plan;
+use events::apply_event;
+use state::TurnState;
 use system::error::{anyhow, Result};
 
 fn commit_attempt_session(ctx: &mut Turn<'_>, state: &TurnState) {
@@ -405,7 +413,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
     Ok((state, auth_generation))
 }
 
-async fn report_compact_at(ctx: &mut Turn<'_>, client: &crate::claude::host::ClaudeClient) {
+async fn report_compact_at(ctx: &mut Turn<'_>, client: &ClaudeClient) {
     let request = client.control_request(json!({ "subtype": "get_context_usage" }));
     let Ok(Ok(Ok(context))) = tokio::time::timeout(Duration::from_secs(2), request).await else {
         return;
@@ -655,8 +663,6 @@ pub(super) async fn session_files(
     let skills = tokio::task::spawn_blocking(|| crate::hooks::hooks().skills_fingerprint(&SPEC.id))
         .await
         .map_err(|error| anyhow!("playbook task failed: {error}"))?;
-    let files = events
-        .playbook_file(ClaudeCode.session_skills_dir())
-        .await?;
+    let files = events.playbook_file(Some(SESSION_SKILLS_DIR)).await?;
     Ok((skills, files))
 }

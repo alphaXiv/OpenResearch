@@ -3,22 +3,23 @@ use std::process::Stdio;
 
 use serde_json::{json, Value};
 
-use super::config::{launch_settings, CLAUDE_ENTRYPOINT};
+use crate::claude::spec::{find_claude, launch_settings, CLAUDE_ENTRYPOINT, SPEC};
 use crate::native_store::{self, NativeStore};
 use crate::{prepare_env, OneShot, OneShotQuality, OneShotReply, OneShotUsage};
 use system::error::{anyhow, Result};
 
-pub(super) async fn claude_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
-    let out = claude_one_shot_output(bin, request, &[]).await?;
-    Ok(String::from_utf8_lossy(&out).into_owned())
-}
-
-pub(super) async fn claude_one_shot_reply(
-    bin: &Path,
-    request: OneShot<'_>,
-) -> Result<OneShotReply> {
-    let out = claude_one_shot_output(bin, request, &["--output-format", "json"]).await?;
-    claude_result_reply(&out)
+pub(in crate::claude) async fn one_shot(request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
+    let bin = find_claude().ok_or_else(|| anyhow!("{} is not installed", SPEC.name))?;
+    if tools {
+        let out = claude_one_shot_output(&bin, request, &[]).await?;
+        Ok(OneShotReply {
+            text: String::from_utf8_lossy(&out).into_owned(),
+            usage: None,
+        })
+    } else {
+        let out = claude_one_shot_output(&bin, request, &["--output-format", "json"]).await?;
+        claude_result_reply(&out)
+    }
 }
 
 fn claude_result_reply(out: &[u8]) -> Result<OneShotReply> {

@@ -2,24 +2,14 @@ use serde_json::Value;
 
 use super::cards::{plan_prompt, question_prompt};
 use super::state::{PendingTask, TurnState};
-use super::subagents::{apply_subagent_blocks, subagent_parent};
+use super::subagents::{apply_subagent_blocks, normalize_input, subagent_parent};
 use super::usage::{
     claude_cache_touched, claude_cache_ttl_secs, claude_result_usage_samples, claude_used_tokens,
     record_limit, record_message, report_result_usage,
 };
 use crate::api::{find_part_mut, ContextUsage, WirePart, WireToolState};
-use crate::claude::host::{started_command, steer_uuid};
+use crate::claude::process::host::{started_command, steer_uuid};
 use crate::kit::Turn;
-
-pub(super) fn normalize_input(input: &Value) -> Value {
-    let mut input = input.clone();
-    if let Some(obj) = input.as_object_mut() {
-        if let Some(fp) = obj.get("file_path").cloned() {
-            obj.entry("filePath").or_insert(fp);
-        }
-    }
-    input
-}
 
 fn result_text(content: &Value) -> String {
     match content {

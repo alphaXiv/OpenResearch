@@ -9,11 +9,14 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex, Notify};
 
-use super::config::{
-    chat_settings, check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
-    write_mcp_config, FullAccess, CLAUDE_ENTRYPOINT,
+use super::auth::{
+    auth_barrier_sequence, auth_recovery_note, current_auth_state, login_eligible_state, AuthProbe,
 };
-use crate::api::{BackgroundTasks, HeldReply, OrxTools, SessionEvents, SteerMessage};
+use crate::api::{BackgroundTasks, HeldReply, HostEvents, OrxTools, SessionEvents, SteerMessage};
+use crate::claude::spec::{
+    chat_settings, check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
+    write_mcp_config, FullAccess, CLAUDE_ENTRYPOINT, SPEC,
+};
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::NativeStore;
 use crate::{HarnessAuthState, PermissionMode, SetupFailure};
@@ -1148,7 +1151,52 @@ impl ClaudeHost {
         }
     }
 
-    pub fn start_reaper(self: &Arc<Self>) {
+    pub fn start(self: &Arc<Self>, events: Arc<dyn HostEvents>) {
+        let claude = self.clone();
+        claude.start_reaper();
+        tokio::spawn(async move {
+            let mut delay = std::time::Duration::from_secs(5);
+            let mut observed_generation = claude.auth_snapshot().generation;
+            loop {
+                tokio::time::sleep(delay).await;
+                let before = claude.auth_snapshot();
+                if before.generation != observed_generation {
+                    observed_generation = before.generation;
+                    if claude.claim_auth_announcement(before.generation) {
+                        events.auth_changed(&SPEC.id, before.state);
+                    }
+                }
+                if events.catalog_filling()
+                    || before.runtime_rejected
+                    || matches!(
+                        before.state,
+                        HarnessAuthState::Ready | HarnessAuthState::Unsupported
+                    ) && !before.auth_check_failed
+                {
+                    delay = std::time::Duration::from_secs(5);
+                    continue;
+                }
+                let probe = current_auth_state().await;
+                let changed = claude.observe_auth_probe(&probe);
+                let after = claude.auth_snapshot();
+                if after.generation != observed_generation {
+                    observed_generation = after.generation;
+                    if claude.claim_auth_announcement(after.generation) {
+                        events.auth_changed(&SPEC.id, after.state);
+                    }
+                } else if changed {
+                    events.catalog_changed();
+                }
+                delay = if after.auth_check_failed {
+                    (delay * 2).min(std::time::Duration::from_secs(60))
+                } else {
+                    std::time::Duration::from_secs(5)
+                };
+            }
+        });
+    }
+
+    fn start_reaper(self: &Arc<Self>) {
         let host = Arc::downgrade(self);
         let notify = self.reaper_notify.clone();
         tokio::spawn(async move {
@@ -1281,7 +1329,7 @@ impl ClaudeHost {
         false
     }
 
-    pub fn observe_auth_probe(&self, probe: &crate::claude::AuthProbe) -> bool {
+    pub fn observe_auth_probe(&self, probe: &AuthProbe) -> bool {
         let mut auth = self.auth.write().unwrap();
         if probe.sequence <= auth.sequence || auth.runtime_rejected {
             return false;
@@ -1318,7 +1366,7 @@ impl ClaudeHost {
     }
 
     fn auth_barrier(auth: &mut AuthSnapshot) {
-        auth.sequence = crate::claude::auth_barrier_sequence();
+        auth.sequence = auth_barrier_sequence();
     }
 
     pub fn reserve_auth_check(&self) {
@@ -1373,7 +1421,7 @@ impl ClaudeHost {
         if current.state == HarnessAuthState::NeedsLogin {
             return current.state;
         }
-        let probe = crate::claude::current_auth_state().await;
+        let probe = current_auth_state().await;
         let mut auth = self.auth.write().unwrap();
         if auth.generation != current.generation
             || auth.runtime_rejected
@@ -1423,7 +1471,7 @@ impl ClaudeHost {
             if current.state != HarnessAuthState::Unknown || current.runtime_rejected {
                 return;
             }
-            let probe = crate::claude::current_auth_state().await;
+            let probe = current_auth_state().await;
             self.observe_auth_probe(&probe);
             if self.auth_snapshot().sequence == probe.sequence {
                 return;
@@ -1487,8 +1535,8 @@ impl ClaudeHost {
             auth.state
         } {
             HarnessAuthState::NeedsLogin => {
-                let note = crate::claude::auth_recovery_note(auth.method, auth.provider.as_deref());
-                let error = if crate::claude::login_eligible_state(
+                let note = auth_recovery_note(auth.method, auth.provider.as_deref());
+                let error = if login_eligible_state(
                     auth.state,
                     auth.method,
                     auth.provider.as_deref(),
