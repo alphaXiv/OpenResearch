@@ -295,17 +295,3 @@ fn close_text_segment(state: &mut TurnState) {
     state.streamed_current = false;
     state.text_len_before_delta = None;
 }
-
-pub(super) fn cursor_cli_error(stderr: &str) -> Option<String> {
-    let line = stderr
-        .lines()
-        .rev()
-        .map(str::trim)
-        .find(|line| !line.is_empty())?;
-    let detail = line
-        .strip_prefix("ActionRequiredError:")
-        .map(str::trim)
-        .filter(|text| !text.is_empty())
-        .unwrap_or(line);
-    Some(detail.to_string())
-}

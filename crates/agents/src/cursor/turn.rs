@@ -1,20 +1,25 @@
+mod cards;
+mod events;
+mod state;
+mod usage;
+
 use std::path::Path;
 
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
-use super::cards::plan_card;
-use super::config::find_cursor;
-use super::events::{apply_event, cursor_cli_error};
-use super::state::TurnState;
-use super::Cursor;
+use super::process::cursor_cli_error;
+use super::spec::{find_cursor, SESSION_SKILLS_DIR};
 use crate::api::DeliveryState;
 use crate::kit::Turn;
 use crate::native_store::{self, NativeStore};
 use crate::opencode::host::PLAYBOOK_REL;
 use crate::options::PermissionMode;
 use crate::prepare_env;
-use crate::{Harness, TURN_WATCHDOG};
+use crate::TURN_WATCHDOG;
+use cards::plan_card;
+use events::apply_event;
+use state::TurnState;
 use system::error::{anyhow, Result};
 
 fn read_log_tail(path: &Path, max: usize) -> String {
@@ -59,10 +64,7 @@ pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
                 "cursor-agent not found on PATH — install Cursor CLI and run `agent login` first"
             )
         })?;
-        let (repo, _playbook) = ctx
-            .events
-            .playbook_file(Cursor.session_skills_dir())
-            .await?;
+        let (repo, _playbook) = ctx.events.playbook_file(Some(SESSION_SKILLS_DIR)).await?;
 
         let native_session = match ctx.native_session_id.clone() {
             Some(id) => tokio::task::spawn_blocking(move || native_store::cursor_session(&id))

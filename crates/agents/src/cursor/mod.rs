@@ -1,11 +1,7 @@
 mod account;
-mod cards;
-mod config;
-mod events;
-mod one_shot;
-mod state;
+mod process;
+mod spec;
 mod turn;
-mod usage;
 
 use std::path::PathBuf;
 
@@ -18,33 +14,20 @@ use super::{
     TurnOutcome, TurnResult,
 };
 use crate::api::{
-    Agent, AgentCaps, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome,
-    PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
+    SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
 use crate::kit::Turn;
 use crate::native_store::{self, NativeStore};
 pub use account::CursorStatusError;
-pub use config::{cursor_candidates, find_cursor};
-use one_shot::cursor_one_shot;
+use process::cursor_one_shot;
+pub use spec::{cursor_candidates, find_cursor};
+use spec::{SESSION_SKILLS_DIR, SPEC};
 use std::sync::Arc;
 use system::error::{anyhow, Result};
 use turn::run_turn;
 
 pub struct Cursor;
-
-static SPEC: AgentSpec = AgentSpec {
-    id: std::borrow::Cow::Borrowed("cursor"),
-    name: std::borrow::Cow::Borrowed("Cursor"),
-    caps: AgentCaps {
-        steering: false,
-        resume: true,
-        compaction: true,
-        one_shot_without_tools: false,
-        forks_at_message: false,
-        fresh_branches: false,
-        requires_model: false,
-    },
-};
 
 #[async_trait]
 impl Agent for Cursor {
@@ -195,6 +178,6 @@ impl Harness for Cursor {
     }
 
     fn session_skills_dir(&self) -> Option<&'static str> {
-        Some(".cursor/skills")
+        Some(SESSION_SKILLS_DIR)
     }
 }

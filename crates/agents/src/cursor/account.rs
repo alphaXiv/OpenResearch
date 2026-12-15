@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::config::{
+use super::spec::{
     bundled_launch, cursor_candidates, cursor_command, cursor_configured_model, find_cursor,
     find_cursor_working,
 };

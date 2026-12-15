@@ -3,8 +3,25 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use tokio::process::Command;
 
+use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
 use system::shell_env::installs;
+
+pub(super) static SPEC: AgentSpec = AgentSpec {
+    id: std::borrow::Cow::Borrowed("cursor"),
+    name: std::borrow::Cow::Borrowed("Cursor"),
+    caps: AgentCaps {
+        steering: false,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: false,
+        forks_at_message: false,
+        fresh_branches: false,
+        requires_model: false,
+    },
+};
+
+pub(super) const SESSION_SKILLS_DIR: &str = ".cursor/skills";
 
 pub fn cursor_candidates() -> Vec<PathBuf> {
     let own = || {
