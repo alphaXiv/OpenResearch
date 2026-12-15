@@ -1,0 +1,30 @@
+[package]
+name = "turns"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+account = { path = "../account" }
+agents = { path = "../agents" }
+anyhow.workspace = true
+async-trait.workspace = true
+fd-lock.workspace = true
+futures.workspace = true
+remote = { path = "../remote" }
+reqwest.workspace = true
+rusqlite.workspace = true
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+store = { path = "../store" }
+system = { path = "../system" }
+tokio.workspace = true
+uuid.workspace = true

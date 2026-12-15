@@ -3,7 +3,8 @@ import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { Menu } from "@base-ui/react/menu";
 import { useQuery } from "@tanstack/react-query";
 import { Check, KeyRound, ShieldCheck } from "lucide-react";
-import type { ChatPart, EnvAnswer, EnvRequestVar, EnvScope, PromptAnswer } from "../api";
+import type { ChatPart } from "../api";
+import type { EnvScope, EnvAnswer, EnvRequestVar, RespondReq } from "../api.gen";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { ltr } from "../i18n";
 import { m } from "../paraglide/messages.js";
@@ -25,7 +26,7 @@ export function EnvRequestCard({
 }: {
   part: ChatPart;
   done: boolean;
-  respond: (answer: Omit<PromptAnswer, "promptId">) => Promise<unknown>;
+  respond: (answer: Omit<RespondReq, "promptId">) => Promise<unknown>;
 }) {
   const prompt = part.prompt!;
   const variables = prompt.variables ?? [];
@@ -42,7 +43,7 @@ function EnvRequestForm({
   variables: EnvRequestVar[];
   reason?: string;
   done: boolean;
-  respond: (answer: Omit<PromptAnswer, "promptId">) => Promise<unknown>;
+  respond: (answer: Omit<RespondReq, "promptId">) => Promise<unknown>;
 }) {
   const projectId = useContext(FileScopeContext)?.projectId;
   const { portalContainer } = useContext(WorkspaceDomContext);
@@ -130,7 +131,7 @@ function EnvRequestForm({
                   const { value } = event.currentTarget;
                   setValues((all) => new Map(all).set(variable.name, value));
                 }}
-                placeholder={variable.example}
+                placeholder={variable.example ?? undefined}
                 aria-label={m.a11y_value_for({ name: ltr(variable.name) })}
                 aria-invalid={mismatched || undefined}
                 aria-describedby={[variable.description && descriptionId, mismatched && warningId].filter(Boolean).join(" ") || undefined}

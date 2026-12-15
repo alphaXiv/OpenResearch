@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "Источники данных",
   "chat_panel_delegated_a_task_to_a_new_agent": "Создан чат",
   "chat_panel_delete": "Удалить",
+  "chat_delete_forever": "Удалить навсегда",
   "chat_panel_demo_hint_body": "Запустите предложенное сравнение скоростей обучения и посмотрите на кривые потерь.",
   "chat_panel_demo_run_hint_after": "и следите за ним.",
   "chat_panel_demo_run_hint_before": "Эксперимент запущен. Нажмите",

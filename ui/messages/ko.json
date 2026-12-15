@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "데이터 소스",
   "chat_panel_delegated_a_task_to_a_new_agent": "채팅 생성됨",
   "chat_panel_delete": "삭제",
+  "chat_delete_forever": "영구 삭제",
   "chat_panel_demo_hint_body": "이 프롬프트는 컴퓨터에서 200단계의 소규모 학습 테스트를 실행합니다. Enter를 눌러 시작하세요.",
   "chat_panel_demo_run_hint_after": "눌러 모니터링하세요.",
   "chat_panel_demo_run_hint_before": "실험이 실행 중입니다.",

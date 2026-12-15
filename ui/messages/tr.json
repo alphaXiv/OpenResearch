@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "Veri kaynakları",
   "chat_panel_delegated_a_task_to_a_new_agent": "Sohbet oluşturuldu",
   "chat_panel_delete": "Sil",
+  "chat_delete_forever": "Kalıcı olarak sil",
   "chat_panel_demo_hint_body": "Önerilen öğrenme oranı karşılaştırmasını çalıştırın ve kayıp eğrilerini inceleyin.",
   "chat_panel_demo_run_hint_after": "izlemek için.",
   "chat_panel_demo_run_hint_before": "Deney artık çalışıyor. İzlemek için",

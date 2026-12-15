@@ -7,12 +7,14 @@
   "scripts": {
     "dev": "vite",
     "gallery": "vite --open /gallery.html",
-    "build": "pnpm lint:i18n && pnpm typecheck && vite build",
+    "build": "pnpm lint:i18n && vite build && tsc",
     "routes:generate": "tsr generate",
-    "typecheck": "paraglide-js compile --silent --emit-ts-declarations && pnpm routes:generate && tsc --noEmit",
+    "typecheck": "paraglide-js compile --silent --emit-ts-declarations && pnpm routes:generate && tsc",
     "lint:i18n": "node scripts/check-i18n.mjs",
     "lint:styles": "node scripts/check-styles.mjs",
-    "lint": "pnpm routes:generate && oxlint --deny-warnings src",
+    "lint:api": "node scripts/check-api.mjs",
+    "api:gen": "cargo run --quiet --manifest-path ../Cargo.toml --bin orx -- --no-telemetry schema > src/api.schema.json && node scripts/api-gen.mjs",
+    "lint": "pnpm routes:generate && oxlint --deny-warnings src && pnpm lint:api",
     "preview": "vite preview",
     "postinstall": "node scripts/link-skills.mjs"
   },

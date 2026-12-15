@@ -1,7 +1,8 @@
-import type { Experiment, Run } from "./api";
+import type { Run } from "./api";
+import type { LocalExperiment } from "./api.gen";
 import { runActive } from "./runDisplay.ts";
 
-export function activeWorkspaceRuns(experiments: Experiment[], runs: Run[], sessionId: string | null) {
+export function activeWorkspaceRuns(experiments: LocalExperiment[], runs: Run[], sessionId: string | null) {
   if (!sessionId) return [];
   return runs.flatMap((run) => {
     const newest = !runs.some((other) => other.experimentId === run.experimentId && other.createdAt > run.createdAt);

@@ -1,41 +1,37 @@
 use std::fmt::Write as _;
 use std::time::Duration;
 
-use crate::client::SandboxTarget;
-use crate::engine::{estimate, monitor, view};
-use crate::error::{anyhow, Result};
-use crate::local::spend::cost;
-use crate::store::{Per, Quote, Store};
+use account::openresearch::SandboxTarget;
+use compute::api::{Per, Quote};
+use runs::spend::cost;
+use runs::{estimate, monitor, view};
+use store::Store;
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ExpRunArgs) -> Result<()> {
-    #[derive(serde::Deserialize)]
-    struct Estimate {
-        text: String,
-    }
-    let path = format!("experiments/{}/estimate", urlencoding::encode(&args.exp_id));
-    let body = serde_json::to_value(&args)?;
-    let estimate: Estimate =
-        crate::plane::local_plane::api(reqwest::Method::POST, &path, Some(&body)).await?;
+    let path = runs::commands::ExperimentPath {
+        id: args.exp_id.clone(),
+    };
+    let estimate =
+        crate::plane::local_plane::invoke::<runs::commands::engine::Estimate>(&path, &args).await?;
     print!("{}", estimate.text);
     Ok(())
 }
 
 pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
     let store = &Store::open()?;
-    let experiment = crate::local::resolve::resolve_experiment(store, &args.exp_id)?;
+    let experiment = runs::resolve::resolve_experiment(store, &args.exp_id)?;
     let settings = store.experiment_monitor_settings(&experiment.id)?;
     let plan = view::stored_plan(&experiment.id, settings.as_ref())?;
-    let project = crate::local::resolve::resolve_project(store, &experiment.project_id)?;
-    let command = crate::local::experiments::effective_run_command(
-        &experiment,
-        project.run_command.as_deref(),
-    )
-    .ok_or_else(|| {
-        anyhow!(
-            "{}",
-            crate::invocation::no_run_command(&experiment.project_id)
-        )
-    })?;
+    let project = ::runs::resolve::resolve_project(store, &experiment.project_id)?;
+    let command =
+        runs::experiments::effective_run_command(&experiment, project.run_command.as_deref())
+            .ok_or_else(|| {
+                anyhow!(
+                    "{}",
+                    system::invocation::no_run_command(&experiment.project_id)
+                )
+            })?;
     if plan.is_empty() {
         return Err(anyhow!("Experiment {} has no stage plan. Set every stage with `orx exp view set {} --config plan.json`, then estimate again.", experiment.id, experiment.id));
     }
@@ -46,11 +42,11 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
         &mut args.flavor,
     )?;
     let backend = args.backend.get_or_insert_with(|| "local".into()).clone();
-    crate::compute::validate_run_args(&args)?;
+    compute::validate_run_args(&args.run_spec())?;
     let mut parent = None;
     if let Some(id) = &experiment.parent_experiment_id {
         let experiment = store.get_local_experiment(id)?.ok_or_else(|| {
-            crate::local::resolve::not_found(format!(
+            runs::resolve::not_found(format!(
                 "Parent experiment {id} was not found. `orx project view` lists their ids."
             ))
         })?;
@@ -74,7 +70,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
         None => format!("--backend {backend}"),
     };
     let compute = flags(&backend, args.flavor.as_deref());
-    let limit = crate::config::paced(Duration::from_secs(60));
+    let limit = system::config::paced(Duration::from_secs(60));
     let quote = tokio::runtime::Handle::current()
         .block_on(tokio::time::timeout(limit, price(&backend, &args)))
         .unwrap_or_else(|_| Err(anyhow!("no price within 60 s")));
@@ -93,7 +89,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
                     None
                 }
             };
-            let ran = crate::store::public_backend(&run.backend_json, launch.as_ref());
+            let ran = store::public_backend(&run.backend_json, launch.as_ref());
             let gpu = launch.as_ref().and_then(|launch| launch.options["gpu"].as_str());
             let ran_on = match ran["kind"].as_str() {
                 Some(kind) => flags(
@@ -125,7 +121,7 @@ pub(crate) fn estimate(mut args: crate::ExpRunArgs) -> Result<String> {
 }
 
 async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>> {
-    use crate::jobs::{huggingface as hf, modal, openresearch};
+    use compute::jobs::{huggingface as hf, modal, openresearch};
 
     let flavor = || {
         args.flavor
@@ -136,7 +132,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
         "hf" => hf::hardware_price(&hf::endpoint(), flavor()?).await?,
         "modal" => modal::hourly_price(&modal::resolve_flavor(flavor()?)).await?,
         "openresearch" => {
-            let creds = crate::config::load_credentials()
+            let creds = account::credentials::load_credentials()
                 .await?
                 .ok_or_else(|| anyhow!("OpenResearch requires `orx login`."))?;
             let target = openresearch::parse_flavor(
@@ -151,7 +147,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                     disk_gb,
                     provider,
                 } => {
-                    let offers = crate::client::list_catalog(&creds).await?.offers;
+                    let offers = account::openresearch::list_catalog(&creds).await?.offers;
                     let cheapest = offers
                         .iter()
                         .filter(|offer| {
@@ -180,7 +176,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                 SandboxTarget::NewCpu {
                     cpu_flavor,
                     vcpu_count,
-                } => crate::client::list_cpu_catalog(&creds)
+                } => account::openresearch::list_cpu_catalog(&creds)
                     .await?
                     .offers
                     .into_iter()
@@ -199,7 +195,7 @@ async fn price(backend: &str, args: &crate::ExpRunArgs) -> Result<Option<Quote>>
                 per: Per::Hour,
                 currency: "USD".into(),
                 source: "openresearch.sh".into(),
-                quoted_at: crate::store::now_ms(),
+                quoted_at: system::now_ms(),
             }
         }
         _ => return Ok(None),

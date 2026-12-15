@@ -2,9 +2,9 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceState {
     pub version: u32,
@@ -13,7 +13,7 @@ pub struct WorkspaceState {
     pub tasks: BTreeMap<String, TaskWorkspace>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GlobalWorkspaceState {
     pub last_location: Option<String>,
@@ -24,7 +24,7 @@ pub struct GlobalWorkspaceState {
     pub experiments_view: ExperimentsView,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskWorkspace {
     tabs: Vec<Pane>,
@@ -43,7 +43,7 @@ pub struct TaskWorkspace {
     terminal_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct TreeViewport {
     x: f64,
@@ -51,14 +51,14 @@ struct TreeViewport {
     zoom: f64,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct ScrollPosition {
     top: f64,
     left: f64,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(
     tag = "kind",
     rename_all = "camelCase",
@@ -106,7 +106,7 @@ pub enum Pane {
     },
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum HomeView {
     Experiments,
@@ -115,7 +115,7 @@ pub enum HomeView {
     Terminal,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ExperimentView {
     Overview,
@@ -123,7 +123,7 @@ pub enum ExperimentView {
     Trackio,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum FileSource {
     Repo,
@@ -131,21 +131,21 @@ pub enum FileSource {
     Abs,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum FilesView {
     Files,
     Changes,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Scope {
     Agent,
     Project,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum ExperimentsView {
     Tree,
@@ -262,6 +262,24 @@ impl GlobalWorkspaceState {
     }
 }
 
+pub trait ProjectWorkspace {
+    fn project_workspace_state(&self, id: &str) -> Result<Option<WorkspaceState>>;
+    fn set_project_workspace_state(&self, id: &str, workspace: &WorkspaceState) -> Result<bool>;
+}
+
+impl ProjectWorkspace for store::Store {
+    fn project_workspace_state(&self, id: &str) -> Result<Option<WorkspaceState>> {
+        Ok(self
+            .project_workspace_json(id)?
+            .and_then(WorkspaceState::from_stored))
+    }
+
+    fn set_project_workspace_state(&self, id: &str, workspace: &WorkspaceState) -> Result<bool> {
+        workspace.validate()?;
+        self.set_project_workspace_json(id, workspace)
+    }
+}
+
 fn decode(part: &str) -> Option<std::borrow::Cow<'_, str>> {
     let well_formed = part.split('%').skip(1).all(|escape| {
         escape
@@ -335,4 +353,28 @@ fn valid_location(location: &str) -> bool {
         && serde_json::from_str::<Pane>(&json)
             .ok()
             .is_some_and(|pane| pane.valid())
+}
+
+#[derive(Serialize)]
+#[serde(transparent)]
+pub struct UiState(pub store::StoredUiState);
+
+impl schemars::JsonSchema for UiState {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "UiState".into()
+    }
+
+    fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        let mut schema = <store::StoredUiState as schemars::JsonSchema>::json_schema(generator);
+        let workspace = system::schema::nullable::<GlobalWorkspaceState>(generator);
+        let icon = system::schema::nullable::<agents::profiles::Icon>(generator);
+        if let Some(properties) = schema
+            .get_mut("properties")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            properties.insert("workspace".into(), workspace.into());
+            properties.insert("machineIcon".into(), icon.into());
+        }
+        schema
+    }
 }

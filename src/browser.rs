@@ -6,17 +6,17 @@ pub fn open_browser(url: &str, activation_token: Option<&str>) {
 
 pub fn open_dashboard(
     url: &str,
-    mode: crate::telemetry::UpLaunchMode,
+    mode: account::telemetry::UpLaunchMode,
 ) -> Option<tokio::task::JoinHandle<()>> {
     let Some(mut child) = launch(url, None) else {
-        crate::telemetry::capture_browser_open_failed(mode);
+        account::telemetry::capture_browser_open_failed(mode);
         return None;
     };
     Some(tokio::spawn(async move {
         for _ in 0..50 {
             match child.try_wait() {
                 Ok(Some(status)) if !status.success() => {
-                    return crate::telemetry::capture_browser_open_failed(mode)
+                    return account::telemetry::capture_browser_open_failed(mode)
                 }
                 Ok(None) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
                 _ => return,
@@ -42,7 +42,7 @@ fn launch(url: &str, activation_token: Option<&str>) -> Option<Child> {
 fn openers(url: &str) -> Vec<Command> {
     #[cfg(target_os = "macos")]
     {
-        let mut c = crate::process::command("open");
+        let mut c = system::process::command("open");
         c.arg(url);
         vec![c]
     }
@@ -52,15 +52,15 @@ fn openers(url: &str) -> Vec<Command> {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     {
-        let mut xdg = crate::process::command("xdg-open");
+        let mut xdg = system::process::command("xdg-open");
         xdg.arg(url);
-        crate::local::shell_env::restore_host_gui_env(&mut xdg);
+        system::shell_env::restore_host_gui_env(&mut xdg);
         if is_wsl() {
             // rundll32 first: it takes the URL as argv, while some wslview
             // builds re-parse it through `cmd /c start` and truncate at '&'
             // (login URLs carry one). The absolute path covers WSL configs
             // with appendWindowsPath=false — interop still executes it.
-            let mut wslview = crate::process::command("wslview");
+            let mut wslview = system::process::command("wslview");
             wslview.arg(url);
             return vec![
                 rundll("rundll32.exe", url),
@@ -75,7 +75,7 @@ fn openers(url: &str) -> Vec<Command> {
 
 #[cfg(not(target_os = "macos"))]
 fn rundll(program: &str, url: &str) -> Command {
-    let mut c = crate::process::command(program);
+    let mut c = system::process::command(program);
     c.args(["url.dll,FileProtocolHandler", url]);
     c
 }

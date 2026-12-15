@@ -147,7 +147,7 @@ export function statedFlag(run: Run, fetched: RunMonitor | null): RunMonitorSumm
 
 export function runTone(run: Run, monitor: RunMonitor | null = null): Tone {
   const live = runActive(run.status);
-  if (run.status === "lost" || (live && run.contact !== null && run.contact.type !== "stopping")) return "lost";
+  if (run.status === "lost" || (live && run.contact != null && run.contact.type !== "stopping")) return "lost";
   if (monitor) {
     if (!live && monitor.revising && run.status === "cancelled") return "revising";
     const flagged = monitor.flagId !== null && (live || run.status === "done");

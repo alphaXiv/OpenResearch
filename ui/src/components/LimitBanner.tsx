@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useMutate } from "@clo/react-mutation";
 import { Gauge } from "lucide-react";
-import { fmtDuration, type PlanResets, type PlanUsage } from "../api";
+import { fmtDuration, type PlanUsage } from "../api";
+import type { PlanResets } from "../api.gen";
 import { fmtClock } from "../i18n";
 import { m } from "../paraglide/messages.js";
 import { mutSetChatLimitTimer } from "../queries/chat";

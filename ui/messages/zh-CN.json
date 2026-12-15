@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "数据源",
   "chat_panel_delegated_a_task_to_a_new_agent": "已创建聊天",
   "chat_panel_delete": "删除",
+  "chat_delete_forever": "永久删除",
   "chat_panel_demo_hint_body": "这条提示会在你的机器上运行一个小型 200 步训练探测。按 Enter 开始。",
   "chat_panel_demo_run_hint_after": "以查看进度。",
   "chat_panel_demo_run_hint_before": "实验正在运行。点按",

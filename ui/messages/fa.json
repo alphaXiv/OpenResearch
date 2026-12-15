@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "منابع داده",
   "chat_panel_delegated_a_task_to_a_new_agent": "گفتگو ایجاد شد",
   "chat_panel_delete": "حذف",
+  "chat_delete_forever": "حذف برای همیشه",
   "chat_panel_demo_hint_body": "این پیام یک کاوش آموزشی کوچک ۲۰۰ مرحله‌ای روی دستگاه شما اجرا می‌کند. برای شروع Enter را بزنید.",
   "chat_panel_demo_run_hint_after": "بزنید.",
   "chat_panel_demo_run_hint_before": "آزمایش اکنون در حال اجراست. برای پیگیری روی",

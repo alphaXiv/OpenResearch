@@ -108,7 +108,7 @@ export function useRunContact(run: NoticeRun) {
     && (run.contact?.type === "needs_auth" || run.contact?.type === "unreachable");
   const killPending = notice.kind === "not_fully_stopped";
   const connectHost = killPending
-    ? runConnectHost(run) ?? (engineHost?.status === "needs_auth" ? run.host : null)
+    ? runConnectHost(run) ?? (engineHost?.status === "needs_auth" ? run.host ?? null : null)
     : runActive(run.status) ? runConnectHost(run) : null;
   const waitsOnUnreachable = notice.kind === "unreachable" || (notice.kind === "cancel_pending" && notice.contact === "unreachable") || (killPending && engineHost?.status === "backoff");
   const retryHost = waitsOnUnreachable && engineHost?.status === "backoff" && engineHost.class === "key" ? engineHost.alias : null;

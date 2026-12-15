@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "مصادر البيانات",
   "chat_panel_delegated_a_task_to_a_new_agent": "تم إنشاء محادثة",
   "chat_panel_delete": "حذف",
+  "chat_delete_forever": "حذف نهائي",
   "chat_panel_demo_hint_body": "يشغّل هذا الطلب اختبار تدريب صغيرًا من 200 خطوة على جهازك. اضغط Enter للبدء.",
   "chat_panel_demo_run_hint_after": "لمتابعتها.",
   "chat_panel_demo_run_hint_before": "التجربة قيد التشغيل الآن. اضغط على",

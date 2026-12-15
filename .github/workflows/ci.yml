@@ -36,18 +36,18 @@ jobs:
       rust: ${{ steps.changes.outputs.rust }}
       windows: ${{ steps.changes.outputs.windows }}
       linux: ${{ steps.changes.outputs.linux }}
-      macos: ${{ steps.changes.outputs.macos }}
+      harness: ${{ steps.changes.outputs.harness }}
+      e2e: ${{ steps.changes.outputs.e2e }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &ci-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
           fetch-depth: 2
       - name: Select checks for changed files
         id: changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-          HEAD_SHA: ${{ inputs.source-sha || github.sha }}
           FORCE_ALL: ${{ github.event_name == 'workflow_dispatch' || inputs.plan != '' }}
         run: node scripts/ci-changes.mjs
 
@@ -55,7 +55,8 @@ jobs:
     name: Workflow lint
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - &source-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           ref: ${{ inputs.source-sha || github.sha }}
@@ -70,15 +71,11 @@ jobs:
     if: needs.changes.outputs.frontend == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - *source-checkout
+      - &node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: Localization catalogs
-        run: node ui/scripts/check-i18n.mjs
       - name: Style tokens
         run: node ui/scripts/check-styles.mjs
       - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879 # v1.0.0
@@ -88,19 +85,29 @@ jobs:
       - name: Install UI dependencies
         working-directory: ui
         run: pnpm install --frozen-lockfile
-      - name: Build UI
+      - name: Build and typecheck UI
         working-directory: ui
-        run: pnpm exec vite build
-      - name: UI typecheck
-        working-directory: ui
-        run: pnpm typecheck
+        run: pnpm build
       - name: UI lint
         working-directory: ui
         run: pnpm lint
-      - name: E2E harness typecheck
-        run: |
-          pnpm --dir e2e install --frozen-lockfile
-          pnpm --dir e2e typecheck
+
+  harness:
+    name: E2E harness
+    needs: changes
+    if: needs.changes.outputs.harness == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - *source-checkout
+      - *node
+      - &e2e-pnpm
+        uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879 # v1.0.0
+        with:
+          package-json-file: e2e/package.json
+          install: false
+      - run: pnpm --dir e2e install --frozen-lockfile
+      - run: pnpm --dir e2e typecheck
+      - run: node e2e/lint.ts
 
   rust-lint:
     name: Rust lint
@@ -108,10 +115,7 @@ jobs:
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
+      - *source-checkout
       - name: Install Rust toolchain
         run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -127,21 +131,12 @@ jobs:
   e2e:
     name: End-to-end
     needs: changes
-    # Runs in the merge queue, not on pull requests. e2e/ is unclassified, so a change there selects it.
-    if: github.event_name != 'pull_request' && (needs.changes.outputs.rust == 'true' || needs.changes.outputs.frontend == 'true')
+    if: needs.changes.outputs.e2e == 'true'
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 22
-      - uses: pnpm/setup@5d160c5bc68a09337ad0d5654e237e03253b5879 # v1.0.0
-        with:
-          package-json-file: e2e/package.json
-          install: false
+      - *source-checkout
+      - *node
+      - *e2e-pnpm
       - name: Install Rust toolchain
         run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -175,6 +170,12 @@ jobs:
         env:
           CARGO_INCREMENTAL: 1
         run: node e2e/run.ts
+      - name: Generated API client is current
+        run: |
+          git fetch --no-tags --depth=1 origin +refs/heads/main:refs/remotes/origin/main
+          target/debug/orx --no-telemetry schema | diff -u ui/src/api.schema.json -
+          target/debug/orx --no-telemetry schema --check-frozen
+          node ui/scripts/api-gen.mjs --check
       - name: Source builds disable production telemetry
         run: test "$(target/debug/orx --no-telemetry version --build-channel)" = "development"
       - name: Upload the report
@@ -201,15 +202,12 @@ jobs:
       - name: Start installing WebKitGTK
         run: |
           {
-            sudo apt-get update &&
-              sudo apt-get remove -y libunwind-14-dev &&
-              sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libgstreamer1.0-dev
-            echo $? > "$RUNNER_TEMP/apt.status"
+            trap 'echo $? > "$RUNNER_TEMP/apt.status"' EXIT
+            sudo apt-get update
+            sudo apt-get remove -y libunwind-14-dev
+            sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libgstreamer1.0-dev
           } > "$RUNNER_TEMP/apt.log" 2>&1 &
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
+      - *source-checkout
       - name: Install Rust toolchain
         run: rustup toolchain install --no-self-update
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -217,7 +215,7 @@ jobs:
           shared-key: linux-app-dev
       - name: Finish installing WebKitGTK
         run: |
-          until [ -e "$RUNNER_TEMP/apt.status" ]; do sleep 1; done
+          until [ -s "$RUNNER_TEMP/apt.status" ]; do sleep 1; done
           cat "$RUNNER_TEMP/apt.log"
           exit "$(cat "$RUNNER_TEMP/apt.status")"
         timeout-minutes: 5
@@ -232,10 +230,7 @@ jobs:
     env:
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER: lld-link
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
+      - *source-checkout
       # Installs while the Dev Drive is set up; "Finish installing Rust" waits for it.
       - name: Start installing Rust
         env:
@@ -292,18 +287,13 @@ jobs:
   check:
     name: CI passed
     if: always()
-    needs: [changes, workflow-lint, frontend, rust-lint, e2e, linux-app, windows]
+    needs: [changes, workflow-lint, frontend, harness, rust-lint, e2e, linux-app, windows]
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.source-sha || github.sha }}
+      - *ci-checkout
       - name: Verify all selected checks passed
         env:
           NEEDS_JSON: ${{ toJSON(needs) }}
-          FLAGS_JSON: ${{ toJSON(needs.changes.outputs) }}
-          EVENT_NAME: ${{ github.event_name }}
         run: node scripts/ci-check-result.mjs
 
   # Guards the version-bump release flow (release-on-bump.yml): the version in

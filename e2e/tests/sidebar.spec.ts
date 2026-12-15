@@ -55,3 +55,30 @@ test('the sidebar filters its chats to one project', async ({ page, project, age
     await expect(profile).toBeVisible()
   })
 })
+
+test('the Done list keeps the chats it lists in view once one is opened', async ({ page, project, agent }) => {
+  await page.addInitScript(() => localStorage.setItem('sidebar-grouping', 'inbox'))
+  agent.script('Keep the Done list open.', [{ say: 'The chat is done.' }])
+  await project.open(page)
+  await send(page, 'Keep the Done list open.')
+  await expect(page.getByText('The chat is done.', { exact: true })).toBeVisible()
+
+  const sidebar = page.getByRole('complementary')
+  const chat = sidebar.getByRole('button', { name: /^Keep the Done list open\./ })
+  await chat.hover()
+  await chat.getByRole('button', { name: 'Mark as done' }).click()
+  await expect(chat).toBeHidden()
+
+  const done = sidebar.getByRole('button', { name: /^Done/ })
+  await done.click()
+  await expect(done).toHaveAttribute('aria-expanded', 'true')
+  const archived = sidebar.getByRole('button', { name: /^Keep the Done list open\./ })
+  await expect(archived).toBeVisible()
+
+  await archived.click()
+  await expect(done).toHaveAttribute('aria-expanded', 'true')
+  await expect(archived).toBeVisible()
+
+  await composer(page).click()
+  await expect(done).toHaveAttribute('aria-expanded', 'true')
+})

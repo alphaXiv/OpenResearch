@@ -92,9 +92,9 @@ import {
   type RuntimeInfo,
   type Run,
   type ChatMessage,
-  type ChatSearchHit,
   type SwarmDetail,
 } from "./api";
+import type { SearchHit } from "./api.gen";
 import { WorkspaceTools } from "./components/WorkspaceTools";
 import { ProjectTerminal } from "./components/ProjectTerminal";
 import { SettingsCommandTerminal } from "./components/SshConnectTerminal";
@@ -1248,7 +1248,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
   const [requestedFocus, setRequestedFocus] = useState<FocusedMessage | null>(null);
   const focusedMessage = destination?.projectId === projectId ? requestedFocus : null;
-  const openSearchHit = useCallback((hit: ChatSearchHit, query: string) => {
+  const openSearchHit = useCallback((hit: SearchHit, query: string) => {
     const visible = hit.projectId === projectId && (hit.sessionId === activeSessionId
       || typeof rightTab === "object" && "kind" in rightTab && rightTab.kind === "side" && rightTab.sessionId === hit.sessionId);
     if (!visible) {
@@ -1494,7 +1494,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     showConfirmDialog({
       title: m.side_chat_delete(),
       description: m.side_chat_delete_confirm({ title: autoDir(session.title?.trim() || m.side_chat_untitled()) }),
-      confirmLabel: m.chat_panel_delete(),
+      confirmLabel: m.chat_delete_forever(),
       destructive: true,
       onCancel: "close",
       onConfirm: () => mutDeleteChatSession.run(workspace, session),
@@ -2185,7 +2185,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
             swarmQuestions={shownSwarm ? {
               swarmId: shownSwarm.detail.swarm.id,
               paused: shownSwarm.detail.swarm.status === "paused",
-              questions: shownSwarm.detail.questions ?? [],
+              questions: shownSwarm.detail.questions,
               members: shownSwarm.detail.members,
               hidden: swarmQuestionsHidden,
               focusId: focusedSwarmQuestionId,
