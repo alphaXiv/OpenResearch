@@ -188,6 +188,8 @@ test('file citations in chat and experiment descriptions open existing artifacts
   })
 })
 
+const DOT_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
+
 test('links in an HTML artifact open its files and outside pages', async ({ page, project, agent, orx }) => {
   const site = createServer((_, response) => response.end('<script>document.title = origin</script>')).unref()
   await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve))
@@ -201,9 +203,12 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
     { run: [
       `mkdir -p '${dir}/reports' '${dir}/papers'`,
       `printf '# Paper\\n\\nAttention is enough.\\n' > '${dir}/papers/p.md'`,
-      `printf '<a href="#end">contents</a> <a href="../papers/p.md">paper</a> <a href="${outside}/">site</a><p id="end" style="margin-top:200vh">end</p>' > '${dir}/reports/dash.html'`,
+      `printf '<a href="#end">contents</a> <a href="../papers/p.md">paper</a> <a href="${outside}/">site</a><p id="js">script missing</p><script src="dash.js"></script><img alt="dot" src="dot.png"><p id="end" style="margin-top:200vh">end</p>' > '${dir}/reports/dash.html'`,
+      `printf 'document.getElementById("js").textContent = "script loaded"' > '${dir}/reports/dash.js'`,
+      `printf '%s' '${DOT_PNG}' | base64 -d > '${dir}/reports/dot.png'`,
+      `{ printf '<p>start</p><!--'; head -c 17000000 /dev/zero | tr '\\0' x; printf '%s' '--><p>past 16 MB</p>'; } > '${dir}/reports/big.html'`,
     ].join(' && ') },
-    { say: 'Built <file path="reports/dash.html" />.\n\n![dashboard](artifacts/reports/dash.html)' },
+    { say: 'Built <file path="reports/dash.html" /> and <file path="reports/big.html" />.\n\n![dashboard](artifacts/reports/dash.html)' },
   ])
   await project.open(page)
   await send(page, 'Build the dashboard.')
@@ -228,9 +233,16 @@ test('links in an HTML artifact open its files and outside pages', async ({ page
     await search.press('Escape')
     await file.getByRole('button', { name: 'Rendered view' }).click()
   })
+  await test.step('a page over 16 MB renders to its end', async () => {
+    await message.getByRole('button', { name: /big\.html/ }).click()
+    const pane = page.getByRole('region', { name: /^big\.html/ }).frameLocator('iframe')
+    await expect(pane.getByText('past 16 MB', { exact: true })).toBeAttached()
+  })
   await test.step('a relative link in the file pane opens its file', async () => {
     await message.getByRole('button', { name: /dash\.html/ }).click()
     const pane = page.getByRole('region', { name: /^dash\.html/ }).frameLocator('iframe')
+    await expect(pane.getByText('script loaded', { exact: true })).toBeVisible()
+    await expect(pane.getByRole('img', { name: 'dot' })).toHaveJSProperty('naturalWidth', 1)
     await expect(pane.getByText('end', { exact: true })).toBeAttached()
     await expect(pane.getByText('end', { exact: true })).not.toBeInViewport()
     await pane.getByRole('link', { name: 'contents' }).click()

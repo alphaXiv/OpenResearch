@@ -180,7 +180,6 @@
   "csv_table_summary_filtered": "{rows}행 중 {shown}행 × {columns}열",
   "csv_table_no_rows": "행 없음",
   "csv_table_no_matches": "일치하는 행 없음",
-  "file_viewer_html_partial": "전체 파일을 불러오지 못해 아래 페이지는 중간에 끝납니다.",
   "file_viewer_html_preview": "렌더링된 HTML: {name}",
   "file_viewer_loading": "불러오는 중…",
   "file_viewer_open_in_default_editor": "기본 편집기에서 열기",

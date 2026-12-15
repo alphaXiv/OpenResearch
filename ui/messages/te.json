@@ -180,7 +180,6 @@
   "csv_table_summary_filtered": "{rows}లో {shown} వరుసలు × {columns} కాలమ్‌లు",
   "csv_table_no_rows": "వరుసలు లేవు",
   "csv_table_no_matches": "సరిపోలే వరుసలు లేవు",
-  "file_viewer_html_partial": "కింద ఉన్న పేజీ మధ్యలోనే ఆగిపోతుంది — పూర్తి ఫైల్‌ను లోడ్ చేయడం సాధ్యపడలేదు.",
   "file_viewer_html_preview": "రెండర్ చేసిన HTML: {name}",
   "file_viewer_loading": "లోడ్ అవుతోంది…",
   "file_viewer_open_in_default_editor": "డిఫాల్ట్ ఎడిటర్‌లో తెరవండి",

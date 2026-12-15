@@ -180,7 +180,6 @@
   "csv_table_summary_filtered": "{shown} / {rows} hàng × {columns} cột",
   "csv_table_no_rows": "Không có hàng",
   "csv_table_no_matches": "Không có hàng phù hợp",
-  "file_viewer_html_partial": "Trang bên dưới dừng giữa chừng, không thể tải toàn bộ tệp.",
   "file_viewer_html_preview": "HTML được hiển thị: {name}",
   "file_viewer_loading": "Đang tải…",
   "file_viewer_open_in_default_editor": "Mở trong trình chỉnh sửa mặc định",

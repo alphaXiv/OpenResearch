@@ -180,7 +180,6 @@
   "csv_table_summary_filtered": "{shown} از {rows} ردیف × {columns} ستون",
   "csv_table_no_rows": "ردیفی وجود ندارد",
   "csv_table_no_matches": "ردیف منطبقی یافت نشد",
-  "file_viewer_html_partial": "صفحهٔ زیر در میانه متوقف می‌شود — فایل کامل بارگیری نشد.",
   "file_viewer_html_preview": "HTML رندرشده: {name}",
   "file_viewer_loading": "در حال بارگیری…",
   "file_viewer_open_in_default_editor": "باز کردن در ویرایشگر پیش‌فرض",

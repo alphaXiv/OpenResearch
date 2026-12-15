@@ -1063,6 +1063,19 @@ export function createApi(
   const absoluteFileUrl = (path: string) =>
     url(`/api/files/abs/raw?path=${encodeURIComponent(path)}`);
 
+  const viewPath = (path: string) => path.split("/").map(encodeURIComponent).join("/");
+
+  const projectFileViewUrl = (projectId: string, path: string, opts: CheckoutRef = {}) => {
+    const root = opts.ref ? `ref:${opts.ref}` : opts.sessionId ? `session:${opts.sessionId}` : "checkout";
+    return url(`/api/projects/${projectId}/view/${encodeURIComponent(root)}/${viewPath(path)}`);
+  };
+
+  const artifactViewUrl = (projectId: string, path: string) =>
+    url(`/api/projects/${projectId}/view/artifacts/${viewPath(path)}`);
+
+  const absoluteFileViewUrl = (path: string) =>
+    url(`/api/files/abs/view/${viewPath(path)}`);
+
   const overleafUploadUrl = (
     projectId: string,
     path: string,
@@ -2128,10 +2141,13 @@ export function createApi(
 
   return {
     projectFileUrl,
+    projectFileViewUrl,
     absoluteFileUrl,
+    absoluteFileViewUrl,
     overleafUploadUrl,
     trackioRunUrl,
     artifactUrl,
+    artifactViewUrl,
     runImageUrl,
     chatAttachmentUrl,
     uploadChatAttachment,

@@ -180,7 +180,6 @@
   "csv_table_summary_filtered": "{shown} of {rows} rows × {columns} columns",
   "csv_table_no_rows": "No rows",
   "csv_table_no_matches": "No matching rows",
-  "file_viewer_html_partial": "The page below stops partway — the full file could not be loaded.",
   "file_viewer_html_preview": "Rendered HTML: {name}",
   "file_viewer_loading": "Loading…",
   "file_viewer_open_in_default_editor": "Open in default editor",
