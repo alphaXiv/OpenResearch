@@ -191,7 +191,7 @@ impl Delegated {
         let id = request
             .meta
             .as_ref()
-            .and_then(|meta| meta.get(super::wire::REQUEST_META)?.as_str())
+            .and_then(|meta| meta.get(super::session::REQUEST_META)?.as_str())
             .ok_or_else(|| anyhow!("Terminal request has no identity"))?
             .to_owned();
         if self.terminals.lock().unwrap().contains_key(&id) {

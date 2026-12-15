@@ -1,13 +1,28 @@
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use serde_json::{json, Value};
 
-use super::SPEC;
-use crate::acp::runtime::Definition;
+use crate::acp::spec::Definition;
+use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
+
+pub(super) static SPEC: AgentSpec = AgentSpec {
+    id: Cow::Borrowed("antigravity"),
+    name: Cow::Borrowed("Google Antigravity"),
+    caps: AgentCaps {
+        steering: true,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: false,
+        requires_model: false,
+        forks_at_message: false,
+        fresh_branches: false,
+    },
+};
 
 pub fn agy_candidates() -> Vec<PathBuf> {
     let gemini = system::config::home_dir().map(|home| home.join(".gemini"));

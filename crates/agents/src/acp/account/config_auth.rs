@@ -1,7 +1,16 @@
-use super::Status;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Status {
+    Configured,
+    Missing,
+    Expired,
+    Blocked,
+    Unknown,
+    Keyring,
+}
 
 pub(super) struct Context {
     env: HashMap<String, String>,

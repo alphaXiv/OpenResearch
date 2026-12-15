@@ -9,14 +9,27 @@ use serde_json::{json, Value};
 use tokio::sync::oneshot;
 use tokio_util::compat::{TokioAsyncReadCompatExt, TokioAsyncWriteCompatExt};
 
-use super::client::{closed_reason, Client, Event, Permission, SessionIo, Stop};
-use super::Definition;
+use super::client::{closed_reason, Client, Stop};
+use super::session::{Event, Permission, SessionIo, MAX_OUTPUT_TAIL_BYTES};
+use crate::acp::spec::{executable_path, Definition};
 use crate::api::{NativeConfiguration, SessionEvents};
 use system::error::{anyhow, bail, Result};
 
-pub(super) const MAX_OUTPUT_TAIL_BYTES: usize = 8192;
-
 pub(super) const INITIALIZATION_BOUND: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn initialization() -> agent_client_protocol::schema::v1::InitializeRequest {
+    use agent_client_protocol::schema::{
+        v1::{ClientCapabilities, FileSystemCapabilities, InitializeRequest},
+        ProtocolVersion,
+    };
+    InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
+        ClientCapabilities::new()
+            .fs(FileSystemCapabilities::new()
+                .read_text_file(true)
+                .write_text_file(true))
+            .terminal(true),
+    )
+}
 
 pub(super) async fn spawn(
     definition: &Definition,
@@ -24,11 +37,12 @@ pub(super) async fn spawn(
     session_id: &str,
     events: Arc<dyn SessionEvents>,
     skills: Option<u64>,
+    log: Option<&Path>,
 ) -> Result<Arc<Client>> {
     let (mut command, executable) = command(definition, cwd)?;
     events.prepare_command(&mut command)?;
     let owner = owner(definition, cwd, session_id, skills);
-    let stderr = StderrLog::at(stderr_path(definition, session_id), false);
+    let stderr = StderrLog::at(stderr_path(session_id, log), false);
     let kept = remote::keep::spawn(remote::keep::Keep {
         command: command.as_std(),
         io: remote::keep::Io::Pipes {
@@ -122,11 +136,10 @@ fn start_error(
     })
 }
 
-pub(super) fn stderr_path(definition: &Definition, session_id: &str) -> std::path::PathBuf {
-    if definition.id == "antigravity" {
-        crate::antigravity::log_path(session_id)
-    } else {
-        system::data_dir::data_dir().join(format!("agent-acp-{session_id}.log"))
+pub(super) fn stderr_path(session_id: &str, log: Option<&Path>) -> std::path::PathBuf {
+    match log {
+        Some(log) => log.to_path_buf(),
+        None => system::data_dir::data_dir().join(format!("agent-acp-{session_id}.log")),
     }
 }
 
@@ -187,7 +200,7 @@ fn command(
     cwd: &Path,
 ) -> Result<(tokio::process::Command, std::path::PathBuf)> {
     definition.validate_launch()?;
-    let executable = super::executable_path(&definition.executable).ok_or_else(|| {
+    let executable = executable_path(&definition.executable).ok_or_else(|| {
         anyhow!(
             "Executable not found: {}. Install {} or check its launch command.",
             definition.executable,
@@ -200,7 +213,7 @@ fn command(
         && definition.arguments.is_empty();
     let mut command = if zcode {
         let node = crate::managed::node()
-            .or_else(|| super::executable_path("node"))
+            .or_else(|| executable_path("node"))
             .ok_or_else(|| anyhow!("ZCode ACP requires Node.js on PATH"))?;
         let mut command = system::process::tokio_command(node);
         command
@@ -458,7 +471,7 @@ pub(super) async fn connect(
                     initialized
                 } else {
                     let initialized = connection
-                        .send_request(super::initialization())
+                        .send_request(initialization())
                         .block_task()
                         .await?;
                     if initialized.protocol_version != ProtocolVersion::V1 {
@@ -579,7 +592,7 @@ pub(super) async fn connect(
             };
             let record = json!({
                 "agent": launch.name,
-                "executable": super::executable_path(&launch.executable)
+                "executable": executable_path(&launch.executable)
                     .unwrap_or_else(|| launch.executable.clone().into())
                     .to_string_lossy(),
                 "arguments": launch.arguments,

@@ -3,9 +3,9 @@ use std::collections::HashMap;
 use serde_json::{json, Value};
 
 use super::cards::permission_input;
+use super::state::Turn;
 use super::usage::usage_cost;
-use super::Turn;
-use crate::acp::runtime::host::Event;
+use crate::acp::process::host::Event;
 use crate::api::{NativePermissionChoice, WirePart, WirePrompt};
 use system::error::Result;
 
@@ -156,12 +156,12 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
         _ => "running",
     };
     let raw_input = tool.get("rawInput");
-    let antigravity = ctx.harness.antigravity;
-    let native = tool["name"].as_str().filter(|_| antigravity);
+    let dialect = ctx.harness;
+    let native = dialect.zip(tool["name"].as_str());
     let (name, input) = match (tool["title"].as_str(), native) {
         (Some("subagent" | "task" | "Agent" | "Task"), _) => ("task".into(), raw_input.cloned()),
         (Some("SubagentHandback"), _) => ("SubagentHandback".into(), raw_input.cloned()),
-        (_, Some(native)) => crate::antigravity::normalize_tool(native, raw_input),
+        (_, Some((dialect, native))) => (dialect.tool)(native, raw_input),
         _ => (
             match tool["kind"].as_str() {
                 Some("execute") => "bash",
@@ -174,22 +174,24 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
     };
     let part_id = format!("acp-tool-{id}");
     let questions = match native {
-        Some("ask_question") if crate::antigravity::question_shown_before(ctx, &part_id) => return,
-        Some("ask_question") => {
-            crate::antigravity::question_parts(id, input.as_ref(), ctx.sink.parts())
+        Some((dialect, native)) => {
+            match (dialect.questions)(ctx, native, id, &part_id, input.as_ref()) {
+                Some(questions) => questions,
+                None => return,
+            }
         }
-        _ => Vec::new(),
+        None => Vec::new(),
     };
     let mut part = WirePart::tool(part_id, name, status, None);
     if let Some(state) = part.state.as_mut() {
         state.title = tool["title"]
             .as_str()
-            .filter(|title| native.is_none_or(|native| !title.contains(native)))
+            .filter(|title| native.is_none_or(|(_, native)| !title.contains(native)))
             .map(str::to_owned);
         state.input = input;
-        state.output = match tool_output(tool, terminals) {
-            Some(output) if antigravity => Some(crate::antigravity::without_hook_notice(&output)),
-            output => output,
+        state.output = match (tool_output(tool, terminals), dialect) {
+            (Some(output), Some(dialect)) => Some((dialect.tool_output)(&output)),
+            (output, _) => output,
         };
     }
     ctx.sink.upsert(part);

@@ -1,10 +1,140 @@
-use super::{host, Definition, Directory};
+use serde::Serialize;
+
+use super::client::{select_has_value, Client};
+use super::launch::spawn_here;
+use super::session::{advertised_models, current_model, Event};
+use crate::acp::spec::Definition;
 use system::error::{bail, Result};
 
-type RunningOneShot = (
-    std::sync::Weak<host::Client>,
-    tokio::sync::oneshot::Receiver<()>,
-);
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum TestStatus {
+    Connected,
+}
+
+pub enum AgentInfo {}
+
+impl schemars::JsonSchema for AgentInfo {
+    fn schema_name() -> std::borrow::Cow<'static, str> {
+        "AcpAgentInfo".into()
+    }
+
+    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+        schemars::json_schema!({
+            "type": "object",
+            "properties": {
+                "name": { "type": "string" },
+                "title": { "type": ["string", "null"] },
+                "version": { "type": "string" },
+            },
+        })
+    }
+}
+
+#[derive(Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TestResult {
+    pub status: TestStatus,
+    #[schemars(with = "Option<AgentInfo>")]
+    pub agent_info: serde_json::Value,
+    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
+    pub capabilities: serde_json::Value,
+    #[schemars(with = "Option<String>", regex(pattern = "^acp:"))]
+    pub harness_id: Option<String>,
+}
+
+pub async fn test_connection(definition: &Definition) -> Result<TestResult> {
+    definition.validate()?;
+    let cwd = std::env::current_dir().map_err(|error| {
+        system::error::anyhow!(
+            "Could not read the working directory for {}: {error}",
+            definition.name
+        )
+    })?;
+    let client = spawn_here(definition, &cwd, &definition.id).await?;
+    let result = TestResult {
+        status: TestStatus::Connected,
+        agent_info: client.initialized["agentInfo"].clone(),
+        capabilities: client.initialized["agentCapabilities"].clone(),
+        harness_id: None,
+    };
+    client.shutdown().await;
+    Ok(result)
+}
+
+struct Directory(std::path::PathBuf);
+
+impl Directory {
+    fn create(id: &str) -> Result<Self> {
+        let cwd = std::env::temp_dir().join(id);
+        #[cfg(unix)]
+        let created = {
+            use std::os::unix::fs::DirBuilderExt;
+            std::fs::DirBuilder::new().mode(0o700).create(&cwd)
+        };
+        #[cfg(not(unix))]
+        let created = std::fs::create_dir(&cwd);
+        created.map_err(|error| {
+            system::error::anyhow!(
+                "Could not create a working directory at {}: {error}",
+                cwd.display()
+            )
+        })?;
+        Ok(Self(cwd))
+    }
+
+    /// Removes the directory once its child has exited. Windows can hold the
+    /// child's working directory for a moment after the exit, so this retries for
+    /// about three seconds.
+    async fn remove(self) {
+        let mut delay = std::time::Duration::from_millis(100);
+        for _ in 0..5 {
+            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
+                return;
+            }
+            tokio::time::sleep(delay).await;
+            delay *= 2;
+        }
+        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+            if self.0.exists() {
+                eprintln!(
+                    "orx up: could not remove the agent's directory {}: {error}",
+                    self.0.display()
+                );
+            }
+        }
+    }
+}
+
+impl Drop for Directory {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+pub async fn discover_models(definition: &Definition) -> Result<serde_json::Value> {
+    let id = format!("acp-catalog-{}", uuid::Uuid::new_v4());
+    let directory = Directory::create(&id)?;
+    let models = async {
+        let cwd = &directory.0;
+        let client = spawn_here(definition, cwd, &id).await?;
+        let response = tokio::time::timeout(
+            std::time::Duration::from_secs(20),
+            client.request(
+                "session/new",
+                agent_client_protocol::schema::v1::NewSessionRequest::new(cwd),
+            ),
+        )
+        .await;
+        client.shutdown().await;
+        response.map_err(|_| system::error::anyhow!("Loading the agent's models timed out"))?
+    }
+    .await;
+    directory.remove().await;
+    models
+}
+
+type RunningOneShot = (std::sync::Weak<Client>, tokio::sync::oneshot::Receiver<()>);
 
 static RUNNING_ONE_SHOTS: std::sync::Mutex<Vec<RunningOneShot>> = std::sync::Mutex::new(Vec::new());
 
@@ -61,7 +191,7 @@ fn spawn_one_shot(
         };
         let mut reply = Some(sender);
         let spawned = {
-            let spawn = super::launch::spawn_here(&definition, &directory.0, &id);
+            let spawn = spawn_here(&definition, &directory.0, &id);
             tokio::pin!(spawn);
             tokio::select! {
                 spawned = &mut spawn => spawned,
@@ -121,7 +251,7 @@ fn spawn_one_shot(
 }
 
 async fn prompt_once(
-    client: &host::Client,
+    client: &Client,
     cwd: &std::path::Path,
     name: &str,
     text: String,
@@ -149,8 +279,8 @@ async fn prompt_once(
         .or_else(|| {
             crate::resolve_models(
                 "",
-                &mut crate::acp::advertised_models(&session),
-                crate::acp::current_model(&session),
+                &mut advertised_models(&session),
+                current_model(&session),
             )
         });
     if has_model_selection {
@@ -207,7 +337,7 @@ async fn prompt_once(
 }
 
 async fn select_model(
-    client: &host::Client,
+    client: &Client,
     session: &serde_json::Value,
     native_id: &str,
     name: &str,
@@ -215,9 +345,10 @@ async fn select_model(
 ) -> Result<()> {
     use serde_json::json;
     let (method, params) = if let Some(options) = session["configOptions"].as_array() {
-        let Some(option) = options.iter().find(|option| {
-            option["category"] == "model" && super::client::select_has_value(option, model)
-        }) else {
+        let Some(option) = options
+            .iter()
+            .find(|option| option["category"] == "model" && select_has_value(option, model))
+        else {
             bail!("{name} does not offer model {model}. Re-check it in Settings → Agents.");
         };
         if option["currentValue"].as_str() == Some(model) {
@@ -251,14 +382,9 @@ async fn select_model(
     Ok(())
 }
 
-fn one_shot_event(
-    client: &host::Client,
-    event: host::Event,
-    startup: &mut Option<&str>,
-    answer: &mut String,
-) {
+fn one_shot_event(client: &Client, event: Event, startup: &mut Option<&str>, answer: &mut String) {
     match event {
-        host::Event::Update(update) => {
+        Event::Update(update) => {
             if update["sessionUpdate"] == "agent_message_chunk"
                 && update["content"]["type"] == "text"
             {
@@ -269,7 +395,7 @@ fn one_shot_event(
                 }
             }
         }
-        host::Event::Permission { id, request } => {
+        Event::Permission { id, request } => {
             let reject = request["options"]
                 .as_array()
                 .into_iter()
@@ -284,6 +410,6 @@ fn one_shot_event(
                 client.cancel_permissions();
             }
         }
-        host::Event::TerminalOutput { .. } | host::Event::Checkpoint => {}
+        Event::TerminalOutput { .. } | Event::Checkpoint => {}
     }
 }

@@ -2,7 +2,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
 
-use super::config::{find_agy, find_agy_working};
+use super::spec::{find_agy, find_agy_working};
 use crate::detect::{HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::options::REASONING_DEFAULT_ID;
 use crate::prepare_env;

@@ -1,31 +1,11 @@
 use serde::Serialize;
 
+use crate::options::OptionChoice;
+use crate::HarnessOptions;
 use system::error::{bail, Result};
 pub use system::settings::AcpDefinition as Definition;
 
-mod client;
-mod delegated;
-pub mod host;
-mod launch;
-mod one_shot;
-pub mod wire;
-
-pub(super) use launch::conclusive_launch_failure;
-pub use one_shot::{one_shot, stop_one_shots};
-
-fn initialization() -> agent_client_protocol::schema::v1::InitializeRequest {
-    use agent_client_protocol::schema::{
-        v1::{ClientCapabilities, FileSystemCapabilities, InitializeRequest},
-        ProtocolVersion,
-    };
-    InitializeRequest::new(ProtocolVersion::V1).client_capabilities(
-        ClientCapabilities::new()
-            .fs(FileSystemCapabilities::new()
-                .read_text_file(true)
-                .write_text_file(true))
-            .terminal(true),
-    )
-}
+pub const SESSION_SKILLS_DIR: &str = ".agents/skills";
 
 pub fn definitions() -> Vec<Definition> {
     system::settings::load_settings()
@@ -252,139 +232,17 @@ pub fn remove(id: &str) -> Result<()> {
     Ok(())
 }
 
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum TestStatus {
-    Connected,
-}
-
-pub enum AgentInfo {}
-
-impl schemars::JsonSchema for AgentInfo {
-    fn schema_name() -> std::borrow::Cow<'static, str> {
-        "AcpAgentInfo".into()
-    }
-
-    fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-        schemars::json_schema!({
-            "type": "object",
-            "properties": {
-                "name": { "type": "string" },
-                "title": { "type": ["string", "null"] },
-                "version": { "type": "string" },
-            },
-        })
-    }
-}
-
-#[derive(Serialize, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct TestResult {
-    pub status: TestStatus,
-    #[schemars(with = "Option<AgentInfo>")]
-    pub agent_info: serde_json::Value,
-    #[schemars(with = "Option<serde_json::Map<String, serde_json::Value>>")]
-    pub capabilities: serde_json::Value,
-    #[schemars(with = "Option<String>", regex(pattern = "^acp:"))]
-    pub harness_id: Option<String>,
-}
-
-pub async fn test_connection(definition: &Definition) -> Result<TestResult> {
-    definition.validate()?;
-    let cwd = std::env::current_dir().map_err(|error| {
-        system::error::anyhow!(
-            "Could not read the working directory for {}: {error}",
-            definition.name
-        )
-    })?;
-    let client = launch::spawn_here(definition, &cwd, &definition.id).await?;
-    let result = TestResult {
-        status: TestStatus::Connected,
-        agent_info: client.initialized["agentInfo"].clone(),
-        capabilities: client.initialized["agentCapabilities"].clone(),
-        harness_id: None,
-    };
-    client.shutdown().await;
-    Ok(result)
-}
-
-struct Directory(std::path::PathBuf);
-
-impl Directory {
-    fn create(id: &str) -> Result<Self> {
-        let cwd = std::env::temp_dir().join(id);
-        #[cfg(unix)]
-        let created = {
-            use std::os::unix::fs::DirBuilderExt;
-            std::fs::DirBuilder::new().mode(0o700).create(&cwd)
-        };
-        #[cfg(not(unix))]
-        let created = std::fs::create_dir(&cwd);
-        created.map_err(|error| {
-            system::error::anyhow!(
-                "Could not create a working directory at {}: {error}",
-                cwd.display()
-            )
-        })?;
-        Ok(Self(cwd))
-    }
-
-    /// Removes the directory once its child has exited. Windows can hold the
-    /// child's working directory for a moment after the exit, so this retries for
-    /// about three seconds.
-    async fn remove(self) {
-        let mut delay = std::time::Duration::from_millis(100);
-        for _ in 0..5 {
-            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
-                return;
-            }
-            tokio::time::sleep(delay).await;
-            delay *= 2;
-        }
-        if let Err(error) = std::fs::remove_dir_all(&self.0) {
-            if self.0.exists() {
-                eprintln!(
-                    "orx up: could not remove the agent's directory {}: {error}",
-                    self.0.display()
-                );
-            }
-        }
-    }
-}
-
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-pub async fn discover_models(definition: &Definition) -> Result<serde_json::Value> {
-    let id = format!("acp-catalog-{}", uuid::Uuid::new_v4());
-    let directory = Directory::create(&id)?;
-    let models = async {
-        let cwd = &directory.0;
-        let client = launch::spawn_here(definition, cwd, &id).await?;
-        let response = tokio::time::timeout(
-            std::time::Duration::from_secs(20),
-            client.request(
-                "session/new",
-                agent_client_protocol::schema::v1::NewSessionRequest::new(cwd),
+pub fn approval_options() -> HarnessOptions {
+    HarnessOptions {
+        permission_modes: vec![
+            OptionChoice::described("ask", "Ask", "Ask before actions that need approval"),
+            OptionChoice::described(
+                "auto-approve",
+                "Full access",
+                "Approve each request without asking, except ones that can only be allowed permanently",
             ),
-        )
-        .await;
-        client.shutdown().await;
-        response.map_err(|_| system::error::anyhow!("Loading the agent's models timed out"))?
+        ],
+        default_permission_mode: Some("ask".into()),
+        ..HarnessOptions::none()
     }
-    .await;
-    directory.remove().await;
-    models
-}
-
-pub fn alphaxiv_mcp_servers(
-) -> system::error::Result<Vec<agent_client_protocol::schema::v1::McpServer>> {
-    use agent_client_protocol::schema::v1::{McpServer, McpServerStdio};
-    Ok(vec![McpServer::Stdio(
-        McpServerStdio::new("alphaxiv", system::paths::spawnable_exe()?)
-            .args(vec!["alphaxiv-mcp".to_owned()]),
-    )])
 }

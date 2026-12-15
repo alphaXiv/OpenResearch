@@ -1,68 +1,15 @@
-use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use agent_client_protocol::{Agent, ConnectionTo, Responder, UntypedMessage};
+use agent_client_protocol::{Agent, ConnectionTo, UntypedMessage};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 
-use super::Definition;
+use super::session::{Event, SessionIo};
+use crate::acp::spec::Definition;
 use crate::api::{NativeConfiguration, SessionEvents};
 use system::error::{anyhow, bail, Result};
-
-pub enum Event {
-    Checkpoint,
-    Update(Value),
-    TerminalOutput { id: String, output: String },
-    Permission { id: String, request: Value },
-}
-
-pub(super) struct Permission {
-    pub(super) responder: Responder,
-    pub(super) options: Vec<String>,
-    pub(super) auto_option: Option<String>,
-}
-
-#[derive(Default)]
-pub(super) struct SessionIo {
-    pub(super) native_id: Mutex<Option<String>>,
-    pub(super) events: Mutex<Option<mpsc::UnboundedSender<Event>>>,
-    pub(super) replay: Mutex<Option<Vec<Event>>>,
-    pub(super) permissions: Mutex<HashMap<String, Permission>>,
-    pub(super) one_shot: std::sync::atomic::AtomicBool,
-}
-
-impl SessionIo {
-    pub(super) fn owns(&self, params: &Value) -> bool {
-        self.native_id
-            .lock()
-            .unwrap()
-            .as_deref()
-            .is_some_and(|id| params["sessionId"].as_str() == Some(id))
-    }
-
-    pub(super) fn emit(&self, event: Event) -> bool {
-        let events = self.events.lock().unwrap();
-        if let Some(sender) = events.as_ref() {
-            return sender.send(event).is_ok();
-        }
-        if matches!(event, Event::Update(_) | Event::TerminalOutput { .. }) {
-            if let Some(replay) = self.replay.lock().unwrap().as_mut() {
-                replay.push(event);
-            }
-        }
-        false
-    }
-
-    pub(super) fn cancel_permissions(&self) {
-        for (_, pending) in self.permissions.lock().unwrap().drain() {
-            let _ = pending
-                .responder
-                .respond(json!({"outcome": {"outcome": "cancelled"}}));
-        }
-    }
-}
 
 pub struct Client {
     pub(super) alphaxiv_signed_in: bool,

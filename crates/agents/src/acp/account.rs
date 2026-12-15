@@ -1,74 +1,377 @@
+use crate::acp::process::{
+    advertised_models, conclusive_launch_failure, current_model, discover_models, test_connection,
+};
+use crate::acp::spec::{executable_path, presets, Definition};
+use crate::detect::{detect_spawn_output_timed, HarnessAuthState};
+use crate::HarnessInfo;
 use serde_json::Value;
+use std::time::Duration;
 
-pub(super) fn current_model(configuration: &Value) -> Option<&str> {
-    configuration["configOptions"]
-        .as_array()
-        .and_then(|options| options.iter().find(|o| o["category"] == "model"))
-        .and_then(|o| o["currentValue"].as_str())
-        .or_else(|| configuration["models"]["currentModelId"].as_str())
-        .filter(|id| crate::concrete_model(id))
+mod config_auth;
+use config_auth::{Context, Status};
+
+static DISCOVERY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+fn detection(launch: &Definition) -> HarnessInfo {
+    let mut info = HarnessInfo::new(&launch.id, &launch.name);
+    info.bin_path =
+        executable_path(&launch.executable).map(|path| path.to_string_lossy().into_owned());
+    info.installed = info.bin_path.is_some();
+    info.managed = info
+        .bin_path
+        .as_deref()
+        .is_some_and(|bin| crate::managed::version_of(std::path::Path::new(bin)).is_some());
+    if let Some(preset) = presets().into_iter().find(|preset| {
+        preset.launch.id == launch.id
+            || (std::path::Path::new(&launch.executable)
+                .file_name()
+                .is_some_and(|name| name == preset.launch.executable.as_str())
+                && launch.arguments == preset.launch.arguments)
+    }) {
+        info.setup_url = Some(preset.setup_url);
+        info.needs_connection_adapter = preset.needs_connection_adapter;
+        info.logo = Some(preset.launch.executable.clone());
+        let native_installed = match preset.launch.executable.as_str() {
+            "pi-acp" => executable_path("pi").is_some(),
+            "zcode-acp-server" => {
+                executable_path("zcode").is_some()
+                    || system::config::home_dir()
+                        .is_some_and(|home| home.join("Applications/ZCode.app").is_dir())
+                    || std::path::Path::new("/Applications/ZCode.app").is_dir()
+                    || system::config::data_local_dir()
+                        .is_some_and(|home| home.join("Programs/ZCode/ZCode.exe").is_file())
+            }
+            _ => false,
+        };
+        info.adapter_missing = !info.installed && native_installed;
+        info.installed |= native_installed;
+    }
+    info
 }
 
-pub fn advertised_models(configuration: &Value) -> Vec<crate::ModelInfo> {
-    fn choices(options: &Value, models: &mut Vec<crate::ModelInfo>, current: Option<&str>) {
-        for option in options.as_array().into_iter().flatten() {
-            if option["options"].is_array() {
-                choices(&option["options"], models, current);
-            } else if let (Some(id), Some(name)) =
-                (option["value"].as_str(), option["name"].as_str())
-            {
-                if !crate::concrete_model(id) {
-                    continue;
-                }
-                let normalized = |name: &str| {
-                    name.chars()
-                        .filter(|c| !c.is_whitespace() && *c != '-' && *c != '_')
-                        .flat_map(char::to_lowercase)
-                        .collect::<String>()
-                };
-                if let Some(model) = models.iter_mut().find(|model| {
-                    normalized(model.display_name.as_deref().unwrap_or(&model.id))
-                        == normalized(name)
-                }) {
-                    if Some(id) == current {
-                        model.id = id.to_string();
+pub(super) async fn detect(launch: &Definition, snapshot: bool) -> Option<HarnessInfo> {
+    if snapshot {
+        return Some(detection(launch));
+    }
+    crate::managed::select(&launch.id).await;
+    let mut info = detection(launch);
+    if info.adapter_missing {
+        detect_auth(launch, &mut info).await;
+        return Some(info);
+    }
+    if !info.installed && info.setup_url.is_some() {
+        return Some(info);
+    }
+    let _discovery = DISCOVERY_SLOTS.acquire().await.ok()?;
+    match test_connection(launch).await {
+        Ok(connection) => {
+            info.installed = true;
+            info.agent_ready = true;
+            info.version = info
+                .bin_path
+                .as_deref()
+                .and_then(|bin| crate::managed::version_of(std::path::Path::new(bin)))
+                .map(|version| version.to_string())
+                .or_else(|| connection.agent_info["version"].as_str().map(str::to_owned));
+            detect_auth(launch, &mut info).await;
+            match discover_models(launch).await {
+                Ok(configuration) => {
+                    info.configured_model = current_model(&configuration).map(str::to_owned);
+                    let models = advertised_models(&configuration);
+                    if !models.is_empty() {
+                        info.models = models;
                     }
-                    continue;
                 }
-                models.push(
-                    crate::ModelInfo::new(id)
-                        .with_label(Some(name), option["description"].as_str()),
-                );
+                Err(error) if is_acp_auth_required(&error) => {
+                    info.agent_ready = false;
+                    info.auth_state = HarnessAuthState::NeedsLogin;
+                    info.agent_note = Some(error.to_string());
+                }
+                Err(error) => {
+                    info.models_failed = true;
+                    if info.agent_ready {
+                        info.agent_note = Some(format!("Could not load agent models: {error}"));
+                    }
+                }
             }
         }
+        Err(error) => {
+            if is_acp_auth_required(&error) {
+                info.auth_state = HarnessAuthState::NeedsLogin;
+            } else if conclusive_launch_failure(&error) {
+                info.install_broken = true;
+            }
+            info.agent_note = Some(error.to_string());
+        }
     }
-    if let Some(options) = configuration["configOptions"].as_array() {
-        let mut models = Vec::new();
-        for option in options
+    Some(info)
+}
+
+async fn detect_auth(definition: &Definition, info: &mut HarnessInfo) {
+    let logo = info.logo.clone().unwrap_or_default();
+    let context = Context::current();
+    let custom_arguments = logo != "dsh"
+        && presets()
             .iter()
-            .filter(|option| option["category"] == "model" && option["type"] == "select")
-        {
-            choices(
-                &option["options"],
-                &mut models,
-                current_model(configuration),
-            );
-        }
-        return models;
-    }
-    configuration["models"]["availableModels"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|model| {
-            let id = model["modelId"].as_str()?;
-            if !crate::concrete_model(id) {
-                return None;
+            .find(|preset| preset.launch.executable == logo)
+            .is_some_and(|preset| preset.launch.arguments != definition.arguments);
+    let status = if custom_arguments {
+        Status::Unknown
+    } else {
+        match logo.as_str() {
+            "dsh" => deepseek(definition).await,
+            "devin" => native_output(&definition.executable, &["auth", "status"])
+                .await
+                .map(|output| devin_status(&output.stdout))
+                .unwrap_or(Status::Unknown),
+            "kimi" => {
+                let status = config_auth::kimi(&context);
+                if status == Status::Keyring {
+                    kimi_keyring(definition, &context).await
+                } else {
+                    status
+                }
             }
-            Some(
-                crate::ModelInfo::new(id)
-                    .with_label(model["name"].as_str(), model["description"].as_str()),
-            )
+            "mcode" => {
+                match native_output(&definition.executable, &["provider", "list", "--json"])
+                    .await
+                    .and_then(|bytes| serde_json::from_slice::<Value>(&bytes.stdout).ok())
+                {
+                    Some(snapshot) => minimax_status(&snapshot, &context),
+                    None => Status::Unknown,
+                }
+            }
+            "pi-acp" => native_output("pi", &["--list-models"])
+                .await
+                .map(|output| {
+                    pi_status(if output.stdout.is_empty() {
+                        &output.stderr
+                    } else {
+                        &output.stdout
+                    })
+                })
+                .unwrap_or(Status::Unknown),
+            "zcode-acp-server" => {
+                if executable_path(&definition.executable).is_some() {
+                    zcode(definition).await
+                } else {
+                    config_auth::zcode(&context)
+                }
+            }
+            "grok" => config_auth::grok(&context),
+            _ => Status::Unknown,
+        }
+    };
+    if logo == "dsh" && matches!(status, Status::Configured | Status::Missing) {
+        info.auth_env_key = Some("DEEPSEEK_API_KEY");
+    }
+    let setup = match logo.as_str() {
+        "dsh" => "Configure the selected provider in DeepSeek Harness's Models settings. The default ACP provider needs DEEPSEEK_API_KEY.",
+        "devin" => "Run `devin auth login`, then re-check.",
+        "kimi" => "Run `kimi login`, or configure the selected provider's API key, then re-check.",
+        "mcode" => "Run `mcode login --region global`, or configure a provider with `mcode provider`, then re-check.",
+        "pi-acp" => "Run `pi` and use `/login`, or configure a provider API key or local model, then re-check.",
+        "zcode-acp-server" => "Connect an account or model provider in ZCode's model settings, then re-check.",
+        "grok" => "Run `grok login`, or configure XAI_API_KEY if your provider allows it, then re-check.",
+        _ => "Use the agent's own setup instructions, then re-check.",
+    };
+    match status {
+        Status::Configured => {
+            info.auth_state = HarnessAuthState::Ready;
+            info.agent_note = None;
+        }
+        Status::Missing | Status::Expired | Status::Blocked => {
+            info.agent_ready = false;
+            info.auth_state = HarnessAuthState::NeedsLogin;
+            let reason = match status {
+                Status::Expired => "Saved login has expired.",
+                Status::Blocked => "The configured provider reports unavailable model access.",
+                _ => "Authentication or model setup needed.",
+            };
+            info.agent_note = Some(format!("{reason} {setup}"));
+        }
+        Status::Unknown | Status::Keyring => {
+            info.auth_check_failed = true;
+            info.auth_state = HarnessAuthState::Unknown;
+            info.agent_note = Some(format!("Authentication could not be verified. {setup}"));
+        }
+    }
+}
+
+async fn native_output(executable: &str, args: &[&str]) -> Option<std::process::Output> {
+    let mut command = crate::managed::command(&executable_path(executable)?);
+    command.args(args).stdin(std::process::Stdio::null());
+    command.env("NO_COLOR", "1");
+    let output = detect_spawn_output_timed(command, Duration::from_secs(20))
+        .await?
+        .ok()?;
+    output.status.success().then_some(output)
+}
+
+async fn deepseek(definition: &Definition) -> Status {
+    let Some(node) = crate::managed::node().or_else(|| executable_path("node")) else {
+        return Status::Unknown;
+    };
+    let Some(executable) = executable_path(&definition.executable) else {
+        return Status::Unknown;
+    };
+    let mut command = system::process::tokio_command(node);
+    command.args(["-e", include_str!("account/deepseek-auth.cjs")]);
+    command
+        .arg(&executable)
+        .arg(serde_json::to_string(&definition.arguments).unwrap_or_default());
+    command.stdin(std::process::Stdio::null());
+    crate::prepare_env(&mut command);
+    crate::managed::environment(&mut command, &executable);
+    match detect_spawn_output_timed(command, Duration::from_secs(15)).await {
+        Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
+            b"configured" => Status::Configured,
+            b"missing" => Status::Missing,
+            _ => Status::Unknown,
+        },
+        _ => Status::Unknown,
+    }
+}
+
+async fn zcode(definition: &Definition) -> Status {
+    let Some(node) = crate::managed::node().or_else(|| executable_path("node")) else {
+        return Status::Unknown;
+    };
+    let Some(executable) = executable_path(&definition.executable) else {
+        return Status::Unknown;
+    };
+    let mut command = system::process::tokio_command(node);
+    let script = format!(
+        "{{ {} }}\n{}",
+        include_str!("process/zcode-runtime.cjs"),
+        include_str!("account/zcode-auth.cjs")
+    );
+    command.args(["-e", &script]).arg(&executable);
+    command.stdin(std::process::Stdio::null());
+    crate::prepare_env(&mut command);
+    crate::managed::environment(&mut command, &executable);
+    match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
+        Some(Ok(output)) if output.status.success() => match output.stdout.as_slice() {
+            b"configured" => Status::Configured,
+            b"missing" => Status::Missing,
+            b"blocked" => Status::Blocked,
+            b"expired" => Status::Expired,
+            _ => Status::Unknown,
+        },
+        _ => Status::Unknown,
+    }
+}
+
+async fn kimi_keyring(definition: &Definition, context: &Context) -> Status {
+    let Some(key) = config_auth::kimi_keyring_key(context) else {
+        return Status::Unknown;
+    };
+    let interpreter = executable_path(&definition.executable)
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .and_then(|script| {
+            script
+                .lines()
+                .next()
+                .and_then(|line| line.strip_prefix("#!"))
+                .map(str::to_owned)
         })
-        .collect()
+        .filter(|path| !path.contains(' ') && path.contains("python"))
+        .map(std::path::PathBuf::from)
+        .or_else(|| executable_path("python3"));
+    let Some(interpreter) = interpreter else {
+        return Status::Unknown;
+    };
+    let mut command = system::process::tokio_command(interpreter);
+    command.args(["-c", "import json,keyring,sys; from kimi_cli.auth.oauth import KEYRING_SERVICE; raw=keyring.get_password(KEYRING_SERVICE,sys.argv[1]); print(json.dumps(json.loads(raw) if raw else {}))"]);
+    command.arg(key).stdin(std::process::Stdio::null());
+    crate::prepare_env(&mut command);
+    match detect_spawn_output_timed(command, Duration::from_secs(10)).await {
+        Some(Ok(output)) if output.status.success() => serde_json::from_slice(&output.stdout)
+            .map(|token| config_auth::oauth_status(&token))
+            .unwrap_or(Status::Unknown),
+        _ => Status::Unknown,
+    }
+}
+
+fn devin_status(output: &[u8]) -> Status {
+    let output = String::from_utf8_lossy(output);
+    if output.lines().any(|line| line.trim() == "Not logged in.") {
+        Status::Missing
+    } else if output.lines().any(|line| {
+        line.trim() == "Logged in."
+            || line.trim() == "Logged in (via Devin)."
+            || line.trim().starts_with("Logged in as ")
+    }) {
+        Status::Configured
+    } else {
+        Status::Unknown
+    }
+}
+
+fn pi_status(output: &[u8]) -> Status {
+    let output = String::from_utf8_lossy(output);
+    if output
+        .lines()
+        .any(|line| line.starts_with("No models available."))
+    {
+        return Status::Missing;
+    }
+    let mut lines = output.lines();
+    if lines.any(|line| {
+        line.split_whitespace().collect::<Vec<_>>()
+            == [
+                "provider", "model", "context", "max-out", "thinking", "images",
+            ]
+    }) && lines.any(|line| line.split_whitespace().count() == 6)
+    {
+        Status::Configured
+    } else {
+        Status::Unknown
+    }
+}
+
+fn minimax_status(snapshot: &Value, context: &Context) -> Status {
+    let Some(providers) = snapshot["providers"].as_array() else {
+        return Status::Unknown;
+    };
+    let Some(provider) = providers
+        .iter()
+        .find(|p| {
+            p["active"] == true && matches!(p["kind"].as_str(), Some("custom" | "codex-oauth"))
+        })
+        .or_else(|| providers.iter().find(|p| p["active"] == true))
+    else {
+        return Status::Missing;
+    };
+    if provider["enabled"] == false {
+        return Status::Blocked;
+    }
+    if matches!(
+        provider["status"]["lastErrorCode"].as_str(),
+        Some("unauthorized" | "invalid_api_key" | "insufficient_quota")
+    ) {
+        return Status::Blocked;
+    }
+    match provider["kind"].as_str() {
+        Some("minimax-oauth") => config_auth::minimax_login(context),
+        Some("codex-oauth") => match provider["status"]["state"].as_str() {
+            Some("connected") => Status::Configured,
+            Some("disconnected" | "failed") => Status::Missing,
+            _ => Status::Unknown,
+        },
+        Some("custom" | "minimax-api-key") => match provider["hasApiKey"].as_bool() {
+            Some(true) => Status::Configured,
+            Some(false) => Status::Missing,
+            None => Status::Unknown,
+        },
+        _ => Status::Unknown,
+    }
+}
+
+fn is_acp_auth_required(error: &system::error::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<agent_client_protocol::Error>()
+            .is_some_and(|error| error.code == agent_client_protocol::ErrorCode::AuthRequired)
+    })
 }

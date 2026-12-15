@@ -1,13 +1,11 @@
 use serde_json::Value;
 
-use super::Turn;
-use crate::acp::runtime::host::Client;
-use crate::options::OptionChoice;
-use crate::HarnessOptions;
+use super::state::Turn;
+use crate::acp::process::host::Client;
 use system::error::Result;
 
 pub(super) fn approve_permissions(ctx: &mut Turn<'_>, client: &Client) -> Result<Vec<String>> {
-    if ctx.harness.antigravity || !client.awaiting_permission() {
+    if ctx.harness.is_some() || !client.awaiting_permission() {
         return Ok(Vec::new());
     }
     if ctx.events.permission_id()?.as_deref() != Some("auto-approve") {
@@ -39,19 +37,4 @@ pub(super) fn permission_input(tool: &Value) -> Option<Value> {
             .ok()
             .filter(Value::is_object)
     })
-}
-
-pub fn approval_options() -> HarnessOptions {
-    HarnessOptions {
-        permission_modes: vec![
-            OptionChoice::described("ask", "Ask", "Ask before actions that need approval"),
-            OptionChoice::described(
-                "auto-approve",
-                "Full access",
-                "Approve each request without asking, except ones that can only be allowed permanently",
-            ),
-        ],
-        default_permission_mode: Some("ask".into()),
-        ..HarnessOptions::none()
-    }
 }

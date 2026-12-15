@@ -1,51 +1,31 @@
 mod account;
-mod cards;
-mod config;
-mod events;
+mod spec;
 mod turn;
-mod usage;
 
-use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use super::acp::{Dialect, Turn};
 use super::detect::HarnessInfo;
 use super::options::{HarnessOptions, OptionChoice, PlanActivation};
 use super::{
     Adoption, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction, TurnFailure,
     TurnOutcome, TurnResult,
 };
-use crate::acp::runtime::host::host;
+use crate::acp::process::host::host;
+use crate::acp::spec::SESSION_SKILLS_DIR;
 use crate::api::{
-    Agent, AgentCaps, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome,
-    PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
+    Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
+    SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
-use cards::permission_choice;
-pub(crate) use cards::{question_parts, question_shown_before};
-pub use config::{agy_candidates, approvals_path, find_agy, log_path, stop_error_path};
-pub use events::{normalize_tool, without_hook_notice};
+pub use spec::{agy_candidates, approvals_path, stop_error_path};
+use spec::{log_path, SPEC};
 use system::error::{anyhow, Result};
-use turn::{compact, run_turn};
-pub use usage::invocation_sample_id;
+use turn::{compact, permission_choice, run_turn, Turn, DIALECT};
+pub use turn::{invocation_sample_id, normalize_tool, without_hook_notice};
 
 pub struct Antigravity;
-
-static SPEC: AgentSpec = AgentSpec {
-    id: Cow::Borrowed("antigravity"),
-    name: Cow::Borrowed("Google Antigravity"),
-    caps: AgentCaps {
-        steering: true,
-        resume: true,
-        compaction: true,
-        one_shot_without_tools: false,
-        requires_model: false,
-        forks_at_message: false,
-        fresh_branches: false,
-    },
-};
 
 #[async_trait]
 impl Agent for Antigravity {
@@ -68,7 +48,7 @@ impl Agent for Antigravity {
             input,
             sink,
             steering,
-            harness: Dialect { antigravity: true },
+            harness: Some(&DIALECT),
         };
         let mut prompted = false;
         match run_turn(&mut ctx, &mut prompted).await {
@@ -132,7 +112,8 @@ impl Agent for Antigravity {
     }
 
     async fn adopt(&self, adoption: Adoption, events: Arc<dyn SessionEvents>) -> Result<()> {
-        host().adopt(adoption, events).await
+        let log = log_path(&adoption.session_id);
+        host().adopt(adoption, events, Some(&log)).await
     }
 
     async fn compact(
@@ -237,6 +218,6 @@ impl Harness for Antigravity {
     }
 
     fn session_skills_dir(&self) -> Option<&'static str> {
-        Some(super::acp::SESSION_SKILLS_DIR)
+        Some(SESSION_SKILLS_DIR)
     }
 }

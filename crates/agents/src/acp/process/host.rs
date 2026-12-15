@@ -3,10 +3,11 @@ use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Instant;
 
-pub use super::client::{Client, Event, Stop};
-pub use super::launch::LaunchError;
+pub use super::client::{Client, Stop};
 use super::launch::{connect, spawn, stderr_path, StderrLog};
-use super::Definition;
+use super::one_shot::stop_one_shots;
+pub use super::session::Event;
+use crate::acp::spec::Definition;
 use crate::api::{InterruptOutcome, SessionEvents};
 use system::error::{anyhow, bail, Result};
 
@@ -31,6 +32,7 @@ impl Host {
         definition: &Definition,
         cwd: &Path,
         events: &Arc<dyn SessionEvents>,
+        log: Option<&Path>,
     ) -> Result<Arc<Client>> {
         self.start_reaper();
         let id = definition.id.clone();
@@ -59,7 +61,7 @@ impl Host {
         if let Some(client) = saved.take() {
             client.shutdown().await;
         }
-        let client = spawn(definition, cwd, session_id, events.clone(), skills).await?;
+        let client = spawn(definition, cwd, session_id, events.clone(), skills, log).await?;
         *client.idle_since.lock().unwrap() = None;
         *saved = Some(client.clone());
         Ok(client)
@@ -69,6 +71,7 @@ impl Host {
         self: &Arc<Self>,
         adoption: crate::Adoption,
         events: Arc<dyn SessionEvents>,
+        log: Option<&Path>,
     ) -> Result<()> {
         if !adoption.state["initialized"].is_object() {
             bail!(
@@ -94,7 +97,7 @@ impl Host {
             kept,
             owner,
             Some(offset),
-            StderrLog::at(stderr_path(&definition, &adoption.session_id), false),
+            StderrLog::at(stderr_path(&adoption.session_id, log), false),
         )
         .await?;
         for (keep_id, command_id, state) in adoption.commands {
@@ -186,7 +189,7 @@ impl Host {
                 client.shutdown().await;
             }
         }
-        super::stop_one_shots().await;
+        stop_one_shots().await;
     }
 
     fn start_reaper(self: &Arc<Self>) {
