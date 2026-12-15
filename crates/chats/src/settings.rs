@@ -139,16 +139,16 @@ impl ChatHost {
     ) {
         let host = self.clone();
         tokio::spawn(async move {
-            let Some(harness) = agents::chat_harness(&harness_id) else {
+            let Some(agent) = agents::get(&harness_id) else {
                 return;
             };
-            let Some(title) = harness
-                .generate_name(
-                    &agents::title::title_prompt(&first_message),
-                    model.as_deref(),
-                    profile.as_deref(),
-                )
-                .await
+            let Some(title) = agents::generate_name(
+                agent.as_ref(),
+                &agents::title::title_prompt(&first_message),
+                model.as_deref(),
+                profile.as_deref(),
+            )
+            .await
             else {
                 return;
             };
@@ -172,13 +172,17 @@ impl ChatHost {
             else {
                 return;
             };
-            let Some(harness) = agents::chat_harness(&harness_id) else {
+            let Some(agent) = agents::get(&harness_id) else {
                 return;
             };
             let prompt = agents::title::project_name_prompt(&conversation);
-            let Some(name) = harness
-                .generate_name(&prompt, model.as_deref(), profile.as_deref())
-                .await
+            let Some(name) = agents::generate_name(
+                agent.as_ref(),
+                &prompt,
+                model.as_deref(),
+                profile.as_deref(),
+            )
+            .await
             else {
                 return;
             };

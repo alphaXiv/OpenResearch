@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use serde_json::Value;
 
 use super::{
-    CompactOutcome, Harness, HarnessInfo, HarnessOptions, OneShot, OneShotReply, ResumeAction,
-    TurnFailure, TurnOutcome, TurnResult,
+    CompactOutcome, HarnessInfo, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
+    TurnResult,
 };
 use crate::api::{
     Agent, AgentCaps, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome,
@@ -49,10 +49,14 @@ impl Acp {
                 resume: true,
                 compaction: false,
                 one_shot_without_tools: false,
+                one_shot_honours_model: true,
                 requires_model: false,
                 forks_at_message: false,
                 fresh_branches: true,
             },
+            options: approval_options,
+            session_skills_dir: SESSION_SKILLS_DIR,
+            skill_shim: None,
         };
         Self { launch, spec }
     }
@@ -171,38 +175,5 @@ impl Agent for Acp {
         value: &str,
     ) -> Result<()> {
         configure(&self.launch, session, tools, option_id, value).await
-    }
-}
-
-#[async_trait]
-impl Harness for Acp {
-    fn id(&self) -> &str {
-        &self.launch.id
-    }
-    fn name(&self) -> &str {
-        &self.launch.name
-    }
-    fn supports_chat(&self) -> bool {
-        true
-    }
-
-    fn agent(&self) -> Option<&dyn Agent> {
-        Some(self)
-    }
-
-    fn options(&self) -> HarnessOptions {
-        approval_options()
-    }
-
-    fn session_skills_dir(&self) -> Option<&'static str> {
-        Some(SESSION_SKILLS_DIR)
-    }
-
-    fn supports_resume(&self) -> bool {
-        self.spec.caps.resume
-    }
-
-    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
-        Ok(Agent::one_shot(self, request, true).await?.text)
     }
 }

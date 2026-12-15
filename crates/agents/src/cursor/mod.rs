@@ -8,10 +8,9 @@ use std::path::PathBuf;
 use async_trait::async_trait;
 
 use super::detect::HarnessInfo;
-use super::options::{HarnessOptions, OptionChoice, PlanActivation};
 use super::{
-    Adoption, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction, TurnFailure,
-    TurnOutcome, TurnResult,
+    Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
+    TurnResult,
 };
 use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
@@ -21,8 +20,8 @@ use crate::kit::Turn;
 use crate::native_store::{self, NativeStore};
 pub use account::CursorStatusError;
 use process::cursor_one_shot;
+use spec::SPEC;
 pub use spec::{cursor_candidates, find_cursor};
-use spec::{SESSION_SKILLS_DIR, SPEC};
 use std::sync::Arc;
 use system::error::{anyhow, Result};
 use turn::run_turn;
@@ -36,7 +35,7 @@ impl Agent for Cursor {
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
-        account::detect_at(HarnessInfo::new(self.id(), self.name()), input.snapshot).await
+        account::detect_at(HarnessInfo::new(&*SPEC.id, &*SPEC.name), input.snapshot).await
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -117,53 +116,6 @@ impl Agent for Cursor {
     async fn end_session(&self, _session_id: &str, _why: EndReason) {}
 
     async fn shutdown(&self) {}
-}
-
-#[async_trait]
-impl Harness for Cursor {
-    fn id(&self) -> &'static str {
-        &SPEC.id
-    }
-
-    fn name(&self) -> &'static str {
-        &SPEC.name
-    }
-
-    fn supports_chat(&self) -> bool {
-        true
-    }
-
-    fn agent(&self) -> Option<&dyn Agent> {
-        Some(self)
-    }
-
-    fn supports_resume(&self) -> bool {
-        SPEC.caps.resume
-    }
-
-    fn supports_compaction(&self) -> bool {
-        SPEC.caps.compaction
-    }
-
-    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
-        Ok(Agent::one_shot(self, request, true).await?.text)
-    }
-
-    fn options(&self) -> HarnessOptions {
-        HarnessOptions::none().with_permission_choices(
-            vec![
-                OptionChoice::described("ask", "Ask", "Answer questions without changing files"),
-                OptionChoice::described("auto", "Auto", "Allow commands unless explicitly denied"),
-                OptionChoice::described(
-                    "full-access",
-                    "Full access",
-                    "Allow commands and disable the sandbox",
-                ),
-            ],
-            "auto",
-            PlanActivation::Command,
-        )
-    }
 
     fn config_home(&self) -> Option<PathBuf> {
         Some(native_store::cursor_home(NativeStore::Legacy))
@@ -171,13 +123,5 @@ impl Harness for Cursor {
 
     fn native_skill_roots(&self) -> Vec<PathBuf> {
         vec![native_store::cursor_skills_dir()]
-    }
-
-    fn skill_shim(&self) -> Option<&'static str> {
-        Some(super::CLAUDE_SKILL)
-    }
-
-    fn session_skills_dir(&self) -> Option<&'static str> {
-        Some(SESSION_SKILLS_DIR)
     }
 }

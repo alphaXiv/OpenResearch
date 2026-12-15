@@ -32,10 +32,7 @@ impl Turns {
         let Some(session) = Store::open()?.get_chat_session(session_id)? else {
             return Ok(());
         };
-        if let Some(agent) = agents::chat_harness(&session.harness)
-            .as_deref()
-            .and_then(|harness| harness.agent())
-        {
+        if let Some(agent) = agents::get(&session.harness) {
             agent
                 .interrupt(session_id, session.native_session_id.as_deref(), &[])
                 .await;
@@ -147,7 +144,6 @@ impl Turns {
                 if let Ok(store) = Store::open() {
                     if let Ok(Some(session)) = store.get_chat_session(&session_id) {
                         if let Some(harness) = sink::session_harness(&session.harness, &session_id)
-                            .filter(|harness| harness.agent().is_some())
                         {
                             let steers: Vec<String> = host
                                 .observer()
@@ -155,14 +151,13 @@ impl Turns {
                                 .into_iter()
                                 .map(|steer| steer.id)
                                 .collect();
-                            let outcome = sink::interrupt(
-                                harness.as_ref(),
-                                &session_id,
-                                session.native_session_id.as_deref(),
-                                &steers,
-                            )
-                            .await
-                            .unwrap_or_default();
+                            let outcome = harness
+                                .interrupt(
+                                    &session_id,
+                                    session.native_session_id.as_deref(),
+                                    &steers,
+                                )
+                                .await;
                             let pending: Vec<SteerMessage> =
                                 host.observer().pending_steers(&session_id);
                             read_steers = pending

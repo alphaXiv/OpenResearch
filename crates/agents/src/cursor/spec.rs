@@ -5,6 +5,7 @@ use tokio::process::Command;
 
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
+use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
 use system::shell_env::installs;
 
 pub(super) static SPEC: AgentSpec = AgentSpec {
@@ -15,10 +16,14 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         resume: true,
         compaction: true,
         one_shot_without_tools: false,
+        one_shot_honours_model: true,
         forks_at_message: false,
         fresh_branches: false,
         requires_model: false,
     },
+    options,
+    session_skills_dir: SESSION_SKILLS_DIR,
+    skill_shim: Some(crate::CLAUDE_SKILL),
 };
 
 pub(super) const SESSION_SKILLS_DIR: &str = ".cursor/skills";
@@ -157,4 +162,20 @@ pub(super) fn cursor_configured_model(config: &Value) -> Option<String> {
                 .filter(|model| crate::concrete_model(model))
         })
         .map(str::to_owned)
+}
+
+fn options() -> HarnessOptions {
+    HarnessOptions::none().with_permission_choices(
+        vec![
+            OptionChoice::described("ask", "Ask", "Answer questions without changing files"),
+            OptionChoice::described("auto", "Auto", "Allow commands unless explicitly denied"),
+            OptionChoice::described(
+                "full-access",
+                "Full access",
+                "Allow commands and disable the sandbox",
+            ),
+        ],
+        "auto",
+        PlanActivation::Command,
+    )
 }

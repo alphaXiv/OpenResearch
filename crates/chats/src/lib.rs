@@ -207,7 +207,7 @@ pub fn session_json_with(
         .map(|(_, configuration)| configuration);
     let native_options = native
         .filter(|_| !pending_handoff)
-        .and_then(|(harness, configuration)| harness.agent()?.native_options(configuration));
+        .and_then(|(agent, configuration)| agent.native_options(configuration));
     let context_usage = s.context_usage_json.clone();
     let native_model = native_options
         .as_ref()
@@ -246,8 +246,8 @@ pub fn session_json_with(
         pending_project,
         harness: s.harness.as_str().into(),
         profile: s.profile_id.clone(),
-        harness_name: native.map(|(harness, _)| harness.name().to_owned()),
-        harness_options: native.map(|(harness, _)| harness.options()),
+        harness_name: native.map(|(agent, _)| agent.spec().name.to_string()),
+        harness_options: native.map(|(agent, _)| (agent.spec().options)()),
         native_configuration: native_configuration.cloned(),
         native_models,
         title: s.title.clone(),
@@ -278,7 +278,7 @@ pub fn session_json_with(
 fn native_harness(
     store: &Store,
     session: &StoredChatSession,
-) -> Result<Option<(Box<dyn agents::Harness>, Value)>> {
+) -> Result<Option<(Box<dyn agents::api::Agent>, Value)>> {
     let Some(state) = store
         .acp_session_state(&session.id)?
         .filter(|state| state.launch.id == session.harness)
@@ -863,16 +863,13 @@ impl ChatHost {
     pub async fn stop_background(self: &Arc<Self>, chat_id: &str, task_id: &str) -> Result<bool> {
         let store = Store::open()?;
         if store.delegation(task_id)?.parent.as_deref() != Some(chat_id) {
-            let Some(harness) = store
+            let Some(agent) = store
                 .get_chat_session(chat_id)?
-                .and_then(|session| agents::chat_harness(&session.harness))
+                .and_then(|session| agents::get(&session.harness))
             else {
                 return Ok(false);
             };
-            return match harness.agent() {
-                Some(agent) => agent.stop_background(chat_id, task_id).await,
-                None => Ok(false),
-            };
+            return agent.stop_background(chat_id, task_id).await;
         }
         let interrupted = self.turns.interrupt_and_hold(task_id).await?;
         if interrupted {
@@ -1934,9 +1931,7 @@ impl ChatHost {
         {
             let payload = self.harnesses.lock().unwrap().clone();
             let native = native_harness(&store, &session)?
-                .and_then(|(harness, configuration)| {
-                    harness.agent()?.native_options(&configuration)?.model
-                })
+                .and_then(|(agent, configuration)| agent.native_options(&configuration)?.model)
                 .filter(|model| agents::concrete_model(model));
             let recovered = match (payload.as_ref(), session.native_session_id.as_deref()) {
                 (Some(payload), Some(id)) if native.is_none() => {
@@ -2358,10 +2353,8 @@ impl ChatHost {
             .get_chat_session(&req.session_id)?
             .ok_or_else(|| anyhow!("chat session not found"))?;
         let Some(prompt) = unresolved_prompt(&req.session_id, &req.prompt_id)? else {
-            if let Some(harness) = sink::session_harness(&session.harness, &session.id) {
-                if let Some(agent) = harness.agent() {
-                    agent.missing_prompt()?;
-                }
+            if let Some(agent) = sink::session_harness(&session.harness, &session.id) {
+                agent.missing_prompt()?;
             }
             return Ok(());
         };

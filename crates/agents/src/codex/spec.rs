@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::{bin_version, parse_version, resolve_symlinks};
+use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -18,10 +19,14 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         resume: true,
         compaction: true,
         one_shot_without_tools: true,
+        one_shot_honours_model: true,
         forks_at_message: false,
         requires_model: false,
         fresh_branches: false,
     },
+    options,
+    session_skills_dir: SESSION_SKILLS_DIR,
+    skill_shim: Some(crate::CLAUDE_SKILL),
 };
 
 pub(super) const CODEX_REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
@@ -176,4 +181,30 @@ pub(super) async fn app_server_supported() -> bool {
         SUPPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     supported
+}
+
+fn options() -> HarnessOptions {
+    HarnessOptions::none()
+        .with_permission_choices(
+            vec![
+                OptionChoice::described(
+                    "ask",
+                    "Ask for approval",
+                    "Ask before commands that need elevated access",
+                ),
+                OptionChoice::described(
+                    "approve-for-me",
+                    "Approve for me",
+                    "Codex reviews approval requests automatically",
+                ),
+                OptionChoice::described(
+                    "full-access",
+                    "Full access",
+                    "Run without sandbox or approval prompts",
+                ),
+            ],
+            "approve-for-me",
+            PlanActivation::Command,
+        )
+        .with_reasoning_levels(&CODEX_REASONING_LEVELS)
 }

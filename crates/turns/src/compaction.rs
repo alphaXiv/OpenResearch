@@ -51,16 +51,19 @@ impl Turns {
         };
         let harness = sink::session_harness(&session.harness, session_id)
             .ok_or_else(|| anyhow!("unknown agent `{}`", session.harness))?;
-        if !harness.supports_compaction() {
-            return Err(anyhow!("Compaction is not supported by {}", harness.name()));
+        if !harness.spec().caps.compaction {
+            return Err(anyhow!(
+                "Compaction is not supported by {}",
+                harness.spec().name
+            ));
         }
-        sink::compact_ready(
-            harness.as_ref(),
-            session_id,
-            session.model.as_deref(),
-            session.native_session_id.as_deref(),
-        )
-        .await?;
+        harness
+            .compact_ready(
+                session_id,
+                session.model.as_deref(),
+                session.native_session_id.as_deref(),
+            )
+            .await?;
         let snapshot = self.observer().context_snapshot(session_id, "")?;
         if snapshot.trim().is_empty() {
             return Err(anyhow!("this chat has nothing to compact yet"));
@@ -340,7 +343,7 @@ impl Turns {
     ) -> String {
         let summarized = match sink::session_harness(&session.harness, &session.id) {
             Some(harness)
-                if !(harness.requires_model()
+                if !(harness.spec().caps.requires_model
                     && session
                         .model
                         .as_deref()
@@ -349,19 +352,21 @@ impl Turns {
                 let prompt = format!(
                     "Swarm title: {swarm_title}\nSwarm goal: {swarm_goal}\n\n<orx-transcript>\n{snapshot}\n</orx-transcript>"
                 );
-                harness
-                    .one_shot(agents::OneShot {
+                agents::one_shot(
+                    harness.as_ref(),
+                    agents::OneShot {
                         profile: session.profile_id.as_deref(),
                         system: DIRECTOR_COMPACT_SYSTEM_PROMPT,
                         prompt: &prompt,
                         quality: agents::OneShotQuality::Standard,
                         model: session.model.as_deref(),
                         timeout: COMPACT_SUMMARY_TIMEOUT,
-                    })
-                    .await
-                    .ok()
-                    .map(|text| text.trim().to_string())
-                    .filter(|text| !text.is_empty())
+                    },
+                )
+                .await
+                .ok()
+                .map(|text| text.trim().to_string())
+                .filter(|text| !text.is_empty())
             }
             _ => None,
         };
@@ -502,7 +507,7 @@ impl Turns {
             return None;
         }
         let supported = sink::session_harness(&session.harness, session_id)
-            .is_some_and(|harness| harness.supports_compaction());
+            .is_some_and(|harness| harness.spec().caps.compaction);
         let snapshot = self
             .observer()
             .context_snapshot(session_id, "")
@@ -638,10 +643,10 @@ impl Turns {
     pub async fn compaction_summary(
         &self,
         session: &StoredChatSession,
-        harness: &dyn agents::Harness,
+        harness: &dyn agents::api::Agent,
         snapshot: &str,
     ) -> Result<String> {
-        if harness.requires_model()
+        if harness.spec().caps.requires_model
             && session
                 .model
                 .as_deref()
@@ -649,23 +654,25 @@ impl Turns {
         {
             return Err(anyhow!(
                 "Select an {} model before compacting this chat",
-                harness.name()
+                harness.spec().name
             ));
         }
         let prompt = format!("<orx-transcript>\n{snapshot}\n</orx-transcript>");
-        let summary = harness
-            .one_shot(agents::OneShot {
+        let summary = agents::one_shot(
+            harness,
+            agents::OneShot {
                 profile: session.profile_id.as_deref(),
                 system: COMPACT_SYSTEM_PROMPT,
                 prompt: &prompt,
                 quality: agents::OneShotQuality::Standard,
                 model: session.model.as_deref(),
                 timeout: COMPACT_SUMMARY_TIMEOUT,
-            })
-            .await
-            .ok()
-            .filter(|summary| !summary.trim().is_empty())
-            .ok_or_else(|| anyhow!("{} could not summarize this chat", session.harness))?;
+            },
+        )
+        .await
+        .ok()
+        .filter(|summary| !summary.trim().is_empty())
+        .ok_or_else(|| anyhow!("{} could not summarize this chat", session.harness))?;
         Ok(format!(
             "<orx-compacted-context>\nThis chat was compacted. Use this summary of the conversation so far as prior context; do not repeat completed tool actions.\n\n{}\n</orx-compacted-context>",
             summary.trim()

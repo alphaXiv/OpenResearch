@@ -20,10 +20,14 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         resume: true,
         compaction: true,
         one_shot_without_tools: true,
+        one_shot_honours_model: false,
         forks_at_message: true,
         fresh_branches: false,
         requires_model: false,
     },
+    options,
+    session_skills_dir: SESSION_SKILLS_DIR,
+    skill_shim: Some(crate::CLAUDE_SKILL),
 };
 
 const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];

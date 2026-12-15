@@ -9,10 +9,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use super::detect::HarnessInfo;
-use super::options::HarnessOptions;
 use super::{
-    Adoption, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction, TurnFailure,
-    TurnOutcome, TurnResult,
+    Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
+    TurnResult,
 };
 use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
@@ -106,53 +105,6 @@ impl Agent for OpenCode {
     ) -> Result<()> {
         turn::compact_ready(session_id, model, native_session_id).await
     }
-}
-
-#[async_trait]
-impl Harness for OpenCode {
-    fn id(&self) -> &'static str {
-        &SPEC.id
-    }
-
-    fn name(&self) -> &'static str {
-        &SPEC.name
-    }
-
-    fn supports_chat(&self) -> bool {
-        true
-    }
-
-    fn agent(&self) -> Option<&dyn Agent> {
-        Some(self)
-    }
-
-    fn supports_compaction(&self) -> bool {
-        SPEC.caps.compaction
-    }
-
-    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
-        Ok(Agent::one_shot(self, request, false).await?.text)
-    }
-
-    fn runs_without_tools(&self) -> bool {
-        SPEC.caps.one_shot_without_tools
-    }
-
-    async fn one_shot_without_tools(&self, request: OneShot<'_>) -> Result<OneShotReply> {
-        Agent::one_shot(self, request, false).await
-    }
-
-    fn supports_resume(&self) -> bool {
-        SPEC.caps.resume
-    }
-
-    fn supports_steering(&self) -> bool {
-        SPEC.caps.steering
-    }
-
-    fn options(&self) -> HarnessOptions {
-        spec::options()
-    }
 
     fn config_home(&self) -> Option<PathBuf> {
         Some(spec::config_home())
@@ -160,13 +112,5 @@ impl Harness for OpenCode {
 
     fn native_skill_roots(&self) -> Vec<PathBuf> {
         vec![spec::native_skill_root()]
-    }
-
-    fn skill_shim(&self) -> Option<&'static str> {
-        Some(super::CLAUDE_SKILL)
-    }
-
-    fn session_skills_dir(&self) -> Option<&'static str> {
-        Some(spec::SESSION_SKILLS_DIR)
     }
 }

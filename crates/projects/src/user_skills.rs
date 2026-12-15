@@ -420,9 +420,6 @@ fn discover_mirrored() -> (Vec<Mirrored>, Vec<SkillDiscovery>) {
     let mut out = Vec::new();
     let mut reports = Vec::new();
     for harness in crate::hooks::hooks().skill_agents() {
-        if harness.session_skills_dir().is_none() {
-            continue;
-        }
         let roots = harness
             .native_skill_roots()
             .into_iter()
@@ -630,7 +627,7 @@ fn fingerprint_in(root: &Path, harness: &str, native_roots: &[PathBuf]) -> Optio
 pub fn list_project_skills(repo: &Path, harness: Option<&str>) -> Vec<UserSkill> {
     let Some(dir) = harness
         .and_then(|harness| crate::hooks::hooks().chat_skill_agent(harness))
-        .and_then(|agent| agent.session_skills_dir())
+        .map(|agent| agent.session_skills_dir())
     else {
         return Vec::new();
     };
@@ -746,7 +743,7 @@ pub fn content(name: &str, harness: Option<&str>, project_repo: Option<&Path>) -
     let (name, selection) = parse_selection(name)?;
     let project_file = harness
         .and_then(|harness| crate::hooks::hooks().chat_skill_agent(harness))
-        .and_then(|agent| agent.session_skills_dir())
+        .map(|agent| agent.session_skills_dir())
         .and_then(|dir| project_repo.map(|repo| repo.join(dir).join(name).join("SKILL.md")));
     content_selected_in(
         &root(),
@@ -976,7 +973,7 @@ pub fn instructions(
     let (skill_name, selection) = parse_selection(name)?;
     let skills_dir = harness
         .and_then(|harness| crate::hooks::hooks().chat_skill_agent(harness))
-        .and_then(|agent| agent.session_skills_dir());
+        .map(|agent| agent.session_skills_dir());
     let session_file = skills_dir.and_then(|dir| {
         worktree.map(|worktree| worktree.join(dir).join(skill_name).join("SKILL.md"))
     });

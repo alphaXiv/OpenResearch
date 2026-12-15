@@ -9,11 +9,10 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use super::detect::HarnessInfo;
-use super::options::{HarnessOptions, PermissionMode};
+use super::options::PermissionMode;
 use super::Adoption;
 use super::{
-    CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
-    TurnResult,
+    CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome, TurnResult,
 };
 use crate::api::{
     Agent, AgentSpec, BackgroundTasks, CompactInput, DetectInput, EndReason, HeldReply, HostEvents,
@@ -31,12 +30,12 @@ pub use process::auth::{
 pub use process::host::{host, AuthSnapshot};
 pub(crate) use spec::claude_candidates;
 pub(super) use spec::CLAUDE_CREDENTIAL_VARS;
+use spec::SPEC;
 pub use spec::{
     check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
     write_mcp_config, FullAccess, RootBypassUnconfirmed,
 };
 pub use spec::{find_claude, profile_args, CLAUDE_ENTRYPOINT};
-use spec::{SESSION_SKILLS_DIR, SPEC};
 use system::error::Result;
 pub use turn::cards::{
     question_prompt, should_synthesize_plan, synthesize_resume, SKIPPED_QUESTION_MESSAGE,
@@ -51,7 +50,7 @@ impl Agent for ClaudeCode {
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
-        account::detect_at(HarnessInfo::new(self.id(), self.name()), input.snapshot).await
+        account::detect_at(HarnessInfo::new(&*SPEC.id, &*SPEC.name), input.snapshot).await
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
@@ -142,57 +141,6 @@ impl Agent for ClaudeCode {
     async fn interrupt_background(&self, session_id: &str) -> bool {
         host().interrupt_background(session_id).await
     }
-}
-
-#[async_trait]
-impl Harness for ClaudeCode {
-    fn id(&self) -> &'static str {
-        &SPEC.id
-    }
-
-    fn name(&self) -> &'static str {
-        &SPEC.name
-    }
-
-    fn supports_chat(&self) -> bool {
-        true
-    }
-
-    fn agent(&self) -> Option<&dyn Agent> {
-        Some(self)
-    }
-
-    fn supports_compaction(&self) -> bool {
-        SPEC.caps.compaction
-    }
-
-    fn supports_resume(&self) -> bool {
-        SPEC.caps.resume
-    }
-
-    fn supports_steering(&self) -> bool {
-        SPEC.caps.steering
-    }
-
-    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
-        Ok(Agent::one_shot(self, request, true).await?.text)
-    }
-
-    fn one_shot_honours_model(&self) -> bool {
-        false
-    }
-
-    fn runs_without_tools(&self) -> bool {
-        SPEC.caps.one_shot_without_tools
-    }
-
-    async fn one_shot_without_tools(&self, request: OneShot<'_>) -> Result<OneShotReply> {
-        Agent::one_shot(self, request, false).await
-    }
-
-    fn options(&self) -> HarnessOptions {
-        spec::options()
-    }
 
     fn config_home(&self) -> Option<PathBuf> {
         Some(native_store::claude_home(NativeStore::Legacy))
@@ -202,14 +150,6 @@ impl Harness for ClaudeCode {
         self.config_home()
             .map(|home| vec![home.join("skills")])
             .unwrap_or_default()
-    }
-
-    fn skill_shim(&self) -> Option<&'static str> {
-        Some(super::CLAUDE_SKILL)
-    }
-
-    fn session_skills_dir(&self) -> Option<&'static str> {
-        Some(SESSION_SKILLS_DIR)
     }
 
     fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {

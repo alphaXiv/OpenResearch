@@ -4,9 +4,10 @@ use std::process::Stdio;
 
 use serde_json::{json, Value};
 
-use crate::acp::spec::Definition;
+use crate::acp::spec::{Definition, SESSION_SKILLS_DIR};
 use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::resolve_symlinks;
+use crate::options::{HarnessOptions, OptionChoice, PlanActivation};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -18,10 +19,14 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         resume: true,
         compaction: true,
         one_shot_without_tools: false,
+        one_shot_honours_model: true,
         requires_model: false,
         forks_at_message: false,
         fresh_branches: false,
     },
+    options,
+    session_skills_dir: SESSION_SKILLS_DIR,
+    skill_shim: Some(crate::CLAUDE_SKILL),
 };
 
 pub fn agy_candidates() -> Vec<PathBuf> {
@@ -155,4 +160,23 @@ pub(super) fn write_hooks(repo: &Path) -> Result<()> {
     std::fs::create_dir_all(path.parent().unwrap())?;
     std::fs::write(path, serde_json::to_vec_pretty(&hooks)?)?;
     Ok(())
+}
+
+fn options() -> HarnessOptions {
+    HarnessOptions::none().with_permission_choices(
+        vec![
+            OptionChoice::described(
+                "default",
+                "Ask for approval",
+                "Ask before changes; allow read-only planning",
+            ),
+            OptionChoice::described(
+                "bypass",
+                "Bypass permissions",
+                "Allow commands and skip tool confirmation prompts",
+            ),
+        ],
+        "bypass",
+        PlanActivation::Command,
+    )
 }

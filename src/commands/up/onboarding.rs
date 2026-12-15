@@ -82,7 +82,7 @@ impl command::Command for CompleteOnboarding {
     ) -> std::result::Result<OnboardingCompletion, ApiError> {
         let state = cx.state;
         reject_if_moving(&state)?;
-        if !agents::is_chat_harness(&req.harness) {
+        if agents::get(&req.harness).is_none() {
             return Err(bad_request(format!("unknown agent: {}", req.harness)));
         }
         let nonempty = |value: Option<String>| value.filter(|item| !item.trim().is_empty());

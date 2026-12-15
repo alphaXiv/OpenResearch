@@ -116,8 +116,7 @@ fn merge(previous: Option<&HarnessInfo>, mut fresh: HarnessInfo) -> HarnessInfo 
         fresh.models_failed = false;
         fresh.catalog_pending = false;
         fresh.catalog_empty = prev.catalog_empty;
-        fresh.supports_steering = prev.supports_steering
-            && agents::chat_harness(&fresh.id).is_some_and(|h| h.supports_steering());
+        fresh.supports_steering = prev.supports_steering && agents::supports_steering(&fresh.id);
         fresh.models = prev.models.clone();
         if fresh.id == "opencode" {
             for prev_fp in &prev.found_providers {

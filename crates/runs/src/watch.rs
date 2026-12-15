@@ -146,7 +146,7 @@ pub fn watch_routes(catalog: &Value, ui: &StoredUiState) -> Result<Option<Vec<Wa
         let Some(harness) = entry["id"].as_str() else {
             continue;
         };
-        if !agents::chat_harness(harness).is_some_and(|agent| agent.runs_without_tools()) {
+        if !agents::get(harness).is_some_and(|agent| agent.spec().caps.one_shot_without_tools) {
             continue;
         }
         if entry["catalogPending"] == true {
@@ -216,7 +216,7 @@ fn own_route(
     chat: &StoredChatSession,
     routes: Option<&[WatchRoute]>,
 ) -> std::result::Result<WatchRoute, String> {
-    let agent = agents::chat_harness(&chat.harness)
+    let agent = agents::get(&chat.harness)
         .ok_or_else(|| format!("{} is not an agent this orx knows", chat.harness))?;
     let model = chat
         .model
@@ -224,11 +224,11 @@ fn own_route(
         .filter(|model| agents::concrete_model(model));
     let (Some(model), true) = (
         model,
-        agent.runs_without_tools() && agent.one_shot_honours_model(),
+        agent.spec().caps.one_shot_without_tools && agent.spec().caps.one_shot_honours_model,
     ) else {
         return Err(format!(
             "{} can't run this chat's own model without tools",
-            agent.name()
+            agent.spec().name
         ));
     };
     let listed = routes.into_iter().flatten().find(|route| {
@@ -354,21 +354,21 @@ pub fn watching_model(store: &Store, chat: &StoredChatSession) -> Result<Watchin
     else {
         return Ok(watching);
     };
-    let Some(agent) = agents::chat_harness(harness) else {
+    let Some(agent) = agents::get(harness) else {
         return Ok(Watching::Unavailable(format!(
             "{harness} is not an agent this orx knows"
         )));
     };
-    if !agent.runs_without_tools() {
+    if !agent.spec().caps.one_shot_without_tools {
         return Ok(Watching::Unavailable(format!(
             "{} cannot take a look without tools",
-            agent.name()
+            agent.spec().name
         )));
     }
     if matches!(harness.as_str(), "claude-code" | "codex") {
         if let Some(rejected) = store.watch_auth_refusal(harness, profile.as_deref())? {
             if rejected == sign_in_revision(harness, profile.as_deref())? {
-                return Ok(Watching::NeedsSignIn(agent.name().into()));
+                return Ok(Watching::NeedsSignIn(agent.spec().name.to_string()));
             }
         }
     }
@@ -2487,8 +2487,8 @@ async fn take(id: i64) -> Result<()> {
         notes: kept_notes.as_deref(),
         summary: summary_wanted.then_some(&summary_previous[..]),
     };
-    let agent = agents::chat_harness(harness)
-        .ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
+    let agent =
+        agents::get(harness).ok_or_else(|| anyhow!("{harness} is not an agent this orx knows"))?;
     let versus: BTreeMap<&str, BTreeSet<String>> = keyed
         .iter()
         .map(|(key, run)| {
@@ -2589,7 +2589,9 @@ async fn take(id: i64) -> Result<()> {
                 == Some(&revision)
             {
                 auth_failed = true;
-                failure = Some(not_watched(&Watching::NeedsSignIn(agent.name().into())));
+                failure = Some(not_watched(&Watching::NeedsSignIn(
+                    agent.spec().name.to_string(),
+                )));
                 break;
             }
             let allowed = if sent.is_empty() {
@@ -2605,14 +2607,17 @@ async fn take(id: i64) -> Result<()> {
             break;
         }
         let answer = agent
-            .one_shot_without_tools(OneShot {
-                profile: profile.as_deref(),
-                system: &system,
-                prompt: &prompt,
-                quality: OneShotQuality::Cheap,
-                model: model.as_deref(),
-                timeout: LOOK_TIMEOUT,
-            })
+            .one_shot(
+                OneShot {
+                    profile: profile.as_deref(),
+                    system: &system,
+                    prompt: &prompt,
+                    quality: OneShotQuality::Cheap,
+                    model: model.as_deref(),
+                    timeout: LOOK_TIMEOUT,
+                },
+                false,
+            )
             .await;
         sent = std::slice::from_ref(&digest);
         let answer = match answer {
@@ -2625,9 +2630,12 @@ async fn take(id: i64) -> Result<()> {
                         profile.as_deref(),
                         &revision,
                     )?;
-                    not_watched(&Watching::NeedsSignIn(agent.name().into()))
+                    not_watched(&Watching::NeedsSignIn(agent.spec().name.to_string()))
                 } else {
-                    format!("{} could not take this {attempt}: {error:#}", agent.name())
+                    format!(
+                        "{} could not take this {attempt}: {error:#}",
+                        agent.spec().name
+                    )
                 });
                 break;
             }

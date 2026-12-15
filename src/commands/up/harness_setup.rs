@@ -556,8 +556,10 @@ async fn install_with_progress(
     release: &managed::Release,
     opencode_host: Option<&agents::opencode::host::AgentHost>,
 ) -> Option<system::error::Result<std::path::PathBuf>> {
-    let name =
-        agents::chat_harness(harness).map_or_else(|| harness.to_string(), |h| h.name().to_string());
+    let name = agents::get(harness).map_or_else(
+        || harness.to_string(),
+        |agent| agent.spec().name.to_string(),
+    );
     let source = managed::source(harness).unwrap_or_default();
     let version = &release.version;
     write_terminal(

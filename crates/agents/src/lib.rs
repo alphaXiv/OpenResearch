@@ -27,7 +27,6 @@ use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use futures::StreamExt;
 
 use crate::api::{DeliveryState, SteerMessage};
@@ -265,141 +264,39 @@ pub struct Adoption {
     pub commands: Vec<(String, String, serde_json::Value)>,
 }
 
-#[async_trait]
-#[allow(clippy::double_must_use)]
-pub trait Harness: Send + Sync {
-    fn id(&self) -> &str;
-
-    fn name(&self) -> &str;
-
-    fn supports_chat(&self) -> bool {
-        false
-    }
-
-    fn agent(&self) -> Option<&dyn api::Agent> {
+pub async fn generate_name(
+    agent: &dyn api::Agent,
+    prompt: &str,
+    model: Option<&str>,
+    profile: Option<&str>,
+) -> Option<String> {
+    let model = if agent.spec().caps.requires_model {
+        Some(model.filter(|model| !model.trim().is_empty())?)
+    } else {
         None
-    }
+    };
+    let request = OneShot {
+        profile,
+        model,
+        ..title::title_request(prompt)
+    };
+    let raw = one_shot(agent, request).await.ok()?;
+    title::sanitize_title(&raw)
+}
 
-    fn requires_model(&self) -> bool {
-        self.agent()
-            .is_some_and(|agent| agent.spec().caps.requires_model)
-    }
-
-    fn fresh_branches(&self) -> bool {
-        self.agent()
-            .is_some_and(|agent| agent.spec().caps.fresh_branches)
-    }
-
-    async fn detect(&self) -> Option<HarnessInfo> {
-        None
-    }
-
-    async fn detect_snapshot(&self) -> Option<HarnessInfo> {
-        self.detect().await
-    }
-
-    fn supports_steering(&self) -> bool {
-        false
-    }
-
-    fn supports_resume(&self) -> bool {
-        false
-    }
-
-    fn supports_compaction(&self) -> bool {
-        false
-    }
-
-    fn options(&self) -> HarnessOptions {
-        HarnessOptions::none()
-    }
-
-    async fn generate_name(
-        &self,
-        prompt: &str,
-        model: Option<&str>,
-        profile: Option<&str>,
-    ) -> Option<String> {
-        let model = if self.requires_model() {
-            Some(model.filter(|model| !model.trim().is_empty())?)
-        } else {
-            None
-        };
-        let request = OneShot {
-            profile,
-            model,
-            ..title::title_request(prompt)
-        };
-        let raw = self.one_shot(request).await.ok()?;
-        title::sanitize_title(&raw)
-    }
-
-    async fn one_shot(&self, request: OneShot<'_>) -> Result<String> {
-        ONE_SHOTS.run(self.name(), self.run_one_shot(request)).await
-    }
-
-    async fn run_one_shot(&self, _request: OneShot<'_>) -> Result<String> {
-        Err(anyhow!("{} cannot run one-shot requests", self.name()))
-    }
-
-    fn one_shot_honours_model(&self) -> bool {
-        true
-    }
-
-    fn runs_without_tools(&self) -> bool {
-        false
-    }
-
-    async fn one_shot_without_tools(&self, _request: OneShot<'_>) -> Result<OneShotReply> {
-        Err(anyhow!(
-            "{} cannot run a request without tools",
-            self.name()
-        ))
-    }
-
-    fn config_home(&self) -> Option<PathBuf> {
-        None
-    }
-
-    fn skill_target(&self) -> Option<PathBuf> {
-        Some(
-            self.native_skill_roots()
-                .first()?
-                .join("orx")
-                .join("SKILL.md"),
-        )
-    }
-
-    fn skill_shim(&self) -> Option<&'static str> {
-        None
-    }
-
-    fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
-        Vec::new()
-    }
-
-    fn is_installed_locally(&self) -> bool {
-        self.config_home().map(|h| h.exists()).unwrap_or(false)
-    }
-
-    fn native_skill_roots(&self) -> Vec<PathBuf> {
-        Vec::new()
-    }
-
-    fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
-        Vec::new()
-    }
-
-    fn session_skills_dir(&self) -> Option<&'static str> {
-        None
-    }
+pub async fn one_shot(agent: &dyn api::Agent, request: OneShot<'_>) -> Result<String> {
+    ONE_SHOTS
+        .run(&agent.spec().name, async {
+            Ok(agent.one_shot(request, true).await?.text)
+        })
+        .await
 }
 
 fn permission_options(harness_id: &str) -> Option<HarnessOptions> {
     if harness_id.starts_with("acp:") {
         Some(acp::approval_options())
     } else {
-        Some(chat_harness(harness_id)?.options())
+        Some((get(harness_id)?.spec().options)())
     }
 }
 
@@ -431,11 +328,11 @@ pub enum Waited<T> {
 }
 
 pub fn supports_steering(harness_id: &str) -> bool {
-    chat_harness(harness_id).is_some_and(|harness| harness.supports_steering())
+    get(harness_id).is_some_and(|agent| agent.spec().caps.steering)
 }
 
 pub fn supports_command_plan(harness_id: &str) -> bool {
-    chat_harness(harness_id).and_then(|harness| harness.options().plan_activation)
+    get(harness_id).and_then(|agent| (agent.spec().options)().plan_activation)
         == Some(options::PlanActivation::Command)
 }
 
@@ -447,12 +344,14 @@ pub fn permission_id_for_mode(harness_id: &str, mode: PermissionMode) -> Option<
         .map(|choice| choice.id)
 }
 
-pub fn registry() -> Vec<Box<dyn Harness>> {
+pub fn registry() -> Vec<Box<dyn api::Agent>> {
     registry_with_acp(crate::acp::runtime::registered_definitions())
 }
 
-fn registry_with_acp(definitions: Vec<crate::acp::runtime::Definition>) -> Vec<Box<dyn Harness>> {
-    let mut harnesses: Vec<Box<dyn Harness>> = vec![
+fn registry_with_acp(
+    definitions: Vec<crate::acp::runtime::Definition>,
+) -> Vec<Box<dyn api::Agent>> {
+    let mut harnesses: Vec<Box<dyn api::Agent>> = vec![
         Box::new(claude::ClaudeCode),
         Box::new(codex::Codex),
         Box::new(opencode::OpenCode),
@@ -462,7 +361,7 @@ fn registry_with_acp(definitions: Vec<crate::acp::runtime::Definition>) -> Vec<B
     harnesses.extend(
         definitions
             .into_iter()
-            .map(|definition| Box::new(acp::Acp::new(definition)) as Box<dyn Harness>),
+            .map(|definition| Box::new(acp::Acp::new(definition)) as Box<dyn api::Agent>),
     );
     harnesses
 }
@@ -686,22 +585,20 @@ pub fn orx_bin_dir() -> Option<PathBuf> {
         .map(std::path::Path::to_path_buf)
 }
 
-pub fn chat_harness(id: &str) -> Option<Box<dyn Harness>> {
-    registry()
-        .into_iter()
-        .find(|h| h.id() == id && h.supports_chat())
+pub fn get(id: &str) -> Option<Box<dyn api::Agent>> {
+    registry().into_iter().find(|agent| agent.spec().id == id)
 }
 
 pub fn resolve(
     id: &str,
     launch: Option<crate::acp::runtime::Definition>,
-) -> Option<Box<dyn Harness>> {
+) -> Option<Box<dyn api::Agent>> {
     match launch {
         Some(launch) => {
-            (launch.id == id).then(|| Box::new(acp::Acp::new(launch)) as Box<dyn Harness>)
+            (launch.id == id).then(|| Box::new(acp::Acp::new(launch)) as Box<dyn api::Agent>)
         }
         None if id.starts_with("acp:") => None,
-        None => chat_harness(id),
+        None => get(id),
     }
 }
 
@@ -715,29 +612,20 @@ pub async fn shutdown() {
     futures::future::join_all(builtin_agents().map(api::Agent::shutdown)).await;
 }
 
-pub fn is_chat_harness(id: &str) -> bool {
-    registry().iter().any(|h| h.id() == id && h.supports_chat())
-}
-
-pub async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<HarnessInfo> {
+pub async fn detect_one(agent: &dyn api::Agent, snapshot: bool) -> Option<HarnessInfo> {
     let timing = detect::detect_timing();
     let start = std::time::Instant::now();
-    let detected = match harness.agent() {
-        Some(agent) => {
-            agent
-                .detect(&api::DetectInput {
-                    snapshot,
-                    offer_free_models: || hooks::hooks().free_models_offered(),
-                })
-                .await
-        }
-        None if snapshot => harness.detect_snapshot().await,
-        None => harness.detect().await,
-    };
+    let spec = agent.spec();
+    let detected = agent
+        .detect(&api::DetectInput {
+            snapshot,
+            offer_free_models: || hooks::hooks().free_models_offered(),
+        })
+        .await;
     if timing {
         eprintln!(
             "orx detect: {} ({}): {}ms",
-            harness.id(),
+            spec.id,
             if snapshot { "snapshot" } else { "full" },
             start.elapsed().as_millis()
         );
@@ -751,9 +639,9 @@ pub async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<Harness
         if info.auth_state == HarnessAuthState::Unknown && info.agent_ready {
             info.auth_state = HarnessAuthState::Ready;
         }
-        info.options = harness.options();
-        info.supports_compaction = harness.supports_compaction();
-        info.supports_steering &= harness.supports_steering();
+        info.options = (spec.options)();
+        info.supports_compaction = spec.caps.compaction;
+        info.supports_steering &= spec.caps.steering;
         let configured = info.configured_model.take();
         resolve_model(&mut info, configured.as_deref());
         info
@@ -761,25 +649,25 @@ pub async fn detect_one(harness: &dyn Harness, snapshot: bool) -> Option<Harness
 }
 
 pub async fn detect_harness(id: &str) -> Option<HarnessInfo> {
-    detect_one(chat_harness(id)?.as_ref(), false).await
+    detect_one(get(id)?.as_ref(), false).await
 }
 
 pub async fn detect_harness_snapshot(id: &str) -> Option<HarnessInfo> {
-    detect_one(chat_harness(id)?.as_ref(), true).await
+    detect_one(get(id)?.as_ref(), true).await
 }
 
 pub async fn detect_harnesses() -> Vec<HarnessInfo> {
     detect_all(false).await
 }
 
-fn catalog_harnesses() -> impl Iterator<Item = Box<dyn Harness>> {
-    registry_with_acp(crate::acp::runtime::catalog_definitions())
-        .into_iter()
-        .filter(|h| h.supports_chat())
+fn catalog_harnesses() -> impl Iterator<Item = Box<dyn api::Agent>> {
+    registry_with_acp(crate::acp::runtime::catalog_definitions()).into_iter()
 }
 
 pub fn catalog_harness_ids() -> Vec<String> {
-    catalog_harnesses().map(|h| h.id().to_string()).collect()
+    catalog_harnesses()
+        .map(|agent| agent.spec().id.to_string())
+        .collect()
 }
 
 pub fn detect_harnesses_each() -> impl futures::Stream<Item = (usize, HarnessInfo)> {

@@ -19,10 +19,14 @@ pub(super) static SPEC: AgentSpec = AgentSpec {
         resume: true,
         compaction: true,
         one_shot_without_tools: true,
+        one_shot_honours_model: true,
         forks_at_message: false,
         requires_model: true,
         fresh_branches: false,
     },
+    options,
+    session_skills_dir: SESSION_SKILLS_DIR,
+    skill_shim: Some(crate::CLAUDE_SKILL),
 };
 
 pub(super) const SESSION_SKILLS_DIR: &str = ".opencode/skills";

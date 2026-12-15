@@ -160,7 +160,7 @@ impl StarterAgent {
 
     pub fn effective_model(&self) -> Option<&str> {
         let honours =
-            crate::chat_harness(&self.harness).is_some_and(|h| h.one_shot_honours_model());
+            crate::get(&self.harness).is_some_and(|agent| agent.spec().caps.one_shot_honours_model);
         honours.then_some(self.model.as_deref()).flatten()
     }
 }

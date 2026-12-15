@@ -310,8 +310,8 @@ pub fn default_swarm_effort(model: &str) -> Option<String> {
 }
 
 fn swarm_permission_mode(harness_id: &str) -> Option<String> {
-    let child = agents::chat_harness(harness_id)?;
-    let choices = child.options().permission_modes;
+    let child = agents::get(harness_id)?;
+    let choices = (child.spec().options)().permission_modes;
     if choices.is_empty() {
         return None;
     }
@@ -326,11 +326,7 @@ fn swarm_permission_mode(harness_id: &str) -> Option<String> {
         .filter_map(|choice| {
             PermissionMode::from_id(&choice.id)
                 .filter(|mode| *mode != PermissionMode::Plan)
-                .filter(|mode| {
-                    child
-                        .agent()
-                        .is_none_or(|agent| agent.check_mode(*mode).is_ok())
-                })
+                .filter(|mode| child.check_mode(*mode).is_ok())
                 .map(|mode| (rank(mode), choice.id.clone()))
         })
         .max_by_key(|(r, _)| *r)
@@ -1587,8 +1583,8 @@ pub fn provider_of(member: &StoredSwarmMember) -> SwarmProvider {
 }
 
 fn provider_name(harness_id: &str) -> String {
-    agents::chat_harness(harness_id)
-        .map(|harness| harness.name().to_string())
+    agents::get(harness_id)
+        .map(|agent| agent.spec().name.to_string())
         .unwrap_or_else(|| harness_id.to_string())
 }
 

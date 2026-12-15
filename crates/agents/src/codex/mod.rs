@@ -13,10 +13,8 @@ use super::api::{
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
 use super::detect::HarnessInfo;
-use super::options::{HarnessOptions, OptionChoice, PlanActivation};
 use super::{
-    synthesize_resume, Adoption, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction,
-    TurnResult,
+    synthesize_resume, Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnResult,
 };
 use crate::native_store::{self, NativeStore};
 pub use account::detect_profile;
@@ -27,8 +25,8 @@ use process::host::host;
 use process::{codex_exec_one_shot, codex_one_shot};
 pub use process::{host, reroute_key, running_turn_model};
 pub use spec::find_codex;
+use spec::SPEC;
 pub(crate) use spec::{codex_candidates, provider_env_key};
-use spec::{CODEX_REASONING_LEVELS, SESSION_SKILLS_DIR, SPEC};
 use system::error::{anyhow, Result};
 use turn::{interrupt, reply_to_prompt, run_turn};
 
@@ -138,75 +136,6 @@ impl Agent for Codex {
     fn start(&self, _events: Arc<dyn super::api::HostEvents>) {
         host().start_reaper();
     }
-}
-
-#[async_trait]
-impl Harness for Codex {
-    fn id(&self) -> &'static str {
-        &SPEC.id
-    }
-
-    fn name(&self) -> &'static str {
-        &SPEC.name
-    }
-
-    fn supports_chat(&self) -> bool {
-        true
-    }
-
-    fn agent(&self) -> Option<&dyn Agent> {
-        Some(self)
-    }
-
-    fn supports_compaction(&self) -> bool {
-        SPEC.caps.compaction
-    }
-
-    fn supports_steering(&self) -> bool {
-        SPEC.caps.steering
-    }
-
-    fn supports_resume(&self) -> bool {
-        SPEC.caps.resume
-    }
-
-    async fn run_one_shot(&self, request: OneShot<'_>) -> Result<String> {
-        Ok(Agent::one_shot(self, request, true).await?.text)
-    }
-
-    fn runs_without_tools(&self) -> bool {
-        SPEC.caps.one_shot_without_tools
-    }
-
-    async fn one_shot_without_tools(&self, request: OneShot<'_>) -> Result<OneShotReply> {
-        Agent::one_shot(self, request, false).await
-    }
-
-    fn options(&self) -> HarnessOptions {
-        HarnessOptions::none()
-            .with_permission_choices(
-                vec![
-                    OptionChoice::described(
-                        "ask",
-                        "Ask for approval",
-                        "Ask before commands that need elevated access",
-                    ),
-                    OptionChoice::described(
-                        "approve-for-me",
-                        "Approve for me",
-                        "Codex reviews approval requests automatically",
-                    ),
-                    OptionChoice::described(
-                        "full-access",
-                        "Full access",
-                        "Run without sandbox or approval prompts",
-                    ),
-                ],
-                "approve-for-me",
-                PlanActivation::Command,
-            )
-            .with_reasoning_levels(&CODEX_REASONING_LEVELS)
-    }
 
     fn config_home(&self) -> Option<PathBuf> {
         Some(native_store::codex_home(NativeStore::Legacy))
@@ -232,10 +161,6 @@ impl Harness for Codex {
         )
     }
 
-    fn skill_shim(&self) -> Option<&'static str> {
-        Some(super::CLAUDE_SKILL)
-    }
-
     fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
         vec![(
             native_store::codex_home(NativeStore::Legacy)
@@ -243,10 +168,6 @@ impl Harness for Codex {
                 .join("orx.md"),
             super::CODEX_PROMPT,
         )]
-    }
-
-    fn session_skills_dir(&self) -> Option<&'static str> {
-        Some(SESSION_SKILLS_DIR)
     }
 
     fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {

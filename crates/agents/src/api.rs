@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{
-    Adoption, CompactOutcome, HarnessAuthState, HarnessInfo, OneShot, OneShotReply, PermissionMode,
-    ResumeAction, TurnResult,
+    Adoption, CompactOutcome, HarnessAuthState, HarnessInfo, HarnessOptions, OneShot, OneShotReply,
+    PermissionMode, ResumeAction, TurnResult,
 };
 use remote::keep::KeptHandle;
 use system::error::{Error, Result};
@@ -502,6 +502,9 @@ pub struct AgentSpec {
     pub id: Cow<'static, str>,
     pub name: Cow<'static, str>,
     pub caps: AgentCaps,
+    pub options: fn() -> HarnessOptions,
+    pub session_skills_dir: &'static str,
+    pub skill_shim: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -510,6 +513,7 @@ pub struct AgentCaps {
     pub resume: bool,
     pub compaction: bool,
     pub one_shot_without_tools: bool,
+    pub one_shot_honours_model: bool,
     pub forks_at_message: bool,
     pub requires_model: bool,
     pub fresh_branches: bool,
@@ -950,6 +954,31 @@ pub trait Agent: Send + Sync {
         Err(system::error::anyhow!(
             "This agent has no options to change"
         ))
+    }
+
+    fn config_home(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn native_skill_roots(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    fn skill_target(&self) -> Option<PathBuf> {
+        Some(
+            self.native_skill_roots()
+                .first()?
+                .join("orx")
+                .join("SKILL.md"),
+        )
+    }
+
+    fn extra_skill_targets(&self) -> Vec<(PathBuf, &'static str)> {
+        Vec::new()
+    }
+
+    fn plugin_skills_dirs(&self) -> Vec<(String, PathBuf)> {
+        Vec::new()
     }
 }
 

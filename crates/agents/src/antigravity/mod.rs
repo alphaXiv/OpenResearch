@@ -8,13 +8,11 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use super::detect::HarnessInfo;
-use super::options::{HarnessOptions, OptionChoice, PlanActivation};
 use super::{
-    Adoption, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction, TurnFailure,
-    TurnOutcome, TurnResult,
+    Adoption, CompactOutcome, OneShot, OneShotReply, ResumeAction, TurnFailure, TurnOutcome,
+    TurnResult,
 };
 use crate::acp::process::host::host;
-use crate::acp::spec::SESSION_SKILLS_DIR;
 use crate::api::{
     Agent, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome, PromptAnswer,
     SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
@@ -132,8 +130,12 @@ impl Agent for Antigravity {
         result.map(|()| CompactOutcome::Native)
     }
 
-    async fn one_shot(&self, _request: OneShot<'_>, _tools: bool) -> Result<OneShotReply> {
-        Err(anyhow!("{} cannot run one-shot requests", SPEC.name))
+    async fn one_shot(&self, _request: OneShot<'_>, tools: bool) -> Result<OneShotReply> {
+        if tools {
+            Err(anyhow!("{} cannot run one-shot requests", SPEC.name))
+        } else {
+            Err(anyhow!("{} cannot run a request without tools", SPEC.name))
+        }
     }
 
     async fn end_session(&self, session_id: &str, _why: EndReason) {
@@ -148,56 +150,6 @@ impl Agent for Antigravity {
         host().stop(session_id).await;
         Ok(())
     }
-}
-
-#[async_trait]
-impl Harness for Antigravity {
-    fn id(&self) -> &'static str {
-        &SPEC.id
-    }
-
-    fn name(&self) -> &'static str {
-        &SPEC.name
-    }
-
-    fn supports_chat(&self) -> bool {
-        true
-    }
-
-    fn agent(&self) -> Option<&dyn Agent> {
-        Some(self)
-    }
-
-    fn supports_steering(&self) -> bool {
-        SPEC.caps.steering
-    }
-
-    fn supports_compaction(&self) -> bool {
-        SPEC.caps.compaction
-    }
-
-    fn supports_resume(&self) -> bool {
-        SPEC.caps.resume
-    }
-
-    fn options(&self) -> HarnessOptions {
-        HarnessOptions::none().with_permission_choices(
-            vec![
-                OptionChoice::described(
-                    "default",
-                    "Ask for approval",
-                    "Ask before changes; allow read-only planning",
-                ),
-                OptionChoice::described(
-                    "bypass",
-                    "Bypass permissions",
-                    "Allow commands and skip tool confirmation prompts",
-                ),
-            ],
-            "bypass",
-            PlanActivation::Command,
-        )
-    }
 
     fn config_home(&self) -> Option<PathBuf> {
         Some(
@@ -211,13 +163,5 @@ impl Harness for Antigravity {
         self.config_home()
             .map(|home| vec![home.join("skills")])
             .unwrap_or_default()
-    }
-
-    fn skill_shim(&self) -> Option<&'static str> {
-        Some(super::CLAUDE_SKILL)
-    }
-
-    fn session_skills_dir(&self) -> Option<&'static str> {
-        Some(SESSION_SKILLS_DIR)
     }
 }

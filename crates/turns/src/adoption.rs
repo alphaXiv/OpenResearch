@@ -10,8 +10,9 @@ use crate::sink::session_harness;
 use crate::slot::{TurnGuard, TurnState};
 use crate::TurnEvent;
 use crate::{message_event, stored_to_wire, Turns};
+use agents::api::Agent;
 use agents::api::WireMessage;
-use agents::{Adoption, Harness};
+use agents::Adoption;
 use remote::keep::{self, Liveness, Owner, Record};
 use store::{Store, StoredChatTurn};
 use system::error::{anyhow, bail, Result};
@@ -207,7 +208,7 @@ fn claim(
     harness_id: &str,
     session_id: &str,
     keepers: &[&str],
-) -> std::result::Result<(Box<dyn Harness>, Option<Resumable>), Refusal> {
+) -> std::result::Result<(Box<dyn Agent>, Option<Resumable>), Refusal> {
     let store = Store::open().map_err(|error| Refusal::unread("the store", error))?;
     let session = store
         .get_chat_session(session_id)
@@ -228,7 +229,7 @@ fn claim(
     let Some(turn) = turn else {
         return Ok((harness, None));
     };
-    if !harness.supports_resume() {
+    if !harness.spec().caps.resume {
         return Err(Refusal::Stop(format!(
             "its running turn {} cannot resume",
             turn.id
@@ -442,7 +443,7 @@ impl Survivors {
             .ok()
             .flatten()
             .and_then(|session| session_harness(&session.harness, session_id))
-            .is_some_and(|harness| harness.supports_resume());
+            .is_some_and(|harness| harness.spec().caps.resume);
         resumes
             && match turn {
                 None => true,
