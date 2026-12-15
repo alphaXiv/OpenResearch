@@ -21,17 +21,8 @@ function newest(entry: string): number {
   return Math.max(stats.mtimeMs, ...children.map((name) => newest(path.join(entry, name))))
 }
 
-const files = (dir: string): string[] =>
-  readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
-    entry.isDirectory() ? files(path.join(dir, entry.name)) : entry.name.endsWith('.ts') ? [path.join(dir, entry.name)] : [],
-  )
 if (!statSync(path.join(E2E, 'node_modules'), { throwIfNoEntry: false })) await run('pnpm', ['install', '--frozen-lockfile'], E2E)
-const { lint } = await import('./lint.ts')
-const problems = ['src', 'tests'].flatMap((dir) => files(path.join(E2E, dir))).flatMap((file) => lint(path.relative(ROOT, file)))
-if (problems.length) {
-  for (const problem of problems) console.error(problem)
-  process.exit(1)
-}
+await import('./lint.ts')
 
 const rebuildUi = newest(UI) > newest(path.join(UI, 'dist'))
 if (rebuildUi && !statSync(path.join(UI, 'node_modules'), { throwIfNoEntry: false })) {
