@@ -1347,17 +1347,15 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
             raw_input.cloned(),
         ),
     };
-    let part_id = format!("acp-tool-{id}");
-    if native == Some("ask_question") && !ctx.sink.parts().iter().any(|part| part.id == part_id) {
-        match ctx.events.saved_parts() {
-            Ok(saved) if saved.iter().any(|part| part.id == part_id) => return,
-            Ok(_) => {}
-            Err(error) => eprintln!(
-                "orx up: could not check whether Antigravity question {id} was already shown: {error:#}"
-            ),
-        }
-    }
-    let mut part = WirePart::tool(part_id, name, status, None);
+    let questions = match native {
+        Some("ask_question") => match super::antigravity::question_parts(ctx, id, input.as_ref()) {
+            Some(questions) if status != "error" => questions,
+            Some(_) => Vec::new(),
+            None => return,
+        },
+        _ => Vec::new(),
+    };
+    let mut part = WirePart::tool(format!("acp-tool-{id}"), name, status, None);
     if let Some(state) = part.state.as_mut() {
         state.title = tool["title"]
             .as_str()
@@ -1369,15 +1367,6 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
             output => output,
         };
     }
-    let questions = match (
-        native,
-        part.state.as_ref().and_then(|state| state.input.as_ref()),
-    ) {
-        (Some("ask_question"), Some(input)) => {
-            super::antigravity::question_parts(id, input, ctx.sink.parts())
-        }
-        _ => Vec::new(),
-    };
     ctx.sink.upsert(part);
     for question in questions {
         ctx.sink.upsert(question);

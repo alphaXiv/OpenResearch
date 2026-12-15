@@ -166,8 +166,7 @@ impl Agent for Antigravity {
         }
         if prompt.kind == "question" {
             if answer.approve {
-                let (text, shown) =
-                    answer.as_written(super::codex::async_question_answer(prompt, answer)?);
+                let (text, shown) = answer.as_written(answer.async_question_text(prompt)?);
                 session.events.steer(text, shown).await?;
             }
             return Ok(ResumeAction::Handled { plan_mode: None });
@@ -603,13 +602,7 @@ fn take_notices(ctx: &mut Turn<'_>) -> bool {
             edits.push((part.id.clone(), kept.trim().to_string()));
         }
     }
-    for (id, kept) in edits {
-        if kept.is_empty() {
-            ctx.sink.parts().retain(|part| part.id != id);
-        } else {
-            ctx.sink.upsert(WirePart::text(&id, kept));
-        }
-    }
+    apply_text_edits(ctx, edits);
     gave_up
 }
 
@@ -915,94 +908,117 @@ pub fn normalize_tool<'a>(name: &'a str, params: Option<&Value>) -> (Cow<'a, str
     (tool.into(), input)
 }
 
-pub(crate) fn question_parts(tool_id: &str, input: &Value, prior: &[WirePart]) -> Vec<WirePart> {
-    input["questions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .enumerate()
-        .filter_map(|(index, question)| {
-            let text = question["question"].as_str()?;
-            let id = format!("acp-question-{tool_id}-{index}");
-            let prompt = prior
-                .iter()
-                .find(|part| part.id == id)
-                .and_then(|part| part.prompt.clone())
-                .unwrap_or_else(|| WirePrompt {
-                    kind: "question".into(),
-                    question: Some(text.to_owned()),
-                    options: question["options"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_str)
-                        .map(|label| WireQuestionOption {
-                            label: match label.strip_prefix("(Recommended)") {
-                                Some(rest) => format!("{} (Recommended)", rest.trim_start()),
-                                None => label.to_owned(),
-                            },
-                            description: None,
-                        })
-                        .collect(),
-                    multi_select: question["is_multi_select"].as_bool().unwrap_or(false),
-                    ..Default::default()
-                });
-            Some(WirePart::prompt(id, prompt))
-        })
-        .collect()
+pub(crate) fn question_parts(
+    ctx: &mut Turn<'_>,
+    tool_id: &str,
+    input: Option<&Value>,
+) -> Option<Vec<WirePart>> {
+    let tool_part = format!("acp-tool-{tool_id}");
+    if !ctx.sink.parts().iter().any(|part| part.id == tool_part) {
+        match ctx.events.saved_parts() {
+            Ok(saved) if !saved.iter().any(|part| part.id == tool_part) => {}
+            Ok(_) => return None,
+            Err(error) => {
+                eprintln!(
+                    "orx up: could not check whether Antigravity question {tool_id} was already shown: {error:#}"
+                );
+                return None;
+            }
+        }
+    }
+    let prior: &[WirePart] = ctx.sink.parts();
+    let questions = input.and_then(|input| input["questions"].as_array());
+    Some(
+        questions
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .filter_map(|(index, question)| {
+                let text = question["question"].as_str()?;
+                let id = format!("acp-question-{tool_id}-{index}");
+                let prompt = prior
+                    .iter()
+                    .find(|part| part.id == id)
+                    .and_then(|part| part.prompt.clone())
+                    .filter(|prompt| prompt.resolved)
+                    .unwrap_or_else(|| WirePrompt {
+                        kind: "question".into(),
+                        question: Some(text.to_owned()),
+                        options: question["options"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(Value::as_str)
+                            .map(|label| WireQuestionOption {
+                                label: match label.strip_prefix("(Recommended)") {
+                                    Some(rest) => format!("{} (Recommended)", rest.trim_start()),
+                                    None => label.to_owned(),
+                                },
+                                description: None,
+                            })
+                            .collect(),
+                        multi_select: question["is_multi_select"].as_bool().unwrap_or(false),
+                        ..Default::default()
+                    });
+                Some(WirePart::prompt(id, prompt))
+            })
+            .collect(),
+    )
 }
 
 fn drop_question_fallback(ctx: &mut Turn<'_>) {
     let parts: &[WirePart] = ctx.sink.parts();
-    let asked: Vec<&Value> = parts
+    let asks =
+        |part: &&WirePart| part.kind == "tool" && part.tool.as_deref() == Some("AskUserQuestion");
+    let Some(first) = parts.iter().position(|part| asks(&part)) else {
+        return;
+    };
+    let after = &parts[first..];
+    let asked: Vec<&Value> = after
         .iter()
-        .filter(|part| part.kind == "tool" && part.tool.as_deref() == Some("AskUserQuestion"))
+        .filter(asks)
         .filter_map(|part| part.state.as_ref()?.input.as_ref()?["questions"].as_array())
         .flatten()
         .collect();
-    if asked.is_empty() {
-        return;
-    }
     let is_fallback_line = |line: &str| {
         let line = line.trim();
         let option = line
             .strip_prefix("- [")
             .and_then(|rest| rest.split_once("] "))
+            .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
             .map(|(_, option)| option);
-        asked.iter().any(|question| {
-            question["question"].as_str() == Some(line)
-                || option.is_some_and(|option| {
-                    question["options"].as_array().is_some_and(|options| {
-                        options.iter().any(|item| item.as_str() == Some(option))
+        line.is_empty()
+            || asked.iter().any(|question| {
+                question["question"].as_str() == Some(line)
+                    || option.is_some_and(|option| {
+                        question["options"].as_array().is_some_and(|options| {
+                            options.iter().any(|item| item.as_str() == Some(option))
+                        })
                     })
-                })
-        })
+            })
     };
-    let mut edits = Vec::new();
-    for part in parts {
-        let Some(text) = part.text.as_deref().filter(|_| part.kind == "text") else {
-            continue;
-        };
-        let mut lines = text.lines().peekable();
-        let mut dropped = false;
-        while let Some(line) = lines.peek() {
-            if line.trim().is_empty() || is_fallback_line(line) {
-                dropped |= !line.trim().is_empty();
-                lines.next();
-            } else {
-                break;
-            }
-        }
-        if dropped {
-            edits.push((part.id.clone(), lines.collect::<Vec<_>>().join("\n")));
-        }
-    }
+    let edits = after
+        .iter()
+        .filter(|part| part.kind == "text")
+        .filter_map(|part| {
+            let text = part.text.as_deref()?;
+            let kept = text
+                .lines()
+                .skip_while(|line| is_fallback_line(line))
+                .collect::<Vec<_>>()
+                .join("\n");
+            (kept.trim() != text.trim()).then(|| (part.id.clone(), kept.trim().to_string()))
+        })
+        .collect();
+    apply_text_edits(ctx, edits);
+}
+
+fn apply_text_edits(ctx: &mut Turn<'_>, edits: Vec<(String, String)>) {
     for (id, kept) in edits {
-        if kept.trim().is_empty() {
+        if kept.is_empty() {
             ctx.sink.parts().retain(|part| part.id != id);
         } else {
-            ctx.sink
-                .upsert(WirePart::text(&id, kept.trim().to_string()));
+            ctx.sink.upsert(WirePart::text(&id, kept));
         }
     }
 }

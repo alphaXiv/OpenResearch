@@ -1227,7 +1227,7 @@ impl Agent for Codex {
                 if !answer.approve {
                     return Ok(ResumeAction::Handled { plan_mode: None });
                 }
-                let (text, shown) = answer.as_written(async_question_answer(prompt, answer)?);
+                let (text, shown) = answer.as_written(answer.async_question_text(prompt)?);
                 session.events.steer(text, shown).await?;
                 Ok(ResumeAction::Handled { plan_mode: None })
             }
@@ -2259,17 +2259,6 @@ fn streamed_text_kind(item: &Value) -> bool {
 
 fn part_text_is_empty(part: &WirePart) -> bool {
     part.text.as_deref().unwrap_or("").is_empty()
-}
-
-pub(crate) fn async_question_answer(prompt: &WirePrompt, answer: &PromptAnswer) -> Result<String> {
-    let text = answer.contextualized_answer(answer.plain_answer_text());
-    if text.trim().is_empty() {
-        return Err(anyhow!("choose an option or enter an answer"));
-    }
-    Ok(match prompt.question.as_deref() {
-        Some(question) => format!("In response to: {question}\n\n{text}"),
-        None => text,
-    })
 }
 
 fn item_parts(item: &Value, completed: bool, prior: &[WirePart]) -> Vec<WirePart> {
