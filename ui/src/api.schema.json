@@ -7134,6 +7134,24 @@
         "truncated"
       ]
     },
+    "AttachmentRef": {
+      "type": "object",
+      "properties": {
+        "fileName": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "fileName"
+      ]
+    },
     "BackendList": {
       "type": "object",
       "properties": {
@@ -11314,28 +11332,6 @@
       "required": [
         "type",
         "data"
-      ]
-    },
-    "ImageAttachment": {
-      "type": "object",
-      "properties": {
-        "mediaType": {
-          "type": "string"
-        },
-        "dataBase64": {
-          "type": "string"
-        },
-        "name": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "mediaType",
-        "dataBase64"
       ]
     },
     "ImportNativeChatReq": {
@@ -16749,10 +16745,10 @@
             "null"
           ]
         },
-        "images": {
+        "attachments": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ImageAttachment"
+            "$ref": "#/$defs/AttachmentRef"
           },
           "default": []
         },
@@ -20149,10 +20145,10 @@
             "null"
           ]
         },
-        "images": {
+        "attachments": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ImageAttachment"
+            "$ref": "#/$defs/AttachmentRef"
           },
           "default": []
         },

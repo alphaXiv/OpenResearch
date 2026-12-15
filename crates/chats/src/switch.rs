@@ -3,7 +3,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::attachments::ImageAttachment;
+use crate::attachments::AttachmentRef;
 use crate::forks::{active_path, fork_point, forks_at_message};
 use crate::queue::{new_queued_id, QueuedMessage};
 use crate::{
@@ -185,7 +185,7 @@ impl ChatHost {
         agent: store::StoredAgentSelection,
         text: String,
         overrides: TurnOverrides,
-        images: Vec<ImageAttachment>,
+        attachments: Vec<AttachmentRef>,
         annotations: Vec<TextAnnotation>,
         client_turn_id: Option<String>,
         orx: Option<OrxDisplay>,
@@ -202,7 +202,7 @@ impl ChatHost {
         let client_turn_id = client_turn_id
             .filter(|id| !id.trim().is_empty())
             .unwrap_or_else(|| format!("ct_{}", uuid::Uuid::new_v4()));
-        let request_hash = message_request_hash(&text, &overrides, &images, &annotations)?;
+        let request_hash = message_request_hash(&text, &overrides, &attachments, &annotations)?;
         let running = match self.turns.slots.lock().await.get(session_id) {
             Some(TurnState::Active(active)) => Some(active.turn_id.clone()),
             Some(TurnState::Reserved { turn_id }) => turn_id.clone(),
@@ -241,7 +241,8 @@ impl ChatHost {
                 transcript_text,
                 orx: orx.into_iter().collect(),
                 overrides,
-                images,
+                attachments,
+                images: Vec::new(),
                 annotations,
                 dispatch_attempts: 0,
                 dispatch_error: None,

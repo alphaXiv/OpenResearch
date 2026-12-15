@@ -418,7 +418,7 @@ impl Store {
             return Err(anyhow!("delete side chats before deleting their parent"));
         }
         let attachments = self
-            .chat_attachment_names_where("m.session_id = ?1", Some(id))
+            .chat_attachment_names_where("session_id = ?1", Some(id))
             .unwrap_or_default();
         diesel::delete(chat_sessions::table.find(id)).execute(&mut *self.conn())?;
         tx.commit()?;
@@ -434,9 +434,13 @@ impl Store {
     ) -> Result<std::collections::HashSet<String>> {
         let mut query = diesel::sql_query(format!(
             "SELECT DISTINCT json_extract(p.value, '$.text') AS id
-             FROM chat_messages m, json_each(m.parts_json) p
-             WHERE m.role = 'user' AND json_extract(p.value, '$.type') = 'image'
-               AND json_extract(p.value, '$.text') IS NOT NULL AND {filter}"
+             FROM chat_messages, json_each(chat_messages.parts_json) p
+             WHERE chat_messages.role = 'user' AND json_extract(p.value, '$.type') = 'image'
+               AND json_extract(p.value, '$.text') IS NOT NULL AND {filter}
+             UNION
+             SELECT DISTINCT json_extract(a.value, '$.fileName') AS id
+             FROM chat_queued_messages, json_each(chat_queued_messages.payload_json, '$.attachments') a
+             WHERE json_extract(a.value, '$.fileName') IS NOT NULL AND {filter}"
         ))
         .into_boxed();
         if let Some(id) = id {
@@ -493,6 +497,18 @@ impl Store {
                         .modified()
                         .is_ok_and(|at| at.elapsed().unwrap_or_default() >= CHAT_ATTACHMENT_SETTLE)
             });
+            if settled.is_some()
+                && name.starts_with(".upload-")
+                && name.ends_with(".tmp")
+                && !name.contains('/')
+            {
+                let started = *started.get_or_insert_with(std::time::Instant::now);
+                let _ = std::fs::remove_file(&path);
+                if started.elapsed() >= ORPHAN_PASS_BUDGET {
+                    return Ok(true);
+                }
+                continue;
+            }
             let Some(attachment) = hooks
                 .chat_attachment_path(&dir, &name)
                 .filter(|_| settled.is_some())

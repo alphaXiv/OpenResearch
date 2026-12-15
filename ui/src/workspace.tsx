@@ -29,6 +29,8 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
   const persistence = createGlobalPersistence(client, api, queries);
   const projects = createProjectPersistence(client, api, queries);
   const dialogs = createDialogs();
+  const composers = createComposerState();
+  client.subscribeReplacement(() => composers.dispose());
   const instructionsDraft: { current: { content: string; base: string } | null } = { current: null };
   return {
     ...client,
@@ -40,7 +42,7 @@ export function createWorkspace(identity: string, basePath = "", queryClient = c
     persistence,
     projects,
     dialogs,
-    composers: createComposerState(),
+    composers,
     unread: createUnreadChats(),
     transcriptRowSizes: new Map<string, { size: number; width: number }>(),
     transcriptDisclosures: new Map<string, Map<string, boolean>>(),

@@ -1924,7 +1924,7 @@ pub struct SendChatReq {
     plan_mode: Option<bool>,
     reasoning_level: Option<String>,
     #[serde(default)]
-    images: Vec<crate::attachments::ImageAttachment>,
+    attachments: Vec<crate::attachments::AttachmentRef>,
     #[serde(default)]
     annotations: Vec<agents::api::TextAnnotation>,
     mode: Option<SendMode>,
@@ -2121,8 +2121,15 @@ pub async fn submit_chat_message(
         .into_iter()
         .filter(|annotation| !annotation.text.trim().is_empty())
         .collect::<Vec<_>>();
-    if text.is_empty() && req.images.is_empty() && annotations.is_empty() {
+    if text.is_empty() && req.attachments.is_empty() && annotations.is_empty() {
         return Err(bad_request("text is required"));
+    }
+    if !req.attachments.is_empty() {
+        let refs = req.attachments.clone();
+        tokio::task::spawn_blocking(move || crate::attachments::resolve_attachments(&refs))
+            .await
+            .map_err(|e| ApiError::from(anyhow!("attachment check failed: {e}")))?
+            .map_err(bad_request)?;
     }
     let overrides = turns::ctx::TurnOverrides {
         clear_model: req.model == Some(None),
@@ -2159,7 +2166,7 @@ pub async fn submit_chat_message(
                 agent,
                 text,
                 overrides,
-                req.images,
+                req.attachments,
                 annotations,
                 req.client_turn_id,
                 None,
@@ -2182,7 +2189,7 @@ pub async fn submit_chat_message(
                 &id,
                 text,
                 overrides,
-                req.images,
+                req.attachments,
                 annotations,
                 req.client_turn_id,
                 None,
@@ -2209,7 +2216,7 @@ pub async fn submit_chat_message(
                 &id,
                 text,
                 overrides,
-                req.images,
+                req.attachments,
                 annotations,
                 req.client_turn_id,
                 None,

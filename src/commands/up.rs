@@ -1156,6 +1156,7 @@ fn router(
         .route("/api/harnesses/setup", get(harness_setup::connect))
         .route("/api/internal/permissions", post(bridge_permission))
         .route("/api/internal/mcp", post(agent_tools::agent_tools))
+        .route("/api/chat/attachments", post(upload_chat_attachment))
         .route("/api/chat/attachments/{*name}", get(chat_attachment));
     let app = command::mount(app)
         .fallback(spa)
@@ -1861,6 +1862,82 @@ async fn selected_chat_model(
 ) -> Result<Option<String>> {
     let payload = harnesses_payload(state, &HarnessQuery::default()).await;
     agents::selected_model(&payload, harness, profile, model)
+}
+
+#[derive(Deserialize)]
+struct UploadAttachmentQuery {
+    name: Option<String>,
+}
+
+struct StagedFileGuard(Option<std::path::PathBuf>);
+
+impl Drop for StagedFileGuard {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+async fn upload_chat_attachment(
+    State(state): State<AppState>,
+    Query(query): Query<UploadAttachmentQuery>,
+    headers: HeaderMap,
+    body: axum::body::Body,
+) -> std::result::Result<Json<chats::attachments::UploadedAttachment>, ApiError> {
+    reject_if_stopping(&state)?;
+    reject_if_moving(&state)?;
+    let media_type = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let name = query.name;
+    let staged = tokio::task::spawn_blocking(move || {
+        chats::attachments::prepare_upload(&media_type, name.as_deref())
+    })
+    .await
+    .map_err(|error| ApiError::from(anyhow!("attachment upload task failed: {error}")))??;
+    let mut guard = StagedFileGuard(Some(staged.staging_path.clone()));
+    let mut out = tokio::fs::File::create(&staged.staging_path)
+        .await
+        .map_err(|error| ApiError::from(anyhow!("Could not stage the attachment: {error}")))?;
+    let mut stream = body.into_data_stream();
+    let mut size: u64 = 0;
+    while let Some(chunk) = futures::StreamExt::next(&mut stream).await {
+        let chunk = chunk.map_err(|error| bad_request(format!("Upload failed: {error}")))?;
+        size += chunk.len() as u64;
+        tokio::io::AsyncWriteExt::write_all(&mut out, &chunk)
+            .await
+            .map_err(|error| ApiError::from(anyhow!("Could not write the attachment: {error}")))?;
+    }
+    tokio::io::AsyncWriteExt::flush(&mut out)
+        .await
+        .map_err(|error| ApiError::from(anyhow!("Could not finish the attachment: {error}")))?;
+    drop(out);
+    let folder = staged.folder;
+    let staging_path = staged.staging_path;
+    let final_path = staged.final_path;
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        std::fs::create_dir(&folder)
+            .map_err(|e| anyhow!("Could not create {}: {}", folder.display(), e))?;
+        if let Err(e) = std::fs::rename(&staging_path, &final_path) {
+            let _ = std::fs::remove_dir(&folder);
+            return Err(anyhow!("Could not save {}: {}", final_path.display(), e));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|error| ApiError::from(anyhow!("attachment finalize task failed: {error}")))??;
+    guard.0 = None;
+    Ok(Json(chats::attachments::UploadedAttachment {
+        file_name: staged.file_name,
+        display_name: staged.display_name,
+        size,
+    }))
 }
 
 async fn chat_attachment(

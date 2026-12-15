@@ -238,7 +238,7 @@ impl Store {
         let tx = self.begin_immediate()?;
         let attachments = self
             .chat_attachment_names_where(
-                "m.session_id IN (SELECT id FROM chat_sessions WHERE project_id = ?1)",
+                "session_id IN (SELECT id FROM chat_sessions WHERE project_id = ?1)",
                 Some(id),
             )
             .unwrap_or_default();

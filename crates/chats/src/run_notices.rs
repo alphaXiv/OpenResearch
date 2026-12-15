@@ -128,7 +128,7 @@ pub fn run_notice_request(
             record_user_message: false,
         },
         overrides: TurnOverrides::default(),
-        images: TurnAttachments::Uploaded(Vec::new()),
+        images: TurnAttachments::Attached(Vec::new()),
         admission: if flag_wake {
             TurnAdmission::FlagWake(guard)
         } else {

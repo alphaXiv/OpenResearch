@@ -81,7 +81,7 @@ import { useAgentSignIn } from "./HarnessSetupDialog";
 
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "../RemoteRuntime";
 
-import { LOCAL_ERROR_PART_ID, LOCAL_PREFIX, SHELL_TOOL, optimisticUserMessage } from "../queries/chatState";
+import { LOCAL_ERROR_PART_ID, LOCAL_PREFIX, LOCAL_UPLOAD_PREFIX, SHELL_TOOL, optimisticUserMessage } from "../queries/chatState";
 import { CancelledError, useQueries, useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 
@@ -138,6 +138,7 @@ import {
   NotebookText,
   Paperclip,
   Pencil,
+  Play,
   Search,
   SlidersHorizontal,
   Square,
@@ -182,7 +183,7 @@ import {
   type NativeChat,
   type SkillInfo,
 } from "../api";
-import type { ArtifactEntry, SearchHit, StarterPrompt, FailureCause, ImageAttachment, OrxSource, RespondReq } from "../api.gen";
+import type { ArtifactEntry, AttachmentRef, SearchHit, StarterPrompt, FailureCause, OrxSource, RespondReq } from "../api.gen";
 import { getLocale } from "../paraglide/runtime.js";
 import { activePath, forkPositions } from "../transcriptTree";
 import {
@@ -216,18 +217,26 @@ import {
 } from "../chatRecovery";
 import {
   attachmentToken,
+  isAudioType,
+  isPdfType,
   isPictureType,
+  isVideoType,
   PICTURE_FILE,
+  VIDEO_FILE,
+  AUDIO_FILE,
+  PDF_FILE,
   withoutAttachmentTokens,
   citedAttachments,
   composerStashContent,
   mergeFailedComposer,
   EMPTY_COMPOSER_STASH,
-  nextAttachmentId,
   type ComposerAnnotation,
   type ComposerAttachment,
   type ComposerStash,
 } from "../composerStash";
+import { AttachmentModal } from "./AttachmentModal";
+import type { MediaPreviewKind } from "./MediaPreview";
+import { mediaUnavailable } from "./MediaUnavailable";
 import { LitSourceLogo, parseOrxLit, paperUrl } from "./LitSourceLogo";
 import {
   activityInProgress,
@@ -1987,20 +1996,80 @@ function messageHasVisibleContent(m: ChatMessage, activePermissionId?: string | 
   return m.parts.some((part) => partIsVisible(part, activePermissionId));
 }
 
-function attachmentPartView(p: ChatPart, chatAttachmentUrl: (name: string) => string): { src: string; isImage: boolean; name: string } {
+type SentAttachmentView = {
+  src: string;
+  kind: MediaPreviewKind | "file";
+  name: string;
+};
+
+function attachmentPartView(p: ChatPart, chatAttachmentUrl: (name: string) => string): SentAttachmentView {
   const raw = p.text ?? "";
-  const src = raw.startsWith("data:") ? raw : chatAttachmentUrl(raw);
+  const isInline = raw.startsWith("data:") || raw.startsWith("blob:");
+  const src = isInline ? raw : chatAttachmentUrl(raw);
   const leaf = raw.slice(raw.lastIndexOf("/") + 1);
-  const derived = raw.startsWith("data:")
+  const derived = isInline
     ? ""
     : raw.includes("/") || !leaf.includes("__")
       ? leaf
       : leaf.slice(leaf.indexOf("__") + 2);
   const name = p.name || derived || "attachment";
-  const isImage = raw.startsWith("data:")
-    ? isPictureType(raw.slice("data:".length, raw.indexOf(";")))
-    : PICTURE_FILE.test(raw);
-  return { src, isImage, name };
+  const mime = p.mediaType
+    ?? (raw.startsWith("data:") ? raw.slice("data:".length, raw.indexOf(";")) : "");
+  const kind: MediaPreviewKind | "file" =
+    (mime ? isPictureType(mime) : false) || PICTURE_FILE.test(name) || (!isInline && PICTURE_FILE.test(raw))
+      ? "image"
+      : isVideoType(mime, name) || (!isInline && VIDEO_FILE.test(raw))
+        ? "video"
+        : isAudioType(mime, name) || (!isInline && AUDIO_FILE.test(raw))
+          ? "audio"
+          : isPdfType(mime, name) || (!isInline && PDF_FILE.test(raw))
+            ? "pdf"
+            : "file";
+  return { src, kind, name };
+}
+
+function PendingUploadBar({ uploadIds }: { uploadIds: number[] }) {
+  const { uploads } = useWorkspace().composers;
+  useSyncExternalStore(uploads.subscribe, uploads.version, uploads.version);
+  const status = uploads.summary(uploadIds);
+  if (!status.uploading) return <div aria-hidden="true" className="h-7" />;
+  const progressText = status.finishing
+    ? m.chat_upload_finishing()
+    : status.count > 1
+      ? m.chat_upload_progress_files({
+          count: fmtNumber(status.count),
+          percent: fmtNumber(status.percent),
+          loaded: fmtBytes(status.loaded),
+          total: fmtBytes(status.total),
+        })
+      : m.chat_upload_progress({
+          percent: fmtNumber(status.percent),
+          loaded: fmtBytes(status.loaded),
+          total: fmtBytes(status.total),
+        });
+  return (
+    <div className="flex h-7 items-start justify-end pt-1 pe-1">
+      <Tooltip interactive content={progressText}>
+        <div
+          role="progressbar"
+          tabIndex={0}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={status.percent}
+          aria-label={progressText}
+          data-upload-progress-bar=""
+          className="flex min-h-6 cursor-default items-center rounded-sm px-0.5 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2"
+        >
+          <div className="h-1.5 w-18 overflow-hidden rounded-full bg-border">
+            <div
+              className="h-full rounded-full bg-accent-blue motion-safe:transition-[width] motion-safe:duration-120 motion-safe:ease-standard"
+              style={{ width: `${Math.max(8, status.percent)}%` }}
+            />
+          </div>
+        </div>
+      </Tooltip>
+    </div>
+  );
 }
 
 function SwitchNotice({ part }: { part: ChatPart }) {
@@ -2177,6 +2246,7 @@ export const Message = memo(({
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
   const [editDraft, setEditDraft] = useState<string | null>(null);
+  const [previewingAttachment, setPreviewingAttachment] = useState<SentAttachmentView | null>(null);
   const shell = shellExchangePart(message);
   if (shell) return <ShellExchangeCard part={shell} />;
   const providerSwitch = message.parts.find((part) => part.tool === "provider_switch");
@@ -2208,8 +2278,9 @@ export const Message = memo(({
       .filter((p) => p.type === "image" && p.text)
       .map((part) => attachmentPartView(part, chatAttachmentUrl));
     const shownText = attachments.length > 0 ? withoutAttachmentTokens(text) : text;
-    const images = attachments.filter((a) => a.isImage);
-    const files = attachments.filter((a) => !a.isImage);
+    const images = attachments.filter((a) => a.kind === "image");
+    const videos = attachments.filter((a) => a.kind === "video" && !mediaUnavailable());
+    const files = attachments.filter((a) => a.kind !== "image" && !(a.kind === "video" && !mediaUnavailable()));
     const annotations: ComposerAnnotation[] = message.parts
       .filter((part) => part.type === "annotation" && part.text)
       .map((part) => ({
@@ -2285,18 +2356,66 @@ export const Message = memo(({
               ))}
             </div>
           )}
+          {videos.length > 0 && (
+            <div className="msg-videos flex flex-wrap gap-1.5 mt-2 first:mt-0">
+              {videos.map((a, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  aria-label={m.run_media_open({ name: ltr(a.name) })}
+                  onClick={() => setPreviewingAttachment(a)}
+                  className="group relative block max-w-72 cursor-pointer overflow-hidden rounded-xs border border-border-variant bg-canvas p-0 text-start focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2"
+                >
+                  <video
+                    src={a.src}
+                    preload="metadata"
+                    muted
+                    playsInline
+                    className="block max-h-48 max-w-72 object-contain"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center bg-modal-backdrop-light opacity-90 motion-safe:transition-opacity motion-safe:duration-120 motion-safe:ease-standard group-hover:opacity-100"
+                  >
+                    <span className="flex size-9 items-center justify-center rounded-full bg-background/90 text-text shadow-control">
+                      <Play size={16} className="ms-0.5 fill-current" />
+                    </span>
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
           {files.length > 0 && (
             <div className="msg-files flex flex-wrap gap-1.5 mt-2 first:mt-0">
               {files.map((a, i) => (
-                <a key={i} className={`msg-file no-underline [&:hover]:border-border-hover-strong ${FILE_CARD_CLASS}`} title={a.name} href={a.src} target="_blank" rel="noreferrer">
+                <button
+                  key={i}
+                  type="button"
+                  className={`msg-file cursor-pointer text-start [&:hover]:border-border-hover-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2 ${FILE_CARD_CLASS}`}
+                  title={a.name}
+                  aria-label={m.run_media_open({ name: ltr(a.name) })}
+                  onClick={() => setPreviewingAttachment(a)}
+                >
                   <FileCardContent name={a.name} />
-                </a>
+                </button>
               ))}
             </div>
           )}
         </div>
+        {previewingAttachment && (
+          <AttachmentModal
+            sent={{
+              url: previewingAttachment.src,
+              name: previewingAttachment.name,
+              mediaKind: previewingAttachment.kind,
+            }}
+            onClose={() => setPreviewingAttachment(null)}
+          />
+        )}
         {forkCount === undefined ? message.id.startsWith(LOCAL_PREFIX) && (
-          <div aria-hidden="true" className="h-7" />
+          message.uploadIds?.length
+            ? <PendingUploadBar uploadIds={message.uploadIds} />
+            : <div aria-hidden="true" className="h-7" />
         ) : (
           <ForkControls
             text={text}
@@ -4518,25 +4637,8 @@ const STARTER_TONES = [
 const STARTER_GRID_CLASS =
   "mt-7 grid w-full max-w-readable grid-cols-1 gap-3 sm:grid-cols-2";
 
-/** An empty picture or PDF would fail the agent's read, and can break its session. */
-const isEmptyMedia = (file: File) => file.size === 0 && (isPictureType(file.type) || file.type === "application/pdf");
-
-function readAttachment(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const { result } = reader;
-      if (typeof result !== "string") { reject(new Error(`unexpected read result for ${file.name}`)); return; }
-      if (!result.includes(",")) { resolve(`data:${file.type || "application/octet-stream"};base64,`); return; }
-      if (!isPictureType(file.type)) { resolve(result); return; }
-      const preview = new Image();
-      preview.src = result;
-      preview.decode().catch(() => {}).finally(() => resolve(result));
-    };
-    reader.onerror = () => reject(reader.error ?? new Error(`could not read ${file.name}`));
-    reader.readAsDataURL(file);
-  });
-}
+const isEmptyMedia = (file: File) =>
+  file.size === 0 && (isPictureType(file.type) || isVideoType(file.type, file.name) || isAudioType(file.type, file.name) || isPdfType(file.type, file.name));
 
 export function ChatPanel({
   projectId,
@@ -4676,7 +4778,7 @@ export function ChatPanel({
 
   const { showCustomDialog, showConfirmDialog } = useWorkspace().dialogs;
 
-  const { captureUiEvent, sendChatMessage, getChatSubmission, getChatSession, patchChatSession } = useWorkspace().api;
+  const { captureUiEvent, sendChatMessage, uploadChatAttachment, getChatSubmission, getChatSession, patchChatSession } = useWorkspace().api;
   const {
     listProjectsQuery,
     listProjectActivityQuery,
@@ -4992,7 +5094,7 @@ export function ChatPanel({
   const [goalScope, setGoalScope] = useState<typeof composerScopeRef.current | null>(null);
   const goalArmed = goalScope === composerScopeRef.current;
   const [attachments, setAttachments] = useState<ComposerAttachment[]>([]);
-  const cited = citedAttachments(draft, attachments);
+  const cited = citedAttachments(draft, attachments, composers.uploads.get);
   const [attachError, setAttachError] = useState<string | null>(null);
   const [imageRefusedFor, setImageRefusedFor] = useState<string | null>(null);
   const stashScope = `${sessionsOptions.queryKey[1]}:`;
@@ -5192,17 +5294,10 @@ export function ChatPanel({
     files: File[],
     target?: { scope: typeof composerScopeRef.current; stashKey: string },
   ) {
-    // Per-file and total caps keep the base64-inflated (~33%) request body
-    // under the backend's 64 MiB limit — a single 30 MiB file or a batch summing
-    // to 40 MiB both stay clear once encoded.
-    const MAX_BYTES = 30 * 1024 * 1024;
-    const TOTAL_BYTES = 40 * 1024 * 1024;
     setAttachError(null);
     setImageRefusedFor(null);
-    let total = cited.attachments.reduce((n, a) => n + a.size, 0);
     const scope = target?.scope ?? composerScopeRef.current;
     const attachmentStashKey = target?.stashKey ?? stashKey;
-    const accepted: File[] = [];
     for (const file of files) {
       if (isEmptyMedia(file)) {
         setAttachError(m.chat_attachment_empty({ name: ltr(file.name) }));
@@ -5212,45 +5307,19 @@ export function ChatPanel({
         setImageRefusedFor(selectedModel?.id ?? null);
         continue;
       }
-      if (file.size > MAX_BYTES) {
-        setAttachError(m.chat_attachment_too_large({ name: ltr(file.name), size: fmtBytes(MAX_BYTES) }));
+      const attachment = composers.uploads.start(file, uploadChatAttachment);
+      if (composerMountedRef.current && composerScopeRef.current.projectId === scope.projectId && composerScopeRef.current.activeId === scope.activeId && composerScopeRef.current.mainView === scope.mainView) {
+        setAttachments((cur) => [...cur, attachment]);
+        composerRef.current?.insertToken(attachmentToken(attachment));
         continue;
       }
-      if (total + file.size > TOTAL_BYTES) {
-        setAttachError(m.chat_attachments_total_too_large({ size: fmtBytes(TOTAL_BYTES) }));
-        continue;
-      }
-      total += file.size;
-      accepted.push(file);
-    }
-    void Promise.allSettled(accepted.map(readAttachment)).then((results) => {
-      if (!isCurrentScope(sessionsOptions.queryKey)) return;
-      results.forEach((result, index) => {
-        const file = accepted[index];
-        if (result.status === "rejected") {
-          setAttachError(m.chat_attachment_unreadable({ name: ltr(file.name) }));
-          return;
-        }
-        const attachment = {
-          id: nextAttachmentId(),
-          dataUrl: result.value,
-          mediaType: file.type || "application/octet-stream",
-          name: file.name,
-          size: file.size,
-        };
-        if (composerMountedRef.current && composerScopeRef.current.projectId === scope.projectId && composerScopeRef.current.activeId === scope.activeId && composerScopeRef.current.mainView === scope.mainView) {
-          setAttachments((cur) => [...cur, attachment]);
-          composerRef.current?.insertToken(attachmentToken(attachment));
-          return;
-        }
-        const stash = composerStashes.get(attachmentStashKey) ?? EMPTY_COMPOSER_STASH;
-        composerStashes.set(attachmentStashKey, {
-          ...stash,
-          draft: [stash.draft, attachmentToken(attachment)].filter(Boolean).join(" "),
-          attachments: [...stash.attachments, attachment],
-        });
+      const stash = composerStashes.get(attachmentStashKey) ?? EMPTY_COMPOSER_STASH;
+      composerStashes.set(attachmentStashKey, {
+        ...stash,
+        draft: [stash.draft, attachmentToken(attachment)].filter(Boolean).join(" "),
+        attachments: [...stash.attachments, attachment],
       });
-    });
+    }
   }
 
   function addDropped(transfer: DataTransfer) {
@@ -5929,7 +5998,14 @@ export function ChatPanel({
   const allMessages = activeId ? (state.messagesBySession[activeId] ?? NO_MESSAGES) : NO_MESSAGES;
   const activeLeafId = activeId ? (state.activeLeafBySession[activeId] ?? null) : null;
   activeLeafRef.current = activeLeafId;
-  const messages = useMemo(() => activePath(allMessages, activeLeafId), [allMessages, activeLeafId]);
+  const messages = useMemo(() => {
+    const path = activePath(allMessages, activeLeafId);
+    const pathIds = new Set(path.map((m) => m.id));
+    const pendingUploads = allMessages.filter(
+      (m) => m.id.startsWith(LOCAL_UPLOAD_PREFIX) && !pathIds.has(m.id),
+    );
+    return pendingUploads.length ? [...path, ...pendingUploads] : path;
+  }, [allMessages, activeLeafId]);
   const viewedSessionId = mainView === "chat" ? activeId : null;
   useEffect(() => {
     if (embedded) return;
@@ -6072,8 +6148,9 @@ export function ChatPanel({
     chat: (id) => chatInfo?.(id),
     skill: (name) => commands.find((command) => command.name === canonicalSkillName(name) && command.source !== "command"),
     isPath: (path) => !bashMode && mentionPaths.has(path),
-    attachment: (id) => attachments.find((attachment) => attachment.id === id),
-  }), [knownCommand, commands, bashMode, mentionPaths, attachments, citedInDraft, chatInfo]);
+    attachment: (id) => attachments.find((attachment) => attachment.id === id) ?? composers.uploads.get(id),
+    uploads: composers.uploads,
+  }), [knownCommand, commands, bashMode, mentionPaths, attachments, citedInDraft, chatInfo, composers.uploads]);
 
   const transcriptSkills = useMemo(
     () => commands.filter((command) => command.source !== "command"),
@@ -6342,9 +6419,10 @@ export function ChatPanel({
       : undefined;
     const sending = preserveComposer
       ? { text: originalText, attachments: [] as typeof attachments }
-      : citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments);
+      : citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments, composers.uploads.get);
     const { text } = sending;
     const pending = sending.attachments;
+    const uploadIds = pending.map((a) => a.id);
     const attachmentsAtSend = attachments;
     const pendingAnnotations = preserveComposer ? [] : annotations;
     const wireAnnotations = pendingAnnotations.map((annotation) => ({
@@ -6354,10 +6432,11 @@ export function ChatPanel({
       text,
       goal: goalRequested ? text : undefined,
       plan: planRequested,
-      images: pending.map((attachment) => ({
+      attachments: pending.map((attachment) => ({
+        id: attachment.id,
         mediaType: attachment.mediaType,
         name: attachment.name,
-        dataUrl: attachment.dataUrl,
+        size: attachment.size,
       })),
       annotations: wireAnnotations,
     });
@@ -6546,13 +6625,29 @@ export function ChatPanel({
       }
       clearComposer();
       if (inSourceScope() && !turnOpts.agent) setSessionOverride({});
-      const images: ImageAttachment[] = pending.map((a) => ({
-        mediaType: a.mediaType,
-        dataBase64: a.dataUrl.slice(a.dataUrl.indexOf(",") + 1),
-        name: a.name,
-      }));
+      const showBusyUploadBubble = uploadIds.length > 0 && composers.uploads.summary(uploadIds).uploading;
+      const busyLocalId = showBusyUploadBubble ? `${LOCAL_UPLOAD_PREFIX}${clientTurnId}` : null;
+      if (busyLocalId) {
+        dispatch({
+          type: "optimisticUser",
+          id: busyLocalId,
+          sessionId: sid,
+          text: text || (pendingAnnotations.length ? m.chat_asked_about_selection() : ""),
+          attachments: pending.map((a) => ({ url: a.previewUrl, mediaType: a.mediaType, name: a.name })),
+          annotations: pendingAnnotations,
+          uploadIds,
+        });
+        if (inSourceScope()) pinTranscriptToBottom();
+      }
       let submitted = false as boolean;
       try {
+        const uploaded = pending.length
+          ? await Promise.all(pending.map((a) => composers.uploads.awaitUpload(a.id, uploadChatAttachment)))
+          : [];
+        const attachmentRefs: AttachmentRef[] = uploaded.map((u) => ({
+          fileName: u.fileName,
+          displayName: u.displayName,
+        }));
         const sendBusy = async () => {
           if (compactFirst) {
             const { message } = await mutCompactChatSession.runAsHeadlessPromise(workspace, sid, {});
@@ -6565,16 +6660,18 @@ export function ChatPanel({
             sid,
             text,
             turnOpts,
-            images.length ? images : undefined,
+            attachmentRefs.length ? attachmentRefs : undefined,
             wireAnnotations,
             clientTurnId,
             mode ?? undefined,
           );
         };
         const response = await queueSessionMutation(sendBusy);
+        if (busyLocalId) dispatch({ type: "removeLocal", sessionId: sid, messageId: busyLocalId });
         if (response.turn?.existing) await reseedSession(sid);
         finishSentMessage();
       } catch (err) {
+        if (busyLocalId) dispatch({ type: "removeLocal", sessionId: sid, messageId: busyLocalId });
         const msg = err instanceof Error ? err.message : String(err);
         const unconfirmed = submitted && !(err instanceof RejectedResponseError);
         if (unconfirmed) {
@@ -6609,6 +6706,7 @@ export function ChatPanel({
     }
     let sid = activeId;
     let submitted = false as boolean;
+    const localMessageId = `${LOCAL_PREFIX}${Date.now()}-${clientTurnId}`;
     try {
       clearComposer();
       preparingSend.current = true;
@@ -6616,9 +6714,11 @@ export function ChatPanel({
         if (!sid) {
           riseIntoPlace(threadRef, threadInnerRef, sentTail(), 500);
           const launchMessage = optimisticUserMessage({
-            text: text || m.chat_asked_about_selection(),
-            attachments: pending.map((a) => ({ url: a.dataUrl, mediaType: a.mediaType, name: a.name })),
+            id: localMessageId,
+            text: text || (pendingAnnotations.length ? m.chat_asked_about_selection() : ""),
+            attachments: pending.map((a) => ({ url: a.previewUrl, mediaType: a.mediaType, name: a.name })),
             annotations: pendingAnnotations,
+            uploadIds,
           }, null);
           setLaunch({ projectId, sessionId: null, message: launchMessage });
           const session = await openNewSession(effective, independentPlanMode, launchMessage);
@@ -6647,20 +6747,24 @@ export function ChatPanel({
         if (activeId !== null && inSourceScope()) riseIntoPlace(threadRef, threadInnerRef, sentTail(), 500);
         dispatch({
           type: "optimisticUser",
+          id: localMessageId,
           sessionId: sid,
-          text: text || m.chat_asked_about_selection(),
-          attachments: pending.map((a) => ({ url: a.dataUrl, mediaType: a.mediaType, name: a.name })),
+          text: text || (pendingAnnotations.length ? m.chat_asked_about_selection() : ""),
+          attachments: pending.map((a) => ({ url: a.previewUrl, mediaType: a.mediaType, name: a.name })),
           annotations: pendingAnnotations,
+          uploadIds,
         });
         dispatch({ type: "busy", sessionId: sid, busy: true });
       }
       if (inSourceScope()) pinTranscriptToBottom();
       if (inSourceScope() && sessionFilter === "archived") setSessionFilter("active");
       if (inSourceScope()) setSessionOverride({});
-      const images: ImageAttachment[] = pending.map((a) => ({
-        mediaType: a.mediaType,
-        dataBase64: a.dataUrl.slice(a.dataUrl.indexOf(",") + 1),
-        name: a.name,
+      const uploaded = pending.length
+        ? await Promise.all(pending.map((a) => composers.uploads.awaitUpload(a.id, uploadChatAttachment)))
+        : [];
+      const attachmentRefs: AttachmentRef[] = uploaded.map((u) => ({
+        fileName: u.fileName,
+        displayName: u.displayName,
       }));
       const targetSessionId = sid;
       if (!targetSessionId) throw new Error(m.chat_session_not_created());
@@ -6671,7 +6775,7 @@ export function ChatPanel({
           targetSessionId,
           text,
           turnOpts,
-          images.length ? images : undefined,
+          attachmentRefs.length ? attachmentRefs : undefined,
           wireAnnotations,
           clientTurnId,
           mode ?? undefined,
@@ -6705,7 +6809,10 @@ export function ChatPanel({
       restoreComposer(unconfirmed ? msg : null);
       clearFailedPlanCommand();
       if (submitted) await reseedSession(sid).catch(() => {});
-      else dispatch({ type: "busy", sessionId: sid, busy: false });
+      else {
+        dispatch({ type: "removeLocal", sessionId: sid, messageId: localMessageId });
+        dispatch({ type: "busy", sessionId: sid, busy: false });
+      }
       if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
         || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
       if (preserveComposer && !unconfirmed) {

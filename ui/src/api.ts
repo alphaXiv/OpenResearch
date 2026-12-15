@@ -37,7 +37,7 @@ import {
   type RemoteSessionInfo,
   type RunBannerLevel,
   type EnvRequestVar,
-  type ImageAttachment,
+  type AttachmentRef,
   type OrxSource,
   type RespondReq,
   type SetEnvVarReq,
@@ -200,7 +200,7 @@ import type { WorkspaceInvalidation } from "./queries/invalidation";
 import type { GlobalWorkspace, ProjectWorkspace } from "./workspaceState";
 import { m } from "./paraglide/messages.js";
 import { getLocale } from "./paraglide/runtime.js";
-import { fmtNumber } from "./i18n";
+import { fmtNumber, ltr } from "./i18n";
 import type { ChartEdit, ChatShownRun, Flag, RunMonitor, RunMonitorSummary, RunOutcome } from "./runMonitor/types";
 import type { LitSource } from "./orxCommand";
 export type { LitSource };
@@ -776,6 +776,7 @@ export interface ChatPart {
   phase?: "commentary" | "final_answer";
   text?: string;
   name?: string;
+  mediaType?: string;
   tool?: string;
   state?: ChatToolState;
   prompt?: ChatPrompt;
@@ -791,6 +792,13 @@ export interface ChatMessage {
   createdAt: number;
   completedAt?: number | null;
   parentId?: string | null;
+  uploadIds?: number[];
+}
+
+export interface UploadedAttachment {
+  fileName: string;
+  displayName: string;
+  size: number;
 }
 
 
@@ -1086,6 +1094,61 @@ export function createApi(
 
   const chatAttachmentUrl = (name: string) =>
     url(`/api/chat/attachments/${name.split("/").map(encodeURIComponent).join("/")}`);
+
+  const uploadChatAttachment = (
+    file: File,
+    opts: { onProgress?: (loaded: number, total: number) => void; signal?: AbortSignal } = {},
+  ): Promise<UploadedAttachment> =>
+    new Promise((resolve, reject) => {
+      if (opts.signal?.aborted) {
+        reject(new DOMException("Upload aborted", "AbortError"));
+        return;
+      }
+      const target = url(`/api/chat/attachments?name=${encodeURIComponent(file.name)}`);
+      const xhr = new XMLHttpRequest();
+      const abort = () => xhr.abort();
+      opts.signal?.addEventListener("abort", abort, { once: true });
+      const unsubscribe = client.subscribeReplacement(abort);
+      const cleanup = () => {
+        opts.signal?.removeEventListener("abort", abort);
+        unsubscribe();
+      };
+      xhr.open("POST", target);
+      xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+      xhr.upload.onprogress = (event) => {
+        const total = event.lengthComputable && event.total > 0 ? event.total : file.size;
+        opts.onProgress?.(Math.min(event.loaded, total), total);
+      };
+      xhr.onload = () => {
+        cleanup();
+        if (xhr.status >= 200 && xhr.status < 300) {
+          try {
+            resolve(JSON.parse(xhr.responseText) as UploadedAttachment);
+          } catch {
+            reject(new Error(m.chat_attachment_upload_failed({ name: ltr(file.name) })));
+          }
+          return;
+        }
+        let message = "";
+        try {
+          const parsed = JSON.parse(xhr.responseText) as { error?: string };
+          if (typeof parsed.error === "string") message = parsed.error;
+        } catch {
+          message = xhr.responseText.trim();
+        }
+        const ErrorType = xhr.status >= 400 && xhr.status < 500 ? RejectedResponseError : Error;
+        reject(new ErrorType(message || `HTTP ${xhr.status}`));
+      };
+      xhr.onerror = () => {
+        cleanup();
+        reject(new ConnectionLostError(m.request_connection_lost()));
+      };
+      xhr.onabort = () => {
+        cleanup();
+        reject(new DOMException("Upload aborted", "AbortError"));
+      };
+      xhr.send(file);
+    });
 
   const listProjects = (signal?: AbortSignal) =>
     call("projects.list", null, null, signal).then((r) => r.projects as Project[]);
@@ -1861,7 +1924,7 @@ export function createApi(
     sessionId: string,
     text: string,
     opts: TurnOptions = {},
-    images?: ImageAttachment[],
+    attachments?: AttachmentRef[],
     annotations?: TextAnnotation[],
     clientTurnId?: string,
     mode?: "steer",
@@ -1874,7 +1937,7 @@ export function createApi(
       permissionMode: opts.permissionMode,
       planMode: opts.planMode,
       reasoningLevel: opts.reasoningLevel,
-      images,
+      attachments,
       annotations,
       mode,
     };
@@ -2070,6 +2133,7 @@ export function createApi(
     artifactUrl,
     runImageUrl,
     chatAttachmentUrl,
+    uploadChatAttachment,
     listProjects,
     listProjectActivity,
     getUiState,

@@ -34,7 +34,7 @@ use sha2::{Digest as _, Sha256};
 use tokio::sync::{watch, Mutex};
 
 use crate::attachments::{
-    is_picture_ext, save_images, without_attachment_tokens, ImageAttachment, SavedAttachment,
+    is_picture_ext, resolve_attachments, without_attachment_tokens, AttachmentRef, SavedAttachment,
 };
 use crate::handoff::rebase_prepared_attachment_paths;
 use crate::queue::{
@@ -430,14 +430,14 @@ pub enum TurnAdmission {
 }
 
 pub enum TurnAttachments {
-    Uploaded(Vec<ImageAttachment>),
+    Attached(Vec<AttachmentRef>),
     Replayed(Vec<SavedAttachment>),
 }
 
 impl TurnAttachments {
     fn hash_value(&self) -> Value {
         match self {
-            Self::Uploaded(images) => json!(images),
+            Self::Attached(attachments) => json!(attachments),
             Self::Replayed(saved) => json!(saved
                 .iter()
                 .map(|attachment| json!({
@@ -448,9 +448,9 @@ impl TurnAttachments {
         }
     }
 
-    fn save(self) -> Result<Vec<SavedAttachment>> {
+    fn resolve(self) -> Result<Vec<SavedAttachment>> {
         match self {
-            Self::Uploaded(images) => save_images(&images),
+            Self::Attached(attachments) => resolve_attachments(&attachments),
             Self::Replayed(saved) => Ok(saved),
         }
     }
@@ -938,7 +938,7 @@ impl ChatHost {
         session_id: &str,
         text: String,
         overrides: TurnOverrides,
-        images: Vec<ImageAttachment>,
+        attachments: Vec<AttachmentRef>,
         annotations: Vec<TextAnnotation>,
         client_turn_id: Option<String>,
         orx: Option<OrxDisplay>,
@@ -953,7 +953,7 @@ impl ChatHost {
         let _submission = lock.lock().await;
         let store = Store::open()?;
         let id = client_turn_id.as_deref().filter(|id| !id.trim().is_empty());
-        let request_hash = message_request_hash(&text, &overrides, &images, &annotations)?;
+        let request_hash = message_request_hash(&text, &overrides, &attachments, &annotations)?;
         if let Some(id) = id {
             if let Some((hash, delivered)) = store.steer_receipt(session_id, id)? {
                 if hash != request_hash {
@@ -975,7 +975,7 @@ impl ChatHost {
                         session_id,
                         text,
                         overrides,
-                        images,
+                        attachments,
                         annotations,
                         client_turn_id,
                         orx,
@@ -984,7 +984,7 @@ impl ChatHost {
                     .map(Some);
             }
         }
-        if !text.trim().is_empty() && images.is_empty() && annotations.is_empty() {
+        if !text.trim().is_empty() && attachments.is_empty() && annotations.is_empty() {
             let sink = {
                 let steering = self.turns.steering.lock().unwrap();
                 steering
@@ -1036,7 +1036,7 @@ impl ChatHost {
             session_id,
             text,
             overrides,
-            images,
+            attachments,
             annotations,
             client_turn_id,
             orx,
@@ -1051,7 +1051,7 @@ impl ChatHost {
         session_id: &str,
         text: String,
         overrides: TurnOverrides,
-        images: Vec<ImageAttachment>,
+        attachments: Vec<AttachmentRef>,
         annotations: Vec<TextAnnotation>,
         client_turn_id: Option<String>,
         orx: Option<OrxDisplay>,
@@ -1068,7 +1068,7 @@ impl ChatHost {
             session_id,
             text,
             overrides,
-            images,
+            attachments,
             annotations,
             client_turn_id,
             orx,
@@ -1082,14 +1082,14 @@ impl ChatHost {
         session_id: &str,
         text: String,
         overrides: TurnOverrides,
-        images: Vec<ImageAttachment>,
+        attachments: Vec<AttachmentRef>,
         annotations: Vec<TextAnnotation>,
         client_turn_id: Option<String>,
         orx: Option<OrxDisplay>,
     ) -> Result<SendMessageResult> {
         if let Some(id) = client_turn_id.as_deref().filter(|id| !id.trim().is_empty()) {
             if let Some((hash, delivered)) = Store::open()?.steer_receipt(session_id, id)? {
-                if hash != message_request_hash(&text, &overrides, &images, &annotations)? {
+                if hash != message_request_hash(&text, &overrides, &attachments, &annotations)? {
                     return Err(client_turn_conflict());
                 }
                 if delivered {
@@ -1132,7 +1132,7 @@ impl ChatHost {
                     replace_settings: false,
                     transcript,
                     overrides,
-                    images: TurnAttachments::Uploaded(images),
+                    images: TurnAttachments::Attached(attachments),
                     admission: TurnAdmission::QueueIfBusy,
                     client_turn_id,
                     request_hash: None,
@@ -1447,7 +1447,7 @@ impl ChatHost {
                                 record_user_message: false,
                             },
                             overrides: settings,
-                            images: TurnAttachments::Uploaded(Vec::new()),
+                            images: TurnAttachments::Attached(Vec::new()),
                             admission: TurnAdmission::Recovery {
                                 previous_client_turn_id: turn.client_turn_id,
                                 flag_input: turn.flag_input,
@@ -1541,7 +1541,7 @@ impl ChatHost {
                     record_user_message: true,
                 },
                 overrides: TurnOverrides::default(),
-                images: TurnAttachments::Uploaded(Vec::new()),
+                images: TurnAttachments::Attached(Vec::new()),
                 admission: TurnAdmission::Preclaimed(guard),
                 client_turn_id: None,
                 request_hash: None,
@@ -1704,7 +1704,7 @@ impl ChatHost {
                     .unwrap()
                     .get(session_id)
                     .is_some_and(|queue| !queue.is_empty());
-                let limited = matches!(images, TurnAttachments::Uploaded(_))
+                let limited = matches!(images, TurnAttachments::Attached(_))
                     && store
                         .usage_limit(&session.harness, session.profile_id.as_deref())?
                         .is_some();
@@ -1715,10 +1715,10 @@ impl ChatHost {
                     if matches!(turns.get(session_id), Some(TurnState::Cancelling)) {
                         return Err(anyhow!("session is stopping — send again once it is idle"));
                     }
-                    let TurnAttachments::Uploaded(images) = images else {
+                    let TurnAttachments::Attached(attachments) = images else {
                         return Err(anyhow!("a re-sampled turn cannot be queued"));
                     };
-                    if text.trim().is_empty() && images.is_empty() && !has_annotations {
+                    if text.trim().is_empty() && attachments.is_empty() && !has_annotations {
                         return Err(anyhow!("message content is required"));
                     }
                     let message = messages
@@ -1767,7 +1767,8 @@ impl ChatHost {
                         transcript_text,
                         orx,
                         overrides,
-                        images,
+                        attachments,
+                        images: Vec::new(),
                         annotations,
                         dispatch_attempts: 0,
                         dispatch_error: None,
@@ -1986,7 +1987,7 @@ impl ChatHost {
             store.set_chat_session_archived(&session.id, false)?;
             session.archived = false;
         }
-        let saved_images = images.save()?;
+        let saved_images = images.resolve()?;
         let display_text = orx
             .first()
             .map(|orx| orx.text.as_str())
@@ -2091,7 +2092,7 @@ impl ChatHost {
                 .collect();
             turn_text.push_str(&format!(
                 "\n\n<attached-files>\nThe user attached {} file(s) to this message, saved on disk at:\n{list}\
-                 Open each before responding — your file-reading tool (Read) handles text, PDFs and images.\n</attached-files>",
+                 Open each before responding — your file-reading tool (Read) handles text, PDFs and images, and video/audio tools accept the local path.\n</attached-files>",
                 saved_images.len()
             ));
         }
@@ -2439,7 +2440,7 @@ impl ChatHost {
                             record_user_message: true,
                         },
                         overrides,
-                        images: TurnAttachments::Uploaded(Vec::new()),
+                        images: TurnAttachments::Attached(Vec::new()),
                         admission: TurnAdmission::RejectIfBusy,
                         client_turn_id: None,
                         request_hash: None,
@@ -2680,7 +2681,7 @@ fn message_transcript(text: &str, annotations: &[TextAnnotation]) -> TranscriptD
 fn message_request_hash(
     text: &str,
     overrides: &TurnOverrides,
-    images: &[ImageAttachment],
+    attachments: &[AttachmentRef],
     annotations: &[TextAnnotation],
 ) -> Result<String> {
     turn_request_hash(
@@ -2690,7 +2691,7 @@ fn message_request_hash(
         }],
         &message_transcript(text, annotations),
         overrides,
-        &TurnAttachments::Uploaded(images.to_vec()),
+        &TurnAttachments::Attached(attachments.to_vec()),
     )
 }
 
