@@ -1564,13 +1564,11 @@
   "settings_reinstall_for_updates": "Переустановите через установщик orx, чтобы получать обновления автоматически.",
   "chat_one_annotation": "1 пометка",
   "chat_annotation_count": "Пометок: {count}",
-  "chat_attachment_too_large": "{name} слишком большой — каждое вложение должно быть меньше {size}.",
   "chat_remove_attachment": "Удалить {name}",
   "chat_attachment_unreadable": "Не удалось прочитать {name}. Попробуйте прикрепить его ещё раз.",
   "chat_attachment_folder": "{name} — это папка. Прикрепите файлы из неё.",
   "chat_attachment_empty": "{name} пуст, прикреплять нечего.",
   "chat_drop_to_attach": "Отпустите, чтобы прикрепить",
-  "chat_attachments_total_too_large": "Вложения превышают общий лимит в {size} — удалите одно и попробуйте снова.",
   "chat_model_no_image_input": "{model} не умеет просматривать изображения. Удалите изображение или переключитесь на модель с поддержкой изображений.",
   "chat_update_permissions_failed": "Не удалось изменить разрешения. Попробуйте ещё раз.",
   "chat_exit_plan_failed": "Не удалось выйти из режима плана. Попробуйте ещё раз.",
@@ -3111,5 +3109,13 @@
   "swarm_question_composer_placeholder": "Напишите ответ или обсудите его с Директором.",
   "swarm_question_submit_to_swarm": "Отправить в рой",
   "swarm_question_ask_director": "Спросить Директора",
-  "swarm_question_paused_hint": "Возобновите рой, чтобы отправить ответ."
+  "swarm_question_paused_hint": "Возобновите рой, чтобы отправить ответ.",
+  "chat_attachment_upload_failed": "Не удалось загрузить {name}. Попробуйте еще раз.",
+  "chat_upload_progress": "Загрузка {percent}% ({loaded} из {total})",
+  "chat_upload_progress_files": "Загрузка файлов: {count}, {percent}% ({loaded} из {total})",
+  "chat_upload_finishing": "Завершение загрузки…",
+  "activity_inspected_video": "Видео просмотрено",
+  "activity_inspecting_video": "Просмотр видео",
+  "activity_inspected_video_range": "Видео просмотрено ({range})",
+  "activity_inspecting_video_range": "Просмотр видео ({range})"
 }

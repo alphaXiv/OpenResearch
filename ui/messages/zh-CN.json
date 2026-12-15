@@ -1558,13 +1558,11 @@
   "settings_reinstall_for_updates": "请使用 orx 安装程序重新安装，以获得自动更新。",
   "chat_one_annotation": "1 条批注",
   "chat_annotation_count": "{count} 条批注",
-  "chat_attachment_too_large": "{name} 太大 — 每个附件必须小于 {size}。",
   "chat_remove_attachment": "移除 {name}",
   "chat_attachment_unreadable": "无法读取 {name}。请重新附加。",
   "chat_attachment_folder": "{name} 是文件夹。请改为附加其中的文件。",
   "chat_attachment_empty": "{name} 是空文件，没有可附加的内容。",
   "chat_drop_to_attach": "松开以添加附件",
-  "chat_attachments_total_too_large": "附件总大小超过 {size} 限制 — 请移除一个附件后重试。",
   "chat_model_no_image_input": "{model} 无法查看图片。请移除图片，或切换到支持图片的模型。",
   "chat_update_permissions_failed": "无法更新权限。请重试。",
   "chat_exit_plan_failed": "无法退出计划模式。请重试。",
@@ -3111,5 +3109,13 @@
   "swarm_question_composer_placeholder": "输入回答，或与总监讨论。",
   "swarm_question_submit_to_swarm": "提交给集群",
   "swarm_question_ask_director": "询问总监",
-  "swarm_question_paused_hint": "恢复集群后才能提交回答。"
+  "swarm_question_paused_hint": "恢复集群后才能提交回答。",
+  "chat_attachment_upload_failed": "无法上传 {name}。请重试。",
+  "chat_upload_progress": "正在上传 {percent}% ({loaded} / {total})",
+  "chat_upload_progress_files": "正在上传 {count} 个文件，{percent}% ({loaded} / {total})",
+  "chat_upload_finishing": "正在完成上传…",
+  "activity_inspected_video": "已查看视频",
+  "activity_inspecting_video": "正在查看视频",
+  "activity_inspected_video_range": "已查看视频 ({range})",
+  "activity_inspecting_video_range": "正在查看视频 ({range})"
 }

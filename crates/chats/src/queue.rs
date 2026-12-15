@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use tokio::sync::mpsc;
 use tokio::sync::watch;
 
-use crate::attachments::ImageAttachment;
+use crate::attachments::{save_legacy_images, AttachmentRef, LegacyImageAttachment};
 use crate::client_turn_conflict;
 use crate::ChatEvent;
 use crate::{
@@ -137,7 +137,10 @@ pub struct QueuedMessage {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub orx: Vec<OrxDisplay>,
     pub overrides: TurnOverrides,
-    pub images: Vec<ImageAttachment>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<AttachmentRef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub images: Vec<LegacyImageAttachment>,
     pub annotations: Vec<TextAnnotation>,
     #[serde(default)]
     pub dispatch_attempts: u32,
@@ -171,7 +174,7 @@ pub fn legacy_opening_message(
             record_user_message: !brief_recorded,
         },
         &overrides,
-        &TurnAttachments::Uploaded(Vec::new()),
+        &TurnAttachments::Attached(Vec::new()),
     )?;
     let payload = QueuedMessage {
         id: id.clone(),
@@ -181,6 +184,7 @@ pub fn legacy_opening_message(
         transcript_text,
         orx: Vec::new(),
         overrides,
+        attachments: Vec::new(),
         images: Vec::new(),
         annotations: Vec::new(),
         dispatch_attempts: 0,
@@ -209,10 +213,10 @@ pub fn queued_label(m: &QueuedMessage) -> String {
         .map(|orx| orx.text.as_str())
         .or(m.transcript_text.as_deref())
         .unwrap_or(&m.text);
-    if !display_text.trim().is_empty() || m.images.is_empty() {
+    let n = m.attachments.len() + m.images.len();
+    if !display_text.trim().is_empty() || n == 0 {
         return display_text.to_string();
     }
-    let n = m.images.len();
     format!("{n} attachment{}", if n == 1 { "" } else { "s" })
 }
 
@@ -224,7 +228,7 @@ pub fn queued_steer_ineligible_reason(
     if m.dispatch_error.is_some() {
         return Some("This queued message must be retried or removed.");
     }
-    if !m.images.is_empty() || !m.annotations.is_empty() {
+    if !m.attachments.is_empty() || !m.images.is_empty() || !m.annotations.is_empty() {
         return Some("Messages with attachments wait for the next turn.");
     }
     if m.agent.is_some() {
@@ -961,27 +965,42 @@ impl ChatHost {
                     Err(error)
                 }
                 Ok(()) => {
-                    self.send_message_showing(
-                        session_id,
-                        SendTurnRequest {
-                            messages,
-                            prepared_input: None,
-                            replace_settings: false,
-                            transcript: TranscriptDisplay {
-                                text: item.transcript_text.clone(),
-                                annotations: None,
-                                orx: item.orx.clone(),
-                                record_user_message: true,
-                            },
-                            overrides,
-                            images: TurnAttachments::Uploaded(item.images.clone()),
-                            admission: TurnAdmission::Preclaimed(guard),
-                            client_turn_id: Some(item.client_turn_id.clone()),
-                            request_hash: Some(item.request_hash.clone()),
-                            continuation: false,
-                        },
-                    )
-                    .await
+                    let legacy = if item.images.is_empty() {
+                        Ok(Vec::new())
+                    } else {
+                        save_legacy_images(&item.images)
+                    };
+                    match legacy {
+                        Err(error) => {
+                            guard.release().await;
+                            Err(error)
+                        }
+                        Ok(legacy) => {
+                            let mut attachments = item.attachments.clone();
+                            attachments.extend(legacy);
+                            self.send_message_showing(
+                                session_id,
+                                SendTurnRequest {
+                                    messages,
+                                    prepared_input: None,
+                                    replace_settings: false,
+                                    transcript: TranscriptDisplay {
+                                        text: item.transcript_text.clone(),
+                                        annotations: None,
+                                        orx: item.orx.clone(),
+                                        record_user_message: true,
+                                    },
+                                    overrides,
+                                    images: TurnAttachments::Attached(attachments),
+                                    admission: TurnAdmission::Preclaimed(guard),
+                                    client_turn_id: Some(item.client_turn_id.clone()),
+                                    request_hash: Some(item.request_hash.clone()),
+                                    continuation: false,
+                                },
+                            )
+                            .await
+                        }
+                    }
                 }
             };
             match send_result {
@@ -1189,7 +1208,7 @@ impl ChatHost {
             record_user_message: true,
         };
         let overrides = TurnOverrides::default();
-        let images = TurnAttachments::Uploaded(Vec::new());
+        let images = TurnAttachments::Attached(Vec::new());
         let queued = QueuedMessage {
             id: id.clone(),
             client_turn_id: client_turn_id.clone(),
@@ -1198,6 +1217,7 @@ impl ChatHost {
             transcript_text: None,
             orx,
             overrides,
+            attachments: Vec::new(),
             images: Vec::new(),
             annotations: Vec::new(),
             dispatch_attempts: 0,
@@ -1451,7 +1471,7 @@ impl ChatHost {
                 record_user_message: false,
             },
             overrides: TurnOverrides::default(),
-            images: TurnAttachments::Uploaded(Vec::new()),
+            images: TurnAttachments::Attached(Vec::new()),
             admission: TurnAdmission::Preclaimed(guard),
             client_turn_id: None,
             request_hash: None,

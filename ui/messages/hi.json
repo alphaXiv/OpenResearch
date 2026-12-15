@@ -1564,13 +1564,11 @@
   "settings_reinstall_for_updates": "ऑटोमैटिक अपडेट पाने के लिए orx इंस्टॉलर से फिर से इंस्टॉल करें।",
   "chat_one_annotation": "1 एनोटेशन",
   "chat_annotation_count": "{count} एनोटेशन",
-  "chat_attachment_too_large": "{name} बहुत बड़ी है — हर अटैचमेंट {size} से कम होनी चाहिए।",
   "chat_remove_attachment": "{name} हटाएँ",
   "chat_attachment_unreadable": "{name} पढ़ा नहीं जा सका। इसे फिर से अटैच करके देखें।",
   "chat_attachment_folder": "{name} एक फ़ोल्डर है। इसके बजाय इसके अंदर की फ़ाइलें अटैच करें।",
   "chat_attachment_empty": "{name} खाली है, इसलिए अटैच करने के लिए कुछ नहीं है।",
   "chat_drop_to_attach": "अटैच करने के लिए छोड़ें",
-  "chat_attachments_total_too_large": "अटैचमेंट {size} की कुल सीमा से ज़्यादा हैं — एक हटाएं और फिर से कोशिश करें।",
   "chat_model_no_image_input": "{model} इमेज नहीं देख सकता। इमेज हटाएं या इमेज सपोर्ट वाले मॉडल पर स्विच करें।",
   "chat_update_permissions_failed": "अनुमतियाँ अपडेट नहीं हो सकीं। फिर से कोशिश करें।",
   "chat_exit_plan_failed": "प्लान मोड से बाहर नहीं निकला जा सका। फिर से कोशिश करें।",
@@ -3111,5 +3109,13 @@
   "swarm_question_composer_placeholder": "उत्तर लिखें, या Director से इस पर चर्चा करें।",
   "swarm_question_submit_to_swarm": "स्वॉर्म को भेजें",
   "swarm_question_ask_director": "Director से पूछें",
-  "swarm_question_paused_hint": "उत्तर भेजने के लिए स्वॉर्म फिर से शुरू करें।"
+  "swarm_question_paused_hint": "उत्तर भेजने के लिए स्वॉर्म फिर से शुरू करें।",
+  "chat_attachment_upload_failed": "{name} अपलोड नहीं हो सका। फिर से कोशिश करें।",
+  "chat_upload_progress": "अपलोड हो रहा है {percent}% ({total} में से {loaded})",
+  "chat_upload_progress_files": "{count} फ़ाइलें अपलोड हो रही हैं, {percent}% ({total} में से {loaded})",
+  "chat_upload_finishing": "अपलोड पूरा हो रहा है…",
+  "activity_inspected_video": "वीडियो की जांच की गई",
+  "activity_inspecting_video": "वीडियो की जांच हो रही है",
+  "activity_inspected_video_range": "वीडियो की जांच की गई ({range})",
+  "activity_inspecting_video_range": "वीडियो की जांच हो रही है ({range})"
 }

@@ -1595,13 +1595,11 @@
   "settings_reinstall_for_updates": "Otomatik güncellemeler için orx yükleyicisiyle yeniden yükleyin.",
   "chat_one_annotation": "1 not",
   "chat_annotation_count": "{count} not",
-  "chat_attachment_too_large": "{name} çok büyük — her ek {size} sınırının altında olmalı.",
   "chat_remove_attachment": "{name} öğesini kaldır",
   "chat_attachment_unreadable": "{name} okunamadı. Yeniden eklemeyi deneyin.",
   "chat_attachment_folder": "{name} bir klasör. Bunun yerine içindeki dosyaları ekleyin.",
   "chat_attachment_empty": "{name} boş, eklenecek bir şey yok.",
   "chat_drop_to_attach": "Eklemek için bırak",
-  "chat_attachments_total_too_large": "Ekler {size} toplam sınırını aşıyor — birini kaldırıp yeniden deneyin.",
   "chat_model_no_image_input": "{model} görselleri görüntüleyemiyor. Görseli kaldırın veya görsel destekli bir modele geçin.",
   "chat_update_permissions_failed": "İzinler güncellenemedi. Yeniden deneyin.",
   "chat_exit_plan_failed": "Plan modundan çıkılamadı. Yeniden deneyin.",
@@ -3111,5 +3109,13 @@
   "swarm_question_composer_placeholder": "Bir yanıt yazın ya da Director ile tartışın.",
   "swarm_question_submit_to_swarm": "Sürüye gönder",
   "swarm_question_ask_director": "Director’a sor",
-  "swarm_question_paused_hint": "Yanıt göndermek için sürüyü devam ettirin."
+  "swarm_question_paused_hint": "Yanıt göndermek için sürüyü devam ettirin.",
+  "chat_attachment_upload_failed": "{name} yüklenemedi. Tekrar deneyin.",
+  "chat_upload_progress": "Yükleniyor %{percent} ({loaded} / {total})",
+  "chat_upload_progress_files": "{count} dosya yükleniyor, %{percent} ({loaded} / {total})",
+  "chat_upload_finishing": "Yükleme tamamlanıyor…",
+  "activity_inspected_video": "Video incelendi",
+  "activity_inspecting_video": "Video inceleniyor",
+  "activity_inspected_video_range": "Video incelendi ({range})",
+  "activity_inspecting_video_range": "Video inceleniyor ({range})"
 }

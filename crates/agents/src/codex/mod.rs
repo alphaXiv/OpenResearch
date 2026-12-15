@@ -1373,6 +1373,8 @@ impl Agent for Codex {
                 };
                 let auto_review_supported = config_supports_auto_review(&config)
                     && super::detect::api_key("OPENAI_BASE_URL").is_none();
+                let chatgpt_auth = auto_review_supported
+                    && has_chatgpt_oauth(client.native_store(), input.profile.as_deref());
                 let mut setup = codex_thread_setup(
                     &repo,
                     &playbook_md,
@@ -1381,7 +1383,7 @@ impl Agent for Codex {
                     input.model.as_deref(),
                     input.service_tier.as_deref(),
                 )?;
-                add_orx_servers(&mut setup, &config, &input.tools)?;
+                add_orx_servers(&mut setup, &config, &input.tools, chatgpt_auth)?;
                 resume_for_compaction(&client, thread_id, &session.path, setup).await?;
                 client
             }
@@ -2472,7 +2474,7 @@ fn item_to_part(item: &Value, completed: bool, prior: &[WirePart]) -> Option<Wir
             let output = if failed {
                 item.get("error").map(value_to_pretty)
             } else if completed {
-                item.get("result").map(value_to_pretty)
+                item.get("result").map(media_value_to_pretty)
             } else {
                 None
             };
@@ -2496,7 +2498,7 @@ fn item_to_part(item: &Value, completed: bool, prior: &[WirePart]) -> Option<Wir
             let input = serde_json::json!({
                 "arguments": item.get("arguments").cloned().unwrap_or(Value::Null),
             });
-            let output = item.get("contentItems").map(value_to_pretty);
+            let output = item.get("contentItems").map(media_value_to_pretty);
             Some(tool_part(
                 id,
                 &name,
@@ -2899,6 +2901,67 @@ fn value_to_pretty(value: &Value) -> String {
     }
 }
 
+fn media_value_to_pretty(value: &Value) -> String {
+    value_to_pretty(&sanitize_tool_media(value))
+}
+
+fn sanitize_tool_media(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(sanitize_tool_media).collect()),
+        Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            let kind = map.get("type").and_then(Value::as_str);
+            let mime = map.get("mimeType").and_then(Value::as_str);
+            for (key, entry) in map {
+                let replacement = match (kind, key.as_str(), entry.as_str()) {
+                    (Some("image" | "audio"), "data", Some(data)) => {
+                        Some(omitted_media_label(mime.or(kind).unwrap_or("media"), data))
+                    }
+                    (Some("inputImage" | "inputAudio"), "imageUrl" | "audioUrl", Some(url))
+                        if url.starts_with("data:") =>
+                    {
+                        let (label, payload) = match url.split_once(',') {
+                            Some((head, body)) => (
+                                head.strip_prefix("data:")
+                                    .and_then(|s| s.split(';').next())
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or("media"),
+                                body,
+                            ),
+                            None => ("media", url),
+                        };
+                        Some(omitted_media_label(label, payload))
+                    }
+                    (Some("text" | "inputText"), "text", Some(text))
+                        if matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'['))
+                            && text.contains("data") =>
+                    {
+                        serde_json::from_str::<Value>(text)
+                            .ok()
+                            .map(|parsed| sanitize_tool_media(&parsed))
+                            .and_then(|sanitized| serde_json::to_string(&sanitized).ok())
+                    }
+                    _ => None,
+                };
+                out.insert(
+                    key.clone(),
+                    replacement.map_or_else(|| sanitize_tool_media(entry), Value::String),
+                );
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+fn omitted_media_label(label: &str, base64: &str) -> String {
+    let bytes = ((base64.len() as u64) * 3) / 4;
+    format!(
+        "[{label}, {} omitted]",
+        system::data_dir::human_bytes(bytes)
+    )
+}
+
 fn plan_part_id(item_id: &str) -> String {
     format!("plan-item-{item_id}")
 }
@@ -3001,28 +3064,83 @@ async fn codex_playbook(events: &dyn SessionEvents) -> Result<(PathBuf, String)>
     events.playbook(Codex.session_skills_dir()).await
 }
 
-fn add_orx_servers(setup: &mut Value, codex_config: &Value, tools: &OrxTools) -> Result<()> {
+fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>) -> bool {
+    let home = match profile {
+        Some(id) => match crate::profiles::home(id, "codex") {
+            Ok(home) => home,
+            Err(_) => return false,
+        },
+        None => native_store::codex_home(native_store),
+    };
+    let Some(auth) = read_json(home.join("auth.json")) else {
+        return false;
+    };
+    if matches!(
+        auth.get("auth_mode").and_then(Value::as_str),
+        Some("apikey" | "api_key")
+    ) {
+        return false;
+    }
+    auth.get("tokens")
+        .and_then(|t| t.get("id_token"))
+        .and_then(Value::as_str)
+        .and_then(jwt_payload)
+        .is_some()
+}
+
+fn add_orx_servers(
+    setup: &mut Value,
+    codex_config: &Value,
+    tools: &OrxTools,
+    chatgpt_auth: bool,
+) -> Result<()> {
     setup["config"] = json!({"mcp_servers": crate::codex::host::alphaxiv_config(
         &codex_config["config"]["mcp_servers"],
         &tools.alphaxiv_write_tools,
     )?});
-    let Some(server) = &tools.mcp else {
-        return Ok(());
-    };
     let config = &mut setup["config"];
-    let env: serde_json::Map<String, Value> = server
-        .env
-        .iter()
-        .map(|(name, value)| (name.clone(), Value::String(value.clone())))
-        .collect();
-    config["mcp_servers"]["orx"] = serde_json::json!({
-        "command": server.command,
-        "args": server.args,
-        "env": env,
-        "default_tools_approval_mode": "approve",
-        "tool_timeout_sec": server.tool_timeout_secs as f64,
-    });
-    config["features"] = serde_json::json!({"multi_agent": false, "multi_agent_v2": false});
+    let mut features = serde_json::Map::new();
+    if let Some(server) = &tools.mcp {
+        let env: serde_json::Map<String, Value> = server
+            .env
+            .iter()
+            .map(|(name, value)| (name.clone(), Value::String(value.clone())))
+            .collect();
+        config["mcp_servers"]["orx"] = serde_json::json!({
+            "command": server.command,
+            "args": server.args,
+            "env": env,
+            "default_tools_approval_mode": "approve",
+            "tool_timeout_sec": server.tool_timeout_secs as f64,
+        });
+        features.insert("multi_agent".into(), Value::Bool(false));
+        features.insert("multi_agent_v2".into(), Value::Bool(false));
+    }
+    if chatgpt_auth {
+        let apps_enabled = codex_config
+            .pointer("/config/features/apps")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let video_disabled = codex_config
+            .pointer("/config/apps/connector_openai_video_tool/enabled")
+            .and_then(Value::as_bool)
+            == Some(false);
+        if !video_disabled {
+            let mut apps = serde_json::Map::new();
+            if !apps_enabled {
+                features.insert("apps".into(), Value::Bool(true));
+                apps.insert("_default".into(), serde_json::json!({ "enabled": false }));
+            }
+            apps.insert(
+                "connector_openai_video_tool".into(),
+                serde_json::json!({ "enabled": true }),
+            );
+            config["apps"] = Value::Object(apps);
+        }
+    }
+    if !features.is_empty() {
+        config["features"] = Value::Object(features);
+    }
     Ok(())
 }
 
@@ -3102,6 +3220,8 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
             };
             let auto_review_supported = config_supports_auto_review(&config)
                 && super::detect::api_key("OPENAI_BASE_URL").is_none();
+            let chatgpt_auth = auto_review_supported
+                && has_chatgpt_oauth(client.native_store(), ctx.profile.as_deref());
             let (_, approval_policy, approvals_reviewer) =
                 codex_policies(ctx.permission_mode, auto_review_supported);
 
@@ -3113,7 +3233,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 ctx.model.as_deref(),
                 ctx.service_tier.as_deref(),
             )?;
-            add_orx_servers(&mut thread_setup, &config, &ctx.tools)?;
+            add_orx_servers(&mut thread_setup, &config, &ctx.tools, chatgpt_auth)?;
             if ctx.reset_native_model {
                 append_native_recovery_context(ctx, &mut thread_setup)?;
                 ctx.forget_native_session();
@@ -3600,19 +3720,24 @@ fn approval_card(
     params: &Value,
 ) -> Option<(String, WirePart)> {
     let (tool, input) = if method == "mcpServer/elicitation/request" {
+        let empty_schema = params
+            .pointer("/requestedSchema/properties")
+            .and_then(Value::as_object)
+            .is_none_or(serde_json::Map::is_empty);
         if params
             .pointer("/_meta/codex_approval_kind")
             .and_then(Value::as_str)
             != Some("mcp_tool_call")
-            || !params
-                .pointer("/requestedSchema/properties")
-                .and_then(Value::as_object)?
-                .is_empty()
+            || !empty_schema
         {
             return None;
         }
         let server = params["serverName"].as_str()?;
-        let name = params["message"].as_str()?.split('"').nth(1)?;
+        let name = params
+            .pointer("/_meta/tool_name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .or_else(|| params["message"].as_str()?.split('"').nth(1))?;
         (
             format!("{server}:{name}"),
             params

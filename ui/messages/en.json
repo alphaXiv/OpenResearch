@@ -1564,13 +1564,11 @@
   "settings_reinstall_for_updates": "Reinstall with the orx installer to get automatic updates.",
   "chat_one_annotation": "1 annotation",
   "chat_annotation_count": "{count} annotations",
-  "chat_attachment_too_large": "{name} is too large — each attachment must be under {size}.",
   "chat_remove_attachment": "Remove {name}",
   "chat_attachment_unreadable": "Couldn't read {name}. Try attaching it again.",
   "chat_attachment_folder": "{name} is a folder. Attach the files inside it instead.",
   "chat_attachment_empty": "{name} is empty, so there's nothing to attach.",
   "chat_drop_to_attach": "Drop to attach",
-  "chat_attachments_total_too_large": "Attachments exceed the {size} total limit — remove one and try again.",
   "chat_model_no_image_input": "{model} can't view images. Remove the image or switch to a model with image support.",
   "chat_update_permissions_failed": "Could not update permissions. Try again.",
   "chat_exit_plan_failed": "Could not exit Plan mode. Try again.",
@@ -3111,5 +3109,13 @@
   "swarm_question_composer_placeholder": "Write an answer, or discuss it with the Director.",
   "swarm_question_submit_to_swarm": "Submit to swarm",
   "swarm_question_ask_director": "Ask Director",
-  "swarm_question_paused_hint": "Resume the swarm to submit an answer."
+  "swarm_question_paused_hint": "Resume the swarm to submit an answer.",
+  "chat_attachment_upload_failed": "Couldn't upload {name}. Try again.",
+  "chat_upload_progress": "Uploading {percent}% ({loaded} of {total})",
+  "chat_upload_progress_files": "Uploading {count} files, {percent}% ({loaded} of {total})",
+  "chat_upload_finishing": "Finishing upload…",
+  "activity_inspected_video": "Inspected video",
+  "activity_inspecting_video": "Inspecting video",
+  "activity_inspected_video_range": "Inspected video ({range})",
+  "activity_inspecting_video_range": "Inspecting video ({range})"
 }

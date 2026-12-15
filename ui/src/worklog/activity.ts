@@ -380,10 +380,43 @@ const TOOL_ALIASES = new Map([
   ["web_search", "websearch"],
 ]);
 
+function formatVideoTimestamp(seconds: number): string {
+  const total = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = String(total % 60).padStart(2, "0");
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, "0")}:${secs}` : `${minutes}:${secs}`;
+}
+
+function videoToolActivity(name: string, input: Record<string, unknown>): ToolActivity | null {
+  if (!name.startsWith("video_understanding.")) return null;
+  const args = (typeof input.arguments === "object" && input.arguments !== null
+    ? input.arguments
+    : input) as Record<string, unknown>;
+  let detail = "";
+  if (name === "video_understanding.get_metadata") {
+    const rawPath = typeof args.path === "string" ? args.path : "";
+    detail = rawPath ? ltr(rawPath.split(/[/\\]/).pop() || rawPath) : "";
+  } else if (name === "video_understanding.video_view") {
+    const start = typeof args.start === "number" && Number.isFinite(args.start) ? args.start : null;
+    const end = typeof args.end === "number" && Number.isFinite(args.end) ? args.end : null;
+    if (start !== null && end !== null) detail = ltr(`${formatVideoTimestamp(start)}-${formatVideoTimestamp(end)}`);
+    else if (start !== null && start > 0) detail = ltr(`${formatVideoTimestamp(start)}+`);
+  }
+  return {
+    kind: "read",
+    icon: "film",
+    label: detail ? m.activity_inspected_video_range({ range: detail }) : m.activity_inspected_video(),
+    progressLabel: detail ? m.activity_inspecting_video_range({ range: detail }) : m.activity_inspecting_video(),
+  };
+}
+
 function otherActivity(tool: string, title: string | undefined, input: Record<string, unknown>, detail: string | null): ToolActivity {
   const mcp = /^mcp__(.+?)__(.+)$/.exec(tool) ?? /^([\w-]+):([\w.-]+)$/.exec(tool);
   if (mcp) {
     const [, server, name] = mcp;
+    const video = videoToolActivity(name, input);
+    if (video) return video;
     return {
       kind: "command",
       icon: "plug",

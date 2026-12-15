@@ -1564,13 +1564,11 @@
   "settings_reinstall_for_updates": "自動更新を利用するには、orx インストーラーで再インストールしてください。",
   "chat_one_annotation": "1 件の注釈",
   "chat_annotation_count": "{count} 件の注釈",
-  "chat_attachment_too_large": "{name} が大きすぎます。各添付ファイルは {size} 未満である必要があります。",
   "chat_remove_attachment": "{name} を削除",
   "chat_attachment_unreadable": "{name} を読み込めませんでした。もう一度添付してください。",
   "chat_attachment_folder": "{name} はフォルダです。中のファイルを添付してください。",
   "chat_attachment_empty": "{name} は空のため、添付できるものがありません。",
   "chat_drop_to_attach": "ドロップして添付",
-  "chat_attachments_total_too_large": "添付ファイルの合計が上限の {size} を超えています。1 つ削除して再試行してください。",
   "chat_model_no_image_input": "{model} は画像を読み取れません。画像を削除するか、画像に対応したモデルに切り替えてください。",
   "chat_update_permissions_failed": "権限を更新できませんでした。再試行してください。",
   "chat_exit_plan_failed": "計画モードを終了できませんでした。再試行してください。",
@@ -3111,5 +3109,13 @@
   "swarm_question_composer_placeholder": "回答を書くか、ディレクターと相談してください。",
   "swarm_question_submit_to_swarm": "スウォームに送信",
   "swarm_question_ask_director": "ディレクターに質問",
-  "swarm_question_paused_hint": "回答を送信するにはスウォームを再開してください。"
+  "swarm_question_paused_hint": "回答を送信するにはスウォームを再開してください。",
+  "chat_attachment_upload_failed": "{name} をアップロードできませんでした。もう一度お試しください。",
+  "chat_upload_progress": "アップロード中 {percent}% ({loaded} / {total})",
+  "chat_upload_progress_files": "{count} 件をアップロード中、{percent}% ({loaded} / {total})",
+  "chat_upload_finishing": "アップロードを完了しています…",
+  "activity_inspected_video": "動画を解析しました",
+  "activity_inspecting_video": "動画を解析中",
+  "activity_inspected_video_range": "動画を解析しました ({range})",
+  "activity_inspecting_video_range": "動画を解析中 ({range})"
 }

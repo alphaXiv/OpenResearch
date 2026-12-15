@@ -1,4 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
 import { expect, send, test } from '../src/test.ts'
@@ -52,6 +53,7 @@ test('a Codex turn streams text, reasoning, a command and a plan, and the next t
   await expect(page.getByText('Starting with the decoder heads.')).toBeVisible()
   const started = requests(orx, 'thread/start')
   expect(started).toHaveLength(1)
+  expect(started[0]!.message.params.config?.features?.apps).toBeUndefined()
   const thread = codexLog(orx).find(({ message }) => message.id === started[0]!.message.id && message.result)?.message.result.thread.id
   expect(thread).toBeTruthy()
   expect(requests(orx, 'turn/start').map(({ message }) => message.params.threadId)).toEqual([thread, thread])
@@ -175,6 +177,7 @@ test('native Codex compaction runs thread/compact/start and keeps the same threa
 
   const started = requests(orx, 'thread/start')
   expect(started).toHaveLength(1)
+  expect(started[0]!.message.params.config?.features?.apps).toBeUndefined()
   const thread = codexLog(orx).find(({ message }) => message.id === started[0]!.message.id && message.result)?.message.result.thread.id
   expect(thread).toBeTruthy()
   expect(requests(orx, 'thread/compact/start').map(({ message }) => message.params.threadId)).toEqual([thread])
@@ -192,6 +195,33 @@ test('native Codex compaction runs thread/compact/start and keeps the same threa
   await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toHaveCount(1)
   await expect(feed.getByText('Context compacted', { exact: true })).toHaveCount(1)
   await expect(page.getByText('Switching to cosine decay.', { exact: true })).toHaveCount(1)
+})
+test('Codex enables the video understanding connector on ChatGPT OAuth', async ({ page, agent, launchOrx }) => {
+  const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+  const idToken = `${b64({ alg: 'none' })}.${b64({ email: 'e2e@example.com' })}.sig`
+  const orx = await launchOrx({
+    codex: true,
+    seed(root) {
+      writeFileSync(
+        path.join(root, 'home', '.codex', 'auth.json'),
+        JSON.stringify({ auth_mode: 'chatgpt', tokens: { id_token: idToken } }),
+      )
+    },
+  })
+  await openCodex(orx, page, 'codex-video-oauth')
+  agent.script('Inspect the clip.', [{ say: 'Video connector configured.' }])
+  await send(page, 'Inspect the clip.')
+  await expect(page.getByText('Video connector configured.', { exact: true })).toBeVisible()
+
+  const started = requests(orx, 'thread/start')
+  expect(started).toHaveLength(1)
+  expect(started[0]!.message.params.config).toMatchObject({
+    features: { apps: true },
+    apps: {
+      _default: { enabled: false },
+      connector_openai_video_tool: { enabled: true },
+    },
+  })
 })
 
 function codexSubscription(root: string) {

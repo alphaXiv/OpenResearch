@@ -1,11 +1,12 @@
-import { memo, useState } from "react";
+import { memo, useState, useSyncExternalStore } from "react";
 import { useWorkspace } from "../../workspace";
 import { AgentMessageCard } from "../AgentMessageCard";
 import { LOCAL_PREFIX, SHELL_TOOL } from "../../queries/chatState";
 import { m } from "../../paraglide/messages.js";
 import { copyToClipboard } from "../../clipboard";
+import { fmtBytes, ltr } from "../../i18n";
 import { useLocale } from "../../locale";
-import { ArrowRightLeft, ChevronLeft, ChevronRight, Copy, Link, Pencil, SquareTerminal } from "lucide-react";
+import { ArrowRightLeft, ChevronLeft, ChevronRight, Copy, Link, Pencil, Play, SquareTerminal } from "lucide-react";
 import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type HarnessId, type SkillInfo } from "../../api";
 import type { OrxSource, RespondReq } from "../../api.gen";
 import { getLocale } from "../../paraglide/runtime.js";
@@ -16,7 +17,21 @@ import {
   type QuestionReplies,
   responseText,
 } from "../../chatRendering";
-import { isPictureType, PICTURE_FILE, withoutAttachmentTokens, type ComposerAnnotation } from "../../composerStash";
+import {
+  AUDIO_FILE,
+  isAudioType,
+  isPdfType,
+  isPictureType,
+  isVideoType,
+  PDF_FILE,
+  PICTURE_FILE,
+  VIDEO_FILE,
+  withoutAttachmentTokens,
+  type ComposerAnnotation,
+} from "../../composerStash";
+import { AttachmentModal } from "../AttachmentModal";
+import type { MediaPreviewKind } from "../MediaPreview";
+import { mediaUnavailable } from "../MediaUnavailable";
 import { inputString } from "../../worklog/activity";
 import type { OpenTranscriptFile, OpenTranscriptTarget } from "../../worklog/ActivityLabel";
 import { FILE_CARD_CLASS, FileCardContent } from "../FileTypeIcon";
@@ -43,20 +58,80 @@ export function messageHasVisibleContent(m: ChatMessage, activePermissionId?: st
   return m.parts.some((part) => partIsVisible(part, activePermissionId));
 }
 
-function attachmentPartView(p: ChatPart, chatAttachmentUrl: (name: string) => string): { src: string; isImage: boolean; name: string } {
+type SentAttachmentView = {
+  src: string;
+  kind: MediaPreviewKind | "file";
+  name: string;
+};
+
+function attachmentPartView(p: ChatPart, chatAttachmentUrl: (name: string) => string): SentAttachmentView {
   const raw = p.text ?? "";
-  const src = raw.startsWith("data:") ? raw : chatAttachmentUrl(raw);
+  const isInline = raw.startsWith("data:") || raw.startsWith("blob:");
+  const src = isInline ? raw : chatAttachmentUrl(raw);
   const leaf = raw.slice(raw.lastIndexOf("/") + 1);
-  const derived = raw.startsWith("data:")
+  const derived = isInline
     ? ""
     : raw.includes("/") || !leaf.includes("__")
       ? leaf
       : leaf.slice(leaf.indexOf("__") + 2);
   const name = p.name || derived || "attachment";
-  const isImage = raw.startsWith("data:")
-    ? isPictureType(raw.slice("data:".length, raw.indexOf(";")))
-    : PICTURE_FILE.test(raw);
-  return { src, isImage, name };
+  const mime = p.mediaType
+    ?? (raw.startsWith("data:") ? raw.slice("data:".length, raw.indexOf(";")) : "");
+  const kind: MediaPreviewKind | "file" =
+    (mime ? isPictureType(mime) : false) || PICTURE_FILE.test(name) || (!isInline && PICTURE_FILE.test(raw))
+      ? "image"
+      : isVideoType(mime, name) || (!isInline && VIDEO_FILE.test(raw))
+        ? "video"
+        : isAudioType(mime, name) || (!isInline && AUDIO_FILE.test(raw))
+          ? "audio"
+          : isPdfType(mime, name) || (!isInline && PDF_FILE.test(raw))
+            ? "pdf"
+            : "file";
+  return { src, kind, name };
+}
+
+function PendingUploadBar({ uploadIds }: { uploadIds: number[] }) {
+  const { uploads } = useWorkspace().composers;
+  useSyncExternalStore(uploads.subscribe, uploads.version, uploads.version);
+  const status = uploads.summary(uploadIds);
+  if (!status.uploading) return <div aria-hidden="true" className="h-7" />;
+  const progressText = status.finishing
+    ? m.chat_upload_finishing()
+    : status.count > 1
+      ? m.chat_upload_progress_files({
+          count: fmtNumber(status.count),
+          percent: fmtNumber(status.percent),
+          loaded: fmtBytes(status.loaded),
+          total: fmtBytes(status.total),
+        })
+      : m.chat_upload_progress({
+          percent: fmtNumber(status.percent),
+          loaded: fmtBytes(status.loaded),
+          total: fmtBytes(status.total),
+        });
+  return (
+    <div className="flex h-7 items-start justify-end pt-1 pe-1">
+      <Tooltip interactive content={progressText}>
+        <div
+          role="progressbar"
+          tabIndex={0}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={status.percent}
+          aria-label={progressText}
+          data-upload-progress-bar=""
+          className="flex min-h-6 cursor-default items-center rounded-sm px-0.5 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2"
+        >
+          <div className="h-1.5 w-18 overflow-hidden rounded-full bg-border">
+            <div
+              className="h-full rounded-full bg-accent-blue motion-safe:transition-[width] motion-safe:duration-120 motion-safe:ease-standard"
+              style={{ width: `${Math.max(8, status.percent)}%` }}
+            />
+          </div>
+        </div>
+      </Tooltip>
+    </div>
+  );
 }
 
 function SwitchNotice({ part }: { part: ChatPart }) {
@@ -233,6 +308,11 @@ export const Message = memo(({
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
   const [editDraft, setEditDraft] = useState<string | null>(null);
+  const [previewingAttachment, setPreviewingAttachment] = useState<{
+    src: string;
+    name: string;
+    kind: MediaPreviewKind;
+  } | null>(null);
   const shell = shellExchangePart(message);
   if (shell) return <ShellExchangeCard part={shell} />;
   const providerSwitch = message.parts.find((part) => part.tool === "provider_switch");
@@ -264,8 +344,10 @@ export const Message = memo(({
       .filter((p) => p.type === "image" && p.text)
       .map((part) => attachmentPartView(part, chatAttachmentUrl));
     const shownText = attachments.length > 0 ? withoutAttachmentTokens(text) : text;
-    const images = attachments.filter((a) => a.isImage);
-    const files = attachments.filter((a) => !a.isImage);
+    const inlineVideo = !mediaUnavailable();
+    const images = attachments.filter((a) => a.kind === "image");
+    const videos = inlineVideo ? attachments.filter((a) => a.kind === "video") : [];
+    const files = attachments.filter((a) => a.kind !== "image" && (!inlineVideo || a.kind !== "video"));
     const annotations: ComposerAnnotation[] = message.parts
       .filter((part) => part.type === "annotation" && part.text)
       .map((part) => ({
@@ -341,18 +423,80 @@ export const Message = memo(({
               ))}
             </div>
           )}
-          {files.length > 0 && (
-            <div className="msg-files flex flex-wrap gap-1.5 mt-2 first:mt-0">
-              {files.map((a, i) => (
-                <a key={i} className={`msg-file no-underline [&:hover]:border-border-hover-strong ${FILE_CARD_CLASS}`} title={a.name} href={a.src} target="_blank" rel="noreferrer">
-                  <FileCardContent name={a.name} />
-                </a>
+          {videos.length > 0 && (
+            <div className="msg-videos flex flex-wrap gap-1.5 mt-2 first:mt-0">
+              {videos.map((a, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  aria-label={m.run_media_open({ name: ltr(a.name) })}
+                  onClick={() => setPreviewingAttachment({ src: a.src, name: a.name, kind: "video" })}
+                  className="group relative block max-w-72 cursor-pointer overflow-hidden rounded-xs border border-border-variant bg-canvas p-0 text-start focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2"
+                >
+                  <video
+                    src={a.src}
+                    preload="metadata"
+                    muted
+                    playsInline
+                    className="block max-h-48 max-w-72 object-contain"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 flex items-center justify-center bg-modal-backdrop-light opacity-90 motion-safe:transition-opacity motion-safe:duration-120 motion-safe:ease-standard group-hover:opacity-100"
+                  >
+                    <span className="flex size-9 items-center justify-center rounded-full bg-background/90 text-text shadow-control">
+                      <Play size={16} className="ms-0.5 fill-current" />
+                    </span>
+                  </span>
+                </button>
               ))}
             </div>
           )}
+          {files.length > 0 && (
+            <div className="msg-files flex flex-wrap gap-1.5 mt-2 first:mt-0">
+              {files.map((a, i) => {
+                const { kind } = a;
+                return kind === "file" ? (
+                  <a
+                    key={i}
+                    href={a.src}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`msg-file text-inherit no-underline [&:hover]:border-border-hover-strong ${FILE_CARD_CLASS}`}
+                    title={a.name}
+                  >
+                    <FileCardContent name={a.name} />
+                  </a>
+                ) : (
+                  <button
+                    key={i}
+                    type="button"
+                    className={`msg-file cursor-pointer text-start [&:hover]:border-border-hover-strong focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus focus-visible:outline-offset-2 ${FILE_CARD_CLASS}`}
+                    title={a.name}
+                    aria-label={m.run_media_open({ name: ltr(a.name) })}
+                    onClick={() => setPreviewingAttachment({ src: a.src, name: a.name, kind })}
+                  >
+                    <FileCardContent name={a.name} />
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
+        {previewingAttachment && (
+          <AttachmentModal
+            sent={{
+              url: previewingAttachment.src,
+              name: previewingAttachment.name,
+              mediaKind: previewingAttachment.kind,
+            }}
+            onClose={() => setPreviewingAttachment(null)}
+          />
+        )}
         {forkCount === undefined ? message.id.startsWith(LOCAL_PREFIX) && (
-          <div aria-hidden="true" className="h-7" />
+          message.uploadIds?.length
+            ? <PendingUploadBar uploadIds={message.uploadIds} />
+            : <div aria-hidden="true" className="h-7" />
         ) : (
           <ForkControls
             text={text}
