@@ -8,6 +8,7 @@ import type { Workspace } from "../workspace";
 import { queryOptions, useQuery, type DataTag, type QueryKey } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type * as api from "../api";
+import type { EnvSettings, EnvVarView, LitSourcesSettings, ProjectGit, ReleaseChannel, UserSkillView, RemoteInstallPathsInfo, HostView, SetEnvVarReq } from "../api.gen";
 
 export function createSettingsQueries(client: WorkspaceClient, api: Api, events: WorkspaceEvents) {
   const { workspaceKey, queryClient, isCurrentScope, setScopedQueryData } = client;
@@ -161,7 +162,7 @@ export function createSettingsQueries(client: WorkspaceClient, api: Api, events:
     staleTime: 30_000,
   });
 
-  function setEngineHost(host: api.EngineHost) {
+  function setEngineHost(host: HostView) {
     setScopedQueryData(getEngineHostsQuery().queryKey, (hosts) => hosts && upsertEngineHost(hosts, host));
   }
 
@@ -611,7 +612,7 @@ export const mutUpdateProjectSettings = mutations.define({
 
 export const mutSetLitSources = mutations.define({
   id: "settings/lit-sources",
-  mutate: (ws: Workspace, sources: api.LitSourcesSettings) => ws.api.setLitSources(sources),
+  mutate: (ws: Workspace, sources: LitSourcesSettings) => ws.api.setLitSources(sources),
   optimistic({ helpers, args: [ws, sources], onSuccess }) {
     const options = ws.queries.getLitSourcesQuery();
     helpers(ws.queryClient).set(options, sources);
@@ -648,10 +649,10 @@ export const mutRefreshUsage = mutations.define({
 
 export const mutClearUsageLimit = mutations.define({
   id: "usage/limit/clear",
-  mutate: (ws: Workspace, harness: string, profile: string | null | undefined) =>
-    ws.api.clearUsageLimit({ harness, profile: profile ?? null }),
+  mutate: (ws: Workspace, { harness, profile, model }: api.UsageLimit) =>
+    ws.api.clearUsageLimit({ harness, profile, model }),
   optimistic: () => {},
-  key: ({ args: [ws, harness, profile] }) => [ws.identity, harness, profile ?? ""],
+  key: ({ args: [ws, { harness, profile, model }] }) => [ws.identity, harness, profile ?? "", model ?? ""],
   describe: "clear the usage limit",
   describeResult: null,
   refetchOnSuccess: false,
@@ -674,9 +675,9 @@ function envViews(ws: Workspace) {
     .map((query) => ({ key: query.queryKey, projectId: query.queryKey.at(-1) as string | null }));
 }
 
-function showEnvSettings(ws: Workspace, projectId: string | undefined, saved: api.EnvSettings) {
+function showEnvSettings(ws: Workspace, projectId: string | undefined, saved: EnvSettings) {
   for (const view of envViews(ws)) {
-    ws.queryClient.setQueryData<api.EnvSettings>(view.key, (shown) => shown && {
+    ws.queryClient.setQueryData<EnvSettings>(view.key, (shown) => shown && {
       vars: saved.vars,
       projectVars: view.projectId === projectId && saved.projectVars ? saved.projectVars : shown.projectVars,
     });
@@ -685,9 +686,9 @@ function showEnvSettings(ws: Workspace, projectId: string | undefined, saved: ap
 
 export const mutSetEnvVar = mutations.define({
   id: "settings/env-set",
-  mutate: (ws: Workspace, change: api.EnvVarChange) => ws.api.setEnvVar(change),
+  mutate: (ws: Workspace, change: SetEnvVarReq) => ws.api.setEnvVar(change),
   optimistic({ args: [ws, change], onSuccess }) {
-    onSuccess((saved) => showEnvSettings(ws, change.projectId, saved));
+    onSuccess((saved) => showEnvSettings(ws, change.projectId ?? undefined, saved));
   },
   key: ({ args: [ws] }) => [ws.identity, "env"],
   describe: "save the variable",
@@ -700,10 +701,10 @@ export const mutDeleteEnvVar = mutations.define({
   mutate: (ws: Workspace, key: string, projectId?: string) => ws.api.deleteEnvVar(key, projectId),
   optimistic({ args: [ws, key, projectId], onRestore, onSuccess }) {
     const views = envViews(ws);
-    const before = views.map((view) => [view.key, ws.queryClient.getQueryData<api.EnvSettings>(view.key)] as const);
-    const drop = (vars: api.EnvVar[] | undefined) => vars?.filter((entry) => entry.key !== key);
+    const before = views.map((view) => [view.key, ws.queryClient.getQueryData<EnvSettings>(view.key)] as const);
+    const drop = (vars: EnvVarView[] | null | undefined) => vars?.filter((entry) => entry.key !== key);
     for (const view of views) {
-      ws.queryClient.setQueryData<api.EnvSettings>(view.key, (shown) => shown && (projectId
+      ws.queryClient.setQueryData<EnvSettings>(view.key, (shown) => shown && (projectId
         ? view.projectId === projectId ? { ...shown, projectVars: drop(shown.projectVars) } : shown
         : { ...shown, vars: drop(shown.vars) ?? [] }));
     }
@@ -744,7 +745,7 @@ export const mutSetAutoUpdate = mutations.define({
 
 export const mutSetReleaseChannel = mutations.define({
   id: "update/channel",
-  mutate: (ws: Workspace, channel: api.ReleaseChannel) => ws.api.setReleaseChannel(channel),
+  mutate: (ws: Workspace, channel: ReleaseChannel) => ws.api.setReleaseChannel(channel),
   optimistic({ helpers, args: [ws, channel], onSuccess }) {
     const options = ws.queries.getUpdateStatusQuery();
     helpers(ws.queryClient).objSet(options, ["releaseChannel"], channel);
@@ -815,7 +816,7 @@ export const mutSetGithubForNewProjects = mutations.define({
   refetchOnSuccess: false,
 });
 
-function showGitResult(ws: Workspace, projectId: string, result: { project: api.Project; git: api.ProjectGitStatus }) {
+function showGitResult(ws: Workspace, projectId: string, result: { project: api.Project; git: ProjectGit }) {
   ws.setScopedQueryData(ws.queries.getProjectGitStatusQuery(projectId).queryKey, result.git);
   ws.setScopedQueryData(ws.queries.listProjectsQuery().queryKey, (projects) =>
     projects?.map((project) => project.id === result.project.id ? result.project : project));
@@ -1026,7 +1027,7 @@ export const mutUpdateUserSkill = mutations.define({
   describeResult: null,
 });
 
-function showUserSkill(ws: Workspace, skill: api.UserSkill) {
+function showUserSkill(ws: Workspace, skill: UserSkillView) {
   ws.setScopedQueryData(ws.queries.listUserSkillsQuery().queryKey, (list) =>
     list && { ...list, skills: [...list.skills.filter((item) => item.name !== skill.name), skill].sort((a, b) => a.name.localeCompare(b.name)) });
 }
@@ -1119,7 +1120,7 @@ export const mutCreateRemoteSession = mutations.define({
 
 export const mutInstallRemote = mutations.define({
   id: "remote/install",
-  mutate: (ws: Workspace, paths: api.RemoteInstallPaths) => ws.api.installRemoteSession(paths),
+  mutate: (ws: Workspace, paths: RemoteInstallPathsInfo) => ws.api.installRemoteSession(paths),
   optimistic: () => {},
   describe: "install OpenResearch on the machine",
   describeResult: null,

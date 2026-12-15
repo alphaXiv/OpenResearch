@@ -177,7 +177,7 @@ function buildOptimisticSwarmDetail(
   const sessionId = `chat_optimistic_${now}`;
   const members: SwarmMember[] = [];
   let idx = 0;
-  for (const agent of config.agents) {
+  for (const agent of config.agents ?? []) {
     for (let i = 0; i < agent.count; i += 1) {
       members.push({
         id: `smem_optimistic_${idx}`,
@@ -197,7 +197,9 @@ function buildOptimisticSwarmDetail(
         lastReviewedAt: null,
         createdAt: now + idx,
         busy: true,
+        spentUsd: 0,
         activeRuns: 0,
+        failing: null,
       });
       idx += 1;
     }
@@ -235,6 +237,7 @@ function buildOptimisticSwarmDetail(
         createdAt: now,
       },
     ],
+    questions: [],
     spentUsd: 0,
     spend: {
       agentsUsd: 0,

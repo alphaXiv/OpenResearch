@@ -9,7 +9,8 @@ import { getLocale } from "../paraglide/runtime.js";
 import { ltr } from "../i18n";
 
 import { ChevronDown, ChevronRight, CircleAlert, FolderOpen } from "lucide-react";
-import type { PaperHit, Project, ResolvedPaper, AgentSelection } from "../api";
+import type { Project, AgentSelection } from "../api";
+import type { FastPaperHit, ResolvedPaper } from "../api.gen";
 import { Button, SEGMENTED_CLASS_NAME } from "./ui";
 import { PaperTitle } from "./PaperTitle";
 import { defaultSelection } from "./ModelPicker";
@@ -166,7 +167,7 @@ export function NewProjectForm({
   const canSearch = mode === "paper" && !paper && searchInput === paperQuery.trim();
   const searchQuery = useQuery({ ...searchPapersQuery(searchInput), enabled: canSearch && !paperId && searchInput.length >= 3, subscribed: canSearch && !paperId && searchInput.length >= 3 });
   const resolveQuery = useQuery({ ...resolvePaperQuery(paperId ?? ""), enabled: canSearch && Boolean(paperId), subscribed: canSearch && Boolean(paperId) });
-  const hits: PaperHit[] = canSearch && !paperId ? searchQuery.data ?? [] : [];
+  const hits: FastPaperHit[] = canSearch && !paperId ? searchQuery.data ?? [] : [];
   const searchedPaperQuery = canSearch && searchQuery.isSuccess ? searchInput : "";
   const searching = choosingPaper || (mode === "paper" && !paper && (searchInput !== paperQuery.trim() || (paperId ? resolveQuery.isFetching : searchQuery.isFetching)));
   useEffect(() => {
@@ -288,7 +289,7 @@ export function NewProjectForm({
           ? { paperId: paper.paperId, cloneUrl: paper.repoUrl ?? undefined }
           : {}),
       }, {});
-      onCreated(result.project, result.githubPublicationError);
+      onCreated(result.project, result.githubPublicationError ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

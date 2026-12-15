@@ -1,4 +1,4 @@
-import type { ArtifactEntry } from "../api";
+import type { ArtifactEntry } from "../api.gen";
 
 export type ArtifactOrder = "newest" | "oldest" | "name";
 

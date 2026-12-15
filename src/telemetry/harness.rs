@@ -1,23 +1,14 @@
-use super::*;
-use serde_json::Value;
+use account::telemetry::*;
+use serde_json::{json, Value};
+use system::settings::{load_settings, mutate_settings, InitialSnapshot, Settings};
 
-pub(crate) const IDS: [&str; 5] = ["claude-code", "codex", "opencode", "cursor", "antigravity"];
+pub(crate) use agents::BUILTIN_HARNESSES as IDS;
 
 pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
     if id.starts_with("acp:") {
-        return Some(crate::local::acp::telemetry_id(id).unwrap_or("acp:custom"));
+        return Some(agents::acp::runtime::telemetry_id(id).unwrap_or("acp:custom"));
     }
     IDS.into_iter().find(|known| *known == id)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct InitialSnapshot {
-    event_id: String,
-    payload: Value,
-    queued: bool,
-    /// Fields from a newer orx, kept across this version's saves.
-    #[serde(flatten)]
-    unknown: serde_json::Map<String, Value>,
 }
 
 fn state(id: &str, h: &Value) -> Value {
@@ -64,7 +55,7 @@ pub(crate) fn capture_initial(harnesses: &Value) {
     }) {
         return;
     }
-    if !crate::store::Store::open()
+    if !store::Store::open()
         .and_then(|store| store.ui_state())
         .is_ok_and(|ui| !ui.onboarding_completed)
     {
@@ -469,8 +460,7 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
         .iter()
         .copied()
         .chain(
-            crate::local::harness::cursor::CursorStatusError::ALL
-                .map(super::super::local::harness::cursor::CursorStatusError::excerpt),
+            agents::cursor::CursorStatusError::ALL.map(agents::cursor::CursorStatusError::excerpt),
         )
         .filter(|phrase| output.contains(&phrase.to_ascii_lowercase()))
     {
@@ -487,7 +477,7 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
 #[cfg(test)]
 pub(super) async fn assert_production_contract() {
     let mut settings = Settings::default();
-    let preset = &crate::local::acp::presets()[0].launch;
+    let preset = &agents::acp::runtime::presets()[0].launch;
     ensure_initial(
         &mut settings,
         "cli-release-contract-test",

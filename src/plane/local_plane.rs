@@ -1,8 +1,10 @@
 use std::time::{Duration, Instant};
 
-use super::Run;
 use crate::commands::remote_host::RELAUNCH_WAIT;
-use crate::error::{anyhow, Result};
+use crate::commands::up::command::Command;
+use reqwest::Method;
+use runs::run::Run;
+use system::error::{anyhow, Result};
 
 fn experiment_wait_progress(run: Option<(&str, &str)>, last_status: &mut Option<String>) {
     match run {
@@ -41,15 +43,42 @@ pub(crate) async fn api<T: serde::de::DeserializeOwned>(
     ApiClient::discover().await?.call(method, path, body).await
 }
 
+pub(crate) async fn invoke<C: Command>(path: &C::Path, input: &C::Input) -> Result<C::Output>
+where
+    C::Path: serde::Serialize,
+    C::Input: serde::Serialize,
+    C::Output: serde::de::DeserializeOwned,
+{
+    ApiClient::discover().await?.invoke::<C>(path, input).await
+}
+
+pub(crate) async fn relay<C: Command>(path: &C::Path, input: &C::Input) -> Result<serde_json::Value>
+where
+    C::Path: serde::Serialize,
+    C::Input: serde::Serialize,
+{
+    ApiClient::discover().await?.relay::<C>(path, input).await
+}
+
+fn text(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(text) => urlencoding::encode(text).into_owned(),
+        other => other.to_string(),
+    }
+}
+
 pub(crate) async fn connect(
-    mut body: serde_json::Value,
-    prompt: crate::engine::transport::Prompt,
+    mut body: crate::commands::up::api_v2::ComputeArgs,
+    prompt: remote::transport::Prompt,
 ) -> Result<serde_json::Value> {
     use axum::response::IntoResponse as _;
     use sha2::{Digest as _, Sha256};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let token = format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
-    body["prompt"] = serde_json::json!({"port":listener.local_addr()?.port(), "token":token});
+    body.prompt = Some(crate::commands::up::api_v2::PromptEndpoint {
+        port: listener.local_addr()?.port(),
+        token: token.clone(),
+    });
     let auth = crate::commands::remote_host::RemoteAuth::new(&token);
     let app = axum::Router::new().route(
         "/prompt",
@@ -80,10 +109,17 @@ pub(crate) async fn connect(
     );
     let mut server = tokio::task::JoinSet::new();
     server.spawn(async move { axum::serve(listener, app).await });
-    api(reqwest::Method::POST, "compute/connect", Some(&body)).await
+    invoke::<runs::commands::engine::Compute>(
+        &runs::commands::engine::ComputeActionPath {
+            action: "connect".to_owned(),
+        },
+        &body,
+    )
+    .await
+    .map(|check| check.0)
 }
 
-pub(crate) async fn refused(response: reqwest::Response) -> crate::error::Error {
+pub(crate) async fn refused(response: reqwest::Response) -> system::error::Error {
     let status = response.status();
     let path = response.url().path().to_owned();
     let text = match response.text().await {
@@ -131,7 +167,7 @@ impl ApiClient {
         Ok(Self {
             caller,
             server,
-            http: crate::net::loopback_client().build()?,
+            http: system::net::loopback_client().build()?,
         })
     }
 
@@ -199,7 +235,6 @@ impl ApiClient {
         path: &str,
         body: Option<&serde_json::Value>,
     ) -> Result<T> {
-        use reqwest::Method;
         let repeatable = method == Method::GET;
         let response = self
             .send_waiting(repeatable, None, |client| {
@@ -227,9 +262,80 @@ impl ApiClient {
         })
     }
 
+    pub(crate) async fn invoke<C: Command>(
+        &self,
+        path: &C::Path,
+        input: &C::Input,
+    ) -> Result<C::Output>
+    where
+        C::Path: serde::Serialize,
+        C::Input: serde::Serialize,
+        C::Output: serde::de::DeserializeOwned,
+    {
+        let (method, url, body) = Self::route::<C>(path, input)?;
+        self.call(method, &url, body.as_ref()).await
+    }
+
+    pub(crate) async fn relay<C: Command>(
+        &self,
+        path: &C::Path,
+        input: &C::Input,
+    ) -> Result<serde_json::Value>
+    where
+        C::Path: serde::Serialize,
+        C::Input: serde::Serialize,
+    {
+        let (method, url, body) = Self::route::<C>(path, input)?;
+        self.call(method, &url, body.as_ref()).await
+    }
+
+    fn route<C: Command>(
+        path: &C::Path,
+        input: &C::Input,
+    ) -> Result<(Method, String, Option<serde_json::Value>)>
+    where
+        C::Path: serde::Serialize,
+        C::Input: serde::Serialize,
+    {
+        let method = C::METHOD.ok_or_else(|| anyhow!("{} has no route", C::NAME))?;
+        let params = serde_json::to_value(path)?;
+        let mut url = C::PATH
+            .trim_start_matches("/api/")
+            .split('/')
+            .map(|segment| {
+                match segment
+                    .strip_prefix('{')
+                    .and_then(|name| name.strip_suffix('}'))
+                {
+                    Some(name) => text(&params[name]),
+                    None => segment.to_owned(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
+        let input = serde_json::to_value(input)?;
+        let body = if C::QUERY || method == Method::GET || method == Method::DELETE {
+            let query = input
+                .as_object()
+                .into_iter()
+                .flatten()
+                .filter(|(_, value)| !value.is_null())
+                .map(|(name, value)| format!("{name}={}", text(value)))
+                .collect::<Vec<_>>()
+                .join("&");
+            if !query.is_empty() {
+                url = format!("{url}?{query}");
+            }
+            None
+        } else {
+            Some(input).filter(|input| !input.is_null())
+        };
+        Ok((method, url, body))
+    }
+
     pub async fn wait(
         &self,
-        filter: crate::commands::up::api_v2::Filter,
+        filter: runs::commands::engine::Filter,
         deadline: Instant,
     ) -> Result<()> {
         let waiting_on = std::cell::RefCell::new(format!(
@@ -243,7 +349,7 @@ impl ApiClient {
 
     async fn follow(
         &self,
-        filter: &crate::commands::up::api_v2::Filter,
+        filter: &runs::commands::engine::Filter,
         deadline: Instant,
         waiting_on: &std::cell::RefCell<String>,
     ) -> Result<()> {
@@ -274,7 +380,7 @@ impl ApiClient {
                     let original = original_in_flight.get_or_insert_with(|| {
                         rows.iter()
                             .filter(|run| {
-                                !crate::store::is_terminal_status(
+                                !store::is_terminal_status(
                                     run["status"].as_str().unwrap_or_default(),
                                 )
                             })
@@ -287,7 +393,7 @@ impl ApiClient {
                         }
                         if let Some(run) = rows.iter().find(|run| {
                             run["id"].as_str().is_some_and(|id| original.contains(id))
-                                && crate::store::is_terminal_status(
+                                && store::is_terminal_status(
                                     run["status"].as_str().unwrap_or_default(),
                                 )
                         }) {
@@ -310,7 +416,7 @@ impl ApiClient {
                     return Ok(());
                 }
                 let run: Run = serde_json::from_value(value)?;
-                if crate::store::is_terminal_status(&run.status) {
+                if store::is_terminal_status(run.status.as_str()) {
                     println!("{} {}", run.id, run.display_status());
                     if let Some(detail) = run.contact_detail() {
                         eprintln!("{detail}");
@@ -335,7 +441,7 @@ impl ApiClient {
 
     pub async fn events(
         &self,
-        filter: &crate::commands::up::api_v2::Filter,
+        filter: &runs::commands::engine::Filter,
         deadline: Option<Instant>,
     ) -> Result<impl futures::Stream<Item = Result<serde_json::Value>>> {
         use futures::{StreamExt, TryStreamExt};
@@ -396,7 +502,7 @@ impl ApiClient {
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::BrokenPipe)
             {
-                crate::output::stdout_closed();
+                system::output::stdout_closed();
             }
         })
     }
@@ -405,7 +511,7 @@ impl ApiClient {
         use futures::StreamExt;
         use std::io::Write;
         let output = &mut std::io::stdout();
-        let filter = crate::commands::up::api_v2::Filter {
+        let filter = runs::commands::engine::Filter {
             run: Some(id.into()),
             follow: true,
             ..Default::default()
@@ -413,7 +519,7 @@ impl ApiClient {
         let mut client = self.clone();
         let mut events = client.events(&filter, None).await?;
         let mut cursor = 0;
-        let mut identity: Option<crate::engine::FileIdent> = None;
+        let mut identity: Option<compute::api::FileIdent> = None;
         let mut finished = false;
         let mut backoff = Duration::from_millis(250);
         'follow: loop {
@@ -460,9 +566,9 @@ impl ApiClient {
                     Err(error) => return Err(error.into()),
                 };
                 backoff = Duration::from_millis(250);
-                let page: crate::engine::LogPage = serde_json::from_slice(&bytes)?;
+                let page: compute::api::LogPage = serde_json::from_slice(&bytes)?;
                 match page {
-                    crate::engine::LogPage::Data {
+                    compute::api::LogPage::Data {
                         len: _,
                         ident,
                         start,
@@ -483,7 +589,7 @@ impl ApiClient {
                             break;
                         }
                     }
-                    crate::engine::LogPage::Reset { info } => {
+                    compute::api::LogPage::Reset { info } => {
                         if reset {
                             return Err(anyhow!("Log keeps changing; try again"));
                         }
@@ -505,9 +611,8 @@ impl ApiClient {
             }
             match events.next().await {
                 Some(Ok(event)) => {
-                    finished = crate::store::is_terminal_status(
-                        event["status"].as_str().unwrap_or_default(),
-                    )
+                    finished =
+                        store::is_terminal_status(event["status"].as_str().unwrap_or_default())
                 }
                 Some(Err(error))
                     if !error.chain().any(|cause| {

@@ -1,6 +1,7 @@
 import { useWorkspace } from "../workspace";
 import { EscapeScope } from "./EscapeScope";
-import { type ChatSession, type Experiment, type Run, type WorkspacePane, fmtNumber, timeAgo } from "../api";
+import { type ChatSession, type Run, type WorkspacePane, fmtNumber, timeAgo } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import { runActive, runDisplay } from "../runDisplay";
 import { runTone } from "../runMonitor/model";
 import { Mark } from "./run/Mark";
@@ -29,7 +30,7 @@ import { navigateKeyboardList, navigateKeyboardRow } from "../keyboardNavigation
 
 export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, rightOffset, activeView, projectId, onCompute, sessionId, busy, onChanges, onFiles, onTerminal, findOpen, onFind, onArtifacts, onExperiments, onSideChat, sessions, onSelectSideChat, onRenameSideChat, onDeleteSideChat, onOpenDelegate }: {
   expanded: boolean;
-  experiments: Experiment[];
+  experiments: LocalExperiment[];
   runs: Run[];
   onOpenExperiment: (id: string, runId: string) => void;
   rightOffset?: number;
@@ -392,7 +393,7 @@ function SideChatMenu({ title, container, open, onOpenChange, onRename, onDelete
             <Menu.Popup aria-label={title} finalFocus={() => !acted.current} className="option-menu min-w-36 max-h-(--available-height) overflow-y-auto rounded-md border border-border bg-background p-1 shadow-menu outline-none">
               <Menu.Item nativeButton render={item} onClick={act(onRename)}>{m.chat_panel_rename()}</Menu.Item>
               <Menu.Separator className="my-1 border-t border-border" />
-              <Menu.Item nativeButton render={<MenuItem size="compact" danger className="data-highlighted:bg-surface" />} onClick={act(onDelete)}>{m.chat_panel_delete()}</Menu.Item>
+              <Menu.Item nativeButton render={<MenuItem size="compact" danger className="data-highlighted:bg-surface" />} onClick={act(onDelete)}>{m.chat_delete_forever()}</Menu.Item>
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>
@@ -455,15 +456,16 @@ function ChatBranch({ sessionId, busy, onChanges }: { sessionId: string; busy: b
     wasBusy.current = busy;
   }, [busy, refetch]);
   const wt = worktree.data;
+  const diff = wt?.exists ? wt.diff : null;
   const counts = useMemo(() => {
-    if (!wt?.diff || wt.diff.truncated) return null;
-    const parsed = parseDiffFiles(wt.diff.diff, false);
+    if (!diff || diff.truncated) return null;
+    const parsed = parseDiffFiles(diff.diff, false);
     if (parsed.failed) return null;
     return parsed.files.map(countChanges).reduce((total, file) => ({
       additions: total.additions + file.additions,
       deletions: total.deletions + file.deletions,
     }), { additions: 0, deletions: 0 });
-  }, [wt?.diff]);
+  }, [diff]);
   if (!wt?.exists) return null;
   const branch = wt.branch ?? m.settings_detached();
   return (
@@ -479,7 +481,7 @@ function ChatBranch({ sessionId, busy, onChanges }: { sessionId: string; busy: b
             <span className="text-accent-red">−{fmtNumber(counts.deletions)}</span>
           </span>
         ) : (
-          <span className="shrink-0 text-xs text-subtext">{wt.files?.length === 1 ? m.git_diff_one_changed_file() : m.git_diff_changed_file_count({ count: fmtNumber(wt.files?.length ?? 0) })}</span>
+          <span className="shrink-0 text-xs text-subtext">{wt.files.length === 1 ? m.git_diff_one_changed_file() : m.git_diff_changed_file_count({ count: fmtNumber(wt.files.length) })}</span>
         )}
       </MenuItem>
     </Tooltip>

@@ -1,0 +1,617 @@
+mod hold;
+pub mod logs;
+mod state;
+mod transport;
+mod wire;
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+
+use base64::Engine;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::{Mutex, Semaphore};
+
+use super::SshTarget;
+use system::error::{anyhow, Result};
+
+const VERSION: u32 = 1;
+const UPLOAD_CHUNK: usize = 256 * 1024;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Endpoint {
+    port: u16,
+    token: String,
+    version: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    token: String,
+    version: u32,
+    target: Option<SshTarget>,
+    operation: Value,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Response {
+    value: Option<Value>,
+    error: Option<String>,
+}
+
+struct Host {
+    resolved: state::Resolved,
+    session: Option<Arc<transport::Session>>,
+}
+impl Host {
+    async fn reusable_session(&self) -> Result<Option<Arc<transport::Session>>> {
+        let Some(session) = &self.session else {
+            return Ok(None);
+        };
+        if session.alive() {
+            return Ok(Some(session.clone()));
+        }
+        session.stop_and_wait().await?;
+        Ok(None)
+    }
+}
+
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+pub struct ActiveRuns {
+    count: usize,
+    #[serde(default)]
+    runs: Vec<Value>,
+}
+
+pub fn active_runs(store: &store::Store) -> Result<ActiveRuns> {
+    Ok(ActiveRuns {
+        count: store.count_active_runs()?,
+        runs: Vec::new(),
+    })
+}
+
+struct Broker {
+    hosts: Mutex<HashMap<String, Arc<Mutex<Host>>>>,
+    endpoint: Endpoint,
+    shutdown: tokio::sync::Notify,
+    stopping: std::sync::atomic::AtomicBool,
+    held: hold::Registry,
+}
+
+fn private_directory(path: &Path) -> Result<()> {
+    static VERIFIED: std::sync::LazyLock<
+        std::sync::Mutex<std::collections::HashSet<std::path::PathBuf>>,
+    > = std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    let mut verified = VERIFIED
+        .lock()
+        .map_err(|_| anyhow!("SSH directory validation lock failed"))?;
+    if verified.contains(path) {
+        return Ok(());
+    }
+    std::fs::create_dir_all(path)?;
+    let metadata = std::fs::symlink_metadata(path)?;
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(anyhow!("SSH service directory is not a private directory"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        // SAFETY: geteuid takes no arguments, cannot fail and touches no memory.
+        if metadata.uid() != unsafe { libc::geteuid() } {
+            return Err(anyhow!("SSH service directory has a different owner"));
+        }
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))?;
+    }
+    #[cfg(windows)]
+    if !protect_directory(path) {
+        return Err(anyhow!(
+            "Could not verify and protect the private SSH service directory."
+        ));
+    }
+    verified.insert(path.to_owned());
+    Ok(())
+}
+
+/// Writes only the DACL: rewriting the SACL needs a privilege normal users lack.
+#[cfg(windows)]
+fn protect_directory(path: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use std::ptr::{null, null_mut};
+    use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
+    use windows_sys::Win32::Security::Authorization::{
+        GetNamedSecurityInfoW, SetNamedSecurityInfoW, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::{
+        AddAccessAllowedAceEx, EqualSid, GetTokenInformation, InitializeAcl, IsWellKnownSid,
+        TokenUser, WinBuiltinAdministratorsSid, WinLocalSystemSid, ACL_REVISION,
+        CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, OBJECT_INHERIT_ACE,
+        OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER,
+    };
+    use windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
+    use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+
+    let path: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut user = [0u64; 16];
+    let mut acl = [0u32; 32];
+    let mut token = null_mut();
+    let mut owner = null_mut();
+    let mut descriptor = null_mut();
+    let mut written = 0;
+
+    // SAFETY: every buffer outlives its call and its length is passed with it. `owner` points
+    // into `descriptor`, read before LocalFree; `sid` points into `user`.
+    unsafe {
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return false;
+        }
+        let token = OwnedHandle::from_raw_handle(token);
+        if GetTokenInformation(
+            token.as_raw_handle(),
+            TokenUser,
+            user.as_mut_ptr().cast(),
+            size_of_val(&user) as u32,
+            &mut written,
+        ) == 0
+        {
+            return false;
+        }
+        let sid = (*user.as_ptr().cast::<TOKEN_USER>()).User.Sid;
+
+        if GetNamedSecurityInfoW(
+            path.as_ptr(),
+            SE_FILE_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            &mut descriptor,
+        ) != ERROR_SUCCESS
+        {
+            return false;
+        }
+        let trusted_owner = EqualSid(owner, sid) != 0
+            || IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0
+            || IsWellKnownSid(owner, WinLocalSystemSid) != 0;
+        LocalFree(descriptor);
+
+        trusted_owner
+            && InitializeAcl(
+                acl.as_mut_ptr().cast(),
+                size_of_val(&acl) as u32,
+                ACL_REVISION,
+            ) != 0
+            && AddAccessAllowedAceEx(
+                acl.as_mut_ptr().cast(),
+                ACL_REVISION,
+                CONTAINER_INHERIT_ACE | OBJECT_INHERIT_ACE,
+                FILE_ALL_ACCESS,
+                sid,
+            ) != 0
+            && SetNamedSecurityInfoW(
+                path.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                null_mut(),
+                null_mut(),
+                acl.as_ptr().cast(),
+                null(),
+            ) == ERROR_SUCCESS
+    }
+}
+
+fn endpoint() -> Result<Endpoint> {
+    let endpoint: Endpoint =
+        serde_json::from_slice(&std::fs::read(state::root().join("endpoint.json"))?)?;
+    if endpoint.version != VERSION {
+        return Err(anyhow!("SSH service version changed. Restart OpenResearch and its monitors before reconnecting."));
+    }
+    Ok(endpoint)
+}
+
+async fn exchange(
+    endpoint: &Endpoint,
+    target: Option<SshTarget>,
+    operation: Value,
+) -> Result<Value> {
+    Ok(open(endpoint, target, operation).await?.1)
+}
+
+async fn open(
+    endpoint: &Endpoint,
+    target: Option<SshTarget>,
+    operation: Value,
+) -> Result<(TcpStream, Value)> {
+    let mut stream = tokio::time::timeout(
+        Duration::from_secs(2),
+        TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, endpoint.port)),
+    )
+    .await??;
+    wire::write(
+        &mut stream,
+        &Request {
+            token: endpoint.token.clone(),
+            version: VERSION,
+            target,
+            operation,
+        },
+    )
+    .await?;
+    let response: Response = wire::read(&mut stream).await?;
+    if let Some(error) = response.error {
+        return Err(anyhow!(error));
+    }
+    let value = response
+        .value
+        .ok_or_else(|| anyhow!("Missing SSH service response"))?;
+    Ok((stream, value))
+}
+
+async fn ensure() -> Result<Endpoint> {
+    let _storage_guard = system::data_dir::acquire_data_dir_read_lock()?;
+    private_directory(&state::root())?;
+    if let Ok(endpoint) = endpoint() {
+        if tokio::time::timeout(
+            Duration::from_secs(2),
+            exchange(&endpoint, None, json!({"op":"hello"})),
+        )
+        .await
+        .is_ok_and(|result| result.is_ok())
+        {
+            return Ok(endpoint);
+        }
+    }
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(state::root().join("start.lock"))?;
+    let mut locked = false;
+    for _ in 0..100 {
+        match lock.try_lock() {
+            Ok(()) => {
+                locked = true;
+                break;
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                tokio::time::sleep(Duration::from_millis(50)).await
+            }
+            Err(std::fs::TryLockError::Error(error)) => return Err(error.into()),
+        }
+    }
+    if !locked {
+        return Err(anyhow!("SSH service startup is busy; retry shortly."));
+    }
+    let _lock = system::file_lock::FileLock::new(lock);
+    if let Ok(endpoint) = endpoint() {
+        if exchange(&endpoint, None, json!({"op":"hello"}))
+            .await
+            .is_ok()
+        {
+            return Ok(endpoint);
+        }
+    }
+    let executable = system::paths::spawnable_exe()?;
+    let mut command = system::process::command(executable);
+    command
+        .arg("ssh-service")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    command.env("ORX_DATA_DIR", system::data_dir::data_dir());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW);
+    }
+    let mut child = command.spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    for _ in 0..100 {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        if let Ok(endpoint) = endpoint() {
+            if exchange(&endpoint, None, json!({"op":"hello"}))
+                .await
+                .is_ok()
+            {
+                return Ok(endpoint);
+            }
+        }
+    }
+    Err(anyhow!(
+        "Could not start the SSH monitoring service. Restart OpenResearch and retry."
+    ))
+}
+
+pub async fn reset_existing_backoff(target: &SshTarget) -> Result<()> {
+    if !state::root().join("state.sqlite3").try_exists()? {
+        return Ok(());
+    }
+    state::healthy(&state::resolve(target).await?.key)
+}
+
+#[cfg(windows)]
+pub async fn hold(operation: Value) -> Result<(TcpStream, Value)> {
+    open(&ensure().await?, None, operation).await
+}
+
+pub async fn execute(target: &SshTarget, command: &str, input: Option<&[u8]>) -> Result<String> {
+    let endpoint = &ensure().await?;
+    if let Some(input) = input.filter(|input| input.len() > UPLOAD_CHUNK) {
+        return upload(endpoint, target, command, input).await;
+    }
+    let value = exchange(
+        endpoint,
+        Some(target.clone()),
+        json!({"op":"exec", "command":command,
+        "input":base64::engine::general_purpose::STANDARD.encode(input.unwrap_or_default())}),
+    )
+    .await?;
+    output(value)
+}
+
+fn output(value: Value) -> Result<String> {
+    let decode = |field: &str| -> Result<Vec<u8>> {
+        Ok(base64::engine::general_purpose::STANDARD.decode(
+            value[field]
+                .as_str()
+                .ok_or_else(|| anyhow!("Invalid SSH helper output"))?,
+        )?)
+    };
+    let stdout = decode("stdout")?;
+    let stderr = decode("stderr")?;
+    let code = value["code"]
+        .as_i64()
+        .ok_or_else(|| anyhow!("Invalid remote exit status"))?;
+    if code != 0 {
+        return Err(anyhow!(
+            "Remote command failed (exit {code}): {}",
+            String::from_utf8_lossy(&stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+async fn upload(
+    endpoint: &Endpoint,
+    target: &SshTarget,
+    command: &str,
+    input: &[u8],
+) -> Result<String> {
+    let start = exchange(endpoint, Some(target.clone()), json!({"op":"upload_start"})).await?;
+    let token = start["token"]
+        .as_str()
+        .ok_or_else(|| anyhow!("Missing remote upload token"))?;
+    let result = async {
+        for chunk in input.chunks(UPLOAD_CHUNK) {
+            exchange(endpoint, Some(target.clone()), json!({"op":"upload_chunk", "token":token, "data":base64::engine::general_purpose::STANDARD.encode(chunk)})).await?;
+        }
+        output(exchange(endpoint, Some(target.clone()), json!({"op":"upload_commit", "token":token, "command":command})).await?)
+    }.await;
+    if result.is_err() {
+        let _ = exchange(
+            endpoint,
+            Some(target.clone()),
+            json!({"op":"upload_abort", "token":token}),
+        )
+        .await;
+    }
+    result
+}
+
+impl Broker {
+    async fn host(&self, target: &SshTarget) -> Result<Arc<Mutex<Host>>> {
+        let resolved = state::resolve(target).await?;
+        let mut hosts = self.hosts.lock().await;
+        Ok(hosts
+            .entry(resolved.key.clone())
+            .or_insert_with(|| {
+                Arc::new(Mutex::new(Host {
+                    resolved,
+                    session: None,
+                }))
+            })
+            .clone())
+    }
+
+    async fn session(&self, target: &SshTarget) -> Result<Arc<transport::Session>> {
+        let host = self.host(target).await?;
+        let mut host = host.lock().await;
+        if let Some(session) = host.reusable_session().await? {
+            return Ok(session);
+        }
+        let next = state::retry_at(&host.resolved.key)?;
+        if next > system::now_ms() {
+            return Err(anyhow!("SSH connection unavailable; automatic retries are backing off. Use Connect if authentication is required."));
+        }
+        state::reserve_attempt(&host.resolved.key)?;
+        let session = transport::connect(&host.resolved).await;
+        match session {
+            Ok(session) => {
+                host.session = Some(session.clone());
+                Ok(session)
+            }
+            Err(error) => {
+                state::failure(&host.resolved.key, &error.to_string())?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn dispatch(&self, target: Option<SshTarget>, operation: Value) -> Result<Value> {
+        if self.stopping.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(anyhow!("SSH monitoring is stopping for a storage move."));
+        }
+        let op = operation["op"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Missing SSH operation"))?;
+        if op == "hello" {
+            return Ok(json!({"version":VERSION}));
+        }
+        let target = target.ok_or_else(|| anyhow!("Missing SSH target"))?;
+        let session = self.session(&target).await?;
+        session.request(operation).await
+    }
+}
+
+pub async fn run<F>(ask_active_runs: fn() -> F) -> Result<()>
+where
+    F: std::future::Future<Output = Result<ActiveRuns>> + Send + 'static,
+{
+    let _storage_guard = system::data_dir::acquire_data_dir_read_lock()?;
+    private_directory(&state::root())?;
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(state::root().join("service.lock"))?;
+    if lock.try_lock().is_err() {
+        return Ok(());
+    }
+    let _lock = system::file_lock::FileLock::new(lock);
+    state::database()?;
+    let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
+    let endpoint = Endpoint {
+        port: listener.local_addr()?.port(),
+        token: format!("{}{}", uuid::Uuid::new_v4(), uuid::Uuid::new_v4()),
+        version: VERSION,
+    };
+    system::atomic_write_with_mode(
+        &state::root().join("endpoint.json"),
+        &serde_json::to_vec(&endpoint)?,
+        Some(0o600),
+    )?;
+    let broker = Arc::new(Broker {
+        hosts: Mutex::new(HashMap::new()),
+        shutdown: tokio::sync::Notify::new(),
+        stopping: std::sync::atomic::AtomicBool::new(false),
+        held: Mutex::new(HashMap::new()),
+        endpoint,
+    });
+    let sweeper = broker.clone();
+    tokio::spawn(async move { hold::sweep(&sweeper.held).await });
+    let limit = Arc::new(Semaphore::new(128));
+    loop {
+        let (mut stream, _) = tokio::select! {
+            _ = broker.shutdown.notified() => break,
+            accepted = listener.accept() => accepted?,
+        };
+        let Ok(permit) = limit.clone().try_acquire_owned() else {
+            continue;
+        };
+        let broker = broker.clone();
+        let limits = limit.clone();
+        tokio::spawn(async move {
+            let _permit = permit;
+            let request: Result<Request> =
+                match tokio::time::timeout(Duration::from_secs(5), wire::read(&mut stream)).await {
+                    Ok(result) => result,
+                    Err(_) => return,
+                };
+            let Ok(request) = request else { return };
+            if request.token != broker.endpoint.token || request.version != VERSION {
+                return;
+            }
+            if request.operation["op"]
+                .as_str()
+                .is_some_and(|op| op.starts_with("hold_"))
+            {
+                drop(_permit);
+                return hold::serve(&broker.held, &request.operation, stream).await;
+            }
+            let shutting_down = request.operation["op"] == "shutdown";
+            let result = if shutting_down {
+                let idle = limits.available_permits() == 127;
+                match ask_active_runs()
+                    .await
+                    .map(|active| idle && active.count == 0)
+                {
+                    Err(error) => Err(error),
+                    Ok(true) => {
+                        broker
+                            .stopping
+                            .store(true, std::sync::atomic::Ordering::SeqCst);
+                        broker.held.lock().await.clear();
+                        let mut error = None;
+                        for host in broker.hosts.lock().await.values() {
+                            if let Some(session) = &host.lock().await.session {
+                                if let Err(failure) = session.stop_and_wait().await {
+                                    error = Some(failure);
+                                }
+                            }
+                        }
+                        match error {
+                            Some(error) => {
+                                broker
+                                    .stopping
+                                    .store(false, std::sync::atomic::Ordering::SeqCst);
+                                Err(error)
+                            }
+                            None => Ok(json!({})),
+                        }
+                    }
+                    Ok(false) => Err(anyhow!(
+                        "SSH monitoring is busy; finish active work before moving storage."
+                    )),
+                }
+            } else {
+                broker.dispatch(request.target, request.operation).await
+            };
+            let stop = shutting_down && result.is_ok();
+            let response = match result {
+                Ok(value) => Response {
+                    value: Some(value),
+                    error: None,
+                },
+                Err(error) => Response {
+                    value: None,
+                    error: Some(error.to_string()),
+                },
+            };
+            let _ = wire::write(&mut stream, &response).await;
+            if stop {
+                broker.shutdown.notify_one();
+            }
+        });
+    }
+    Ok(())
+}
+
+pub async fn shutdown_idle() -> Result<()> {
+    if let Ok(endpoint) = endpoint() {
+        if let Err(error) = exchange(&endpoint, None, json!({"op":"shutdown"})).await {
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused)
+            {
+                return Ok(());
+            }
+            return Err(error);
+        }
+        for _ in 0..100 {
+            if TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, endpoint.port))
+                .await
+                .is_err()
+            {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        return Err(anyhow!(
+            "SSH monitoring service has not stopped yet; retry the storage move."
+        ));
+    }
+    Ok(())
+}

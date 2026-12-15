@@ -9,14 +9,12 @@ use serde_json::{json, Value};
 
 use crate::config::synced_env_var;
 
-pub const SERVER_URL: &str = "TRACKIO_SERVER_URL";
-pub const SPACE_ID: &str = "TRACKIO_SPACE_ID";
-pub const PROJECT: &str = "TRACKIO_PROJECT";
-pub const WRITE_TOKEN: &str = "TRACKIO_WRITE_TOKEN";
+pub use compute::trackio::{PROJECT, SERVER_URL, SPACE_ID, WRITE_TOKEN};
 const DIR: &str = "TRACKIO_DIR";
 const LOCAL_REQUIREMENT: &str = "trackio>=0.43,<1";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
+#[schemars(rename = "TrackioTarget")]
 pub enum Target {
     Space(String),
     Server(String),
@@ -40,9 +38,9 @@ pub struct ProjectTracker {
 }
 
 pub fn project_for(
-    store: &crate::store::Store,
-    project: super::model::LocalProject,
-) -> crate::error::Result<ProjectTracker> {
+    store: &store::Store,
+    project: store::LocalProject,
+) -> system::error::Result<ProjectTracker> {
     let variables = store.project_env(&project.id)?;
     let hf_token = variables
         .iter()
@@ -79,7 +77,7 @@ fn base_url(raw: &str) -> Option<String> {
 }
 
 pub fn is_local_only(url: &str) -> bool {
-    crate::local::local_models::is_loopback_url(url)
+    agents::local_models::is_loopback_url(url)
         || reqwest::Url::parse(url).is_ok_and(|url| {
             url.host_str()
                 .and_then(|host| {
@@ -96,14 +94,14 @@ pub fn local_dir() -> Option<PathBuf> {
         synced_env_var(key)
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
-            .or_else(|| crate::config::env_path(key))
+            .or_else(|| system::config::env_path(key))
     };
     if let Some(dir) = saved_or_env(DIR) {
         return Some(dir);
     }
     let hf_home = saved_or_env("HF_HOME").or_else(|| {
         saved_or_env("XDG_CACHE_HOME")
-            .or_else(|| crate::config::home_dir().map(|home| home.join(".cache")))
+            .or_else(|| system::config::home_dir().map(|home| home.join(".cache")))
             .map(|cache| cache.join("huggingface"))
     })?;
     Some(hf_home.join("trackio"))
@@ -146,15 +144,15 @@ fn has_local_project(project: &str) -> bool {
 }
 
 fn hf_api() -> String {
-    format!("{}/api", crate::jobs::huggingface::endpoint())
+    format!("{}/api", compute::jobs::huggingface::endpoint())
 }
 
 /// No redirects: tokens must only ever reach the host they were sent to.
 fn client(base: &str) -> Result<reqwest::Client, String> {
     let builder = if is_local_only(base) {
-        crate::net::remote_client().no_proxy()
+        system::net::remote_client().no_proxy()
     } else {
-        crate::net::remote_client()
+        system::net::remote_client()
     };
     builder
         .redirect(reqwest::redirect::Policy::none())
@@ -190,8 +188,9 @@ async fn version(
         .ok_or_else(|| format!("{base}/version did not identify a Trackio server"))
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[schemars(rename = "TrackioPreflight")]
 pub struct Preflight {
     pub reachable: bool,
     pub version: Option<String>,
@@ -291,7 +290,7 @@ async fn space_repo(id: &str, token: Option<&str>) -> Result<String, String> {
             let token = token.ok_or_else(|| {
                 format!("{SPACE_ID} has no owner and no Hugging Face token is set; use owner/name")
             })?;
-            let owner = crate::jobs::huggingface::whoami(token)
+            let owner = compute::jobs::huggingface::whoami(token)
                 .await
                 .map_err(|error| error.to_string())?;
             Ok(format!("{owner}/{id}"))
@@ -426,7 +425,7 @@ async fn space_sign(repo: &str, token: &str) -> Result<String, String> {
 }
 
 async fn space_preflight(id: &str) -> Preflight {
-    let token = crate::jobs::huggingface::resolve_token().ok();
+    let token = compute::jobs::huggingface::resolve_token().ok();
     let space = match space(id, token.as_deref()).await {
         Ok(Some(space)) => space,
         Ok(None) => {
@@ -531,7 +530,7 @@ async fn dashboard(
             let token = project
                 .hf_token
                 .clone()
-                .or_else(|| crate::jobs::huggingface::resolve_token().ok());
+                .or_else(|| compute::jobs::huggingface::resolve_token().ok());
             let Some(space) = cached_space(id, token.as_deref()).await? else {
                 return Ok(None);
             };
@@ -555,7 +554,7 @@ async fn dashboard(
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectRuns {
     pub dashboard_url: Option<String>,
@@ -591,13 +590,14 @@ pub async fn project_runs(
 
 const STATS_POINTS: usize = 2000;
 
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, schemars::JsonSchema)]
+#[schemars(rename = "MetricPoint")]
 pub struct Point {
     pub step: i64,
     pub value: f64,
 }
 
-#[derive(Serialize, Deserialize, Debug)]
+#[derive(Serialize, Deserialize, Debug, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MetricSummary {
     pub name: String,
@@ -610,7 +610,7 @@ pub struct MetricSummary {
     pub series: Vec<Point>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct RunMetrics {
     pub run: String,
@@ -782,7 +782,7 @@ struct LocalChild(tokio::process::Child);
 
 impl Drop for LocalChild {
     fn drop(&mut self) {
-        crate::local::chat::kill_shell_group(self.0.id());
+        system::process::kill_shell_group(self.0.id());
     }
 }
 
@@ -844,14 +844,14 @@ const SHOW_SCRIPT: &str = "import os, sys, threading, trackio; threading.Thread(
 const WINDOWS_STUB_EXIT: i32 = 9009;
 
 async fn start_local() -> Result<(LocalChild, String), String> {
-    use crate::local::shell_env::find;
+    use system::shell_env::find;
     let install = "Install uv, or run `pip install trackio`, to see local runs in Trackio.";
     let dir = local_dir().ok_or("No home directory for Trackio's local store")?;
-    let port = crate::local::opencode::free_port()
+    let port = agents::opencode::host::free_port()
         .map_err(|error| error.to_string())?
         .to_string();
     let mut cmd = if let Some(uvx) = find("uvx") {
-        let mut cmd = crate::process::tokio_command(uvx);
+        let mut cmd = system::process::tokio_command(uvx);
         cmd.args([
             "--from",
             LOCAL_REQUIREMENT,
@@ -862,13 +862,13 @@ async fn start_local() -> Result<(LocalChild, String), String> {
         ]);
         cmd
     } else if let Some(python) = find(if cfg!(windows) { "python" } else { "python3" }) {
-        let mut cmd = crate::process::tokio_command(python);
+        let mut cmd = system::process::tokio_command(python);
         cmd.args(["-c", SHOW_SCRIPT, &port]);
         cmd
     } else {
         return Err(install.to_string());
     };
-    let log_path = crate::store::data_dir().join("trackio.log");
+    let log_path = system::data_dir::data_dir().join("trackio.log");
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -915,12 +915,12 @@ async fn start_local() -> Result<(LocalChild, String), String> {
 }
 
 pub(crate) fn launch_warnings(
-    store: &crate::store::Store,
+    store: &store::Store,
     project_id: &str,
     backend: &str,
-) -> crate::error::Result<Vec<String>> {
-    use crate::error::Context as _;
-    if !crate::compute::backend(backend).is_ok_and(|b| b.capabilities().remote) {
+) -> system::error::Result<Vec<String>> {
+    use system::error::Context as _;
+    if !compute::backend(backend).is_ok_and(|b| b.capabilities().remote) {
         return Ok(Vec::new());
     }
     let saved = crate::config::saved_project_env(store, project_id)

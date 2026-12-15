@@ -19,7 +19,6 @@ import { useQuery } from "@tanstack/react-query";
 import { mutCancelRun, mutDeleteExperiment, mutSetExperimentArchived } from "./queries/projects";
 import { mutUpdateUiState } from "./queries/settings";
 import { mutDeleteChatSession, mutPatchChatSession } from "./queries/chat";
-import type { Viewport } from "@xyflow/react";
 
 import { useBlocker, useRouter, useRouterState } from "@tanstack/react-router";
 import {
@@ -92,9 +91,9 @@ import {
   type RuntimeInfo,
   type Run,
   type ChatMessage,
-  type ChatSearchHit,
   type SwarmDetail,
 } from "./api";
+import type { SearchHit } from "./api.gen";
 import { WorkspaceTools } from "./components/WorkspaceTools";
 import { ProjectTerminal } from "./components/ProjectTerminal";
 import { SettingsCommandTerminal } from "./components/SshConnectTerminal";
@@ -129,13 +128,12 @@ import type { HistoryOrder } from "./components/ExperimentLineage";
 import { ChatImageScope, Md } from "./components/Md";
 import { SettingsView, type SettingsTab } from "./components/SettingsPage";
 import { DemoWelcomeModal } from "./components/Tour";
-import { TreeView } from "./components/TreeView";
 
 import { closeTab, openTab, type TabOpenIntent } from "./tabPreview";
 import { useHotkey, useHotkeys } from "@tanstack/react-hotkeys";
 import { commandRegion, subscribeCommandRegion } from "./keyboardRegion";
 import { appHotkeys, tabJumpHotkeys } from "./hotkeys";
-import { Button, IconButton, MenuItem, SEGMENTED_CLASS_NAME, showAlert, Spinner, Tooltip } from "./components/ui";
+import { Button, IconButton, MenuItem, showAlert, Spinner, Tooltip } from "./components/ui";
 import { TabBody } from "./components/layout/TabBody";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
 import { useMachines } from "./machineSelection";
@@ -224,8 +222,6 @@ function fileBranchLabel(tab: FileViewDef, baselineBranch?: string): string | un
   if (tab.source === "artifacts" || tab.source === "abs") return undefined;
   return tab.ref ?? tab.branchLabel ?? baselineBranch;
 }
-
-type ExperimentsView = "tree" | "table";
 
 const WORKSPACE_CARD_MIN_WIDTH = 1420;
 const FULLSCREEN_SNAP_SLOP = 80;
@@ -392,7 +388,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const artifactsQuery = useQuery(getArtifactsQuery(projectId));
   const artifacts = artifactsQuery.data ?? null;
 
-  const [view, setView] = useState<ExperimentsView>("table");
   const [showTableLineage, setShowTableLineage] = useState(false);
   const [tableOrder, setTableOrder] = useState<HistoryOrder>("lineage");
   const [showArchivedExperiments, setShowArchivedExperiments] = useState(false);
@@ -421,9 +416,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const cancelRun = useCallback(async (runId: string) => {
     await mutCancelRun.runAsHeadlessPromise(workspace, { id: runId, projectId }, {});
   }, [workspace, projectId]);
-  const restoreArchivedRegion = useCallback((id: string) => {
-    archiveExperiment(id, effectiveScope === "agent" ? "taskRegion" : "region", false);
-  }, [archiveExperiment, effectiveScope]);
   const scopedRuns = useMemo(() => {
     if (effectiveScope !== "agent") return runs;
     const mine = new Set(scopedExperiments.map((experiment) => experiment.id));
@@ -472,7 +464,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   const [filesView, setFilesView] = useState<WorktreeView>("files");
   const [filesToggled, setFilesToggled] = useState<ReadonlySet<string>>(new Set());
   const [panelMax, setPanelMax] = useState(false);
-  const [treeViewport, setTreeViewport] = useState<Viewport | null>(null);
   const [panelWidth, setPanelWidth] = useState(initialPanelWidth);
   const [railWidth, setRailWidth] = useState(RAIL_DEFAULT_WIDTH);
   const [windowWidth, setWindowWidth] = useState(() => window.innerWidth);
@@ -690,8 +681,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     scope,
     panelOpen,
     panelMax,
-    treeViewport,
-  }), [rightTab, tabHistory, experimentsTabOpen, filesTabOpen, artifactsTabOpen, terminalTabOpen, terminalId, expTabs, fileTabs, planTabs, subagentTabs, sideTabs, codeTabs, contentTabOrder, previewTab, filesView, filesToggled, selectedRunId, scope, panelOpen, panelMax, treeViewport]);
+  }), [rightTab, tabHistory, experimentsTabOpen, filesTabOpen, artifactsTabOpen, terminalTabOpen, terminalId, expTabs, fileTabs, planTabs, subagentTabs, sideTabs, codeTabs, contentTabOrder, previewTab, filesView, filesToggled, selectedRunId, scope, panelOpen, panelMax]);
   currentRightPaneStateRef.current = rightPaneState;
   const getFileScroll = useCallback(() => Object.fromEntries(fileScrollPositionsRef.current), []);
   const scrollSaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -720,7 +710,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     setFilesToggled(state.filesToggled);
     setScope(state.scope);
     setPanelMax(state.panelMax);
-    setTreeViewport(state.treeViewport);
     setDemoOverviewLeading(navigationRef.current.activeSessionId === DEMO_MAIN_SESSION_ID && state.fileTabs.some((tab) => sameFileTab(tab, { path: DEMO_OVERVIEW_ARTIFACT, source: "artifacts" })));
     if (restored) {
       for (const [key, position] of Object.entries(saved?.scroll ?? {})) fileScrollPositionsRef.current.set(key, position);
@@ -745,15 +734,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       void router.navigate({ href: taskLocation(projectId, id, getTaskWorkspace(workspaceRef.current, id ?? "new")?.active) });
     } else void router.navigate({ href: `/projects/${encodeURIComponent(projectId)}/settings/${view}` });
   }, [router, projectId, workspaceRef]);
-  const previousTreeScope = useRef<{ projectId: string | undefined; taskId: string | null; scope: string } | null>(null);
-  useLayoutEffect(() => {
-    if (!workspaceReady || !experimentDataReady || destination?.kind !== "task") return;
-    const previous = previousTreeScope.current;
-    if (previous?.projectId === projectId && previous.taskId === activeSessionId && previous.scope !== effectiveScope) {
-      setTreeViewport(null);
-    }
-    previousTreeScope.current = { projectId, taskId: activeSessionId, scope: effectiveScope };
-  }, [workspaceReady, experimentDataReady, destination?.kind, projectId, activeSessionId, effectiveScope]);
   const onActiveSessionChange = useCallback((sessionId: string | null, options?: { replace?: boolean; projectId?: string; launching?: boolean }) => {
     const target = options?.projectId ?? projectId;
     if (!target) return;
@@ -788,9 +768,9 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
   useEffect(() => {
     const savedLocation = safeLocation(location.href);
     if (!uiState || !workspaceReady || !preferencesLoaded || !savedLocation) return;
-    globalWorkspaceWriter.queue({ lastLocation: savedLocation, railOpen, panelWidth, railWidth, experimentsView: view }, lastGlobalLocation.current === savedLocation ? 250 : 0);
+    globalWorkspaceWriter.queue({ lastLocation: savedLocation, railOpen, panelWidth, railWidth, experimentsView: "table" }, lastGlobalLocation.current === savedLocation ? 250 : 0);
     lastGlobalLocation.current = savedLocation;
-  }, [location.href, uiState, workspaceReady, preferencesLoaded, railOpen, panelWidth, railWidth, view, globalWorkspaceWriter]);
+  }, [location.href, uiState, workspaceReady, preferencesLoaded, railOpen, panelWidth, railWidth, globalWorkspaceWriter]);
   const onboarded = uiState?.onboardingCompleted ?? false;
   const [composerFocusNonce, setComposerFocusNonce] = useState(0);
   const closeDemoWelcome = useCallback(async (choice: "explore_demo" | "create_project" | "dismiss") => {
@@ -888,7 +868,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
       setRailOpen(prefs.railOpen);
       setPanelWidth(prefs.panelWidth);
       if (prefs.railWidth) setRailWidth(clampRailWidth(prefs.railWidth));
-      setView(prefs.experimentsView === "tree" ? "tree" : "table");
     }
     setPreferencesLoaded(true);
   }, [uiState, preferencesLoaded, getRememberedGlobalWorkspace]);
@@ -956,8 +935,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     else if (rightTab === "terminal") setTerminalStartedFor(terminalKey);
     else setTerminalStartedFor((current) => (current === terminalKey ? current : null));
   }, [panelOpen, rightTab, terminalKey]);
-
-  const showProjectScope = useCallback(() => setScope("project"), []);
 
   const openRunPage = useCallback((run: Run, intent: TabOpenIntent) => {
     openExperimentTab(run.experimentId, "overview", intent, run.id);
@@ -1248,7 +1225,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
 
   const [requestedFocus, setRequestedFocus] = useState<FocusedMessage | null>(null);
   const focusedMessage = destination?.projectId === projectId ? requestedFocus : null;
-  const openSearchHit = useCallback((hit: ChatSearchHit, query: string) => {
+  const openSearchHit = useCallback((hit: SearchHit, query: string) => {
     const visible = hit.projectId === projectId && (hit.sessionId === activeSessionId
       || typeof rightTab === "object" && "kind" in rightTab && rightTab.kind === "side" && rightTab.sessionId === hit.sessionId);
     if (!visible) {
@@ -1494,7 +1471,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     showConfirmDialog({
       title: m.side_chat_delete(),
       description: m.side_chat_delete_confirm({ title: autoDir(session.title?.trim() || m.side_chat_untitled()) }),
-      confirmLabel: m.chat_panel_delete(),
+      confirmLabel: m.chat_delete_forever(),
       destructive: true,
       onCancel: "close",
       onConfirm: () => mutDeleteChatSession.run(workspace, session),
@@ -2178,14 +2155,13 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                   );
                 }}
                 onInspectMember={openSwarmMember}
-                onOpenExperiment={openSwarmExperiment}
                 onOpenAgentSettings={() => selectMainView("agents")}
               />
             )}
             swarmQuestions={shownSwarm ? {
               swarmId: shownSwarm.detail.swarm.id,
               paused: shownSwarm.detail.swarm.status === "paused",
-              questions: shownSwarm.detail.questions ?? [],
+              questions: shownSwarm.detail.questions,
               members: shownSwarm.detail.members,
               hidden: swarmQuestionsHidden,
               focusId: focusedSwarmQuestionId,
@@ -2412,8 +2388,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
               <TabBody>
                 <div className="pane-toolbar flex shrink-0 flex-wrap items-center gap-2 bg-background px-3 pt-2.5 pb-2">
                   <div className="experiments-toolbar-controls flex w-full items-center gap-1">
-                    {view === "table" && (
-                      <Tooltip interactive content={m.history_order()}>
+                    <Tooltip interactive content={m.history_order()}>
                       <OptionPicker
                         triggerIcon={<ArrowDownWideNarrow size={16} />}
                         choices={[
@@ -2431,23 +2406,20 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                           if (id === "lineage" || id === "oldest" || id === "newest") setTableOrder(id);
                         }}
                       />
-                      </Tooltip>
-                    )}
-                    {view === "table" && (
-                      <Tooltip interactive content={m.history_show_lineage()}>
-                        <IconButton
-                          size="small"
-                          active={showTableLineage && tableOrder === "lineage"}
-                          className="[&.active]:text-text"
-                          disabled={tableOrder !== "lineage"}
-                          aria-label={m.history_show_lineage()}
-                          aria-pressed={showTableLineage && tableOrder === "lineage"}
-                          onClick={() => setShowTableLineage((show) => !show)}
-                        >
-                          <GitBranch size={16} />
-                        </IconButton>
-                      </Tooltip>
-                    )}
+                    </Tooltip>
+                    <Tooltip interactive content={m.history_show_lineage()}>
+                      <IconButton
+                        size="small"
+                        active={showTableLineage && tableOrder === "lineage"}
+                        className="[&.active]:text-text"
+                        disabled={tableOrder !== "lineage"}
+                        aria-label={m.history_show_lineage()}
+                        aria-pressed={showTableLineage && tableOrder === "lineage"}
+                        onClick={() => setShowTableLineage((show) => !show)}
+                      >
+                        <GitBranch size={16} />
+                      </IconButton>
+                    </Tooltip>
                     <div className="option-picker relative inline-flex" ref={scopeMenuRef}>
                       <Tooltip interactive content={m.app_experiment_filter({ scope: effectiveScope === "agent" ? m.app_current_task() : m.app_entire_project() })}>
                         <IconButton size="small"
@@ -2504,82 +2476,42 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                         </div>
                       )}
                     </div>
-                    <span className="flex-1" />
-                    <div
-                      className={`${SEGMENTED_CLASS_NAME} experiments-view-toggle`}
-                      role="group"
-                      aria-label={m.app_experiment_view()}
-                    >
-                      <button
-                        className={view === "table" ? "active" : ""}
-                        aria-pressed={view === "table"}
-                        onClick={() => setView("table")}
-                      >
-                        {m.app_table()}
-                      </button>
-                      <button
-                        className={view === "tree" ? "active" : ""}
-                        aria-pressed={view === "tree"}
-                        onClick={() => setView("tree")}
-                      >
-                        {m.app_tree()}
-                      </button>
-                    </div>
                   </div>
                 </div>
                 <div className="pane-content flex-1 min-h-0 relative bg-background">
-                  {view === "tree" ? (
-                    <TreeView
-                      experiments={experiments}
-                      archiveActions={archiveActions}
-                      showArchived={showArchivedExperiments}
-                      runs={scopedRuns}
-                      project={activeProject}
-                      onOpenView={openExperimentTab}
-                      onOpenCode={openCodeTabForExperiment}
-                      onArchive={archiveExperiment}
-                      onDelete={deleteExperimentNode}
-                      agentSessionId={effectiveScope === "agent" ? activeSessionId : null}
-                      onShowProjectScope={showProjectScope}
-                      onRestoreRegion={restoreArchivedRegion}
-                      viewport={treeViewport}
-                      onViewportChange={setTreeViewport}
-                    />
-                  ) : (
-                    <ExperimentsTable
-                      showLineage={showTableLineage && tableOrder === "lineage"}
-                      order={tableOrder}
-                      archiveActions={archiveActions}
-                      runs={scopedRuns}
-                      emptyHint={
-                        !showArchivedExperiments && scopedExperiments.length > 0 && visibleScopedExperiments.length === 0
-                          ? m.tree_all_experiments_archived()
-                          : effectiveScope === "agent" && experiments.length > 0
-                          ? m.app_no_task_experiments()
-                          : undefined
-                      }
-                      experiments={visibleScopedExperiments}
-                      onOpen={(experiment, intent) => {
-                        openExperimentTab(experiment.id, "overview", intent);
-                      }}
-                      onOpenLogs={(experimentId, runId, intent) => {
-                        openExperimentTab(experimentId, "terminal", intent, runId);
-                      }}
-                      onOpenCode={(experimentId, intent) => {
-                        const experiment = experiments.find((item) => item.id === experimentId);
-                        if (experiment)
-                          openCodeTabForExperiment(
-                            experiment.id,
-                            experiment.branchName,
-                            "files",
-                            intent,
-                          );
-                      }}
-                      onArchive={archiveExperiment}
-                      onDelete={deleteExperimentNode}
-                      onCancel={cancelRun}
-                    />
-                  )}
+                  <ExperimentsTable
+                    showLineage={showTableLineage && tableOrder === "lineage"}
+                    order={tableOrder}
+                    archiveActions={archiveActions}
+                    runs={scopedRuns}
+                    emptyHint={
+                      !showArchivedExperiments && scopedExperiments.length > 0 && visibleScopedExperiments.length === 0
+                        ? m.tree_all_experiments_archived()
+                        : effectiveScope === "agent" && experiments.length > 0
+                        ? m.app_no_task_experiments()
+                        : undefined
+                    }
+                    experiments={visibleScopedExperiments}
+                    onOpen={(experiment, intent) => {
+                      openExperimentTab(experiment.id, "overview", intent);
+                    }}
+                    onOpenLogs={(experimentId, runId, intent) => {
+                      openExperimentTab(experimentId, "terminal", intent, runId);
+                    }}
+                    onOpenCode={(experimentId, intent) => {
+                      const experiment = experiments.find((item) => item.id === experimentId);
+                      if (experiment)
+                        openCodeTabForExperiment(
+                          experiment.id,
+                          experiment.branchName,
+                          "files",
+                          intent,
+                        );
+                    }}
+                    onArchive={archiveExperiment}
+                    onDelete={deleteExperimentNode}
+                    onCancel={cancelRun}
+                  />
                 </div>
               </TabBody>
             ) : rightTab === "files" ? (

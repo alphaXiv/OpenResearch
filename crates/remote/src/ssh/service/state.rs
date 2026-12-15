@@ -1,0 +1,147 @@
+use rusqlite::{params, Connection};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::path::PathBuf;
+
+use super::super::SshTarget;
+use system::error::{anyhow, Result};
+
+#[derive(Clone, Serialize)]
+pub(super) struct Resolved {
+    pub key: String,
+    pub target: SshTarget,
+    pub options: Vec<String>,
+    pub socket: Option<PathBuf>,
+}
+
+pub(super) fn root() -> PathBuf {
+    let namespace = Sha256::digest(system::config::config_dir().to_string_lossy().as_bytes());
+    system::data_dir::data_dir().join(format!("ssh-service-{namespace:x}"))
+}
+
+pub(super) fn database() -> Result<Connection> {
+    let db = Connection::open(root().join("state.sqlite3"))?;
+    db.busy_timeout(std::time::Duration::from_secs(5))?;
+    db.execute_batch(
+        "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+        CREATE TABLE IF NOT EXISTS connections (
+            id TEXT PRIMARY KEY, resolved TEXT NOT NULL, failures INTEGER NOT NULL DEFAULT 0,
+            next_at INTEGER NOT NULL DEFAULT 0, last_error TEXT);",
+    )?;
+    Ok(db)
+}
+
+pub(super) async fn resolve(target: &SshTarget) -> Result<Resolved> {
+    super::super::prepare_control_dir()?;
+    #[cfg(unix)]
+    if target.extra_opts.is_empty() {
+        super::super::prepared::prepare(target, false).await?;
+    }
+    let options = super::super::ssh_opts(target, true);
+    let key = configuration_key(target, &options).await?;
+    #[cfg(unix)]
+    let socket = Some(super::super::resolved_control_path(target).await?);
+    #[cfg(not(unix))]
+    let socket = None;
+    let resolved = Resolved {
+        key,
+        target: target.clone(),
+        options,
+        socket,
+    };
+    database()?.execute(
+        "INSERT OR IGNORE INTO connections (id, resolved) VALUES (?1, ?2)",
+        params![resolved.key, serde_json::to_string(&resolved)?],
+    )?;
+    Ok(resolved)
+}
+
+pub(super) async fn validate_configuration(resolved: &Resolved) -> Result<()> {
+    if configuration_key(&resolved.target, &resolved.options).await? != resolved.key {
+        return Err(anyhow!(
+            "The SSH configuration for {} changed while orx was connecting to it. Try again.",
+            resolved.target.dest
+        ));
+    }
+    Ok(())
+}
+
+async fn configuration_key(target: &SshTarget, options: &[String]) -> Result<String> {
+    let output = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        system::process::tokio_command("ssh")
+            .env("ORX_SSH_PROBE", "1")
+            .arg("-G")
+            .args(options)
+            .args(["--", &target.dest])
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await??;
+    if !output.status.success() {
+        return Err(anyhow!(
+            "Could not resolve SSH route: {}",
+            String::from_utf8_lossy(&output.stderr)
+        ));
+    }
+    let configuration = super::super::route_configuration(&String::from_utf8(output.stdout)?);
+    let mut digest = Sha256::new();
+    digest.update(configuration.as_bytes());
+    digest.update(serde_json::to_vec(&target.managed_generation)?);
+    digest.update(serde_json::to_vec(&target.auth_agent)?);
+    Ok(format!("{:x}", digest.finalize()))
+}
+
+pub(super) fn retry_at(key: &str) -> Result<i64> {
+    Ok(database()?.query_row(
+        "SELECT next_at FROM connections WHERE id = ?1",
+        [key],
+        |row| row.get(0),
+    )?)
+}
+
+pub(super) fn reserve_attempt(key: &str) -> Result<()> {
+    let mut db = database()?;
+    let tx = db.transaction()?;
+    let failures: u32 = tx.query_row(
+        "SELECT failures FROM connections WHERE id = ?1",
+        [key],
+        |row| row.get(0),
+    )?;
+    let nominal = delay_seconds(failures);
+    let random = u16::from_le_bytes(uuid::Uuid::new_v4().as_bytes()[..2].try_into()?);
+    let jitter = 0.8 + f64::from(random) / f64::from(u16::MAX) * 0.4;
+    let delay = ((nominal as f64 * jitter).min(300.0) * 1000.0) as i64;
+    let next = system::now_ms() + delay;
+    tx.execute(
+        "UPDATE connections SET failures = MIN(failures + 1, 31), next_at = ?2 WHERE id = ?1",
+        params![key, next],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn delay_seconds(failures: u32) -> u64 {
+    (5u64 << failures.min(6)).min(300)
+}
+
+pub(super) fn healthy(key: &str) -> Result<()> {
+    database()?.execute(
+        "UPDATE connections SET failures = 0, next_at = 0, last_error = NULL WHERE id = ?1",
+        [key],
+    )?;
+    Ok(())
+}
+
+pub(super) fn failure(key: &str, error: &str) -> Result<()> {
+    let db = database()?;
+    let failures: u32 = db.query_row(
+        "SELECT failures FROM connections WHERE id = ?1",
+        [key],
+        |row| row.get(0),
+    )?;
+    let next = system::now_ms() + delay_seconds(failures.saturating_sub(1)) as i64 * 1000;
+    db.execute("UPDATE connections SET last_error = ?2, next_at = MAX(next_at, ?3), failures = MAX(failures, 1) WHERE id = ?1", params![key, error, next])?;
+    Ok(())
+}
