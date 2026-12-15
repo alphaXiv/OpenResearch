@@ -96,6 +96,17 @@ impl std::error::Error for LaunchError {
     }
 }
 
+pub(crate) fn conclusive_launch_failure(error: &system::error::Error) -> bool {
+    let Some(launch) = error.downcast_ref::<LaunchError>() else {
+        return false;
+    };
+    launch.source_error().chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(crate::detect::is_broken_spawn_io)
+    })
+}
+
 fn start_error(
     definition: &Definition,
     executable: &Path,
