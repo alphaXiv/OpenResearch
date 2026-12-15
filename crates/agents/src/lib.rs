@@ -7,6 +7,7 @@ pub mod commands;
 pub mod cursor;
 mod detect;
 pub mod hooks;
+mod kit;
 pub mod lifecycle;
 pub mod local_models;
 pub mod managed;

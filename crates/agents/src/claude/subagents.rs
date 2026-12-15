@@ -1,8 +1,8 @@
 use serde_json::Value;
 
 use super::events::normalize_input;
-use super::turn::Turn;
 use crate::api::{WirePart, WireToolState};
+use crate::kit::Turn;
 
 pub(super) fn subagent_parent(event: &Value) -> Option<&str> {
     event.get("parent_tool_use_id").and_then(Value::as_str)

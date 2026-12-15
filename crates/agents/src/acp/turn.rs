@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 
 use super::cards::approve_permissions;
 use super::events::{apply_event, ToolUpdates};
+use super::state::Turn;
 use super::usage::prompt_token_usage;
 use super::SESSION_SKILLS_DIR;
 use crate::acp::runtime::{
@@ -20,7 +21,7 @@ use crate::acp::runtime::{
 };
 use crate::api::{
     next_steer, DeliveryState, NativeConfiguration, NativeUsage, OrxTools, SessionEvents,
-    SessionRef, Steering, TurnInput, TurnSink, WirePart,
+    SessionRef, WirePart,
 };
 use crate::SteerMessage;
 use system::error::{anyhow, Result};
@@ -68,21 +69,6 @@ pub(super) async fn configure(
         }
     };
     client.configure(events.as_ref(), option_id, value).await
-}
-
-pub struct Turn<'a> {
-    pub input: TurnInput,
-    pub sink: &'a mut dyn TurnSink,
-    pub steering: Option<Steering>,
-    pub antigravity: bool,
-}
-
-impl std::ops::Deref for Turn<'_> {
-    type Target = TurnInput;
-
-    fn deref(&self) -> &TurnInput {
-        &self.input
-    }
 }
 
 struct ActiveTurn {

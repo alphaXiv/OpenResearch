@@ -4,6 +4,7 @@ mod config;
 mod events;
 pub mod host;
 mod one_shot;
+mod state;
 mod subagents;
 mod turn;
 mod usage;
@@ -29,6 +30,7 @@ use super::{
     TurnFailure, TurnOutcome, TurnResult,
 };
 use crate::codex::host::{host, TurnEvent};
+use crate::kit::Turn;
 use crate::native_store::{self, NativeStore};
 pub use account::detect_profile;
 use account::has_chatgpt_oauth;
@@ -44,8 +46,7 @@ use one_shot::{codex_exec_one_shot, codex_one_shot};
 use system::error::{anyhow, Result};
 use turn::{
     add_orx_servers, codex_native_session, codex_playbook, codex_thread_setup, codex_turn_config,
-    config_supports_auto_review, resume_for_compaction, run_turn_app_server, Turn,
-    COMPACT_TURN_TIMEOUT,
+    config_supports_auto_review, resume_for_compaction, run_turn_app_server, COMPACT_TURN_TIMEOUT,
 };
 use usage::record_unowned;
 pub use usage::{capture_reroute, reroute_key, running_turn_model, unowned_usage};
@@ -84,6 +85,7 @@ impl Agent for Codex {
             input,
             sink,
             steering,
+            harness: (),
         };
         if ctx.resume.is_none() && !app_server_supported().await {
             ctx.mark_delivery(DeliveryState::NotSent);

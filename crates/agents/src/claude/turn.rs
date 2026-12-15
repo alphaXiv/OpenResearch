@@ -1,4 +1,3 @@
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,187 +9,26 @@ use super::account::login_eligible_state;
 use super::cards::should_synthesize_plan;
 use super::config::{claude_effort, find_claude, uses_permission_bridge, RootBypassUnconfirmed};
 use super::events::apply_event;
+use super::state::TurnState;
 use super::{ClaudeCode, SPEC};
 use crate::api::{
-    find_part_mut, next_steer, upsert_preserving_children, CompactInput, ContextUsage,
-    DeliveryState, FlushDue, MessagePhase, SessionEvents, SteerMessage, Steering, TurnInput,
-    TurnSink, WirePart, WirePrompt,
+    next_steer, CompactInput, DeliveryState, SessionEvents, SteerMessage, WirePart, WirePrompt,
 };
 use crate::claude::host::{
     host, started_command, starts_segment, SpawnConfig, SpawnSpec, TurnEvent,
 };
 use crate::detect::HarnessAuthState;
+use crate::kit::Turn;
 use crate::native_store::{self, NativeStore};
 use crate::options::PermissionMode;
 use crate::{CompactOutcome, Harness, Waited, ORX_MAX_ATTEMPTS};
-use remote::keep::KeptHandle;
 use system::error::{anyhow, Result};
-
-pub(super) struct Turn<'a> {
-    pub(super) input: TurnInput,
-    pub(super) sink: &'a mut dyn TurnSink,
-    pub(super) steering: Option<Steering>,
-}
-
-impl std::ops::Deref for Turn<'_> {
-    type Target = TurnInput;
-
-    fn deref(&self) -> &TurnInput {
-        &self.input
-    }
-}
-
-impl std::ops::DerefMut for Turn<'_> {
-    fn deref_mut(&mut self) -> &mut TurnInput {
-        &mut self.input
-    }
-}
-
-impl Turn<'_> {
-    pub(super) fn parts(&mut self) -> &mut Vec<WirePart> {
-        self.sink.parts()
-    }
-
-    fn flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) -> Result<()> {
-        let state = serde_json::to_value(state)?;
-        self.sink.checkpoint(keeper, offset, &state)
-    }
-
-    fn maybe_flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) {
-        match serde_json::to_value(state) {
-            Ok(state) => self.sink.maybe_checkpoint(keeper, offset, &state),
-            Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id),
-        }
-    }
-
-    pub(super) fn delivery_state(&self) -> DeliveryState {
-        self.sink.delivery()
-    }
-
-    pub(super) fn mark_terminal_failure(&mut self, kind: &str, message: impl Into<String>) {
-        self.sink.fail(kind, message.into());
-    }
-
-    fn mark_setup_failure(&mut self, kind: &'static str, error: &system::error::Error) {
-        self.sink.fail_setup(kind, error);
-    }
-
-    fn mark_delivery(&mut self, delivery: DeliveryState) {
-        self.sink.mark_delivery(delivery);
-    }
-
-    fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()> {
-        self.sink.persist_delivery(delivery)
-    }
-
-    fn flush_due(&self) -> FlushDue {
-        self.sink.flush_due()
-    }
-
-    pub(super) fn push_error(&mut self, message: String) {
-        self.sink.push_error(message);
-    }
-
-    pub(super) fn report_usage(&mut self, usage: ContextUsage) {
-        self.sink.context_usage(usage);
-    }
-
-    pub(super) fn pending_steer(
-        &self,
-        sent: impl Fn(&SteerMessage) -> bool,
-    ) -> Option<SteerMessage> {
-        self.sink.pending_steer(&sent)
-    }
-
-    pub(super) fn record_steer(&mut self, steer: &SteerMessage) {
-        self.sink.record_steer(steer);
-    }
-
-    fn schedule_orx_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
-        self.sink.schedule_retry(explicit)
-    }
-
-    fn orx_retry_remaining(&self) -> Option<Duration> {
-        self.sink.retry_remaining()
-    }
-
-    fn show_retry_status(
-        &mut self,
-        owner: &str,
-        reason: &str,
-        attempt: i64,
-        max_attempts: Option<i64>,
-        next_retry_at: Option<i64>,
-    ) {
-        self.sink
-            .show_retry(owner, reason, attempt, max_attempts, next_retry_at);
-    }
-
-    fn clear_retry_status(&mut self) {
-        self.sink.clear_retry();
-    }
-
-    pub(super) fn upsert_part(&mut self, part: WirePart) {
-        self.sink.upsert(part);
-    }
-
-    pub(super) fn append_part_text(&mut self, part_id: &str, delta: &str) {
-        self.sink.append(part_id, delta);
-    }
-
-    pub(super) fn upsert_child(&mut self, parent_id: &str, part: WirePart) {
-        self.sink.clear_retry();
-        if let Some(parent) = find_part_mut(self.parts(), parent_id) {
-            upsert_preserving_children(&mut parent.children, part);
-        }
-    }
-
-    pub(super) fn append_child_text(
-        &mut self,
-        parent_id: &str,
-        child_id: &str,
-        delta: &str,
-        make: impl FnOnce() -> WirePart,
-    ) {
-        self.sink.clear_retry();
-        let Some(parent) = find_part_mut(self.parts(), parent_id) else {
-            return;
-        };
-        if !parent.children.iter().any(|p| p.id == child_id) {
-            parent.children.push(make());
-        }
-        if let Some(child) = parent.children.iter_mut().find(|p| p.id == child_id) {
-            child.text.get_or_insert_with(String::new).push_str(delta);
-        }
-    }
-
-    pub(super) fn mark_final_text(&mut self, matches: impl Fn(&WirePart) -> bool) {
-        for part in self.parts() {
-            if part.kind == "text" {
-                part.phase = Some(if matches(part) {
-                    MessagePhase::FinalAnswer
-                } else {
-                    MessagePhase::Commentary
-                });
-            }
-        }
-    }
-
-    fn set_native_session_id(&mut self, native_id: &str) {
-        self.input.native_session_id = Some(native_id.to_string());
-        self.input.native_fork_at = None;
-        self.sink.native_session(Some(native_id));
-    }
-
-    pub(super) fn usage_prefix(&self) -> String {
-        format!("claude-{}:", self.sink.usage_attempt())
-    }
-}
 
 fn commit_attempt_session(ctx: &mut Turn<'_>, state: &TurnState) {
     if !state.auth_failed || state.had_activity {
         if let Some(sid) = state.native_session_id.as_deref() {
             ctx.set_native_session_id(sid);
+            ctx.native_fork_at = None;
         }
         if state.native_message_id.is_some() {
             if let Some(id) = state.native_message_id.as_deref() {
@@ -763,36 +601,6 @@ pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     }
     let _ = ctx.sink.save();
     Ok(())
-}
-
-#[derive(Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub(super) struct TurnState {
-    pub(super) bridge_active: bool,
-    pub(super) saw_result: bool,
-    pub(super) saw_prompt: bool,
-    pub(super) turn_errored: bool,
-    pub(super) auth_failed: bool,
-    pub(super) usage_limited: bool,
-    pub(super) model_limited: bool,
-    pub(super) had_activity: bool,
-    pub(super) cache_warmed_this_turn: bool,
-    pub(super) cache_ttl_seen_this_turn: bool,
-    #[serde(skip)]
-    pub(super) last_text: String,
-    pub(super) native_session_id: Option<String>,
-    pub(super) native_message_id: Option<String>,
-    pub(super) stream_mid: Option<String>,
-    pub(super) sub_stream_mid: std::collections::HashMap<String, String>,
-    pub(super) assistant_blocks_seen: HashMap<String, usize>,
-    pub(super) pending_tasks: HashMap<String, PendingTask>,
-    pub(super) saw_background_task: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct PendingTask {
-    pub(super) tool_use_id: Option<String>,
 }
 
 const CLAUDE_COMPACT_TIMEOUT: Duration = Duration::from_secs(180);

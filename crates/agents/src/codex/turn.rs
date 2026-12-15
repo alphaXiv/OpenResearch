@@ -4,7 +4,7 @@ use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
 
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio::process::Command;
 
@@ -14,21 +14,19 @@ use super::events::{
     apply_notification, event_turn_id, event_turn_mismatch, has_error_part, json_key,
     reconcile_turn_items,
 };
+use super::state::TurnEnd;
 use super::subagents::{
     classify_event_thread, register_sub_threads_from, route_sub_event, settle_running_subagents,
     EventScope, SubThread,
 };
 use super::usage::{capture_token_notification, record_unowned};
 use super::Codex;
-use crate::api::{
-    next_steer, ContextUsage, DeliveryState, FlushDue, OrxTools, SessionEvents, SteerMessage,
-    Steering, TurnInput, TurnSink, WirePart,
-};
+use crate::api::{next_steer, DeliveryState, OrxTools, SessionEvents, SteerMessage};
 use crate::codex::host::{host, CodexClient, JsonRpcError, ServerReqKind, TurnEvent};
+use crate::kit::Turn;
 use crate::native_store::{self, NativeStore};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
 use crate::{Harness, Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG};
-use remote::keep::KeptHandle;
 use system::error::{anyhow, Result};
 
 fn codex_policies(
@@ -155,125 +153,7 @@ fn collaboration_mask_mode(
     }
 }
 
-pub(super) enum TurnEnd {
-    Done { interrupted: bool },
-    Failed(String),
-}
-
-pub(super) struct Turn<'a> {
-    pub(super) input: TurnInput,
-    pub(super) sink: &'a mut dyn TurnSink,
-    pub(super) steering: Option<Steering>,
-}
-
-impl std::ops::Deref for Turn<'_> {
-    type Target = TurnInput;
-
-    fn deref(&self) -> &TurnInput {
-        &self.input
-    }
-}
-
-impl std::ops::DerefMut for Turn<'_> {
-    fn deref_mut(&mut self) -> &mut TurnInput {
-        &mut self.input
-    }
-}
-
 impl Turn<'_> {
-    pub(super) fn parts(&mut self) -> &mut Vec<WirePart> {
-        self.sink.parts()
-    }
-
-    fn flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) -> Result<()> {
-        let state = serde_json::to_value(state)?;
-        self.sink.checkpoint(keeper, offset, &state)
-    }
-
-    fn maybe_flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &impl Serialize) {
-        match serde_json::to_value(state) {
-            Ok(state) => self.sink.maybe_checkpoint(keeper, offset, &state),
-            Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id),
-        }
-    }
-
-    fn flush_due(&self) -> FlushDue {
-        self.sink.flush_due()
-    }
-
-    pub(super) fn delivery_state(&self) -> DeliveryState {
-        self.sink.delivery()
-    }
-
-    pub(super) fn mark_delivery(&mut self, delivery: DeliveryState) {
-        self.sink.mark_delivery(delivery);
-    }
-
-    fn persist_delivery(&mut self, delivery: DeliveryState) -> Result<()> {
-        self.sink.persist_delivery(delivery)
-    }
-
-    pub(super) fn mark_terminal_failure(&mut self, kind: &str, message: impl Into<String>) {
-        self.sink.fail(kind, message.into());
-    }
-
-    fn mark_setup_failure(&mut self, kind: &'static str, error: &system::error::Error) {
-        self.sink.fail_setup(kind, error);
-    }
-
-    pub(super) fn upsert_part(&mut self, part: WirePart) {
-        self.sink.upsert(part);
-    }
-
-    pub(super) fn append_part_text(&mut self, part_id: &str, delta: &str) {
-        self.sink.append(part_id, delta);
-    }
-
-    pub(super) fn push_error(&mut self, message: String) {
-        self.sink.push_error(message);
-    }
-
-    pub(super) fn report_usage(&mut self, usage: ContextUsage) {
-        self.sink.context_usage(usage);
-    }
-
-    pub(super) fn show_retry_status(
-        &mut self,
-        owner: &str,
-        reason: &str,
-        attempt: i64,
-        max_attempts: Option<i64>,
-        next_retry_at: Option<i64>,
-    ) {
-        self.sink
-            .show_retry(owner, reason, attempt, max_attempts, next_retry_at);
-    }
-
-    pub(super) fn clear_retry_status(&mut self) {
-        self.sink.clear_retry();
-    }
-
-    pub(super) fn mark_native_retry_exhausted(&mut self) {
-        self.sink.native_retry_exhausted();
-    }
-
-    fn schedule_orx_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
-        self.sink.schedule_retry(explicit)
-    }
-
-    fn orx_retry_remaining(&self) -> Option<Duration> {
-        self.sink.retry_remaining()
-    }
-
-    fn record_steer(&mut self, steer: &SteerMessage) {
-        self.sink.record_steer(steer);
-    }
-
-    fn set_native_session_id(&mut self, native_id: &str) {
-        self.input.native_session_id = Some(native_id.to_string());
-        self.sink.native_session(Some(native_id));
-    }
-
     fn forget_native_session(&mut self) {
         self.input.native_session_id = None;
         self.sink.native_session(None);

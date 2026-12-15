@@ -2,8 +2,8 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::turn::Ctx;
 use crate::api::{TokenCounts, UsageSample};
+use crate::kit::Turn as Ctx;
 
 fn opencode_native_usage(tokens: &Value) -> TokenCounts {
     let field = |name| tokens.get(name).and_then(Value::as_u64);

@@ -1,14 +1,15 @@
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::state::TurnEnd;
 use super::subagents::{namespaced_part_id, subagent_spawn_part};
-use super::turn::{Turn, TurnEnd};
 use super::usage::{codex_native_usage, codex_used_tokens, used_up_until};
 use crate::api::{
     upsert_preserving_children, ContextUsage, MessagePhase, WirePart, WirePrompt,
     WireQuestionOption, WireToolState,
 };
 use crate::codex::host::CodexClient;
+use crate::kit::Turn;
 
 pub(super) fn apply_notification(
     ctx: &mut Turn<'_>,

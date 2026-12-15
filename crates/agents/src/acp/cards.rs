@@ -7,7 +7,7 @@ use crate::HarnessOptions;
 use system::error::Result;
 
 pub(super) fn approve_permissions(ctx: &mut Turn<'_>, client: &Client) -> Result<Vec<String>> {
-    if ctx.antigravity || !client.awaiting_permission() {
+    if ctx.harness.antigravity || !client.awaiting_permission() {
         return Ok(Vec::new());
     }
     if ctx.events.permission_id()?.as_deref() != Some("auto-approve") {

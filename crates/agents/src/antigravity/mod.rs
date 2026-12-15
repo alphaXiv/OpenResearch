@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use super::acp::Turn;
+use super::acp::{Dialect, Turn};
 use super::detect::HarnessInfo;
 use super::options::{HarnessOptions, OptionChoice, PlanActivation};
 use super::{
@@ -68,7 +68,7 @@ impl Agent for Antigravity {
             input,
             sink,
             steering,
-            antigravity: true,
+            harness: Dialect { antigravity: true },
         };
         let mut prompted = false;
         match run_turn(&mut ctx, &mut prompted).await {

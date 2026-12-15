@@ -1,22 +1,20 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
 use super::cards::plan_card;
 use super::config::find_cursor;
 use super::events::{apply_event, cursor_cli_error};
+use super::state::TurnState;
 use super::Cursor;
-use crate::api::{
-    DeliveryState, MessagePhase, TokenCounts, TurnInput, TurnSink, UsageSample, WirePart,
-};
+use crate::api::DeliveryState;
+use crate::kit::Turn;
 use crate::native_store::{self, NativeStore};
 use crate::opencode::host::PLAYBOOK_REL;
 use crate::options::PermissionMode;
 use crate::prepare_env;
 use crate::{Harness, TURN_WATCHDOG};
-use remote::keep::KeptHandle;
 use system::error::{anyhow, Result};
 
 fn read_log_tail(path: &Path, max: usize) -> String {
@@ -46,80 +44,6 @@ fn first_turn_prompt(text: &str) -> String {
     format!(
         "Read and follow `{PLAYBOOK_REL}` before acting. It is the OpenResearch session playbook for this worktree.\n\n{text}"
     )
-}
-
-pub(super) struct Turn<'a> {
-    pub(super) input: TurnInput,
-    pub(super) sink: &'a mut dyn TurnSink,
-}
-
-impl std::ops::Deref for Turn<'_> {
-    type Target = TurnInput;
-
-    fn deref(&self) -> &TurnInput {
-        &self.input
-    }
-}
-
-impl Turn<'_> {
-    pub(super) fn parts(&mut self) -> &mut Vec<WirePart> {
-        self.sink.parts()
-    }
-
-    fn flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &TurnState) -> Result<()> {
-        let state = serde_json::to_value(state)?;
-        self.sink.checkpoint(keeper, offset, &state)
-    }
-
-    fn maybe_flush_at(&mut self, keeper: &KeptHandle, offset: u64, state: &TurnState) {
-        match serde_json::to_value(state) {
-            Ok(state) => self.sink.maybe_checkpoint(keeper, offset, &state),
-            Err(error) => eprintln!("orx up: could not save turn {}: {error:#}", self.turn_id),
-        }
-    }
-
-    pub(super) fn upsert_part(&mut self, part: WirePart) {
-        self.sink.upsert(part);
-    }
-
-    pub(super) fn append_part_text(&mut self, part_id: &str, delta: &str) {
-        self.sink.append(part_id, delta);
-    }
-
-    fn set_native_session_id(&mut self, native_id: &str) {
-        self.input.native_session_id = Some(native_id.to_string());
-        self.sink.native_session(Some(native_id));
-    }
-
-    pub(super) fn record_usage(&mut self, model: Option<&str>, tokens: TokenCounts) {
-        let id = format!("cursor-result-{}", self.sink.usage_attempt());
-        self.sink.usage_sample(UsageSample {
-            id,
-            model: model.map(str::to_string),
-            provider: None,
-            tokens,
-            cost_usd: None,
-        });
-    }
-
-    pub(super) fn mark_final_text_tail(&mut self) {
-        let parts = self.parts();
-        let tail = parts
-            .iter()
-            .rev()
-            .take_while(|part| matches!(part.kind.as_str(), "text" | "reasoning"))
-            .count();
-        let start = parts.len() - tail;
-        for (index, part) in parts.iter_mut().enumerate() {
-            if part.kind == "text" {
-                part.phase = Some(if index >= start {
-                    MessagePhase::FinalAnswer
-                } else {
-                    MessagePhase::Commentary
-                });
-            }
-        }
-    }
 }
 
 pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
@@ -311,19 +235,4 @@ pub(super) async fn run_turn(ctx: &mut Turn<'_>) -> Result<()> {
     }
     ctx.flush_at(&keeper, offset, &state)?;
     Ok(())
-}
-
-#[derive(Default, Serialize, Deserialize)]
-pub(super) struct TurnState {
-    log_path: PathBuf,
-    pub(super) init_model: Option<String>,
-    pub(super) executed: bool,
-    pub(super) native_session_id: Option<String>,
-    pub(super) text_part_id: Option<String>,
-    pub(super) reasoning_part_id: Option<String>,
-    pub(super) streamed_current: bool,
-    pub(super) text_seq: usize,
-    pub(super) text_len_before_delta: Option<usize>,
-    pub(super) turn_errored: bool,
-    pub(super) saw_result: bool,
 }

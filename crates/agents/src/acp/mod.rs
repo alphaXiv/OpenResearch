@@ -21,6 +21,7 @@ mod auth;
 mod cards;
 mod events;
 pub mod runtime;
+mod state;
 mod turn;
 mod usage;
 
@@ -29,8 +30,9 @@ use account::current_model;
 pub use auth::is_acp_auth_required;
 pub use cards::approval_options;
 use runtime::conclusive_launch_failure;
+pub use state::{Dialect, Turn};
 use turn::{configure, run_turn};
-pub use turn::{open_session, orx_mcp_servers, prompt_session, resumed_session, OpenSession, Turn};
+pub use turn::{open_session, orx_mcp_servers, prompt_session, resumed_session, OpenSession};
 
 pub const SESSION_SKILLS_DIR: &str = ".agents/skills";
 
@@ -168,7 +170,7 @@ impl Agent for Acp {
             input,
             sink,
             steering,
-            antigravity: false,
+            harness: Dialect { antigravity: false },
         };
         match run_turn(&mut turn, &self.launch).await {
             Ok(()) => Ok(TurnOutcome::Completed),

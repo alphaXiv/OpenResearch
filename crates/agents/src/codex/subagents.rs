@@ -6,8 +6,8 @@ use super::events::{
     append_delta_into, event_turn_mismatch, item_parts, part_text_is_empty, streamed_text_kind,
     tool_part,
 };
-use super::turn::Turn;
 use crate::api::{find_part_mut, upsert_preserving_children, WirePart};
+use crate::kit::Turn;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct SubThread {

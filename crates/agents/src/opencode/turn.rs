@@ -14,9 +14,9 @@ use super::events::{
     Events, Folded,
 };
 use crate::api::{
-    next_steer, CompactInput, DeliveryState, PromptAnswers, Resume, SessionEvents, Steering,
-    TurnInput, TurnSink, WirePart,
+    next_steer, CompactInput, DeliveryState, PromptAnswers, Resume, SessionEvents, WirePart,
 };
+use crate::kit::Turn as Ctx;
 use crate::native_store::{self, NativeStore};
 use crate::opencode::host::{delete, get, host, post, steer_inbox_id, AgentEndpoint, Launch};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
@@ -709,26 +709,6 @@ impl Turn<'_> {
             .ok_or_else(|| anyhow!("OpenCode V2 active response is invalid"))?
             .contains_key(self.native_id);
         Ok(!running && !self.queued().await?)
-    }
-}
-
-pub(super) struct Ctx<'a> {
-    pub(super) input: TurnInput,
-    pub(super) sink: &'a mut dyn TurnSink,
-    pub(super) steering: Option<Steering>,
-}
-
-impl std::ops::Deref for Ctx<'_> {
-    type Target = TurnInput;
-
-    fn deref(&self) -> &TurnInput {
-        &self.input
-    }
-}
-
-impl std::ops::DerefMut for Ctx<'_> {
-    fn deref_mut(&mut self) -> &mut TurnInput {
-        &mut self.input
     }
 }
 

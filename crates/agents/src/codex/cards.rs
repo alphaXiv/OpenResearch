@@ -1,8 +1,8 @@
 use serde_json::Value;
 
 use super::events::json_key;
-use super::turn::Turn;
 use crate::api::{PromptAnswer, WirePart, WirePrompt, WireQuestionOption};
+use crate::kit::Turn;
 use crate::should_synthesize_plan;
 use system::error::{anyhow, Result};
 

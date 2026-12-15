@@ -156,7 +156,7 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
         _ => "running",
     };
     let raw_input = tool.get("rawInput");
-    let antigravity = ctx.antigravity;
+    let antigravity = ctx.harness.antigravity;
     let native = tool["name"].as_str().filter(|_| antigravity);
     let (name, input) = match (tool["title"].as_str(), native) {
         (Some("subagent" | "task" | "Agent" | "Task"), _) => ("task".into(), raw_input.cloned()),

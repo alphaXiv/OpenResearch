@@ -3,8 +3,9 @@ use serde_json::Value;
 use crate::api::{find_part_mut, TokenCounts, WirePart, WireToolState};
 use crate::detect::title_case;
 
-use super::turn::{Turn, TurnState};
+use super::state::TurnState;
 use super::usage::result_usage;
+use crate::kit::Turn;
 
 pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) -> bool {
     if let Some(sid) = event.get("session_id").and_then(Value::as_str) {

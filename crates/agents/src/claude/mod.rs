@@ -4,6 +4,7 @@ mod config;
 mod events;
 pub mod host;
 mod one_shot;
+mod state;
 mod subagents;
 mod turn;
 mod usage;
@@ -26,6 +27,7 @@ use crate::api::{
     TurnInput, TurnSink, WirePrompt,
 };
 pub use crate::claude::host::{host, AuthSnapshot};
+use crate::kit::Turn;
 use crate::native_store::{self, NativeStore};
 pub(crate) use account::apply_local_identity;
 pub use account::{
@@ -47,7 +49,7 @@ pub use config::{find_claude, profile_args, CLAUDE_ENTRYPOINT};
 use one_shot::{claude_one_shot, claude_one_shot_reply};
 use std::sync::Arc;
 use system::error::{anyhow, Result};
-use turn::{run_turn, Turn};
+use turn::run_turn;
 
 const CLAUDE_EFFORT_LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
@@ -85,6 +87,7 @@ impl Agent for ClaudeCode {
             input,
             sink,
             steering,
+            harness: (),
         };
         run_turn(&mut ctx)
             .await

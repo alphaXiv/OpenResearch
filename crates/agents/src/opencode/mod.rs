@@ -25,13 +25,13 @@ use crate::api::{
     Agent, AgentCaps, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome,
     PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
+use crate::kit::Turn as Ctx;
 use crate::opencode::host::host;
 use cards::{plan_exit_transition, reply_inline};
 pub use config::{delete_found_provider, is_found_provider_id, FoundProvider, FoundProviderGone};
 pub use events::to_wire_part;
 use one_shot::selected_generation_model;
 use system::error::{anyhow, Result};
-use turn::Ctx;
 
 pub struct OpenCode;
 
@@ -65,6 +65,7 @@ impl Agent for OpenCode {
             input,
             sink,
             steering,
+            harness: (),
         };
         turn::run_turn(&mut ctx)
             .await

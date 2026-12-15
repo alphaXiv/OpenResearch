@@ -5,9 +5,9 @@ use futures::stream::BoxStream;
 use futures::{StreamExt, TryStreamExt};
 use serde_json::{json, Value};
 
-use super::turn::Ctx;
 use super::usage::{opencode_used_tokens, record_message_usage};
 use crate::api::{upsert_preserving_children, ContextUsage, WirePart, WireToolState};
+use crate::kit::Turn as Ctx;
 use crate::opencode::host::{get, AgentEndpoint};
 use system::error::{anyhow, Context, Result};
 

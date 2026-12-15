@@ -3,6 +3,7 @@ mod cards;
 mod config;
 mod events;
 mod one_shot;
+mod state;
 mod turn;
 mod usage;
 
@@ -20,13 +21,14 @@ use crate::api::{
     Agent, AgentCaps, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome,
     PromptAnswer, SessionEvents, SessionRef, TurnInput, TurnSink, WirePrompt,
 };
+use crate::kit::Turn;
 use crate::native_store::{self, NativeStore};
 pub use account::CursorStatusError;
 pub use config::{cursor_candidates, find_cursor};
 use one_shot::cursor_one_shot;
 use std::sync::Arc;
 use system::error::{anyhow, Result};
-use turn::{run_turn, Turn};
+use turn::run_turn;
 
 pub struct Cursor;
 
@@ -55,7 +57,12 @@ impl Agent for Cursor {
     }
 
     async fn run_turn(&self, input: TurnInput, sink: &mut dyn TurnSink) -> TurnResult {
-        let mut ctx = Turn { input, sink };
+        let mut ctx = Turn {
+            input,
+            sink,
+            steering: None,
+            harness: (),
+        };
         run_turn(&mut ctx)
             .await
             .map(|()| TurnOutcome::Completed)
