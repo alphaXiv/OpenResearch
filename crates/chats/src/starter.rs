@@ -258,15 +258,19 @@ pub async fn resolve_agent(selection: Option<StarterAgent>) -> Option<StarterAge
             return Some(agent);
         }
         let info = agents::detect_harness(&agent.harness).await?;
-        let mut entries = vec![serde_json::to_value(info).ok()?];
-        entries.extend(agents::profiles::entries(&entries).await.ok()?);
-        agent.model = agents::selected_model(
-            &serde_json::json!({"harnesses":entries}),
-            &agent.harness,
-            agent.profile.as_deref(),
-            None,
-        )
-        .ok()?;
+        let resolved = match agent.profile.as_deref() {
+            Some(profile_id) => {
+                let profile = agents::profiles::list().ok()?.into_iter().find(|profile| {
+                    profile.identity.id == profile_id && profile.harness == agent.harness
+                })?;
+                agents::profiles::detect_entry(&info, &profile).await
+            }
+            None => info,
+        };
+        agent.model = (resolved.agent_ready && !resolved.catalog_pending)
+            .then_some(resolved.default_model)
+            .flatten()
+            .filter(|model| agents::concrete_model(model));
         return agent.model.is_some().then_some(agent);
     }
     agents::detect_harnesses()

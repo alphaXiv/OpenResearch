@@ -14,8 +14,8 @@ use serde_json::{json, Value};
 
 use super::options::OptionChoice;
 use super::{
-    CompactOutcome, Harness, HarnessInfo, HarnessOptions, OneShot, OneShotReply, ResumeAction,
-    SteerMessage, TurnFailure, TurnOutcome, TurnResult,
+    CompactOutcome, Harness, HarnessAuthState, HarnessInfo, HarnessOptions, OneShot, OneShotReply,
+    ResumeAction, SteerMessage, TurnFailure, TurnOutcome, TurnResult,
 };
 use crate::acp::runtime::{
     host::{host, Client, Event, Stop},
@@ -152,14 +152,27 @@ impl Agent for Acp {
                             info.models = models;
                         }
                     }
+                    Err(error) if is_acp_auth_required(&error) => {
+                        info.agent_ready = false;
+                        info.auth_state = HarnessAuthState::NeedsLogin;
+                        info.agent_note = Some(error.to_string());
+                    }
                     Err(error) => {
+                        info.models_failed = true;
                         if info.agent_ready {
                             info.agent_note = Some(format!("Could not load agent models: {error}"));
                         }
                     }
                 }
             }
-            Err(error) => info.agent_note = Some(error.to_string()),
+            Err(error) => {
+                if is_acp_auth_required(&error) {
+                    info.auth_state = HarnessAuthState::NeedsLogin;
+                } else if conclusive_launch_failure(&error) {
+                    info.install_broken = true;
+                }
+                info.agent_note = Some(error.to_string());
+            }
         }
         Some(info)
     }
@@ -348,7 +361,26 @@ async fn configure(
     client.configure(events.as_ref(), option_id, value).await
 }
 
-pub fn current_model(configuration: &Value) -> Option<&str> {
+pub fn is_acp_auth_required(error: &system::error::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<agent_client_protocol::Error>()
+            .is_some_and(|error| error.code == agent_client_protocol::ErrorCode::AuthRequired)
+    })
+}
+
+fn conclusive_launch_failure(error: &system::error::Error) -> bool {
+    let Some(launch) = error.downcast_ref::<crate::acp::runtime::host::LaunchError>() else {
+        return false;
+    };
+    launch.source_error().chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(super::detect::is_broken_spawn_io)
+    })
+}
+
+fn current_model(configuration: &Value) -> Option<&str> {
     configuration["configOptions"]
         .as_array()
         .and_then(|options| options.iter().find(|o| o["category"] == "model"))

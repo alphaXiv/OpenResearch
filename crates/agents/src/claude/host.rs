@@ -1113,7 +1113,7 @@ pub struct AuthSnapshot {
     pub provider: Option<String>,
     pub credential_conflict: bool,
     pub auth_check_failed: bool,
-    sequence: u64,
+    pub(crate) sequence: u64,
     last_recovered_generation: Option<u64>,
 }
 
@@ -1248,6 +1248,21 @@ impl ClaudeHost {
 
     pub fn auth_snapshot(&self) -> AuthSnapshot {
         self.auth.read().unwrap().clone()
+    }
+
+    pub fn seed_cached_auth(&self, method: Option<&'static str>, provider: Option<String>) {
+        let mut auth = self.auth.write().unwrap();
+        if auth.generation == 0
+            && !auth.runtime_rejected
+            && !auth.credential_conflict
+            && auth.state == HarnessAuthState::Unknown
+        {
+            auth.state = HarnessAuthState::Ready;
+            auth.method = method;
+            auth.provider = provider;
+            auth.auth_check_failed = true;
+            auth.generation += 1;
+        }
     }
 
     pub fn claim_auth_announcement(&self, generation: u64) -> bool {

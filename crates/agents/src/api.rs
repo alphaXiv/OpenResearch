@@ -847,7 +847,7 @@ pub trait SessionEvents: Send + Sync {
     ) -> Result<()>;
     fn background_changed(&self);
     fn continuation(&self);
-    fn auth_changed(&self, state: HarnessAuthState);
+    fn auth_changed(&self, profile: Option<&str>, state: HarnessAuthState);
 
     fn workdir(&self) -> Result<PathBuf>;
     fn saved_parts(&self) -> Result<Vec<WirePart>>;

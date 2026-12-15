@@ -7134,6 +7134,24 @@
         "truncated"
       ]
     },
+    "AttachmentRef": {
+      "type": "object",
+      "properties": {
+        "fileName": {
+          "type": "string"
+        },
+        "displayName": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "fileName"
+      ]
+    },
     "BackendList": {
       "type": "object",
       "properties": {
@@ -10864,6 +10882,9 @@
         "catalogPending": {
           "type": "boolean"
         },
+        "catalogEmpty": {
+          "type": "boolean"
+        },
         "fullAccessNeedsRootConsent": {
           "type": "boolean"
         },
@@ -11320,28 +11341,6 @@
       "required": [
         "type",
         "data"
-      ]
-    },
-    "ImageAttachment": {
-      "type": "object",
-      "properties": {
-        "mediaType": {
-          "type": "string"
-        },
-        "dataBase64": {
-          "type": "string"
-        },
-        "name": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "default": null
-        }
-      },
-      "required": [
-        "mediaType",
-        "dataBase64"
       ]
     },
     "ImportNativeChatReq": {
@@ -11934,6 +11933,28 @@
         "run",
         "backend",
         "warnings"
+      ]
+    },
+    "LegacyImageAttachment": {
+      "type": "object",
+      "properties": {
+        "mediaType": {
+          "type": "string"
+        },
+        "dataBase64": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "mediaType",
+        "dataBase64"
       ]
     },
     "LimitTimerReq": {
@@ -16783,10 +16804,17 @@
             "null"
           ]
         },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttachmentRef"
+          },
+          "default": []
+        },
         "images": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ImageAttachment"
+            "$ref": "#/$defs/LegacyImageAttachment"
           },
           "default": []
         },
@@ -20183,10 +20211,17 @@
             "null"
           ]
         },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/AttachmentRef"
+          },
+          "default": []
+        },
         "images": {
           "type": "array",
           "items": {
-            "$ref": "#/$defs/ImageAttachment"
+            "$ref": "#/$defs/LegacyImageAttachment"
           },
           "default": []
         },

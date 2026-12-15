@@ -687,6 +687,7 @@ struct CodexProvider {
 }
 
 struct CustomProvider {
+    id: String,
     env_key: Option<String>,
     has_model_catalog: bool,
 }
@@ -706,11 +707,13 @@ pub(super) fn provider_env_key(config: &Path) -> Option<String> {
 
 fn parse_custom_provider(raw: &str) -> Option<CustomProvider> {
     let cfg: CodexConfig = toml::from_str(raw).ok()?;
-    let provider = cfg.model_providers.get(cfg.model_provider.as_deref()?)?;
+    let id = cfg.model_provider.as_deref()?;
+    let provider = cfg.model_providers.get(id)?;
     if provider.requires_openai_auth {
         return None;
     }
     Some(CustomProvider {
+        id: id.to_string(),
         env_key: provider.env_key.clone(),
         has_model_catalog: cfg
             .model_catalog_json
@@ -785,38 +788,77 @@ fn read_auth(home: &Path, info: &mut HarnessInfo) {
     }
 }
 
-pub async fn profile_auth(bin: Option<&Path>, home: &Path, version: Option<&str>) -> Value {
-    let mut info = HarnessInfo::new("codex", "OpenAI Codex");
-    read_auth(home, &mut info);
-    let state = if info.authenticated {
+pub(crate) fn read_profile_auth(home: &Path, info: &mut HarnessInfo) {
+    read_auth(home, info);
+    info.auth_state = if info.authenticated {
         super::HarnessAuthState::Ready
+    } else if home.join("auth.json").exists() && read_json(home.join("auth.json")).is_none() {
+        super::HarnessAuthState::Unknown
     } else {
         super::HarnessAuthState::NeedsLogin
     };
-    let catalog = match bin {
-        Some(bin) if info.authenticated => codex_model_list(bin, Some(home)).await,
-        _ => None,
-    };
-    let mut entry = json!({
-        "authenticated": info.authenticated,
-        "supportsSteering": info.authenticated
-            && version.and_then(parse_version).is_some_and(|version| version >= MIN_APP_SERVER_VERSION),
-        "authState": state,
-        "authMethod": info.auth_method,
-        "loginEligible": true,
-        "account": info.account,
-        "accountName": info.account_name,
-        "plan": info.plan,
-    });
-    let raw = std::fs::read_to_string(home.join("config.toml")).ok();
-    entry["defaultModel"] = json!(codex_default_model(raw.as_deref(), catalog.as_ref()));
-    if let Some(catalog) = catalog {
-        entry["models"] = json!(parse_model_list(
-            &catalog,
-            raw.as_deref().and_then(parse_configured_effort).as_deref()
-        ));
+}
+
+fn apply_codex_catalog(
+    info: &mut HarnessInfo,
+    config_raw: Option<&str>,
+    catalog: Option<&Value>,
+    want_catalog: bool,
+    snapshot: bool,
+) {
+    let effort = config_raw.and_then(parse_configured_effort);
+    info.configured_model = codex_default_model(config_raw, catalog);
+    let valid_catalog = catalog
+        .and_then(|c| c.get("data"))
+        .and_then(Value::as_array)
+        .is_some();
+    info.models = catalog
+        .map(|c| parse_model_list(c, effort.as_deref()))
+        .unwrap_or_default();
+    if want_catalog && !valid_catalog {
+        info.models_failed = true;
+        info.agent_note =
+            Some("Could not load Codex models. Re-check this agent or update Codex.".to_string());
+    } else if want_catalog && info.models.is_empty() {
+        info.catalog_empty = true;
     }
-    entry
+    let parsed = info.version.as_deref().and_then(parse_version);
+    if parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION) {
+        info.agent_ready = false;
+        info.auth_state = super::HarnessAuthState::Unsupported;
+        info.agent_note = Some(
+            "OpenResearch needs Codex 0.144 or newer. Update Codex, then check it again."
+                .to_string(),
+        );
+    } else {
+        info.supports_steering =
+            !snapshot && (catalog.is_some() || parsed.is_some_and(|v| v >= MIN_APP_SERVER_VERSION));
+    }
+}
+
+pub async fn detect_profile(
+    base: &HarnessInfo,
+    home: &Path,
+    identity: crate::profiles::ProfileIdentity,
+) -> HarnessInfo {
+    let mut info = crate::profiles::profile_base(base, identity);
+    if !info.installed || info.install_broken {
+        return info;
+    }
+    read_profile_auth(home, &mut info);
+    info.agent_ready = info.ready();
+    if !info.agent_ready {
+        return info;
+    }
+    let catalog = match info.bin_path.as_deref().map(Path::new) {
+        Some(bin) => codex_model_list(bin, Some(home)).await,
+        None => None,
+    };
+    let raw = std::fs::read_to_string(home.join("config.toml")).ok();
+    apply_codex_catalog(&mut info, raw.as_deref(), catalog.as_ref(), true, false);
+    let configured = info.configured_model.take();
+    crate::resolve_model(&mut info, configured.as_deref());
+    info
 }
 
 async fn codex_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
@@ -1026,12 +1068,20 @@ impl Codex {
     async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
         let mut info = HarnessInfo::new(self.id(), self.name());
         let home = native_store::codex_home(NativeStore::Legacy);
-        let config_raw = std::fs::read_to_string(home.join("config.toml")).ok();
+        let config_path = home.join("config.toml");
+        let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {
+            Ok(raw) => {
+                let bad = toml::from_str::<CodexConfig>(&raw).is_err();
+                (Some(raw), bad)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, false),
+            Err(_) => (None, true),
+        };
         let custom_provider = config_raw.as_deref().and_then(parse_custom_provider);
-        let configured_effort = config_raw.as_deref().and_then(parse_configured_effort);
 
         if let Some(provider) = custom_provider.as_ref() {
             info.auth_method = provider.env_key.as_ref().map(|_| "apiKey");
+            info.auth_provider = Some(provider.id.clone());
             if provider.is_ready() {
                 info.authenticated = true;
             } else if let Some(key) = provider.env_key.as_deref() {
@@ -1040,6 +1090,9 @@ impl Codex {
                 ));
             }
         } else {
+            if !config_unreadable {
+                info.auth_provider = Some("openai".to_string());
+            }
             read_auth(&home, &mut info);
         }
 
@@ -1092,30 +1145,13 @@ impl Codex {
         }
         info.agent_ready = info.ready();
         if info.agent_ready {
-            let catalog_answered = catalog.is_some();
-            info.configured_model = codex_default_model(config_raw.as_deref(), catalog.as_ref());
-            info = info.with_models(
-                catalog
-                    .as_ref()
-                    .map(|c| parse_model_list(c, configured_effort.as_deref()))
-                    .unwrap_or_default(),
+            apply_codex_catalog(
+                &mut info,
+                config_raw.as_deref(),
+                catalog.as_ref(),
+                want_catalog,
+                snapshot,
             );
-            if want_catalog && !catalog_answered {
-                info.agent_note = Some(
-                    "Could not load Codex models. Re-check this agent or update Codex.".to_string(),
-                );
-            }
-            let parsed = info.version.as_deref().and_then(parse_version);
-            if parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION) {
-                info.agent_ready = false;
-                info.agent_note = Some(
-                    "OpenResearch needs Codex 0.144 or newer. Update Codex, then check it again."
-                        .to_string(),
-                );
-            } else {
-                info.supports_steering = !snapshot
-                    && (catalog_answered || parsed.is_some_and(|v| v >= MIN_APP_SERVER_VERSION));
-            }
         } else if info.install_broken {
             info.agent_note = Some(info.broken_note("Reinstall it"));
         } else if info.agent_note.is_some() {
@@ -1337,6 +1373,8 @@ impl Agent for Codex {
                 };
                 let auto_review_supported = config_supports_auto_review(&config)
                     && super::detect::api_key("OPENAI_BASE_URL").is_none();
+                let chatgpt_auth = auto_review_supported
+                    && has_chatgpt_oauth(client.native_store(), input.profile.as_deref());
                 let mut setup = codex_thread_setup(
                     &repo,
                     &playbook_md,
@@ -1345,7 +1383,7 @@ impl Agent for Codex {
                     input.model.as_deref(),
                     input.service_tier.as_deref(),
                 )?;
-                add_orx_servers(&mut setup, &config, &input.tools)?;
+                add_orx_servers(&mut setup, &config, &input.tools, chatgpt_auth)?;
                 resume_for_compaction(&client, thread_id, &session.path, setup).await?;
                 client
             }
@@ -2436,7 +2474,7 @@ fn item_to_part(item: &Value, completed: bool, prior: &[WirePart]) -> Option<Wir
             let output = if failed {
                 item.get("error").map(value_to_pretty)
             } else if completed {
-                item.get("result").map(value_to_pretty)
+                item.get("result").map(media_value_to_pretty)
             } else {
                 None
             };
@@ -2460,7 +2498,7 @@ fn item_to_part(item: &Value, completed: bool, prior: &[WirePart]) -> Option<Wir
             let input = serde_json::json!({
                 "arguments": item.get("arguments").cloned().unwrap_or(Value::Null),
             });
-            let output = item.get("contentItems").map(value_to_pretty);
+            let output = item.get("contentItems").map(media_value_to_pretty);
             Some(tool_part(
                 id,
                 &name,
@@ -2863,6 +2901,67 @@ fn value_to_pretty(value: &Value) -> String {
     }
 }
 
+fn media_value_to_pretty(value: &Value) -> String {
+    value_to_pretty(&sanitize_tool_media(value))
+}
+
+fn sanitize_tool_media(value: &Value) -> Value {
+    match value {
+        Value::Array(items) => Value::Array(items.iter().map(sanitize_tool_media).collect()),
+        Value::Object(map) => {
+            let mut out = serde_json::Map::with_capacity(map.len());
+            let kind = map.get("type").and_then(Value::as_str);
+            let mime = map.get("mimeType").and_then(Value::as_str);
+            for (key, entry) in map {
+                let replacement = match (kind, key.as_str(), entry.as_str()) {
+                    (Some("image" | "audio"), "data", Some(data)) => {
+                        Some(omitted_media_label(mime.or(kind).unwrap_or("media"), data))
+                    }
+                    (Some("inputImage" | "inputAudio"), "imageUrl" | "audioUrl", Some(url))
+                        if url.starts_with("data:") =>
+                    {
+                        let (label, payload) = match url.split_once(',') {
+                            Some((head, body)) => (
+                                head.strip_prefix("data:")
+                                    .and_then(|s| s.split(';').next())
+                                    .filter(|s| !s.is_empty())
+                                    .unwrap_or("media"),
+                                body,
+                            ),
+                            None => ("media", url),
+                        };
+                        Some(omitted_media_label(label, payload))
+                    }
+                    (Some("text" | "inputText"), "text", Some(text))
+                        if matches!(text.trim_start().as_bytes().first(), Some(b'{' | b'['))
+                            && text.contains("data") =>
+                    {
+                        serde_json::from_str::<Value>(text)
+                            .ok()
+                            .map(|parsed| sanitize_tool_media(&parsed))
+                            .and_then(|sanitized| serde_json::to_string(&sanitized).ok())
+                    }
+                    _ => None,
+                };
+                out.insert(
+                    key.clone(),
+                    replacement.map_or_else(|| sanitize_tool_media(entry), Value::String),
+                );
+            }
+            Value::Object(out)
+        }
+        other => other.clone(),
+    }
+}
+
+fn omitted_media_label(label: &str, base64: &str) -> String {
+    let bytes = ((base64.len() as u64) * 3) / 4;
+    format!(
+        "[{label}, {} omitted]",
+        system::data_dir::human_bytes(bytes)
+    )
+}
+
 fn plan_part_id(item_id: &str) -> String {
     format!("plan-item-{item_id}")
 }
@@ -2965,9 +3064,38 @@ async fn codex_playbook(events: &dyn SessionEvents) -> Result<(PathBuf, String)>
     events.playbook(Codex.session_skills_dir()).await
 }
 
+fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>) -> bool {
+    let home = match profile {
+        Some(id) => match crate::profiles::home(id, "codex") {
+            Ok(home) => home,
+            Err(_) => return false,
+        },
+        None => native_store::codex_home(native_store),
+    };
+    let Some(auth) = read_json(home.join("auth.json")) else {
+        return false;
+    };
+    if matches!(
+        auth.get("auth_mode").and_then(Value::as_str),
+        Some("apikey" | "api_key")
+    ) {
+        return false;
+    }
+    auth.get("tokens")
+        .and_then(|t| t.get("id_token"))
+        .and_then(Value::as_str)
+        .and_then(jwt_payload)
+        .is_some()
+}
+
 const UNRENDERED_SKILLS: &[&str] = &["visualize:visualize"];
 
-fn add_orx_servers(setup: &mut Value, codex_config: &Value, tools: &OrxTools) -> Result<()> {
+fn add_orx_servers(
+    setup: &mut Value,
+    codex_config: &Value,
+    tools: &OrxTools,
+    chatgpt_auth: bool,
+) -> Result<()> {
     setup["config"] = json!({
         "mcp_servers": crate::codex::host::alphaxiv_config(
             &codex_config["config"]["mcp_servers"],
@@ -2978,23 +3106,49 @@ fn add_orx_servers(setup: &mut Value, codex_config: &Value, tools: &OrxTools) ->
             .map(|name| json!({"name": name, "enabled": false}))
             .collect::<Vec<_>>()},
     });
-    let Some(server) = &tools.mcp else {
-        return Ok(());
-    };
     let config = &mut setup["config"];
-    let env: serde_json::Map<String, Value> = server
-        .env
-        .iter()
-        .map(|(name, value)| (name.clone(), Value::String(value.clone())))
-        .collect();
-    config["mcp_servers"]["orx"] = serde_json::json!({
-        "command": server.command,
-        "args": server.args,
-        "env": env,
-        "default_tools_approval_mode": "approve",
-        "tool_timeout_sec": server.tool_timeout_secs as f64,
-    });
-    config["features"] = serde_json::json!({"multi_agent": false, "multi_agent_v2": false});
+    let mut features = serde_json::Map::new();
+    if let Some(server) = &tools.mcp {
+        let env: serde_json::Map<String, Value> = server
+            .env
+            .iter()
+            .map(|(name, value)| (name.clone(), Value::String(value.clone())))
+            .collect();
+        config["mcp_servers"]["orx"] = serde_json::json!({
+            "command": server.command,
+            "args": server.args,
+            "env": env,
+            "default_tools_approval_mode": "approve",
+            "tool_timeout_sec": server.tool_timeout_secs as f64,
+        });
+        features.insert("multi_agent".into(), Value::Bool(false));
+        features.insert("multi_agent_v2".into(), Value::Bool(false));
+    }
+    if chatgpt_auth {
+        let apps_enabled = codex_config
+            .pointer("/config/features/apps")
+            .and_then(Value::as_bool)
+            == Some(true);
+        let video_disabled = codex_config
+            .pointer("/config/apps/connector_openai_video_tool/enabled")
+            .and_then(Value::as_bool)
+            == Some(false);
+        if !video_disabled {
+            let mut apps = serde_json::Map::new();
+            if !apps_enabled {
+                features.insert("apps".into(), Value::Bool(true));
+                apps.insert("_default".into(), serde_json::json!({ "enabled": false }));
+            }
+            apps.insert(
+                "connector_openai_video_tool".into(),
+                serde_json::json!({ "enabled": true }),
+            );
+            config["apps"] = Value::Object(apps);
+        }
+    }
+    if !features.is_empty() {
+        config["features"] = Value::Object(features);
+    }
     Ok(())
 }
 
@@ -3074,6 +3228,8 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
             };
             let auto_review_supported = config_supports_auto_review(&config)
                 && super::detect::api_key("OPENAI_BASE_URL").is_none();
+            let chatgpt_auth = auto_review_supported
+                && has_chatgpt_oauth(client.native_store(), ctx.profile.as_deref());
             let (_, approval_policy, approvals_reviewer) =
                 codex_policies(ctx.permission_mode, auto_review_supported);
 
@@ -3085,7 +3241,7 @@ async fn run_turn_app_server(ctx: &mut Turn<'_>) -> Result<()> {
                 ctx.model.as_deref(),
                 ctx.service_tier.as_deref(),
             )?;
-            add_orx_servers(&mut thread_setup, &config, &ctx.tools)?;
+            add_orx_servers(&mut thread_setup, &config, &ctx.tools, chatgpt_auth)?;
             if ctx.reset_native_model {
                 append_native_recovery_context(ctx, &mut thread_setup)?;
                 ctx.forget_native_session();
@@ -3572,19 +3728,24 @@ fn approval_card(
     params: &Value,
 ) -> Option<(String, WirePart)> {
     let (tool, input) = if method == "mcpServer/elicitation/request" {
+        let empty_schema = params
+            .pointer("/requestedSchema/properties")
+            .and_then(Value::as_object)
+            .is_none_or(serde_json::Map::is_empty);
         if params
             .pointer("/_meta/codex_approval_kind")
             .and_then(Value::as_str)
             != Some("mcp_tool_call")
-            || !params
-                .pointer("/requestedSchema/properties")
-                .and_then(Value::as_object)?
-                .is_empty()
+            || !empty_schema
         {
             return None;
         }
         let server = params["serverName"].as_str()?;
-        let name = params["message"].as_str()?.split('"').nth(1)?;
+        let name = params
+            .pointer("/_meta/tool_name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .or_else(|| params["message"].as_str()?.split('"').nth(1))?;
         (
             format!("{server}:{name}"),
             params

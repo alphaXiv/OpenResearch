@@ -25,7 +25,6 @@ import {
   useId,
   useImperativeHandle,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
   type CSSProperties,
@@ -38,7 +37,18 @@ import type { CitedMessage, HarnessId, SkillInfo } from "../api";
 import { fmtBytes, ltr } from "../i18n";
 import { CITED_ID, refLabel } from "../agentMessages";
 import { commandDisplayName } from "../composerCommands";
-import { ATTACHMENT_KINDS, ATTACHMENT_TOKEN, attachmentText, isPictureType, type ComposerAttachment } from "../composerStash";
+import {
+  ATTACHMENT_KINDS,
+  ATTACHMENT_TOKEN,
+  attachmentToken,
+  isAudioType,
+  isPdfType,
+  isPictureType,
+  isVideoType,
+  readAttachmentText,
+  type AttachmentUploads,
+  type ComposerAttachment,
+} from "../composerStash";
 import { PAPER_LINK, splitMentionPath } from "../fileMentions";
 import { livePreview, pointerSelection, revealChanged, revealedSpan } from "../markdownLivePreview";
 import { m } from "../paraglide/messages.js";
@@ -47,6 +57,7 @@ import { AttachmentModal } from "./AttachmentModal";
 import { FileTypeIcon } from "./FileTypeIcon";
 import { HarnessLogo } from "./HarnessLogo";
 import { LitSourceLogo } from "./LitSourceLogo";
+import { mediaUnavailable } from "./MediaUnavailable";
 import { ResizeHandle } from "./ResizeHandle";
 import { CommandIcon, SkillPreviewCard } from "./SkillChips";
 
@@ -57,6 +68,7 @@ export interface ChipSource {
   chat: (id: string) => { title: string; harness: HarnessId } | undefined;
   isPath: (path: string) => boolean;
   attachment: (id: number) => ComposerAttachment | undefined;
+  uploads?: AttachmentUploads;
 }
 
 type Chip =
@@ -164,13 +176,16 @@ function ChipContent({ chip }: { chip: Exclude<Chip, { kind: "attachment" }> }) 
 }
 
 const chipRoots = new WeakMap<HTMLElement, Root>();
+const chipCleanups = new WeakMap<HTMLElement, () => void>();
 
 class ChipWidget extends WidgetType {
   readonly chip: Chip;
+  readonly uploads?: AttachmentUploads;
 
-  constructor(chip: Chip) {
+  constructor(chip: Chip, uploads?: AttachmentUploads) {
     super();
     this.chip = chip;
+    this.uploads = uploads;
   }
 
   override eq(other: ChipWidget) {
@@ -186,7 +201,7 @@ class ChipWidget extends WidgetType {
     span.className = `${CHIP_CLASS} ${
       this.chip.kind === "command"
         ? "cursor-default border-transparent bg-skill-blue-subtle text-skill-blue"
-        : `${this.chip.kind === "attachment" ? "group cursor-pointer" : "cursor-default"} border-border bg-surface text-text`
+        : `${this.chip.kind === "attachment" ? "group relative cursor-pointer overflow-hidden" : "cursor-default"} border-border bg-surface text-text`
     }`;
     span.dataset.chip = chipKey(this.chip);
     if (this.chip.kind === "file") span.title = this.chip.path;
@@ -198,7 +213,8 @@ class ChipWidget extends WidgetType {
       span.ariaLabel = m.a11y_preview_skill({ name: this.chip.name });
     }
     if (this.chip.kind === "attachment") {
-      const name = this.chip.attachment.name ?? m.chat_pasted_image();
+      const { attachment } = this.chip;
+      const name = attachment.name ?? m.chat_pasted_image();
       span.title = name;
       span.tabIndex = 0;
       span.role = "button";
@@ -208,7 +224,7 @@ class ChipWidget extends WidgetType {
       let lead: HTMLElement;
       if (isImageChip(this.chip)) {
         const thumbnail = document.createElement("img");
-        thumbnail.src = this.chip.attachment.dataUrl;
+        thumbnail.src = attachment.previewUrl;
         thumbnail.alt = "";
         thumbnail.className = "size-4 shrink-0 rounded-xs object-cover";
         lead = thumbnail;
@@ -224,11 +240,38 @@ class ChipWidget extends WidgetType {
       label.textContent = name;
       const size = document.createElement("span");
       size.className = "group-hover:invisible";
-      size.textContent = fmtBytes(this.chip.attachment.size);
+      size.textContent = fmtBytes(attachment.size);
       const tail = document.createElement("span");
       tail.className = "relative flex min-w-6 shrink-0 justify-end text-xs text-subtext";
       tail.append(size, removeButton(view, span, name));
       span.append(lead, label, tail);
+      const { uploads } = this;
+      if (uploads) {
+        const track = document.createElement("span");
+        track.setAttribute("aria-hidden", "true");
+        track.className = "pointer-events-none absolute inset-x-0 bottom-0 h-0.5 overflow-hidden";
+        const fill = document.createElement("span");
+        fill.className = "block h-full bg-accent-blue motion-safe:transition-[width] motion-safe:duration-120 motion-safe:ease-standard";
+        track.append(fill);
+        const sync = () => {
+          const state = uploads.stateOf(attachment.id);
+          if (state?.status === "uploading") {
+            const pct = state.total > 0 ? Math.min(99, Math.round((state.loaded / state.total) * 100)) : 0;
+            track.style.display = "block";
+            fill.className = "block h-full bg-accent-blue motion-safe:transition-[width] motion-safe:duration-120 motion-safe:ease-standard";
+            fill.style.width = `${Math.max(8, pct)}%`;
+          } else if (state?.status === "error") {
+            track.style.display = "block";
+            fill.className = "block h-full bg-accent-red";
+            fill.style.width = "100%";
+          } else {
+            track.style.display = "none";
+          }
+        };
+        sync();
+        chipCleanups.set(span, uploads.subscribe(sync));
+        span.append(track);
+      }
       return span;
     }
     const root = createRoot(span);
@@ -238,6 +281,8 @@ class ChipWidget extends WidgetType {
   }
 
   override destroy(dom: HTMLElement) {
+    chipCleanups.get(dom)?.();
+    chipCleanups.delete(dom);
     const root = chipRoots.get(dom);
     // CodeMirror can destroy widgets inside a React commit, where a synchronous unmount warns.
     queueMicrotask(() => root?.unmount());
@@ -282,7 +327,7 @@ function chipDecorations(state: EditorState, source: ChipSource): DecorationSet 
   const ranges: Range<Decoration>[] = [];
   for (const { from, to, chip } of findChips(state.doc.toString(), source)) {
     if ((chip.kind === "command" || chip.kind === "file") && revealedSpan(state, from, to)) continue;
-    ranges.push(Decoration.replace({ widget: new ChipWidget(chip) }).range(from, to));
+    ranges.push(Decoration.replace({ widget: new ChipWidget(chip, source.uploads) }).range(from, to));
   }
   return Decoration.set(ranges);
 }
@@ -699,6 +744,22 @@ export function ComposerEditor({
           document.getElementById(previewId)?.scrollBy({ top: scroll, behavior: "smooth" });
         }
       }}
+      onCopy={(event) => {
+        const chip = event.target instanceof HTMLElement && event.target.matches("[data-chip]") ? event.target : null;
+        const attachment = chip ? attachmentFor(chip.dataset.chip ?? "") : undefined;
+        if (!attachment) return;
+        event.preventDefault();
+        event.clipboardData.setData("text/plain", attachmentToken(attachment));
+      }}
+      onCut={(event) => {
+        const chip = event.target instanceof HTMLElement && event.target.matches("[data-chip]") ? event.target : null;
+        const attachment = chip ? attachmentFor(chip.dataset.chip ?? "") : undefined;
+        if (!chip || !attachment || !viewRef.current) return;
+        event.preventDefault();
+        event.clipboardData.setData("text/plain", attachmentToken(attachment));
+        removeAttachment(viewRef.current, chip);
+        viewRef.current.focus();
+      }}
       onFocus={(event) => {
         if (!(event.target instanceof HTMLElement) || !event.target.matches("[data-chip]")) return;
         keepOpen();
@@ -760,11 +821,28 @@ function AttachmentPreview({ anchor, attachment }: { anchor: HTMLElement; attach
     setPosition({ left: Math.max(16, rect.left), bottom: window.innerHeight - rect.top + 8 });
   }, [anchor]);
   const picture = isPictureType(attachment.mediaType);
-  const excerpt = useMemo(() => picture ? null : attachmentText(attachment, 1024)?.split("\n").slice(0, 12).join("\n"), [picture, attachment]);
+  const video = !picture && isVideoType(attachment.mediaType, attachment.name) && !mediaUnavailable();
+  const skipText = picture || video || isPdfType(attachment.mediaType, attachment.name) || isAudioType(attachment.mediaType, attachment.name);
+  const [excerpt, setExcerpt] = useState<string | null>(null);
+  useEffect(() => {
+    if (skipText) {
+      setExcerpt(null);
+      return;
+    }
+    let cancelled = false;
+    void readAttachmentText(attachment.file, 1024).then((text) => {
+      if (!cancelled) setExcerpt(text ? text.split("\n").slice(0, 12).join("\n") : null);
+    }, () => {
+      if (!cancelled) setExcerpt(null);
+    });
+    return () => { cancelled = true; };
+  }, [skipText, attachment.file]);
   const shown = "pointer-events-none fixed z-100 max-w-80 rounded-md border border-border bg-background shadow-dropdown";
   return createPortal(
     picture ? (
-      <img src={attachment.dataUrl} alt={attachment.name ?? m.chat_pasted_image()} style={position} className={`${shown} max-h-60 object-contain`} />
+      <img src={attachment.previewUrl} alt={attachment.name ?? m.chat_pasted_image()} style={position} className={`${shown} max-h-60 object-contain`} />
+    ) : video ? (
+      <video src={attachment.previewUrl} muted playsInline preload="auto" style={position} className={`${shown} max-h-52 bg-canvas object-contain`} />
     ) : excerpt ? (
       <pre dir="auto" style={position} className={`${shown} m-0 overflow-hidden p-2 font-mono text-xs text-text whitespace-pre`}>{excerpt}</pre>
     ) : null,

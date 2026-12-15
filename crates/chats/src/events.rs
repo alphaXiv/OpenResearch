@@ -119,9 +119,8 @@ impl SessionEvents for ChatEvents {
 
     async fn resolved_model(&self, profile: Option<&str>, model: &str) -> Option<String> {
         let host = self.host.upgrade()?;
-        let catalog = host.harnesses.lock().await;
-        let (_, payload) = catalog.as_ref()?;
-        agents::catalog_entry(payload, &self.harness, profile)?["models"]
+        let payload = host.harnesses.lock().unwrap().clone()?;
+        agents::catalog_entry(&payload, &self.harness, profile)?["models"]
             .as_array()?
             .iter()
             .find(|entry| entry["id"].as_str() == Some(model))?["resolvedModel"]
@@ -273,10 +272,11 @@ impl SessionEvents for ChatEvents {
         }
     }
 
-    fn auth_changed(&self, state: HarnessAuthState) {
+    fn auth_changed(&self, profile: Option<&str>, state: HarnessAuthState) {
         if let Some(host) = self.host.upgrade() {
             host.emit(ChatEvent::HarnessAuth {
                 harness: self.harness.clone(),
+                profile: profile.map(str::to_string),
                 auth_state: state,
             });
         }

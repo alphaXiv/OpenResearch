@@ -146,6 +146,7 @@ impl Command for RemoveFoundProvider {
             )));
         }
 
+        let provider = id.clone();
         let key = format!("opencode:{id}");
         tokio::task::spawn_blocking(move || {
             crate::opencode::delete_found_provider(&id)?;
@@ -164,7 +165,7 @@ impl Command for RemoveFoundProvider {
             };
             ApiError(status, error.to_string())
         })?;
-        state.app.recheck_opencode().await;
+        state.app.prune_opencode_provider(&provider, None).await;
         Ok(OK)
     }
 }
@@ -196,7 +197,7 @@ impl Command for RemoveOpenCodeProvider {
             }
         }
         crate::local_models::remove_provider(&id)?;
-        cx.app.recheck_opencode().await;
+        cx.app.prune_opencode_provider(&id, None).await;
         Ok(OK)
     }
 }

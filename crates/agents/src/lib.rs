@@ -43,8 +43,8 @@ pub use plan_gate::command_is_readonly;
 pub use plan_gate::decide as plan_gate_decide;
 pub use plan_gate::subcommand as plan_gate_subcommand;
 pub use selection::{
-    catalog_default, catalog_entry, concrete_model, resolve_entry, resolve_model, resolve_models,
-    selected_model, ModelSelectionError, StarterAgent,
+    catalog_default, catalog_entry, concrete_model, resolve_model, resolve_models, selected_model,
+    ModelSelectionError, StarterAgent,
 };
 pub use system::settings::HarnessId;
 
@@ -774,6 +774,10 @@ fn catalog_harnesses() -> impl Iterator<Item = Box<dyn Harness>> {
     registry_with_acp(crate::acp::runtime::catalog_definitions())
         .into_iter()
         .filter(|h| h.supports_chat())
+}
+
+pub fn catalog_harness_ids() -> Vec<String> {
+    catalog_harnesses().map(|h| h.id().to_string()).collect()
 }
 
 pub fn detect_harnesses_each() -> impl futures::Stream<Item = (usize, HarnessInfo)> {

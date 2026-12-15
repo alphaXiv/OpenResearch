@@ -11,6 +11,17 @@ use crate::native_store::opencode_database::DatabaseLease;
 use remote::keep::{self, KeptHandle};
 use system::error::{anyhow, Result};
 
+#[derive(Debug)]
+pub struct VersionCheckTimedOut;
+
+impl std::fmt::Display for VersionCheckTimedOut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("OpenCode version check timed out")
+    }
+}
+
+impl std::error::Error for VersionCheckTimedOut {}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedBinary {
     pub path: PathBuf,
@@ -111,7 +122,7 @@ pub async fn resolve_binary_at(path: PathBuf) -> Result<ResolvedBinary> {
     cmd.arg("--version");
     let output = crate::detect_spawn_output_timed(cmd, Duration::from_secs(15))
         .await
-        .ok_or_else(|| anyhow!("OpenCode version check timed out"))??;
+        .ok_or(VersionCheckTimedOut)??;
     if !output.status.success() {
         return Err(anyhow!(
             "OpenCode version check failed: {}",

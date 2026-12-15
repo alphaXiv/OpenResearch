@@ -72,6 +72,8 @@ export type ArtifactRevealReq = { path: string };
 
 export type ArtifactsListing = { dir: string; entries: ArtifactEntry[]; truncated: boolean };
 
+export type AttachmentRef = { fileName: string; displayName?: string | null };
+
 export type BackendList = { backends: Capabilities[] };
 
 export type BackendPath = { backend: string };
@@ -336,7 +338,7 @@ export type GpuUse = { index: number; runId: string | null; busy: boolean | null
 
 export type GpusQuery = { backend: string };
 
-export type Harness = { id: HarnessId; profile?: AgentProfile; label?: AgentLabel; off?: boolean; hasChats?: boolean; foundProviders?: { id: string; name?: string; baseUrl?: string; npm?: string; env?: string[]; sources: ("auth" | "config" | "env" | "catalog")[]; configPath?: string; removable: boolean; label?: AgentLabel }[]; offProviders?: string[]; name: string; installed: boolean; installBroken: boolean; binPath?: string; managed?: boolean; version?: string; authenticated: boolean; authState: HarnessAuthState; authMethod?: "oauth" | "apiKey" | "thirdParty" | "local"; authProvider?: string; loginEligible?: boolean; authCheckFailed?: boolean; accountLoading?: boolean; account?: string; accountName?: string; org?: string; plan?: string; agentReady: boolean; agentNote?: string; setupUrl?: string; authEnvKey?: string; needsConnectionAdapter?: boolean; adapterMissing?: boolean; logo?: string; needsConfigRepair?: boolean; supportsSteering: boolean; supportsCompaction: boolean; catalogPending?: boolean; fullAccessNeedsRootConsent?: boolean; models: HarnessModel[]; defaultModel?: string; options?: HarnessOptions };
+export type Harness = { id: HarnessId; profile?: AgentProfile; label?: AgentLabel; off?: boolean; hasChats?: boolean; foundProviders?: { id: string; name?: string; baseUrl?: string; npm?: string; env?: string[]; sources: ("auth" | "config" | "env" | "catalog")[]; configPath?: string; removable: boolean; label?: AgentLabel }[]; offProviders?: string[]; name: string; installed: boolean; installBroken: boolean; binPath?: string; managed?: boolean; version?: string; authenticated: boolean; authState: HarnessAuthState; authMethod?: "oauth" | "apiKey" | "thirdParty" | "local"; authProvider?: string; loginEligible?: boolean; authCheckFailed?: boolean; accountLoading?: boolean; account?: string; accountName?: string; org?: string; plan?: string; agentReady: boolean; agentNote?: string; setupUrl?: string; authEnvKey?: string; needsConnectionAdapter?: boolean; adapterMissing?: boolean; logo?: string; needsConfigRepair?: boolean; supportsSteering: boolean; supportsCompaction: boolean; catalogPending?: boolean; catalogEmpty?: boolean; fullAccessNeedsRootConsent?: boolean; models: HarnessModel[]; defaultModel?: string; options?: HarnessOptions };
 
 export type HarnessAuthState = "ready" | "needsLogin" | "unknown" | "unsupported";
 
@@ -375,8 +377,6 @@ export type HostStatus = "idle" | "connecting" | "live" | "backoff" | "needs_aut
 export type HostView = { alias: string; root: string; status: HostStatus; class: HostClassName | null; sinceMs: number; nextRetryMs: number | null; cause: string | null };
 
 export type IconImage = { type: "image/webp" | "image/png"; data: string };
-
-export type ImageAttachment = { mediaType: string; dataBase64: string; name?: string | null };
 
 export type ImportNativeChatReq = { projectId: string; harness: string; nativeId: string; title?: string | null };
 
@@ -417,6 +417,8 @@ export type LatexTemplate = { name: string; entry: string; supportFiles: string[
 export type LatexTemplateList = { templates: LatexTemplate[] };
 
 export type LaunchedRun = { run: ApiRun; backend: string; warnings: string[]; demoRunLabel?: string | null };
+
+export type LegacyImageAttachment = { mediaType: string; dataBase64: string; name?: string | null };
 
 export type LimitTimerReq = { stopped: boolean };
 
@@ -804,7 +806,7 @@ export type SearchScope = "chat" | "project" | "all";
 
 export type SelectBranchReq = { leafId: string };
 
-export type SendChatReq = { text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; images?: ImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
+export type SendChatReq = { text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; attachments?: AttachmentRef[]; images?: LegacyImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
 
 export type SendMessageResult = { turnId: string; queued: boolean; existing: boolean };
 
@@ -1008,7 +1010,7 @@ export type SyncedSource = "env" | "syncedEnv";
 
 export type SystemMetrics = { cpuPercent: number; cpuCores: number; cpuBrand?: string | null; perCoreCpu?: number[] | null; loadAvg?: number[] | null; memUsedBytes: number; memTotalBytes: number; memPercent: number; memCachedBytes?: number | null; memAvailableBytes?: number | null; swapUsedBytes?: number | null; swapTotalBytes?: number | null; diskUsedBytes?: number | null; diskTotalBytes?: number | null; diskReadBytesPerSec?: number | null; diskWriteBytesPerSec?: number | null; processes: ProcessSample[]; sampledAt: number };
 
-export type TakeOverChatReq = { agent: StoredAgentSelection; text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; images?: ImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
+export type TakeOverChatReq = { agent: StoredAgentSelection; text: string; clientTurnId?: string | null; model?: string | null; serviceTier?: string | null; permissionMode?: string | null; planMode?: boolean | null; reasoningLevel?: string | null; attachments?: AttachmentRef[]; images?: LegacyImageAttachment[]; annotations?: TextAnnotation[]; mode?: SendMode | null };
 
 export type TaskWorkspace = { tabs: Pane[]; active?: Pane | null; previewKey?: string | null; history: string[]; expanded: Record<string, string[]>; scroll: Record<string, ScrollPosition>; sourceModes: Record<string, boolean>; filesView: FilesView; scope: Scope; panelMax: boolean; treeViewport?: TreeViewport | null; terminalId?: string | null };
 

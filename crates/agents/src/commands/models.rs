@@ -161,7 +161,9 @@ impl Command for RemoveLocalModel {
         query: RemoveLocalModelQuery,
     ) -> std::result::Result<OkReply, OpenCodeError> {
         crate::local_models::remove(&id, query.model.as_deref())?;
-        cx.app.recheck_opencode().await;
+        cx.app
+            .prune_opencode_provider(&id, query.model.as_deref())
+            .await;
         Ok(OK)
     }
 }

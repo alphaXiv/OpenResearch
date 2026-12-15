@@ -1784,8 +1784,7 @@ pub struct SwarmSpend {
 }
 
 pub async fn subscription_accounts(chat: &ChatHost) -> Option<HashSet<SwarmProvider>> {
-    let cache = chat.harnesses.lock().await;
-    let (_, payload) = cache.as_ref()?;
+    let payload = chat.harnesses.lock().unwrap().clone()?;
     let entries = payload["harnesses"].as_array()?;
     if entries
         .iter()

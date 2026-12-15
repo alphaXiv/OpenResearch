@@ -466,6 +466,11 @@
       }
     },
     {
+      "method": "POST",
+      "path": "/api/chat/attachments",
+      "router": "server"
+    },
+    {
       "method": "GET",
       "path": "/api/chat/attachments/{*name}",
       "router": "server"

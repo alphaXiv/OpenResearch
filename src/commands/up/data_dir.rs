@@ -233,6 +233,7 @@ async fn move_data_dir(
         state
             .data_dir_move_in_progress
             .store(false, Ordering::SeqCst);
+        state.harnesses.flush_disk_cache();
     };
 
     let data_dir_guard = state.data_dir_gate.clone().lock_owned().await;
@@ -369,6 +370,8 @@ async fn move_data_dir(
     )
     .await;
 
+    state.harnesses.wait_persist_idle();
+    let harnesses = state.harnesses.clone();
     let flag = state.data_dir_move_in_progress.clone();
     let dashboard_locks = state.dashboard_locks.clone();
     let (restart, reopen) = (state.restart.clone(), state.reopen.clone());
@@ -417,6 +420,7 @@ async fn move_data_dir(
             let _ = store.release_data_dir_move(&move_token);
         }
         flag.store(false, Ordering::SeqCst);
+        harnesses.flush_disk_cache();
         if reopen.load(Ordering::SeqCst) {
             restart.notify_one();
         }

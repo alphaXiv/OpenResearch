@@ -227,7 +227,7 @@ impl ChatHost {
         parent: &StoredChatSession,
         agent: Option<store::StoredAgentSelection>,
     ) -> Result<StoredChatSession> {
-        let catalog = self.harnesses.lock().await.clone();
+        let catalog = self.harnesses.lock().unwrap().clone();
         let store = Store::open()?;
         let transaction = store.begin_immediate()?;
         let parent = store
@@ -243,7 +243,7 @@ impl ChatHost {
             session.permission_mode = agent.permission_mode;
             session.reasoning_level = agent.reasoning_level;
         }
-        if let Some((_, payload)) = catalog.as_ref() {
+        if let Some(payload) = catalog.as_ref() {
             session.model = agents::selected_model(
                 payload,
                 &session.harness,

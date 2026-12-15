@@ -1828,7 +1828,10 @@ async fn proxy_request(
         .unwrap_or("/");
     let url = format!("{origin}{path}");
     let method = request.method().clone();
-    let (parts, body) = if path.split('?').next() == Some("/api/projects/import") {
+    let (parts, body) = if matches!(
+        path.split('?').next(),
+        Some("/api/projects/import" | "/api/chat/attachments")
+    ) {
         request.into_parts()
     } else {
         request.with_limited_body().into_parts()
