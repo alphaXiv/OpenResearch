@@ -1,30 +1,14 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::subagents::namespaced_part_id;
+use super::subagents::{namespaced_part_id, subagent_spawn_part};
 use super::turn::{Turn, TurnEnd};
-use super::usage::{codex_native_usage, codex_used_tokens};
+use super::usage::{codex_native_usage, codex_used_tokens, used_up_until};
 use crate::api::{
     upsert_preserving_children, ContextUsage, MessagePhase, WirePart, WirePrompt,
     WireQuestionOption, WireToolState,
 };
 use crate::codex::host::CodexClient;
-
-fn used_up_until(limits: &Value) -> Option<i64> {
-    if limits["limitId"].as_str().is_some_and(|id| id != "codex") {
-        return None;
-    }
-    ["primary", "secondary"]
-        .into_iter()
-        .filter_map(|window| limits.get(window))
-        .filter(|window| {
-            window["usedPercent"]
-                .as_f64()
-                .is_some_and(|used| used >= 100.0)
-        })
-        .filter_map(|window| window["resetsAt"].as_i64()?.checked_mul(1000))
-        .max()
-}
 
 pub(super) fn apply_notification(
     ctx: &mut Turn<'_>,
@@ -577,70 +561,6 @@ fn item_to_part(item: &Value, completed: bool, prior: &[WirePart]) -> Option<Wir
     }
 }
 
-pub(super) fn subagent_thread_ids(item: &Value) -> Vec<String> {
-    if let Some(arr) = item.get("receiverThreadIds").and_then(Value::as_array) {
-        return arr
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect();
-    }
-    item.get("agentThreadId")
-        .and_then(Value::as_str)
-        .map(|t| vec![t.to_string()])
-        .unwrap_or_default()
-}
-
-fn subagent_spawn_part(id: &str, item: &Value, completed: bool) -> WirePart {
-    let status = item.get("status").and_then(Value::as_str);
-    let failed = status == Some("failed");
-    let running = status == Some("inProgress")
-        || (!completed && status.is_none() && item.get("kind").is_none());
-    let wire_status = if running {
-        "running"
-    } else if failed {
-        "error"
-    } else {
-        "completed"
-    };
-    let mut input = serde_json::Map::new();
-    input.insert(
-        "agentThreadIds".into(),
-        serde_json::json!(subagent_thread_ids(item)),
-    );
-    for key in ["tool", "prompt", "kind"] {
-        if let Some(v) = item.get(key) {
-            input.insert(key.into(), v.clone());
-        }
-    }
-    let nickname = item
-        .get("receiverAgents")
-        .and_then(Value::as_array)
-        .and_then(|agents| agents.first())
-        .and_then(|agent| {
-            agent
-                .get("agentNickname")
-                .or_else(|| agent.get("agentRole"))
-                .and_then(Value::as_str)
-        })
-        .or_else(|| {
-            item.get("agentPath")
-                .and_then(Value::as_str)
-                .and_then(|path| path.rsplit('/').next())
-                .filter(|name| !name.is_empty() && *name != "root")
-        });
-    if let Some(nickname) = nickname {
-        input.insert("nickname".into(), nickname.into());
-    }
-    tool_part(
-        id.to_string(),
-        "subagent",
-        wire_status,
-        Some(Value::Object(input)),
-        None,
-    )
-}
-
 pub(super) fn append_delta_into(
     bucket: &mut Vec<WirePart>,
     tid: &str,
@@ -816,4 +736,34 @@ fn guardian_review_failure(params: &Value) -> Option<String> {
         }
         .to_string(),
     )
+}
+
+pub(super) fn event_turn_mismatch(expected: Option<&str>, params: &Value) -> bool {
+    let Some(expected) = expected else {
+        return false;
+    };
+    event_turn_id(params).is_some_and(|t| t != expected)
+}
+
+pub(super) fn event_turn_id(params: &Value) -> Option<&str> {
+    params.get("turnId").and_then(Value::as_str).or_else(|| {
+        params
+            .get("turn")
+            .and_then(|t| t.get("id"))
+            .and_then(Value::as_str)
+    })
+}
+
+pub(super) fn json_key(id: &Value) -> String {
+    id.as_str()
+        .map(str::to_string)
+        .unwrap_or_else(|| id.to_string())
+}
+
+pub(super) fn has_error_part(ctx: &mut Turn<'_>, message: &str) -> bool {
+    ctx.parts().iter().any(|p| {
+        p.state
+            .as_ref()
+            .is_some_and(|s| s.status == "error" && s.error.as_deref() == Some(message))
+    })
 }

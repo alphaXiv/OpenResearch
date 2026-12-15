@@ -28,23 +28,24 @@ use super::{
     synthesize_resume, Adoption, CompactOutcome, Harness, OneShot, OneShotReply, ResumeAction,
     TurnFailure, TurnOutcome, TurnResult,
 };
-use crate::codex::host::{host, CodexClient, TurnEvent};
+use crate::codex::host::{host, TurnEvent};
 use crate::native_store::{self, NativeStore};
-use account::codex_model_list;
+pub use account::detect_profile;
+use account::has_chatgpt_oauth;
+pub(crate) use account::read_profile_auth;
 pub use account::{codex_luna, consume_reset, read_plan, AccountError, ResetOutcome};
 use cards::user_input_reply;
-use config::{
-    apply_codex_catalog, find_codex_working, parse_custom_provider, read_auth, CodexConfig,
-};
-pub(crate) use config::{codex_candidates, provider_env_key, read_profile_auth};
-pub use config::{detect_profile, find_codex, find_codex_required};
+use config::app_server_supported;
+pub(crate) use config::{codex_candidates, provider_env_key};
+pub use config::{find_codex, find_codex_required};
+use events::event_turn_id;
 use events::{error_message, reconcile_items, settle_interrupted_parts};
 use one_shot::{codex_exec_one_shot, codex_one_shot};
 use system::error::{anyhow, Result};
 use turn::{
-    add_orx_servers, app_server_supported, codex_native_session, codex_playbook,
-    codex_thread_setup, codex_turn_config, config_supports_auto_review, event_turn_id,
-    has_chatgpt_oauth, run_turn_app_server, Turn,
+    add_orx_servers, codex_native_session, codex_playbook, codex_thread_setup, codex_turn_config,
+    config_supports_auto_review, resume_for_compaction, run_turn_app_server, Turn,
+    COMPACT_TURN_TIMEOUT,
 };
 use usage::record_unowned;
 pub use usage::{capture_reroute, reroute_key, running_turn_model, unowned_usage};
@@ -52,130 +53,6 @@ pub use usage::{capture_reroute, reroute_key, running_turn_model, unowned_usage}
 const CODEX_REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
 
 pub struct Codex;
-
-impl Codex {
-    async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
-        let mut info = HarnessInfo::new(self.id(), self.name());
-        let home = native_store::codex_home(NativeStore::Legacy);
-        let config_path = home.join("config.toml");
-        let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {
-            Ok(raw) => {
-                let bad = toml::from_str::<CodexConfig>(&raw).is_err();
-                (Some(raw), bad)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, false),
-            Err(_) => (None, true),
-        };
-        let custom_provider = config_raw.as_deref().and_then(parse_custom_provider);
-
-        if let Some(provider) = custom_provider.as_ref() {
-            info.auth_method = provider.env_key.as_ref().map(|_| "apiKey");
-            info.auth_provider = Some(provider.id.clone());
-            if provider.is_ready() {
-                info.authenticated = true;
-            } else if let Some(key) = provider.env_key.as_deref() {
-                info.agent_note = Some(format!(
-                    "Set `{key}` for the configured Codex model provider."
-                ));
-            }
-        } else {
-            if !config_unreadable {
-                info.auth_provider = Some("openai".to_string());
-            }
-            read_auth(&home, &mut info);
-        }
-
-        let want_catalog = !snapshot
-            && info.authenticated
-            && custom_provider
-                .as_ref()
-                .is_none_or(|provider| provider.has_model_catalog);
-        let mut catalog = None;
-        if snapshot {
-            super::detect::record_selected(
-                &mut info,
-                true,
-                "codex",
-                find_codex,
-                find_codex_working(),
-            )
-            .await;
-        } else {
-            let (selected, probed) = super::detect::select_and_speculate(
-                "codex",
-                codex_candidates(),
-                None,
-                move |bin| async move {
-                    if want_catalog {
-                        codex_model_list(&bin, None).await
-                    } else {
-                        None
-                    }
-                },
-            )
-            .await;
-            if let Some((bin, probe)) = selected {
-                info.record_bin(&bin, probe);
-            }
-            catalog = probed.flatten();
-        }
-
-        if info.installed && !info.install_broken {
-            info.auth_state = if info.authenticated {
-                super::HarnessAuthState::Ready
-            } else if custom_provider.is_none()
-                && home.join("auth.json").exists()
-                && read_json(home.join("auth.json")).is_none()
-            {
-                super::HarnessAuthState::Unknown
-            } else {
-                super::HarnessAuthState::NeedsLogin
-            };
-        }
-        info.agent_ready = info.ready();
-        if info.agent_ready {
-            apply_codex_catalog(
-                &mut info,
-                config_raw.as_deref(),
-                catalog.as_ref(),
-                want_catalog,
-                snapshot,
-            );
-        } else if info.install_broken {
-            info.agent_note = Some(info.broken_note("Reinstall it"));
-        } else if info.agent_note.is_some() {
-        } else if info.installed {
-            info.agent_note = Some("Sign in with `codex login` to chat with it here.".to_string());
-        } else {
-            info.agent_note = Some("Install Codex, then sign in with `codex login`.".to_string());
-        }
-        Some(info)
-    }
-}
-
-const COMPACT_TURN_TIMEOUT: Duration = Duration::from_secs(300);
-
-async fn resume_for_compaction(
-    client: &CodexClient,
-    thread_id: &str,
-    path: &Path,
-    mut setup: Value,
-) -> Result<()> {
-    if client.resumed_thread().as_deref() == Some(thread_id) {
-        return Ok(());
-    }
-    setup["threadId"] = Value::String(thread_id.to_string());
-    setup["path"] = Value::String(path.to_string_lossy().into_owned());
-    let resumed = client.request("thread/resume", setup).await?;
-    if resumed.pointer("/thread/id").and_then(Value::as_str) != Some(thread_id) {
-        return Err(anyhow!(
-            "Codex resumed a different thread — cannot compact this chat"
-        ));
-    }
-    client.set_thread_model(resumed.get("model").and_then(Value::as_str));
-    client.set_resumed_thread(thread_id);
-    Ok(())
-}
 
 static SPEC: AgentSpec = AgentSpec {
     id: Cow::Borrowed("codex"),
