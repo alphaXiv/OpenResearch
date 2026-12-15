@@ -939,7 +939,7 @@ impl ChatHost {
                 annotations: item.annotations.clone(),
             }];
             let switched = match item.agent.clone() {
-                Some(agent) => self.take_over_agent(session_id, &item.id, agent).await,
+                Some(agent) => self.take_over_agent(session_id, agent).await,
                 None => Ok(()),
             };
             if let Err(error) = &switched {

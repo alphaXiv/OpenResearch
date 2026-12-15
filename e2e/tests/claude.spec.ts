@@ -190,3 +190,81 @@ test('marking a chat done stops its running Claude turn', async ({ page, agent, 
     .toMatchObject([{ archived: true }])
   await expect(page.getByText('Never sent.')).toBeHidden()
 })
+
+async function selectClaudeModel(page: Page, name: string) {
+  await page.getByRole('button', { name: /Agent and model for this chat/ }).click()
+  await page.getByText(name, { exact: true }).click()
+}
+
+test('Fable holds only its own model and Try again resumes the same chat on Sonnet', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'fable-limit')
+  await selectClaudeModel(page, 'Fable 5.2')
+  agent.script('Compare the validation curves.', [{ usageLimit: 'fable' }])
+  await send(page, 'Compare the validation curves.')
+  await expect(page.getByText(/Fable 5.2.*is out of usage/)).toBeVisible()
+  const session = messages(orx, '→', 'system').find((message) => message.subtype === 'init').session_id
+
+  await page.getByRole('button', { name: 'Choose model', exact: true }).click()
+  await page.getByText('Sonnet 4.6', { exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toHaveCount(0)
+  agent.script(/.*/, [{ say: 'The second run converged earlier.' }])
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(page.getByText('The second run converged earlier.')).toBeVisible()
+  expect(residents(orx).at(-1)!.argv).toEqual(expect.arrayContaining(['--resume', session, '--model', 'claude-sonnet-4-6']))
+
+  await selectClaudeModel(page, 'Fable 5.2')
+  await expect(page.getByText(/Fable 5.2.*is out of usage/)).toBeVisible()
+})
+
+test('a credits refusal offers a model switch without a timer even after another rejection', async ({ page, agent, launchOrx }) => {
+  await openClaude(await launchOrx({ claude: true }), page, 'fable-credits')
+  await selectClaudeModel(page, 'Fable 5.2')
+  agent.script('Check the credits.', [{ usageLimit: 'credits' }])
+  await send(page, 'Check the credits.')
+  await expect(page.getByRole('feed').getByText('Fable requires usage credits')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Choose model', exact: true })).toBeEnabled()
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toHaveCount(0)
+})
+
+test('switching on retry respects a shared limit and keeps paused follow-ups on the new model', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'shared-limit')
+  await selectClaudeModel(page, 'Fable 5.2')
+  agent.script('Check the baseline.', [{ usageLimit: 'both' }])
+  await send(page, 'Check the baseline.')
+  await page.getByRole('button', { name: 'Stop timer' }).click()
+  await expect(page.getByRole('button', { name: 'Start timer' })).toBeVisible()
+  await send(page, 'Check the follow-up.')
+  await expect(page.getByText('Waiting', { exact: true })).toBeVisible()
+  await expect(page.getByRole('feed').getByText('Check the follow-up.')).toHaveCount(0)
+  await selectClaudeModel(page, 'Sonnet 4.6')
+  await expect(page.getByText(/Claude Code.*is out of usage/)).toBeVisible()
+
+  agent.script(/.*/, [{ say: 'The baseline is ready.' }])
+  agent.script('Check the follow-up.', [{ say: 'The follow-up is ready.' }])
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(page.getByText('The baseline is ready.')).toBeVisible()
+  await page.getByRole('button', { name: 'Send now' }).click()
+  await expect(page.getByText('The follow-up is ready.')).toBeVisible()
+  expect(residents(orx).at(-1)!.argv).toContain('claude-sonnet-4-6')
+})
+
+test('switching a waiting first message keeps it paused until Send now', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'waiting-message')
+  await selectClaudeModel(page, 'Fable 5.2')
+  agent.script('Check the baseline.', [{ usageLimit: 'fable' }])
+  await send(page, 'Check the baseline.')
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+  await page.getByRole('button', { name: 'New Chat', exact: true }).first().click()
+  await expect(page.getByRole('textbox', { name: /^Describe / })).toBeVisible()
+  await send(page, 'Try a second baseline.')
+  await page.getByRole('button', { name: 'Stop timer' }).click()
+  await expect(page.getByText('Waiting', { exact: true })).toBeVisible()
+  await selectClaudeModel(page, 'Sonnet 4.6')
+  agent.script('Try a second baseline.', [{ say: 'The second baseline is ready.' }])
+  await page.getByRole('button', { name: 'Send now' }).click()
+  await expect(page.getByText('The second baseline is ready.')).toBeVisible()
+  expect(residents(orx).at(-1)!.argv).toContain('claude-sonnet-4-6')
+})

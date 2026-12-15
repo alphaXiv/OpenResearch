@@ -649,10 +649,10 @@ export const mutRefreshUsage = mutations.define({
 
 export const mutClearUsageLimit = mutations.define({
   id: "usage/limit/clear",
-  mutate: (ws: Workspace, harness: string, profile: string | null | undefined) =>
-    ws.api.clearUsageLimit({ harness, profile: profile ?? null }),
+  mutate: (ws: Workspace, { harness, profile, model }: api.UsageLimit) =>
+    ws.api.clearUsageLimit({ harness, profile, model }),
   optimistic: () => {},
-  key: ({ args: [ws, harness, profile] }) => [ws.identity, harness, profile ?? ""],
+  key: ({ args: [ws, { harness, profile, model }] }) => [ws.identity, harness, profile ?? "", model ?? ""],
   describe: "clear the usage limit",
   describeResult: null,
   refetchOnSuccess: false,

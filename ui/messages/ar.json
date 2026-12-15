@@ -1748,7 +1748,6 @@
   "chat_session_limit_reached": "تم بلوغ حد الاستخدام",
   "chat_try_again": "حاول مجددًا",
   "chat_limit_title": "نفد استخدام {agent}",
-  "chat_limit_back_title": "عاد الاستخدام إلى {agent}",
   "chat_limit_continues": "يُعاد الضبط {time}. تتابع هذه المحادثة حينها.",
   "chat_limit_waits": "يُعاد الضبط {time}. تنتظرك هذه المحادثة.",
   "chat_limit_new_chat": "يُعاد الضبط {time}. تُرسل الرسائل حينها.",

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import type { Page } from '@playwright/test'
 import type { Orx } from '../src/orx.ts'
 import { expect, send, test } from '../src/test.ts'
@@ -192,4 +192,38 @@ test('native Codex compaction runs thread/compact/start and keeps the same threa
   await expect(page.getByText('Baseline reaches 78.4% accuracy.', { exact: true })).toHaveCount(1)
   await expect(feed.getByText('Context compacted', { exact: true })).toHaveCount(1)
   await expect(page.getByText('Switching to cosine decay.', { exact: true })).toHaveCount(1)
+})
+
+test('an external Codex reset resumes a held thread after restart, while a partial report leaves it held', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({
+    codex: true,
+    seed(root) {
+      const claims = Buffer.from(JSON.stringify({ email: 'researcher@example.com' })).toString('base64url')
+      writeFileSync(root + '/home/.codex/auth.json', JSON.stringify({ tokens: { id_token: 'fake.' + claims + '.fake' } }))
+    },
+  })
+  await openCodex(orx, page, 'codex-reset')
+  agent.script('Review the results.', [{ usageLimit: 'account' }])
+  await send(page, 'Review the results.')
+  const timer = page.getByRole('button', { name: 'Stop timer' })
+  await expect(timer).toBeVisible()
+  const url = page.url()
+  const thread = requests(orx, 'turn/start')[0]!.message.params.threadId
+  await page.goto('about:blank')
+  await orx.restart()
+  await page.goto(url)
+  await expect(timer).toBeVisible()
+  await expect.poll(async () => {
+    const report = await (await page.request.get(orx.url + '/api/usage')).json()
+    return report.plans?.find((plan: { harness: string }) => plan.harness === 'codex')?.windows.length
+  }).toBe(1)
+  await expect(timer).toBeVisible()
+  agent.script(/.*/, [{ say: 'The results are ready.' }])
+  writeFileSync(orx.root + '/home/reset', '')
+  await page.getByRole('button', { name: /^Usage on/ }).click()
+  await page.getByRole('button', { name: 'Refresh usage' }).click()
+  await page.keyboard.press('Escape')
+  await expect(page.getByText('The results are ready.')).toBeVisible()
+  await expect(timer).toHaveCount(0)
+  expect(requests(orx, 'turn/start').map(({ message }) => message.params.threadId)).toEqual([thread, thread])
 })

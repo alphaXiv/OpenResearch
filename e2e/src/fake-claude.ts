@@ -125,6 +125,23 @@ async function turn(uuid: string, text: string) {
   const steps = control ? ((await (await fetch(`${control}/turn`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as Step[]) : []
   let last = ''
   for (const step of steps) {
+    if ('usageLimit' in step) {
+      const credits = step.usageLimit === 'credits'
+      const resetsAt = Math.ceil(Date.now() / 1000) + 3600
+      const unifiedWindows = step.usageLimit === 'both' ? { five_hour: { status: 'rejected', resetsAt } } : {}
+      const info = { status: 'rejected', rateLimitType: credits ? 'overage' : 'seven_day_overage_included', resetsAt: resetsAt + 3600, unifiedWindows }
+      const rejection = { type: 'rate_limit_event', rate_limit_info: info, session_id: sessionId }
+      emit(rejection)
+      const text = credits ? 'Fable requires usage credits' : 'Fable limit reached'
+      emit({
+        type: 'assistant', session_id: sessionId, error: 'rate_limit', api_error: credits ? 'model_requires_usage_credits' : undefined,
+        api_error_params: { rate_limit_info: info }, message: { content: [{ type: 'text', text }] },
+      })
+      if (credits) emit(rejection)
+      busy = false
+      emit({ type: 'result', subtype: 'error_during_execution', is_error: true, session_id: sessionId })
+      return
+    }
     if ('say' in step) {
       stream('text', step.say)
       last = step.say
@@ -157,6 +174,8 @@ async function steer(uuid: string, text: string) {
 
 const models = {
   models: [
+    { value: 'claude-fable-5-2[1m]', displayName: 'Fable 5.2' },
+    { value: 'claude-sonnet-4-6', displayName: 'Sonnet 4.6' },
     { value: 'default', displayName: 'Default', description: 'Claude E2E · Recommended', resolvedModel: 'claude-e2e' },
     { value: 'claude-e2e', displayName: 'Claude E2E', description: 'Claude E2E · For end-to-end tests', supportedEffortLevels: ['low', 'medium', 'high'], contextWindow: 200000 },
   ],

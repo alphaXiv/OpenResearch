@@ -127,7 +127,7 @@ impl Turns {
                 Ok(agents::TurnOutcome::Completed) => ctx.terminal_error.take(),
             };
             let usage_outcome = if failure.is_some() { "failed" } else { "done" };
-            let mut limited_until = None;
+            let mut limited_at = None;
             let _terminal_won = if let Some((kind, message)) = failure {
                 let action = ctx.delivery_state.recovery_action();
                 let retry_owner = ctx
@@ -158,13 +158,13 @@ impl Turns {
                     if agents::failure_cause(&kind, &message)
                         == Some(agents::FailureCause::UsageLimit)
                     {
-                        limited_until = ctx
-                            .usage_reset_at
-                            .or_else(|| {
-                                agents::usage::exhausted_until(&ctx.harness, ctx.profile.as_deref())
-                            })
-                            .filter(|reset_at| *reset_at > now_ms())
-                            .map(|reset_at| (reset_at, failed_at));
+                        limited_at = Some(failed_at);
+                        if ctx.usage_resets.account.is_none() && ctx.usage_resets.model.is_none() {
+                            ctx.usage_resets.account = agents::usage::exhausted_until(
+                                &ctx.harness,
+                                ctx.profile.as_deref(),
+                            );
+                        }
                     }
                     if let Some(properties) = ctx.exhausted_retry_properties(&retry_owner, &kind) {
                         account::telemetry::capture("chat_retry_exhausted", properties);
@@ -194,12 +194,25 @@ impl Turns {
                 }
             }
             let account = (ctx.harness.as_str(), ctx.profile.as_deref());
-            match limited_until {
-                Some(hold) => ctx.host.observer().usage_limit(account, Some(hold)),
-                None if _terminal_won && usage_outcome == "done" => {
-                    ctx.host.observer().usage_limit(account, None)
+            let model = ctx.model.as_deref();
+            if let Some(since) = limited_at {
+                if let Some(reset) = ctx.usage_resets.account.filter(|at| *at > now_ms()) {
+                    ctx.host
+                        .observer()
+                        .usage_limit(account, None, Some((reset, since)));
                 }
-                None => {}
+                if let (Some(model), Some(reset)) =
+                    (model, ctx.usage_resets.model.filter(|at| *at > now_ms()))
+                {
+                    ctx.host
+                        .observer()
+                        .usage_limit(account, Some(model), Some((reset, since)));
+                }
+            } else if _terminal_won && usage_outcome == "done" {
+                ctx.host.observer().usage_limit(account, None, None);
+                if model.is_some() {
+                    ctx.host.observer().usage_limit(account, model, None);
+                }
             }
             ctx.host
                 .finish_turn(&ctx.session_id, Some(&ctx.assistant.id), true)

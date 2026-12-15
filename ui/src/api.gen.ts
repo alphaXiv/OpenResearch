@@ -140,7 +140,7 @@ export type CitedPath = { cited: string };
 
 export type CleanupAck = "accepted" | "nothing_lingering";
 
-export type ClearLimitRequest = { harness: string; profile?: string | null };
+export type ClearLimitRequest = { model?: string | null; harness: string; profile?: string | null };
 
 export type CodeTree = { root: string; path?: string | null; branch?: string | null; entries: string[]; truncated: boolean };
 
@@ -1062,7 +1062,7 @@ export type UpdatedExperiment = { experiment: LocalExperiment; previousParentId?
 
 export type UploadSkillReq = { filename: string; contentBase64: string };
 
-export type UsageLimit = { harness: HarnessId; profile?: string | null; resetAt: number };
+export type UsageLimit = { harness: HarnessId; profile?: string | null; model?: string | null; resetAt: number };
 
 export type UsageQuery = { chat?: string | null };
 

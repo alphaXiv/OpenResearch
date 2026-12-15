@@ -2,49 +2,124 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::queue::QueuedMessage;
 use crate::ChatEvent;
 use crate::{session_json, ChatHost, RecoveryOverrides};
 use agents::{failure_cause, FailureCause};
-use store::{Store, UsageLimit};
+use store::{Store, StoredChatSession, UsageLimit};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
 pub type Account<'a> = (&'a str, Option<&'a str>);
 
+impl QueuedMessage {
+    fn usage_target<'a>(
+        &'a self,
+        session: &'a StoredChatSession,
+    ) -> (&'a str, Option<&'a str>, Option<&'a str>) {
+        match &self.agent {
+            Some(agent) => (
+                &agent.harness,
+                agent.profile.as_deref(),
+                agent.model.as_deref(),
+            ),
+            None => (
+                &session.harness,
+                session.profile_id.as_deref(),
+                self.overrides.selected_model(session),
+            ),
+        }
+    }
+}
+
 impl ChatHost {
-    pub fn hold_for_usage_limit(self: &Arc<Self>, account: Account<'_>, reset_at: i64, since: i64) {
+    pub fn hold_for_usage_limit(
+        self: &Arc<Self>,
+        account: Account<'_>,
+        model: Option<&str>,
+        reset_at: i64,
+        since: i64,
+    ) {
         let (harness, profile) = account;
-        let recorded = Store::open().and_then(|store| {
-            store.record_usage_limit(harness, profile, reset_at, since)?;
-            store.usage_limit(harness, profile)
-        });
+        let recorded = Store::open()
+            .and_then(|store| store.record_usage_limit(harness, profile, model, reset_at, since));
         match recorded {
-            Ok(Some(limit)) => {
+            Ok(limit) => {
                 self.emit(turns::TurnEvent::UsageChanged {});
                 self.wait_for_reset(limit);
             }
-            Ok(None) => {}
             Err(error) => eprintln!(
                 "orx up: could not record that {harness} is out of usage until {reset_at}: {error:#}"
             ),
         }
     }
 
-    pub fn lift_usage_limit(self: &Arc<Self>, account: Account<'_>) {
+    pub fn reconcile_usage_limit(
+        self: &Arc<Self>,
+        plan: &agents::usage::PlanUsage,
+        started_at: i64,
+    ) {
+        let mut session = false;
+        let mut weekly = false;
+        for window in plan.windows.iter().filter(|window| window.model.is_none()) {
+            if window.remaining_percent <= 0.0 {
+                return;
+            }
+            let reset_at = window.resets_at.as_deref().and_then(system::parse_iso_ms);
+            if reset_at.is_none_or(|at| at <= started_at) {
+                continue;
+            }
+            match window.minutes {
+                Some(300) => session = true,
+                Some(10080) => weekly = true,
+                _ => {}
+            }
+        }
+        if !session || !weekly {
+            return;
+        }
+
+        let account = (plan.harness.as_str(), plan.profile.as_deref());
+        let result = Store::open().and_then(|store| {
+            if let Some(limit) = store.usage_limit(account.0, account.1, None)? {
+                if limit.since < started_at {
+                    self.lift(account, None, Some(limit.reset_at))?;
+                }
+            }
+            Ok(())
+        });
+        if let Err(error) = result {
+            eprintln!(
+                "orx up: could not clear {}'s usage limit after checking the plan: {error:#}",
+                plan.harness
+            );
+        }
+    }
+
+    pub fn lift_usage_limit(self: &Arc<Self>, account: Account<'_>, model: Option<&str>) {
         let (harness, _) = account;
-        if let Err(error) = self.clear_usage_limit(account) {
+        if let Err(error) = self.clear_usage_limit(account, model) {
             eprintln!("orx up: could not clear {harness}'s usage limit: {error:#}");
         }
     }
 
-    pub fn clear_usage_limit(self: &Arc<Self>, account: Account<'_>) -> Result<()> {
-        self.lift(account, None)
+    pub fn clear_usage_limit(
+        self: &Arc<Self>,
+        account: Account<'_>,
+        model: Option<&str>,
+    ) -> Result<()> {
+        self.lift(account, model, None)
     }
 
-    fn lift(self: &Arc<Self>, account: Account<'_>, reset_at: Option<i64>) -> Result<()> {
+    fn lift(
+        self: &Arc<Self>,
+        account: Account<'_>,
+        model: Option<&str>,
+        reset_at: Option<i64>,
+    ) -> Result<()> {
         let (harness, profile) = account;
-        let lifted =
-            Store::open().and_then(|store| store.clear_usage_limit(harness, profile, reset_at))?;
+        let lifted = Store::open()
+            .and_then(|store| store.clear_usage_limit(harness, profile, model, reset_at))?;
         if let Some(limit) = lifted {
             self.emit(turns::TurnEvent::UsageChanged {});
             self.release_account(limit);
@@ -78,6 +153,7 @@ impl ChatHost {
             }
             if let Err(error) = host.lift(
                 (limit.harness.as_str(), limit.profile.as_deref()),
+                limit.model.as_deref(),
                 Some(limit.reset_at),
             ) {
                 eprintln!(
@@ -89,35 +165,65 @@ impl ChatHost {
     }
 
     fn release_account(self: &Arc<Self>, limit: UsageLimit) {
-        let sessions = Store::open().and_then(|store| {
-            let mut held = Vec::new();
-            for session in store.list_all_chat_sessions()? {
-                if session.harness == limit.harness
-                    && session.profile_id == limit.profile
-                    && !session.archived
-                    && !store.chat_limit_timer_stopped(&session.id)?
-                {
-                    held.push(session.id);
-                }
+        let sessions = match Store::open().and_then(|store| store.list_all_chat_sessions()) {
+            Ok(sessions) => sessions,
+            Err(error) => {
+                eprintln!(
+                    "orx up: could not find the chats {} held for its usage limit: {error:#}",
+                    limit.harness
+                );
+                return;
             }
-            Ok(held)
-        });
-        match sessions {
-            Ok(sessions) => {
-                for session_id in sessions {
-                    let host = self.clone();
-                    tokio::spawn(async move { host.release_chat(&session_id, limit.since).await });
-                }
+        };
+        let matches = |(harness, profile, model): (&str, Option<&str>, Option<&str>)| {
+            harness == limit.harness
+                && profile == limit.profile.as_deref()
+                && (limit.model.is_none() || model == limit.model.as_deref())
+        };
+        for session in sessions.into_iter().filter(|session| !session.archived) {
+            if matches((
+                &session.harness,
+                session.profile_id.as_deref(),
+                session.model.as_deref(),
+            )) {
+                let host = self.clone();
+                tokio::spawn(async move { host.release_chat(&session.id, limit.since).await });
+                continue;
             }
-            Err(error) => eprintln!(
-                "orx up: could not find the chats {} held for its usage limit: {error:#}",
-                limit.harness
-            ),
+            let wakes_queue = self
+                .queued
+                .lock()
+                .unwrap()
+                .get(&session.id)
+                .and_then(VecDeque::front)
+                .is_some_and(|next| matches(next.usage_target(&session)));
+            if wakes_queue {
+                self.kick_queue(session.id, Duration::ZERO);
+            }
         }
     }
 
     async fn release_chat(self: &Arc<Self>, session_id: &str, since: i64) {
-        let limited = Store::open().and_then(|store| store.latest_chat_turn(session_id));
+        let limited = Store::open().and_then(|store| {
+            let Some(session) = store.get_chat_session(session_id)? else {
+                return Ok(None);
+            };
+            if session.archived
+                || store.chat_limit_timer_stopped(session_id)?
+                || store
+                    .usage_limit(
+                        &session.harness,
+                        session.profile_id.as_deref(),
+                        session.model.as_deref(),
+                    )?
+                    .is_some()
+            {
+                return Ok(None);
+            }
+            Ok(store
+                .latest_chat_turn(session_id)?
+                .filter(|turn| session.active_leaf_id.as_ref() == Some(&turn.assistant_message_id)))
+        });
         let turn = match limited {
             Ok(turn) => turn.filter(|turn| {
                 turn.state == "failed"
@@ -130,7 +236,7 @@ impl ChatHost {
             }),
             Err(error) => {
                 eprintln!("orx up: could not read chat {session_id}'s last turn: {error:#}");
-                None
+                return;
             }
         };
         let recovery = turn.as_ref().and_then(|turn| {
@@ -148,28 +254,25 @@ impl ChatHost {
                     );
                 }
             }
-            None => self.kick_queue(session_id.to_string(), Duration::ZERO),
+            None if self.drains_queue(session_id) => {
+                self.kick_queue(session_id.to_string(), Duration::ZERO)
+            }
+            None => {}
         }
     }
 
     pub(super) fn holds_queue(&self, session_id: &str) -> bool {
-        let switch_to = self
-            .queued
-            .lock()
-            .unwrap()
-            .get(session_id)
-            .and_then(VecDeque::front)
-            .and_then(|message| message.agent.clone());
         let held = || -> Result<bool> {
             let store = Store::open()?;
             let Some(session) = store.get_chat_session(session_id)? else {
                 return Ok(false);
             };
-            let (harness, profile) = match &switch_to {
-                Some(agent) => (agent.harness.as_str(), agent.profile.as_deref()),
-                None => (session.harness.as_str(), session.profile_id.as_deref()),
+            let queued = self.queued.lock().unwrap();
+            let Some(next) = queued.get(session_id).and_then(VecDeque::front) else {
+                return Ok(false);
             };
-            Ok(store.usage_limit(harness, profile)?.is_some()
+            let (harness, profile, model) = next.usage_target(&session);
+            Ok(store.usage_limit(harness, profile, model)?.is_some()
                 || store.chat_limit_timer_stopped(session_id)?)
         };
         held().unwrap_or_else(|error| {
@@ -187,10 +290,7 @@ impl ChatHost {
         self.emit(ChatEvent::ChatSession {
             session: Box::new(session_json(&session, self.turns.is_busy(session_id).await)),
         });
-        let limited = store
-            .usage_limit(&session.harness, session.profile_id.as_deref())?
-            .is_some();
-        if !stopped && !limited {
+        if !stopped {
             self.release_chat(session_id, 0).await;
         }
         Ok(())

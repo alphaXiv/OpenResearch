@@ -1749,7 +1749,6 @@
   "chat_session_limit_reached": "Osiągnięto limit sesji",
   "chat_try_again": "Spróbuj ponownie",
   "chat_limit_title": "{agent} wykorzystał limit",
-  "chat_limit_back_title": "{agent} znów ma dostępny limit",
   "chat_limit_continues": "Odnowienie {time}. Wtedy ten czat będzie kontynuowany.",
   "chat_limit_waits": "Odnowienie {time}. Ten czat poczeka na Ciebie.",
   "chat_limit_new_chat": "Odnowienie {time}. Wtedy wiadomości zostaną wysłane.",

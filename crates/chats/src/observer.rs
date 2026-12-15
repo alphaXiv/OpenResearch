@@ -33,10 +33,15 @@ impl TurnObserver for ChatHost {
         ChatHost::drain_queue(&self, session_id).await;
     }
 
-    fn usage_limit(self: Arc<Self>, account: (&str, Option<&str>), hold: Option<(i64, i64)>) {
+    fn usage_limit(
+        self: Arc<Self>,
+        account: (&str, Option<&str>),
+        model: Option<&str>,
+        hold: Option<(i64, i64)>,
+    ) {
         match hold {
-            Some((reset_at, since)) => self.hold_for_usage_limit(account, reset_at, since),
-            None => self.lift_usage_limit(account),
+            Some((reset_at, since)) => self.hold_for_usage_limit(account, model, reset_at, since),
+            None => self.lift_usage_limit(account, model),
         }
     }
 

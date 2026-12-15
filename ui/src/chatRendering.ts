@@ -385,11 +385,12 @@ export function isModelAccessLimitPart(part: ChatPart): boolean {
 }
 
 export function isUsageLimitError(errorKind: unknown, error: string): boolean {
-  return errorKind === "claude_usage_limit" || isModelAccessLimit(error) || isClaudeQuotaNotice(error)
+  return errorKind === "claude_usage_limit" || errorKind === "claude_model_limit" || isModelAccessLimit(error) || isClaudeQuotaNotice(error)
     || /usageLimitExceeded|rateLimitExceeded|insufficient_quota|(?:usage|rate|session) limit|(?:exceeded|exhausted) (?:your |the |current )*quota|insufficient (?:credits|balance)|(?:credit|quota)[ _-](?:exhausted|exceeded)/i.test(error);
 }
 
 export function isUsageLimitPart(part: ChatPart): boolean {
+  if (part.state?.input?.cause === "usage_limit") return true;
   if (part.type === "tool" && part.tool === "error") return isUsageLimitError(part.state?.input?.errorKind, part.state?.error ?? "");
   if (part.state?.input?.errorKind === "claude_usage_limit") return true;
   return part.type === "text" && Boolean(part.text && isClaudeQuotaNotice(part.text));

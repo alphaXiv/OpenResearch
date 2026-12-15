@@ -385,21 +385,24 @@ impl Plans {
         Some(slot.reader.clone())
     }
 
-    pub fn finish(&self, reader: &Reader, read: Read, now: Instant, read_at: String) {
+    fn finish(
+        &self,
+        reader: &Reader,
+        read: Read,
+        now: Instant,
+        read_at: String,
+    ) -> Option<PlanUsage> {
         let mut state = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(slot) = state
+        let slot = state
             .slots
             .iter_mut()
-            .find(|slot| slot.reader.is(&reader.harness, reader.profile.as_deref()))
-        else {
-            return;
-        };
+            .find(|slot| slot.reader.is(&reader.harness, reader.profile.as_deref()))?;
         slot.reading = false;
         if !slot.reader.same_account(reader) {
-            return;
+            return None;
         }
         slot.attempted_at = Some(now);
         let reader = &slot.reader;
@@ -429,11 +432,11 @@ impl Plans {
                     read_at: Some(read_at),
                     ..unread
                 });
-                return;
+                return slot.usage.clone();
             }
             Read::NoPlan => {
                 slot.usage = None;
-                return;
+                return None;
             }
             Read::Unsupported => PlanError::Unsupported {
                 version: reader.version.clone().unwrap_or_default(),
@@ -441,9 +444,10 @@ impl Plans {
             Read::Failed(message) => PlanError::Failed { message },
         };
         slot.usage.get_or_insert(unread).error = Some(error);
+        None
     }
 
-    pub async fn read(&self, readers: Vec<Reader>, codex: &CodexHost) {
+    pub async fn read(&self, readers: Vec<Reader>, codex: &CodexHost) -> Vec<PlanUsage> {
         futures::future::join_all(readers.iter().map(|reader| async move {
             let mut claim = Claim {
                 plans: self,
@@ -456,9 +460,12 @@ impl Plans {
                 read,
                 Instant::now(),
                 system::iso8601_utc(system::now_ms()),
-            );
+            )
         }))
-        .await;
+        .await
+        .into_iter()
+        .flatten()
+        .collect()
     }
 }
 

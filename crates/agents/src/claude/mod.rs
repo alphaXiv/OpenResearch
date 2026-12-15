@@ -494,6 +494,7 @@ struct RateLimits {
     seven_day: Option<UsageWindow>,
     seven_day_opus: Option<UsageWindow>,
     seven_day_sonnet: Option<UsageWindow>,
+    seven_day_overage_included: Option<UsageWindow>,
     model_scoped: Option<Vec<ModelWindow>>,
     extra_usage: Option<ExtraUsage>,
 }
@@ -553,6 +554,7 @@ fn parse_plan(usage: &Value, subscription: bool) -> Read {
         (limits.seven_day, 10080, None),
         (limits.seven_day_opus, 10080, Some("Opus")),
         (limits.seven_day_sonnet, 10080, Some("Sonnet")),
+        (limits.seven_day_overage_included, 10080, Some("Fable")),
     ]
     .into_iter()
     .filter_map(|(window, minutes, model)| window?.left(minutes, model))
@@ -1902,10 +1904,6 @@ impl Turn<'_> {
         self.sink.context_usage(usage);
     }
 
-    fn mark_usage_reset_at(&mut self, reset_at: i64) {
-        self.sink.usage_reset_at(reset_at);
-    }
-
     fn pending_steer(&self, sent: impl Fn(&SteerMessage) -> bool) -> Option<SteerMessage> {
         self.sink.pending_steer(&sent)
     }
@@ -2224,16 +2222,20 @@ fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) -> bool
                     Some("model_requires_usage_credits" | "long_context_credits_required")
                 ) {
                     state.model_limited = true;
-                    ctx.sink.clear_usage_reset_at();
-                } else if let Some(reset_at) = event
-                    .pointer("/api_error_params/rate_limit_info")
-                    .and_then(rate_limit_reset_at)
-                {
-                    ctx.mark_usage_reset_at(reset_at);
+                    *ctx.sink.usage_resets() = Default::default();
+                } else if let Some(info) = event.pointer("/api_error_params/rate_limit_info") {
+                    record_limit(ctx, info);
                 }
                 state.usage_limited = true;
                 state.turn_errored = true;
-                ctx.mark_terminal_failure("claude_usage_limit", detail);
+                let kind = if state.model_limited {
+                    "claude_model_credits"
+                } else if ctx.sink.usage_resets().model.is_some() {
+                    "claude_model_limit"
+                } else {
+                    "claude_usage_limit"
+                };
+                ctx.mark_terminal_failure(kind, detail);
                 return false;
             }
             let mid = event
@@ -2402,9 +2404,7 @@ fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) -> bool
         Some("rate_limit_event") => {
             let info = &event["rate_limit_info"];
             if info["status"] == "rejected" && !state.model_limited {
-                if let Some(reset_at) = rate_limit_reset_at(info) {
-                    ctx.mark_usage_reset_at(reset_at);
-                }
+                record_limit(ctx, info);
             }
             ctx.sink.plan_limits_changed();
         }
@@ -2483,20 +2483,24 @@ fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) -> bool
     false
 }
 
-fn rate_limit_reset_at(info: &Value) -> Option<i64> {
+fn record_limit(ctx: &mut Turn<'_>, info: &Value) {
     let reset = |window: &Value| window.get("resetsAt")?.as_i64()?.checked_mul(1000);
-    if matches!(
+    let shared = ["five_hour", "seven_day"]
+        .into_iter()
+        .map(|name| &info["unifiedWindows"][name])
+        .filter(|window| window["status"] == "rejected")
+        .filter_map(reset)
+        .max();
+    let model_only = matches!(
         info["rateLimitType"].as_str(),
         Some("seven_day_opus" | "seven_day_sonnet" | "seven_day_overage_included")
-    ) {
-        return ["five_hour", "seven_day"]
-            .into_iter()
-            .map(|name| &info["unifiedWindows"][name])
-            .filter(|window| window["status"] == "rejected")
-            .filter_map(reset)
-            .max();
+    );
+    let account = shared.max(reset(info).filter(|_| !model_only));
+    let resets = ctx.sink.usage_resets();
+    resets.account = resets.account.max(account);
+    if model_only {
+        resets.model = resets.model.max(reset(info));
     }
-    reset(info)
 }
 
 fn is_transient_api_error(event: &Value, detail: &str) -> bool {
@@ -3003,6 +3007,7 @@ async fn run_attempt(ctx: &mut Turn<'_>, spec: SpawnSpec) -> Result<(TurnState, 
                     progress.turn.turn_errored = false;
                     progress.turn.usage_limited = false;
                     progress.turn.model_limited = false;
+                    *ctx.sink.usage_resets() = Default::default();
                     progress.turn.auth_failed = false;
                     ctx.sink.clear_failure();
                 }

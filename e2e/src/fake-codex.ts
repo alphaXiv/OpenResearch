@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import type { Step } from './agent.ts'
 
@@ -88,6 +88,14 @@ async function play(turn: Turn, text: string) {
   const steps = control ? ((await (await fetch(`${control}/turn`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as Step[]) : []
   try {
     for (const step of steps) {
+      if ('usageLimit' in step) {
+        const primary = { usedPercent: 100, windowDurationMins: 300, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }
+        notify('account/rateLimits/updated', { rateLimits: { limitId: 'codex', primary } })
+        const error = { message: 'You hit your usage limit.', codexErrorInfo: 'usageLimitExceeded' }
+        active = undefined
+        notify('turn/completed', { threadId: turn.threadId, turn: { id: turn.id, status: 'failed', error, items: [] } })
+        return
+      }
       if ('say' in step) stream(turn, 'agentMessage', step.say)
       else if ('think' in step) stream(turn, 'reasoning', step.think)
       else if ('plan' in step) {
@@ -165,10 +173,22 @@ function handle(message: Message) {
       return
     case 'model/list':
       return reply({ data: [model] })
+    case 'account/rateLimits/read': {
+      const reset = existsSync(process.env.HOME + '/reset')
+      const window = { usedPercent: 5, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }
+      const primary = { ...window, windowDurationMins: 300 }
+      const secondary = reset ? { ...window, windowDurationMins: 10080 } : undefined
+      return reply({ rateLimits: { limitId: 'codex', primary, secondary } })
+    }
     case 'config/read':
       return reply({ config: { model_provider: null, openai_base_url: null } })
-    case 'thread/start':
-      return reply({ thread: { id: `thread-${crypto.randomUUID()}` }, model: model.model })
+    case 'thread/start': {
+      const id = `thread-${crypto.randomUUID()}`
+      const dir = process.env.CODEX_HOME + '/sessions'
+      mkdirSync(dir, { recursive: true })
+      writeFileSync(`${dir}/rollout-${id}.jsonl`, JSON.stringify({ type: 'session_meta', payload: { id, cwd: message.params.cwd } }) + '\n')
+      return reply({ thread: { id }, model: model.model })
+    }
     case 'thread/resume':
       return reply({ thread: { id: message.params.threadId }, model: model.model })
     case 'thread/read': {

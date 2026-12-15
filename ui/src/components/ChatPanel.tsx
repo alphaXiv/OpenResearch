@@ -1129,6 +1129,7 @@ const FAILURE_LABEL: Record<FailureCause, (agent?: string) => string> = {
 const FIX_LABEL: Partial<Record<FailureCause, () => string>> = {
   sign_in: () => m.harness_setup_login(),
   model_unavailable: () => m.model_picker_choose_model(),
+  usage_limit: () => m.model_picker_choose_model(),
   context_full: () => m.usage_compact(),
 };
 
@@ -1185,7 +1186,9 @@ function TurnStatusRow({
   const agent = input && failure?.agent(input);
   const errorMessage = cleanToolError(part.state?.error || "");
   const errorHeadline = errorMessage.split("\n", 1)[0].trim();
-  const label = cause ? FAILURE_LABEL[cause](agent && (agent.profile?.name ?? harnessDisplayName(agent)))
+  const modelError = input?.errorKind === "claude_model_limit" || input?.errorKind === "claude_model_credits";
+  const label = modelError && errorHeadline ? errorHeadline
+    : cause ? FAILURE_LABEL[cause](agent && (agent.profile?.name ?? harnessDisplayName(agent)))
     : errorHeadline || m.chat_turn_incomplete();
   const Icon = cause === "network" ? WifiOff : cause === "overloaded" ? Hourglass : cause === "sign_in" ? LogIn : cause === "usage_limit" ? Gauge : TriangleAlert;
   const quiet = cause === "network" || cause === "overloaded";
@@ -5502,7 +5505,9 @@ export function ChatPanel({
   };
   const selectModel = (next: Partial<ModelSelection>) => {
     const otherAgent = next.harness !== undefined && (next.harness !== openSession?.harness || (next.profile ?? null) !== (openSession.profile ?? null));
-    if (openSession && composerSelection && otherAgent) {
+    const waitingModel = !busy && queued.length > 0 && !limitTurn && (usageLimit || limitTimerStopped)
+      && next.model && next.model !== openSession?.model;
+    if (openSession && composerSelection && (otherAgent || waitingModel)) {
       const agent = { ...composerSelection, ...next };
       const scope = stashKey;
       invalidatePendingRetry();
@@ -6658,7 +6663,7 @@ export function ChatPanel({
       }
       if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
         || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
-      if (!(retry && mode === "steer")) {
+      if (!usageLimit && !queued.length && !(retry && mode === "steer")) {
         if (activeId !== null && inSourceScope()) riseIntoPlace(threadRef, threadInnerRef, sentTail(), 500);
         dispatch({
           type: "optimisticUser",
@@ -6693,7 +6698,7 @@ export function ChatPanel({
         );
       };
       const response = await queueSessionMutation(sendTurn);
-      if (response.turn?.existing) await reseedSession(targetSessionId);
+      if (response.turn?.existing || response.turn?.queued) await reseedSession(targetSessionId);
       finishSentMessage();
     } catch (err) {
       if (!isCurrentScope(sessionsOptions.queryKey)) return;
@@ -6878,7 +6883,8 @@ export function ChatPanel({
   const usage = useQuery(getUsageQuery()).data;
   const accountOf = (entry: { harness: string; profile?: string | null }) =>
     activeHarness && entry.harness === activeHarness.id && (entry.profile ?? null) === (activeHarness.profile?.id ?? null);
-  const usageLimit = usage?.limits.find(accountOf);
+  const usageLimit = usage?.limits.find((limit) => accountOf(limit) && (!limit.model || limit.model === composerSelection?.model));
+  const limitName = usageLimit?.model && selectedModel ? harnessModelLabel(selectedModel) : usageLimit?.model ?? agentName;
   const limitTimerStopped = openSession?.limitTimerStopped ?? false;
   const limitTurn = messages.at(-1)?.parts
     .find((part) => isTurnStatusPart(part) && isUsageLimitPart(part))?.state?.input;
@@ -6917,7 +6923,7 @@ export function ChatPanel({
         if (agent && harnessKey(agent) === harnessKey(activeHarness) && composerSignIn) return undefined;
         return signIn(agent, () => { if (input.turnId && (action === "retry" || action === "continue")) void recoverFailedTurn(input.turnId, action); });
       }
-      if (cause === "model_unavailable") return () => setModelPickerRequest((request) => request + 1);
+      if (cause === "model_unavailable" || cause === "usage_limit") return () => setModelPickerRequest((request) => request + 1);
       if (cause === "context_full" && activeHarness.supportsCompaction) return () => void compactSession();
       return undefined;
     },
@@ -8488,7 +8494,7 @@ export function ChatPanel({
                   onOpenPlan={openPlan}
                   onOpenSubagent={openSubagent}
                   recoveringTurnId={recoveringTurnId}
-                  onRecover={recoverFailedTurnInBackground}
+                  onRecover={limitRetry ? undefined : recoverFailedTurnInBackground}
                   failure={failureActions}
                   skills={transcriptSkills}
                   delegates={delegates}
@@ -8830,22 +8836,24 @@ export function ChatPanel({
             </div>
           )}
           <RemoteConnectionStrip />
-          {agentName && (
+          {limitName && (
             <LimitBanner
-              agent={autoDir(agentName)}
+              agent={autoDir(limitName)}
               resetAt={usageLimit?.resetAt ?? null}
               sessionId={activeId ?? undefined}
-              stopped={limitTimerStopped}
+              stopped={limitTimerStopped && (!limitTurn || !!usageLimit)}
               queued={queued.length}
-              plan={usage?.plans?.find(accountOf)}
+              plan={usageLimit?.model ? undefined : usage?.plans?.find(accountOf)}
               retry={limitRetry && {
                 run: () => void recoverFailedTurn(limitRetry.turnId, limitRetry.action),
                 busy: busy || recoveringTurnId !== null,
                 recovering: recoveringTurnId === limitRetry.turnId,
               }}
-              clear={!limitRetry && usageLimit && activeHarness ? {
-                run: () => { clearLimit.run(workspace, activeHarness.id, activeHarness.profile?.id); },
-                busy: clearLimit.isPending,
+              clear={!limitRetry && usageLimit ? {
+                run: () => clearLimit.runWithOptions(workspace, usageLimit, {
+                  onError: (error) => setSettingsError(m.chat_recover_failed({ error: ltr(error instanceof Error ? error.message : String(error)) })),
+                }),
+                busy: clearLimit.isPending || agentSwitch.isPending,
               } : undefined}
             />
           )}

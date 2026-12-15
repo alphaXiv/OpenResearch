@@ -286,6 +286,7 @@ pub async fn process_run_notices(
             &chat.turns,
             &session_id,
             TurnState::Reserved { turn_id: None },
+            false,
         )
         .await
         else {

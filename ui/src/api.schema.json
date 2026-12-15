@@ -8076,6 +8076,12 @@
     "ClearLimitRequest": {
       "type": "object",
       "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "harness": {
           "type": "string"
         },
@@ -21804,6 +21810,12 @@
           "$ref": "#/$defs/HarnessId"
         },
         "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
           "type": [
             "string",
             "null"

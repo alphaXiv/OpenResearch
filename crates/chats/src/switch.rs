@@ -43,34 +43,53 @@ impl ChatHost {
         session_id: &str,
         agent: store::StoredAgentSelection,
     ) -> Result<StoredChatSession> {
-        let mut guard = TurnGuard::claim_idle(&self.turns, session_id, TurnState::Switching)
+        let mut guard = TurnGuard::claim_idle(&self.turns, session_id, TurnState::Switching, true)
             .await
-            .ok_or_else(|| {
-                anyhow!("Remove queued messages and stop the turn before switching agents.")
-            })?;
-        let (session, queued) = {
-            let store = Store::open()?;
-            let session = store
-                .get_chat_session(session_id)?
-                .ok_or_else(|| anyhow!("chat session not found"))?;
-            let queued = !store
-                .list_queued_chat_messages_for_session(session_id)?
-                .is_empty();
-            (session, queued)
-        };
+            .ok_or_else(|| anyhow!("Stop the turn before switching agents."))?;
+        let store = Store::open()?;
+        let mut session = store
+            .get_chat_session(session_id)?
+            .ok_or_else(|| anyhow!("chat session not found"))?;
+        let queued = !store
+            .list_queued_chat_messages_for_session(session_id)?
+            .is_empty();
+        let held = queued
+            && (store.chat_limit_timer_stopped(session_id)?
+                || store
+                    .usage_limit(
+                        &session.harness,
+                        session.profile_id.as_deref(),
+                        session.model.as_deref(),
+                    )?
+                    .is_some());
         if session.harness == agent.harness && session.profile_id == agent.profile {
-            if session.model == agent.model {
-                guard.release().await;
-                return Ok(session);
+            if session.model != agent.model {
+                if !held {
+                    return Err(anyhow!("Change this agent's model in the model picker."));
+                }
+                let settings = TurnOverrides {
+                    clear_model: agent.model.is_none(),
+                    model: agent.model,
+                    service_tier: agent.service_tier,
+                    permission_mode: session.permission_mode.clone(),
+                    reasoning_level: agent.reasoning_level,
+                    ..TurnOverrides::default()
+                };
+                self.persist_recovery_settings(&store, &mut session, &settings)?;
             }
-            return Err(anyhow!("Change this agent's model in the model picker."));
+            guard.release().await;
+            self.emit_session(Some(session.clone())).await;
+            return Ok(session);
         }
-        if queued {
+        if queued && !held {
             return Err(anyhow!(
                 "Send or remove queued messages before switching agents."
             ));
         }
         let session = self.switch_agent(session, agent).await?;
+        if queued {
+            self.reset_queued_settings(session_id)?;
+        }
         guard.release().await;
         self.emit_session(Some(session.clone())).await;
         Ok(session)
@@ -280,7 +299,6 @@ impl ChatHost {
     pub async fn take_over_agent(
         self: &Arc<Self>,
         session_id: &str,
-        item_id: &str,
         agent: store::StoredAgentSelection,
     ) -> Result<()> {
         let session = Store::open()?
@@ -291,24 +309,26 @@ impl ChatHost {
         } else {
             Some(self.switch_agent(session, agent).await?)
         };
-        {
-            let store = Store::open()?;
-            let _mutation = self.queue_persistence.lock().unwrap();
-            for row in store.list_queued_chat_messages_for_session(session_id)? {
-                let Ok(mut message) = QueuedMessage::deserialize(&row.payload_json) else {
-                    continue;
-                };
-                if row.id == item_id || message.agent.is_some() {
-                    continue;
-                }
-                message.overrides = TurnOverrides::default();
-                store.update_queued_chat_message(&row.id, &serde_json::to_value(&message)?)?;
-            }
-            self.refresh_persisted_queue_locked(session_id, &store)?;
-        }
+        self.reset_queued_settings(session_id)?;
         if let Some(session) = switched {
             self.emit_session(Some(session)).await;
         }
         Ok(())
+    }
+
+    fn reset_queued_settings(&self, session_id: &str) -> Result<()> {
+        let store = Store::open()?;
+        let _mutation = self.queue_persistence.lock().unwrap();
+        let tx = store.begin_immediate()?;
+        for row in store.list_queued_chat_messages_for_session(session_id)? {
+            let mut message = QueuedMessage::deserialize(&row.payload_json)?;
+            if message.agent.is_some() {
+                continue;
+            }
+            message.overrides = TurnOverrides::default();
+            store.update_queued_chat_message(&row.id, &serde_json::to_value(&message)?)?;
+        }
+        tx.commit()?;
+        self.refresh_persisted_queue_locked(session_id, &store)
     }
 }

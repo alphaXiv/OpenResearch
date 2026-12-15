@@ -4,6 +4,7 @@ import type { AddressInfo } from 'node:net'
 export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit' } | { run: string } | { exit: number }
   | { permission: string; kind?: string; grant?: 'allow_once' | 'allow_always' | 'none' }
   | { permissionAfterReply: string }
+  | { usageLimit: 'fable' | 'credits' | 'both' | 'account' }
 
 type Hold = { reached: PromiseWithResolvers<void>; response?: ServerResponse }
 

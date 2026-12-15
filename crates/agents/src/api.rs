@@ -717,6 +717,12 @@ pub struct BackgroundTasks {
     pub since: i64,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct UsageResets {
+    pub account: Option<i64>,
+    pub model: Option<i64>,
+}
+
 pub trait TurnSink: Send {
     fn message_id(&self) -> &str;
     fn parts(&mut self) -> &mut Vec<WirePart>;
@@ -741,8 +747,7 @@ pub trait TurnSink: Send {
     fn context_usage(&mut self, usage: ContextUsage);
     fn current_context_usage(&self) -> Option<ContextUsage>;
     fn compact_at(&mut self, compact_at: Option<u64>);
-    fn usage_reset_at(&mut self, reset_at: i64);
-    fn clear_usage_reset_at(&mut self);
+    fn usage_resets(&mut self) -> &mut UsageResets;
     fn plan_limits_changed(&mut self);
     fn plan_reset_applied(&mut self) -> Result<()>;
 

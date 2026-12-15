@@ -203,7 +203,7 @@ impl ChatHost {
         };
         let mut reserved = Vec::new();
         for id in &checked {
-            let reservation = TurnGuard::claim_idle(&self.turns, id, TurnState::Switching);
+            let reservation = TurnGuard::claim_idle(&self.turns, id, TurnState::Switching, false);
             reserved.push(reservation.await.ok_or_else(|| anyhow!(BUSY))?);
         }
         for id in &checked {

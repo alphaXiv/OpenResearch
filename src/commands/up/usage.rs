@@ -91,13 +91,17 @@ async fn report(
 
 async fn read_plans(state: AppState, force: bool, sweep: Sweep<'static>) {
     PLANS.sync(readers(&state).await);
-    PLANS
+    let started_at = system::now_ms();
+    let plans = PLANS
         .read(
             PLANS.claim(None, std::time::Instant::now(), force),
             agents::codex::host::host(),
         )
         .await;
     drop(sweep);
+    for plan in plans {
+        state.chat.reconcile_usage_limit(&plan, started_at);
+    }
     state.events.emit(UiEvent::UsageChanged {});
 }
 
@@ -142,6 +146,7 @@ async fn readers(state: &AppState) -> Vec<Reader> {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ClearLimitRequest {
+    model: Option<String>,
     harness: String,
     profile: Option<String>,
 }
@@ -169,7 +174,10 @@ impl command::Command for ClearUsageLimit {
         }
         state
             .chat
-            .clear_usage_limit((request.harness.as_str(), request.profile.as_deref()))
+            .clear_usage_limit(
+                (request.harness.as_str(), request.profile.as_deref()),
+                request.model.as_deref(),
+            )
             .map_err(|error| {
                 anyhow!(
                     "Could not clear {}'s usage limit: {error:#}",

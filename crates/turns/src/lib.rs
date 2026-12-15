@@ -147,7 +147,12 @@ pub trait TurnObserver: Send + Sync {
     async fn turn_ended(self: Arc<Self>, session_id: &str, next: SlotHolder);
     async fn slot_passed(self: Arc<Self>, session_id: &str, next: SlotHolder);
     async fn drain_queue(self: Arc<Self>, session_id: &str);
-    fn usage_limit(self: Arc<Self>, account: (&str, Option<&str>), hold: Option<(i64, i64)>);
+    fn usage_limit(
+        self: Arc<Self>,
+        account: (&str, Option<&str>),
+        model: Option<&str>,
+        hold: Option<(i64, i64)>,
+    );
     async fn stopped_by_user(self: Arc<Self>, session_id: &str);
     fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides);
     fn refresh_queue(&self, session_id: &str) -> bool;
