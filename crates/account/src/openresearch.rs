@@ -564,6 +564,7 @@ fn transfer_stall() -> std::time::Duration {
 
 pub trait PublishedSummary: Sync {
     fn name(&self) -> &str;
+    fn paper_id(&self) -> Option<&str>;
     fn experiments(&self) -> usize;
     fn runs(&self) -> usize;
     fn chats(&self) -> usize;
@@ -616,6 +617,7 @@ pub async fn publish_project(
         Some(serde_json::json!({
             "sourceProjectId": source_project_id,
             "name": manifest.name().trim().chars().take(200).collect::<String>(),
+            "paperId": manifest.paper_id(),
             "summary": {
                 "experiments": manifest.experiments(),
                 "runs": manifest.runs(),
