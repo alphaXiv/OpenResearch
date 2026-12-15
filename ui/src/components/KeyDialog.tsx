@@ -1,22 +1,21 @@
 import { useRef, useState } from "react";
-import type { OpenCodeProvider } from "../api";
+import type { AgentIcon } from "../api";
 import type { DialogContentProps } from "../dialog";
-import { useWorkspace } from "../workspace";
 import { m } from "../paraglide/messages.js";
-import { KeyField, providerTile, TileMark } from "./AddAgentDialog";
+import { KeyField, TileMark, type AgentTile, type KeySignIn } from "./AddAgentDialog";
 import { AgentIconTile, BRAND_ICON } from "./AgentIcon";
 import { Button, DialogContent, DialogTitle, Spinner } from "./ui";
 
-export function OpenCodeKeyDialog({ provider, confirm, cancel, isDisabled, isPending, errorMessage }: DialogContentProps<() => Promise<void>> & {
-  provider: OpenCodeProvider;
+export function KeyDialog({ name, icon, tile, method, save, confirm, cancel, isDisabled, isPending, errorMessage }: DialogContentProps<() => Promise<void>> & {
+  name: string;
+  icon?: AgentIcon;
+  tile: AgentTile;
+  method?: KeySignIn;
+  save: (key: string) => Promise<void>;
 }) {
-  const { replaceOpenCodeProviderKey } = useWorkspace().api;
-  const { refreshHarness } = useWorkspace().queries;
-
   const [key, setKey] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
   const ready = key.trim().length > 0 && !isDisabled;
-  const { tile, key: method } = providerTile(provider);
 
   return (
     <DialogContent
@@ -24,12 +23,12 @@ export function OpenCodeKeyDialog({ provider, confirm, cancel, isDisabled, isPen
       className="w-140 p-5 text-text"
       render={<form onSubmit={(event) => {
         event.preventDefault();
-        if (ready) confirm(async () => { await replaceOpenCodeProviderKey(provider.id, key.trim()); void refreshHarness("opencode").catch(() => {}); });
+        if (ready) confirm(() => save(key.trim()));
       }} />}
     >
       <div className="flex items-center gap-3">
-        <AgentIconTile icon={provider.icon ?? BRAND_ICON} brand={(size) => <TileMark tile={tile} size={size} />} />
-        <DialogTitle className="m-0 text-xl font-medium">{m.provider_key_replace_title({ name: provider.name })}</DialogTitle>
+        <AgentIconTile icon={icon ?? BRAND_ICON} brand={(size) => <TileMark tile={tile} size={size} />} />
+        <DialogTitle className="m-0 text-xl font-medium">{m.provider_key_replace_title({ name })}</DialogTitle>
       </div>
       <div className="mt-4">
         <KeyField method={method} name={tile.name} value={key} disabled={isDisabled} onChange={setKey} inputRef={inputRef} />

@@ -164,6 +164,7 @@ export function createInvalidation(client: WorkspaceClient) {
     "account.openresearch.logout": settings.openresearch,
     "agentProfiles.create": families("getHarnesses"),
     "agentProfiles.delete": families("getHarnesses"),
+    "agentProfiles.setKey": families("getHarnesses"),
     "agents.edit": none,
     "announcement.dismiss": none,
     "appWindow.quit": none,

@@ -33,10 +33,10 @@ import { OpenResearchSshKey } from "./OpenResearchSshKey";
 import { HarnessSetupDialog, useAgentSignIn } from "./HarnessSetupDialog";
 import { RefreshAgents, useAgentRefresh } from "./RefreshAgents";
 import { AcpHarnessDialog } from "./AcpHarnessDialog";
-import { AddAgentDialog, canConfigureHarness, ChoiceGrid, keyKind, OpenCodeSignInDialog, opencodeVersion, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent } from "./AddAgentDialog";
+import { AddAgentDialog, canConfigureHarness, ChoiceGrid, CODEX_KEY, keyKind, OpenCodeSignInDialog, opencodeVersion, profileTile, providerRank, providerTile, RECOMMENDED_TILES, sortHarnesses, TileMark, type AddedAgent } from "./AddAgentDialog";
 import { AgentIconButton, AgentIconTile, BRAND_ICON, type Logo } from "./AgentIcon";
 import type { SetupAction } from "./harnessSetupState";
-import { OpenCodeKeyDialog } from "./OpenCodeKeyDialog";
+import { KeyDialog } from "./KeyDialog";
 
 import { useMutation, useQuery, useQueries } from "@tanstack/react-query";
 import { useMutate } from "@clo/react-mutation";
@@ -114,6 +114,7 @@ import {
   type Project,
   type ProjectIcon,
   type AgentIcon,
+  type AgentProfile,
   modelLabel,
   tidyModelName,
   type Harness,
@@ -509,12 +510,28 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
       onCancel: "close",
     });
   };
-  const openReplaceKey = (provider: OpenCodeProvider) => showCustomDialog({
-    component: OpenCodeKeyDialog,
-    props: { provider },
-    onConfirm: (save) => save(),
-    onCancel: "close",
-  });
+  const openReplaceKey = (provider: OpenCodeProvider) => {
+    const { tile, key } = providerTile(provider);
+    const save = async (apiKey: string) => {
+      await api.replaceOpenCodeProviderKey(provider.id, apiKey);
+      void refreshHarness("opencode").catch(() => {});
+    };
+    showCustomDialog({
+      component: KeyDialog,
+      props: { name: provider.name, icon: provider.icon ?? undefined, tile, method: key, save },
+      onConfirm: (run) => run(),
+      onCancel: "close",
+    });
+  };
+  const openReplaceProfileKey = (profile: AgentProfile) => {
+    const save = async (apiKey: string) => { await api.setAgentProfileKey(profile.id, apiKey); };
+    showCustomDialog({
+      component: KeyDialog,
+      props: { name: profile.name, icon: profile.icon, tile: profileTile("codex"), method: CODEX_KEY, save },
+      onConfirm: (run) => run(),
+      onCancel: "close",
+    });
+  };
   const signInAgain = async (provider: OpenCodeProvider) => {
     const start = async () => {
       const method = (await api.getOpenCodeIntegrations()).find((item) => item.id === provider.id)?.methods.find((item) => item.type === "oauth");
@@ -603,7 +620,7 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
     if (h.profile) {
       const { profile } = h;
       const remove = () => confirmRemove(profile.name, () => api.removeAgentProfile(profile.id));
-      const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || status.label;
+      const account = [h.accountName ?? h.account, h.plan].filter(Boolean).join(" · ") || (h.authMethod === "apiKey" ? m.onboarding_api_key() : status.label);
       return (
         <RecordRow
           key={profile.id}
@@ -627,6 +644,7 @@ export function AgentList({ remote, host, onboarding, onOpenEnvVar }: {
             <span className="v">{h.models.length > 0 ? <ModelCount harness={h.id} models={h.models} /> : h.agentReady ? m.settings_no_models() : m.settings_none()}</span>
           </div>
           <div className="mt-3 flex items-center gap-2">
+            {!remote && h.id === "codex" && h.authMethod === "apiKey" && <Button size="small" onClick={() => openReplaceProfileKey(profile)} aria-haspopup="dialog">{m.settings_replace_key()}</Button>}
             <Button size="small" onClick={remove} aria-haspopup="dialog">{m.chat_panel_remove()}</Button>
           </div>
         </RecordRow>
