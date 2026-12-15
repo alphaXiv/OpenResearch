@@ -54,7 +54,7 @@ impl Agent for Antigravity {
     }
 
     async fn detect(&self, input: &DetectInput) -> Option<HarnessInfo> {
-        account::detect(
+        account::detect_at(
             HarnessInfo::new(SPEC.id.as_ref(), SPEC.name.as_ref()),
             input.snapshot,
         )

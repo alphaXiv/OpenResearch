@@ -103,7 +103,7 @@ fn parse_agy_model_list(text: &str) -> Vec<ModelInfo> {
         .collect()
 }
 
-pub(super) async fn detect(mut info: HarnessInfo, snapshot: bool) -> Option<HarnessInfo> {
+pub(super) async fn detect_at(mut info: HarnessInfo, snapshot: bool) -> Option<HarnessInfo> {
     crate::detect::record_selected(
         &mut info,
         snapshot,
