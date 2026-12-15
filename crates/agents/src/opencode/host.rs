@@ -16,6 +16,7 @@ use crate::PermissionMode;
 use system::error::{anyhow, Context, Result};
 
 mod runtime;
+pub(super) use runtime::{delete, get, post};
 pub use runtime::{
     prepare_database, resolve_binary, resolve_binary_at, start_server, user_binary, AgentEndpoint,
     ResolvedBinary, ServerChild, VersionCheckTimedOut,

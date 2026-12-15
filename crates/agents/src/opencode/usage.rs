@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::Ctx;
+use super::turn::Ctx;
 use crate::api::{TokenCounts, UsageSample};
 
 fn opencode_native_usage(tokens: &Value) -> TokenCounts {

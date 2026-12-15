@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures::{FutureExt, StreamExt};
@@ -12,36 +13,17 @@ use super::events::{
     error_retry_after_ms, error_text, fold, merge_projection, messages, projected_parts, subscribe,
     Events, Folded,
 };
-use super::Ctx;
-use crate::api::{next_steer, DeliveryState, PromptAnswers, Resume, WirePart};
-use crate::native_store::NativeStore;
-use crate::opencode::host::{host, steer_inbox_id, AgentEndpoint};
+use crate::api::{
+    next_steer, CompactInput, DeliveryState, PromptAnswers, Resume, SessionEvents, Steering,
+    TurnInput, TurnSink, WirePart,
+};
+use crate::native_store::{self, NativeStore};
+use crate::opencode::host::{delete, get, host, post, steer_inbox_id, AgentEndpoint, Launch};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
+use crate::CompactOutcome;
 use crate::SteerMessage;
 use remote::keep::KeptHandle;
 use system::error::{anyhow, Result};
-
-pub(super) async fn get(endpoint: &AgentEndpoint, path: &str) -> Result<Value> {
-    Ok(endpoint
-        .client
-        .get(format!("{}{path}", endpoint.base_url))
-        .send()
-        .await?
-        .error_for_status()?
-        .json()
-        .await?)
-}
-
-pub(super) async fn post(endpoint: &AgentEndpoint, path: &str, body: &Value) -> Result<()> {
-    endpoint
-        .client
-        .post(format!("{}{path}", endpoint.base_url))
-        .json(body)
-        .send()
-        .await?
-        .error_for_status()?;
-    Ok(())
-}
 
 enum PostSteer {
     Admitted,
@@ -67,19 +49,6 @@ async fn post_steer(endpoint: &AgentEndpoint, path: &str, body: &Value) -> PostS
         }
         Err(error) => PostSteer::Uncertain(error.into()),
     }
-}
-
-async fn delete(endpoint: &AgentEndpoint, path: &str) -> Result<bool> {
-    let response = endpoint
-        .client
-        .delete(format!("{}{path}", endpoint.base_url))
-        .send()
-        .await?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(false);
-    }
-    response.error_for_status()?;
-    Ok(true)
 }
 
 fn opencode_variant(level: Option<&str>) -> Option<&str> {
@@ -147,7 +116,7 @@ async fn ensure_runtime(
     result
 }
 
-pub(super) async fn run_turn(
+async fn start_turn(
     ctx: &mut Ctx<'_>,
     store: NativeStore,
     binary: crate::opencode::host::ResolvedBinary,
@@ -255,7 +224,7 @@ struct Checkpoint {
     retry: Option<Value>,
 }
 
-pub(super) async fn resume_turn(ctx: &mut Ctx<'_>, resume: Resume) -> Result<()> {
+async fn resume_turn(ctx: &mut Ctx<'_>, resume: Resume) -> Result<()> {
     let (endpoint, keeper) = host()
         .server_for(&ctx.session_id)
         .await
@@ -741,4 +710,122 @@ impl Turn<'_> {
             .contains_key(self.native_id);
         Ok(!running && !self.queued().await?)
     }
+}
+
+pub(super) struct Ctx<'a> {
+    pub(super) input: TurnInput,
+    pub(super) sink: &'a mut dyn TurnSink,
+    pub(super) steering: Option<Steering>,
+}
+
+impl std::ops::Deref for Ctx<'_> {
+    type Target = TurnInput;
+
+    fn deref(&self) -> &TurnInput {
+        &self.input
+    }
+}
+
+impl std::ops::DerefMut for Ctx<'_> {
+    fn deref_mut(&mut self) -> &mut TurnInput {
+        &mut self.input
+    }
+}
+
+impl Ctx<'_> {
+    fn launch(&self) -> Launch {
+        Launch {
+            project_id: self.input.project_id.clone(),
+            events: self.input.events.clone(),
+            tools: self.input.tools.clone(),
+            permission_mode: self.input.permission_mode,
+        }
+    }
+
+    fn checkpoint(
+        &mut self,
+        keeper: &remote::keep::KeptHandle,
+        state: &impl serde::Serialize,
+    ) -> Result<()> {
+        let state = serde_json::to_value(state)?;
+        self.sink.checkpoint(keeper, keeper.start(), &state)
+    }
+
+    fn persist_native_session_id(&mut self, id: &str) -> Result<()> {
+        self.sink.persist_native_session(id)?;
+        self.input.native_session_id = Some(id.to_string());
+        Ok(())
+    }
+}
+
+pub(super) async fn run_turn(ctx: &mut Ctx<'_>) -> Result<()> {
+    let _in_use = crate::managed::OPENCODE_IN_USE.read().await;
+    host().release_resume(&ctx.session_id).await;
+    if let Some(resume) = ctx.resume.take() {
+        return resume_turn(ctx, resume).await;
+    }
+    ctx.sink.resolve_stale_prompts()?;
+
+    let native_session = match ctx.native_session_id.clone() {
+        Some(id) => tokio::task::spawn_blocking(move || native_store::opencode_session(&id))
+            .await
+            .map_err(|error| anyhow!("OpenCode session lookup failed: {error}"))??,
+        None => None,
+    };
+    let store = native_session
+        .as_ref()
+        .map(|session| session.store)
+        .unwrap_or(NativeStore::Isolated);
+    if ctx.native_session_id.is_some() && native_session.is_none() {
+        if let Some(recovery) = ctx.sink.recovery_context("OpenCode")? {
+            ctx.text = format!("{recovery}\n\n{}", ctx.text);
+        }
+        ctx.native_session_id = None;
+    }
+
+    let binary = crate::opencode::host::resolve_binary().await?;
+    let database = match native_session {
+        Some(session) => session.path,
+        None => native_store::prepare_opencode(store)?,
+    };
+    start_turn(ctx, store, binary, database).await
+}
+
+pub(super) async fn compact(
+    input: CompactInput,
+    events: Arc<dyn SessionEvents>,
+) -> Result<CompactOutcome> {
+    let Some(native_id) = input.native_session_id.as_deref() else {
+        return Ok(CompactOutcome::Fallback);
+    };
+    let launch = Launch {
+        project_id: input.project_id.clone(),
+        events,
+        tools: input.tools.clone(),
+        permission_mode: input.permission_mode,
+    };
+    host()
+        .compact(
+            &launch,
+            &input.session_id,
+            native_id,
+            input.model.as_deref(),
+        )
+        .await?;
+    Ok(CompactOutcome::Native)
+}
+
+pub(super) async fn compact_ready(
+    session_id: &str,
+    model: Option<&str>,
+    native_session_id: Option<&str>,
+) -> Result<()> {
+    if model.is_none_or(|model| model.trim().is_empty())
+        && (native_session_id.is_none() || host().resident_model(session_id).await.is_none())
+    {
+        return Err(anyhow!(
+            "Select an OpenCode model before compacting this chat"
+        ));
+    }
+    Ok(())
 }

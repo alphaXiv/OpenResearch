@@ -2,9 +2,8 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::turn::get;
 use crate::local_models::is_loopback_url;
-use crate::opencode::host::AgentEndpoint;
+use crate::opencode::host::{get, AgentEndpoint};
 use system::error::anyhow;
 
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(30);
