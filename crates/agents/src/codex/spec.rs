@@ -1,12 +1,32 @@
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::{bin_version, parse_version, resolve_symlinks};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
+
+pub(super) static SPEC: AgentSpec = AgentSpec {
+    id: Cow::Borrowed("codex"),
+    name: Cow::Borrowed("OpenAI Codex"),
+    caps: AgentCaps {
+        steering: true,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: true,
+        forks_at_message: false,
+        requires_model: false,
+        fresh_branches: false,
+    },
+};
+
+pub(super) const CODEX_REASONING_LEVELS: [&str; 4] = ["low", "medium", "high", "xhigh"];
+
+pub(super) const SESSION_SKILLS_DIR: &str = ".agents/skills";
 
 #[derive(Deserialize)]
 pub(super) struct CodexConfig {

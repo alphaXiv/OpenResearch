@@ -8,7 +8,7 @@ use crate::native_store::{self, NativeStore};
 use crate::{OneShot, OneShotQuality, OneShotReply, OneShotUsage};
 use system::error::{anyhow, Result};
 
-pub(super) async fn codex_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
+pub(in crate::codex) async fn codex_one_shot(bin: &Path, request: OneShot<'_>) -> Result<String> {
     codex_exec_one_shot(bin, request, false)
         .await
         .map(|reply| reply.text)
@@ -35,7 +35,7 @@ const NO_TOOLS: &[&str] = &[
 
 const WORDS_ONLY: &[&str] = &["agent_message", "reasoning", "error"];
 
-pub(super) async fn codex_exec_one_shot(
+pub(in crate::codex) async fn codex_exec_one_shot(
     bin: &Path,
     request: OneShot<'_>,
     tool_free: bool,

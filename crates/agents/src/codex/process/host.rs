@@ -10,8 +10,9 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
+use super::accounting::{capture_reroute, unowned_usage};
 use crate::api::{SessionEvents, UsageEvent};
-use crate::codex::{find_codex, find_codex_required};
+use crate::codex::spec::{find_codex, find_codex_required};
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::{self, NativeStore};
 use crate::SetupFailure;
@@ -739,11 +740,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                     }
                 }
                 if method == "model/rerouted" {
-                    crate::codex::capture_reroute(
-                        client.events.as_ref(),
-                        &client.turn_models,
-                        &params,
-                    );
+                    capture_reroute(client.events.as_ref(), &client.turn_models, &params);
                 }
                 let turn = client.turn.lock().unwrap();
                 static EVENT_LOG: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
@@ -793,7 +790,7 @@ async fn read_loop_at(client: Arc<CodexClient>, stdout: KeptStdout, resume_at: O
                         .iter()
                         .chain(std::iter::once(&(offset, method, params)))
                         .filter_map(|(_, method, params)| {
-                            crate::codex::unowned_usage(
+                            unowned_usage(
                                 client.events.as_ref(),
                                 &client.turn_models,
                                 method,

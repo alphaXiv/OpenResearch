@@ -2,9 +2,10 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::events::{
-    append_delta_into, event_turn_mismatch, item_parts, part_text_is_empty, streamed_text_kind,
-    tool_part,
+use super::events::event_turn_mismatch;
+use super::parts::{
+    append_delta_into, item_parts, namespaced_part_id, part_text_is_empty, streamed_text_kind,
+    subagent_thread_ids, tool_part,
 };
 use crate::api::{find_part_mut, upsert_preserving_children, WirePart};
 use crate::kit::Turn;
@@ -102,10 +103,6 @@ fn apply_sub_notification(
         _ => {}
     }
     discovered
-}
-
-pub(super) fn namespaced_part_id(thread_id: &str, item_id: &str) -> String {
-    format!("{thread_id}:{item_id}")
 }
 
 pub(super) fn register_sub_threads_from(
@@ -248,68 +245,4 @@ pub(super) fn settle_running_subagents(parts: &mut [WirePart]) {
         }
         settle_running_subagents(&mut part.children);
     }
-}
-
-pub(super) fn subagent_thread_ids(item: &Value) -> Vec<String> {
-    if let Some(arr) = item.get("receiverThreadIds").and_then(Value::as_array) {
-        return arr
-            .iter()
-            .filter_map(Value::as_str)
-            .map(str::to_string)
-            .collect();
-    }
-    item.get("agentThreadId")
-        .and_then(Value::as_str)
-        .map(|t| vec![t.to_string()])
-        .unwrap_or_default()
-}
-
-pub(super) fn subagent_spawn_part(id: &str, item: &Value, completed: bool) -> WirePart {
-    let status = item.get("status").and_then(Value::as_str);
-    let failed = status == Some("failed");
-    let running = status == Some("inProgress")
-        || (!completed && status.is_none() && item.get("kind").is_none());
-    let wire_status = if running {
-        "running"
-    } else if failed {
-        "error"
-    } else {
-        "completed"
-    };
-    let mut input = serde_json::Map::new();
-    input.insert(
-        "agentThreadIds".into(),
-        serde_json::json!(subagent_thread_ids(item)),
-    );
-    for key in ["tool", "prompt", "kind"] {
-        if let Some(v) = item.get(key) {
-            input.insert(key.into(), v.clone());
-        }
-    }
-    let nickname = item
-        .get("receiverAgents")
-        .and_then(Value::as_array)
-        .and_then(|agents| agents.first())
-        .and_then(|agent| {
-            agent
-                .get("agentNickname")
-                .or_else(|| agent.get("agentRole"))
-                .and_then(Value::as_str)
-        })
-        .or_else(|| {
-            item.get("agentPath")
-                .and_then(Value::as_str)
-                .and_then(|path| path.rsplit('/').next())
-                .filter(|name| !name.is_empty() && *name != "root")
-        });
-    if let Some(nickname) = nickname {
-        input.insert("nickname".into(), nickname.into());
-    }
-    tool_part(
-        id.to_string(),
-        "subagent",
-        wire_status,
-        Some(Value::Object(input)),
-        None,
-    )
 }

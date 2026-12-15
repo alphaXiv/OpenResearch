@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::config::{
+use super::spec::{
     codex_candidates, codex_default_model, find_codex, find_codex_working, parse_configured_effort,
-    parse_custom_provider, CodexConfig, MIN_APP_SERVER_VERSION,
+    parse_custom_provider, CodexConfig, MIN_APP_SERVER_VERSION, SPEC,
 };
 use crate::detect::{
     jwt_payload, nonempty_str, parse_version, read_json, title_case, HarnessInfo, ModelInfo,
@@ -18,7 +18,6 @@ use crate::options::OptionChoice;
 use crate::usage::{
     remaining_percent, PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot, Unanswered,
 };
-use crate::Harness;
 use system::error::{anyhow, Result};
 
 pub(super) async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<Value> {
@@ -176,7 +175,7 @@ pub enum AccountError {
 /// signed in to it when there is one, since two processes refreshing the same
 /// single-use ChatGPT token can sign the user out; else of a throwaway one.
 async fn account_request(
-    codex: &crate::codex::host::CodexHost,
+    codex: &super::process::host::CodexHost,
     profile: Option<&str>,
     bin: &Path,
     home: Option<&Path>,
@@ -222,7 +221,7 @@ fn rpc_error(code: Option<i64>, message: &str) -> AccountError {
 }
 
 pub async fn read_plan(
-    codex: &crate::codex::host::CodexHost,
+    codex: &super::process::host::CodexHost,
     profile: Option<&str>,
     bin: &Path,
     home: Option<&Path>,
@@ -251,7 +250,7 @@ pub enum ResetOutcome {
 }
 
 pub async fn consume_reset(
-    codex: &crate::codex::host::CodexHost,
+    codex: &super::process::host::CodexHost,
     profile: Option<&str>,
     bin: &Path,
     home: Option<&Path>,
@@ -574,102 +573,188 @@ pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>
         .is_some()
 }
 
-impl super::Codex {
-    pub(super) async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
-        let mut info = HarnessInfo::new(self.id(), self.name());
-        let home = native_store::codex_home(NativeStore::Legacy);
-        let config_path = home.join("config.toml");
-        let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {
-            Ok(raw) => {
-                let bad = toml::from_str::<CodexConfig>(&raw).is_err();
-                (Some(raw), bad)
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, false),
-            Err(_) => (None, true),
-        };
-        let custom_provider = config_raw.as_deref().and_then(parse_custom_provider);
+pub(super) async fn detect(snapshot: bool) -> Option<HarnessInfo> {
+    let mut info = HarnessInfo::new(&*SPEC.id, &*SPEC.name);
+    let home = native_store::codex_home(NativeStore::Legacy);
+    let config_path = home.join("config.toml");
+    let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {
+        Ok(raw) => {
+            let bad = toml::from_str::<CodexConfig>(&raw).is_err();
+            (Some(raw), bad)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, false),
+        Err(_) => (None, true),
+    };
+    let custom_provider = config_raw.as_deref().and_then(parse_custom_provider);
 
-        if let Some(provider) = custom_provider.as_ref() {
-            info.auth_method = provider.env_key.as_ref().map(|_| "apiKey");
-            info.auth_provider = Some(provider.id.clone());
-            if provider.is_ready() {
-                info.authenticated = true;
-            } else if let Some(key) = provider.env_key.as_deref() {
-                info.agent_note = Some(format!(
-                    "Set `{key}` for the configured Codex model provider."
-                ));
-            }
-        } else {
-            if !config_unreadable {
-                info.auth_provider = Some("openai".to_string());
-            }
-            read_auth(&home, &mut info);
+    if let Some(provider) = custom_provider.as_ref() {
+        info.auth_method = provider.env_key.as_ref().map(|_| "apiKey");
+        info.auth_provider = Some(provider.id.clone());
+        if provider.is_ready() {
+            info.authenticated = true;
+        } else if let Some(key) = provider.env_key.as_deref() {
+            info.agent_note = Some(format!(
+                "Set `{key}` for the configured Codex model provider."
+            ));
         }
-
-        let want_catalog = !snapshot
-            && info.authenticated
-            && custom_provider
-                .as_ref()
-                .is_none_or(|provider| provider.has_model_catalog);
-        let mut catalog = None;
-        if snapshot {
-            crate::detect::record_selected(
-                &mut info,
-                true,
-                "codex",
-                find_codex,
-                find_codex_working(),
-            )
-            .await;
-        } else {
-            let (selected, probed) = crate::detect::select_and_speculate(
-                "codex",
-                codex_candidates(),
-                None,
-                move |bin| async move {
-                    if want_catalog {
-                        codex_model_list(&bin, None).await
-                    } else {
-                        None
-                    }
-                },
-            )
-            .await;
-            if let Some((bin, probe)) = selected {
-                info.record_bin(&bin, probe);
-            }
-            catalog = probed.flatten();
+    } else {
+        if !config_unreadable {
+            info.auth_provider = Some("openai".to_string());
         }
-
-        if info.installed && !info.install_broken {
-            info.auth_state = if info.authenticated {
-                crate::HarnessAuthState::Ready
-            } else if custom_provider.is_none()
-                && home.join("auth.json").exists()
-                && read_json(home.join("auth.json")).is_none()
-            {
-                crate::HarnessAuthState::Unknown
-            } else {
-                crate::HarnessAuthState::NeedsLogin
-            };
-        }
-        info.agent_ready = info.ready();
-        if info.agent_ready {
-            apply_codex_catalog(
-                &mut info,
-                config_raw.as_deref(),
-                catalog.as_ref(),
-                want_catalog,
-                snapshot,
-            );
-        } else if info.install_broken {
-            info.agent_note = Some(info.broken_note("Reinstall it"));
-        } else if info.agent_note.is_some() {
-        } else if info.installed {
-            info.agent_note = Some("Sign in with `codex login` to chat with it here.".to_string());
-        } else {
-            info.agent_note = Some("Install Codex, then sign in with `codex login`.".to_string());
-        }
-        Some(info)
+        read_auth(&home, &mut info);
     }
+
+    let want_catalog = !snapshot
+        && info.authenticated
+        && custom_provider
+            .as_ref()
+            .is_none_or(|provider| provider.has_model_catalog);
+    let mut catalog = None;
+    if snapshot {
+        crate::detect::record_selected(&mut info, true, "codex", find_codex, find_codex_working())
+            .await;
+    } else {
+        let (selected, probed) = crate::detect::select_and_speculate(
+            "codex",
+            codex_candidates(),
+            None,
+            move |bin| async move {
+                if want_catalog {
+                    codex_model_list(&bin, None).await
+                } else {
+                    None
+                }
+            },
+        )
+        .await;
+        if let Some((bin, probe)) = selected {
+            info.record_bin(&bin, probe);
+        }
+        catalog = probed.flatten();
+    }
+
+    if info.installed && !info.install_broken {
+        info.auth_state = if info.authenticated {
+            crate::HarnessAuthState::Ready
+        } else if custom_provider.is_none()
+            && home.join("auth.json").exists()
+            && read_json(home.join("auth.json")).is_none()
+        {
+            crate::HarnessAuthState::Unknown
+        } else {
+            crate::HarnessAuthState::NeedsLogin
+        };
+    }
+    info.agent_ready = info.ready();
+    if info.agent_ready {
+        apply_codex_catalog(
+            &mut info,
+            config_raw.as_deref(),
+            catalog.as_ref(),
+            want_catalog,
+            snapshot,
+        );
+    } else if info.install_broken {
+        info.agent_note = Some(info.broken_note("Reinstall it"));
+    } else if info.agent_note.is_some() {
+    } else if info.installed {
+        info.agent_note = Some("Sign in with `codex login` to chat with it here.".to_string());
+    } else {
+        info.agent_note = Some("Install Codex, then sign in with `codex login`.".to_string());
+    }
+    Some(info)
+}
+
+pub(super) fn plugin_skills_dirs() -> Vec<(String, PathBuf)> {
+    type Inventory = (std::time::Instant, PathBuf, Vec<(String, PathBuf)>);
+    static CACHE: std::sync::Mutex<Option<Inventory>> = std::sync::Mutex::new(None);
+    let home = native_store::codex_home(NativeStore::Legacy);
+    let mut cache = CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((at, cached_home, dirs)) = &*cache {
+        if *cached_home == home && at.elapsed() < Duration::from_secs(60) {
+            return dirs.clone();
+        }
+    }
+    let worker_home = home.clone();
+    let dirs = std::thread::spawn(move || {
+        let bin = find_codex()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        runtime.block_on(async {
+            let mut cmd = system::process::tokio_command(bin);
+            cmd.args(["plugin", "list", "--json"])
+                .env("CODEX_HOME", &worker_home)
+                .current_dir(std::env::temp_dir())
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true);
+            let output = tokio::time::timeout(Duration::from_secs(5), cmd.output())
+                .await
+                .ok()?
+                .ok()?;
+            if !output.status.success() {
+                return None;
+            }
+            let inventory = serde_json::from_slice::<Value>(&output.stdout).ok()?;
+            Some(installed_plugin_skills_dirs(&worker_home, &inventory))
+        })
+    })
+    .join()
+    .ok()
+    .flatten()
+    .unwrap_or_default();
+    *cache = Some((std::time::Instant::now(), home, dirs.clone()));
+    dirs
+}
+
+fn installed_plugin_skills_dirs(home: &Path, inventory: &Value) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let Some(plugins) = inventory.get("installed").and_then(Value::as_array) else {
+        return out;
+    };
+    for plugin in plugins {
+        if plugin.get("enabled").and_then(Value::as_bool) != Some(true) {
+            continue;
+        }
+        let parts: Option<Vec<_>> = ["marketplaceName", "name", "version"]
+            .iter()
+            .map(|key| plugin.get(key)?.as_str())
+            .collect();
+        let Some(parts) = parts else { continue };
+        if parts.iter().any(|part| {
+            part.is_empty() || *part == "." || *part == ".." || part.contains(['/', '\\'])
+        }) {
+            continue;
+        }
+        let root = parts
+            .iter()
+            .fold(home.join("plugins/cache"), |path, part| path.join(part));
+        let Ok(root) = root.canonicalize() else {
+            continue;
+        };
+        let manifest = read_json(root.join(".codex-plugin/plugin.json"))
+            .or_else(|| read_json(root.join(".claude-plugin/plugin.json")));
+        let Some(manifest) = manifest else { continue };
+        let paths: Vec<&str> = match manifest.get("skills") {
+            Some(Value::String(path)) => vec![path],
+            Some(Value::Array(paths)) => paths.iter().filter_map(Value::as_str).collect(),
+            None => vec!["skills"],
+            _ => continue,
+        };
+        for path in paths {
+            let Ok(dir) = root.join(path).canonicalize() else {
+                continue;
+            };
+            if dir.starts_with(&root) && dir.is_dir() {
+                out.push((parts[1].to_string(), dir));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
 }

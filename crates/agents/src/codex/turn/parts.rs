@@ -1,179 +1,7 @@
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::state::TurnEnd;
-use super::subagents::{namespaced_part_id, subagent_spawn_part};
-use super::usage::{codex_native_usage, codex_used_tokens, used_up_until};
-use crate::api::{
-    upsert_preserving_children, ContextUsage, MessagePhase, WirePart, WirePrompt,
-    WireQuestionOption, WireToolState,
-};
-use crate::codex::host::CodexClient;
-use crate::kit::Turn;
-
-pub(super) fn apply_notification(
-    ctx: &mut Turn<'_>,
-    method: &str,
-    params: &Value,
-) -> Option<TurnEnd> {
-    if method != "error" {
-        ctx.clear_retry_status();
-    }
-    match method {
-        "account/rateLimits/updated" => {
-            if let Some(reset_at) = used_up_until(&params["rateLimits"]) {
-                ctx.sink.usage_resets().account = Some(reset_at);
-            }
-            ctx.sink.plan_limits_changed();
-        }
-        "thread/tokenUsage/updated" => {
-            if let Some(last) = params.pointer("/tokenUsage/last") {
-                if let Some(used_tokens) =
-                    codex_native_usage(last).total().filter(|total| *total > 0)
-                {
-                    ctx.report_usage(ContextUsage {
-                        used_tokens,
-                        context_window: params
-                            .pointer("/tokenUsage/modelContextWindow")
-                            .and_then(Value::as_u64),
-                        ..Default::default()
-                    });
-                }
-            }
-        }
-        "item/started" | "item/completed" => {
-            if let Some(item) = params.get("item") {
-                apply_item(ctx, item, method == "item/completed");
-            }
-        }
-        "item/agentMessage/delta" => {
-            append_delta(ctx, params, |id| WirePart::text(id, ""));
-        }
-        "item/reasoning/summaryTextDelta" | "item/reasoning/textDelta" => {
-            append_delta(ctx, params, |id| WirePart::reasoning(id, ""));
-        }
-        "item/plan/delta" => {
-            let plan_delta = |id: String| WirePart::text(id, "");
-            if let Some(item_id) = params.get("itemId").and_then(Value::as_str) {
-                let part_id = plan_part_id(item_id);
-                if !part_exists(ctx, &part_id) {
-                    ctx.upsert_part(plan_delta(part_id.clone()));
-                }
-                if let Some(delta) = params.get("delta").and_then(Value::as_str) {
-                    ctx.append_part_text(&part_id, delta);
-                }
-            }
-        }
-        "item/commandExecution/outputDelta" => {
-            let (Some(item_id), Some(delta)) = (
-                params.get("itemId").and_then(Value::as_str),
-                params.get("delta").and_then(Value::as_str),
-            ) else {
-                return None;
-            };
-            if !part_exists(ctx, item_id) {
-                ctx.upsert_part(tool_part(
-                    item_id.to_string(),
-                    "bash",
-                    "running",
-                    Some(serde_json::json!({ "command": "" })),
-                    None,
-                ));
-            }
-            if let Some(part) = ctx.parts().iter_mut().find(|p| p.id == item_id) {
-                if let Some(state) = part.state.as_mut() {
-                    let output = state.output.get_or_insert_with(String::new);
-                    output.push_str(delta);
-                }
-            }
-        }
-        "error" => {
-            let will_retry = params
-                .get("willRetry")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            if will_retry {
-                ctx.show_retry_status("native", "Codex CLI is retrying", 1, None, None);
-            } else {
-                ctx.mark_native_retry_exhausted();
-                ctx.clear_retry_status();
-                let mut message = error_message(params.get("error"));
-                if let Some(info) = params.get("codexErrorInfo").or_else(|| {
-                    params
-                        .get("error")
-                        .and_then(|error| error.get("codexErrorInfo"))
-                }) {
-                    message.push_str(&format!("\n\ncodexErrorInfo: {info}"));
-                }
-                ctx.mark_terminal_failure("codex_terminal", message.clone());
-                ctx.push_error(message);
-            }
-        }
-        // Codex 0.144 emits this before the typed review event; ignoring it avoids duplicate rows.
-        "guardianWarning" => {}
-        "item/autoApprovalReview/started" | "item/autoApprovalReview/completed" => {
-            if let Some(message) = guardian_review_failure(params) {
-                ctx.push_error(message);
-            }
-        }
-        "turn/completed" => {
-            let turn = params.get("turn").unwrap_or(&Value::Null);
-            let usage = turn
-                .get("usage")
-                .filter(|v| !v.is_null())
-                .or_else(|| params.get("usage"));
-            if let Some(used) = codex_used_tokens(usage) {
-                let context_window = turn
-                    .get("model_context_window")
-                    .or_else(|| params.get("model_context_window"))
-                    .and_then(Value::as_u64);
-                ctx.report_usage(ContextUsage {
-                    used_tokens: used,
-                    context_window,
-                    ..Default::default()
-                });
-            }
-            let status = turn.get("status").and_then(Value::as_str).unwrap_or("");
-            if status == "failed" {
-                ctx.mark_native_retry_exhausted();
-                let mut message = error_message(turn.get("error"));
-                if let Some(info) = turn.get("codexErrorInfo").or_else(|| {
-                    turn.get("error")
-                        .and_then(|error| error.get("codexErrorInfo"))
-                }) {
-                    message.push_str(&format!("\n\ncodexErrorInfo: {info}"));
-                }
-                ctx.mark_terminal_failure("codex_terminal", message.clone());
-                return Some(TurnEnd::Failed(message));
-            }
-            if status == "inProgress" {
-                return None;
-            }
-            return Some(TurnEnd::Done {
-                interrupted: status == "interrupted",
-            });
-        }
-        _ => {}
-    }
-    None
-}
-
-fn append_delta(ctx: &mut Turn<'_>, params: &Value, make: impl FnOnce(String) -> WirePart) {
-    let (Some(item_id), Some(delta)) = (
-        params.get("itemId").and_then(Value::as_str),
-        params.get("delta").and_then(Value::as_str),
-    ) else {
-        return;
-    };
-    if !part_exists(ctx, item_id) {
-        ctx.upsert_part(make(item_id.to_string()));
-    }
-    ctx.append_part_text(item_id, delta);
-}
-
-fn part_exists(ctx: &mut Turn<'_>, id: &str) -> bool {
-    ctx.parts().iter().any(|p| p.id == id)
-}
+use crate::api::{MessagePhase, WirePart, WirePrompt, WireQuestionOption, WireToolState};
 
 pub(super) fn tool_part(
     id: String,
@@ -208,109 +36,6 @@ fn tool_status(completed: bool, failed: bool) -> &'static str {
         "error"
     } else {
         "completed"
-    }
-}
-
-fn apply_item(ctx: &mut Turn<'_>, item: &Value, completed: bool) {
-    for part in item_parts(item, completed, ctx.parts()) {
-        if completed
-            && part.kind != "prompt"
-            && streamed_text_kind(item)
-            && part_text_is_empty(&part)
-            && part_exists(ctx, &part.id)
-        {
-            continue;
-        }
-        upsert_preserving_children(ctx.parts(), part);
-    }
-}
-
-pub(super) async fn reconcile_turn_items(
-    ctx: &mut Turn<'_>,
-    client: &CodexClient,
-    thread_id: &str,
-    turn_id: Option<&str>,
-) {
-    let Some(turn_id) = turn_id else { return };
-    let Some(items) = client.read_turn_items(thread_id, turn_id).await else {
-        return;
-    };
-    reconcile_items(ctx.parts(), &items);
-}
-
-pub(super) fn reconcile_items(parts: &mut Vec<WirePart>, items: &[Value]) {
-    let mut claimed: Vec<String> = Vec::new();
-    for item in items {
-        let completed = item.get("status").and_then(Value::as_str) != Some("inProgress");
-        for part in item_parts(item, completed, parts) {
-            let id_exists = parts.iter().any(|prior| prior.id == part.id);
-            if completed
-                && part.kind != "prompt"
-                && streamed_text_kind(item)
-                && part_text_is_empty(&part)
-                && id_exists
-            {
-                continue;
-            }
-            // `thread/read` re-mints ids (`item-N`) for content the live stream
-            // keyed by its Responses id (`msg_…`/`rs_…`), so an unknown id whose
-            // text continues a non-empty same-kind part is that part's item
-            // renamed, not new content (OR-181) — adopt the authoritative text in
-            // place. An empty part carries no evidence of which item it is.
-            if !id_exists && renamable_text_kind(item) {
-                if let Some(question) = part.prompt.as_ref() {
-                    if let Some(previous) = parts.iter().find(|prior| {
-                        !claimed.contains(&prior.id)
-                            && prior.prompt.as_ref().is_some_and(|prompt| {
-                                prompt.native_id.is_none()
-                                    && prompt.question == question.question
-                                    && prompt
-                                        .options
-                                        .iter()
-                                        .map(|option| &option.label)
-                                        .eq(question.options.iter().map(|option| &option.label))
-                            })
-                    }) {
-                        claimed.push(previous.id.clone());
-                        continue;
-                    }
-                }
-                let incoming = part.text.as_deref().unwrap_or("");
-                let renamed = parts.iter().position(|prior| {
-                    let prior_text = prior.text.as_deref().unwrap_or("");
-                    !claimed.contains(&prior.id)
-                        && !prior.id.starts_with("plan-item-")
-                        && prior.kind == part.kind
-                        && !prior_text.is_empty()
-                        && incoming.starts_with(prior_text)
-                });
-                if let Some(i) = renamed {
-                    claimed.push(parts[i].id.clone());
-                    parts[i].text = part.text;
-                    parts[i].phase = part.phase.or(parts[i].phase);
-                    continue;
-                }
-            }
-            upsert_preserving_children(parts, part);
-        }
-    }
-}
-
-fn renamable_text_kind(item: &Value) -> bool {
-    matches!(
-        item.get("type").and_then(Value::as_str),
-        Some("agentMessage") | Some("reasoning")
-    )
-}
-
-pub(super) fn settle_interrupted_parts(parts: &mut [WirePart]) {
-    for part in parts {
-        settle_interrupted_parts(&mut part.children);
-        if let Some(state) = part.state.as_mut() {
-            if state.status == "running" {
-                state.status = "interrupted".into();
-            }
-        }
     }
 }
 
@@ -651,7 +376,7 @@ fn omitted_media_label(label: &str, base64: &str) -> String {
     )
 }
 
-fn plan_part_id(item_id: &str) -> String {
+pub(super) fn plan_part_id(item_id: &str) -> String {
     format!("plan-item-{item_id}")
 }
 
@@ -674,17 +399,6 @@ fn reasoning_text(item: &Value) -> String {
     } else {
         content
     }
-}
-
-pub(super) fn error_message(error: Option<&Value>) -> String {
-    error
-        .and_then(|e| {
-            e.get("message")
-                .and_then(Value::as_str)
-                .map(str::to_string)
-                .or_else(|| e.as_str().map(str::to_string))
-        })
-        .unwrap_or_else(|| "codex reported an error".to_string())
 }
 
 fn command_string(v: &Value) -> String {
@@ -712,59 +426,70 @@ fn command_argv(v: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
-fn guardian_review_failure(params: &Value) -> Option<String> {
-    let review = params.get("review");
-    let status = review
-        .and_then(|value| value.get("status"))
-        .and_then(Value::as_str);
-    if matches!(status, Some("inProgress") | Some("approved")) {
-        return None;
+pub(super) fn namespaced_part_id(thread_id: &str, item_id: &str) -> String {
+    format!("{thread_id}:{item_id}")
+}
+
+pub(super) fn subagent_thread_ids(item: &Value) -> Vec<String> {
+    if let Some(arr) = item.get("receiverThreadIds").and_then(Value::as_array) {
+        return arr
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_string)
+            .collect();
     }
-    if let Some(rationale) = review
-        .and_then(|value| value.get("rationale"))
+    item.get("agentThreadId")
         .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-    {
-        return Some(rationale.to_string());
-    }
-    Some(
-        match status {
-            Some("denied") => "Automatic approval review denied.",
-            Some("timedOut") => "Automatic approval review timed out.",
-            Some("aborted") => "Automatic approval review aborted.",
-            _ => "Automatic approval review failed.",
-        }
-        .to_string(),
-    )
+        .map(|t| vec![t.to_string()])
+        .unwrap_or_default()
 }
 
-pub(super) fn event_turn_mismatch(expected: Option<&str>, params: &Value) -> bool {
-    let Some(expected) = expected else {
-        return false;
+pub(super) fn subagent_spawn_part(id: &str, item: &Value, completed: bool) -> WirePart {
+    let status = item.get("status").and_then(Value::as_str);
+    let failed = status == Some("failed");
+    let running = status == Some("inProgress")
+        || (!completed && status.is_none() && item.get("kind").is_none());
+    let wire_status = if running {
+        "running"
+    } else if failed {
+        "error"
+    } else {
+        "completed"
     };
-    event_turn_id(params).is_some_and(|t| t != expected)
-}
-
-pub(super) fn event_turn_id(params: &Value) -> Option<&str> {
-    params.get("turnId").and_then(Value::as_str).or_else(|| {
-        params
-            .get("turn")
-            .and_then(|t| t.get("id"))
-            .and_then(Value::as_str)
-    })
-}
-
-pub(super) fn json_key(id: &Value) -> String {
-    id.as_str()
-        .map(str::to_string)
-        .unwrap_or_else(|| id.to_string())
-}
-
-pub(super) fn has_error_part(ctx: &mut Turn<'_>, message: &str) -> bool {
-    ctx.parts().iter().any(|p| {
-        p.state
-            .as_ref()
-            .is_some_and(|s| s.status == "error" && s.error.as_deref() == Some(message))
-    })
+    let mut input = serde_json::Map::new();
+    input.insert(
+        "agentThreadIds".into(),
+        serde_json::json!(subagent_thread_ids(item)),
+    );
+    for key in ["tool", "prompt", "kind"] {
+        if let Some(v) = item.get(key) {
+            input.insert(key.into(), v.clone());
+        }
+    }
+    let nickname = item
+        .get("receiverAgents")
+        .and_then(Value::as_array)
+        .and_then(|agents| agents.first())
+        .and_then(|agent| {
+            agent
+                .get("agentNickname")
+                .or_else(|| agent.get("agentRole"))
+                .and_then(Value::as_str)
+        })
+        .or_else(|| {
+            item.get("agentPath")
+                .and_then(Value::as_str)
+                .and_then(|path| path.rsplit('/').next())
+                .filter(|name| !name.is_empty() && *name != "root")
+        });
+    if let Some(nickname) = nickname {
+        input.insert("nickname".into(), nickname.into());
+    }
+    tool_part(
+        id.to_string(),
+        "subagent",
+        wire_status,
+        Some(Value::Object(input)),
+        None,
+    )
 }

@@ -1,7 +1,8 @@
 use serde_json::Value;
 
 use super::events::json_key;
-use crate::api::{PromptAnswer, WirePart, WirePrompt, WireQuestionOption};
+use crate::api::{PromptAnswer, SessionRef, WirePart, WirePrompt, WireQuestionOption};
+use crate::codex::process::host::host;
 use crate::kit::Turn;
 use crate::should_synthesize_plan;
 use system::error::{anyhow, Result};
@@ -125,7 +126,7 @@ pub(super) fn user_input_card(
     Some((part_id.clone(), WirePart::prompt(part_id, prompt)))
 }
 
-pub(super) fn user_input_reply(prompt: &WirePrompt, answer: &PromptAnswer) -> Result<Value> {
+fn user_input_reply(prompt: &WirePrompt, answer: &PromptAnswer) -> Result<Value> {
     if !answer.approve {
         return Ok(serde_json::json!({ "answers": {} }));
     }
@@ -210,4 +211,33 @@ pub(super) fn resolve_card(ctx: &mut Turn<'_>, part_id: &str) {
             prompt.resolved = true;
         }
     }
+}
+
+pub(in crate::codex) async fn reply_to_prompt(
+    session: &SessionRef,
+    prompt: &WirePrompt,
+    answer: &PromptAnswer,
+) -> Result<()> {
+    if !session.events.is_busy().await {
+        session.events.resolve_zombie_prompt(&answer.prompt_id);
+        return Err(anyhow!(
+            "this turn is no longer running — its prompt can't be answered"
+        ));
+    }
+    let native = prompt
+        .native_id
+        .as_deref()
+        .ok_or_else(|| anyhow!("codex prompt has no reply id"))?;
+    let rpc_id: Value =
+        serde_json::from_str(native).map_err(|_| anyhow!("codex prompt reply id is invalid"))?;
+    let client = host()
+        .client_for(&session.session_id)
+        .await
+        .ok_or_else(|| anyhow!("Codex app-server is not running — cannot deliver the reply"))?;
+    let reply = if prompt.kind == "permission" {
+        client.approval_reply(&rpc_id, answer.approve)
+    } else {
+        user_input_reply(prompt, answer)?
+    };
+    client.respond(&rpc_id, reply).await
 }
