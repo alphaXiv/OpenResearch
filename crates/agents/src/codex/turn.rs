@@ -8,12 +8,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::process::Command;
 
-use super::cards::{
-    approval_card, has_error_part, json_key, plan_card, request_part_id, resolve_card,
-    user_input_card,
+use super::account::has_chatgpt_oauth;
+use super::cards::{approval_card, plan_card, request_part_id, resolve_card, user_input_card};
+use super::events::{
+    apply_notification, event_turn_id, event_turn_mismatch, has_error_part, json_key,
+    reconcile_turn_items,
 };
-use super::config::find_codex;
-use super::events::{apply_notification, reconcile_turn_items};
 use super::subagents::{
     classify_event_thread, register_sub_threads_from, route_sub_event, settle_running_subagents,
     EventScope, SubThread,
@@ -25,33 +25,11 @@ use crate::api::{
     Steering, TurnInput, TurnSink, WirePart,
 };
 use crate::codex::host::{host, CodexClient, JsonRpcError, ServerReqKind, TurnEvent};
-use crate::detect::{bin_version, jwt_payload, parse_version, read_json};
 use crate::native_store::{self, NativeStore};
 use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
 use crate::{Harness, Waited, ORX_MAX_ATTEMPTS, TURN_WATCHDOG};
 use remote::keep::KeptHandle;
 use system::error::{anyhow, Result};
-
-pub(super) const MIN_APP_SERVER_VERSION: (u64, u64, u64) = (0, 144, 0);
-
-pub(super) async fn app_server_supported() -> bool {
-    static SUPPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if SUPPORTED.load(std::sync::atomic::Ordering::Relaxed) {
-        return true;
-    }
-    let supported = match find_codex() {
-        Some(bin) => bin_version(&bin)
-            .await
-            .as_deref()
-            .and_then(parse_version)
-            .is_some_and(|v| v >= MIN_APP_SERVER_VERSION),
-        None => false,
-    };
-    if supported {
-        SUPPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    supported
-}
 
 fn codex_policies(
     mode: Option<PermissionMode>,
@@ -403,30 +381,6 @@ async fn ensure_codex_pre_accept(
 
 pub(super) async fn codex_playbook(events: &dyn SessionEvents) -> Result<(PathBuf, String)> {
     events.playbook(Codex.session_skills_dir()).await
-}
-
-pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>) -> bool {
-    let home = match profile {
-        Some(id) => match crate::profiles::home(id, "codex") {
-            Ok(home) => home,
-            Err(_) => return false,
-        },
-        None => native_store::codex_home(native_store),
-    };
-    let Some(auth) = read_json(home.join("auth.json")) else {
-        return false;
-    };
-    if matches!(
-        auth.get("auth_mode").and_then(Value::as_str),
-        Some("apikey" | "api_key")
-    ) {
-        return false;
-    }
-    auth.get("tokens")
-        .and_then(|t| t.get("id_token"))
-        .and_then(Value::as_str)
-        .and_then(jwt_payload)
-        .is_some()
 }
 
 const UNRENDERED_SKILLS: &[&str] = &["visualize:visualize"];
@@ -1035,22 +989,6 @@ async fn settle_request(client: &CodexClient, id: &Value, kind: ServerReqKind) {
     }
 }
 
-pub(super) fn event_turn_mismatch(expected: Option<&str>, params: &Value) -> bool {
-    let Some(expected) = expected else {
-        return false;
-    };
-    event_turn_id(params).is_some_and(|t| t != expected)
-}
-
-pub(super) fn event_turn_id(params: &Value) -> Option<&str> {
-    params.get("turnId").and_then(Value::as_str).or_else(|| {
-        params
-            .get("turn")
-            .and_then(|t| t.get("id"))
-            .and_then(Value::as_str)
-    })
-}
-
 fn retry_after(error: &JsonRpcError) -> Option<Duration> {
     let data = error.data.as_ref()?;
     data.get("retryAfterMs")
@@ -1324,4 +1262,28 @@ pub(super) async fn codex_native_session(
     })
     .await
     .map_err(|error| anyhow!("codex rollout lookup failed: {error}"))?
+}
+
+pub(super) const COMPACT_TURN_TIMEOUT: Duration = Duration::from_secs(300);
+
+pub(super) async fn resume_for_compaction(
+    client: &CodexClient,
+    thread_id: &str,
+    path: &Path,
+    mut setup: Value,
+) -> Result<()> {
+    if client.resumed_thread().as_deref() == Some(thread_id) {
+        return Ok(());
+    }
+    setup["threadId"] = Value::String(thread_id.to_string());
+    setup["path"] = Value::String(path.to_string_lossy().into_owned());
+    let resumed = client.request("thread/resume", setup).await?;
+    if resumed.pointer("/thread/id").and_then(Value::as_str) != Some(thread_id) {
+        return Err(anyhow!(
+            "Codex resumed a different thread — cannot compact this chat"
+        ));
+    }
+    client.set_thread_model(resumed.get("model").and_then(Value::as_str));
+    client.set_resumed_thread(thread_id);
+    Ok(())
 }

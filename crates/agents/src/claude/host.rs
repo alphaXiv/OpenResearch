@@ -9,11 +9,11 @@ use serde_json::{json, Value};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::{mpsc, oneshot, Mutex, Notify};
 
-use crate::api::{BackgroundTasks, HeldReply, OrxTools, SessionEvents, SteerMessage};
-use crate::claude::{
+use super::config::{
     chat_settings, check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
     write_mcp_config, FullAccess, CLAUDE_ENTRYPOINT,
 };
+use crate::api::{BackgroundTasks, HeldReply, OrxTools, SessionEvents, SteerMessage};
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::NativeStore;
 use crate::{HarnessAuthState, PermissionMode, SetupFailure};

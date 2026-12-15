@@ -4,10 +4,16 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::turn::post;
-use crate::detect::{HarnessAuthState, HarnessInfo, ModelInfo};
+use super::config::{
+    found_providers, local_providers, opencode_providers, provider_enabled, snapshot_config,
+};
+use super::OpenCode;
+use crate::api::DetectInput;
+use crate::detect::{BinProbe, HarnessAuthState, HarnessInfo, ModelInfo};
 use crate::native_store::{self, NativeStore};
-use crate::opencode::host::AgentEndpoint;
+use crate::opencode::host::find_opencode;
+use crate::opencode::host::{post, AgentEndpoint};
+use crate::Harness;
 use system::error::{anyhow, Result};
 
 fn reconnect_command(path: &Path) -> String {
@@ -55,7 +61,7 @@ pub(super) async fn detect(
     mut info: HarnessInfo,
     offer_free_models: fn() -> bool,
 ) -> HarnessInfo {
-    let (config, unresolved) = super::snapshot_config();
+    let (config, unresolved) = snapshot_config();
     let refreshed = crate::local_models::refresh_alias_models(&binary).await;
     let records = crate::local_models::providers().unwrap_or_default();
     let catalog = tokio::spawn(async move {
@@ -91,7 +97,7 @@ pub(super) async fn detect(
                 .filter_map(|integration| integration["id"].as_str())
                 .collect();
             let free = offer_free_models();
-            let local_configured: HashSet<&str> = super::local_providers(&config)
+            let local_configured: HashSet<&str> = local_providers(&config)
                 .into_iter()
                 .map(|(id, _)| id)
                 .collect();
@@ -198,7 +204,7 @@ pub(super) async fn detect(
         .models
         .iter()
         .map(|model| super::config::model_provider(&model.id));
-    info.found_providers = super::found_providers(catalog, integrations);
+    info.found_providers = found_providers(catalog, integrations);
     if let Err(error) = refreshed {
         info.agent_note = Some(format!("Could not refresh provider models: {error}"));
     }
@@ -302,4 +308,95 @@ async fn discover_models_within(
         }
     })?;
     Ok((models, integrations, timed_out))
+}
+
+impl OpenCode {
+    pub(super) async fn detect_at(&self, input: &DetectInput) -> Option<HarnessInfo> {
+        let snapshot = input.snapshot;
+        let mut info = HarnessInfo::new(self.id(), self.name());
+        let mut config = Value::Null;
+        if let Ok(discovered) = find_opencode() {
+            if snapshot {
+                info.record_bin(&discovered, BinProbe::Unknown);
+                config = snapshot_config().0;
+            } else {
+                match crate::detect::timed_probe(
+                    "opencode",
+                    "resolve",
+                    crate::opencode::host::resolve_binary(),
+                )
+                .await
+                {
+                    Ok(binary) => {
+                        info.record_bin(
+                            &binary.path,
+                            BinProbe::Answered(Some(binary.version.clone())),
+                        );
+                        return Some(detect(binary, info, input.offer_free_models).await);
+                    }
+                    Err(error)
+                        if error
+                            .downcast_ref::<crate::opencode::host::VersionCheckTimedOut>()
+                            .is_some()
+                            || error
+                                .downcast_ref::<std::io::Error>()
+                                .is_some_and(|e| !crate::detect::is_broken_spawn_io(e)) =>
+                    {
+                        info.record_bin(&discovered, BinProbe::Unknown);
+                        info.agent_note = Some(error.to_string());
+                        info.found_providers = found_providers([], &Value::Null);
+                        return Some(info);
+                    }
+                    Err(error) => info.record_bin(&discovered, BinProbe::Broken(error.to_string())),
+                }
+            }
+        }
+        let providers: Vec<_> = opencode_providers()
+            .into_iter()
+            .filter(|id| provider_enabled(&config, id))
+            .collect();
+        if !providers.is_empty() {
+            info.authenticated = true;
+            info.auth_method = Some("oauth");
+            info.account = Some(providers.join(", "));
+        }
+        const PROVIDER_KEYS: &[(&str, &str)] = &[
+            ("anthropic", "ANTHROPIC_API_KEY"),
+            ("openai", "OPENAI_API_KEY"),
+            ("openrouter", "OPENROUTER_API_KEY"),
+            ("google", "GEMINI_API_KEY"),
+            ("google", "GOOGLE_API_KEY"),
+            ("groq", "GROQ_API_KEY"),
+            ("xai", "XAI_API_KEY"),
+            ("deepseek", "DEEPSEEK_API_KEY"),
+        ];
+        if !info.authenticated
+            && (crate::local_models::configures_remote()
+                || PROVIDER_KEYS.iter().any(|(id, key)| {
+                    provider_enabled(&config, id) && crate::detect::api_key(key).is_some()
+                }))
+        {
+            info.authenticated = true;
+            info.auth_method = Some("apiKey");
+        }
+        if !info.authenticated && !local_providers(&config).is_empty() {
+            info.auth_method = Some("local");
+        }
+        if info.install_broken {
+            info.agent_note = Some(info.broken_note("Reinstall it"));
+        } else if !info.installed {
+            info.agent_note = Some(
+                "Install OpenCode, then configure a local model or sign in with `opencode auth login`."
+                    .to_string(),
+            );
+        }
+        if info.authenticated {
+            info.auth_state = HarnessAuthState::Ready;
+        }
+        if let Err(error) = crate::local_models::read() {
+            info.agent_note = Some(error.to_string());
+        }
+        info.found_providers = found_providers([], &Value::Null);
+        Some(info)
+    }
 }

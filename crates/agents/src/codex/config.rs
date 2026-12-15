@@ -4,11 +4,7 @@ use std::path::{Path, PathBuf};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::account::{codex_model_list, parse_model_list};
-use super::turn::MIN_APP_SERVER_VERSION;
-use crate::detect::{
-    jwt_payload, nonempty_str, parse_version, read_json, resolve_symlinks, title_case, HarnessInfo,
-};
+use crate::detect::{bin_version, parse_version, resolve_symlinks};
 use system::error::{anyhow, Result};
 use system::shell_env::installs;
 
@@ -30,7 +26,7 @@ struct CodexProfile {
     model: Option<String>,
 }
 
-fn codex_default_model(raw: Option<&str>, catalog: Option<&Value>) -> Option<String> {
+pub(super) fn codex_default_model(raw: Option<&str>, catalog: Option<&Value>) -> Option<String> {
     raw.and_then(|raw| toml::from_str::<CodexConfig>(raw).ok())
         .and_then(|c| {
             c.profile
@@ -49,7 +45,7 @@ fn codex_default_model(raw: Option<&str>, catalog: Option<&Value>) -> Option<Str
         })
 }
 
-fn parse_configured_effort(raw: &str) -> Option<String> {
+pub(super) fn parse_configured_effort(raw: &str) -> Option<String> {
     toml::from_str::<CodexConfig>(raw)
         .ok()?
         .model_reasoning_effort
@@ -141,107 +137,23 @@ pub fn find_codex_required() -> Result<PathBuf> {
     })
 }
 
-pub(super) fn read_auth(home: &Path, info: &mut HarnessInfo) {
-    if let Some(auth) = read_json(home.join("auth.json")) {
-        if nonempty_str(&auth, "OPENAI_API_KEY").is_some() {
-            info.authenticated = true;
-            info.auth_method = Some("apiKey");
-        }
-        if let Some(claims) = auth
-            .get("tokens")
-            .and_then(|t| t.get("id_token"))
-            .and_then(Value::as_str)
-            .and_then(jwt_payload)
-        {
-            info.authenticated = true;
-            info.auth_method = Some("oauth");
-            info.account = nonempty_str(&claims, "email");
-            info.account_name = nonempty_str(&claims, "name");
-            if let Some(oa) = claims.get("https://api.openai.com/auth") {
-                info.plan = nonempty_str(oa, "chatgpt_plan_type").map(|p| codex_plan_label(&p));
-            }
-        }
-    }
-}
+pub(super) const MIN_APP_SERVER_VERSION: (u64, u64, u64) = (0, 144, 0);
 
-pub(crate) fn read_profile_auth(home: &Path, info: &mut HarnessInfo) {
-    read_auth(home, info);
-    info.auth_state = if info.authenticated {
-        crate::HarnessAuthState::Ready
-    } else if home.join("auth.json").exists() && read_json(home.join("auth.json")).is_none() {
-        crate::HarnessAuthState::Unknown
-    } else {
-        crate::HarnessAuthState::NeedsLogin
+pub(super) async fn app_server_supported() -> bool {
+    static SUPPORTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if SUPPORTED.load(std::sync::atomic::Ordering::Relaxed) {
+        return true;
+    }
+    let supported = match find_codex() {
+        Some(bin) => bin_version(&bin)
+            .await
+            .as_deref()
+            .and_then(parse_version)
+            .is_some_and(|v| v >= MIN_APP_SERVER_VERSION),
+        None => false,
     };
-}
-
-pub(super) fn apply_codex_catalog(
-    info: &mut HarnessInfo,
-    config_raw: Option<&str>,
-    catalog: Option<&Value>,
-    want_catalog: bool,
-    snapshot: bool,
-) {
-    let effort = config_raw.and_then(parse_configured_effort);
-    info.configured_model = codex_default_model(config_raw, catalog);
-    let valid_catalog = catalog
-        .and_then(|c| c.get("data"))
-        .and_then(Value::as_array)
-        .is_some();
-    info.models = catalog
-        .map(|c| parse_model_list(c, effort.as_deref()))
-        .unwrap_or_default();
-    if want_catalog && !valid_catalog {
-        info.models_failed = true;
-        info.agent_note =
-            Some("Could not load Codex models. Re-check this agent or update Codex.".to_string());
-    } else if want_catalog && info.models.is_empty() {
-        info.catalog_empty = true;
+    if supported {
+        SUPPORTED.store(true, std::sync::atomic::Ordering::Relaxed);
     }
-    let parsed = info.version.as_deref().and_then(parse_version);
-    if parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION) {
-        info.agent_ready = false;
-        info.auth_state = crate::HarnessAuthState::Unsupported;
-        info.agent_note = Some(
-            "OpenResearch needs Codex 0.144 or newer. Update Codex, then check it again."
-                .to_string(),
-        );
-    } else {
-        info.supports_steering =
-            !snapshot && (catalog.is_some() || parsed.is_some_and(|v| v >= MIN_APP_SERVER_VERSION));
-    }
-}
-
-pub async fn detect_profile(
-    base: &HarnessInfo,
-    home: &Path,
-    identity: crate::profiles::ProfileIdentity,
-) -> HarnessInfo {
-    let mut info = crate::profiles::profile_base(base, identity);
-    if !info.installed || info.install_broken {
-        return info;
-    }
-    read_profile_auth(home, &mut info);
-    info.agent_ready = info.ready();
-    if !info.agent_ready {
-        return info;
-    }
-    let catalog = match info.bin_path.as_deref().map(Path::new) {
-        Some(bin) => codex_model_list(bin, Some(home)).await,
-        None => None,
-    };
-    let raw = std::fs::read_to_string(home.join("config.toml")).ok();
-    apply_codex_catalog(&mut info, raw.as_deref(), catalog.as_ref(), true, false);
-    let configured = info.configured_model.take();
-    crate::resolve_model(&mut info, configured.as_deref());
-    info
-}
-
-pub(super) fn codex_plan_label(plan: &str) -> String {
-    match plan {
-        "prolite" => "Pro 100".into(),
-        "pro" => "Pro 200".into(),
-        "promax" => "Pro 500".into(),
-        _ => title_case(plan),
-    }
+    supported
 }

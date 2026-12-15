@@ -1,24 +1,5 @@
 use serde_json::Value;
 
-pub fn is_acp_auth_required(error: &system::error::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<agent_client_protocol::Error>()
-            .is_some_and(|error| error.code == agent_client_protocol::ErrorCode::AuthRequired)
-    })
-}
-
-pub(super) fn conclusive_launch_failure(error: &system::error::Error) -> bool {
-    let Some(launch) = error.downcast_ref::<crate::acp::runtime::host::LaunchError>() else {
-        return false;
-    };
-    launch.source_error().chain().any(|cause| {
-        cause
-            .downcast_ref::<std::io::Error>()
-            .is_some_and(crate::detect::is_broken_spawn_io)
-    })
-}
-
 pub(super) fn current_model(configuration: &Value) -> Option<&str> {
     configuration["configOptions"]
         .as_array()

@@ -112,54 +112,7 @@ pub fn normalize_tool<'a>(name: &'a str, params: Option<&Value>) -> (Cow<'a, str
     (tool.into(), input)
 }
 
-pub(super) fn drop_question_fallback(ctx: &mut Turn<'_>) {
-    let parts: &[WirePart] = ctx.sink.parts();
-    let asks =
-        |part: &WirePart| part.kind == "tool" && part.tool.as_deref() == Some("AskUserQuestion");
-    let Some(first) = parts.iter().position(asks) else {
-        return;
-    };
-    let after = &parts[first..];
-    let asked: Vec<&Value> = after
-        .iter()
-        .filter(|part| asks(part))
-        .filter_map(|part| part.state.as_ref()?.input.as_ref()?["questions"].as_array())
-        .flatten()
-        .collect();
-    let is_fallback_line = |line: &str| {
-        let line = line.trim();
-        let option = line
-            .strip_prefix("- [")
-            .and_then(|rest| rest.split_once("] "))
-            .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
-            .map(|(_, option)| option);
-        line.is_empty()
-            || asked.iter().any(|question| {
-                question["question"].as_str() == Some(line)
-                    || option.is_some_and(|option| {
-                        question["options"].as_array().is_some_and(|options| {
-                            options.iter().any(|item| item.as_str() == Some(option))
-                        })
-                    })
-            })
-    };
-    let edits = after
-        .iter()
-        .filter(|part| part.kind == "text")
-        .filter_map(|part| {
-            let text = part.text.as_deref()?;
-            let kept = text
-                .lines()
-                .skip_while(|line| is_fallback_line(line))
-                .collect::<Vec<_>>()
-                .join("\n");
-            (kept.trim() != text.trim()).then(|| (part.id.clone(), kept.trim().to_string()))
-        })
-        .collect();
-    apply_text_edits(ctx, edits);
-}
-
-fn apply_text_edits(ctx: &mut Turn<'_>, edits: Vec<(String, String)>) {
+pub(super) fn apply_text_edits(ctx: &mut Turn<'_>, edits: Vec<(String, String)>) {
     for (id, kept) in edits {
         if kept.is_empty() {
             ctx.sink.parts().retain(|part| part.id != id);

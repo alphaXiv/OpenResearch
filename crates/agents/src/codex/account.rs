@@ -6,12 +6,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, BufReader};
 
-use super::config::{codex_plan_label, find_codex};
-use crate::detect::ModelInfo;
+use super::config::{
+    codex_candidates, codex_default_model, find_codex, find_codex_working, parse_configured_effort,
+    parse_custom_provider, CodexConfig, MIN_APP_SERVER_VERSION,
+};
+use crate::detect::{
+    jwt_payload, nonempty_str, parse_version, read_json, title_case, HarnessInfo, ModelInfo,
+};
+use crate::native_store::{self, NativeStore};
 use crate::options::OptionChoice;
 use crate::usage::{
     remaining_percent, PlanCredits, PlanResets, PlanWindow, Read, ResetCredit, Snapshot, Unanswered,
 };
+use crate::Harness;
 use system::error::{anyhow, Result};
 
 pub(super) async fn codex_model_list(bin: &Path, home: Option<&Path>) -> Option<Value> {
@@ -436,4 +443,233 @@ pub(super) fn parse_model_list(result: &Value, configured_effort: Option<&str>) 
             })
         })
         .collect()
+}
+
+pub(super) fn read_auth(home: &Path, info: &mut HarnessInfo) {
+    if let Some(auth) = read_json(home.join("auth.json")) {
+        if nonempty_str(&auth, "OPENAI_API_KEY").is_some() {
+            info.authenticated = true;
+            info.auth_method = Some("apiKey");
+        }
+        if let Some(claims) = auth
+            .get("tokens")
+            .and_then(|t| t.get("id_token"))
+            .and_then(Value::as_str)
+            .and_then(jwt_payload)
+        {
+            info.authenticated = true;
+            info.auth_method = Some("oauth");
+            info.account = nonempty_str(&claims, "email");
+            info.account_name = nonempty_str(&claims, "name");
+            if let Some(oa) = claims.get("https://api.openai.com/auth") {
+                info.plan = nonempty_str(oa, "chatgpt_plan_type").map(|p| codex_plan_label(&p));
+            }
+        }
+    }
+}
+
+pub(crate) fn read_profile_auth(home: &Path, info: &mut HarnessInfo) {
+    read_auth(home, info);
+    info.auth_state = if info.authenticated {
+        crate::HarnessAuthState::Ready
+    } else if home.join("auth.json").exists() && read_json(home.join("auth.json")).is_none() {
+        crate::HarnessAuthState::Unknown
+    } else {
+        crate::HarnessAuthState::NeedsLogin
+    };
+}
+
+pub(super) fn apply_codex_catalog(
+    info: &mut HarnessInfo,
+    config_raw: Option<&str>,
+    catalog: Option<&Value>,
+    want_catalog: bool,
+    snapshot: bool,
+) {
+    let effort = config_raw.and_then(parse_configured_effort);
+    info.configured_model = codex_default_model(config_raw, catalog);
+    let valid_catalog = catalog
+        .and_then(|c| c.get("data"))
+        .and_then(Value::as_array)
+        .is_some();
+    info.models = catalog
+        .map(|c| parse_model_list(c, effort.as_deref()))
+        .unwrap_or_default();
+    if want_catalog && !valid_catalog {
+        info.models_failed = true;
+        info.agent_note =
+            Some("Could not load Codex models. Re-check this agent or update Codex.".to_string());
+    } else if want_catalog && info.models.is_empty() {
+        info.catalog_empty = true;
+    }
+    let parsed = info.version.as_deref().and_then(parse_version);
+    if parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION) {
+        info.agent_ready = false;
+        info.auth_state = crate::HarnessAuthState::Unsupported;
+        info.agent_note = Some(
+            "OpenResearch needs Codex 0.144 or newer. Update Codex, then check it again."
+                .to_string(),
+        );
+    } else {
+        info.supports_steering =
+            !snapshot && (catalog.is_some() || parsed.is_some_and(|v| v >= MIN_APP_SERVER_VERSION));
+    }
+}
+
+pub async fn detect_profile(
+    base: &HarnessInfo,
+    home: &Path,
+    identity: crate::profiles::ProfileIdentity,
+) -> HarnessInfo {
+    let mut info = crate::profiles::profile_base(base, identity);
+    if !info.installed || info.install_broken {
+        return info;
+    }
+    read_profile_auth(home, &mut info);
+    info.agent_ready = info.ready();
+    if !info.agent_ready {
+        return info;
+    }
+    let catalog = match info.bin_path.as_deref().map(Path::new) {
+        Some(bin) => codex_model_list(bin, Some(home)).await,
+        None => None,
+    };
+    let raw = std::fs::read_to_string(home.join("config.toml")).ok();
+    apply_codex_catalog(&mut info, raw.as_deref(), catalog.as_ref(), true, false);
+    let configured = info.configured_model.take();
+    crate::resolve_model(&mut info, configured.as_deref());
+    info
+}
+
+pub(super) fn codex_plan_label(plan: &str) -> String {
+    match plan {
+        "prolite" => "Pro 100".into(),
+        "pro" => "Pro 200".into(),
+        "promax" => "Pro 500".into(),
+        _ => title_case(plan),
+    }
+}
+
+pub(super) fn has_chatgpt_oauth(native_store: NativeStore, profile: Option<&str>) -> bool {
+    let home = match profile {
+        Some(id) => match crate::profiles::home(id, "codex") {
+            Ok(home) => home,
+            Err(_) => return false,
+        },
+        None => native_store::codex_home(native_store),
+    };
+    let Some(auth) = read_json(home.join("auth.json")) else {
+        return false;
+    };
+    if matches!(
+        auth.get("auth_mode").and_then(Value::as_str),
+        Some("apikey" | "api_key")
+    ) {
+        return false;
+    }
+    auth.get("tokens")
+        .and_then(|t| t.get("id_token"))
+        .and_then(Value::as_str)
+        .and_then(jwt_payload)
+        .is_some()
+}
+
+impl super::Codex {
+    pub(super) async fn detect_at(&self, snapshot: bool) -> Option<HarnessInfo> {
+        let mut info = HarnessInfo::new(self.id(), self.name());
+        let home = native_store::codex_home(NativeStore::Legacy);
+        let config_path = home.join("config.toml");
+        let (config_raw, config_unreadable) = match std::fs::read_to_string(&config_path) {
+            Ok(raw) => {
+                let bad = toml::from_str::<CodexConfig>(&raw).is_err();
+                (Some(raw), bad)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (None, false),
+            Err(_) => (None, true),
+        };
+        let custom_provider = config_raw.as_deref().and_then(parse_custom_provider);
+
+        if let Some(provider) = custom_provider.as_ref() {
+            info.auth_method = provider.env_key.as_ref().map(|_| "apiKey");
+            info.auth_provider = Some(provider.id.clone());
+            if provider.is_ready() {
+                info.authenticated = true;
+            } else if let Some(key) = provider.env_key.as_deref() {
+                info.agent_note = Some(format!(
+                    "Set `{key}` for the configured Codex model provider."
+                ));
+            }
+        } else {
+            if !config_unreadable {
+                info.auth_provider = Some("openai".to_string());
+            }
+            read_auth(&home, &mut info);
+        }
+
+        let want_catalog = !snapshot
+            && info.authenticated
+            && custom_provider
+                .as_ref()
+                .is_none_or(|provider| provider.has_model_catalog);
+        let mut catalog = None;
+        if snapshot {
+            crate::detect::record_selected(
+                &mut info,
+                true,
+                "codex",
+                find_codex,
+                find_codex_working(),
+            )
+            .await;
+        } else {
+            let (selected, probed) = crate::detect::select_and_speculate(
+                "codex",
+                codex_candidates(),
+                None,
+                move |bin| async move {
+                    if want_catalog {
+                        codex_model_list(&bin, None).await
+                    } else {
+                        None
+                    }
+                },
+            )
+            .await;
+            if let Some((bin, probe)) = selected {
+                info.record_bin(&bin, probe);
+            }
+            catalog = probed.flatten();
+        }
+
+        if info.installed && !info.install_broken {
+            info.auth_state = if info.authenticated {
+                crate::HarnessAuthState::Ready
+            } else if custom_provider.is_none()
+                && home.join("auth.json").exists()
+                && read_json(home.join("auth.json")).is_none()
+            {
+                crate::HarnessAuthState::Unknown
+            } else {
+                crate::HarnessAuthState::NeedsLogin
+            };
+        }
+        info.agent_ready = info.ready();
+        if info.agent_ready {
+            apply_codex_catalog(
+                &mut info,
+                config_raw.as_deref(),
+                catalog.as_ref(),
+                want_catalog,
+                snapshot,
+            );
+        } else if info.install_broken {
+            info.agent_note = Some(info.broken_note("Reinstall it"));
+        } else if info.agent_note.is_some() {
+        } else if info.installed {
+            info.agent_note = Some("Sign in with `codex login` to chat with it here.".to_string());
+        } else {
+            info.agent_note = Some("Install Codex, then sign in with `codex login`.".to_string());
+        }
+        Some(info)
+    }
 }

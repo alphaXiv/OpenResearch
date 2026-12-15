@@ -4,7 +4,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use serde_json::Value;
 
-use super::options::OptionChoice;
 use super::{
     CompactOutcome, Harness, HarnessAuthState, HarnessInfo, HarnessOptions, OneShot, OneShotReply,
     ResumeAction, TurnFailure, TurnOutcome, TurnResult,
@@ -17,37 +16,25 @@ use crate::api::{
 };
 use system::error::{anyhow, Result};
 
+mod account;
 mod auth;
 mod cards;
-mod config;
 mod events;
 pub mod runtime;
 mod turn;
 mod usage;
 
-pub use config::{advertised_models, is_acp_auth_required};
-use config::{conclusive_launch_failure, current_model};
+pub use account::advertised_models;
+use account::current_model;
+pub use auth::is_acp_auth_required;
+pub use cards::approval_options;
+use runtime::conclusive_launch_failure;
 use turn::{configure, run_turn};
 pub use turn::{open_session, orx_mcp_servers, prompt_session, resumed_session, OpenSession, Turn};
 
 pub const SESSION_SKILLS_DIR: &str = ".agents/skills";
 
 static DISCOVERY_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-
-pub fn approval_options() -> HarnessOptions {
-    HarnessOptions {
-        permission_modes: vec![
-            OptionChoice::described("ask", "Ask", "Ask before actions that need approval"),
-            OptionChoice::described(
-                "auto-approve",
-                "Full access",
-                "Approve each request without asking, except ones that can only be allowed permanently",
-            ),
-        ],
-        default_permission_mode: Some("ask".into()),
-        ..HarnessOptions::none()
-    }
-}
 
 pub struct Acp {
     launch: Definition,

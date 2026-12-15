@@ -3,10 +3,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use tokio::process::Command;
 
-use crate::detect::{
-    api_key, nonempty_str, read_json, resolve_symlinks, HarnessAuthState, HarnessInfo,
-};
-use crate::native_store::{self, NativeStore};
+use crate::detect::resolve_symlinks;
 use system::shell_env::installs;
 
 pub fn cursor_candidates() -> Vec<PathBuf> {
@@ -131,27 +128,6 @@ pub(super) fn cursor_command(bin: &Path) -> Command {
         return cmd;
     }
     system::process::tokio_command(bin)
-}
-
-pub(super) fn apply_auth(info: &mut HarnessInfo, logged_in: Option<bool>) {
-    let api = api_key("CURSOR_API_KEY");
-    if api.is_some() {
-        info.authenticated = true;
-        info.auth_state = HarnessAuthState::Ready;
-        info.auth_method = Some("apiKey");
-    } else if logged_in == Some(true) {
-        info.authenticated = true;
-        info.auth_state = HarnessAuthState::Ready;
-        info.auth_method = Some("oauth");
-    } else if logged_in == Some(false) && info.installed && !info.install_broken {
-        info.auth_state = HarnessAuthState::NeedsLogin;
-    }
-
-    let cfg = read_json(native_store::cursor_home(NativeStore::Legacy).join("cli-config.json"));
-    info.account = cfg
-        .as_ref()
-        .and_then(|cfg| cfg.get("authInfo"))
-        .and_then(|auth| nonempty_str(auth, "email"));
 }
 
 pub(super) fn cursor_configured_model(config: &Value) -> Option<String> {

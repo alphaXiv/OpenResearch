@@ -4,12 +4,12 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::cards::plan_card;
-use super::config::find_agy;
-use super::events::{drop_question_fallback, take_notices, ERROR_MARKER};
-use super::hooks::{approvals_path, read_stop_error, stop_error_path, write_hooks};
+use super::cards::{drop_question_fallback, plan_card};
+use super::config::{
+    approvals_path, find_agy, launch, log_path, read_stop_error, stop_error_path, write_hooks,
+};
+use super::events::{take_notices, ERROR_MARKER};
 use super::usage::{turn_model, turn_usage};
-use super::SPEC;
 use crate::acp::runtime::{
     host::{host, Event},
     Definition,
@@ -20,28 +20,6 @@ use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
 use system::error::{anyhow, Context, Result};
 
 const COMPACT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
-
-pub fn log_path(session_id: &str) -> PathBuf {
-    system::data_dir::data_dir().join(format!("agent-antigravity-{session_id}.log"))
-}
-
-fn launch(bin: &Path, session_id: &str, skip_permissions: bool) -> Definition {
-    let mut arguments = vec![
-        "acp".to_string(),
-        "--log-file".to_string(),
-        log_path(session_id).to_string_lossy().into_owned(),
-    ];
-    if skip_permissions {
-        arguments.push("--dangerously-skip-permissions".into());
-    }
-    Definition {
-        id: "antigravity".into(),
-        name: SPEC.name.to_string(),
-        executable: bin.to_string_lossy().into_owned(),
-        arguments,
-        unknown: Default::default(),
-    }
-}
 
 async fn prepare(
     events: &dyn SessionEvents,

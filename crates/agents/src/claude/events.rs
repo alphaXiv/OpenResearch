@@ -1,11 +1,8 @@
-use std::collections::HashMap;
-
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::cards::{plan_prompt, question_prompt};
 use super::subagents::{apply_subagent_blocks, subagent_parent};
-use super::turn::Turn;
+use super::turn::{PendingTask, Turn, TurnState};
 use super::usage::{
     claude_cache_touched, claude_cache_ttl_secs, claude_result_usage_samples, claude_used_tokens,
     record_limit, record_message, report_result_usage,
@@ -33,36 +30,6 @@ fn result_text(content: &Value) -> String {
             .join("\n"),
         _ => String::new(),
     }
-}
-
-#[derive(Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
-pub(super) struct TurnState {
-    pub(super) bridge_active: bool,
-    pub(super) saw_result: bool,
-    pub(super) saw_prompt: bool,
-    pub(super) turn_errored: bool,
-    pub(super) auth_failed: bool,
-    pub(super) usage_limited: bool,
-    pub(super) model_limited: bool,
-    pub(super) had_activity: bool,
-    pub(super) cache_warmed_this_turn: bool,
-    pub(super) cache_ttl_seen_this_turn: bool,
-    #[serde(skip)]
-    pub(super) last_text: String,
-    pub(super) native_session_id: Option<String>,
-    pub(super) native_message_id: Option<String>,
-    pub(super) stream_mid: Option<String>,
-    pub(super) sub_stream_mid: std::collections::HashMap<String, String>,
-    pub(super) assistant_blocks_seen: HashMap<String, usize>,
-    pub(super) pending_tasks: HashMap<String, PendingTask>,
-    pub(super) saw_background_task: bool,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(super) struct PendingTask {
-    tool_use_id: Option<String>,
 }
 
 pub(super) fn apply_event(ctx: &mut Turn<'_>, state: &mut TurnState, event: &Value) -> bool {

@@ -1,5 +1,6 @@
 use serde_json::Value;
 
+use super::events::json_key;
 use super::turn::Turn;
 use crate::api::{PromptAnswer, WirePart, WirePrompt, WireQuestionOption};
 use crate::should_synthesize_plan;
@@ -166,12 +167,6 @@ pub(super) fn user_input_reply(prompt: &WirePrompt, answer: &PromptAnswer) -> Re
     Ok(serde_json::json!({ "answers": Value::Object(answers) }))
 }
 
-pub(super) fn json_key(id: &Value) -> String {
-    id.as_str()
-        .map(str::to_string)
-        .unwrap_or_else(|| id.to_string())
-}
-
 pub(super) fn plan_card(parts: &[WirePart], assistant_id: &str) -> Option<WirePart> {
     let plan_text = parts
         .iter()
@@ -215,12 +210,4 @@ pub(super) fn resolve_card(ctx: &mut Turn<'_>, part_id: &str) {
             prompt.resolved = true;
         }
     }
-}
-
-pub(super) fn has_error_part(ctx: &mut Turn<'_>, message: &str) -> bool {
-    ctx.parts().iter().any(|p| {
-        p.state
-            .as_ref()
-            .is_some_and(|s| s.status == "error" && s.error.as_deref() == Some(message))
-    })
 }

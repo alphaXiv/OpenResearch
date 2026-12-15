@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
@@ -680,4 +681,43 @@ async fn wait_migration(
         }
         tokio::time::sleep(Duration::from_millis(300)).await;
     }
+}
+
+pub(in crate::opencode) async fn get(endpoint: &AgentEndpoint, path: &str) -> Result<Value> {
+    Ok(endpoint
+        .client
+        .get(format!("{}{path}", endpoint.base_url))
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?)
+}
+
+pub(in crate::opencode) async fn post(
+    endpoint: &AgentEndpoint,
+    path: &str,
+    body: &Value,
+) -> Result<()> {
+    endpoint
+        .client
+        .post(format!("{}{path}", endpoint.base_url))
+        .json(body)
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok(())
+}
+
+pub(in crate::opencode) async fn delete(endpoint: &AgentEndpoint, path: &str) -> Result<bool> {
+    let response = endpoint
+        .client
+        .delete(format!("{}{path}", endpoint.base_url))
+        .send()
+        .await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    response.error_for_status()?;
+    Ok(true)
 }

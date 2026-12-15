@@ -3,10 +3,9 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 
 use super::review::{review, reviewers, serves_remotely};
-use super::turn::{get, opencode_auto_approve, post};
-use super::Ctx;
+use super::turn::{opencode_auto_approve, Ctx};
 use crate::api::{PromptAnswer, SessionRef, WirePart, WirePrompt, WireQuestionOption};
-use crate::opencode::host::{host, AgentEndpoint};
+use crate::opencode::host::{get, host, post, AgentEndpoint};
 use crate::options::PermissionMode;
 use system::error::{anyhow, Result};
 

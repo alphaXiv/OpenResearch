@@ -277,3 +277,11 @@ fn minimax_status(snapshot: &Value, context: &Context) -> Status {
         _ => Status::Unknown,
     }
 }
+
+pub fn is_acp_auth_required(error: &system::error::Error) -> bool {
+    error.chain().any(|cause| {
+        cause
+            .downcast_ref::<agent_client_protocol::Error>()
+            .is_some_and(|error| error.code == agent_client_protocol::ErrorCode::AuthRequired)
+    })
+}

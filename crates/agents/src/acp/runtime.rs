@@ -10,6 +10,7 @@ mod launch;
 mod one_shot;
 pub mod wire;
 
+pub(super) use launch::conclusive_launch_failure;
 pub use one_shot::{one_shot, stop_one_shots};
 
 fn initialization() -> agent_client_protocol::schema::v1::InitializeRequest {
