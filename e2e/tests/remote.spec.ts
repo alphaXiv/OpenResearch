@@ -16,13 +16,14 @@ async function addRemote(page: Page, host: string) {
   return dialog
 }
 
-test('a remote is kept on this computer’s build, and a newer one asks to update this computer', async ({ page, launchOrx }) => {
-  test.setTimeout(120_000)
+test('a remote is kept on this computer’s build, a newer one connects, and one on a newer protocol asks to update this computer', async ({ page, launchOrx }) => {
+  test.setTimeout(180_000)
   const orx = await launchOrx()
   await orx.onboard()
   const project = await orx.createProject('remote')
   orx.addRemote('gpu-box')
-  const newer = orx.addRemote('new-box', { reports: '99.0.0' })
+  orx.addRemote('next-box', { reports: '99.0.0' })
+  const newer = orx.addRemote('new-box', { reports: '99.0.0', protocol: 99 })
   await project.open(page)
 
   const dialog = await addRemote(page, 'gpu-box')
@@ -31,10 +32,15 @@ test('a remote is kept on this computer’s build, and a newer one asks to updat
   expect(settings.matchedRemotes).toEqual(['gpu-box'])
   await dialog.getByRole('button', { name: 'Done' }).click()
 
+  const compatible = await addRemote(page, 'next-box')
+  await expect(compatible.getByRole('heading', { name: /^Set up agents on \W?next-box\W?$/ }), 'a newer build of the same protocol connects').toBeVisible({ timeout: 60_000 })
+  await compatible.getByRole('button', { name: 'Done' }).click()
+
   const refused = await addRemote(page, 'new-box')
   await expect(refused.getByRole('heading', { name: 'Update this computer' })).toBeVisible({ timeout: 30_000 })
   await expect(refused.getByText(/'new-box' runs OpenResearch 99\.0\.0, newer than this computer's .+\. Update OpenResearch on this computer, then reconnect\./)).toBeVisible()
-  await expect(refused.getByRole('button', { name: 'Update', exact: true })).toBeHidden()
+  await expect(refused.getByRole('button', { name: 'Check again' }), 'a development build has no update to install, so the one action checks again').toBeVisible()
+  for (const gone of ['Update', 'Disconnect', 'Close']) await expect(refused.getByRole('button', { name: gone, exact: true })).toBeHidden()
   expect(readFileSync(path.join(newer, '.cargo', 'bin', 'orx'), 'utf8'), 'nothing was installed over the newer build').toContain('99.0.0')
 })
 

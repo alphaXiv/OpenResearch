@@ -524,7 +524,7 @@ export type OpenResearchSettings = SignedOut | SignedIn;
 
 export type OpenSideChatReq = { agent?: StoredAgentSelection | null };
 
-export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean };
+export type OpenedSession = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean };
 
 export type Operation = { phase: string; bytes: number; totalBytes?: number | null; result?: unknown; error?: string | null };
 
@@ -698,7 +698,7 @@ export type RemoteHosts = { hosts: SshHost[] };
 
 export type RemoteInstallPathsInfo = { binary: string; database: string; cache: string };
 
-export type RemoteSessionInfo = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean };
+export type RemoteSessionInfo = { id: string; host: string; user: string | null; status: RemoteSessionStatus; version: string | null; buildId: string | null; gatewayUrl: string; error: string | null; repairCommand: string | null; installPaths: RemoteInstallPathsInfo | null; uiPreferences: RemoteUiPreferences; canStartNewHost: boolean; canUpdate: boolean };
 
 export type RemoteSessionPath = { id: string };
 
@@ -1060,7 +1060,7 @@ export type UpdateProjectReq = { name?: string | null; runCommand?: string | nul
 
 export type UpdateSkillReq = { content: string };
 
-export type UpdateStatus = { current: string; latest?: string | null; latestTag?: string | null; channel: "installer" | "app-bundle" | "appimage" | "portable" | "cargo" | "homebrew" | "nix" | "unknown"; releaseChannel: ReleaseChannel; releaseChannelsAvailable: boolean; waitingForStable: boolean; waitingForCanary: boolean; selfUpdates: boolean; autoUpdate: boolean; envDisabled: boolean; updateAvailable: boolean; changes?: Changes | null; installedVersion?: string | null; installedTag?: string | null; restartRequired: boolean; canRestart: boolean; instance: string; build: string };
+export type UpdateStatus = { current: string; latest?: string | null; latestTag?: string | null; channel: "installer" | "app-bundle" | "appimage" | "portable" | "cargo" | "homebrew" | "nix" | "unknown"; releaseChannel: ReleaseChannel; releaseChannelsAvailable: boolean; waitingForStable: boolean; waitingForCanary: boolean; selfUpdates: boolean; autoUpdate: boolean; envDisabled: boolean; updateAvailable: boolean; changes?: Changes | null; installedVersion?: string | null; installedTag?: string | null; restartRequired: boolean; canRestart: boolean; instance: string; build: string; dashboardProtocol: number };
 
 export type UpdatedExperiment = { experiment: LocalExperiment; previousParentId?: string | null };
 
@@ -2866,6 +2866,8 @@ export interface Commands {
     error: ApiError;
   };
 }
+
+export const dashboardProtocol = 10;
 
 export const commands = {
   "account.openresearch": { method: "GET", path: "/api/account/openresearch" },

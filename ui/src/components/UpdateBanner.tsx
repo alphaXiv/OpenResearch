@@ -8,7 +8,7 @@ import { ltr } from "../i18n";
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import type { Changes, UpdateStatus } from "../api.gen";
+import { dashboardProtocol, type Changes, type UpdateStatus } from "../api.gen";
 import type { Workspace } from "../workspace";
 import { getLocale } from "../paraglide/runtime.js";
 import { mutRestartApp } from "../queries/settings";
@@ -139,6 +139,8 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
 
 const versionLabel = (version: string) => ltr(/^\d/.test(version) ? `v${version}` : version);
 
+const PROTOCOL_RELOAD = "orx:protocol-reload";
+
 export function UpdateHandoff({ workspace }: { workspace: Workspace }) {
   const { data: status } = useQuery(workspace.queries.getUpdateStatusQuery());
   const build = useRef<string | null>(null);
@@ -146,6 +148,11 @@ export function UpdateHandoff({ workspace }: { workspace: Workspace }) {
 
   useEffect(() => {
     if (!status) return;
+    if (status.dashboardProtocol !== dashboardProtocol && sessionStorage.getItem(PROTOCOL_RELOAD) !== status.instance) {
+      sessionStorage.setItem(PROTOCOL_RELOAD, status.instance);
+      window.location.reload();
+      return;
+    }
     if (build.current === null) {
       build.current = status.build;
       const overlay = window.orxUpdateOverlay;
