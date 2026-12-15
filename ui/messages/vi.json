@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "Nguồn dữ liệu",
   "chat_panel_delegated_a_task_to_a_new_agent": "Đã tạo cuộc trò chuyện",
   "chat_panel_delete": "Xóa",
+  "chat_delete_forever": "Xóa vĩnh viễn",
   "chat_panel_demo_hint_body": "Chạy phép so sánh tốc độ học được đề xuất và xem các đường cong loss của nó.",
   "chat_panel_demo_run_hint_after": "để theo dõi.",
   "chat_panel_demo_run_hint_before": "Thí nghiệm hiện đang chạy. Nhấn vào",

@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "データソース",
   "chat_panel_delegated_a_task_to_a_new_agent": "チャットを作成",
   "chat_panel_delete": "削除",
+  "chat_delete_forever": "完全に削除",
   "chat_panel_demo_hint_body": "このプロンプトは、お使いのコンピューターで 200 ステップの小規模な学習テストを実行します。Enter を押して始めてください。",
   "chat_panel_demo_run_hint_after": "を押して状況を確認できます。",
   "chat_panel_demo_run_hint_before": "実験を実行中です。",

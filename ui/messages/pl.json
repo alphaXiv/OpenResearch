@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "Źródła danych",
   "chat_panel_delegated_a_task_to_a_new_agent": "Utworzono czat",
   "chat_panel_delete": "Usuń",
+  "chat_delete_forever": "Usuń na zawsze",
   "chat_panel_demo_hint_body": "Uruchom proponowane porównanie współczynników uczenia i przeanalizuj wykresy funkcji straty.",
   "chat_panel_demo_run_hint_after": "aby śledzić postęp.",
   "chat_panel_demo_run_hint_before": "Eksperyment jest uruchomiony. Kliknij",

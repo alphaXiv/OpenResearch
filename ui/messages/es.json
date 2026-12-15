@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "Fuentes de datos",
   "chat_panel_delegated_a_task_to_a_new_agent": "Chat creado",
   "chat_panel_delete": "Eliminar",
+  "chat_delete_forever": "Eliminar para siempre",
   "chat_panel_demo_hint_body": "Este prompt ejecuta en tu equipo una pequeña prueba de entrenamiento de 200 pasos. Pulsa Intro para empezar.",
   "chat_panel_demo_run_hint_after": "para seguirlo.",
   "chat_panel_demo_run_hint_before": "El experimento ya se está ejecutando. Pulsa",

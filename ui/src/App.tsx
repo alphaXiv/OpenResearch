@@ -1494,7 +1494,7 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
     showConfirmDialog({
       title: m.side_chat_delete(),
       description: m.side_chat_delete_confirm({ title: autoDir(session.title?.trim() || m.side_chat_untitled()) }),
-      confirmLabel: m.chat_panel_delete(),
+      confirmLabel: m.chat_delete_forever(),
       destructive: true,
       onCancel: "close",
       onConfirm: () => mutDeleteChatSession.run(workspace, session),
