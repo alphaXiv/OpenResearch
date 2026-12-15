@@ -185,6 +185,7 @@ pub(super) async fn run_turn(
     let checkpoint = Checkpoint {
         prompt_id: format!("msg_{}", uuid::Uuid::new_v4().simple()),
         steers: Vec::new(),
+        retry: None,
     };
     ctx.persist_delivery(DeliveryState::Unknown)?;
     // A transport failure can follow durable admission. Never replay this POST.
@@ -225,6 +226,8 @@ struct Checkpoint {
     prompt_id: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     steers: Vec<SteerMessage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    retry: Option<Value>,
 }
 
 pub(super) async fn resume_turn(ctx: &mut TurnCtx, resume: Resume) -> Result<()> {
@@ -484,6 +487,10 @@ impl Turn<'_> {
             match fold(&mut self.steps, self.native_id, &event) {
                 Some(Folded::Text { part, delta }) => ctx.append_part_text(&part, delta),
                 Some(Folded::Step(index)) => {
+                    if kind == "session.step.started" && self.checkpoint.retry.take().is_some() {
+                        self.commit(ctx)?;
+                        ctx.clear_retry_status();
+                    }
                     for (part, _) in projected_parts(&self.steps[index]) {
                         ctx.upsert_part(part);
                     }
@@ -521,9 +528,15 @@ impl Turn<'_> {
                     }
                 }
                 None if kind == "session.step.failed" => stale = false,
+                None if kind == "session.retry.scheduled"
+                    && data["sessionID"].as_str() == Some(self.native_id) =>
+                {
+                    self.checkpoint.retry = Some(data.clone());
+                    self.commit(ctx)?;
+                    stale = true;
+                }
                 None => {
                     stale |= event.get("durable").is_some()
-                        || kind == "session.retry.scheduled"
                         || kind.starts_with("permission.")
                         || kind.starts_with("form.");
                 }
@@ -535,6 +548,7 @@ impl Turn<'_> {
             ctx.maybe_flush_at(self.keeper, self.keeper.start(), &self.checkpoint);
         }
         self.steps.clear();
+        self.checkpoint.retry = None;
         for read in 0..FINAL_READS {
             if read > 0 {
                 tokio::time::sleep(crate::config::paced(Duration::from_millis(100))).await;
@@ -748,6 +762,26 @@ impl Turn<'_> {
                 None => current.push(step.clone()),
             }
         }
+        let retry_ended = self.checkpoint.retry.as_ref().is_some_and(|retry| {
+            exported.iter().any(|message| {
+                message["id"] == retry["assistantMessageID"]
+                    && message.get("retry").is_none_or(Value::is_null)
+            })
+        });
+        if retry_ended {
+            self.checkpoint.retry = None;
+        }
+        if let Some(retry) = &self.checkpoint.retry {
+            match current
+                .iter_mut()
+                .find(|message| message["id"] == retry["assistantMessageID"])
+            {
+                Some(message) => message["retry"] = retry.clone(),
+                None => current.push(json!({
+                    "id": retry["assistantMessageID"], "type": "assistant", "retry": retry,
+                })),
+            }
+        }
         let answered = merge_projection(
             ctx,
             self.endpoint,
@@ -761,7 +795,7 @@ impl Turn<'_> {
         }
         let surfaced = self.surfaced.len();
         prompts(ctx, self.endpoint, self.path, &mut self.surfaced).await?;
-        if self.surfaced.len() > surfaced || recorded_steer {
+        if self.surfaced.len() > surfaced || recorded_steer || retry_ended {
             self.commit(ctx)?;
         }
         Ok((projection, answered))
