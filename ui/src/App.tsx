@@ -2178,7 +2178,6 @@ export default function App({ runtime, projectId, pane }: { runtime: RuntimeInfo
                   );
                 }}
                 onInspectMember={openSwarmMember}
-                onOpenExperiment={openSwarmExperiment}
                 onOpenAgentSettings={() => selectMainView("agents")}
               />
             )}
