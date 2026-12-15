@@ -3,7 +3,7 @@ use std::time::Duration;
 use serde_json::{json, Value};
 
 use crate::local_models::is_loopback_url;
-use crate::opencode::host::{get, AgentEndpoint};
+use crate::opencode::process::{get, AgentEndpoint};
 use system::error::anyhow;
 
 const REVIEW_TIMEOUT: Duration = Duration::from_secs(30);
@@ -58,7 +58,7 @@ pub(super) async fn review(
                 .join("\n")
         });
     if action == "shell"
-        && super::super::plan_gate::command_is_readonly(&target, super::super::hooks::readonly_orx)
+        && crate::plan_gate::command_is_readonly(&target, crate::hooks::readonly_orx)
     {
         return true;
     }

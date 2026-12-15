@@ -10,23 +10,16 @@ use std::sync::Arc;
 
 use remote::keep::KeptHandle;
 
+use super::runtime::{self, AgentEndpoint, ResolvedBinary};
 use crate::api::{InterruptOutcome, OrxTools, SessionEvents};
+use crate::kit::PLAYBOOK_REL;
 use crate::native_store::{self, NativeStore};
+use crate::opencode::spec::{native_skill_root, SESSION_SKILLS_DIR, SPEC};
 use crate::PermissionMode;
 use system::error::{anyhow, Context, Result};
 
-mod runtime;
-pub(super) use runtime::{delete, get, post};
-pub use runtime::{
-    prepare_database, resolve_binary, resolve_binary_at, start_server, user_binary, AgentEndpoint,
-    ResolvedBinary, ServerChild, VersionCheckTimedOut,
-};
-
 const HARNESS: &str = "opencode";
 
-pub const PLAYBOOK_REL: &str = ".openresearch/agent/autoresearch-local.md";
-
-const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
 const COMPACTION_TIMEOUT: Duration = Duration::from_secs(300);
 const ADOPT_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -36,42 +29,14 @@ pub struct ResolvedRuntime {
     pub store: NativeStore,
 }
 
-pub fn opencode_candidates() -> Vec<PathBuf> {
-    let own = system::config::home_dir().map(|home| home.join(".opencode").join("bin"));
-    crate::unique_bins(
-        system::shell_env::installs("opencode", own)
-            .into_iter()
-            .map(|path| system::paths::canonicalize(&path).unwrap_or(path))
-            .collect(),
-    )
-}
-
 pub fn steer_inbox_id(steer_id: &str) -> String {
     format!("msg_{}", steer_id.trim_start_matches("q_").replace('-', ""))
-}
-
-pub fn not_found() -> system::error::Error {
-    anyhow!(
-        "opencode not found (checked PATH and ~/.opencode/bin/opencode). \
-         Install OpenCode from OpenResearch's coding agent settings."
-    )
-}
-
-pub fn find_opencode() -> Result<PathBuf> {
-    crate::managed::installed("opencode")
-        .map(|(bin, _)| bin)
-        .or_else(|| opencode_candidates().into_iter().next())
-        .ok_or_else(not_found)
 }
 
 pub fn free_port() -> Result<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
         .map_err(|e| anyhow!("Could not pick a free port: {e}"))?;
     Ok(listener.local_addr()?.port())
-}
-
-pub fn agent_log_path() -> PathBuf {
-    system::data_dir::data_dir().join("agent-opencode.log")
 }
 
 fn opencode_config_json(
@@ -127,9 +92,7 @@ async fn write_agent_files(
     model: Option<&str>,
     launch: &Launch,
 ) -> Result<(PathBuf, Option<PathBuf>)> {
-    use crate::Harness;
-    let skills_dir = crate::opencode::OpenCode.session_skills_dir();
-    let (repo, _) = launch.events.playbook(skills_dir).await?;
+    let (repo, _) = launch.events.playbook(Some(SESSION_SKILLS_DIR)).await?;
     let playbook = repo.join(PLAYBOOK_REL);
     let config_override = if crate::hooks::hooks().is_tracked(&repo, "opencode.json") {
         let path = repo
@@ -241,6 +204,15 @@ impl AgentChild {
     }
 }
 
+async fn install_shim() -> Result<()> {
+    let target = native_skill_root().join("orx").join("SKILL.md");
+    if let Some(parent) = target.parent() {
+        tokio::fs::create_dir_all(parent).await?;
+    }
+    tokio::fs::write(&target, crate::CLAUDE_SKILL).await?;
+    Ok(())
+}
+
 async fn sessions_at_work(endpoint: &AgentEndpoint) -> std::result::Result<bool, ()> {
     let active: Value = endpoint
         .client
@@ -267,7 +239,7 @@ async fn spawn_agent(
     skills: Option<u64>,
 ) -> Result<AgentChild> {
     let (repo, config_override) = write_agent_files(model, launch).await?;
-    if let Err(err) = crate::opencode::install_shim().await {
+    if let Err(err) = install_shim().await {
         eprintln!("warning: could not install the orx opencode skill: {err}");
     }
     let mut cmd = system::process::tokio_command(&binary.path);
@@ -863,7 +835,7 @@ impl AgentHost {
                     .ok_or_else(|| {
                         anyhow!("OpenCode's saved session is missing — cannot compact this chat")
                     })?;
-            let binary = resolve_binary().await?;
+            let binary = runtime::resolve_binary().await?;
             let (progress, _) = tokio::sync::watch::channel(String::new());
             self.ensure(
                 launch,
@@ -969,12 +941,10 @@ impl AgentHost {
         let mut current = system::process::tokio_command(&binary.path);
         prepare_chat_env(&mut current, model, launch.permission_mode)?;
         let config = launch_config(&current);
-        let skills = tokio::task::spawn_blocking(|| {
-            use crate::Harness;
-            crate::hooks::hooks().skills_fingerprint(crate::opencode::OpenCode.id())
-        })
-        .await
-        .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
+        let skills =
+            tokio::task::spawn_blocking(|| crate::hooks::hooks().skills_fingerprint(&SPEC.id))
+                .await
+                .map_err(|error| anyhow!("skill catalog task failed: {error}"))?;
         {
             let mut guard = self.inner.lock().await;
             if let Some(agent) = guard.get_mut(session_id) {

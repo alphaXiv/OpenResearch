@@ -3,11 +3,12 @@ use std::collections::HashSet;
 use serde_json::{json, Value};
 
 use super::review::{review, reviewers, serves_remotely};
-use super::turn::opencode_auto_approve;
 use crate::api::{PromptAnswer, SessionRef, WirePart, WirePrompt, WireQuestionOption};
 use crate::kit::Turn as Ctx;
-use crate::opencode::host::{get, host, post, AgentEndpoint};
+use crate::opencode::process::{get, host, post, AgentEndpoint};
+use crate::opencode::spec::opencode_auto_approve;
 use crate::options::PermissionMode;
+use crate::ResumeAction;
 use system::error::{anyhow, Result};
 
 async fn reply_permission(endpoint: &AgentEndpoint, path: &str, decision: &str) -> Result<()> {
@@ -387,7 +388,24 @@ fn submitted_answers(answers: &[String], note: Option<&String>) -> Vec<String> {
         .collect()
 }
 
-pub(super) async fn reply_inline(
+pub(in crate::opencode) async fn answer(
+    session: &SessionRef,
+    prompt: &WirePrompt,
+    answer: &PromptAnswer,
+) -> Result<ResumeAction> {
+    if let Some(plan_mode) = plan_exit_transition(prompt, answer) {
+        session.events.set_plan_mode(plan_mode).await?;
+        if let Err(err) = reply_inline(session, prompt, answer).await {
+            let _ = session.events.set_plan_mode(true).await;
+            return Err(err);
+        }
+        return Ok(ResumeAction::Handled { plan_mode: None });
+    }
+    reply_inline(session, prompt, answer).await?;
+    Ok(ResumeAction::Handled { plan_mode: None })
+}
+
+async fn reply_inline(
     session: &SessionRef,
     prompt: &WirePrompt,
     answer: &PromptAnswer,
@@ -409,7 +427,7 @@ pub(super) async fn reply_inline(
     reply(session, &endpoint, prompt, answer).await
 }
 
-pub(super) fn plan_exit_transition(prompt: &WirePrompt, answer: &PromptAnswer) -> Option<bool> {
+fn plan_exit_transition(prompt: &WirePrompt, answer: &PromptAnswer) -> Option<bool> {
     prompt.plan_exit.then(|| {
         !answer
             .answers

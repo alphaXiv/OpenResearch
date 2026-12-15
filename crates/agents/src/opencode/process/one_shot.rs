@@ -2,17 +2,32 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
+use super::runtime::{prepare_database, resolve_binary, start_server, ResolvedBinary};
+use super::server::verify_generation_models;
 use crate::native_store::{self, NativeStore};
+use crate::{OneShot, OneShotReply};
 use system::error::{anyhow, Result};
 
-pub(super) fn selected_generation_model(model: Option<&str>) -> Result<&str> {
+pub(in crate::opencode) async fn one_shot(request: OneShot<'_>) -> Result<OneShotReply> {
+    let _in_use = crate::managed::OPENCODE_IN_USE.read().await;
+    let model = selected_generation_model(request.model)?.to_owned();
+    let binary = resolve_binary().await?;
+    let message = format!("{}\n\n{}", request.system, request.prompt);
+    let text = generate(binary, Some(model.clone()), message, request.timeout).await?;
+    if text.trim().is_empty() {
+        return Err(anyhow!("{model} answered with no text"));
+    }
+    Ok(OneShotReply { text, usage: None })
+}
+
+fn selected_generation_model(model: Option<&str>) -> Result<&str> {
     model
         .filter(|model| !model.trim().is_empty())
         .ok_or_else(|| anyhow!("Select an OpenCode model before generating text."))
 }
 
-pub(super) async fn generate(
-    binary: crate::opencode::host::ResolvedBinary,
+async fn generate(
+    binary: ResolvedBinary,
     model: Option<String>,
     prompt: String,
     timeout: Duration,
@@ -25,15 +40,14 @@ pub(super) async fn generate(
     let body = json!({"prompt":prompt,"model":{"providerID":provider,"id":id}});
     async move {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
-        let lease = crate::opencode::host::prepare_database(&binary, &db).await?;
+        let lease = prepare_database(&binary, &db).await?;
         let mut cmd = system::process::tokio_command(&binary.path);
         crate::local_models::prepare_generation_env(&mut cmd, Some(&model))?;
         cmd.env("OPENCODE_DB", lease.path())
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
             .current_dir(std::env::temp_dir());
-        let (mut child, endpoint) = crate::opencode::host::start_server(&binary, cmd).await?;
-        if let Err(error) = crate::opencode::host::verify_generation_models(&endpoint, &model).await
-        {
+        let (mut child, endpoint) = start_server(&binary, cmd).await?;
+        if let Err(error) = verify_generation_models(&endpoint, &model).await {
             let _ = child.kill().await;
             return Err(error);
         }

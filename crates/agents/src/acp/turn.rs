@@ -247,10 +247,7 @@ pub async fn open_session(
             client.set_native_id(native_id)?;
             ctx.sink.persist_native_session(native_id)?;
             configuration = Some(response);
-            prompt = format!(
-                "Read and follow {}.\n\n{prompt}",
-                crate::opencode::host::PLAYBOOK_REL
-            );
+            prompt = format!("Read and follow {}.\n\n{prompt}", crate::kit::PLAYBOOK_REL);
         }
         restored = !created;
         if let Some(configuration) = configuration.filter(|_| persist_configuration) {

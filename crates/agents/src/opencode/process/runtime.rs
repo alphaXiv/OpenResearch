@@ -9,6 +9,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
 use crate::native_store::opencode_database::DatabaseLease;
+use crate::opencode::spec::{agent_log_path, not_found, opencode_candidates};
 use remote::keep::{self, KeptHandle};
 use system::error::{anyhow, Result};
 
@@ -96,7 +97,7 @@ pub async fn resolve_binary() -> Result<ResolvedBinary> {
 }
 
 pub async fn user_binary() -> Result<ResolvedBinary> {
-    let candidates = super::opencode_candidates();
+    let candidates = opencode_candidates();
     let results = futures::future::join_all(candidates.into_iter().map(resolve_binary_at)).await;
     let mut first_error = None;
     for result in results {
@@ -107,7 +108,7 @@ pub async fn user_binary() -> Result<ResolvedBinary> {
             }
         }
     }
-    Err(first_error.unwrap_or_else(super::not_found))
+    Err(first_error.unwrap_or_else(not_found))
 }
 
 pub async fn resolve_binary_at(path: PathBuf) -> Result<ResolvedBinary> {
@@ -276,6 +277,7 @@ impl AgentEndpoint {
     }
 }
 
+const HEALTH_TIMEOUT: Duration = Duration::from_secs(30);
 const TERMINATION_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub struct ServerChild {
@@ -362,7 +364,7 @@ async fn await_ready(
     first_line: impl std::future::Future<Output = Result<Option<String>>>,
     mut exited: impl FnMut() -> Result<Option<String>>,
 ) -> Result<AgentEndpoint> {
-    let first = tokio::time::timeout(super::HEALTH_TIMEOUT, first_line)
+    let first = tokio::time::timeout(HEALTH_TIMEOUT, first_line)
         .await??
         .ok_or_else(|| anyhow!("OpenCode exited before reporting readiness"))?;
     let ready: serde_json::Value = serde_json::from_str(&first)?;
@@ -381,7 +383,7 @@ async fn await_ready(
         client: server_client(password)?,
         legacy_v2_api: false,
     };
-    let deadline = tokio::time::Instant::now() + super::HEALTH_TIMEOUT;
+    let deadline = tokio::time::Instant::now() + HEALTH_TIMEOUT;
     loop {
         if let Some(status) = exited()? {
             return Err(anyhow!("OpenCode exited during startup ({status})"));
@@ -392,7 +394,7 @@ async fn await_ready(
         if tokio::time::Instant::now() >= deadline {
             return Err(anyhow!(
                 "OpenCode health check timed out; see {}",
-                super::agent_log_path().display()
+                agent_log_path().display()
             ));
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -403,13 +405,13 @@ pub async fn start_server(
     binary: &ResolvedBinary,
     mut cmd: Command,
 ) -> Result<(ServerChild, AgentEndpoint)> {
-    if let Some(parent) = super::agent_log_path().parent() {
+    if let Some(parent) = agent_log_path().parent() {
         std::fs::create_dir_all(parent)?;
     }
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(super::agent_log_path())?;
+        .open(agent_log_path())?;
     let password = serve_command(&mut cmd);
     cmd.kill_on_drop(true)
         .stdin(Stdio::piped())
@@ -464,7 +466,7 @@ pub async fn start_kept_server(
     mut cmd: Command,
     owner: &keep::Owner,
 ) -> Result<(KeptHandle, AgentEndpoint, String)> {
-    if let Some(parent) = super::agent_log_path().parent() {
+    if let Some(parent) = agent_log_path().parent() {
         std::fs::create_dir_all(parent)?;
     }
     let password = serve_command(&mut cmd);
@@ -472,7 +474,7 @@ pub async fn start_kept_server(
     let mut kept = keep::spawn(keep::Keep {
         command: cmd.as_std(),
         io: keep::Io::Pipes {
-            stderr: Some(super::agent_log_path()),
+            stderr: Some(agent_log_path()),
         },
         retain: keep::Retain::Tail { bytes: 64 << 10 },
         owner: owner.to_value(),

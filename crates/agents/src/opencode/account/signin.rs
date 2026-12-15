@@ -10,14 +10,16 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::local_models;
 use crate::native_store::{self, opencode_database::DatabaseLease, NativeStore};
-use crate::opencode::host::{self, AgentEndpoint, ResolvedBinary};
+use crate::opencode::process::{
+    prepare_database, start_server, AgentEndpoint, ResolvedBinary, ServerChild,
+};
 use system::error::{anyhow, Result};
 
 const ATTEMPT_LIMIT: usize = 8;
 const ATTEMPT_TIMEOUT: Duration = Duration::from_secs(600);
 
 struct Server {
-    child: host::ServerChild,
+    child: ServerChild,
     endpoint: AgentEndpoint,
     database: DatabaseLease,
 }
@@ -25,7 +27,7 @@ struct Server {
 impl Server {
     async fn start(binary: &ResolvedBinary, provider: Option<(&str, &str)>) -> Result<Self> {
         let db = native_store::prepare_opencode(NativeStore::Isolated)?;
-        let lease = host::prepare_database(binary, &db).await?;
+        let lease = prepare_database(binary, &db).await?;
         let directory = db
             .parent()
             .ok_or_else(|| anyhow!("OpenCode database has no directory"))?
@@ -39,7 +41,7 @@ impl Server {
         cmd.env("OPENCODE_DB", lease.path())
             .env("OPENCODE_CONFIG_PROJECT_DISABLE", "1")
             .current_dir(&directory);
-        let (child, endpoint) = host::start_server(binary, cmd).await?;
+        let (child, endpoint) = start_server(binary, cmd).await?;
         Ok(Self {
             child,
             endpoint,

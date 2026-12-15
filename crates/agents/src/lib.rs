@@ -39,6 +39,7 @@ pub use claude::{
 pub use codex::codex_luna;
 pub use detect::{detect_spawn_output_timed, spawn_retrying_busy, unique as unique_bins};
 pub use detect::{HarnessAuthState, HarnessInfo, ModelInfo, ModelView};
+pub use kit::PLAYBOOK_REL;
 pub use options::{HarnessOptions, PermissionMode, PlanActivation, REASONING_DEFAULT_ID};
 pub use plan_gate::command_is_readonly;
 pub use plan_gate::decide as plan_gate_decide;

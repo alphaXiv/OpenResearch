@@ -8,20 +8,30 @@ use futures::{FutureExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::cards::prompts;
-use super::events::{
-    error_retry_after_ms, error_text, fold, merge_projection, messages, projected_parts, subscribe,
-    Events, Folded,
-};
+mod cards;
+mod events;
+mod review;
+mod usage;
+
 use crate::api::{
     next_steer, CompactInput, DeliveryState, PromptAnswers, Resume, SessionEvents, WirePart,
 };
 use crate::kit::Turn as Ctx;
 use crate::native_store::{self, NativeStore};
-use crate::opencode::host::{delete, get, host, post, steer_inbox_id, AgentEndpoint, Launch};
-use crate::options::{PermissionMode, REASONING_DEFAULT_ID};
+use crate::opencode::process::{
+    delete, get, host, post, resolve_binary, steer_inbox_id, AgentEndpoint, AgentStatus, Launch,
+    ResolvedBinary, ResolvedRuntime,
+};
+use crate::options::REASONING_DEFAULT_ID;
 use crate::CompactOutcome;
 use crate::SteerMessage;
+pub(super) use cards::answer;
+use cards::prompts;
+pub use events::to_wire_part;
+use events::{
+    error_retry_after_ms, error_text, fold, merge_projection, messages, projected_parts, subscribe,
+    Events, Folded,
+};
 use remote::keep::KeptHandle;
 use system::error::{anyhow, Result};
 
@@ -63,16 +73,12 @@ fn opencode_agent(plan_mode: bool) -> &'static str {
     }
 }
 
-pub(super) fn opencode_auto_approve(mode: Option<PermissionMode>) -> bool {
-    matches!(mode, Some(PermissionMode::Bypass))
-}
-
 async fn ensure_runtime(
     ctx: &mut Ctx<'_>,
     store: NativeStore,
-    binary: crate::opencode::host::ResolvedBinary,
+    binary: ResolvedBinary,
     database: PathBuf,
-) -> Result<crate::opencode::host::AgentStatus> {
+) -> Result<AgentStatus> {
     let launch = ctx.launch();
     let session = ctx.session_id.clone();
     let model = ctx.model.clone();
@@ -81,7 +87,7 @@ async fn ensure_runtime(
         &launch,
         &session,
         model.as_deref(),
-        crate::opencode::host::ResolvedRuntime {
+        ResolvedRuntime {
             binary,
             database,
             store,
@@ -119,7 +125,7 @@ async fn ensure_runtime(
 async fn start_turn(
     ctx: &mut Ctx<'_>,
     store: NativeStore,
-    binary: crate::opencode::host::ResolvedBinary,
+    binary: ResolvedBinary,
     database: PathBuf,
 ) -> Result<()> {
     ensure_runtime(ctx, store, binary, database).await?;
@@ -763,7 +769,7 @@ pub(super) async fn run_turn(ctx: &mut Ctx<'_>) -> Result<()> {
         ctx.native_session_id = None;
     }
 
-    let binary = crate::opencode::host::resolve_binary().await?;
+    let binary = resolve_binary().await?;
     let database = match native_session {
         Some(session) => session.path,
         None => native_store::prepare_opencode(store)?,

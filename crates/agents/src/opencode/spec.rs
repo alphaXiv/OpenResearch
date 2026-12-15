@@ -1,12 +1,91 @@
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use crate::api::{AgentCaps, AgentSpec};
 use crate::detect::read_json;
 use crate::local_models::is_loopback_url;
 use crate::native_store::{self, NativeStore};
+use crate::options::{HarnessOptions, OptionChoice, PermissionMode, PlanActivation};
 use system::error::{anyhow, Result};
+
+pub(super) static SPEC: AgentSpec = AgentSpec {
+    id: Cow::Borrowed("opencode"),
+    name: Cow::Borrowed("OpenCode"),
+    caps: AgentCaps {
+        steering: true,
+        resume: true,
+        compaction: true,
+        one_shot_without_tools: true,
+        forks_at_message: false,
+        requires_model: true,
+        fresh_branches: false,
+    },
+};
+
+pub(super) const SESSION_SKILLS_DIR: &str = ".opencode/skills";
+
+pub(super) fn options() -> HarnessOptions {
+    HarnessOptions::none().with_permission_choices(
+        vec![
+            OptionChoice::described("manual", "Manual", "Always ask before making changes"),
+            OptionChoice::described(
+                "auto",
+                "Auto",
+                "Uses the same model to review each command, and asks you when unsure",
+            ),
+            OptionChoice::described(
+                "auto-approve",
+                "Full access",
+                "Approve every request without asking, except actions you have denied",
+            ),
+        ],
+        "auto-approve",
+        PlanActivation::Command,
+    )
+}
+
+pub(super) fn opencode_auto_approve(mode: Option<PermissionMode>) -> bool {
+    matches!(mode, Some(PermissionMode::Bypass))
+}
+
+pub(super) fn config_home() -> PathBuf {
+    crate::xdg_config_home().join("opencode")
+}
+
+pub(super) fn native_skill_root() -> PathBuf {
+    config_home().join("skills")
+}
+
+pub(super) fn opencode_candidates() -> Vec<PathBuf> {
+    let own = system::config::home_dir().map(|home| home.join(".opencode").join("bin"));
+    crate::unique_bins(
+        system::shell_env::installs("opencode", own)
+            .into_iter()
+            .map(|path| system::paths::canonicalize(&path).unwrap_or(path))
+            .collect(),
+    )
+}
+
+pub(super) fn not_found() -> system::error::Error {
+    anyhow!(
+        "opencode not found (checked PATH and ~/.opencode/bin/opencode). \
+         Install OpenCode from OpenResearch's coding agent settings."
+    )
+}
+
+pub(super) fn find_opencode() -> Result<PathBuf> {
+    crate::managed::installed("opencode")
+        .map(|(bin, _)| bin)
+        .or_else(|| opencode_candidates().into_iter().next())
+        .ok_or_else(not_found)
+}
+
+pub(super) fn agent_log_path() -> PathBuf {
+    system::data_dir::data_dir().join("agent-opencode.log")
+}
 
 fn opencode_auth_path() -> Option<PathBuf> {
     let base = system::shell_env::var("XDG_DATA_HOME")
