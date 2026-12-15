@@ -5,6 +5,7 @@ import { useRouteContext, Link, useNavigate, type ErrorComponentProps } from "@t
 import { useEffect, useState } from "react";
 
 import { useRuntime } from "./RemoteRuntime";
+import { useMachines } from "./machineSelection";
 
 import { clearReadDemoSessions } from "./demoSessionState";
 import { globalResumeLocation, needsOnboarding, projectResumeLocation } from "./routeResume";
@@ -32,16 +33,23 @@ export function RouteNotFound() {
 }
 
 export function RouteFailure({ error, reset }: Pick<ErrorComponentProps, "error" | "reset">) {
+  const machines = useMachines();
   return (
     <div className="flex flex-1 h-full flex-col items-center justify-center gap-3 text-subtext">
       <p role="alert">{error.message}</p>
-      <Button onClick={reset}>{m.app_retry()}</Button>
+      <div className="flex items-center gap-2">
+        <Button onClick={reset}>{m.app_retry()}</Button>
+        {machines.canSwitch && machines.activeId !== "local" && (
+          <Button onClick={machines.selectLocal}>{m.remote_back_to_local()}</Button>
+        )}
+      </div>
       <Link to="/projects">{m.app_projects()}</Link>
     </div>
   );
 }
 
 function Resume({ projectId }: { projectId?: string }) {
+  const machines = useMachines();
   const runtime = useRuntime();
   const workspace = useWorkspace();
   const navigate = useNavigate();
@@ -59,7 +67,7 @@ function Resume({ projectId }: { projectId?: string }) {
       });
     return () => { current = false; };
   }, [projectId, attempt, navigate, runtime.kind, workspace]);
-  return <>{error ? <RouteFailure error={error} reset={() => setAttempt((value) => value + 1)} /> : <RoutePending />}{error && <WorkspaceConnection runtime={runtime} corner />}</>;
+  return <>{error ? <RouteFailure error={error} reset={() => setAttempt((value) => value + 1)} /> : <RoutePending />}{error && !machines.canSwitch && <WorkspaceConnection runtime={runtime} corner />}</>;
 }
 
 export function ResumeGlobal() { return <Resume />; }
@@ -68,6 +76,7 @@ export function ResumeProject({ projectId }: { projectId: string }) { return <Re
 export function ProjectsPage() {
   const { listProjectsQuery, getUiStateQuery } = useWorkspace().queries;
 
+  const machines = useMachines();
   const runtime = useRuntime();
   const navigate = useNavigate();
   const { queryClient } = useRouteContext({ from: "__root__" });
@@ -78,7 +87,7 @@ export function ProjectsPage() {
   const state = stateQuery.data;
   const noProjects = projects?.length === 0;
   const onboarding = runtime.kind === "local" && state && projects && needsOnboarding(state, projects);
-  const agentSetup = runtime.kind === "ssh" && noProjects && !state?.preferredAgent;
+  const agentSetup = !machines.canSwitch && runtime.kind === "ssh" && noProjects && !state?.preferredAgent;
   const error = projectsQuery.error ?? stateQuery.error;
   const retry = () => { void projectsQuery.refetch(); void stateQuery.refetch(); };
   const { status } = useUpdateStatus(runtime.kind === "local");
@@ -119,7 +128,7 @@ export function ProjectsPage() {
           ) : (
             <ResumeGlobal />
           )}
-      {(agentSetup || (error && (!projects || !state))) && <WorkspaceConnection runtime={runtime} corner />}
+      {!machines.canSwitch && (agentSetup || (error && (!projects || !state))) && <WorkspaceConnection runtime={runtime} corner />}
     </div>
   );
 }

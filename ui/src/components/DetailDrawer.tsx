@@ -6,10 +6,10 @@ import { ChartLine, ChevronDown, CircleStop, ExternalLink, ScrollText } from "lu
 import { useEffect, useRef, useState } from "react";
 import {
   timeAgo,
-  type Experiment,
   type Project,
   type Run,
 } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import { ExperimentOverview } from "./ExperimentOverview";
 import type { CodeView } from "./CodeTab";
 import { LogTerminal } from "./LogTerminal";
@@ -40,14 +40,14 @@ export function DetailDrawer({
   logSeek = null,
   onLogSeekTaken,
 }: {
-  experiment: Experiment;
-  experiments: Experiment[];
+  experiment: LocalExperiment;
+  experiments: LocalExperiment[];
   project: Project;
   view: ExperimentView;
   runs: Run[];
   selectedRunId: string | null;
   onSelectRun: (id: string | null) => void;
-  parentExperiment: Experiment | null;
+  parentExperiment: LocalExperiment | null;
   onOpenView: (view: ExperimentView, runId: string | undefined, intent: TabOpenIntent) => void;
   onOpenCode: (view: CodeView, intent: TabOpenIntent) => void;
   onOpenExperiment: (id: string, intent: TabOpenIntent) => void;
@@ -104,7 +104,7 @@ function TerminalView({
   logSeek,
   onLogSeekTaken,
 }: {
-  experiment: Experiment;
+  experiment: LocalExperiment;
   expRuns: Run[];
   view: ExperimentView;
   selectedRunId: string | null;

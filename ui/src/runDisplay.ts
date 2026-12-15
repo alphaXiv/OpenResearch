@@ -41,8 +41,7 @@ export type RunNotice =
   | { kind: "unreconciled"; detail: string }
   | { kind: "log_pending"; host: string | null }
   | { kind: "log_failed"; host: string | null; cause: string | null }
-  | { kind: "notice_failed"; error: string }
-  | { kind: "monitoring"; error: string };
+  | { kind: "notice_failed"; error: string };
 
 type ActiveRunStatus = "submitting" | "starting" | "running";
 
@@ -125,8 +124,7 @@ export function runNotice(run: Pick<Run, "status" | "backend"> & Partial<Pick<Ru
     }
     if (runCancelling(run) && run.cancelError) return { kind: "cancel_refused", detail: run.cancelError };
     if (runCancelling(run)) return run.status === "submitting" ? { kind: "cancel_pending_launch", detail: null } : { kind: "cancelling" };
-    const error = run.backend?.monitoringError;
-    return typeof error === "string" && error ? { kind: "monitoring", error } : null;
+    return null;
   }
   if (contact.type === "stopping") return null;
   if (!runActive(run.status)) {
@@ -162,7 +160,7 @@ export function runApiProvider(run: Pick<Run, "backend">): string | null {
 }
 
 export function runConnectHost(run: Pick<Run, "host"> & Partial<Pick<Run, "contact" | "backend">>): string | null {
-  return run.contact?.type === "needs_auth" && !runApiProvider(run) ? run.host : null;
+  return run.contact?.type === "needs_auth" && !runApiProvider(run) ? run.host ?? null : null;
 }
 
 export function runStoppable(run: RunState): boolean {

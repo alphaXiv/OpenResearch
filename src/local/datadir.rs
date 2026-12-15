@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::error::{anyhow, Result};
-use crate::store::{self, human_bytes, Store};
+use store::Store;
+use system::data_dir::human_bytes;
+use system::error::{anyhow, Result};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -25,8 +26,8 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
         return Err(anyhow!("Path must be absolute (start with /)."));
     }
 
-    let current = store::data_dir();
-    let current_norm = crate::paths::canonicalize(&current).unwrap_or_else(|_| current.clone());
+    let current = system::data_dir::data_dir();
+    let current_norm = system::paths::canonicalize(&current).unwrap_or_else(|_| current.clone());
     if paths_equal(target, &current_norm) {
         return Err(anyhow!("That's already the current data directory."));
     }
@@ -90,7 +91,7 @@ pub fn validate_target(target: &Path, intent: TargetIntent) -> Result<ValidateRe
     })
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum MovePhase {
     Preparing,
@@ -99,7 +100,7 @@ pub enum MovePhase {
     Finalizing,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveOutcome {
     pub path: String,
@@ -107,7 +108,7 @@ pub struct MoveOutcome {
     pub old_path_left: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MoveProgress {
     pub phase: MovePhase,
@@ -119,7 +120,7 @@ pub fn move_data_dir(
     target: PathBuf,
     on_progress: impl Fn(MoveProgress) + Send,
 ) -> Result<MoveOutcome> {
-    let source = store::data_dir();
+    let source = system::data_dir::data_dir();
     on_progress(MoveProgress {
         phase: MovePhase::Preparing,
         copied_bytes: 0,
@@ -264,7 +265,7 @@ fn copy_tree(
                 total_bytes: total,
             });
         } else if ft.is_symlink() {
-            super::native_store::copy_symlink(&from, &to)?;
+            system::paths::copy_symlink(&from, &to)?;
         }
     }
     Ok(())
@@ -287,10 +288,10 @@ fn dir_size(dir: &Path) -> u64 {
 }
 
 fn paths_equal(a: &Path, b: &Path) -> bool {
-    let ca = crate::paths::canonicalize(a);
+    let ca = system::paths::canonicalize(a);
     match ca {
         Ok(ca) => {
-            ca == *b || ca == crate::paths::canonicalize(b).unwrap_or_else(|_| b.to_path_buf())
+            ca == *b || ca == system::paths::canonicalize(b).unwrap_or_else(|_| b.to_path_buf())
         }
         Err(_) => a == b,
     }

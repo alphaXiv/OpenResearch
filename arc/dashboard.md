@@ -1,6 +1,6 @@
 # The dashboard
 
-`orx up` is the long-lived web server behind the dashboard, with a React app in front of it. The app's API has no accounts and no login, so its safety rests on who can reach it. The server is also one writer among many: CLI commands, agents and supervisors change the same store while it runs, and the page has to show their changes as they happen.
+`orx up` is the long-lived web server behind the dashboard, with a React app in front of it. The app's API has no accounts and no login, so its safety rests on who can reach it. The server is the store's only writer, but not the only actor: CLI commands and agents change state through it while the page is open, and the page has to show their changes as they happen.
 
 ## What `orx up` hosts
 
@@ -11,7 +11,7 @@
 - file serving for the editor, previews and artifacts;
 - the run engine ([experiments](experiments.md));
 - remote workspace gateways ([remote](remote.md));
-- background passes: agent detection, model catalogs, cleanup sweeps, indexing older chats.
+- background passes: agent detection, model catalogs, cleanup sweeps.
 
 The same server runs inside the desktop app, headless for the CLI, and as a persistent remote host.
 
@@ -33,13 +33,13 @@ Signing in to alphaXiv runs in the server, which tells the page where to approve
 
 The only extra origin accepted is the dev UI server's, `ORX_UI_DEV_ORIGIN`, which must be loopback HTTP; a remote workspace's own gateway port refuses it. Terminal websockets re-check same-origin in the handler with no allowance.
 
-Credentials stack on top: `/api/internal/` needs a token issued to that agent ([agents](agents.md)), `/api/v2/` the server's bearer from its owner-only descriptor, apart from the hello challenge ([experiments](experiments.md)), and every other path on a persistent remote host a live attachment's bearer, apart from its own agents' run callbacks ([remote](remote.md)).
+Credentials stack on top: `/api/internal/` needs a token issued to that agent ([agents](agents.md)). On a persistent remote host every other path but the `/api/v2/` discovery hello needs a live attachment's bearer or the server's own token, which its agents hold; either reaches every route but those an SSH workspace forbids ([remote](remote.md)).
 
 **Project files are untrusted content on the dashboard's origin.** `src/commands/file_serve.rs` gives SVG, HTML and XML a sandboxing CSP, so agent-written markup cannot script the API; new routes serving project bytes go through it.
 
 ## API conventions
 
-Errors are JSON with a message the UI can show. The store is synchronous SQLite, so handlers move file walks, Git, archive building and other slow work onto blocking threads. Work a CLI command could race is coordinated through leases and claims in the store ([storage](storage.md)), because an in-memory lock stops at the process boundary.
+Errors are JSON with a message the UI can show. The store is synchronous SQLite, so handlers move file walks, Git, archive building and other slow work onto blocking threads. Work a CLI command could race reaches the server through its API, which coordinates it with leases and claims it keeps in memory ([storage](storage.md)).
 
 **No request waits on the network for long.** WebKit gives up on a response after a minute of silence, and a closed request must not cancel half-done work. Work that waits on the network, such as opening a shared project or publishing a run, runs as an operation: a request with `background=true` answers at once with an id, and the page polls it for progress and the result. Operations live in memory, so a restart loses them and the poll says to try again.
 
@@ -53,7 +53,7 @@ The visible workspace opens one event stream, `/api/events`, which is also the p
 | engine event bus | run and host changes, run monitors, engine log growth | re-reads recent runs from the store |
 | chat host broadcast | chat state, harness sign-in and catalogs, data-directory moves, Overleaf sync | the server sends `resync.required` |
 
-**Only the diff sees other processes' writes**, so polling the store stays necessary. Events patch queries already loaded; the baseline comes from the queries themselves, and chat events are edge-only, with no replay on connect.
+**Only the diff sees writes that raise no event**, so polling the store stays necessary. Events patch queries already loaded; the baseline comes from the queries themselves, and chat events are edge-only, with no replay on connect.
 
 **A gap is repaired by refetching.** Reopening a stream, after a drop or a hidden workspace, and `resync.required` refresh the live query families (`ui/src/queries/invalidation.ts`). Overlapping repairs share the current refresh and request one follow-up for gaps reported during it. A query that renders live data belongs in that list.
 

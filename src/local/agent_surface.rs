@@ -2,9 +2,9 @@ use anyhow::Context;
 use clap::CommandFactory;
 use serde_json::{json, Value};
 
-use super::agent_skills::{self, SkillSet};
-use super::model::LocalProject;
-use super::opencode::{playbook_md, ProjectState};
+use chats::playbook::{playbook_md, ProjectState};
+use projects::agent_skills::{self, SkillSet};
+use store::LocalProject;
 
 fn sample_project() -> LocalProject {
     LocalProject {
@@ -27,19 +27,23 @@ fn sample_project() -> LocalProject {
 
 fn fixed_prompts() -> Vec<(String, String)> {
     [
-        ("chat-format.md", super::opencode::CHAT_FORMAT),
+        ("chat-format.md", chats::playbook::CHAT_FORMAT),
         ("orx skill", crate::commands::skill::SKILL_MD),
-        ("global orx skill", super::harness::CLAUDE_SKILL),
-        ("Codex /orx prompt", super::harness::CODEX_PROMPT),
+        ("global orx skill", agents::CLAUDE_SKILL),
+        ("Codex /orx prompt", agents::CODEX_PROMPT),
         (
             "alphaXiv MCP instructions",
             crate::commands::alphaxiv_mcp::INSTRUCTIONS,
         ),
         (
             "compaction system prompt",
-            super::chat::COMPACT_SYSTEM_PROMPT,
+            turns::compaction::COMPACT_SYSTEM_PROMPT,
         ),
-        ("starter system prompt", super::starter::SYSTEM_PROMPT),
+        (
+            "director compaction system prompt",
+            turns::compaction::DIRECTOR_COMPACT_SYSTEM_PROMPT,
+        ),
+        ("starter system prompt", chats::starter::SYSTEM_PROMPT),
     ]
     .map(|(label, text)| (label.into(), text.into()))
     .into()
@@ -158,13 +162,13 @@ pub(crate) fn write(path: &std::path::Path) -> anyhow::Result<()> {
     let playbook = playbook_md(&sample_project(), &ProjectState::default());
     let mut prompts = vec![json!({ "label": "playbook", "content": playbook })];
     let mut texts = vec![("playbook".to_owned(), playbook)];
-    for slash in super::skills::CATALOG {
+    for slash in projects::skills::CATALOG {
         let label = format!("/{}", slash.name);
         if let Some(skill) = full.iter().find(|skill| skill.content == slash.template) {
             prompts.push(json!({ "label": label, "expands": skill.name }));
             continue;
         }
-        let text = super::skills::instructions(slash.name, true, true)
+        let text = projects::skills::instructions(slash.name, true, true)
             .with_context(|| format!("/{} has no instructions", slash.name))?;
         prompts.push(json!({ "label": label, "content": text }));
         texts.push((label, text));
@@ -268,7 +272,7 @@ fn command_json(command: &clap::Command, parent: &str) -> Value {
                 "long": arg.get_long(),
                 "short": arg.get_short().map(String::from),
                 "aliases": arg.get_all_aliases().unwrap_or_default(),
-                "help": arg.get_help().map(|help| help.to_string()),
+                "help": arg.get_help().map(std::string::ToString::to_string),
                 "hidden": arg.is_hide_set(),
                 "required": arg.is_required_set(),
                 "positional": arg.is_positional(),
@@ -284,8 +288,8 @@ fn command_json(command: &clap::Command, parent: &str) -> Value {
     json!({
         "name": command.get_name(),
         "path": path,
-        "about": command.get_about().map(|about| about.to_string()),
-        "longAbout": command.get_long_about().map(|about| about.to_string()),
+        "about": command.get_about().map(std::string::ToString::to_string),
+        "longAbout": command.get_long_about().map(std::string::ToString::to_string),
         "aliases": command.get_all_aliases().collect::<Vec<_>>(),
         "hidden": command.is_hide_set(),
         "args": args,

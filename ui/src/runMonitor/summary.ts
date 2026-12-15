@@ -49,7 +49,7 @@ export function shortLabels(titles: string[]): { labels: string[]; groups: (numb
     const { start, end } = group.length > 1 ? cut(group) : { start: 0, end: 0 };
     for (const index of group) {
       const own = words[index];
-      const text = start + end === 0 || start + end >= own.length ? distinct[index] : distinct[index].slice(own[start].start, own[own.length - 1 - end].end).replace(DANGLING, "");
+      const text = group.length < distinct.length || start + end === 0 || start + end >= own.length ? distinct[index] : distinct[index].slice(own[start].start, own[own.length - 1 - end].end).replace(DANGLING, "");
       label.set(distinct[index], start + end === 0 ? { text: distinct[index], group: null } : { text: text || distinct[index], group: head });
     }
     if (group.length === distinct.length && start + end > 0) {

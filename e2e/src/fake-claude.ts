@@ -1,0 +1,200 @@
+import { spawn } from 'node:child_process'
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { createInterface } from 'node:readline'
+import type { Step } from './agent.ts'
+
+type Event = Record<string, unknown>
+type Rpc = { id?: number; method?: string; params?: any; result?: any; error?: any }
+
+const control = process.env.ORX_E2E_AGENT
+const log = process.env.ORX_E2E_AGENT_LOG
+const args = process.argv.slice(2)
+const option = (name: string) => {
+  const index = args.indexOf(name)
+  return index < 0 ? undefined : args[index + 1]
+}
+const note = (line: string) => log && appendFileSync(log, `claude ${process.pid} ${line}\n`)
+
+const model = option('--model') ?? 'claude-e2e'
+const resumed = option('--resume')
+const sessionId = resumed && !args.includes('--fork-session') ? resumed : crypto.randomUUID()
+const usage = { input_tokens: 1200, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 300 }
+let nextId = 0
+let busy = false
+
+function emit(event: Event) {
+  const line = JSON.stringify(event)
+  note(`→ ${line}`)
+  process.stdout.write(`${line}\n`)
+}
+
+const userText = (message: any) => (message.message.content as { text?: string }[]).map((block) => block.text ?? '').join('\n')
+
+function remember(text: string) {
+  const home = process.env.CLAUDE_CONFIG_DIR
+  if (!home) return
+  const dir = path.join(home, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'))
+  mkdirSync(dir, { recursive: true })
+  appendFileSync(path.join(dir, `${sessionId}.jsonl`), `${JSON.stringify({ type: 'user', sessionId, message: { role: 'user', content: text } })}\n`)
+}
+
+function assistant(content: object[]) {
+  emit({ type: 'assistant', uuid: crypto.randomUUID(), session_id: sessionId, message: { id: `msg_${nextId++}`, type: 'message', role: 'assistant', model, content, usage } })
+}
+
+function stream(kind: 'text' | 'thinking', text: string) {
+  const id = `msg_${nextId++}`
+  const event = (inner: object) => emit({ type: 'stream_event', uuid: crypto.randomUUID(), session_id: sessionId, event: inner })
+  event({ type: 'message_start', message: { id, type: 'message', role: 'assistant', model, content: [], usage } })
+  event({ type: 'content_block_start', index: 0, content_block: kind === 'text' ? { type: 'text', text: '' } : { type: 'thinking', thinking: '' } })
+  event({ type: 'content_block_delta', index: 0, delta: kind === 'text' ? { type: 'text_delta', text } : { type: 'thinking_delta', thinking: text } })
+  event({ type: 'content_block_stop', index: 0 })
+  event({ type: 'message_delta', delta: { stop_reason: kind === 'text' ? 'end_turn' : null }, usage })
+  emit({
+    type: 'assistant',
+    uuid: crypto.randomUUID(),
+    session_id: sessionId,
+    message: { id, type: 'message', role: 'assistant', model, content: [kind === 'text' ? { type: 'text', text } : { type: 'thinking', thinking: text }], usage },
+  })
+}
+
+function toolResult(toolUseId: string, content: string, isError: boolean) {
+  emit({ type: 'user', uuid: crypto.randomUUID(), session_id: sessionId, message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: toolUseId, content, is_error: isError }] } })
+}
+
+async function bash(command: string) {
+  const id = `toolu_${nextId++}`
+  assistant([{ type: 'tool_use', id, name: 'Bash', input: { command } }])
+  const child = spawn('/bin/sh', ['-c', command], { stdio: ['ignore', 'pipe', 'pipe'] })
+  let output = ''
+  child.stdout.on('data', (chunk) => (output += chunk))
+  child.stderr.on('data', (chunk) => (output += chunk))
+  const code = await new Promise<number>((resolve) => child.once('close', (exit) => resolve(exit ?? 1)))
+  toolResult(id, output, code !== 0)
+}
+
+let bridge: Promise<(method: string, params: object) => Promise<Rpc>> | undefined
+
+function startBridge() {
+  const config = JSON.parse(readFileSync(option('--mcp-config')!, 'utf8')).mcpServers.orx
+  const server = spawn(config.command, config.args, { env: { ...process.env, ...config.env }, stdio: ['pipe', 'pipe', 'inherit'] })
+  const waiting = new Map<number, (message: Rpc) => void>()
+  let id = 0
+  createInterface({ input: server.stdout }).on('line', (line) => {
+    note(`mcp ← ${line}`)
+    const message = JSON.parse(line) as Rpc
+    waiting.get(message.id!)?.(message)
+    waiting.delete(message.id!)
+  })
+  const write = (message: Rpc) => {
+    const line = JSON.stringify({ jsonrpc: '2.0', ...message })
+    note(`mcp → ${line}`)
+    server.stdin.write(`${line}\n`)
+  }
+  const call = (method: string, params: object) => {
+    const request = id++
+    write({ id: request, method, params })
+    return new Promise<Rpc>((resolve) => waiting.set(request, resolve))
+  }
+  return call('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '2.1.250' } }).then(() => {
+    write({ method: 'notifications/initialized' })
+    return call
+  })
+}
+
+async function permission(command: string) {
+  const id = `toolu_${nextId++}`
+  const input = { command }
+  assistant([{ type: 'tool_use', id, name: 'Bash', input }])
+  if (option('--permission-prompt-tool') !== 'mcp__orx__approve') return toolResult(id, 'approved', false)
+  bridge ??= startBridge()
+  const call = await bridge
+  const answer = await call('tools/call', { name: 'approve', arguments: { tool_name: 'Bash', input, tool_use_id: id } })
+  const decision = JSON.parse(answer.result.content[0].text) as { behavior: string; message?: string }
+  if (decision.behavior === 'allow') toolResult(id, 'approved', false)
+  else toolResult(id, decision.message ?? 'denied', true)
+}
+
+async function turn(uuid: string, text: string) {
+  busy = true
+  emit({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
+  emit({ type: 'system', subtype: 'init', session_id: sessionId, cwd: process.cwd(), model, permissionMode: option('--permission-mode') ?? 'default', tools: ['Bash'], mcp_servers: [] })
+  emit({ type: 'user', uuid, session_id: sessionId, isReplay: true, message: { role: 'user', content: [{ type: 'text', text }] } })
+  remember(text)
+  const steps = control ? ((await (await fetch(`${control}/turn`, { method: 'POST', body: JSON.stringify({ text }) })).json()) as Step[]) : []
+  let last = ''
+  for (const step of steps) {
+    if ('say' in step) {
+      stream('text', step.say)
+      last = step.say
+    } else if ('think' in step) stream('thinking', step.think)
+    else if ('run' in step) await bash(step.run)
+    else if ('permission' in step) await permission(step.permission)
+    else if ('hold' in step) await fetch(`${control}/hold/${encodeURIComponent(step.hold)}`, { method: 'POST' })
+    else if ('exit' in step) process.exit(step.exit)
+  }
+  busy = false
+  emit({
+    type: 'result',
+    subtype: 'success',
+    is_error: false,
+    session_id: sessionId,
+    result: last,
+    num_turns: 1,
+    duration_ms: 10,
+    usage,
+    modelUsage: { [model]: { inputTokens: 1200, outputTokens: 300, cacheReadInputTokens: 0, cacheCreationInputTokens: 0, contextWindow: 200000, costUSD: 0.01 } },
+    permission_denials: [],
+  })
+}
+
+async function steer(uuid: string, text: string) {
+  emit({ type: 'command_lifecycle', state: 'started', command_uuid: uuid })
+  if (control) await fetch(`${control}/steer`, { method: 'POST', body: JSON.stringify({ text }) })
+  stream('text', `Steer received: ${text.split('\n').at(-1)}`)
+}
+
+const models = {
+  models: [
+    { value: 'default', displayName: 'Default', description: 'Claude E2E · Recommended', resolvedModel: 'claude-e2e' },
+    { value: 'claude-e2e', displayName: 'Claude E2E', description: 'Claude E2E · For end-to-end tests', supportedEffortLevels: ['low', 'medium', 'high'], contextWindow: 200000 },
+  ],
+}
+
+function answer(request: { request_id: string; request: { subtype: string } }) {
+  const success = (response: object) => emit({ type: 'control_response', response: { subtype: 'success', request_id: request.request_id, response } })
+  switch (request.request.subtype) {
+    case 'list_models':
+      return success(models)
+    case 'get_context_usage':
+      return success({ isAutoCompactEnabled: true, autoCompactThreshold: 180000 })
+    case 'stop_task':
+      return success({})
+    default:
+      emit({ type: 'control_response', response: { subtype: 'error', request_id: request.request_id, error: `Unsupported control request subtype: ${request.request.subtype}` } })
+  }
+}
+
+async function oneShot() {
+  const text = option('-p') ?? ''
+  const reply: { say?: string } = control ? await (await fetch(`${control}/one-shot`, { method: 'POST', body: JSON.stringify({ text }) })).json() : {}
+  const say = reply.say ?? ''
+  if (option('--output-format') === 'json') process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: say, usage }))
+  else process.stdout.write(say)
+}
+
+note(`argv ${JSON.stringify(args)}`)
+if (args.includes('-p')) await oneShot()
+else {
+  const input = createInterface({ input: process.stdin })
+  input.on('line', (line) => {
+    note(`← ${line}`)
+    const message = JSON.parse(line)
+    if (message.type === 'control_request') return answer(message)
+    if (message.type !== 'user') return
+    if (busy) return void steer(message.uuid, userText(message))
+    void turn(message.uuid, userText(message))
+  })
+  input.on('close', () => process.exit(0))
+}

@@ -1,3 +1,4 @@
+import { useMachines } from "../../machineSelection";
 import {
   useContext,
   memo,
@@ -5,6 +6,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
@@ -14,19 +16,16 @@ import { useWorkspace } from "../../workspace";
 import { Menu } from "@base-ui/react/menu";
 import { DirectionProvider } from "@base-ui/react/direction-provider";
 import { EscapeScope } from "../EscapeScope";
+import type { SidebarGrouping, WorkingPlace } from "../../sidebarPrefs";
 import { ProjectInfoCard } from "../ProjectInfoCard";
-import { mutReconnectRemote } from "../../queries/settings";
-import { remoteConnection } from "../WorkspaceConnection";
 import { MachineIcon, useMachineUiState } from "../RemoteIcon";
 import { ProjectIconTile, initialsMark } from "../ProjectIcon";
 import { AgentIconTile } from "../AgentIcon";
 import { CARD_FADE_MS, SessionHoverCard } from "../SessionHoverCard";
 import type { SidebarMachine } from "../../sidebarLayout";
 import { mutSetChatReportEnabled } from "../../queries/chat";
-import { useMutate } from "@clo/react-mutation";
 import { sessionAcpHarness } from "../../acp";
 import { selectionHarness } from "../../modelSelection";
-import { usable } from "../../RemoteRuntime";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { m } from "../../paraglide/messages.js";
@@ -35,6 +34,7 @@ import {
   Check,
   Clock,
   FlaskConical,
+  MessageCircleQuestion,
   CircleCheck,
   Gauge,
   Hourglass,
@@ -44,6 +44,7 @@ import {
   SlidersHorizontal,
   TriangleAlert,
   Server,
+  Zap,
 } from "lucide-react";
 import { chatStatus, chatStatusWorking, type ChatStatus } from "../../chatStatus";
 import {
@@ -62,15 +63,17 @@ import type { ShownRun } from "../../runMonitor/types";
 import { harnessLabel, usePopover } from "../ModelPicker";
 import { useModelName } from "../pickerAgents";
 import { Button, IconButton, MENU_LABEL, MENU_SEPARATOR, MenuItem, Tooltip } from "../ui";
+import type { Swarm } from "../../api";
+import { SwarmIcon } from "../swarm/SwarmIcon";
+import { questionsCountLabel } from "../swarm/SwarmDock";
+import { formatRemainingMs } from "../swarm/swarmConfig";
 import { cleanToolError } from "./ToolRows";
 
 export type SessionFilter = "active" | "archived" | "all";
 
-export const SIDEBAR_GROUPINGS = ["projects", "inbox"] as const;
-export type SidebarGrouping = (typeof SIDEBAR_GROUPINGS)[number];
+const SIDEBAR_GROUPINGS = ["projects", "inbox"] as const;
 
-export const WORKING_PLACES = ["above", "below", "bottom"] as const;
-export type WorkingPlace = (typeof WORKING_PLACES)[number];
+const WORKING_PLACES = ["above", "below", "bottom"] as const;
 
 const SESSION_FILTERS: { id: SessionFilter; label: () => string; railLabel: () => string }[] = [
   { id: "archived", label: m.chat_panel_archived, railLabel: m.chat_panel_archived },
@@ -185,6 +188,24 @@ function InboxStatus({ status, unread }: { status: ChatStatus; unread: boolean }
     switch (status.kind) {
       case "input":
         return [<HelpCircle key="icon" size={12} />, m.chat_status_input(), "text-accent-purple", null];
+      case "swarm": {
+        const swarmIcon = <SwarmIcon key="icon" size={13} live={status.running} />;
+        if (status.running) {
+          const left = status.endsAt !== null ? m.swarm_time_left({ time: formatRemainingMs(status.endsAt - now) }) : null;
+          return [
+            swarmIcon,
+            left ? `${m.swarm_mode_label()} ${left}` : m.swarm_mode_label(),
+            "text-accent-teal",
+            null,
+          ];
+        }
+        return [
+          swarmIcon,
+          m.swarm_mode_label(),
+          unread ? "text-accent-teal" : "text-muted",
+          timeAgo(status.since),
+        ];
+      }
       case "running":
         return [
           <FlaskConical key="icon" size={12} className="motion-safe:animate-[or-experiment-pulse_3s_ease-in-out_infinite]" />,
@@ -226,6 +247,7 @@ function SessionRow({
   busy,
   waiting,
   runs,
+  swarm = null,
   leadRun = null,
   variant,
   revealTitle,
@@ -251,6 +273,7 @@ function SessionRow({
   busy: boolean;
   waiting: boolean;
   runs: readonly ShownRun[];
+  swarm?: Swarm | null;
   leadRun?: ShownRun | null;
   variant: "list" | "inbox" | "done";
   revealTitle: number | undefined;
@@ -294,6 +317,80 @@ function SessionRow({
   const runMark = sessionRunMark(runs, session.id);
   const runFlag = runMark === "waiting" || runMark === "flagged";
   const lead = inbox && leadRun && runModel({ item: leadRun, monitor: null, shown: false, agent: m.chat_the_agent(), now: Date.now(), nextRetryMs: null });
+  const swarmDetailQuery = useQuery({
+    ...workspace.queries.getSessionSwarmQuery(session.id),
+    enabled: Boolean(inbox && swarm && swarm.status === "running"),
+  });
+  const openSwarmQuestionsCount = swarm?.status === "running" ? swarm.openOperatorQuestions ?? 0 : 0;
+  const openSwarmQuestionsTip = openSwarmQuestionsCount > 0 ? questionsCountLabel(openSwarmQuestionsCount) : null;
+  const openSwarmQuestionsBadge = openSwarmQuestionsTip ? (
+    <span
+      className="inline-flex shrink-0 items-center gap-0.5 font-medium tabular-nums text-ink-amber"
+      title={openSwarmQuestionsTip}
+    >
+      <MessageCircleQuestion size={11} className="shrink-0 text-mark-amber" aria-hidden="true" />
+      <span aria-hidden="true">{openSwarmQuestionsCount}</span>
+      <span className="sr-only">{openSwarmQuestionsTip}</span>
+    </span>
+  ) : null;
+  const swarmMiddle = useMemo(() => {
+    if (!inbox || !swarm || swarm.status !== "running") return null;
+    const detail = swarmDetailQuery.data;
+    const backendRaw = swarm.config.computeBackend;
+    const backendLabel = backendRaw === "k8s_job" || backendRaw === "k8s"
+      ? "K8s"
+      : backendRaw && backendRaw !== "local" && backendRaw !== "local_job"
+        ? backendRaw.replace(/_job$/, "")
+        : null;
+    if (detail) {
+      let activeRunCount = 0;
+      let latestActiveSlug: string | null = null;
+      for (const item of detail.shownRuns) {
+        if (["done", "failed", "cancelled", "lost"].includes(item.run.status)) continue;
+        activeRunCount += 1;
+        latestActiveSlug ??= item.experimentSlug || item.experimentName || null;
+      }
+      let working = 0;
+      let experimenting = 0;
+      for (const member of detail.members) {
+        if (member.busy) working += 1;
+        else if (member.activeRuns > 0) experimenting += 1;
+      }
+      let headline: string | null = null;
+      for (let i = detail.posts.length - 1; i >= 0; i -= 1) {
+        const post = detail.posts[i];
+        if (post.authorKind === "director" || post.meta?.kind === "steer") {
+          headline = post.meta?.summary?.trim() || post.body.split("\n")[0]?.trim() || null;
+          break;
+        }
+      }
+      if (!headline) headline = latestActiveSlug;
+      const expText = swarm.config.maxConcurrentRuns
+        ? `${activeRunCount}/${swarm.config.maxConcurrentRuns}`
+        : `${activeRunCount || experimenting}`;
+      const expTip = [
+        experimenting > 0 ? m.swarm_experimenting_count({ count: experimenting }) : null,
+        backendLabel && swarm.config.maxConcurrentRuns
+          ? `${activeRunCount}/${swarm.config.maxConcurrentRuns} ${backendLabel}`
+          : null,
+      ].filter(Boolean).join(" · ") || m.swarm_experimenting_count({ count: activeRunCount });
+      return {
+        working,
+        workingTip: m.swarm_working_count({ count: working }),
+        expText,
+        expTip,
+        headline,
+      };
+    }
+    const totalAgents = (swarm.config.agents ?? []).reduce((sum, entry) => sum + entry.count, 0);
+    return {
+      working: totalAgents,
+      workingTip: m.swarm_header_active({ count: totalAgents }),
+      expText: swarm.config.maxConcurrentRuns ? `0/${swarm.config.maxConcurrentRuns}` : null,
+      expTip: backendLabel ?? m.swarm_mode_label(),
+      headline: null,
+    };
+  }, [inbox, swarm, swarmDetailQuery.data]);
   const title = session.title?.trim() || m.chat_untitled();
   const attention = runMark === "waiting" ? m.chat_run_needs_attention() : runMark === "flagged" ? m.chat_run_flagged() : waiting ? m.chat_panel_waiting_for_your_input() : null;
   const sessionDescription = `${title} · ${harnessLabel(session.harness, session.harnessName)}${modelName ? ` · ${modelName}` : ""}${machineName ? ` · ${machineName}` : ""}${attention ? ` · ${attention}` : ""}`;
@@ -503,7 +600,7 @@ function SessionRow({
         if (!ref.current?.contains(event.relatedTarget) && !cardRef.current?.contains(event.relatedTarget)) dismissed.current = false;
         scheduleClose();
       }}
-      className={`session-row relative flex items-center gap-2 w-full ${inbox ? `inbox ${lead ? "h-17.5" : "h-12.5"}` : variant === "done" ? "h-8" : "h-8.5"} text-start px-2.25 rounded-md text-sm text-text cursor-pointer select-none [&:hover:not(.active)]:bg-surface [&.active]:bg-panel [&.active]:font-medium [&_.session-dot:empty]:hidden [&_.session-dot]:w-4 [&_.session-dot]:inline-flex [&_.session-dot]:items-center [&_.session-dot]:justify-center [&_.session-dot]:shrink-0 [&_.session-title]:flex-1 [&_.session-title]:min-w-0 [&_.session-title]:overflow-hidden [&_.session-title[data-overflow]]:[mask-image:linear-gradient(to_right,black_calc(100%_-_16px),transparent)] [&_.session-title]:whitespace-nowrap [&_.session-menu-btn]:hidden [&_.session-menu-btn]:items-center [&_.session-menu-btn]:justify-center [&_.session-menu-btn]:size-6 [&_.session-menu-btn]:-mx-1 [&_.session-menu-btn]:rounded-sm [&_.session-menu-btn]:text-muted [&_.session-menu-btn]:shrink-0 [&_.session-menu-btn:hover]:text-text [&_.session-menu-btn:hover]:bg-panel [&:hover_.session-menu-btn]:inline-flex [&:focus-visible_.session-menu-btn]:inline-flex [&_.session-menu-btn:focus-within]:inline-flex [&.menu-open_.session-menu-btn]:inline-flex [&.card-open_.session-menu-btn]:inline-flex [&:hover_.session-dot]:hidden [&:focus-visible_.session-dot]:hidden [&:has(.session-menu-btn:focus-within)_.session-dot]:hidden [&.menu-open_.session-dot]:hidden [&_.busy-dot]:w-[7px] [&_.busy-dot]:h-[7px] [&_.busy-dot]:rounded-full [&_.busy-dot]:bg-accent-teal [&_.busy-dot]:animate-[or-pulse_1.2s_infinite] [&_.busy-dot]:shrink-0 [&_.unread-dot]:w-[7px] [&_.unread-dot]:h-[7px] [&_.unread-dot]:rounded-full [&_.unread-dot]:bg-accent-blue [&_.unread-dot]:shrink-0 [&_.busy-dot.waiting]:animate-none [&_.session-title-input]:absolute [&_.session-title-input]:inset-0 [&_.session-title-input]:size-full [&_.session-title-input]:py-0 [&_.session-title-input]:ps-0 [&_.session-title-input]:pe-[9px] [&_.session-title-input]:indent-[9px] [&_.session-title-input]:[font:inherit] [&_.session-title-input]:text-text [&_.session-title-input]:bg-background [&_.session-title-input]:border [&_.session-title-input]:border-focus-border [&_.session-title-input]:rounded-md [&_.session-title-input]:outline-none [&.editing]:bg-surface [&.editing]:cursor-default [&.editing_.session-menu-btn]:hidden [&.editing_.session-dot]:hidden [&_.session-done-btn]:hidden [&:hover_.session-done-btn]:inline-flex [&:focus-visible_.session-done-btn]:inline-flex [&_.session-done-btn:focus-visible]:inline-flex [&_.session-done-btn:focus-within]:inline-flex [&:has(.session-done-btn:focus-within)_.session-logo]:hidden [&.card-open_.session-done-btn]:inline-flex [&:has(.session-done-btn):hover_.session-logo]:hidden [&:has(.session-done-btn):focus-visible_.session-logo]:hidden [&:has(.session-done-btn:focus-visible)_.session-logo]:hidden [&.card-open:has(.session-done-btn)_.session-logo]:hidden [&.editing_.session-done-btn]:hidden ${active ? "active" : ""}  ${unread ? "unread" : ""}  ${open ? "menu-open" : ""} ${cardShown ? "card-open" : ""}  ${
+      className={`session-row relative flex items-center gap-2 w-full ${inbox ? `inbox ${lead || swarmMiddle ? "h-17.5" : "h-12.5"}` : variant === "done" ? "h-8" : "h-8.5"} text-start px-2.25 rounded-md text-sm text-text cursor-pointer select-none [&:hover:not(.active)]:bg-surface [&.active]:bg-panel [&.active]:font-medium [&_.session-dot:empty]:hidden [&_.session-dot]:w-4 [&_.session-dot]:inline-flex [&_.session-dot]:items-center [&_.session-dot]:justify-center [&_.session-dot]:shrink-0 [&_.session-title]:flex-1 [&_.session-title]:min-w-0 [&_.session-title]:overflow-hidden [&_.session-title[data-overflow]]:[mask-image:linear-gradient(to_right,black_calc(100%_-_16px),transparent)] [&_.session-title]:whitespace-nowrap [&_.session-menu-btn]:hidden [&_.session-menu-btn]:items-center [&_.session-menu-btn]:justify-center [&_.session-menu-btn]:size-6 [&_.session-menu-btn]:-mx-1 [&_.session-menu-btn]:rounded-sm [&_.session-menu-btn]:text-muted [&_.session-menu-btn]:shrink-0 [&_.session-menu-btn:hover]:text-text [&_.session-menu-btn:hover]:bg-panel [&:hover_.session-menu-btn]:inline-flex [&:focus-visible_.session-menu-btn]:inline-flex [&_.session-menu-btn:focus-within]:inline-flex [&.menu-open_.session-menu-btn]:inline-flex [&.card-open_.session-menu-btn]:inline-flex [&:hover_.session-dot]:hidden [&:focus-visible_.session-dot]:hidden [&:has(.session-menu-btn:focus-within)_.session-dot]:hidden [&.menu-open_.session-dot]:hidden [&_.busy-dot]:w-[7px] [&_.busy-dot]:h-[7px] [&_.busy-dot]:rounded-full [&_.busy-dot]:bg-accent-teal [&_.busy-dot]:animate-[or-pulse_1.2s_infinite] [&_.busy-dot]:shrink-0 [&_.unread-dot]:w-[7px] [&_.unread-dot]:h-[7px] [&_.unread-dot]:rounded-full [&_.unread-dot]:bg-accent-blue [&_.unread-dot]:shrink-0 [&_.busy-dot.waiting]:animate-none [&_.session-title-input]:absolute [&_.session-title-input]:inset-0 [&_.session-title-input]:size-full [&_.session-title-input]:py-0 [&_.session-title-input]:ps-0 [&_.session-title-input]:pe-[9px] [&_.session-title-input]:indent-[9px] [&_.session-title-input]:[font:inherit] [&_.session-title-input]:text-text [&_.session-title-input]:bg-background [&_.session-title-input]:border [&_.session-title-input]:border-focus-border [&_.session-title-input]:rounded-md [&_.session-title-input]:outline-none [&.editing]:bg-surface [&.editing]:cursor-default [&.editing_.session-menu-btn]:hidden [&.editing_.session-dot]:hidden [&_.session-done-btn]:hidden [&:hover_.session-done-btn]:inline-flex [&:focus-visible_.session-done-btn]:inline-flex [&_.session-done-btn:focus-visible]:inline-flex [&_.session-done-btn:focus-within]:inline-flex [&:has(.session-done-btn:focus-within)_.session-logo]:hidden [&.card-open_.session-done-btn]:inline-flex [&:has(.session-done-btn):hover_.session-logo]:hidden [&:has(.session-done-btn):focus-visible_.session-logo]:hidden [&:has(.session-done-btn:focus-visible)_.session-logo]:hidden [&.card-open:has(.session-done-btn)_.session-logo]:hidden [&.editing_.session-done-btn]:hidden ${active ? "active" : ""}  ${unread ? "unread" : ""}  ${open ? "menu-open" : ""} ${cardShown ? "card-open" : ""}  ${
         editing ? "editing" : ""
         }`}
       onContextMenu={(e) => {
@@ -540,7 +637,7 @@ function SessionRow({
         {flagMark}
         {!editing && <span className="session-logo shrink-0 text-xs tabular-nums text-muted">{timeAgo(session.updatedAt)}</span>}
         {!editing && (
-          <Tooltip content={m.chat_inbox_restore()} className="session-done-btn -my-1 -me-1 shrink-0">
+          <Tooltip interactive content={m.chat_inbox_restore()} className="session-done-btn -my-1 -me-1 shrink-0">
             <button
               className="inline-flex size-6 items-center justify-center rounded-sm text-subtext hover:bg-panel hover:text-text"
               aria-label={m.chat_inbox_restore()}
@@ -578,13 +675,39 @@ function SessionRow({
               </button>
             )}
           </div>
-          {lead && (
+          {lead ? (
             <div className={`flex h-4 min-w-0 items-center gap-1.5 text-xs ${lead.tone === "flag" ? "text-ink-amber" : "text-ink-subtext"}`}>
               {lead.tone !== "flag" && <span className="flex w-4 shrink-0 justify-center"><Mark tone={lead.tone} live={lead.live} label={lead.status} /></span>}
-              <span dir="auto" className="truncate"><Sentence text={cardSentence(lead)} tone={lead.tone} /></span>
+              <span dir="auto" className="min-w-0 flex-1 truncate"><Sentence text={cardSentence(lead)} tone={lead.tone} /></span>
+              {openSwarmQuestionsBadge}
             </div>
-          )}
-          <div className={`${lead ? "mt-0.5" : ""} flex items-center gap-2 text-xs text-subtext`}>
+          ) : swarmMiddle ? (
+            <div className="flex h-4 min-w-0 items-center gap-2 text-xs tabular-nums text-ink-subtext">
+              <span
+                className="inline-flex shrink-0 items-center gap-0.5 text-subtext"
+                title={swarmMiddle.workingTip}
+              >
+                <Zap size={11} className="shrink-0 text-accent-green" aria-hidden="true" />
+                <span>{swarmMiddle.working}</span>
+              </span>
+              {swarmMiddle.expText && (
+                <span
+                  className="inline-flex shrink-0 items-center gap-0.5 text-subtext"
+                  title={swarmMiddle.expTip}
+                >
+                  <FlaskConical size={11} className="shrink-0 text-accent-teal" aria-hidden="true" />
+                  <span>{swarmMiddle.expText}</span>
+                </span>
+              )}
+              {openSwarmQuestionsBadge}
+              {swarmMiddle.headline && (
+                <span className="min-w-0 truncate text-muted" title={swarmMiddle.headline}>
+                  {swarmMiddle.headline}
+                </span>
+              )}
+            </div>
+          ) : null}
+          <div className={`${lead || swarmMiddle ? "mt-0.5" : ""} flex items-center gap-2 text-xs text-subtext`}>
             <span className="flex min-w-0 flex-1 items-center gap-1.5">
               {machineName && (uiState?.machineIcon
                 ? <Tooltip content={machineName} className="inline-flex shrink-0"><AgentIconTile icon={uiState.machineIcon} brand={initialsMark(machineName)} size="sm" fill /></Tooltip>
@@ -595,7 +718,7 @@ function SessionRow({
               <ProjectIconTile project={project} size="sm" />
               {!project.unnamed && <span className="truncate">{projectName}</span>}
             </span>
-            <InboxStatus status={chatStatus(session, busy, waiting, runs)} unread={unread} />
+            <InboxStatus status={chatStatus(session, busy, waiting, runs, swarm)} unread={unread} />
           </div>
         </div>
       ) : <>
@@ -610,7 +733,29 @@ function SessionRow({
           </span>
         </span>
       </>}
-      {plain && runMark === "running" && !editing && (
+      {plain && swarm && !editing && openSwarmQuestionsTip && (
+        <Tooltip
+          content={openSwarmQuestionsTip}
+          className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium tabular-nums text-ink-amber"
+        >
+          <MessageCircleQuestion size={12} className="shrink-0 text-mark-amber" aria-hidden="true" />
+          <span aria-hidden="true">{openSwarmQuestionsCount}</span>
+          <span className="sr-only">{openSwarmQuestionsTip}</span>
+        </Tooltip>
+      )}
+      {plain && swarm && !editing && (
+        <Tooltip
+          content={
+            swarm.status === "running" && swarm.endsAt
+              ? `${m.swarm_mode_label()} · ${m.swarm_time_left({ time: formatRemainingMs(swarm.endsAt - Date.now()) })}`
+              : m.swarm_mode_label()
+          }
+          className={swarm.status === "running" ? "shrink-0 text-accent-teal" : "shrink-0 text-muted"}
+        >
+          <SwarmIcon size={13} live={swarm.status === "running"} />
+        </Tooltip>
+      )}
+      {plain && !swarm && runMark === "running" && !editing && (
         <Tooltip content={m.chat_experiment_running()} className="shrink-0 text-accent-green">
           <FlaskConical size={14} className="motion-safe:animate-[or-experiment-pulse_3s_ease-in-out_infinite]" aria-label={m.chat_experiment_running()} />
         </Tooltip>
@@ -719,13 +864,13 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
               onContextMenu={(event) => event.preventDefault()}
             >
               <Menu.Item nativeButton render={item} onClick={onRename}>{m.chat_panel_rename()}</Menu.Item>
-              <Menu.Item nativeButton render={item} onClick={onSetArchived}>{archiveLabel}</Menu.Item>
               {onMarkBelowDone && <Menu.Item nativeButton render={item} onClick={onMarkBelowDone}>{m.chat_inbox_mark_below_done()}</Menu.Item>}
               {onMoveToProject && <Menu.Item nativeButton render={item} onClick={onMoveToProject.run}>{onMoveToProject.label}</Menu.Item>}
               {onProjectSettings && <Menu.Item nativeButton render={item} onClick={onProjectSettings}>{m.sidebar_project_settings()}</Menu.Item>}
               {onTurnOnStatus && <Menu.Item nativeButton render={item} onClick={onTurnOnStatus}>{m.status_report_turn_on()}</Menu.Item>}
               <Menu.Separator className="my-1 border-t border-border" />
-              <Menu.Item nativeButton render={<MenuItem size="compact" danger className="data-highlighted:bg-surface" />} onClick={onDelete}>{m.chat_panel_delete()}</Menu.Item>
+              <Menu.Item nativeButton render={<MenuItem size="compact" danger className="data-highlighted:bg-surface" />} onClick={onDelete}>{m.chat_delete_forever()}</Menu.Item>
+              <Menu.Item nativeButton render={item} onClick={onSetArchived}>{archiveLabel}</Menu.Item>
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>
@@ -735,11 +880,11 @@ function SessionMenu({ at, label, archiveLabel, onClose, onRename, onSetArchived
 }
 
 export interface SidebarActions {
-  toggleProjectCollapsed: (project: Project) => void;
-  pinProject: (project: Project) => void;
-  projectRemoved: (project: Project) => void;
-  newProjectChat: (project: Project) => void;
-  openProjectSettings: (project: Project) => void;
+  toggleProjectCollapsed: (project: Project, machine: string | null) => void;
+  pinProject: (project: Project, machine: string | null) => void;
+  projectRemoved: (project: Project, machine: string | null) => void;
+  newProjectChat: (project: Project, machine: string | null) => void;
+  openProjectSettings: (project: Project, machine: string | null) => void;
   openSession: (session: ChatSession, project: Project, machine: string | null) => void;
   openExperiment: (session: ChatSession, projectId: string, experimentId: string, machine: string | null) => void;
   openChatProjectSettings: (project: Project, machine: string | null) => void;
@@ -754,40 +899,35 @@ export interface SidebarActions {
 export const SidebarProjectCard = memo(({
   actions,
   project,
+  machine = null,
   ...card
 }: Omit<React.ComponentProps<typeof ProjectInfoCard>, "onToggleCollapsed" | "onPin" | "onRemoved" | "onNewChat" | "onOpenSettings"> & {
   actions: React.RefObject<SidebarActions>;
+  machine?: string | null;
 }) => {
   useLocale();
   return (
     <ProjectInfoCard
       {...card}
       project={project}
-      onToggleCollapsed={() => actions.current.toggleProjectCollapsed(project)}
-      onPin={() => actions.current.pinProject(project)}
-      onRemoved={() => actions.current.projectRemoved(project)}
-      onNewChat={() => actions.current.newProjectChat(project)}
-      onOpenSettings={() => actions.current.openProjectSettings(project)}
+      onToggleCollapsed={() => actions.current.toggleProjectCollapsed(project, machine)}
+      onPin={() => actions.current.pinProject(project, machine)}
+      onRemoved={() => actions.current.projectRemoved(project, machine)}
+      onNewChat={() => actions.current.newProjectChat(project, machine)}
+      onOpenSettings={() => actions.current.openProjectSettings(project, machine)}
     />
   );
 });
 
-export function MachineStatusRow({ index, machine, onOpen }: { index: number; machine: SidebarMachine; onOpen: () => void }) {
-  const reconnect = useMutate(mutReconnectRemote);
-  const status = machine.status ? remoteConnection(machine.status) : null;
-  const failed = machine.status === null || usable(machine.status) ? machine.error : null;
-  const action = machine.status === "disconnected" ? { label: m.remote_reconnect(), run: () => reconnect.run(machine.workspace) }
-    : status?.state === "disconnected" ? { label: m.sidebar_machine_open(), run: onOpen }
-      : failed ? { label: m.app_retry(), run: machine.retry } : null;
-  const label = failed ? m.sidebar_machine_chats_unavailable() : status?.label;
+export function MachineStatusRow({ index, machine, error }: { index: number; machine: SidebarMachine; error: string }) {
+  const name = useMachines().machineName(machine.host ?? "local");
   return (
     <div data-index={index} className="flex h-8.5 items-center gap-2 rounded-md px-2.25 text-sm text-subtext">
-      <MachineIcon workspace={machine.workspace} host={machine.host ?? m.projects_local()} size="xs" fallback={<Server size={14} className="shrink-0" aria-hidden="true" />} />
-      <span dir="auto" className="min-w-0 truncate text-text">{machine.host ?? m.projects_local()}</span>
-      {failed ? <Tooltip content={failed} className="min-w-0 truncate text-xs">{label}</Tooltip>
-        : <span className="min-w-0 flex-1 truncate text-xs">{label}</span>}
-      {failed && <span className="flex-1" />}
-      {action && <Button size="small" className="shrink-0" disabled={reconnect.isMutating} onClick={action.run}>{action.label}</Button>}
+      <MachineIcon workspace={machine.workspace} host={name} size="xs" fallback={<Server size={14} className="shrink-0" aria-hidden="true" />} />
+      <span dir="auto" className="min-w-0 truncate text-text">{name}</span>
+      <Tooltip content={error} className="min-w-0 truncate text-xs">{m.sidebar_machine_chats_unavailable()}</Tooltip>
+      <span className="flex-1" />
+      <Button size="small" className="shrink-0" onClick={machine.retry}>{m.app_retry()}</Button>
     </div>
   );
 }
@@ -813,7 +953,7 @@ export const SidebarSessionRow = memo(({
   const modelName = useModelName();
   const harness = sessionAcpHarness(session, selectionHarness(harnesses, session));
   const model = harness?.models.find((entry) => entry.id === session.model);
-  const working = row.variant !== "list" && chatStatusWorking(chatStatus(session, row.busy, row.waiting, row.runs));
+  const working = row.variant !== "list" && chatStatusWorking(chatStatus(session, row.busy, row.waiting, row.runs, row.swarm));
   return (
     <SessionRow
       {...row}

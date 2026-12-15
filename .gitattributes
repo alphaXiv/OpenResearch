@@ -10,3 +10,7 @@
 # be treated as text and normalized.
 *.pt binary
 *.pkl binary
+
+ui/src/api.gen.ts linguist-generated
+ui/src/api.schema.json linguist-generated
+src/commands/up/frozen.json linguist-generated

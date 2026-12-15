@@ -1,4 +1,5 @@
-import type { Run, RunBannerLevel, RunStatus } from "../../src/api";
+import type { Run, RunStatus } from "../../src/api";
+import type { RunBannerLevel } from "../../src/api.gen";
 import { runActive } from "../../src/runDisplay";
 import { bindingsOf, runTone, statedFlag } from "../../src/runMonitor/model";
 import type { ChatShownRun, Flag, RunMonitor, RunMonitorSummary } from "../../src/runMonitor/types";
@@ -284,7 +285,6 @@ export const specimenGroups: { name: string; specimens: Specimen[] }[] = [
     one("Reported rows disagree with the plan", { ...pipeline, disagrees: { stage: "eval", of: 200, unit: "examples", table: "eval", rows: 137 } }),
     one("Reporting slower than the parent", { ...plain, pace: { times: 2.5, than: "parent" } }),
     one("Reporting slower than earlier", { ...plain, pace: { times: 3, than: "earlier" } }),
-    one("Reporting error from the backend", plain, { backend: { kind: "ssh_job", monitoringError: "The run's log directory cannot be read." } }),
     one("Unreachable · SSH retry scheduled", plain, { contact: sshUnreachable }, { retryHost: true }),
     one("Needs authentication · SSH Connect", plain, { contact: sshAuth }),
     one("Needs authentication · cluster credentials", plain, { contact: sshAuth, backend: { kind: "k8s_job" }, host: null }),

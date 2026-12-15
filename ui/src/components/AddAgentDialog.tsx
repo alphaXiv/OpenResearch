@@ -305,7 +305,7 @@ export function AddAgentDialog({ remote, host, tile: opening, hideRecommended = 
   const listing = tile?.methods.find((signIn) => signIn.kind === "opencode");
   const entry = listing && integrations.data?.find((item) => item.id === listing.id);
   const ways: (OAuthSignIn | KeySignIn)[] = entry && tile ? [
-    ...entry.methods.flatMap((item): OAuthSignIn[] => item.type === "oauth" && !item.label.endsWith("(legacy)") ? [{ kind: "oauth", integration: entry.id, method: item.id, label: item.label }] : []),
+    ...entry.methods.flatMap((item): OAuthSignIn[] => item.type === "oauth" && item.id != null && item.label != null && !item.label.endsWith("(legacy)") ? [{ kind: "oauth", integration: entry.id, method: item.id, label: item.label }] : []),
     ...entry.methods.flatMap((item): KeySignIn[] => item.type === "key" ? [{ kind: "key", id: entry.id, platform: tile.name, keyUrl: listing.keyUrl }] : []),
   ] : [];
 
@@ -873,9 +873,9 @@ function ClaudeDatacenterWarning({ host, ip, confirm, cancel }: DialogContentPro
   </DialogContent>;
 }
 
-function StepBar({ labels, current, disabled, onStep }: { labels: string[]; current: number; disabled: boolean; onStep: (index: number) => void }) {
+export function StepBar({ labels, current, disabled, onStep }: { labels: string[]; current: number; disabled: boolean; onStep: (index: number) => void }) {
   return (
-    <ol className="m-0 mt-4 grid list-none grid-cols-3 gap-1 rounded-xl border border-border bg-surface p-1">
+    <ol className="m-0 mt-4 grid list-none auto-cols-fr grid-flow-col gap-1 rounded-xl border border-border bg-surface p-1">
       {labels.map((label, index) => {
         const done = index < current;
         return (

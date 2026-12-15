@@ -17,6 +17,19 @@ async function dragGrip(page: Page, by: number) {
   await page.mouse.up()
 }
 
+test('a bundled orx skill picked from the slash menu reaches the agent', async ({ page, project, agent }) => {
+  agent.script('run `orx skill orx-figures`', [{ say: 'Loaded the figures skill.' }])
+  await project.open(page)
+
+  await composer(page).click()
+  await composer(page).pressSequentially('/orx-fig')
+  await page.getByRole('button', { name: /^Orx figures/ }).click()
+  await composer(page).pressSequentially('Plot the loss.')
+  await page.getByRole('button', { name: 'Send', exact: true }).click()
+
+  await expect(page.getByText('Loaded the figures skill.')).toBeVisible()
+})
+
 test('a composer dragged short still grows with the draft', async ({ page, project }) => {
   await project.open(page)
   const firstLine = page.getByText('First line', { exact: true })

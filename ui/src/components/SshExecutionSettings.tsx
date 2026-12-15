@@ -1,60 +1,12 @@
 import { useWorkspace } from "../workspace";
-import { useId, useState } from "react";
+import { useId } from "react";
 import { useMutate } from "@clo/react-mutation";
 import type { SshHost, SshSettings } from "../api";
 import { m } from "../paraglide/messages.js";
-import { mutAddComputeHost, mutRemoveComputeHost, mutSaveSshDefault, mutSaveSshHost } from "../queries/settings";
+import { mutRemoveComputeHost, mutSaveSshDefault, mutSaveSshHost } from "../queries/settings";
 import { OptionPicker } from "./ModelPicker";
-import { showRemoteHostDialog } from "./RemoteHostDialog";
-import { Button, Input, Spinner } from "./ui";
+import { Button, Input } from "./ui";
 import { errorText } from "../errorText";
-
-export function AddSshHost() {
-  const workspace = useWorkspace();
-  const add = useMutate(mutAddComputeHost);
-  const [command, setCommand] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const typed = command.trim();
-
-  return <div className="mb-4 grid gap-2">
-    <form
-      className="flex gap-2"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (!typed || add.isPending) return;
-        setError(null);
-        add.runWithOptions(workspace, typed, {
-          onSuccessUi: () => setCommand(""),
-          onError: (failure) => setError(errorText(failure)),
-        });
-      }}
-    >
-      <Input
-        value={command}
-        onChange={(event) => {
-          setCommand(event.target.value);
-          setError(null);
-        }}
-        placeholder={m.remote_add_placeholder()}
-        aria-label={m.ssh_add_host_label()}
-        autoComplete="off"
-        autoCapitalize="off"
-        spellCheck={false}
-      />
-      <Button type="submit" disabled={!typed || add.isPending}>
-        {add.isPending && <Spinner />}
-        {m.ssh_add_host()}
-      </Button>
-    </form>
-    {error && <p role="alert" className="m-0 text-sm text-accent-red">{error}</p>}
-    <p className="m-0 text-sm text-subtext">
-      {m.ssh_remote_note()}{" "}
-      <button type="button" className="cursor-pointer rounded-sm text-text underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-focus" onClick={() => showRemoteHostDialog(workspace.dialogs)}>
-        {m.ssh_open_remote()}
-      </button>
-    </p>
-  </div>;
-}
 
 export function SshDefaultHost({ settings }: { settings: SshSettings }) {
   const workspace = useWorkspace();

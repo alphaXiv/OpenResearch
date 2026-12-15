@@ -5,8 +5,8 @@ use axum::http::{header, HeaderMap, Method, StatusCode};
 use axum::response::Response;
 use tokio_util::io::ReaderStream;
 
-use crate::error::{anyhow, Result};
-use crate::local::files::{self, FilePresentation};
+use projects::files::{self, FilePresentation};
+use system::error::{anyhow, Result};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ByteRange {
@@ -223,7 +223,7 @@ pub async fn git_response(
 
     use std::process::Stdio;
     use tokio::io::AsyncReadExt as _;
-    let mut child = tokio::process::Command::from(crate::local::git::git_command())
+    let mut child = tokio::process::Command::from(projects::git::git_command())
         .current_dir(repo)
         .env("GIT_TERMINAL_PROMPT", "0")
         .args(["cat-file", "blob", &spec])

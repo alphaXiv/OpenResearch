@@ -31,7 +31,7 @@ export function DialogContent({ className, children, ...props }: StringClass<Bas
   const error = useContext(DialogErrorContext);
   return (
     <BaseDialog.Portal container={portalContainer}>
-      <BaseDialog.Backdrop className="fixed inset-0 z-200 bg-modal-backdrop transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
+      <BaseDialog.Backdrop forceRender className="fixed inset-0 z-200 bg-modal-backdrop transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
       <BaseDialog.Viewport className="fixed inset-0 z-200 flex items-center justify-center p-5">
         <BaseDialog.Popup
           className={cn(

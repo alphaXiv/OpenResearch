@@ -9,7 +9,8 @@ import { useQueries } from "@tanstack/react-query";
 import { m } from "../../paraglide/messages.js";
 import { ltr } from "../../i18n";
 import { ArrowUpRight, Check, ChevronRight, FileText, Pencil, TriangleAlert, X } from "lucide-react";
-import type { ChatPart, PromptAnswer } from "../../api";
+import type { ChatPart } from "../../api";
+import type { RespondReq } from "../../api.gen";
 import type { ComposerAnnotation } from "../../composerStash";
 import { LitSourceLogo, paperUrl } from "../LitSourceLogo";
 import {
@@ -23,6 +24,7 @@ import type { OpenTranscriptFile } from "../../worklog/ActivityLabel";
 import { Md } from "../Md";
 import { tabOpenGestureHandlers, type TabOpenIntent } from "../../tabPreview";
 import { Button } from "../ui";
+import { SwarmIcon } from "../swarm/SwarmIcon";
 import { AnnotationsPopover } from "./Annotations";
 import { Disclosure } from "./Disclosure";
 
@@ -89,7 +91,7 @@ export function PromptCard({
   part: ChatPart;
   questionText?: string;
   answerInTranscript?: boolean;
-  onRespond?: (answer: PromptAnswer) => Promise<boolean>;
+  onRespond?: (answer: RespondReq) => Promise<boolean>;
   onOpenFile?: OpenTranscriptFile;
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
 }) {
@@ -100,7 +102,7 @@ export function PromptCard({
   if (!p) return null;
   const done = !onRespond || submitting;
 
-  const respond = async (answer: Omit<PromptAnswer, "promptId">) => {
+  const respond = async (answer: Omit<RespondReq, "promptId">) => {
     if (!onRespond || submitting) return false;
     setSubmitting(true);
     try {
@@ -112,6 +114,15 @@ export function PromptCard({
 
   if (p.kind === "env") return <EnvRequestCard part={part} done={done} respond={respond} />;
   if (p.kind === "instructions") return <InstructionsProposalCard part={part} done={done} respond={respond} />;
+  if (p.kind === "swarm_setup") {
+    if (!p.resolved) return null;
+    return (
+      <div className="flex items-center gap-2 py-1 text-sm text-subtext">
+        <SwarmIcon size={15} className="shrink-0 text-accent-teal" />
+        {p.approved ? m.swarm_proposal_started() : m.swarm_proposal_dismissed()}
+      </div>
+    );
+  }
 
   if (p.resolved) {
     if (p.kind === "permission") return null;

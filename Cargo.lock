@@ -3,6 +3,32 @@
 version = 4
 
 [[package]]
+name = "account"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "api",
+ "base64 0.22.1",
+ "futures",
+ "httpdate",
+ "libc",
+ "reqwest",
+ "roxmltree",
+ "schemars 1.2.2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "store",
+ "system",
+ "tokio",
+ "tokio-util",
+ "url",
+ "urlencoding",
+ "uuid",
+]
+
+[[package]]
 name = "adler2"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -67,6 +93,40 @@ dependencies = [
  "serde_with",
  "strum",
  "tracing",
+]
+
+[[package]]
+name = "agents"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agent-client-protocol",
+ "anyhow",
+ "api",
+ "async-trait",
+ "base64 0.22.1",
+ "fd-lock",
+ "flate2",
+ "futures",
+ "libc",
+ "remote",
+ "reqwest",
+ "rusqlite",
+ "ruzstd",
+ "same-file",
+ "schemars 1.2.2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "system",
+ "tar",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.2",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]
@@ -154,6 +214,19 @@ name = "anyhow"
 version = "1.0.102"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f202df86484c868dbad7eaa557ef785d5c66295e41b460ef922eca0723b842c"
+
+[[package]]
+name = "api"
+version = "0.2.32"
+dependencies = [
+ "axum",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "store",
+ "system",
+ "tokio",
+]
 
 [[package]]
 name = "arbitrary"
@@ -527,6 +600,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
 
 [[package]]
+name = "chats"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agents",
+ "api",
+ "async-trait",
+ "base64 0.22.1",
+ "compute",
+ "futures",
+ "projects",
+ "regex",
+ "remote",
+ "runs",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "store",
+ "system",
+ "tokio",
+ "turns",
+ "uuid",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -602,6 +701,36 @@ checksum = "cfc320937d09e6de266b31b9afb480f197d7a861be86be7cb2ea7e5d1bfffc5e"
 dependencies = [
  "bytes",
  "memchr",
+]
+
+[[package]]
+name = "compute"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "anyhow",
+ "api",
+ "async-trait",
+ "base64 0.22.1",
+ "fd-lock",
+ "futures",
+ "glob",
+ "libc",
+ "orx-host",
+ "orx-host-proto",
+ "orx-signals",
+ "remote",
+ "reqwest",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "system",
+ "tokio",
+ "tokio-util",
+ "toml 0.8.2",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -864,6 +993,67 @@ dependencies = [
 ]
 
 [[package]]
+name = "diesel"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9824c36a57a17ece4c8883baed41dc3eb81b2b949364c174750acc462e19b5ec"
+dependencies = [
+ "bitflags 2.13.0",
+ "diesel_derives",
+ "downcast-rs 2.0.2",
+ "libsqlite3-sys",
+ "serde_json",
+ "sqlite-wasm-rs",
+ "sqlstate",
+ "time",
+]
+
+[[package]]
+name = "diesel_attribute_parser"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de6c008369e0bc4e26f385874b8d1da517112b4ebe2f8e6b1e3331c781039d71"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
+]
+
+[[package]]
+name = "diesel_derives"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90c0b085880f70a6668dd2365040f4dd07aaf6ebe9e6b8626528efcb0553a780"
+dependencies = [
+ "diesel_attribute_parser",
+ "diesel_table_macro_syntax",
+ "dsl_auto_type",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
+]
+
+[[package]]
+name = "diesel_migrations"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "08c9f048650c19d17cbe5918afd81d21a5c1c92f5f37dd9a66846958cd81c3c0"
+dependencies = [
+ "diesel",
+ "migrations_internals",
+ "migrations_macros",
+]
+
+[[package]]
+name = "diesel_table_macro_syntax"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d05c7977b58892eda3f17d46fd57fb23e865d1e54f59b224a6cc09935013747c"
+dependencies = [
+ "syn 3.0.6",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -993,10 +1183,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
+name = "downcast-rs"
+version = "2.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "117240f60069e65410b3ae1bb213295bd828f707b5bec6596a1afc8793ce0cbc"
+
+[[package]]
 name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
+name = "dsl_auto_type"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cc51ea5a4c1cfac05a51e51cdbb6a5471bbb88091fcb045a27ff13b38e9a3204"
+dependencies = [
+ "darling",
+ "either",
+ "heck 0.5.0",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
+]
 
 [[package]]
 name = "dtoa"
@@ -1728,6 +1938,15 @@ dependencies = [
 
 [[package]]
 name = "hashbrown"
+version = "0.16.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "841d1cc9bed7f9236f321df977030373f4a4163ae1a7dbfe1a51a2c1a51d9100"
+dependencies = [
+ "foldhash 0.2.0",
+]
+
+[[package]]
+name = "hashbrown"
 version = "0.17.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ed5909b6e89a2db4456e54cd5f673791d7eca6732202bbf2a9cc504fe2f9b84a"
@@ -2375,6 +2594,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "migrations_internals"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ec54a4ea92c533f8ed6b8c80dc4bbd60f5b578b173399d92f19bfb5a34bd99a3"
+dependencies = [
+ "serde",
+ "toml 1.1.6+spec-1.1.0",
+]
+
+[[package]]
+name = "migrations_macros"
+version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "befb6974b8d7e9d8c48865f5f38f170f0db42faacdbc54682846bee108e0ef81"
+dependencies = [
+ "migrations_internals",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.6",
+]
+
+[[package]]
 name = "mime"
 version = "0.3.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2741,27 +2982,29 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "openresearch-cli"
-version = "0.2.31"
+version = "0.2.32"
 dependencies = [
- "aes",
+ "account",
  "agent-client-protocol",
+ "agents",
  "anyhow",
+ "api",
  "async-trait",
  "axum",
  "base64 0.22.1",
  "block2",
- "cbc",
+ "chats",
  "clap",
+ "compute",
+ "diesel",
  "dirs 5.0.1",
  "embed-resource",
  "fd-lock",
- "flate2",
  "futures",
  "glob",
  "gstreamer",
  "gtk",
  "hmac",
- "httpdate",
  "hyper",
  "hyper-util",
  "libc",
@@ -2770,39 +3013,35 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "objc2-web-kit",
- "once_cell",
  "orx-host",
  "orx-host-proto",
  "orx-keep",
  "orx-signals",
  "orx-test-support",
- "pbkdf2",
  "png",
  "portable-pty",
+ "projects",
  "raw-window-handle",
  "regex",
+ "remote",
  "reqwest",
  "rfd",
- "roxmltree",
+ "runs",
  "rusqlite",
  "rust-embed",
- "ruzstd",
- "same-file",
- "security-framework",
+ "schemars 1.2.2",
  "semver",
  "serde",
  "serde_json",
- "sha1",
  "sha2",
- "shell-words",
+ "store",
+ "system",
  "tao",
- "tar",
  "tokio",
- "tokio-tungstenite",
  "tokio-util",
  "toml 0.8.2",
  "tower",
- "unicode-segmentation",
+ "turns",
  "url",
  "urlencoding",
  "uuid",
@@ -2835,7 +3074,7 @@ dependencies = [
 
 [[package]]
 name = "orx-host"
-version = "0.1.0"
+version = "0.2.32"
 dependencies = [
  "base64 0.22.1",
  "cc",
@@ -2853,7 +3092,7 @@ dependencies = [
 
 [[package]]
 name = "orx-host-proto"
-version = "0.1.0"
+version = "0.2.32"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -2862,7 +3101,7 @@ dependencies = [
 
 [[package]]
 name = "orx-keep"
-version = "0.1.0"
+version = "0.2.32"
 dependencies = [
  "libc",
  "portable-pty",
@@ -2873,7 +3112,7 @@ dependencies = [
 
 [[package]]
 name = "orx-signals"
-version = "0.1.0"
+version = "0.2.32"
 dependencies = [
  "base64 0.22.1",
  "regex",
@@ -2884,7 +3123,7 @@ dependencies = [
 
 [[package]]
 name = "orx-test-support"
-version = "0.0.0"
+version = "0.2.32"
 dependencies = [
  "anyhow",
  "libc",
@@ -3120,7 +3359,7 @@ checksum = "b4a596a2b3d2752d94f51fac2d4a96737b8705dddd311a32b9af47211f08671e"
 dependencies = [
  "anyhow",
  "bitflags 1.3.2",
- "downcast-rs",
+ "downcast-rs 1.2.1",
  "filedescriptor",
  "lazy_static",
  "libc",
@@ -3239,6 +3478,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8fd00f0bb2e90d81d1044c2b32617f68fcb9fa3bb7640c23e9c748e53fb30934"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "projects"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "aes",
+ "agents",
+ "anyhow",
+ "api",
+ "async-trait",
+ "base64 0.22.1",
+ "cbc",
+ "compute",
+ "futures",
+ "libc",
+ "pbkdf2",
+ "reqwest",
+ "rusqlite",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2",
+ "store",
+ "system",
+ "tokio",
+ "tokio-tungstenite",
+ "urlencoding",
+ "uuid",
+ "windows-sys 0.61.2",
+ "zip",
 ]
 
 [[package]]
@@ -3441,6 +3713,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
+name = "remote"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "axum",
+ "base64 0.22.1",
+ "fd-lock",
+ "futures",
+ "hyper",
+ "hyper-util",
+ "libc",
+ "orx-host-proto",
+ "orx-keep",
+ "reqwest",
+ "rusqlite",
+ "schemars 1.2.2",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
+ "shell-words",
+ "store",
+ "system",
+ "tokio",
+ "tower",
+ "uuid",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "reqwest"
 version = "0.12.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3533,6 +3835,52 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1964b10c76125c36f8afe190065a4bf9a87bf324842c05701330bba9f1cacbb"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "rsqlite-vfs"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c51c9ae4df8a7fba42103df5c621fa3c37eccf3a3c650879e90fc48b11cc192c"
+dependencies = [
+ "hashbrown 0.16.1",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "runs"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agents",
+ "anyhow",
+ "api",
+ "async-trait",
+ "base64 0.22.1",
+ "clap",
+ "compute",
+ "diesel",
+ "fd-lock",
+ "futures",
+ "libc",
+ "once_cell",
+ "orx-host-proto",
+ "orx-signals",
+ "projects",
+ "regex",
+ "remote",
+ "reqwest",
+ "roxmltree",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "store",
+ "system",
+ "tokio",
+ "unicode-segmentation",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3956,6 +4304,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "sha1_smol"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
+
+[[package]]
 name = "sha2"
 version = "0.10.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4059,10 +4413,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "sqlite-wasm-rs"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc3efc0da82635d7e1ced0053bbbfa8c7ab9645d0bf36ceb4f7127bb85315d75"
+dependencies = [
+ "cc",
+ "js-sys",
+ "rsqlite-vfs",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "sqlstate"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "858cea190fe7555971c35a5eb336858f1bf962a2bd7ceb8704fb1759b36af2cd"
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "store"
+version = "0.2.32"
+dependencies = [
+ "diesel",
+ "diesel_migrations",
+ "fd-lock",
+ "orx-host-proto",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "system",
+ "uuid",
+]
 
 [[package]]
 name = "string_cache"
@@ -4171,6 +4558,26 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "system"
+version = "0.2.32"
+dependencies = [
+ "anyhow",
+ "dirs 5.0.1",
+ "fd-lock",
+ "libc",
+ "reqwest",
+ "same-file",
+ "schemars 1.2.2",
+ "security-framework",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4637,6 +5044,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "turns"
+version = "0.2.32"
+dependencies = [
+ "account",
+ "agents",
+ "anyhow",
+ "async-trait",
+ "fd-lock",
+ "futures",
+ "remote",
+ "reqwest",
+ "rusqlite",
+ "schemars 1.2.2",
+ "serde",
+ "serde_json",
+ "sha2",
+ "store",
+ "system",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "twox-hash"
 version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4744,6 +5174,7 @@ checksum = "d258b83ceec21034727ecee8c382cfa6c3e133699b0742c64571814fb420c9f7"
 dependencies = [
  "getrandom 0.4.2",
  "js-sys",
+ "sha1_smol",
  "wasm-bindgen",
 ]
 
@@ -4937,7 +5368,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "38a91b4eaddff87b1cd1074985e3713da4af2c49742d1b356b2c01670a67a078"
 dependencies = [
  "cc",
- "downcast-rs",
+ "downcast-rs 1.2.1",
  "rustix",
  "scoped-tls",
  "smallvec",

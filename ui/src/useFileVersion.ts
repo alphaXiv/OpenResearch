@@ -2,8 +2,8 @@ import { useQuery, queryOptions } from "@tanstack/react-query";
 import type { WorkspaceClient } from "./queries/client";
 import { useWorkspace } from "./workspace";
 
-export const fileVersionQuery = (client: WorkspaceClient, url: string) => queryOptions({
-  queryKey: client.workspaceKey("fileVersion", url),
+export const fileVersionQuery = (client: WorkspaceClient, projectId: string | null, url: string) => queryOptions({
+  queryKey: client.workspaceKey("fileVersion", projectId, url),
   staleTime: 2_000,
   refetchOnMount: "always",
   refetchOnWindowFocus: "always",
@@ -16,8 +16,8 @@ export const fileVersionQuery = (client: WorkspaceClient, url: string) => queryO
   },
 });
 
-export function useFileVersion(url: string, enabled = true) {
+export function useFileVersion(projectId: string | null, url: string, enabled = true) {
   const client = useWorkspace();
-  const query = useQuery({ ...fileVersionQuery(client, url), enabled, subscribed: enabled });
+  const query = useQuery({ ...fileVersionQuery(client, projectId, url), enabled, subscribed: enabled });
   return query.data ?? null;
 }

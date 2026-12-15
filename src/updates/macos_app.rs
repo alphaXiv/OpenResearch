@@ -26,8 +26,9 @@ use std::time::Duration;
 use semver::Version;
 use sha2::{Digest, Sha256};
 
-use super::{Outcome, SingleAssetManifest};
-use crate::error::{anyhow, Result};
+use super::Outcome;
+use account::updates::SingleAssetManifest;
+use system::error::{anyhow, Result};
 
 const BUNDLE: &str = "OpenResearch.app";
 
@@ -48,9 +49,9 @@ fn signing_requirement() -> String {
 }
 
 pub async fn fetch_manifest(timeout: Duration) -> Result<Option<SingleAssetManifest>> {
-    let channel = crate::telemetry::update_channel();
-    if channel == super::ReleaseChannel::Canary {
-        return Ok(super::fetch_canary_manifest(timeout)
+    let channel = account::updates::update_channel();
+    if channel == system::settings::ReleaseChannel::Canary {
+        return Ok(account::updates::fetch_canary_manifest(timeout)
             .await?
             .and_then(|mut manifest| {
                 manifest
@@ -66,10 +67,10 @@ pub async fn fetch_manifest(timeout: Duration) -> Result<Option<SingleAssetManif
             }));
     }
     let manifest: Option<SingleAssetManifest> =
-        super::fetch_app_manifest(MANIFEST_ASSET, timeout).await?;
+        account::updates::fetch_app_manifest(MANIFEST_ASSET, timeout).await?;
     if manifest
         .as_ref()
-        .is_some_and(|manifest| !super::valid_desktop_tag(channel, &manifest.tag))
+        .is_some_and(|manifest| !account::updates::valid_desktop_tag(channel, &manifest.tag))
     {
         return Err(anyhow!(
             "The app update belongs to a different release channel."
@@ -79,21 +80,26 @@ pub async fn fetch_manifest(timeout: Duration) -> Result<Option<SingleAssetManif
 }
 
 pub async fn update(
+    target: &super::UpdateTarget,
     root: &Path,
     current: &Version,
     dry_run: bool,
     background: bool,
-    backend_running: bool,
 ) -> Result<Outcome> {
     let parent = root
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent directory", root.display()))?;
     let staged = parent.join(STAGED_DIR);
+    let swap = || swap_bundle(root, &staged.join(BUNDLE));
 
-    if !backend_running && !dry_run {
-        if let Some((version, tag)) = super::staged_release(&staged, current) {
-            ensure_replaceable(root).await?;
-            return install(root, &staged, current, &version, &tag, background);
+    if !dry_run
+        && super::claim_install(target).is_some()
+        && super::staged_release(&staged, current).is_some()
+    {
+        ensure_replaceable(root).await?;
+        let settled = super::settle_stage(target, &staged, None, current, swap)?;
+        if !matches!(settled, super::Settled::Superseded) {
+            return Ok(report(settled, current, background));
         }
     }
 
@@ -112,13 +118,13 @@ pub async fn update(
         .transpose()?;
 
     if let (Some(manifest), Some(latest)) = (&published, &latest) {
-        let compatible = super::release_is_compatible(
+        let compatible = account::updates::release_is_compatible(
             &manifest.tag,
             &manifest.ancestors,
             Duration::from_secs(10),
         )
         .await?;
-        super::record_checked_release(&super::LatestRelease {
+        super::record_checked_release(&account::updates::LatestRelease {
             version: latest.clone(),
             tag: manifest.tag.clone(),
             compatible,
@@ -127,7 +133,10 @@ pub async fn update(
         });
         if !compatible {
             if !background {
-                println!("{}", super::compatibility_wait_message(&manifest.tag));
+                println!(
+                    "{}",
+                    account::updates::compatibility_wait_message(&manifest.tag)
+                );
             }
             return Ok(Outcome::Done);
         }
@@ -138,15 +147,14 @@ pub async fn update(
         .filter(|(manifest, latest)| super::release_available(current, latest, &manifest.tag))
     else {
         if !background {
-            println!("OpenResearch {} is up to date.", current);
+            println!("OpenResearch {current} is up to date.");
         }
         return Ok(Outcome::Done);
     };
 
     if dry_run {
         println!(
-            "OpenResearch {} → {} is available. Re-run without --dry-run to update.",
-            current, latest
+            "OpenResearch {current} → {latest} is available. Re-run without --dry-run to update."
         );
         return Ok(Outcome::Done);
     }
@@ -156,44 +164,43 @@ pub async fn update(
     sweep_leftovers(parent, root);
     let staged_already =
         super::staged_release(&staged, current).is_some_and(|(_, tag)| tag == manifest.tag);
-    if !staged_already {
+    let scratch = if staged_already {
+        None
+    } else {
         if !background {
-            eprintln!("Updating OpenResearch {} → {} ...", current, latest);
+            eprintln!("Updating OpenResearch {current} → {latest} ...");
         }
-        stage_release(&manifest, &latest, parent, &staged).await?;
-    }
+        Some(stage_release(&manifest, &latest, parent).await?)
+    };
 
-    if backend_running {
-        super::record_deferred(&latest.to_string(), &manifest.tag);
-        if !background {
-            println!(
-                "OpenResearch {} is ready. The running app installs it when it restarts.",
-                latest
-            );
-        }
-        return Ok(Outcome::Deferred);
-    }
-
-    install(root, &staged, current, &latest, &manifest.tag, background)
+    let settled = super::settle_stage(target, &staged, scratch.as_deref(), current, swap)?;
+    Ok(report(settled, current, background))
 }
 
-fn install(
-    root: &Path,
-    staged: &Path,
-    current: &Version,
-    version: &Version,
-    tag: &str,
-    background: bool,
-) -> Result<Outcome> {
-    swap_bundle(root, &staged.join(BUNDLE))?;
-    let _ = std::fs::remove_dir_all(staged);
-
-    super::record_installed(&version.to_string(), tag);
-    if !background {
-        println!("✓ Updated OpenResearch {} → {}.", current, version);
-        println!("Restart the app to run the new version.");
+pub(super) fn report(settled: super::Settled, current: &Version, background: bool) -> Outcome {
+    match settled {
+        super::Settled::Installed(version) => {
+            if !background {
+                println!("✓ Updated OpenResearch {current} → {version}.");
+                println!("Restart the app to run the new version.");
+            }
+            Outcome::Done
+        }
+        super::Settled::Deferred(version) => {
+            if !background {
+                println!(
+                    "OpenResearch {version} is ready. The running app installs it when it restarts."
+                );
+            }
+            Outcome::Deferred
+        }
+        super::Settled::Superseded => {
+            if !background {
+                println!("OpenResearch {current} is up to date.");
+            }
+            Outcome::Done
+        }
     }
-    Ok(Outcome::Done)
 }
 
 async fn ensure_replaceable(root: &Path) -> Result<()> {
@@ -229,14 +236,14 @@ async fn ensure_replaceable(root: &Path) -> Result<()> {
         return Err(anyhow!(
             "This OpenResearch.app isn't an official signed build, so it won't update itself.\n\
              Install the signed app from {}/releases/latest.",
-            super::REPO_URL
+            account::updates::REPO_URL
         ));
     }
     Ok(())
 }
 
 async fn team_id(root: &Path) -> Option<String> {
-    let out = crate::process::tokio_command("/usr/bin/codesign")
+    let out = system::process::tokio_command("/usr/bin/codesign")
         .args(["-dv", "--verbose=4"])
         .arg(root)
         .output()
@@ -253,8 +260,7 @@ async fn stage_release(
     manifest: &SingleAssetManifest,
     version: &Version,
     parent: &Path,
-    staged: &Path,
-) -> Result<()> {
+) -> Result<PathBuf> {
     let scratch = parent.join(format!(".OpenResearch-update-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&scratch)
         .map_err(|e| anyhow!("Could not create {}: {}", scratch.display(), e))?;
@@ -277,27 +283,23 @@ async fn stage_release(
                 )
             })??;
 
-        super::write_staged_release(&scratch, version, &manifest.tag)?;
-        let _ = std::fs::remove_dir_all(staged);
-        std::fs::rename(&scratch, staged).map_err(|e| {
-            anyhow!(
-                "Could not move the new app into {}: {}",
-                staged.display(),
-                e
-            )
-        })
+        super::write_staged_release(&scratch, version, &manifest.tag)
     }
     .await;
-    if built.is_err() {
+    if let Err(e) = built {
         let _ = std::fs::remove_dir_all(&scratch);
+        return Err(e);
     }
-    built
+    Ok(scratch)
 }
 
 async fn stage_verified_app(manifest: &SingleAssetManifest, staging: &Path) -> Result<PathBuf> {
-    let dmg_bytes =
-        super::fetch_release_asset(&manifest.tag, &manifest.asset, Duration::from_secs(600))
-            .await?;
+    let dmg_bytes = account::updates::fetch_release_asset(
+        &manifest.tag,
+        &manifest.asset,
+        Duration::from_secs(600),
+    )
+    .await?;
 
     let digest = format!("{:x}", Sha256::digest(&dmg_bytes));
     if !digest.eq_ignore_ascii_case(manifest.sha256.trim()) {
@@ -347,12 +349,12 @@ async fn copy_verified_app(mount: &Path, staging: &Path) -> Result<PathBuf> {
 
     // codesign proves who signed it; only Gatekeeper's assessment proves Apple
     // notarized it, which is what catches a validly-signed but revoked build.
-    let assess = crate::process::tokio_command("/usr/sbin/spctl")
+    let assess = system::process::tokio_command("/usr/sbin/spctl")
         .args(["--assess", "--type", "exec", "-vv"])
         .arg(&source)
         .output()
         .await
-        .map_err(|e| anyhow!("Could not run spctl: {}", e))?;
+        .map_err(|e| anyhow!("Could not run spctl: {e}"))?;
     let verdict = String::from_utf8_lossy(&assess.stderr);
     if !assess.status.success() || !verdict.contains("source=Notarized Developer ID") {
         return Err(anyhow!(
@@ -413,29 +415,8 @@ fn swap_bundle(root: &Path, staged: &Path) -> Result<()> {
 }
 
 pub(super) fn sweep_leftovers(parent: &Path, root: &Path) {
-    const MIN_AGE: Duration = Duration::from_secs(60 * 60);
     let bundle = root.file_name().unwrap_or_default().to_string_lossy();
-    let Ok(entries) = std::fs::read_dir(parent) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        if !is_leftover(&entry.file_name().to_string_lossy(), &bundle) {
-            continue;
-        }
-        let stale = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .is_ok_and(|m| m.elapsed().is_ok_and(|age| age >= MIN_AGE));
-        if !stale {
-            continue;
-        }
-        let path = entry.path();
-        let _ = if path.is_dir() {
-            std::fs::remove_dir_all(&path)
-        } else {
-            std::fs::remove_file(&path)
-        };
-    }
+    super::sweep_stale(parent, |name| is_leftover(name, &bundle));
 }
 
 fn is_leftover(name: &str, bundle: &str) -> bool {
@@ -445,12 +426,12 @@ fn is_leftover(name: &str, bundle: &str) -> bool {
 }
 
 async fn attach(dmg: &Path) -> Result<PathBuf> {
-    let out = crate::process::tokio_command("/usr/bin/hdiutil")
+    let out = system::process::tokio_command("/usr/bin/hdiutil")
         .args(["attach", "-nobrowse", "-readonly", "-noautoopen"])
         .arg(dmg)
         .output()
         .await
-        .map_err(|e| anyhow!("Could not run hdiutil: {}", e))?;
+        .map_err(|e| anyhow!("Could not run hdiutil: {e}"))?;
     if !out.status.success() {
         return Err(anyhow!(
             "Could not mount the downloaded disk image: {}",
@@ -489,7 +470,7 @@ fn mount_point(stdout: &str) -> Option<PathBuf> {
 }
 
 async fn detach(mount: &Path) {
-    let _ = crate::process::tokio_command("/usr/bin/hdiutil")
+    let _ = system::process::tokio_command("/usr/bin/hdiutil")
         .arg("detach")
         .arg(mount)
         .arg("-force")
@@ -498,7 +479,7 @@ async fn detach(mount: &Path) {
 }
 
 async fn run_tool(program: &str, args: &[String], context: &str) -> Result<()> {
-    let out = crate::process::tokio_command(program)
+    let out = system::process::tokio_command(program)
         .args(args)
         .kill_on_drop(true)
         .output()

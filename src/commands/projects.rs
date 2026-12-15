@@ -1,12 +1,15 @@
-use crate::error::Result;
-use crate::store::Store;
+use store::LocalProject;
+use system::error::Result;
 
 pub async fn run(args: crate::ProjectsArgs) -> Result<()> {
-    let projects = Store::open_for_reading()?
-        .list_local_projects()?
-        .into_iter()
-        .filter(|project| !project.is_scratch())
-        .collect::<Vec<_>>();
+    let mut projects: Vec<LocalProject> =
+        crate::plane::local_plane::invoke::<projects::commands::ListProjects>(&(), &())
+            .await?
+            .projects
+            .into_iter()
+            .map(|view| view.project)
+            .collect();
+    projects.retain(|project| !project.is_scratch());
 
     if args.json {
         let rows = projects

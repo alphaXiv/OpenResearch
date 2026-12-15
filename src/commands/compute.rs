@@ -1,11 +1,15 @@
-use super::up::compute_settings as settings;
-use crate::error::anyhow;
 use clap::{Args, Subcommand, ValueEnum};
 use serde_json::{json, Map, Value};
+use system::error::anyhow;
 
-use crate::client::{list_catalog, list_cpu_catalog, Disk};
-use crate::error::{require_credentials, Result};
-use crate::output::print_table;
+use crate::commands::up::api_v2::ComputeArgs;
+use crate::plane::local_plane::{invoke, relay};
+use account::credentials::require_credentials;
+use account::openresearch::{list_catalog, list_cpu_catalog, Disk};
+use compute::commands as settings;
+use runs::commands::engine::{Compute, ComputeActionPath};
+use system::error::Result;
+use system::output::print_table;
 
 pub async fn run(args: crate::ComputeArgs) -> Result<()> {
     if let Some(command) = args.command {
@@ -89,14 +93,14 @@ async fn catalog(args: CatalogArgs, json: bool) -> Result<()> {
 
 fn fmt_disk(disk: &Disk) -> String {
     let value = if disk.sizable {
-        disk.per_gb_hour.map(|r| format!("${:.4}/GB·hr", r))
+        disk.per_gb_hour.map(|r| format!("${r:.4}/GB·hr"))
     } else {
-        disk.included_gb.map(|gb| format!("{:.0}GB incl", gb))
+        disk.included_gb.map(|gb| format!("{gb:.0}GB incl"))
     };
     value.unwrap_or_else(|| "—".to_string())
 }
 
-async fn run_cpu(creds: &crate::config::Credentials, json: bool) -> Result<()> {
+async fn run_cpu(creds: &account::credentials::Credentials, json: bool) -> Result<()> {
     let offers = list_cpu_catalog(creds).await?.offers;
 
     if json {
@@ -483,6 +487,50 @@ impl ConfigureArgs {
     }
 }
 
+async fn set_default(
+    backend: Option<&str>,
+    flavor: Option<String>,
+    machine: bool,
+) -> Result<Value> {
+    relay::<settings::SetComputeDefault>(
+        &(),
+        &settings::SetComputeDefaultReq {
+            backend: backend.map(str::to_owned),
+            flavor,
+            project_id: (!machine).then(|| crate::local::resolve::CURRENT_PROJECT.to_owned()),
+        },
+    )
+    .await
+}
+
+async fn configure(backend: Backend, body: &Value) -> Result<Value> {
+    relay::<settings::ConfigureBackend>(
+        &settings::BackendPath {
+            backend: backend.name().to_owned(),
+        },
+        body,
+    )
+    .await
+}
+
+async fn show(backend: Backend) -> Result<Value> {
+    match backend {
+        Backend::Local => relay::<settings::GetLocalSettings>(&(), &()).await,
+        Backend::Ssh => relay::<settings::GetSshSettings>(&(), &()).await,
+        Backend::Slurm => relay::<settings::GetSlurmSettings>(&(), &()).await,
+        Backend::Ray => relay::<settings::GetRaySettings>(&(), &()).await,
+        Backend::Hf => relay::<settings::GetHfSettings>(&(), &()).await,
+        Backend::Modal => relay::<settings::GetModalSettings>(&(), &()).await,
+        Backend::Tinker => relay::<settings::GetTinkerSettings>(&(), &()).await,
+        Backend::K8s => relay::<settings::GetK8sSettings>(&(), &()).await,
+        Backend::Vercel => relay::<settings::GetVercelSettings>(&(), &()).await,
+        Backend::Openresearch => {
+            relay::<crate::commands::up::openresearch_settings::GetOpenResearchSettings>(&(), &())
+                .await
+        }
+    }
+}
+
 async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
     if let ComputeCommand::Test(ref args) = command {
         validate_check(args)?;
@@ -506,22 +554,30 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
         ComputeCommand::Test(args) => check(&args, "test").await?,
         ComputeCommand::Connect(ConnectArgs { check: args }) => check(&args, "connect").await?,
         ComputeCommand::Catalog(a) => return catalog(a, json_output).await,
-        ComputeCommand::Status => settings::status().await?,
-        ComputeCommand::Show { backend } => settings::show(backend.name()).await?,
+        ComputeCommand::Status => {
+            relay::<settings::GetComputeSettings>(
+                &(),
+                &settings::ComputeSettingsQuery {
+                    project_id: Some(crate::local::resolve::CURRENT_PROJECT.to_owned()),
+                },
+            )
+            .await?
+        }
+        ComputeCommand::Show { backend } => show(backend).await?,
         ComputeCommand::Default { command } => match command {
             DefaultCommand::Set {
                 backend,
                 flavor,
                 machine,
-            } => settings::default(Some(backend.name().into()), flavor, machine).await?,
-            DefaultCommand::Clear { machine } => settings::default(None, None, machine).await?,
+            } => set_default(Some(backend.name()), flavor, machine).await?,
+            DefaultCommand::Clear { machine } => set_default(None, None, machine).await?,
         },
         ComputeCommand::Configure(args) => {
-            let backend = args.backend.name();
-            settings::configure(backend, (*args).body()?).await?
+            let backend = args.backend;
+            configure(backend, &(*args).body()?).await?
         }
         ComputeCommand::SshConfig { command } => match command {
-            SshConfigCommand::Show => settings::read_ssh_config().await?,
+            SshConfigCommand::Show => relay::<settings::GetSshConfig>(&(), &()).await?,
             SshConfigCommand::Set {
                 file,
                 previous_file,
@@ -529,7 +585,14 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
                 if file == "-" && previous_file == "-" {
                     return Err(anyhow!("Only one input can use stdin."));
                 }
-                settings::write_ssh_config(read_input(&file)?, read_input(&previous_file)?).await?
+                relay::<settings::SaveSshConfig>(
+                    &(),
+                    &settings::SaveSshConfigReq {
+                        content: read_input(&file)?,
+                        previous_content: read_input(&previous_file)?,
+                    },
+                )
+                .await?
             }
         },
         ComputeCommand::Instructions { command } => {
@@ -567,25 +630,33 @@ async fn run_command(command: ComputeCommand, json_output: bool) -> Result<()> {
 }
 
 async fn check(args: &CheckArgs, action: &str) -> Result<Value> {
-    let body = json!({"backend":args.backend.name(), "host":args.host, "container":args.container, "noContainer":args.no_container, "address":args.address, "callerPythonOverrides":crate::jobs::caller_python_overrides()});
-    let client = crate::plane::local_plane::ApiClient::discover().await?;
+    let body = ComputeArgs {
+        backend: Some(args.backend.name().to_owned()),
+        host: args.host.clone(),
+        container: args.container.clone(),
+        no_container: args.no_container,
+        address: args.address.clone(),
+        caller_python_overrides: Some(compute::jobs::caller_python_overrides()),
+        prompt: None,
+    };
     if action == "connect" && matches!(args.backend, Backend::Ssh | Backend::Slurm) {
         use std::io::IsTerminal as _;
         if !std::io::stdin().is_terminal() {
             return Err(anyhow!("connect requires a terminal for login/MFA. Use configure with --credentials-file - for unattended credential setup."));
         }
-        let prompt: crate::engine::transport::Prompt = std::sync::Arc::new(|question| {
+        let prompt: remote::transport::Prompt = std::sync::Arc::new(|question| {
             Box::pin(async move { Ok(Some(secret_prompt(&question).await?)) })
         });
-        return client.connect(body, prompt).await;
+        return crate::plane::local_plane::connect(body, prompt).await;
     }
-    client
-        .json(
-            reqwest::Method::POST,
-            &format!("compute/{action}"),
-            Some(&body),
-        )
-        .await
+    invoke::<Compute>(
+        &ComputeActionPath {
+            action: action.to_owned(),
+        },
+        &body,
+    )
+    .await
+    .map(|check| check.0)
 }
 
 fn validate_check(args: &CheckArgs) -> Result<()> {
@@ -603,7 +674,7 @@ fn validate_check(args: &CheckArgs) -> Result<()> {
 }
 
 fn instructions_path() -> std::path::PathBuf {
-    crate::config::config_dir().join("compute/CUSTOM.md")
+    system::config::config_dir().join("compute/CUSTOM.md")
 }
 fn revision(content: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -650,7 +721,7 @@ fn instructions_write(path: &std::path::Path, content: &str, expected: &str) -> 
             "Custom instructions changed. Read them again before saving."
         ));
     }
-    crate::local::git::atomic_write_with_mode(path, content.as_bytes(), Some(0o600))?;
+    system::atomic_write_with_mode(path, content.as_bytes(), Some(0o600))?;
     instructions_read(path)
 }
 
@@ -662,7 +733,7 @@ async fn connect(args: &CheckArgs) -> Result<()> {
     match args.backend {
         Backend::Hf => {
             interactive_command("hf", &["auth".into(), "login".into()]).await?;
-            use crate::jobs::huggingface::{resolve_token_with_source, TokenSource};
+            use compute::jobs::huggingface::{resolve_token_with_source, TokenSource};
             if let Ok((_, TokenSource::Env | TokenSource::OpenresearchEnv)) =
                 resolve_token_with_source()
             {
@@ -670,12 +741,16 @@ async fn connect(args: &CheckArgs) -> Result<()> {
             }
         }
         Backend::Modal => {
-            settings::configure("modal", json!({"tokenId": secret_prompt("Modal token ID").await?, "tokenSecret": secret_prompt("Modal token secret").await?})).await?;
+            configure(
+                Backend::Modal,
+                &json!({"tokenId": secret_prompt("Modal token ID").await?, "tokenSecret": secret_prompt("Modal token secret").await?}),
+            )
+            .await?;
         }
         Backend::Tinker => {
-            settings::configure(
-                "tinker",
-                json!({"key": secret_prompt("Tinker API key").await?}),
+            configure(
+                Backend::Tinker,
+                &json!({"key": secret_prompt("Tinker API key").await?}),
             )
             .await?;
         }
@@ -702,10 +777,10 @@ async fn connect(args: &CheckArgs) -> Result<()> {
 }
 
 async fn interactive_command(program: &str, args: &[String]) -> Result<()> {
-    let path = crate::local::shell_env::find(program).ok_or_else(|| {
+    let path = system::shell_env::find(program).ok_or_else(|| {
         anyhow!("{program} is not installed. Install it, then retry compute connect.")
     })?;
-    let mut command = crate::process::tokio_command(path);
+    let mut command = system::process::tokio_command(path);
     command.args(args);
     if program == "ssh" {
         command.env("ORX_SSH_PROBE", "1");
@@ -743,7 +818,7 @@ struct EchoOff(String);
 impl EchoOff {
     fn new(label: &str) -> Result<Self> {
         use std::process::Stdio;
-        let original = crate::process::command("stty")
+        let original = system::process::command("stty")
             .arg("-g")
             .stdin(Stdio::inherit())
             .output()?;
@@ -754,7 +829,7 @@ impl EchoOff {
         }
         let original = String::from_utf8(original.stdout)?.trim().to_owned();
         eprint!("{label}: ");
-        if !crate::process::command("stty")
+        if !system::process::command("stty")
             .arg("-echo")
             .stdin(Stdio::inherit())
             .status()?
@@ -771,7 +846,7 @@ impl EchoOff {
 #[cfg(unix)]
 impl Drop for EchoOff {
     fn drop(&mut self) {
-        let _ = crate::process::command("stty")
+        let _ = system::process::command("stty")
             .arg(&self.0)
             .stdin(std::process::Stdio::inherit())
             .status();

@@ -1,7 +1,6 @@
-import { autoDir, fmtNumber, ltr } from "../i18n";
+import { fmtNumber, ltr } from "../i18n";
 import { loopPaperIds, orxArgsMatch, orxArgv, parseOrxLit, recordedDiscoveryQueries, shellWrapperBody } from "../orxCommand";
 import { m } from "../paraglide/messages.js";
-import { projectProposal, type ProjectProposal } from "../components/NoProject";
 import { extractHeredocs, shellSegments, type ShellSegment } from "./shell";
 import type { ToolActivity } from "./activity";
 
@@ -216,20 +215,12 @@ interface OrxShellCall {
   command: string;
   commandArgv: string[] | null;
   output: string | undefined;
-  completed: boolean;
   runIds: string[];
   experimentIds: string[];
   legacyIds: string[];
 }
 
-export function orxShellActivity({ command, commandArgv, output, completed, runIds: resourceRunIds, experimentIds: resourceExperimentIds, legacyIds }: OrxShellCall): ToolActivity | null {
-  const proposed = (proposal: ProjectProposal): ToolActivity => ({
-    kind: "project",
-    icon: "flask",
-    label: m.activity_proposed_project({ name: autoDir(proposal.name) }),
-    progressLabel: m.activity_proposing_project({ name: autoDir(proposal.name) }),
-    projectProposal: completed ? proposal : undefined,
-  });
+export function orxShellActivity({ command, commandArgv, output, runIds: resourceRunIds, experimentIds: resourceExperimentIds, legacyIds }: OrxShellCall): ToolActivity | null {
   const shellParts = shellSegments(command);
   let literatureInputs: Array<string | readonly string[]> = shellParts.map((segment) => segment.raw);
   if (commandArgv?.length) {
@@ -238,8 +229,6 @@ export function orxShellActivity({ command, commandArgv, output, completed, runI
       ? [commandArgv]
       : shellSegments(extractHeredocs(wrapperBody).text.replace(/[\t\r ]+/g, " ").trim()).map((segment) => segment.raw);
   }
-  const proposal = literatureInputs.map((input) => projectProposal(orxArgv(input))).find(Boolean);
-  if (proposal) return proposed(proposal);
   const litCalls = literatureInputs.flatMap((input) => parseOrxLit(input) ?? []);
   const litCall = litCalls.at(0) ?? null;
   const hasNonLiteratureOrx = literatureInputs.some((input) => {

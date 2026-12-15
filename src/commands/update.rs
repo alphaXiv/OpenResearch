@@ -25,8 +25,8 @@
 
 use std::time::Duration;
 
-use crate::error::{anyhow, Result};
 use crate::updates::{self, Outcome, UpdateTarget};
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::UpdateArgs) -> Result<()> {
     if std::env::var("OPENRESEARCH_CLI_DISABLE_UPDATE").as_deref() == Ok("1") {
@@ -34,11 +34,11 @@ pub async fn run(args: crate::UpdateArgs) -> Result<()> {
             "Updates are disabled for this install (OPENRESEARCH_CLI_DISABLE_UPDATE=1)."
         ));
     }
-    let (dry_run, background) = (args.dry_run, args.background);
+    let dry_run = args.dry_run;
     let result = apply(args).await;
     match &result {
         _ if dry_run => {}
-        Ok(Outcome::Contended | Outcome::Deferred) => updates::record_contended(),
+        Ok(Outcome::Deferred) => {}
         Ok(Outcome::Done) => {
             let status = updates::status();
             if !status.waiting_for_stable && !status.waiting_for_canary {
@@ -47,72 +47,51 @@ pub async fn run(args: crate::UpdateArgs) -> Result<()> {
         }
         Err(_) => updates::record_attempt(false),
     }
-    match result {
-        Ok(Outcome::Contended) if !background => {
-            Err(anyhow!("Another `orx update` is already running."))
-        }
-        Ok(_) => Ok(()),
-        Err(e) => Err(e),
-    }
+    result.map(|_| ())
 }
 
 async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
-    let lock_path = updates::updater_lock_path();
-    if let Some(parent) = lock_path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let lock_file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(&lock_path)?;
-    let mut lock = fd_lock::RwLock::new(lock_file);
-    let Ok(_guard) = lock.try_write() else {
-        return Ok(Outcome::Contended);
-    };
-
-    let current = updates::current_version();
+    let current = account::updates::current_version();
     let target = updates::preflight(args.force)?;
 
-    let claim = (!args.dry_run).then(|| updates::claim_install(&target));
-    let backend_running = matches!(claim, Some(None));
-
     if let UpdateTarget::AppBundle(root) = &target {
-        return updates::macos_app::update(
-            root,
-            &current,
-            args.dry_run,
-            args.background,
-            backend_running,
-        )
-        .await;
+        return updates::macos_app::update(&target, root, &current, args.dry_run, args.background)
+            .await;
     }
     #[cfg(target_os = "linux")]
     if let UpdateTarget::AppImage(appimage) = &target {
         return updates::linux_app::update(
+            &target,
             appimage,
             &current,
             args.dry_run,
             args.background,
-            backend_running,
         )
         .await;
     }
+    let backend_running = !args.dry_run && updates::claim_install(&target).is_none();
 
     #[cfg(windows)]
     let desktop = matches!(target, UpdateTarget::Portable(_))
-        && updates::current_channel().is_ok_and(|channel| channel.has_release_channels());
+        && updates::current_channel().is_ok_and(updates::InstallChannel::has_release_channels);
     #[cfg(not(windows))]
     let desktop = false;
 
     #[cfg(windows)]
     let installed = installed_exe(&target)?;
     #[cfg(windows)]
-    if desktop && !backend_running && !args.dry_run {
-        let staged = updates::windows::staged_dir(&installed);
-        if let Some((version, tag)) = updates::staged_release(&staged, &current) {
-            updates::windows::install_staged(&installed)?;
-            return finish(&target, &current, &version, &tag, args.background);
+    let staged = updates::windows::staged_dir(&installed);
+    #[cfg(windows)]
+    let swap = || updates::windows::swap_staged(&installed, &staged.join("orx.exe"));
+    #[cfg(windows)]
+    if desktop
+        && !backend_running
+        && !args.dry_run
+        && updates::staged_release(&staged, &current).is_some()
+    {
+        let settled = updates::settle_stage(&target, &staged, None, &current, swap)?;
+        if !matches!(settled, updates::Settled::Superseded) {
+            return Ok(report(settled, &current, args.background));
         }
     }
     if backend_running && !desktop {
@@ -122,25 +101,28 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
     let latest = if desktop {
         let Some(latest) = updates::fetch_latest_for_channel(Duration::from_secs(10)).await? else {
             if !args.background {
-                println!("orx {} is up to date.", current);
+                println!("orx {current} is up to date.");
             }
             return Ok(Outcome::Done);
         };
         latest
     } else {
-        updates::fetch_latest(Duration::from_secs(10)).await?
+        account::updates::fetch_latest(Duration::from_secs(10)).await?
     };
     updates::record_checked_release(&latest);
     if !updates::release_available(&current, &latest.version, &latest.tag) {
         if !args.background {
-            println!("orx {} is up to date.", current);
+            println!("orx {current} is up to date.");
         }
         return Ok(Outcome::Done);
     }
 
     if !latest.compatible {
         if !args.background {
-            println!("{}", updates::compatibility_wait_message(&latest.tag));
+            println!(
+                "{}",
+                account::updates::compatibility_wait_message(&latest.tag)
+            );
         }
         return Ok(Outcome::Done);
     }
@@ -158,41 +140,66 @@ async fn apply(args: crate::UpdateArgs) -> Result<Outcome> {
     }
 
     #[cfg(windows)]
-    {
-        if desktop {
-            let staged = updates::windows::staged_dir(&installed);
-            let staged_already = updates::staged_release(&staged, &current)
-                .is_some_and(|(_, tag)| tag == latest.tag);
-            if !staged_already {
-                stage_windows(&installed, &latest).await?;
-            }
-            if backend_running {
-                return Ok(deferred(&latest.version, &latest.tag, args.background));
-            }
-            updates::windows::install_staged(&installed)?;
+    if desktop {
+        let staged_already =
+            updates::staged_release(&staged, &current).is_some_and(|(_, tag)| tag == latest.tag);
+        let scratch = if staged_already {
+            None
         } else {
-            let archive = fetch_windows_archive(&latest.tag).await?;
-            updates::windows::install(&installed, &archive)?;
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let installer = updates::fetch_release_asset(
-            &latest.tag,
-            &format!("{}-installer.sh", updates::APP_NAME),
-            Duration::from_secs(60),
-        )
-        .await?;
-        run_installer(&target, &installer, args.background)?;
+            Some(stage_windows(&installed, &latest).await?)
+        };
+        let settled = updates::settle_stage(&target, &staged, scratch.as_deref(), &current, swap)?;
+        return Ok(report(settled, &current, args.background));
     }
 
-    finish(
-        &target,
-        &current,
-        &latest.version,
+    #[cfg(windows)]
+    let archive = fetch_windows_archive(&latest.tag).await?;
+    #[cfg(not(windows))]
+    let installer = account::updates::fetch_release_asset(
         &latest.tag,
-        args.background,
+        &format!("{}-installer.sh", account::updates::APP_NAME),
+        Duration::from_secs(60),
     )
+    .await?;
+
+    updates::swap_locked(&target, |backend_running| {
+        if backend_running {
+            return Ok(deferred(&latest.version, &latest.tag, args.background));
+        }
+        if updates::installed_at_least(&current, &latest.version, &latest.tag) {
+            return Ok(Outcome::Done);
+        }
+        #[cfg(windows)]
+        updates::windows::install(&installed, &archive)?;
+        #[cfg(not(windows))]
+        run_installer(&target, &installer, args.background)?;
+        finish(
+            &target,
+            &current,
+            &latest.version,
+            &latest.tag,
+            args.background,
+        )
+    })
+}
+
+#[cfg(windows)]
+fn report(settled: updates::Settled, current: &semver::Version, background: bool) -> Outcome {
+    match settled {
+        updates::Settled::Installed(version) => {
+            if !background {
+                println!("✓ Updated orx {current} → {version}.");
+            }
+            Outcome::Done
+        }
+        updates::Settled::Deferred(version) => ready(&version, background),
+        updates::Settled::Superseded => {
+            if !background {
+                println!("orx {current} is up to date.");
+            }
+            Outcome::Done
+        }
+    }
 }
 
 fn finish(
@@ -213,18 +220,21 @@ fn finish(
         }
     }
     if !background {
-        println!("✓ Updated orx {} → {}.", current, version);
+        println!("✓ Updated orx {current} → {version}.");
     }
     Ok(Outcome::Done)
 }
 
 fn deferred(version: &semver::Version, tag: &str, background: bool) -> Outcome {
     updates::record_deferred(&version.to_string(), tag);
+    ready(version, background)
+}
+
+fn ready(version: &semver::Version, background: bool) -> Outcome {
     if !background {
         println!(
-            "orx {} is ready. The running OpenResearch dashboard installs it when it restarts \
-             (automatically once idle, or with Restart in the dashboard).",
-            version
+            "orx {version} is ready. The running OpenResearch dashboard installs it when it restarts \
+             (automatically once idle, or with Restart in the dashboard)."
         );
     }
     Outcome::Deferred
@@ -236,7 +246,10 @@ async fn defer(current: &semver::Version, background: bool) -> Result<Outcome> {
         updates::record_checked_release(latest);
         if !latest.compatible {
             if !background {
-                println!("{}", updates::compatibility_wait_message(&latest.tag));
+                println!(
+                    "{}",
+                    account::updates::compatibility_wait_message(&latest.tag)
+                );
             }
             return Ok(Outcome::Done);
         }
@@ -245,7 +258,7 @@ async fn defer(current: &semver::Version, background: bool) -> Result<Outcome> {
         latest.filter(|latest| updates::release_available(current, &latest.version, &latest.tag))
     else {
         if !background {
-            println!("orx {} is up to date.", current);
+            println!("orx {current} is up to date.");
         }
         return Ok(Outcome::Done);
     };
@@ -263,7 +276,7 @@ fn run_installer(target: &UpdateTarget, installer: &[u8], quiet: bool) -> Result
     };
     let script = std::env::temp_dir().join(format!("orx-installer-{}.sh", uuid::Uuid::new_v4()));
     std::fs::write(&script, installer)?;
-    let mut cmd = crate::process::command("sh");
+    let mut cmd = system::process::command("sh");
     cmd.arg(&script)
         .env("CARGO_DIST_FORCE_INSTALL_DIR", &receipt.install_prefix);
     if !receipt.modify_path {
@@ -275,11 +288,10 @@ fn run_installer(target: &UpdateTarget, installer: &[u8], quiet: bool) -> Result
     }
     let status = cmd.status();
     let _ = std::fs::remove_file(&script);
-    let status = status.map_err(|e| anyhow!("Could not run the installer: {}", e))?;
+    let status = status.map_err(|e| anyhow!("Could not run the installer: {e}"))?;
     if !status.success() {
         return Err(anyhow!(
-            "The installer exited with {}. The previous orx is untouched.",
-            status
+            "The installer exited with {status}. The previous orx is untouched."
         ));
     }
     Ok(())
@@ -299,15 +311,21 @@ fn installed_exe(target: &UpdateTarget) -> Result<std::path::PathBuf> {
 }
 
 #[cfg(windows)]
-async fn stage_windows(installed: &std::path::Path, latest: &updates::LatestRelease) -> Result<()> {
-    if crate::telemetry::update_channel() == updates::ReleaseChannel::Canary {
+async fn stage_windows(
+    installed: &std::path::Path,
+    latest: &account::updates::LatestRelease,
+) -> Result<std::path::PathBuf> {
+    if account::updates::update_channel() == system::settings::ReleaseChannel::Canary {
         let asset = latest
             .canary_asset
             .as_ref()
             .ok_or_else(|| anyhow!("No desktop update is available yet."))?;
-        let bytes =
-            updates::fetch_release_asset(&latest.tag, &asset.asset, Duration::from_secs(600))
-                .await?;
+        let bytes = account::updates::fetch_release_asset(
+            &latest.tag,
+            &asset.asset,
+            Duration::from_secs(600),
+        )
+        .await?;
         if !matches_sha256(&bytes, &asset.sha256) {
             return Err(anyhow!(
                 "The downloaded app does not match its published checksum."
@@ -322,11 +340,15 @@ async fn stage_windows(installed: &std::path::Path, latest: &updates::LatestRele
 
 #[cfg(windows)]
 async fn fetch_windows_archive(tag: &str) -> Result<Vec<u8>> {
-    let name = format!("{}-x86_64-pc-windows-msvc.zip", updates::APP_NAME);
-    let archive = updates::fetch_release_asset(tag, &name, Duration::from_secs(600)).await?;
-    let checksum =
-        updates::fetch_release_asset(tag, &format!("{name}.sha256"), Duration::from_secs(60))
-            .await?;
+    let name = format!("{}-x86_64-pc-windows-msvc.zip", account::updates::APP_NAME);
+    let archive =
+        account::updates::fetch_release_asset(tag, &name, Duration::from_secs(600)).await?;
+    let checksum = account::updates::fetch_release_asset(
+        tag,
+        &format!("{name}.sha256"),
+        Duration::from_secs(60),
+    )
+    .await?;
     let checksum = String::from_utf8_lossy(&checksum);
     let expected = checksum.split_whitespace().next().unwrap_or_default();
     if !matches_sha256(&archive, expected) {

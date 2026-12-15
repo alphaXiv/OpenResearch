@@ -4,11 +4,12 @@ use rust_embed::RustEmbed;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::error::{anyhow, Context, Result};
-use crate::store::{now_ms, Store, StoredChatMessage, StoredChatSession, StoredRun};
+use store::{Store, StoredChatMessage, StoredChatSession, StoredRun};
+use system::error::{anyhow, Context, Result};
+use system::now_ms;
 
-use super::chat::{WirePart, WireToolState};
-use super::model::{LocalExperiment, LocalProject};
+use agents::api::{WirePart, WireToolState};
+use store::{LocalExperiment, LocalProject};
 
 pub const PROJECT_ID: &str = "demo_nanochat_v1";
 pub const PROJECT_SLUG: &str = "nanochat";
@@ -175,7 +176,7 @@ struct EvidenceAssets;
 const BOTTLENECK_REPORT: &str =
     include_str!("../../demo/nanochat/reports/nanochat-bottleneck-diagnosis.md");
 
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DemoSelection {
     pub profile: Option<String>,
@@ -194,8 +195,8 @@ pub struct DemoCompletion {
 
 pub fn complete_onboarding(selection: DemoSelection) -> Result<DemoCompletion> {
     let store = Store::open()?;
-    let data_root = crate::store::data_dir();
-    let repo = super::git::clone_path(OWNER, REPO);
+    let data_root = system::data_dir::data_dir();
+    let repo = projects::git::clone_path(OWNER, REPO);
     seed_at(&store, &data_root, &repo, selection)
 }
 
@@ -231,7 +232,8 @@ pub fn prewarm(
     if !onboarding_pending || move_in_progress.load(std::sync::atomic::Ordering::SeqCst) {
         return;
     }
-    if let Err(error) = prewarm_repository(&super::git::clone_path(OWNER, REPO), &demo_bare_path())
+    if let Err(error) =
+        prewarm_repository(&projects::git::clone_path(OWNER, REPO), &demo_bare_path())
     {
         eprintln!("orx up: demo pre-install failed: {error}");
     }
@@ -242,13 +244,13 @@ fn prewarm_repository(repo: &Path, bare: &Path) -> Result<()> {
         install_repository(repo, bare)?;
         return Ok(());
     }
-    let staging = super::git::TemporaryDirectory::new("orx-demo-prewarm")?;
+    let staging = projects::git::TemporaryDirectory::new("orx-demo-prewarm")?;
     install_repository(&staging.path().join(REPO), bare)?;
     Ok(())
 }
 
 fn demo_bare_path() -> PathBuf {
-    demo_bare_path_in(&crate::store::data_dir())
+    demo_bare_path_in(&system::data_dir::data_dir())
 }
 
 fn demo_bare_path_in(data_root: &std::path::Path) -> PathBuf {
@@ -325,9 +327,9 @@ fn repair_installed_origin_at(data_root: &Path, repo: &Path) -> Result<()> {
 
 fn same_path(stored: &str, path: &Path) -> bool {
     Path::new(stored) == path
-        || crate::paths::canonicalize(stored)
+        || system::paths::canonicalize(stored)
             .ok()
-            .zip(crate::paths::canonicalize(path).ok())
+            .zip(system::paths::canonicalize(path).ok())
             .is_some_and(|(left, right)| left == right)
 }
 
@@ -346,7 +348,7 @@ fn seed_at(
         if !same_path(&project.repo_path, repo)
             || project.github_owner != OWNER
             || project.github_repo != REPO
-            || !super::git::is_repository(repo)
+            || !projects::git::is_repository(repo)
         {
             return Err(anyhow!(
                 "The existing demo repository could not be located; its files have been preserved."
@@ -382,16 +384,16 @@ fn seed_at(
                 newly_created: false,
             });
         }
-        if !super::git::is_repository_root(repo)
+        if !projects::git::is_repository_root(repo)
             || git(repo, &["merge-base", "--is-ancestor", BASELINE_SHA, "HEAD"]).is_err()
         {
             return Err(anyhow!("The reserved demo path at {} contains an unrecognized repository; its files have been preserved.", repo.display()));
         }
-        let project = super::projects::create_project(
+        let project = projects::create_project(
             store,
             "nanochat (demo)",
             &repo.to_string_lossy(),
-            super::projects::CreateProjectOptions::default(),
+            projects::CreateProjectOptions::default(),
         )?;
         return Ok(DemoCompletion {
             project,
@@ -441,6 +443,7 @@ fn seed_at(
         updated_at: ago(seeded_at, 6, 0),
     };
     let experiment = LocalExperiment {
+        agent_status: "idle".into(),
         id: EXPERIMENT_ID.into(),
         project_id: PROJECT_ID.into(),
         parent_experiment_id: None,
@@ -452,13 +455,13 @@ fn seed_at(
                 .into(),
         ),
         run_command: project.run_command.clone().unwrap_or_default(),
-        agent_status: "idle".into(),
         created_at: ago(seeded_at, 240, 0),
         updated_at: ago(seeded_at, 9, 0),
         chat_session_id: Some(SESSION_ID.into()),
         archived: false,
     };
     let lr_probe = LocalExperiment {
+            agent_status: "idle".into(),
             id: LR_PROBE_EXPERIMENT_ID.into(),
             project_id: PROJECT_ID.into(),
             parent_experiment_id: Some(EXPERIMENT_ID.into()),
@@ -470,7 +473,6 @@ fn seed_at(
                     .into(),
             ),
             run_command: format!("{} && uv run --script scripts/demo_probe.py", probe_uv()),
-            agent_status: "idle".into(),
             created_at: ago(seeded_at, 8, 0),
             updated_at: ago(seeded_at, 8, 0),
             chat_session_id: None,
@@ -478,6 +480,7 @@ fn seed_at(
         };
     let vocab_probe_config = probe_config()?;
     let vocab_probe = LocalExperiment {
+            agent_status: "idle".into(),
             id: VOCAB_PROBE_EXPERIMENT_ID.into(),
             project_id: PROJECT_ID.into(),
             parent_experiment_id: Some(EXPERIMENT_ID.into()),
@@ -492,7 +495,6 @@ fn seed_at(
                 "{} && {PROBE_TOK_TRAIN} --vocab-size=8192 && printf '::orx:: %s\\n' '{{\"step\":1}}' && {PROBE_TRAIN}",
                 probe_setup(&vocab_probe_config)
             ),
-            agent_status: "idle".into(),
             created_at: ago(seeded_at, 6, 0),
             updated_at: ago(seeded_at, 6, 0),
             chat_session_id: None,
@@ -504,7 +506,7 @@ fn seed_at(
         experiment_id: EXPERIMENT_ID.into(),
         project_id: PROJECT_ID.into(),
         status: "done".into(),
-        backend_json: json!({ "kind": "local_job", "jobId": "demo:nanochat" }).to_string(),
+        backend_json: json!({ "kind": "local_job", "jobId": "demo:nanochat" }),
         command: project.run_command.clone().unwrap_or_default(),
         created_at: run_ended_at - RUN_LOG_SPAN_MIN * 60_000,
         updated_at: run_ended_at,
@@ -545,7 +547,7 @@ fn seed_at(
         id: USER_MESSAGE_ID.into(),
         session_id: SESSION_ID.into(),
         role: "user".into(),
-        parts_json: serde_json::to_string(&vec![WirePart::text("user-prompt", USER_PROMPT)])?,
+        parts_json: serde_json::to_value(vec![WirePart::text("user-prompt", USER_PROMPT)])?,
         created_at: ago(seeded_at, 239, 50),
         completed_at: None,
         parent_id: None,
@@ -558,7 +560,7 @@ fn seed_at(
         id: ASSISTANT_MESSAGE_ID.into(),
         session_id: SESSION_ID.into(),
         role: "assistant".into(),
-        parts_json: serde_json::to_string(&assistant_parts(&selection.harness))?,
+        parts_json: serde_json::to_value(assistant_parts(&selection.harness))?,
         created_at: ago(seeded_at, 9, 30),
         completed_at: None,
         parent_id: Some(USER_MESSAGE_ID.into()),
@@ -596,7 +598,7 @@ fn seed_at(
         id: FIGURE_USER_MESSAGE_ID.into(),
         session_id: FIGURE_SESSION_ID.into(),
         role: "user".into(),
-        parts_json: serde_json::to_string(&vec![WirePart::text(
+        parts_json: serde_json::to_value(vec![WirePart::text(
             "figure-user-prompt",
             FIGURE_USER_PROMPT,
         )])?,
@@ -612,7 +614,7 @@ fn seed_at(
         id: FIGURE_ASSISTANT_MESSAGE_ID.into(),
         session_id: FIGURE_SESSION_ID.into(),
         role: "assistant".into(),
-        parts_json: serde_json::to_string(&figure_assistant_parts(&selection.harness))?,
+        parts_json: serde_json::to_value(figure_assistant_parts(&selection.harness))?,
         created_at: ago(seeded_at, 69, 40),
         completed_at: None,
         parent_id: Some(FIGURE_USER_MESSAGE_ID.into()),
@@ -650,7 +652,7 @@ fn seed_at(
         id: LITERATURE_USER_MESSAGE_ID.into(),
         session_id: LITERATURE_SESSION_ID.into(),
         role: "user".into(),
-        parts_json: serde_json::to_string(&vec![WirePart::text(
+        parts_json: serde_json::to_value(vec![WirePart::text(
             "literature-user-prompt",
             LITERATURE_USER_PROMPT,
         )])?,
@@ -666,7 +668,7 @@ fn seed_at(
         id: LITERATURE_ASSISTANT_MESSAGE_ID.into(),
         session_id: LITERATURE_SESSION_ID.into(),
         role: "assistant".into(),
-        parts_json: serde_json::to_string(&literature_assistant_parts(&selection.harness))?,
+        parts_json: serde_json::to_value(literature_assistant_parts(&selection.harness))?,
         created_at: ago(seeded_at, 94, 40),
         completed_at: None,
         parent_id: Some(LITERATURE_USER_MESSAGE_ID.into()),
@@ -679,17 +681,17 @@ fn seed_at(
         .join("worktrees")
         .join(PROJECT_ID)
         .join(SESSION_ID);
-    super::git::ensure_worktree_at(repo, &worktree, &commit_sha)?;
+    projects::git::ensure_worktree_at(repo, &worktree, &commit_sha)?;
     let figure_worktree = data_root
         .join("worktrees")
         .join(PROJECT_ID)
         .join(FIGURE_SESSION_ID);
-    super::git::ensure_worktree_at(repo, &figure_worktree, &commit_sha)?;
+    projects::git::ensure_worktree_at(repo, &figure_worktree, &commit_sha)?;
     let literature_worktree = data_root
         .join("worktrees")
         .join(PROJECT_ID)
         .join(LITERATURE_SESSION_ID);
-    super::git::ensure_worktree_at(repo, &literature_worktree, &commit_sha)?;
+    projects::git::ensure_worktree_at(repo, &literature_worktree, &commit_sha)?;
     let newly_created = store.create_demo_snapshot(
         &project,
         &[experiment, lr_probe, vocab_probe],
@@ -751,16 +753,16 @@ fn draw_run(checkpoint: &Path, ended_at: i64) -> Result<()> {
         }
     }
 
-    crate::engine::adapters::local::signals::publish(checkpoint, &snapshot)?;
+    compute::adapters::local::signals::publish(checkpoint, &snapshot)?;
     Ok(())
 }
 
 fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> Result<()> {
-    use crate::engine::view::{self, Refusal, Source};
+    use runs::view::{self, Refusal, Source};
 
     let signals = data_root.join("run-signals");
     let checkpoint = signals.join(format!("{RUN_ID}.json"));
-    if crate::engine::adapters::local::signals::load(&checkpoint)?.is_none() {
+    if compute::adapters::local::signals::load(&checkpoint)?.is_none() {
         store.with_run_artifacts_shared(|| {
             let run = store
                 .get_run(RUN_ID)?
@@ -788,7 +790,7 @@ fn seed_monitor(store: &Store, data_root: &Path, vocab_probe_config: &Value) -> 
             Some(vocab_probe_config),
         ),
     ] {
-        if store.run_monitor_json(experiment)?.is_some() {
+        if store.experiment_monitor_settings(experiment)?.is_some() {
             continue;
         }
         let source = Source {
@@ -1466,8 +1468,7 @@ fn literature_assistant_parts(harness: &str) -> Vec<WirePart> {
     parts.push(WirePart::text(
         "literature-final",
         format!(
-            "The recorded run suggests **insufficient pretraining is the leading bottleneck**. Test that inference by increasing pretraining while keeping the model, data, and SFT recipe fixed.\n\nValidation BPB was still improving at the endpoint after **81.92M tokens**. The literature below informs the next test; it does not establish the cause of this run’s behavior.\n\n| Paper | Relevant finding | Implication here |\n| --- | --- | --- |\n| [Chinchilla](https://arxiv.org/abs/2203.15556) | Training tokens matter alongside model size. | Test more pretraining; its parameter-count convention differs from nanochat’s. |\n| [LIMA](https://arxiv.org/abs/2305.11206) | SFT can expose capabilities learned during pretraining. | Falling SFT loss alone does not establish better generation. |\n| [TinyStories](https://arxiv.org/abs/2305.07759) | Small models can generate coherently on constrained text. | Size alone does not establish the cause of repetition. |\n| [Textbooks Are All You Need](https://arxiv.org/abs/2306.11644) | Curated data can improve sample efficiency. | Data quality remains a follow-up hypothesis. |\n\n**Next experiment:** train the same d6 model from scratch to `--target-param-data-ratio=12` (**16,992 steps**, about **3.4×** the recorded token budget).\n\n- Keep architecture, data, optimizer, and the 1,500-step SFT recipe fixed.\n- Evaluate base BPB, CORE, fixed-prompt generations, and repetition at 5,000, ~11,000, and 16,992 steps.\n- Apply SFT to the final checkpoint, then compare generation and downstream evaluations.\n\n[Full diagnosis and sources]({})",
-            report_path,
+            "The recorded run suggests **insufficient pretraining is the leading bottleneck**. Test that inference by increasing pretraining while keeping the model, data, and SFT recipe fixed.\n\nValidation BPB was still improving at the endpoint after **81.92M tokens**. The literature below informs the next test; it does not establish the cause of this run’s behavior.\n\n| Paper | Relevant finding | Implication here |\n| --- | --- | --- |\n| [Chinchilla](https://arxiv.org/abs/2203.15556) | Training tokens matter alongside model size. | Test more pretraining; its parameter-count convention differs from nanochat’s. |\n| [LIMA](https://arxiv.org/abs/2305.11206) | SFT can expose capabilities learned during pretraining. | Falling SFT loss alone does not establish better generation. |\n| [TinyStories](https://arxiv.org/abs/2305.07759) | Small models can generate coherently on constrained text. | Size alone does not establish the cause of repetition. |\n| [Textbooks Are All You Need](https://arxiv.org/abs/2306.11644) | Curated data can improve sample efficiency. | Data quality remains a follow-up hypothesis. |\n\n**Next experiment:** train the same d6 model from scratch to `--target-param-data-ratio=12` (**16,992 steps**, about **3.4×** the recorded token budget).\n\n- Keep architecture, data, optimizer, and the 1,500-step SFT recipe fixed.\n- Evaluate base BPB, CORE, fixed-prompt generations, and repetition at 5,000, ~11,000, and 16,992 steps.\n- Apply SFT to the final checkpoint, then compare generation and downstream evaluations.\n\n[Full diagnosis and sources]({report_path})",
         ),
     ));
     parts
@@ -1503,12 +1504,12 @@ fn install_repository(repo: &Path, bare: &Path) -> Result<String> {
     static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _install = INSTALL
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     if repo.exists() {
         validate_worktree(repo)?;
     } else if bare.join("HEAD").is_file() {
         validate_bare_origin(bare)?;
-        super::git::restore_local_repository(repo, bare, "main")?;
+        projects::git::restore_local_repository(repo, bare, "main")?;
         validate_worktree(repo)?;
     } else {
         let parent = repo
@@ -1727,7 +1728,7 @@ fn write_assets<T: RustEmbed>(root: &Path) -> Result<()> {
 fn commit(repo: &Path, message: &str) -> Result<()> {
     let hooks = format!(
         "core.hooksPath={}",
-        crate::local::git::empty_config_file().display()
+        projects::git::empty_config_file().display()
     );
     git(
         repo,
@@ -1749,11 +1750,9 @@ fn commit(repo: &Path, message: &str) -> Result<()> {
 }
 
 fn git(dir: &Path, args: &[&str]) -> Result<String> {
-    let mut command = super::git::git_command();
+    let mut command = projects::git::git_command();
     #[cfg(windows)]
-    if BACKGROUND_BUILD.with(|flag| flag.get())
-        && !FOREGROUND_WANTED.load(std::sync::atomic::Ordering::Relaxed)
-    {
+    if BACKGROUND_BUILD.get() && !FOREGROUND_WANTED.load(std::sync::atomic::Ordering::Relaxed) {
         use std::os::windows::process::CommandExt;
         command.creation_flags(
             windows_sys::Win32::System::Threading::IDLE_PRIORITY_CLASS
@@ -1775,7 +1774,7 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     ] {
         command.env_remove(name);
     }
-    let empty_file = crate::local::git::empty_config_file();
+    let empty_file = projects::git::empty_config_file();
     let empty = empty_file.display();
     let (attributes, excludes, hooks) = (
         format!("core.attributesFile={empty}"),

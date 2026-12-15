@@ -19,21 +19,24 @@ import {
 } from "react";
 import { WorkspaceDomContext } from "../WorkspaceDom";
 import { useWorkspace, WorkspaceContext } from "../workspace";
-
 import { Dialog } from "@base-ui/react/dialog";
 import { EscapeScope } from "./EscapeScope";
 import { commandRegion, subscribeCommandRegion } from "../keyboardRegion";
 import { ChatSearch } from "./ChatSearch";
 import { chatSearchRanges } from "../chatSearch";
-import { ComposerProjectPicker } from "./ComposerProjectPicker";
+import { ComposerProjectPicker, type MachineProjectGroup } from "./ComposerProjectPicker";
+import { hasStoredSidebarGrouping, useSidebarGrouping, useWorkingPlace, type SidebarGrouping } from "../sidebarPrefs";
 import { LibraryPicker } from "./LibraryPicker";
 import { PendingProjectMove, projectLabel, showCreateProject } from "./NoProject";
-import { mutCreateScratchProject } from "../queries/projects";
-import { mutSetChatLitSources } from "../queries/settings";
+import { mutCreateScratchProject, mutUpdateProject } from "../queries/projects";
+import { mutSetChatLitSources, mutClearUsageLimit } from "../queries/settings";
+import { sessionNeedsSetup, showRemoteHostDialog } from "./RemoteHostDialog";
 import { AgentMessageCard } from "./AgentMessageCard";
 import { delegateAncestors, delegateModelLabel, delegateStatus, delegatesOf } from "../delegates";
 import { taskLocation } from "../workspaceState";
+import { SidebarHostRow } from "./SidebarHostRow";
 import { DONE_PREVIEW_HEIGHT, UNNAMED_GROUP, fitSidebarRows, sidebarGroup, sidebarRowHeight, type RailSection, type SidebarMachine, type SidebarRow } from "../sidebarLayout";
+import { SidebarProjectFilter } from "./SidebarProjectFilter";
 import { useVirtualizer, defaultRangeExtractor } from "@tanstack/react-virtual";
 import { markLiveUpdate } from "../queries/live";
 import {
@@ -57,17 +60,13 @@ import {
   useSidebarLists,
 } from "../queries/chat";
 import { useMutate } from "@clo/react-mutation";
-
 import { nativeOptions, sessionAcpHarness } from "../acp";
 import { deriveComposerSelection, harnessDisplayName, harnessKey, selectionHarness, withAutoReviewer } from "../modelSelection";
 import { useAgentSignIn } from "./HarnessSetupDialog";
-
 import { RemoteConnectionStrip, usable, useRemoteConnection } from "../RemoteRuntime";
-
 import { LOCAL_PREFIX, optimisticUserMessage } from "../queries/chatState";
 import { CancelledError, useQueries, useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouter } from "@tanstack/react-router";
-
 import {
   fileMentionContext,
   insertFileMention,
@@ -104,12 +103,12 @@ import {
   Paperclip,
   Pencil,
   Search,
+  Square,
   SquareTerminal,
   TriangleAlert,
   Trash2,
   X,
 } from "lucide-react";
-
 import { BrandMark } from "./Wordmark";
 import { chatStatus, chatStatusWorking } from "../chatStatus";
 import {
@@ -125,23 +124,23 @@ import {
   reasoningFor,
   RejectedResponseError,
   type FirstActionSurface,
-  type ChatImageAttachment,
   type ChatMessage,
+  type ChatPart,
   type ChatSession,
   type SidebarChatCursor,
   type CitedMessage,
-  type ChatSearchHit,
   type Project,
-  type PromptAnswer,
   type RuntimeInfo,
   type Run,
   type NativeChat,
   type SkillInfo,
-  type StarterPrompt,
 } from "../api";
+import type { SearchHit, StarterPrompt, ImageAttachment, RespondReq } from "../api.gen";
 import { getLocale } from "../paraglide/runtime.js";
 import { activePath } from "../transcriptTree";
 import {
+  isUsageLimitPart,
+  isTurnStatusPart,
   hasPendingInput,
   streamTailIsText,
   streamTailTool,
@@ -149,12 +148,7 @@ import {
   transcriptFileName,
   transcriptMarkdown,
 } from "../chatRendering";
-
-import {
-  queuedRetryLabel,
-  recoveryAction as parseRecoveryAction,
-  recoveryTurnOptions,
-} from "../chatRecovery";
+import { queuedRetryLabel, recoveryAction as parseRecoveryAction, recoveryTurnOptions } from "../chatRecovery";
 import {
   attachmentToken,
   isPictureType,
@@ -221,6 +215,11 @@ import type { TabOpenIntent } from "../tabPreview";
 import { Button, IconButton, LoadingRow, showAlert, Spinner, Tooltip } from "./ui";
 import { QuestionDock, useQuestions } from "./QuestionDock";
 import { PaperTitle } from "./PaperTitle";
+import type { Swarm, SwarmDetail, SwarmMember, SwarmQuestion } from "../api";
+import { AgentShapeMark } from "./swarm/AgentShapeMark";
+import { SwarmIcon } from "./swarm/SwarmIcon";
+import { SwarmProposalDock, type SwarmLaunchRequest } from "./swarm/SwarmProposalDock";
+import { asAgentShape, memberToneClasses } from "./swarm/swarmConfig";
 import {
   useTranscriptSelection,
   useAnnotationHighlights,
@@ -232,8 +231,6 @@ import { USER_MESSAGE_BUBBLE_CLASS_NAME } from "./chat/AssistantTurn";
 import { shellExchangePart } from "./chat/Message";
 import { firstPendingPermission, Transcript, type DelegateRow, type FocusedMessage } from "./chat/Transcript";
 import {
-  SIDEBAR_GROUPINGS,
-  WORKING_PLACES,
   SidebarViewMenu,
   TitleReveal,
   SidebarProjectCard,
@@ -241,13 +238,12 @@ import {
   SidebarSessionRow,
   EMPTY_HARNESSES,
   type SessionFilter,
-  type SidebarGrouping,
-  type WorkingPlace,
   type CardHover,
   type SidebarActions,
 } from "./chat/SidebarRows";
 
 const COLD_COMPACT_MIN_TOKENS = 200_000;
+
 const CHAT_ANNOTATION_HIGHLIGHT_NAME = "chat-annotations";
 const SIDE_CHAT_ANNOTATION_HIGHLIGHT_NAME = "side-chat-annotations";
 
@@ -343,6 +339,7 @@ function runsBySessionOf(shownRuns: readonly ShownRun[]) {
   runsIndexes.set(shownRuns, bySession);
   return bySession;
 }
+
 const EMPTY_DELEGATES: DelegateRow[] = [];
 const EMPTY_RECOVERY_OVERRIDES = {};
 
@@ -455,8 +452,18 @@ export function ChatPanel({
   preferredAgent,
   onPreferredAgentChange,
   embedded = false,
+  lockAgentSettings = false,
+  hidePermissions = false,
+  hideDelete = false,
+  confirmStop = false,
+  composerLeading,
+  composerTop,
+  swarmQuestions,
   sideParentSessionId,
   onOpenSideChat,
+  onLaunchSwarm,
+  onSwarmStarted,
+  pendingSwarmSourceSessionId,
   onOpenDelegate,
   onRunSetup,
   children,
@@ -492,7 +499,7 @@ export function ChatPanel({
   chatInfo?: ChatLinks["chat"];
   onOpenMessage?: (cited: string) => void;
   focusedMessage?: FocusedMessage | null;
-  onOpenSearchHit: (hit: ChatSearchHit, query: string) => void;
+  onOpenSearchHit: (hit: SearchHit, query: string) => void;
   onClearSearch: () => void;
   onOpenExperiment?: OpenTranscriptTarget;
   experimentName?: (experimentId: string) => string;
@@ -516,8 +523,28 @@ export function ChatPanel({
   preferredAgent: ModelSelection | null;
   onPreferredAgentChange: (selection: ModelSelection) => Promise<void>;
   embedded?: boolean;
+  lockAgentSettings?: boolean;
+  hidePermissions?: boolean;
+  hideDelete?: boolean;
+  confirmStop?: boolean;
+  composerLeading?: React.ReactNode;
+  composerTop?: React.ReactNode;
+  swarmQuestions?: {
+    swarmId: string;
+    paused?: boolean;
+    questions: SwarmQuestion[];
+    members: SwarmMember[];
+    hidden: boolean;
+    focusId?: string | null;
+    focusNonce?: number;
+    onHide?: () => void;
+    onInspectMember?: (member: SwarmMember) => void;
+  } | null;
   sideParentSessionId?: string;
   onOpenSideChat?: (parentSessionId: string, question: string) => void;
+  onLaunchSwarm?: (request: SwarmLaunchRequest) => void;
+  onSwarmStarted?: (detail: SwarmDetail) => void;
+  pendingSwarmSourceSessionId?: string | null;
   onOpenDelegate?: (sessionId: string) => void;
   children?: React.ReactNode;
 }) {
@@ -532,6 +559,7 @@ export function ChatPanel({
     listChatSessionsQuery,
     listSidebarChatSessionsQuery,
     listChatShownRunsQuery,
+    listProjectSwarmsQuery,
     getHarnessesQuery,
     getUiStateQuery,
     getSkillsQuery,
@@ -567,20 +595,16 @@ export function ChatPanel({
   const navigate = useNavigate();
   const { data: sidebarProjects = [], isSuccess: projectsLoaded } = useQuery({ ...listProjectsQuery(), enabled: !embedded });
   const { data: projectActivity = [] } = useQuery({ ...listProjectActivityQuery(), enabled: !embedded });
-  const [storedGrouping] = useState<string | null>(() => {
+  const [groupingChosen, setGroupingChosen] = useState(() => {
     try {
       const stored = localStorage.getItem("sidebar-grouping");
       if (stored && stored !== "projects" && !localStorage.getItem("sidebar-inbox-intro")) localStorage.setItem("sidebar-inbox-intro", "seen");
-      return stored;
-    } catch { return "inbox"; }
+      return stored !== null;
+    } catch { return true; }
   });
-  const [sidebarGrouping, setSidebarGrouping] = useState<SidebarGrouping>(() =>
-    storedGrouping === null ? "projects" : SIDEBAR_GROUPINGS.find((mode) => mode === storedGrouping) ?? "inbox");
-  const [groupingChosen, setGroupingChosen] = useState(storedGrouping !== null);
-  const [workingPlace, setWorkingPlace] = useState<WorkingPlace>(() => {
-    try { return WORKING_PLACES.find((place) => place === localStorage.getItem("sidebar-working-place")) ?? "above"; }
-    catch { return "above"; }
-  });
+  const [storedSidebarGrouping, setSidebarGrouping] = useSidebarGrouping();
+  const sidebarGrouping: SidebarGrouping = groupingChosen || hasStoredSidebarGrouping() ? storedSidebarGrouping : "projects";
+  const [workingPlace, setWorkingPlace] = useWorkingPlace();
   const [collapsedInbox, setCollapsedInbox] = useState<string[]>(() => {
     try {
       const stored: unknown = JSON.parse(localStorage.getItem("sidebar-inbox-collapsed") ?? '["done"]');
@@ -590,6 +614,11 @@ export function ChatPanel({
   const machineSuffix = runtime.kind === "ssh" ? `:${encodeURIComponent(runtime.session.host)}` : "";
   const pinnedProjectsKey = `sidebar-pinned-projects${machineSuffix}`;
   const collapsedProjectsKey = `sidebar-collapsed-projects${machineSuffix}`;
+  const filteredProjectKey = `sidebar-project-filter${machineSuffix}`;
+  const [filteredProjectId, setFilteredProjectId] = useState<string | null>(() => {
+    try { return localStorage.getItem(filteredProjectKey) || null; }
+    catch { return null; }
+  });
   const [pinnedProjects, setPinnedProjects] = useState<string[]>(() => {
     try {
       const stored: unknown = JSON.parse(localStorage.getItem(pinnedProjectsKey) ?? "[]");
@@ -626,29 +655,97 @@ export function ChatPanel({
   const unnamedProjects = sidebarProjects.filter((project) => project.unnamed && (project.id === projectId || chatCounts.get(project.id))).sort(byRecency);
   const sortedProjects = sidebarProjects.filter((project) => !project.unnamed)
     .sort((a, b) => Number(pinnedProjects.includes(b.id)) - Number(pinnedProjects.includes(a.id)) || byRecency(a, b));
-  const candidateLimit = sidebarGrouping !== "projects" || sidebarExpanded ? sortedProjects.length : Math.max(1, Math.ceil(railHeight / 36));
-  let shownProjects = sortedProjects.slice(0, candidateLimit);
-  if (currentProject && !currentProject.unnamed && !shownProjects.includes(currentProject)) {
+  const ownMachineKey = runtime.kind === "ssh" ? runtime.session.host : "local";
+  const ownMachineVisible = !machineSelection.canSwitch || machineSelection.isMachineVisible(ownMachineKey);
+  const filteredProject = ownMachineVisible ? sortedProjects.find((project) => project.id === filteredProjectId) ?? null : null;
+  const selectProjectFilter = useCallback((next: string | null) => {
+    setFilteredProjectId(next);
+    try {
+      if (next) localStorage.setItem(filteredProjectKey, next);
+      else localStorage.removeItem(filteredProjectKey);
+    } catch {}
+    setSidebarExpandedAll(false);
+    setChatLimits({});
+    if (railBodyRef.current) railBodyRef.current.scrollTop = 0;
+  }, [filteredProjectKey]);
+  const groupedHosts = !embedded && !filteredProject && sidebarGrouping === "projects" && machineSelection.canSwitch
+    ? [...new Set([...machineSelection.hosts, ...machineSelection.sessions.map((session) => session.host)])]
+      .filter(machineSelection.isMachineVisible)
+    : [];
+  const hasGroupedHosts = groupedHosts.length > 0;
+  const candidateLimit = sidebarGrouping !== "projects" || sidebarExpanded
+    ? sortedProjects.length : Math.max(1, Math.ceil(railHeight / 36));
+  let shownProjects = filteredProject ? [filteredProject] : sortedProjects.slice(0, candidateLimit);
+  if (!filteredProject && currentProject && !currentProject.unnamed && !shownProjects.includes(currentProject)) {
     shownProjects = [...shownProjects.slice(0, candidateLimit - 1), currentProject];
   }
   const unnamedLimit = chatLimits[UNNAMED_GROUP] ?? 6;
   const shownUnnamed = unnamedProjects.slice(0, unnamedLimit);
   if (currentProject?.unnamed && !shownUnnamed.includes(currentProject)) shownUnnamed.push(currentProject);
-  const queriedProjects = sidebarGrouping === "projects" ? [...shownUnnamed, ...shownProjects] : [];
-  const projectSessionsQueries = useQueries({
-    queries: queriedProjects.map((project) => ({
-      ...listChatSessionsQuery(project.id),
+  const allMachineKeys = machineSelection.canSwitch ? ["local", ...machineSelection.hosts] : [ownMachineKey];
+  const allMachinesHidden = machineSelection.canSwitch && allMachineKeys.every((key) => !machineSelection.isMachineVisible(key));
+
+  const allOtherMachines = !embedded
+    ? machineSelection.machines.filter((machine) => machine.workspace !== workspace)
+    : [];
+  const allOtherReachable = allOtherMachines.map((machine) => !machine.session || usable(machine.session.status));
+  const allOtherProjects = useQueries({
+    queries: allOtherMachines.map((machine, index) => ({
+      ...machine.workspace.queries.listProjectsQuery(),
+      enabled: allOtherReachable[index],
+    })),
+  });
+  const allOtherActivity = useQueries({
+    queries: allOtherMachines.map((machine, index) => ({
+      ...machine.workspace.queries.listProjectActivityQuery(),
+      enabled: allOtherReachable[index] && (sidebarGrouping === "projects" || !activeSessionId),
+    })),
+  });
+  const allOtherShownRuns = useQueries({
+    queries: allOtherMachines.map((machine, index) => ({
+      ...machine.workspace.queries.listChatShownRunsQuery(),
+      enabled: allOtherReachable[index] && (sidebarGrouping === "inbox" || hasGroupedHosts),
+    })),
+  });
+
+  const visibleOtherIndexes = !embedded && !filteredProject
+    ? allOtherMachines.flatMap((machine, index) => {
+        const key = machine.session ? machine.session.host : "local";
+        return !machineSelection.canSwitch || machineSelection.isMachineVisible(key) ? [index] : [];
+      })
+    : [];
+  const otherMachines = sidebarGrouping === "inbox"
+    ? visibleOtherIndexes.map((index) => allOtherMachines[index])
+    : [];
+  const reachable = sidebarGrouping === "inbox"
+    ? visibleOtherIndexes.map((index) => allOtherReachable[index])
+    : [];
+  const listReachable = (index: number) => index === 0 ? ownMachineVisible : reachable[index - 1];
+  const swarmProjectIds = useMemo(
+    () => (embedded ? [] : Array.from(new Set([projectId, ...sidebarProjects.map((project) => project.id)]))),
+    [embedded, projectId, sidebarProjects],
+  );
+  const projectSwarmsQueries = useQueries({
+    queries: swarmProjectIds.map((id) => ({
+      ...listProjectSwarmsQuery(id),
       enabled: !embedded,
     })),
   });
-  const otherMachines = !embedded && sidebarGrouping === "inbox"
-    ? machineSelection.machines.filter((machine) => machine.workspace !== workspace) : [];
-  const reachable = otherMachines.map((machine) => !machine.session || usable(machine.session.status));
-  const listReachable = (index: number) => index === 0 || reachable[index - 1];
-  const otherProjects = useQueries({ queries: otherMachines.map((machine, index) => ({ ...machine.workspace.queries.listProjectsQuery(), enabled: reachable[index] })) });
-  const otherShownRuns = useQueries({ queries: otherMachines.map((machine, index) => ({ ...machine.workspace.queries.listChatShownRunsQuery(), enabled: reachable[index] })) });
+  const swarmsBySession = useMemo(() => {
+    const map = new Map<string, Swarm>();
+    for (const query of projectSwarmsQueries) {
+      for (const item of query.data ?? []) {
+        map.set(item.sessionId, item);
+      }
+    }
+    return map;
+  }, [projectSwarmsQueries]);
+  const railActiveId = useMemo(() => {
+    for (const swarm of swarmsBySession.values()) if (swarm.companionSessionId === activeSessionId) return swarm.sessionId;
+    return activeSessionId;
+  }, [swarmsBySession, activeSessionId]);
   const openLists = useSidebarLists([
-    { workspace, enabled: !embedded && sidebarGrouping !== "projects" },
+    { workspace, enabled: !embedded && sidebarGrouping !== "projects" && !filteredProject && ownMachineVisible },
     ...otherMachines.map((machine, index) => ({ workspace: machine.workspace, enabled: reachable[index] })),
   ], "active");
   const flatSessions = openLists[0];
@@ -656,50 +753,64 @@ export function ChatPanel({
     if (groupingChosen || !projectsLoaded) return;
     const returning = sidebarProjects.some((project) => project.createdAt < Date.now() - 24 * 60 * 60 * 1000);
     const grouping = returning ? "projects" : "inbox";
-    try { localStorage.setItem("sidebar-grouping", grouping); } catch {}
     setSidebarGrouping(grouping);
     setGroupingChosen(true);
-  }, [groupingChosen, projectsLoaded, sidebarProjects]);
+  }, [groupingChosen, projectsLoaded, sidebarProjects, setSidebarGrouping]);
   const doneExpanded = sidebarGrouping === "inbox" && !collapsedInbox.includes("done");
-  const closeDone = useCallback(() => setCollapsedInbox((collapsed) => {
-    if (collapsed.includes("done")) return collapsed;
-    const next = [...collapsed, "done"];
-    try { localStorage.setItem("sidebar-inbox-collapsed", JSON.stringify(next)); } catch {}
-    return next;
-  }), []);
-  useEffect(() => {
-    if (!doneExpanded) return;
-    const away = (event: PointerEvent) => {
-      if (event.target instanceof Element && event.target.closest("[data-done-area], [role=menu], [role=dialog], [data-session-hover-card]")) return;
-      closeDone();
-    };
-    document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
-  }, [doneExpanded, closeDone]);
   const doneLists = useSidebarLists([workspace, ...otherMachines.map((machine) => machine.workspace)].map((listed, index) => ({
     workspace: listed,
-    enabled: !embedded && sidebarGrouping === "inbox" && listReachable(index) && (doneExpanded || openLists[index].isSuccess && !openLists[index].data.pages.at(0)?.totals),
+    enabled: !embedded && sidebarGrouping === "inbox" && !filteredProject && listReachable(index) && (doneExpanded || openLists[index].isSuccess && !openLists[index].data.pages.at(0)?.totals),
   })), "archived");
-  const sidebarMachines = otherMachines.map((machine, index): SidebarMachine => {
-    const list = openLists[index + 1];
-    const done = doneLists[index + 1];
-    const failed = list.error ?? done.error ?? otherProjects[index].error;
+  const sidebarMachines = visibleOtherIndexes.map((otherIndex, index): SidebarMachine => {
+    const machine = allOtherMachines[otherIndex];
+    const list = sidebarGrouping === "inbox" ? openLists[index + 1] : null;
+    const done = sidebarGrouping === "inbox" ? doneLists[index + 1] : null;
+    const failed = list?.error ?? done?.error ?? allOtherProjects[otherIndex].error;
     return {
       id: machine.id,
       workspace: machine.workspace,
       host: machine.session?.host ?? null,
       status: machine.session?.status ?? null,
-      projects: otherProjects[index].data ?? EMPTY_PROJECTS,
-      runsBySession: runsBySessionOf(otherShownRuns[index].data?.runs ?? EMPTY_RUNS),
+      projects: allOtherProjects[otherIndex].data ?? EMPTY_PROJECTS,
+      runsBySession: runsBySessionOf(allOtherShownRuns[otherIndex].data?.runs ?? EMPTY_RUNS),
       error: failed?.message ?? null,
       retry: () => {
-        retryList(list);
-        if (done.error) retryList(done);
-        void otherProjects[index].refetch();
+        if (list) retryList(list);
+        if (done?.error) retryList(done);
+        void allOtherProjects[otherIndex].refetch();
       },
     };
   });
+  const otherProjectEntries = sidebarGrouping === "projects"
+    ? sidebarMachines.flatMap((machine, index) => {
+        const otherIndex = visibleOtherIndexes[index];
+        if (!allOtherReachable[otherIndex]) return [];
+        const activity = allOtherActivity[otherIndex].data ?? [];
+        const byOtherRecency = (a: Project, b: Project) => {
+          const map = new Map(activity.map((row) => [row.projectId, row.lastActivityAt]));
+          return Math.max(map.get(b.id) ?? 0, b.updatedAt) - Math.max(map.get(a.id) ?? 0, a.updatedAt);
+        };
+        const counts = new Map(activity.map((row) => [row.projectId, row.totalAgents]));
+        const unnamed = machine.projects.filter((project) => project.unnamed && counts.get(project.id)).sort(byOtherRecency).slice(0, unnamedLimit);
+        const pinned = (project: Project) => Number(pinnedProjects.includes(`${machine.id}\0${project.id}`));
+        const named = machine.projects.filter((project) => !project.unnamed).sort((a, b) => pinned(b) - pinned(a) || byOtherRecency(a, b));
+        return [...unnamed, ...named].map((project) => ({ machine, project }));
+      })
+    : [];
+  const ownProjectEntries = filteredProject
+    ? [{ machine: null as SidebarMachine | null, project: filteredProject }]
+    : sidebarGrouping === "projects" && ownMachineVisible
+      ? [...shownUnnamed, ...shownProjects].map((project) => ({ machine: null as SidebarMachine | null, project }))
+      : [];
+  const queriedProjectEntries = [...ownProjectEntries, ...otherProjectEntries];
+  const projectSessionsQueries = useQueries({
+    queries: queriedProjectEntries.map((entry) => ({
+      ...(entry.machine ? entry.machine.workspace.queries.listChatSessionsQuery(entry.project.id) : listChatSessionsQuery(entry.project.id)),
+      enabled: !embedded,
+    })),
+  });
   const prefetchDone = () => {
+    if (filteredProject) return;
     [workspace, ...otherMachines.map((machine) => machine.workspace)].forEach((listed, index) => {
       if (listReachable(index)) void queryClient.prefetchInfiniteQuery(listed.queries.listSidebarChatSessionsQuery("archived"));
     });
@@ -861,6 +972,7 @@ export function ChatPanel({
   const threadRef = useRef<HTMLDivElement>(null);
   const localFind = useState<number | null>(null);
   const [findRequest, setFindRequest] = find ?? localFind;
+  const [titleDraft, setTitleDraft] = useState<{ sessionId: string; text: string } | null>(null);
   const [branchReturn, setBranchReturn] = useState<{ sessionId: string; leafId: string } | null>(null);
   const searchRegion = useSyncExternalStore(subscribeCommandRegion, commandRegion);
   const openFind = useCallback(() => setFindRequest(Date.now()), [setFindRequest]);
@@ -1252,11 +1364,6 @@ export function ChatPanel({
   const selectModel = (next: Partial<ModelSelection>) => {
     const otherAgent = next.harness !== undefined && (next.harness !== openSession?.harness || (next.profile ?? null) !== (openSession.profile ?? null));
     if (openSession && composerSelection && otherAgent) {
-      // A remote below dashboard protocol 9 has no takeover route.
-      if (busy && runtime.kind === "ssh" && (runtime.session.dashboardProtocol ?? 0) < 9) {
-        setSettingsError(m.chat_takeover_needs_update());
-        return;
-      }
       const agent = { ...composerSelection, ...next };
       const scope = stashKey;
       invalidatePendingRetry();
@@ -1775,7 +1882,23 @@ export function ChatPanel({
   const pendingQuestions = useMemo(() => messages.flatMap((message) => message.parts.filter((part) =>
     part.type === "prompt" && part.prompt?.kind === "question" && !part.prompt.resolved && (!part.prompt.nativeId || busy),
   )), [messages, busy]);
+  const pendingSwarmProposals = useMemo(() => messages.flatMap((message) => message.parts.filter((part) =>
+    part.type === "prompt" && part.prompt?.kind === "swarm_setup" && !part.prompt.resolved && part.prompt.swarmSetup,
+  )), [messages]);
+  const activeSwarmProposalPart = pendingSwarmProposals.at(-1) ?? null;
+  const dockedSwarmProposal = !(pendingSwarmSourceSessionId && pendingSwarmSourceSessionId === activeId)
+    && activeSwarmProposalPart?.prompt?.swarmSetup
+    ? {
+      key: `${activeSwarmProposalPart.id}:${activeSwarmProposalPart.prompt.swarmSetup.revision ?? 0}:${JSON.stringify(activeSwarmProposalPart.prompt.swarmSetup)}`,
+      proposal: activeSwarmProposalPart.prompt.swarmSetup,
+      partId: activeSwarmProposalPart.id,
+    }
+    : null;
+  const hasSwarmSkill = /(^|\s)\/swarm(?=\s|$)/i.test(draft);
+  const hasLitReviewSkill = /(^|\s)\/lit-review(?=\s|$)/i.test(draft);
+  const bareLitReview = /^\s*\/lit-review\s*$/i.test(draft);
   const activeSession = openSession;
+  const savesProject = !embedded && Boolean(activeSession?.pendingProject || currentProject?.scratch);
   const ancestors = embedded || !onOpenDelegate ? [] : delegateAncestors(sessions, activeSession);
   const steeringDelegate = Boolean(activeSession?.delegate?.notifies) && (draft.trim() !== ""
     || messages.some((message) => message.parts.some((part) =>
@@ -1934,11 +2057,12 @@ export function ChatPanel({
   const starterHarness = composerSelection?.harness ?? null;
   const starterModel = composerSelection?.model ?? null;
   const historyError = !historyQuery.data ? historyQuery.error : null;
-  const starterVisible = mainView === "chat" && !embedded && !threadMounted && !contentLoading && !contentError && !historyLoading && !historyError && !currentProject?.scratch;
-  const newProjectId = useRef<string | undefined>(undefined);
-  if (currentProject?.unnamed) newProjectId.current = currentProject.id;
-  else if (activeId || newProjectId.current !== currentProject?.id) newProjectId.current = undefined;
-  const draftProject = !embedded && !activeId && !launching && currentProject?.scratch && newProjectId.current === currentProject.id && (sessionsLoaded ? sessions.length === 0 : currentProject.unnamed) ? currentProject : undefined;
+  const [newProject, setNewProject] = useState<{ projectId: string; name: string } | null>(null);
+  useEffect(() => {
+    setNewProject((current) => current?.projectId === projectId && !activeId ? current : null);
+  }, [projectId, activeId]);
+  const newProjectDraft = !embedded && !activeId && !launching && newProject?.projectId === projectId ? newProject : null;
+  const starterVisible = mainView === "chat" && !embedded && !threadMounted && !contentLoading && !contentError && !historyLoading && !historyError && !currentProject?.scratch && !newProjectDraft;
   const starterQuery = useQuery({
     ...getProjectStarterPromptsQuery(projectId, starterHarness ?? "claude-code", starterModel, getLocale(), composerSelection?.profile ?? null),
     enabled: starterVisible && starterHarness !== null,
@@ -2011,9 +2135,29 @@ export function ChatPanel({
     pinTranscriptToBottom();
   }, [pinTranscriptToBottom]);
 
-  async function send({ queue = false, starter, takeoverConfirmed = false }: { queue?: boolean; starter?: string; takeoverConfirmed?: boolean } = {}) {
+  async function send({
+    queue = false,
+    starter,
+    takeoverConfirmed = false,
+    preserveComposer = false,
+    pendingTurnSlot,
+    onUnconfirmedSend,
+    onAccepted,
+  }: {
+    queue?: boolean;
+    starter?: string;
+    takeoverConfirmed?: boolean;
+    preserveComposer?: boolean;
+    pendingTurnSlot?: {
+      get: () => ComposerStash["pendingClientTurn"];
+      set: (value: ComposerStash["pendingClientTurn"]) => void;
+    };
+    onUnconfirmedSend?: (error: string | null) => void;
+    onAccepted?: () => void;
+  } = {}) {
     if (switchingAgent) return;
     const originalText = (starter ?? draft).trim();
+    if (starter === undefined && /^\s*\/lit-review\s*$/i.test(originalText) && annotations.length === 0) return;
     const composerCommand = starter === undefined
       ? parseComposerCommand(originalText, planActivation)
       : null;
@@ -2024,7 +2168,7 @@ export function ChatPanel({
       setGoalScope(composerScopeRef.current);
       return;
     }
-    if ((goalCommand || goalArmed)
+    if (!preserveComposer && (goalCommand || goalArmed)
       && /^(clear|none|off)$/i.test(goalCommand ? composerCommand.prompt : originalText)) {
       setDraft("");
       setGoalScope(null);
@@ -2037,7 +2181,7 @@ export function ChatPanel({
       runComposerCommand(composerCommand.name, composerCommand.prompt);
       return;
     }
-    if (imageInputBlocked) return;
+    if (!preserveComposer && imageInputBlocked) return;
     if (starter === undefined) {
       captureUiEvent({
         name: "first_action",
@@ -2057,12 +2201,12 @@ export function ChatPanel({
         confirmLabel: m.chat_takeover_confirm(),
         destructive: true,
         onCancel: "close",
-        onConfirm: () => void send({ queue, starter, takeoverConfirmed: true }),
+        onConfirm: () => void send({ queue, starter, takeoverConfirmed: true, preserveComposer, pendingTurnSlot, onUnconfirmedSend, onAccepted }),
       });
       return;
     }
     const planRequested = composerCommand?.name === "plan";
-    const goalRequested = (goalCommand || goalArmed);
+    const goalRequested = !preserveComposer && (goalCommand || goalArmed);
     const toggledPlanMode = !planActive;
     const independentPlanMode = effectiveCommandPlanMode(
       acpMode ? undefined : planActivation,
@@ -2072,11 +2216,13 @@ export function ChatPanel({
     const planPermissionMode = planRequested && activeHarness?.id === "claude-code"
       ? toggledPlanMode ? "plan" : "auto"
       : undefined;
-    const sending = citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments);
+    const sending = preserveComposer
+      ? { text: originalText, attachments: [] as typeof attachments }
+      : citedAttachments(composerCommand ? composerCommand.prompt : originalText, attachments);
     const { text } = sending;
     const pending = sending.attachments;
     const attachmentsAtSend = attachments;
-    const pendingAnnotations = annotations;
+    const pendingAnnotations = preserveComposer ? [] : annotations;
     const wireAnnotations = pendingAnnotations.map((annotation) => ({
       text: annotation.text,
     }));
@@ -2091,7 +2237,8 @@ export function ChatPanel({
       })),
       annotations: wireAnnotations,
     });
-    const retry = pendingClientTurn.current?.signature === turnSignature ? pendingClientTurn.current : null;
+    const activePendingTurn = pendingTurnSlot ? pendingTurnSlot.get() : pendingClientTurn.current;
+    const retry = activePendingTurn?.signature === turnSignature ? activePendingTurn : null;
     const sourceProjectId = projectId;
     const sourceView = mainView;
     let sourceSessionId = activeId;
@@ -2104,6 +2251,32 @@ export function ChatPanel({
     };
     let failedTurn: ComposerStash["pendingClientTurn"] = null;
     const restoreComposer = (unconfirmedSend: string | null = null) => {
+      if (preserveComposer) {
+        if (
+          !isCurrentScope(sessionsOptions.queryKey)
+          || (sourceSessionId && deletedSessionIds.has(sourceSessionId))
+          || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))
+        ) return;
+        if (unconfirmedSend !== null) {
+          if (onUnconfirmedSend) onUnconfirmedSend(unconfirmedSend);
+          else if (inSourceScope()) setUnconfirmedSend(unconfirmedSend);
+          if (pendingTurnSlot) {
+            pendingTurnSlot.set(failedTurn?.invalidated ? null : failedTurn);
+          } else if (inSourceScope()) {
+            composerLiveRef.current = {
+              ...composerLiveRef.current,
+              unconfirmedSend,
+              pendingClientTurn: failedTurn?.invalidated ? null : failedTurn,
+            };
+          }
+        } else if (pendingTurnSlot) {
+          if (pendingTurnSlot.get()?.id === clientTurnId) pendingTurnSlot.set(null);
+        } else if (inSourceScope() && pendingClientTurn.current?.id === clientTurnId) {
+          pendingClientTurn.current = null;
+          composerLiveRef.current = { ...composerLiveRef.current, pendingClientTurn: null };
+        }
+        return;
+      }
       if (!isCurrentScope(sessionsOptions.queryKey)
         || (sourceSessionId && deletedSessionIds.has(sourceSessionId))
         || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
@@ -2189,20 +2362,26 @@ export function ChatPanel({
       planMode: busy && planActivation === "command" ? (independentPlanMode ?? openSession?.planMode) : independentPlanMode,
       reasoningLevel: effective.reasoningLevel,
     } : {});
-    pendingClientTurn.current = { signature: turnSignature, id: clientTurnId, mode, options: turnOpts };
-    failedTurn = pendingClientTurn.current;
+    const nextPendingTurn = { signature: turnSignature, id: clientTurnId, mode, options: turnOpts };
+    if (pendingTurnSlot) pendingTurnSlot.set(nextPendingTurn);
+    else pendingClientTurn.current = nextPendingTurn;
+    failedTurn = nextPendingTurn;
     const finishSentMessage = () => {
+      onAccepted?.();
+      if (retry && onUnconfirmedSend) onUnconfirmedSend(null);
       if (inSourceScope()) {
         if (turnOpts.agent) setSessionOverride({});
         setRecoveryOverrides(EMPTY_RECOVERY_OVERRIDES);
         setFullContextSessionId(null);
-        if (retry) {
+        if (retry && !onUnconfirmedSend) {
           setUnconfirmedSend(null);
           composerLiveRef.current = { ...composerLiveRef.current, unconfirmedSend: null };
         }
         if (goalRequested) setGoalScope(null);
       }
-      if (pendingClientTurn.current?.id === clientTurnId) {
+      if (pendingTurnSlot) {
+        if (pendingTurnSlot.get()?.id === clientTurnId) pendingTurnSlot.set(null);
+      } else if (pendingClientTurn.current?.id === clientTurnId) {
         pendingClientTurn.current = null;
         if (inSourceScope() && composerLiveRef.current.pendingClientTurn?.id === clientTurnId) {
           composerLiveRef.current = { ...composerLiveRef.current, pendingClientTurn: null };
@@ -2210,6 +2389,7 @@ export function ChatPanel({
       }
     };
     const clearComposer = () => {
+      if (preserveComposer) return;
       const live = composerLiveRef.current;
       composerLiveRef.current = {
         ...live,
@@ -2242,7 +2422,7 @@ export function ChatPanel({
       }
       clearComposer();
       if (inSourceScope() && !turnOpts.agent) setSessionOverride({});
-      const images: ChatImageAttachment[] = pending.map((a) => ({
+      const images: ImageAttachment[] = pending.map((a) => ({
         mediaType: a.mediaType,
         dataBase64: a.dataUrl.slice(a.dataUrl.indexOf(",") + 1),
         name: a.name,
@@ -2285,7 +2465,9 @@ export function ChatPanel({
         }
         clearFailedPlanCommand();
         restoreComposer(unconfirmed ? msg : null);
-        if (isCurrentScope(sessionsOptions.queryKey) && !deletedSessionIds.has(sid)
+        if (preserveComposer && !unconfirmed) {
+          showAlert(m.chat_message_not_sent({ error: ltr(msg) }), "error");
+        } else if (isCurrentScope(sessionsOptions.queryKey) && !deletedSessionIds.has(sid)
           && (!sideParentSessionId || !deletedSessionIds.has(sideParentSessionId)) && !unconfirmed) {
           dispatch({ type: "localError", sessionId: sid, text: m.chat_message_not_sent({ error: ltr(msg) }) });
         }
@@ -2351,7 +2533,7 @@ export function ChatPanel({
       if (inSourceScope()) pinTranscriptToBottom();
       if (inSourceScope() && sessionFilter === "archived") setSessionFilter("active");
       if (inSourceScope()) setSessionOverride({});
-      const images: ChatImageAttachment[] = pending.map((a) => ({
+      const images: ImageAttachment[] = pending.map((a) => ({
         mediaType: a.mediaType,
         dataBase64: a.dataUrl.slice(a.dataUrl.indexOf(",") + 1),
         name: a.name,
@@ -2402,16 +2584,21 @@ export function ChatPanel({
       else dispatch({ type: "busy", sessionId: sid, busy: false });
       if (!isCurrentScope(sessionsOptions.queryKey) || deletedSessionIds.has(sid)
         || (sideParentSessionId && deletedSessionIds.has(sideParentSessionId))) return;
-      if (!unconfirmed) dispatch({ type: "localError", sessionId: sid, text: m.chat_message_not_sent({ error: ltr(msg) }) });
+      if (preserveComposer && !unconfirmed) {
+        showAlert(m.chat_message_not_sent({ error: ltr(msg) }), "error");
+      } else if (!unconfirmed) {
+        dispatch({ type: "localError", sessionId: sid, text: m.chat_message_not_sent({ error: ltr(msg) }) });
+      }
     }
   }
 
   async function openNewSession(selection: ModelSelection, planMode: boolean | undefined, launchMessage?: ChatMessage) {
     const scope = composerScopeRef.current;
     const visit = projectVisitRef.current;
+    const created = newProjectDraft ? await mutCreateScratchProject.runAsHeadlessPromise(workspace, {}) : null;
     const session = sideParentSessionId
       ? await mutOpenSideChat.runAsHeadlessPromise(workspace, sideParentSessionId, selection, {})
-      : await mutCreateChatSession.runAsHeadlessPromise(workspace, projectId, selection.harness, {
+      : await mutCreateChatSession.runAsHeadlessPromise(workspace, created?.id ?? projectId, selection.harness, {
         profile: selection.profile,
         model: selection.model,
         serviceTier: selection.serviceTier,
@@ -2420,6 +2607,11 @@ export function ChatPanel({
         reasoningLevel: selection.reasoningLevel,
         disabledLitSources: draftLitSources ?? undefined,
       }, {});
+    const name = newProjectDraft?.name.trim();
+    if (created && name) {
+      await mutUpdateProject.runAsHeadlessPromise(workspace, session.projectId, { name }, {})
+        .catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+    }
     setLitDraft({ projectId, disabled: null });
     if (sideParentSessionId && draftLitSources !== null) {
       await mutSetChatLitSources.runAsHeadlessPromise(workspace, session.id, draftLitSources, {});
@@ -2547,12 +2739,20 @@ export function ChatPanel({
   const usage = useQuery(getUsageQuery()).data;
   const accountOf = (entry: { harness: string; profile?: string | null }) =>
     activeHarness && entry.harness === activeHarness.id && (entry.profile ?? null) === (activeHarness.profile?.id ?? null);
-  const usageLimit = usage?.limits?.find(accountOf);
+  const usageLimit = usage?.limits.find(accountOf);
   const limitTimerStopped = openSession?.limitTimerStopped ?? false;
+  const limitTurn = messages.at(-1)?.parts
+    .find((part) => isTurnStatusPart(part) && isUsageLimitPart(part))?.state?.input;
+  const limitRetry = usageLimit && activeHarness && limitTurn?.turnId && limitTurn.recoveryAction
+    && (!limitTurn.harness
+      || (limitTurn.harness === activeHarness.id && (limitTurn.profile ?? null) === (activeHarness.profile?.id ?? null)))
+    ? { turnId: limitTurn.turnId, action: limitTurn.recoveryAction }
+    : undefined;
+  const clearLimit = useMutate(mutClearUsageLimit);
 
   const compaction = messages.at(-1)?.parts.find((part) => part.tool === "compacted")?.state?.status;
   const compacting = compaction === "running" || (compaction === "completed" && !usageLimit && !limitTimerStopped);
-  const sentBehindCompaction = compacting && queued[0] && (queued[0].dispatchState ?? "queued") === "queued" ? queued[0] : null;
+  const sentBehindCompaction = compacting && queued[0] && queued[0].dispatchState === "queued" ? queued[0] : null;
   const parked = sentBehindCompaction ? queued.slice(1) : queued;
   const pendingSent = sentBehindCompaction ? [sentBehindCompaction, ...unreadSteers] : unreadSteers;
   const firstBlockedQueueIndex = parked.findIndex((item) => item.dispatchState === "blocked");
@@ -2643,7 +2843,7 @@ export function ChatPanel({
   const allMessagesRef = useRef(allMessages);
   allMessagesRef.current = allMessages;
   const respond = useCallback(
-    (answer: PromptAnswer): Promise<boolean> => {
+    (answer: RespondReq): Promise<boolean> => {
       if (!activeId) return Promise.resolve(false);
       const deliver = () => mutRespondChat.runAsHeadlessPromise(workspace, { id: activeId, projectId }, answer, {}).then(() => true, (error: unknown) => {
         showAlert(error instanceof Error ? error.message : String(error), "error");
@@ -2664,7 +2864,185 @@ export function ChatPanel({
   );
 
   const questions = useQuestions(activeId, pendingQuestions, respond);
-  const asking = questions.part !== null;
+
+  const openSwarmQuestions = useMemo(
+    () => (swarmQuestions && !swarmQuestions.hidden
+      ? swarmQuestions.questions.filter((q) => q.status === "open" && q.audience === "operator")
+      : []),
+    [swarmQuestions],
+  );
+  const swarmMemberById = useMemo(
+    () => new Map((swarmQuestions?.members ?? []).map((member) => [member.id, member])),
+    [swarmQuestions?.members],
+  );
+  const [swarmQuestionSelectedId, setSwarmQuestionSelectedId] = useState<string | null>(null);
+  const [swarmQuestionDrafts, setSwarmQuestionDrafts] = useState<Record<string, { picked: string[]; note: string }>>({});
+  const [swarmUnconfirmedSends, setSwarmUnconfirmedSends] = useState<Record<string, string>>({});
+  const swarmPendingClientTurnsRef = useRef<Map<string, ComposerStash["pendingClientTurn"]>>(new Map());
+  const [swarmQuestionBusyKeys, setSwarmQuestionBusyKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const swarmFocusId = swarmQuestions?.focusId ?? null;
+  const swarmFocusNonce = swarmQuestions?.focusNonce ?? 0;
+  useEffect(() => {
+    if (swarmFocusId && swarmFocusNonce > 0) setSwarmQuestionSelectedId(swarmFocusId);
+  }, [swarmFocusId, swarmFocusNonce]);
+
+  const activeSwarmQuestionIndex = useMemo(() => {
+    if (questions.part !== null || openSwarmQuestions.length === 0) return -1;
+    if (swarmQuestionSelectedId) {
+      const idx = openSwarmQuestions.findIndex((q) => q.id === swarmQuestionSelectedId);
+      if (idx >= 0) return idx;
+    }
+    return 0;
+  }, [questions.part, openSwarmQuestions, swarmQuestionSelectedId]);
+  const activeSwarmQuestion = activeSwarmQuestionIndex >= 0 ? openSwarmQuestions[activeSwarmQuestionIndex] : null;
+  const activeSwarmDraftKey = swarmQuestions && activeSwarmQuestion
+    ? `${swarmQuestions.swarmId}:${activeSwarmQuestion.id}`
+    : null;
+  const activeSwarmDraft = activeSwarmDraftKey
+    ? (swarmQuestionDrafts[activeSwarmDraftKey] ?? { picked: [], note: "" })
+    : { picked: [], note: "" };
+  const activeSwarmPart = useMemo<ChatPart | null>(() => {
+    if (!activeSwarmQuestion) return null;
+    const sameTitleAndBody = activeSwarmQuestion.body.trim() === activeSwarmQuestion.title.trim();
+    return {
+      id: activeSwarmQuestion.id,
+      type: "prompt",
+      prompt: {
+        kind: "question",
+        header: activeSwarmQuestion.askerKind === "member" ? undefined : (sameTitleAndBody ? undefined : activeSwarmQuestion.title),
+        question: sameTitleAndBody ? activeSwarmQuestion.title : activeSwarmQuestion.body,
+        options: (activeSwarmQuestion.options ?? []).map((opt) => ({
+          label: opt.label,
+          description: opt.description ?? undefined,
+        })),
+        multiSelect: Boolean(activeSwarmQuestion.multiSelect),
+        resolved: false,
+      },
+    };
+  }, [activeSwarmQuestion]);
+  const swarmQuestionBusy = activeSwarmDraftKey !== null && swarmQuestionBusyKeys.has(activeSwarmDraftKey);
+  const swarmQuestionsPaused = Boolean(swarmQuestions?.paused);
+  const activeSwarmUnconfirmedSend = activeSwarmDraftKey ? (swarmUnconfirmedSends[activeSwarmDraftKey] ?? null) : null;
+  const submitSwarmAnswer = useCallback(
+    async (answers: string[], note: string) => {
+      if (!swarmQuestions || swarmQuestions.paused || !activeSwarmQuestion || !activeSwarmDraftKey || swarmQuestionBusyKeys.has(activeSwarmDraftKey)) return;
+      const trimmed = note.trim();
+      if (answers.length === 0 && !trimmed) return;
+      const qid = activeSwarmQuestion.id;
+      const key = activeSwarmDraftKey;
+      setSwarmQuestionBusyKeys((prev) => new Set(prev).add(key));
+      try {
+        await workspace.api.answerSwarmQuestion(swarmQuestions.swarmId, qid, {
+          answers,
+          note: trimmed || undefined,
+        });
+        swarmPendingClientTurnsRef.current.delete(key);
+        setSwarmUnconfirmedSends((prev) => {
+          if (!(key in prev)) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+        setSwarmQuestionDrafts((prev) => {
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      } catch (error) {
+        showAlert(error instanceof Error ? error.message : String(error), "error");
+      } finally {
+        setSwarmQuestionBusyKeys((prev) => {
+          if (!prev.has(key)) return prev;
+          const next = new Set(prev);
+          next.delete(key);
+          return next;
+        });
+      }
+    },
+    [swarmQuestions, activeSwarmQuestion, activeSwarmDraftKey, swarmQuestionBusyKeys, workspace.api],
+  );
+  const pickSwarmOption = useCallback(
+    (label: string) => {
+      if (!activeSwarmQuestion || !activeSwarmDraftKey || swarmQuestionsPaused || swarmQuestionBusyKeys.has(activeSwarmDraftKey)) return;
+      const key = activeSwarmDraftKey;
+      const cur = swarmQuestionDrafts[key] ?? { picked: [], note: "" };
+      if (activeSwarmQuestion.multiSelect) {
+        const picked = cur.picked.includes(label)
+          ? cur.picked.filter((item) => item !== label)
+          : [...cur.picked, label];
+        setSwarmQuestionDrafts((prev) => ({ ...prev, [key]: { ...cur, picked } }));
+        return;
+      }
+      void submitSwarmAnswer([label], cur.note);
+    },
+    [activeSwarmQuestion, activeSwarmDraftKey, swarmQuestionsPaused, swarmQuestionBusyKeys, swarmQuestionDrafts, submitSwarmAnswer],
+  );
+  const setSwarmQuestionNote = useCallback(
+    (note: string) => {
+      if (!activeSwarmDraftKey) return;
+      const key = activeSwarmDraftKey;
+      setSwarmQuestionDrafts((prev) => {
+        const cur = prev[key] ?? { picked: [], note: "" };
+        return { ...prev, [key]: { ...cur, note } };
+      });
+    },
+    [activeSwarmDraftKey],
+  );
+  const askDirectorFromSwarmQuestion = async () => {
+    if (!activeSwarmQuestion || !activeSwarmDraftKey || swarmQuestionBusyKeys.has(activeSwarmDraftKey)) return;
+    const text = activeSwarmDraft.note.trim();
+    if (!text) return;
+    const qid = activeSwarmQuestion.id;
+    const key = activeSwarmDraftKey;
+    setSwarmQuestionBusyKeys((prev) => new Set(prev).add(key));
+    try {
+      await send({
+        starter: `Re \`${qid}\`: ${text}`,
+        preserveComposer: true,
+        pendingTurnSlot: {
+          get: () => swarmPendingClientTurnsRef.current.get(key) ?? null,
+          set: (value) => {
+            if (value) swarmPendingClientTurnsRef.current.set(key, value);
+            else swarmPendingClientTurnsRef.current.delete(key);
+          },
+        },
+        onUnconfirmedSend: (error) => {
+          setSwarmUnconfirmedSends((prev) => {
+            if (error === null) {
+              if (!(key in prev)) return prev;
+              const next = { ...prev };
+              delete next[key];
+              return next;
+            }
+            return { ...prev, [key]: error };
+          });
+        },
+        onAccepted: () => {
+          setSwarmUnconfirmedSends((prev) => {
+            if (!(key in prev)) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+          setSwarmQuestionDrafts((prev) => {
+            const cur = prev[key] ?? { picked: [], note: "" };
+            return { ...prev, [key]: { ...cur, note: "" } };
+          });
+        },
+      });
+    } finally {
+      setSwarmQuestionBusyKeys((prev) => {
+        if (!prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }
+  };
+
+  const askingNative = questions.part !== null;
+  const askingSwarm = !askingNative && activeSwarmPart !== null;
+  const asking = askingNative || askingSwarm;
   const autoCompactOffered = cacheCold && !busy && !asking && !bashMode && !!activeHarness?.supportsCompaction;
   const showQuestion = questions.show;
   const searchedPartId = focusedMessage?.sessionId === activeId ? focusedMessage.partId : undefined;
@@ -2755,15 +3133,17 @@ export function ChatPanel({
     const siblings = queryClient.getQueryData(target.queries.listChatSessionsQuery(session.projectId).queryKey)?.filter((row) => row.id !== session.id && !row.sideParentSessionId);
     const lastOfUnnamed = unnamed && !siblings?.length;
     showConfirmDialog({
-      title: m.chat_panel_delete(),
+      title: m.chat_delete_forever(),
       description: lastOfUnnamed
         ? m.chat_delete_scratch_session_confirm({ title: autoDir(title) })
-        : m.chat_delete_session_confirm({ title: autoDir(title) }),
-      confirmLabel: m.chat_panel_delete(),
+        : session.sideParentSessionId
+          ? m.side_chat_delete_confirm({ title: autoDir(title) })
+          : m.chat_delete_session_confirm({ title: autoDir(title) }),
+      confirmLabel: m.chat_delete_forever(),
       destructive: true,
       onCancel: "close",
       onConfirm: () => {
-        const active = !machine && session.id === activeId;
+        const active = !machine && session.id === railActiveId;
         if (active && !lastOfUnnamed) onActiveSessionChangeRef.current(null, { replace: true });
         mutDeleteChatSession.runWithOptions(target, session, { onSuccessData: () => {
           if (!machine) forgetSession(session.id);
@@ -2777,27 +3157,30 @@ export function ChatPanel({
   }
 
   const startProjectTask = useCallback(() => {
+    setNewProject(null);
     setSessionFilter("active");
     requestNewChatFocus(projectId);
     onActiveSessionChange(null);
   }, [onActiveSessionChange, projectId, requestNewChatFocus]);
-  const startScratchChat = useCallback(async () => {
-    try {
-      const project = await mutCreateScratchProject.runAsHeadlessPromise(workspace, {});
-      setSessionFilter("active");
-      requestNewChatFocus(project.id);
-      onActiveSessionChange(null, { projectId: project.id });
-    } catch (error) {
-      showAlert(error instanceof Error ? error.message : String(error), "error");
-    }
-  }, [onActiveSessionChange, workspace, requestNewChatFocus]);
+  const startNewProject = useCallback(() => {
+    startProjectTask();
+    setNewProject({ projectId, name: "" });
+  }, [projectId, startProjectTask]);
   const startChatIn = useCallback((target: string) => {
-    if (sidebarProjects.find((project) => project.id === target)?.unnamed) return void startScratchChat();
+    if (sidebarProjects.find((project) => project.id === target)?.unnamed) {
+      startNewProject();
+      return;
+    }
+    setNewProject(null);
     setSessionFilter("active");
     requestNewChatFocus(target);
     onActiveSessionChange(null, { projectId: target });
-  }, [onActiveSessionChange, sidebarProjects, startScratchChat, requestNewChatFocus]);
+  }, [onActiveSessionChange, sidebarProjects, startNewProject, requestNewChatFocus]);
   const startNewTask = useCallback(async () => {
+    if (filteredProject) {
+      startChatIn(filteredProject.id);
+      return;
+    }
     try {
       const activity = await queryClient.fetchQuery({ ...listProjectActivityQuery(), staleTime: 0 });
       const latest = activity.reduce<(typeof activity)[number] | undefined>((current, item) =>
@@ -2806,7 +3189,7 @@ export function ChatPanel({
     } catch (error) {
       showAlert(error instanceof Error ? error.message : String(error), "error");
     }
-  }, [projectId, startChatIn, queryClient, listProjectActivityQuery]);
+  }, [filteredProject, projectId, startChatIn, queryClient, listProjectActivityQuery]);
 
   const openSpawnedSession = useCallback(
     async (sessionId: string) => {
@@ -2838,48 +3221,95 @@ export function ChatPanel({
   const sessionWaiting = (session: ChatSession) => session.id === activeId && historyQuery.data
     ? hasPendingInput(messages, busy) : session.awaitingInput === true;
   const sessionBusy = (project: Project, session: ChatSession) => project.id === projectId ? state.busySessions.has(session.id) : session.busy;
-  const sidebarRowKey = (row: SidebarRow) => row.kind === "chat" ? row.session.id
+  const machineRowPrefix = (machine: SidebarMachine | null | undefined) => machine ? `${machine.id}\0` : "";
+  const sidebarRowKey = (row: SidebarRow) => row.kind === "chat" ? `${machineRowPrefix(row.machine)}${row.session.id}`
     : row.kind === "inbox" || row.kind === "done" ? row.machine ? `${row.machine.id}\0${row.session.id}` : row.session.id
     : row.kind === "machine" ? `machine:${row.machine.id}`
+    : row.kind === "host" ? `host:${row.host}`
     : row.kind === "section" ? `section:${row.section}` : row.kind === "spacer" ? row.kind
-    : row.kind === "status" ? `status:${row.project.id}:${row.empty ?? ""}` : `${row.kind}:${sidebarGroup(row.project)}`;
+    : row.kind === "status" ? `status:${machineRowPrefix(row.machine)}${row.project.id}:${row.empty ?? ""}`
+    : `${row.kind}:${machineRowPrefix(row.machine)}${sidebarGroup(row.project)}`;
   const sidebarRows: SidebarRow[] = [];
-  const projectSessions = (project: Project) => project.id === projectId ? sessions : projectSessionsQueries[queriedProjects.indexOf(project)].data ?? EMPTY_SESSIONS;
-  if (sidebarGrouping === "projects") {
-    shownUnnamed
-      .flatMap((project) => projectSessions(project).map((session) => ({ project, session })))
-      .filter(({ session }) => !session.sideParentSessionId && !session.delegate && (matchesFilter(sessionFilter, session.archived) || session.id === activeId))
+  const projectEntryIndex = (project: Project, machine: SidebarMachine | null = null) =>
+    queriedProjectEntries.findIndex((entry) => entry.machine === machine && entry.project.id === project.id);
+  const projectSessions = (project: Project, machine: SidebarMachine | null = null) =>
+    !machine && project.id === projectId
+      ? sessions
+      : projectSessionsQueries[projectEntryIndex(project, machine)]?.data ?? EMPTY_SESSIONS;
+  const sidebarListed = (session: ChatSession) => !session.sideParentSessionId && !session.delegate && !session.swarmId;
+  const pushProjectRows = (entries: typeof queriedProjectEntries, showMoreUnnamed: boolean) => {
+    const projectUnnamedEntries = entries.filter((entry) => entry.project.unnamed);
+    const projectNamedEntries = entries.filter((entry) => !entry.project.unnamed);
+    projectUnnamedEntries
+      .flatMap(({ machine, project }) => projectSessions(project, machine).map((session) => ({ machine, project, session })))
+      .filter(({ machine, session }) => sidebarListed(session) && (matchesFilter(sessionFilter, session.archived) || (!machine && session.id === railActiveId)))
       .sort((a, b) => b.session.updatedAt - a.session.updatedAt)
-      .forEach(({ project, session }) => sidebarRows.push({ kind: "chat", project, session }));
-    if (unnamedProjects.length > 6) sidebarRows.push({ kind: "more", project: unnamedProjects[0] });
-    shownUnnamed.forEach((project) => {
-      const query = projectSessionsQueries[queriedProjects.indexOf(project)];
-      if (query.error && !projectSessions(project).length) sidebarRows.push({ kind: "status", project, pending: false, error: true, retry: () => void query.refetch() });
+      .forEach(({ machine, project, session }) => sidebarRows.push({ kind: "chat", machine, project, session }));
+    if (showMoreUnnamed && unnamedProjects.length > 6) sidebarRows.push({ kind: "more", project: unnamedProjects[0] });
+    projectUnnamedEntries.forEach(({ machine, project }) => {
+      const query = projectSessionsQueries[projectEntryIndex(project, machine)];
+      if (query.error && !projectSessions(project, machine).length) {
+        sidebarRows.push({ kind: "status", machine, project, pending: false, error: true, retry: () => void query.refetch() });
+      }
     });
+    projectNamedEntries.forEach(({ machine, project }) => {
+      const group = `${machineRowPrefix(machine)}${sidebarGroup(project)}`;
+      const query = projectSessionsQueries[projectEntryIndex(project, machine)];
+      const matching = projectSessions(project, machine)
+        .filter((session) => sidebarListed(session) && (matchesFilter(sessionFilter, session.archived) || (!machine && session.id === railActiveId)))
+        .sort((a, b) => b.updatedAt - a.updatedAt);
+      const chatLimit = filteredProject ? Infinity : (chatLimits[group] ?? 6);
+      let visible = matching.slice(0, chatLimit);
+      const selected = !machine ? matching.find((session) => session.id === railActiveId) : undefined;
+      if (selected && !visible.some((session) => session.id === railActiveId)) visible = [...visible.slice(0, chatLimit - 1), selected];
+      const collapsed = collapsedProjects.includes(group);
+      const projectIsBusy = machine
+        ? matching.some((session) => session.busy && session.awaitingInput !== true)
+        : matching.some((session) => (sessionBusy(project, session) && !sessionWaiting(session)) || swarmsBySession.get(session.id)?.status === "running");
+      sidebarRows.push({ kind: "project", machine, project, collapsed, busy: collapsed && projectIsBusy });
+      if (collapsed) return;
+      visible.forEach((session) => sidebarRows.push({ kind: "chat", machine, project, session }));
+      if (!filteredProject && matching.length > 6) sidebarRows.push({ kind: "more", machine, project });
+      if (!visible.length) sidebarRows.push({ kind: "status", machine, project, pending: query.isPending, error: Boolean(query.error), retry: () => void query.refetch() });
+    });
+  };
+  if (sidebarGrouping === "projects") {
+    if (!hasGroupedHosts) {
+      pushProjectRows(queriedProjectEntries, !filteredProject && ownMachineVisible);
+    } else {
+      const hostOf = (entry: (typeof queriedProjectEntries)[number]) => entry.machine
+        ? entry.machine.host : runtime.kind === "ssh" ? runtime.session.host : null;
+      pushProjectRows(queriedProjectEntries.filter((entry) => hostOf(entry) === null), runtime.kind === "local" && ownMachineVisible);
+      for (const host of groupedHosts) {
+        const ownHost = runtime.kind === "ssh" && runtime.session.host === host;
+        const session = ownHost ? machineSelection.sessions.find((item) => item.id === runtime.session.id) ?? runtime.session
+          : machineSelection.sessions.find((item) => item.host === host && usable(item.status))
+          ?? machineSelection.sessions.find((item) => item.host === host) ?? null;
+        const machine = sidebarMachines.find((item) => item.id === session?.id);
+        const collapsed = collapsedProjects.includes(`host:${host}`);
+        sidebarRows.push({ kind: "host", host, session, workspace: ownHost ? workspace : machine?.workspace ?? null, collapsed });
+        if (!session || !usable(session.status) || collapsed) continue;
+        if (machine?.error) sidebarRows.push({ kind: "machine", machine, error: machine.error });
+        pushProjectRows(queriedProjectEntries.filter((entry) => hostOf(entry) === host), ownHost);
+      }
+    }
   }
-  if (sidebarGrouping === "projects") shownProjects.forEach((project) => {
-    const group = sidebarGroup(project);
-    const query = projectSessionsQueries[queriedProjects.indexOf(project)];
-    const matching = projectSessions(project)
-      .filter((session) => !session.sideParentSessionId && !session.delegate && (matchesFilter(sessionFilter, session.archived) || session.id === activeId))
-      .sort((a, b) => b.updatedAt - a.updatedAt);
-    const chatLimit = chatLimits[group] ?? 6;
-    let visible = matching.slice(0, chatLimit);
-    const selected = matching.find((session) => session.id === activeId);
-    if (selected && !visible.some((session) => session.id === activeId)) visible = [...visible.slice(0, chatLimit - 1), selected];
-    const collapsed = collapsedProjects.includes(group);
-    sidebarRows.push({ kind: "project", project, collapsed, busy: collapsed && matching.some((session) => sessionBusy(project, session) && !sessionWaiting(session)) });
-    if (collapsed) return;
-    visible.forEach((session) => sidebarRows.push({ kind: "chat", project, session }));
-    if (matching.length > 6) sidebarRows.push({ kind: "more", project });
-    if (!visible.length) sidebarRows.push({ kind: "status", project, pending: query.isPending, error: Boolean(query.error), retry: () => void query.refetch() });
-  });
   const chatBusy = ({ machine, project, session }: InboxChat) => machine ? session.busy : sessionBusy(project, session);
   const chatWaiting = ({ machine, session }: InboxChat) => machine ? session.awaitingInput === true : sessionWaiting(session);
   const chatRuns = ({ machine, session }: InboxChat) => (machine?.runsBySession ?? runsBySession).get(session.id) ?? EMPTY_RUNS;
-  const atWork = (chat: InboxChat) => chatStatusWorking(chatStatus(chat.session, chatBusy(chat), chatWaiting(chat), chatRuns(chat)));
+  const chatSwarm = ({ machine, session }: InboxChat) => (machine ? null : (swarmsBySession.get(session.id) ?? null));
+  const atWork = (chat: InboxChat) => chatStatusWorking(chatStatus(chat.session, chatBusy(chat), chatWaiting(chat), chatRuns(chat), chatSwarm(chat)));
   const inboxChats = async () => {
-    const lists = await Promise.all([null, ...sidebarMachines.filter((_, index) => reachable[index])].map(async (machine) => {
+    if (filteredProject) {
+      const read = (await queryClient.fetchQuery({ ...listChatSessionsQuery(filteredProject.id), staleTime: 0 })).filter(sidebarListed);
+      const fetched = new Set(read.map((session) => session.id));
+      return listedChats(read.filter((session) => !session.archived), false).filter((chat) => fetched.has(chat.session.id) && !atWork(chat));
+    }
+    const activeMachines: (SidebarMachine | null)[] = [
+      ...(ownMachineVisible ? [null] : []),
+      ...sidebarMachines.filter((_, index) => reachable[index]),
+    ];
+    const lists = await Promise.all(activeMachines.map(async (machine) => {
       const read: ChatSession[] = [];
       let next: SidebarChatCursor | null = null;
       do {
@@ -2928,34 +3358,40 @@ export function ChatPanel({
   };
   const listedChats = (listed: readonly ChatSession[], archived: boolean | null, machine: SidebarMachine | null = null): InboxChat[] => {
     const byId = new Map(listed.map((session) => [session.id, session]));
-    const selected = machine ? undefined : sessions.find((session) => session.id === activeId);
+    const selected = machine ? undefined : sessions.find((session) => session.id === railActiveId);
     if (selected && !selected.delegate && !byId.has(selected.id) && (archived === null || selected.archived === archived)) byId.set(selected.id, selected);
     const deleted = (machine?.workspace ?? workspace).deletedSessionIds;
     const projects = machine?.projects ?? sidebarProjects;
-    return [...byId.values()].filter((session) => !deleted.has(session.id)).sort((a, b) => b.updatedAt - a.updatedAt).flatMap((session) => {
+    const shown = (session: ChatSession) => !deleted.has(session.id) && (!filteredProject || session.projectId === filteredProject.id);
+    return [...byId.values()].filter(shown).sort((a, b) => b.updatedAt - a.updatedAt).flatMap((session) => {
       const project = projects.find((project) => project.id === session.projectId);
       return project ? [{ machine, project, session }] : [];
     });
   };
   const machinesChats = (lists: typeof openLists, archived: boolean) => {
-    const chats = lists.flatMap((list, index) =>
-      listedChats(list.data?.pages.flatMap((page) => page.sessions) ?? EMPTY_SESSIONS, archived, index ? sidebarMachines[index - 1] : null));
+    const chats = lists.flatMap((list, index) => {
+      if (index === 0 && !ownMachineVisible) return [];
+      return listedChats(list.data?.pages.flatMap((page) => page.sessions) ?? EMPTY_SESSIONS, archived, index ? sidebarMachines[index - 1] : null);
+    });
     const cursors = lists.flatMap((list, index) => listReachable(index) ? list.data?.pages.at(-1)?.next ?? [] : []);
     const frontier = cursors.length ? cursors.reduce((newest, cursor) => sortsAfter(newest, cursor) ? cursor : newest) : null;
-    const shown = frontier ? chats.filter((chat) => (!chat.machine && chat.session.id === activeId) || chat.session.busy || atWork(chat) || !sortsAfter(chat.session, frontier)) : chats;
+    const shown = frontier ? chats.filter((chat) => (!chat.machine && chat.session.id === railActiveId) || chat.session.busy || atWork(chat) || !sortsAfter(chat.session, frontier)) : chats;
     return shown.sort((a, b) => b.session.updatedAt - a.session.updatedAt);
   };
-  const statusProject = currentProject ?? sidebarProjects.at(0);
-  const pushListStatus = (query: typeof flatSessions, empty: boolean, emptyText?: string) => {
-    if (statusProject && (empty || query.isFetchingNextPage || query.isError)) {
-      sidebarRows.push({ kind: "status", project: statusProject, pending: query.isPending || query.isFetchingNextPage, error: query.isError, empty: emptyText,
-        retry: () => retryList(query) });
+  const statusProject = filteredProject ?? currentProject ?? sidebarProjects.at(0);
+  const pushListStatus = (list: typeof flatSessions, empty: boolean, emptyText?: string) => {
+    const query = filteredProject ? projectSessionsQueries[0] : list;
+    const fetchingMore = !filteredProject && list.isFetchingNextPage;
+    if (statusProject && (empty || fetchingMore || query.isError)) {
+      sidebarRows.push({ kind: "status", project: statusProject, pending: query.isPending || fetchingMore, error: query.isError, empty: emptyText,
+        retry: () => filteredProject ? void query.refetch() : retryList(list) });
     }
   };
   let inboxEnd = 0;
   let openEnd = 0;
-  if (sidebarGrouping === "inbox") {
-    const open = machinesChats(openLists, false);
+  if (sidebarGrouping === "inbox" && !allMachinesHidden) {
+    const scoped = filteredProject ? projectSessions(filteredProject).filter(sidebarListed) : null;
+    const open = scoped ? listedChats(scoped.filter((session) => !session.archived), false) : machinesChats(openLists, false);
     const working = open.filter(atWork);
     working.sort((a, b) => b.session.createdAt - a.session.createdAt);
     const waiting = open.filter((chat) => !working.includes(chat));
@@ -2963,36 +3399,46 @@ export function ChatPanel({
     const pushSection = (section: "inbox" | "working", chats: typeof open, count = chats.length) => {
       const collapsed = collapsedInbox.includes(section);
       sidebarRows.push({ kind: "section", section, collapsed, count });
-      if (!collapsed) chats.forEach((chat) => sidebarRows.push({ kind: "inbox", section, ...chat, run: sessionLeadRun(chatRuns(chat), chat.session.id, chat.session.lastRun) }));
+      if (!collapsed) chats.forEach((chat) => sidebarRows.push({
+        kind: "inbox",
+        section,
+        ...chat,
+        run: sessionLeadRun(chatRuns(chat), chat.session.id, chat.session.lastRun),
+        swarm: chatSwarm(chat)?.status === "running",
+      }));
       return collapsed;
     };
     const pushWorking = () => { if (working.length) pushSection("working", working); };
     const pushWaiting = () => {
-      const totals = openLists.map((list) => list.data?.pages[0]?.total);
-      const openTotal = totals.every((total) => total !== undefined) ? totals.reduce((sum, total) => sum + total, 0) : undefined;
+      const visibleLists = openLists.filter((_, index) => listReachable(index));
+      const totals = visibleLists.map((list) => list.data?.pages[0]?.total);
+      const openTotal = !scoped && totals.length > 0 && totals.every((total) => total !== undefined) ? totals.reduce((sum, total) => sum + total, 0) : undefined;
       const count = openTotal === undefined ? waiting.length : Math.max(waiting.length, openTotal - working.length);
-      if (!pushSection("inbox", waiting, count)) pushListStatus(flatSessions, !open.length);
+      if (!pushSection("inbox", waiting, count)) pushListStatus(visibleLists[0] ?? flatSessions, !open.length);
       openEnd = sidebarRows.length;
     };
 
     for (const machine of sidebarMachines) {
-      if (machine.error || (machine.status !== null && !usable(machine.status))) sidebarRows.push({ kind: "machine", machine });
+      if (machine.error && (machine.status === null || usable(machine.status))) sidebarRows.push({ kind: "machine", machine, error: machine.error });
     }
     if (workingPlace === "above") pushWorking();
     pushWaiting();
     if (workingPlace === "below") pushWorking();
     inboxEnd = sidebarRows.length;
     if (workingPlace === "bottom") pushWorking();
-    const doneCount = doneLists.reduce((sum, list, index) => {
+    const scopedDone = scoped ? listedChats(scoped.filter((session) => session.archived), true) : null;
+    const doneCount = scopedDone ? scopedDone.length : doneLists.reduce((sum, list, index) => {
+      if (!listReachable(index)) return sum;
       const archived = list.data?.pages;
       return sum + (openLists[index].data?.pages[0]?.totals?.archived ?? archived?.[0]?.total ?? archived?.flatMap((page) => page.sessions).length ?? 0);
     }, 0);
     sidebarRows.push({ kind: "section", section: "done", collapsed: !doneExpanded, count: doneCount });
     const doneStart = sidebarRows.length;
     if (doneExpanded) {
-      const done = machinesChats(doneLists, true);
+      const done = scopedDone ?? machinesChats(doneLists, true);
       done.forEach((chat) => sidebarRows.push({ kind: "done", ...chat }));
-      pushListStatus(doneLists[0], !done.length, m.chat_inbox_done_empty());
+      const firstDoneList = doneLists.find((_, index) => listReachable(index)) ?? doneLists[0];
+      pushListStatus(firstDoneList, !done.length, m.chat_inbox_done_empty());
     }
 
     const seen = new Set<string>();
@@ -3003,13 +3449,14 @@ export function ChatPanel({
     const height = heightOf(sidebarRows.slice(0, doneStart)) + Math.min(heightOf(sidebarRows.slice(doneStart)), DONE_PREVIEW_HEIGHT);
     if (height < railHeight) sidebarRows.splice(inboxEnd, 0, { kind: "spacer", height: railHeight - height });
   }
-  const sidebarScrollable = sidebarGrouping !== "projects" || sidebarExpanded;
+  const sidebarScrollable = sidebarGrouping !== "projects" || sidebarExpanded || Boolean(filteredProject) || hasGroupedHosts;
   const inboxPinned = sidebarScrollable && sidebarRows[inboxEnd]?.kind === "spacer";
-  const initialRows = fitSidebarRows(sidebarRows, railHeight, activeId);
-  const hasHiddenProjects = initialRows.length < sidebarRows.length || shownProjects.length < sortedProjects.length;
-  const defaultRows = sidebarGrouping === "projects" && hasHiddenProjects
-    ? fitSidebarRows(sidebarRows, Math.max(0, railHeight - 38), activeId) : initialRows;
-  const showProjectMore = sidebarGrouping === "projects" && !sidebarExpanded && hasHiddenProjects;
+  const initialRows = sidebarScrollable ? [] : fitSidebarRows(sidebarRows, railHeight, railActiveId);
+  const showProjectMore = sidebarGrouping === "projects" && !sidebarExpanded && !filteredProject && (
+    (ownMachineVisible && shownProjects.length < sortedProjects.length) || (!sidebarScrollable && initialRows.length < sidebarRows.length)
+  );
+  const defaultRows = !sidebarScrollable && showProjectMore
+    ? fitSidebarRows(sidebarRows, Math.max(0, railHeight - 38), railActiveId) : initialRows;
   const defaultRowsHeight = defaultRows.reduce((height, row) => height + sidebarRowHeight(row), 0);
   const sidebarVirtualizer = useVirtualizer({
     useFlushSync: false,
@@ -3030,11 +3477,12 @@ export function ChatPanel({
   let railTop = 0;
   const railTops = sidebarRows.map((row) => (railTop += sidebarRowHeight(row)) - sidebarRowHeight(row));
   const railLayout = new Map(sidebarRows.map((row, index) => [sidebarRowKey(row), { row, top: railTops[index] }]));
-  const railCommitted = useRef<{ grouping: SidebarGrouping; layout: typeof railLayout; scrollTop: number } | null>(null);
+  const railCommitted = useRef<{ grouping: SidebarGrouping; filter: string; layout: typeof railLayout; scrollTop: number } | null>(null);
   const railGhosts = useRef(new Map<string, { row: SidebarRow; top: number }>());
   const [, setRailGhostsSettled] = useState(0);
   const railReducedMotion = typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const railSameList = railCommitted.current?.grouping === sidebarGrouping && sidebarScrollable && !railReducedMotion;
+  const railFilter = `${filteredProject?.id ?? ""}\0${allMachineKeys.filter(machineSelection.isMachineVisible).join("\0")}`;
+  const railSameList = railCommitted.current?.grouping === sidebarGrouping && railCommitted.current.filter === railFilter && sidebarScrollable && !railReducedMotion;
   if (!railSameList) railGhosts.current.clear();
   const railFlight = useRef(new Map<string, number>());
   const railReturns = useRef(new Map<string, number>());
@@ -3064,7 +3512,7 @@ export function ChatPanel({
   useLayoutEffect(() => {
     const previous = railCommitted.current;
     const body = railBodyRef.current;
-    railCommitted.current = { grouping: sidebarGrouping, layout: railLayout, scrollTop: body?.scrollTop ?? 0 };
+    railCommitted.current = { grouping: sidebarGrouping, filter: railFilter, layout: railLayout, scrollTop: body?.scrollTop ?? 0 };
     if (!body) return;
 
     const reveal = railReveal.current;
@@ -3094,7 +3542,7 @@ export function ChatPanel({
     const before = railRest.current;
     railRest.current = new Map(rows.map(({ key, at }) => [key, at]));
 
-    if (!previous || previous.grouping !== sidebarGrouping || previous.layout === railLayout || !railSettled(previous.layout)) return;
+    if (!previous || previous.grouping !== sidebarGrouping || previous.filter !== railFilter || previous.layout === railLayout || !railSettled(previous.layout)) return;
     const changed = previous.layout.size !== railLayout.size || [...railLayout].some(([key, { top }]) => previous.layout.get(key)?.top !== top);
     if (!changed) return;
     if (railReducedMotion) return;
@@ -3174,39 +3622,57 @@ export function ChatPanel({
   const listReachableRef = useRef(listReachable);
   listReachableRef.current = listReachable;
   useEffect(() => {
-    if (!railOpen || embedded || sidebarGrouping === "projects") return;
+    if (!railOpen || embedded || sidebarGrouping === "projects" || filteredProject) return;
     const page = (query: typeof flatSessions, end: number) => {
       if (lastVisibleIndex >= end - 6 && query.hasNextPage && !query.isFetching && !query.isError) void query.fetchNextPage();
     };
     if (!collapsedInbox.includes("inbox")) openLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, openEnd); });
     if (doneExpanded) doneLists.forEach((list, index) => { if (listReachableRef.current(index)) page(list, sidebarRows.length); });
-  }, [sidebarGrouping, railOpen, embedded, lastVisibleIndex, openEnd, openLists, collapsedInbox, doneExpanded, doneLists, sidebarRows.length]);
+  }, [sidebarGrouping, filteredProject, railOpen, embedded, lastVisibleIndex, openEnd, openLists, collapsedInbox, doneExpanded, doneLists, sidebarRows.length]);
   const sidebarMachine = (id: string | null) => sidebarMachines.find((machine) => machine.id === id) ?? null;
   const showOn = (machine: string, href: string) => {
     machineSelection.open(machine, href).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
   };
+  const toggleCollapsed = (group: string) => {
+    const next = collapsedProjects.includes(group) ? collapsedProjects.filter((id) => id !== group) : [...collapsedProjects, group];
+    setCollapsedProjects(next);
+    try { localStorage.setItem(collapsedProjectsKey, JSON.stringify(next)); } catch {}
+  };
   const sidebarActions = useRef<SidebarActions>(null!);
   sidebarActions.current = {
-    toggleProjectCollapsed: (project) => {
-      const group = sidebarGroup(project);
-      const next = collapsedProjects.includes(group) ? collapsedProjects.filter((id) => id !== group) : [...collapsedProjects, group];
-      setCollapsedProjects(next);
-      try { localStorage.setItem(collapsedProjectsKey, JSON.stringify(next)); } catch {}
+    toggleProjectCollapsed: (project, machine) => {
+      const group = `${machine ? `${machine}\0` : ""}${sidebarGroup(project)}`;
+      toggleCollapsed(group);
     },
-    pinProject: (project) => {
-      const next = pinnedProjects.includes(project.id) ? pinnedProjects.filter((id) => id !== project.id) : [...pinnedProjects, project.id];
+    pinProject: (project, machine) => {
+      const key = machine ? `${machine}\0${project.id}` : project.id;
+      const next = pinnedProjects.includes(key) ? pinnedProjects.filter((id) => id !== key) : [...pinnedProjects, key];
       setPinnedProjects(next);
       try { localStorage.setItem(pinnedProjectsKey, JSON.stringify(next)); } catch {}
     },
-    projectRemoved: (project) => { if (project.id === projectId) void navigate({ to: "/projects" }); },
-    openProjectSettings: (project) => void navigate({ href: projectSettingsLocation(project.id) }),
-    newProjectChat: (project) => {
-      if (project.unnamed) void startScratchChat();
+    projectRemoved: (project, machine) => { if (!machine && project.id === projectId) void navigate({ to: "/projects" }); },
+    openProjectSettings: (project, machine) => {
+      if (machine) showOn(machine, projectSettingsLocation(project.id));
+      else void navigate({ href: projectSettingsLocation(project.id) });
+    },
+    newProjectChat: (project, machine) => {
+      if (machine) {
+        const target = sidebarMachine(machine);
+        if (project.unnamed && target) {
+          void mutCreateScratchProject.runAsHeadlessPromise(target.workspace, {}).then((created) => {
+            requestNewChatFocus(created.id);
+            showOn(machine, taskLocation(created.id, null));
+          }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+        } else {
+          showOn(machine, taskLocation(project.id, null));
+        }
+        return;
+      }
+      if (project.unnamed) startNewProject();
       else if (project.id === projectId) startProjectTask();
       else void navigate({ to: "/projects/$projectId/tasks/new", params: { projectId: project.id } });
     },
     openSession: (s, project, machine) => {
-      closeDone();
       if (machine) { showOn(machine, taskLocation(project.id, s.id)); return; }
       onActiveSessionChange(s.id, { projectId: project.id });
       if (project.id === DEMO_PROJECT_ID) {
@@ -3233,7 +3699,7 @@ export function ChatPanel({
     },
     openChatProjectSettings: (project, machine) => {
       if (machine) showOn(machine, projectSettingsLocation(project.id));
-      else sidebarActions.current.openProjectSettings(project);
+      else sidebarActions.current.openProjectSettings(project, null);
     },
     rename: (s, title, machine) => rename(s, title, sidebarMachine(machine)),
     setArchived: (s, archived, working, machine) => setArchived(s, archived, working, sidebarMachine(machine)),
@@ -3247,7 +3713,12 @@ export function ChatPanel({
     remove: (s, machine) => removeSession(s, sidebarMachine(machine)),
   };
   const openRuntimeDetails = useCallback(() => onSelectMainView("openresearch"), [onSelectMainView]);
-  const openSettings = useCallback(() => onSelectMainView("settings"), [onSelectMainView]);
+  const openSettings = useCallback(() => {
+    if (machineSelection.canSwitch) {
+      machineSelection.setSettingsMachine(runtime.kind === "ssh" ? runtime.session.host : null);
+    }
+    onSelectMainView("general");
+  }, [machineSelection, onSelectMainView, runtime]);
 
   const railStickyBottom = (section: RailSection) => {
     const start = sidebarRows.findIndex((row) => row.kind === "section" && row.section === section);
@@ -3307,7 +3778,6 @@ export function ChatPanel({
         {/* A spacer, not a margin: sticky keeps a row's margin box inside its wrapper. */}
         <div style={{ height: top }} />
         <div data-rail-key={ghostKey ? undefined : key} data-rail-ghost={ghostKey} inert={Boolean(ghostKey)}
-          data-done-area={row.kind === "done" || (row.kind === "section" && row.section === "done") ? "" : undefined}
           className={`${pinTop ? "sticky" : "relative"} ${ghostKey ? "" : "pointer-events-auto"}`}
           style={{ height, top: pinTop ? top : undefined }}>
           {renderRailRow({ row, top, index })}
@@ -3363,11 +3833,12 @@ export function ChatPanel({
           session={s}
           cardHover={cardHover}
           projectName={sidebarGrouping !== "projects" ? projectLabel(project) : undefined}
-          machineName={machine ? machine.host ?? undefined : sidebarMachines.length && runtime.kind === "ssh" ? runtime.session.host : undefined}
-          active={!machine && s.id === activeId && mainView === "chat"}
+          machineName={machine?.host ? machineSelection.machineName(machine.host) : !machine && sidebarMachines.length && runtime.kind === "ssh" ? machineSelection.machineName(runtime.session.host) : undefined}
+          active={!machine && s.id === railActiveId && mainView === "chat"}
           busy={chatBusy(chat)}
           waiting={chatWaiting(chat)}
           runs={chatRuns(chat)}
+          swarm={chatSwarm(chat)}
           leadRun={leadRun}
           markBelowDone={markBelowDone}
           variant={variant}
@@ -3376,9 +3847,22 @@ export function ChatPanel({
       );
       return machine ? <WorkspaceContext value={machine.workspace}>{element}</WorkspaceContext> : element;
     };
-    if (row.kind === "machine") return <MachineStatusRow key={sidebarRowKey(row)} index={index} machine={row.machine} onOpen={() => showOn(row.machine.id, "/")} />;
+    if (row.kind === "machine") return (
+      <MachineStatusRow
+        key={sidebarRowKey(row)}
+        index={index}
+        machine={row.machine}
+        error={row.error}
+      />
+    );
+    if (row.kind === "host") return (
+      <div data-index={index} className="h-full" onFocusCapture={() => setFocusedSidebarRow(sidebarRowKey(row))}>
+        <SidebarHostRow row={row} toggle={() => toggleCollapsed(`host:${row.host}`)} />
+      </div>
+    );
     const { project } = row;
     const s = row.kind === "chat" || row.kind === "inbox" || row.kind === "done" ? row.session : null;
+    const nestedInHost = hasGroupedHosts && (row.machine ? row.machine.host !== null : runtime.kind === "ssh");
     return (
       <div
         key={sidebarRowKey(row)}
@@ -3387,37 +3871,47 @@ export function ChatPanel({
         onBlurCapture={(event) => {
           if (!event.currentTarget.contains(event.relatedTarget) && !(event.relatedTarget instanceof Element && event.relatedTarget.closest(`[data-session-hover-card="${sidebarRowKey(row)}"]`))) setFocusedSidebarRow(null);
         }}
-        className="relative"
+        className={`relative${nestedInHost ? " ms-4" : ""}`}
         style={{ height: sidebarRowHeight(row) }}
       >
-        {row.kind === "project" ? (
-          <div className="group h-9 flex items-end gap-1 rounded-md px-2.25 text-text">
-            <SidebarProjectCard
-              actions={sidebarActions}
-              project={project}
-              chatCount={projectActivity.find((activity) => activity.projectId === project.id)?.totalAgents}
-              collapsed={row.collapsed}
-              busy={row.busy}
-              pinned={pinnedProjects.includes(project.id)}
-            />
-          </div>
-        ) : s ? (
+        {row.kind === "project" ? (() => {
+          const rowMachine = row.machine ?? null;
+          const otherIdx = rowMachine ? allOtherMachines.findIndex((entry) => entry.id === rowMachine.id) : -1;
+          const activityList = otherIdx >= 0 ? (allOtherActivity[otherIdx]?.data ?? []) : projectActivity;
+          const pinKey = rowMachine ? `${rowMachine.id}\0${project.id}` : project.id;
+          const card = (
+            <div className="group h-9 flex items-end gap-1 rounded-md px-2.25 text-text">
+              <SidebarProjectCard
+                actions={sidebarActions}
+                machine={rowMachine?.id ?? null}
+                project={project}
+                chatCount={activityList.find((activity) => activity.projectId === project.id)?.totalAgents}
+                collapsed={row.collapsed}
+                busy={row.busy}
+                pinned={pinnedProjects.includes(pinKey)}
+              />
+            </div>
+          );
+          return rowMachine ? <WorkspaceContext value={rowMachine.workspace}>{card}</WorkspaceContext> : card;
+        })() : s ? (
           <div className={sidebarGrouping === "projects" && !project.unnamed ? "ms-5.5" : undefined}>
-            {sessionRow({ machine: row.kind === "inbox" || row.kind === "done" ? row.machine : null, project, session: s }, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" ? row.run : null, row.kind === "inbox" && row.section === "inbox" && (!row.machine?.status || usable(row.machine.status)))}
+            {sessionRow({ machine: row.machine ?? null, project, session: s }, row.kind === "inbox" ? "inbox" : row.kind === "done" ? "done" : "list", row.kind === "inbox" ? row.run : null, row.kind === "inbox" && row.section === "inbox" && (!row.machine?.status || usable(row.machine.status)))}
           </div>
-        ) : row.kind === "more" ? (
-          <Button variant="ghost" size="small" className="ms-5.5 font-normal text-subtext" aria-expanded={sidebarGroup(project) in chatLimits} onClick={() => {
-            const group = sidebarGroup(project);
-            setChatLimits((current) => {
-              const next = { ...current };
-              if (group in next) delete next[group];
-              else next[group] = Infinity;
-              return next;
-            });
-          }}>
-            {sidebarGroup(project) in chatLimits ? m.common_show_less() : m.common_show_more()}
-          </Button>
-        ) : row.kind === "status" && (
+        ) : row.kind === "more" ? (() => {
+          const moreGroup = `${machineRowPrefix(row.machine)}${sidebarGroup(project)}`;
+          return (
+            <Button variant="ghost" size="small" className="ms-5.5 font-normal text-subtext" aria-expanded={moreGroup in chatLimits} onClick={() => {
+              setChatLimits((current) => {
+                const next = { ...current };
+                if (moreGroup in next) delete next[moreGroup];
+                else next[moreGroup] = Infinity;
+                return next;
+              });
+            }}>
+              {moreGroup in chatLimits ? m.common_show_less() : m.common_show_more()}
+            </Button>
+          );
+        })() : row.kind === "status" && (
           <div className={`flex h-full items-center px-2.25 text-sm text-subtext ${sidebarGrouping === "projects" ? "ms-5.5" : ""}`}>
             {row.error ? <Button size="small" onClick={row.retry}>{m.app_retry()}</Button>
               : row.pending ? <Spinner />
@@ -3441,25 +3935,30 @@ export function ChatPanel({
         </div>
         <div className="rail-section-actions flex shrink-0 items-center gap-1">
           {sidebarGrouping === "projects" && <Tooltip interactive content={m.projects_home_new_project()} className="rounded-sm">
-            <IconButton size="small" className="text-subtext" aria-label={m.projects_home_new_project()} onClick={() => void startScratchChat()}>
+            <IconButton size="small" className="text-subtext" aria-label={m.projects_home_new_project()} onClick={startNewProject}>
               <FolderPlus size={16} className="text-subtext" />
             </IconButton>
           </Tooltip>}
           <Button variant="ghost" size="small" className="px-2 font-normal text-subtext hover:text-text" aria-label={m.chat_panel_new_chat()} onClick={() => { void startNewTask(); }}>
             <SquarePen size={14} aria-hidden="true" />
             {/* Beside the new project button, a rail at its narrowest has room for the icon only. */}
-            <span className={sidebarGrouping === "projects" ? "@max-[14.5rem]:hidden" : undefined}>{m.chat_panel_new_chat()}</span>
+            <span className={sidebarGrouping === "projects" ? "@max-[16.5rem]:hidden" : "@max-[14.5rem]:hidden"}>{m.chat_panel_new_chat()}</span>
           </Button>
+          {ownMachineVisible && <SidebarProjectFilter
+            projects={sortedProjects}
+            activity={projectActivity}
+            selected={filteredProject}
+            onSelect={selectProjectFilter}
+          />}
           <SidebarViewMenu value={sessionFilter} onChange={setSessionFilter} grouping={sidebarGrouping} onGroupingChange={(grouping) => {
+            setGroupingChosen(true);
             setSidebarGrouping(grouping);
             if (grouping === "inbox") void offerInboxCleanup();
-            try { localStorage.setItem("sidebar-grouping", grouping); } catch {}
             setSidebarExpandedAll(false);
             setChatLimits({});
             if (railBodyRef.current) railBodyRef.current.scrollTop = 0;
           }} workingPlace={workingPlace} onWorkingPlaceChange={(place) => {
             setWorkingPlace(place);
-            try { localStorage.setItem("sidebar-working-place", place); } catch {}
           }} />
         </div>
       </div>
@@ -3469,7 +3968,7 @@ export function ChatPanel({
           const { target } = event;
           if (!(target instanceof HTMLElement) || (target !== railBodyRef.current && !target.hasAttribute("data-sidebar-keyboard-row"))) return;
           const rows = sidebarScrollable ? sidebarRows : defaultRows;
-          const indexes = rows.flatMap((row, index) => row.kind === "project" || row.kind === "chat" || row.kind === "inbox" || row.kind === "section" || row.kind === "done" ? [index] : []);
+          const indexes = rows.flatMap((row, index) => row.kind === "project" || row.kind === "chat" || row.kind === "inbox" || row.kind === "section" || row.kind === "done" || row.kind === "host" ? [index] : []);
           if (indexes.length === 0) return;
           const rowIndex = Number(target.closest("[data-index]")?.getAttribute("data-index") ?? -1);
           const position = indexes.indexOf(rowIndex);
@@ -3503,6 +4002,12 @@ export function ChatPanel({
         }}>
       <div ref={setRailBody} tabIndex={-1}
         className={`rail-body h-full overflow-x-hidden ${sidebarScrollable ? "overflow-y-auto" : "overflow-y-hidden"} data-pinned:mask-b-from-[calc(100%-var(--rail-pinned)-0.75rem)] data-pinned:mask-b-to-[calc(100%-var(--rail-pinned)+0.25rem)]`}>
+        {allMachinesHidden ? (
+          <div className="flex flex-col items-start gap-2 px-3 py-4 text-sm text-subtext">
+            <p className="m-0">{m.machines_all_hidden()}</p>
+            <Button type="button" size="small" onClick={machineSelection.showAllMachines}>{m.machines_show_all()}</Button>
+          </div>
+        ) : (
         <div className="relative" style={{ height: (sidebarScrollable ? sidebarVirtualizer.getTotalSize() : defaultRowsHeight) + (showProjectMore ? 38 : 0) + (sidebarExpandedAll ? 46 : 0) }}>
           {sidebarScrollable
             ? <>
@@ -3529,11 +4034,12 @@ export function ChatPanel({
             </div>
           )}
         </div>
+        )}
       </div>
-      {sidebarScrollable && (
+      {sidebarScrollable && !allMachinesHidden && (
         <div ref={railPins} className="pointer-events-none absolute inset-x-0 bottom-0 ps-1 pe-1">
           {sidebarRows.flatMap((row, index) => row.kind === "section" ? [
-            <div key={sidebarRowKey(row)} data-pin={row.section} data-done-area={row.section === "done" ? "" : undefined} className="pointer-events-auto invisible">{renderRailRow({ row, top: railTops[index], index })}</div>,
+            <div key={sidebarRowKey(row)} data-pin={row.section} className="pointer-events-auto invisible">{renderRailRow({ row, top: railTops[index], index })}</div>,
           ] : [])}
         </div>
       )}
@@ -3612,7 +4118,30 @@ export function ChatPanel({
                   })}
                 </nav>
               )}
-              {activeSession.title?.trim() ? (
+              {titleDraft?.sessionId === activeSession.id ? (
+                <>
+                  <input
+                    autoFocus
+                    onFocus={(event) => event.currentTarget.select()}
+                    aria-label={m.side_chat_title()}
+                    value={titleDraft.text}
+                    onChange={(event) => setTitleDraft({ sessionId: activeSession.id, text: event.target.value })}
+                    onBlur={() => {
+                      const next = titleDraft.text.trim();
+                      setTitleDraft(null);
+                      if (next && next !== (activeSession.title?.trim() || "")) rename(activeSession, next);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                        event.preventDefault();
+                        event.currentTarget.blur();
+                      }
+                    }}
+                    className="h-7 min-w-0 flex-1 rounded-sm border border-focus-border bg-background px-1.5 text-base text-text outline-none"
+                  />
+                  <EscapeScope onEscape={() => setTitleDraft(null)} />
+                </>
+              ) : activeSession.title?.trim() ? (
                 <PaperTitle variant="header" className="flex-initial" title={activeSession.title.trim()}>
                   <TitleReveal
                     key={activeTitleReveal ?? "static"}
@@ -3621,22 +4150,48 @@ export function ChatPanel({
                   />
                 </PaperTitle>
               ) : busy ? <Spinner /> : null}
-              {activeSession.pendingProject ? <PendingProjectMove session={activeSession} />
-                : currentProject?.scratch && !embedded ? (
-                  <Button size="small" className="shrink-0 font-normal" onClick={() => showCreateProject(workspace, currentProject, activeSession)}>
-                    <FolderPlus size={14} />{m.create_project_button()}
-                  </Button>
-                ) : <>
-                  <span className="min-w-0 truncate rounded-md border border-border bg-surface px-2.5 py-0.5 text-sm font-normal text-subtext" title={projectName}>
-                    {projectName}
-                  </span>
-                </>}
+              {savesProject ? null : activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
+                <span className="min-w-0 truncate rounded-md border border-border bg-surface px-2.5 py-0.5 text-sm font-normal text-subtext" title={projectName}>
+                  {projectName}
+                </span>
+              )}
             </>}
           </div>
-          {embedded && activeSession && (
+          {embedded && activeSession?.sideParentSessionId && !hideDelete && titleDraft?.sessionId !== activeSession.id && (
+            <IconButton aria-label={m.side_chat_rename()} data-tip={m.side_chat_rename()} onClick={() => setTitleDraft({ sessionId: activeSession.id, text: activeSession.title?.trim() || "" })}>
+              <Pencil size={16} />
+            </IconButton>
+          )}
+          {embedded && activeSession && !hideDelete && (
             <IconButton aria-label={m.side_chat_delete()} data-tip={m.side_chat_delete()} onClick={() => removeSession(activeSession)}>
               <Trash2 size={16} />
             </IconButton>
+          )}
+          {embedded && activeSession && confirmStop && (
+            <Tooltip interactive content={m.swarm_stop()}>
+              <Button
+                type="button"
+                size="small"
+                variant="ghost"
+                disabled={!busy}
+                aria-label={m.swarm_stop()}
+                className="h-7 gap-1 px-2 text-xs text-accent-red"
+                onClick={() => {
+                  const name = activeSession.title?.trim() || "agent";
+                  showConfirmDialog({
+                    title: m.swarm_member_stop_confirm_title({ name: autoDir(name) }),
+                    description: m.swarm_member_stop_confirm_description(),
+                    confirmLabel: m.swarm_member_stop_confirm_action(),
+                    destructive: true,
+                    onCancel: "close",
+                    onConfirm: () => stop(),
+                  });
+                }}
+              >
+                <Square size={12} aria-hidden="true" />
+                <span>{m.swarm_stop()}</span>
+              </Button>
+            </Tooltip>
           )}
           {embedded && <IconButton aria-label={m.chat_search_title()} data-tip={findRequest === null ? m.chat_search_title() : undefined} aria-expanded={findRequest !== null} aria-keyshortcuts="Control+f Meta+f" onClick={openFind}><Search size={16} /></IconButton>}
           </div>
@@ -3797,8 +4352,6 @@ export function ChatPanel({
                   skills={transcriptSkills}
                   delegates={delegates}
                   onOpenDelegate={onOpenDelegate}
-                  project={currentProject}
-                  session={activeSession}
                   focusedMessageId={focusedMessage?.sessionId === activeId ? focusedMessage.messageId : null}
                   focusedPartId={focusedMessage?.spawnPartId ?? focusedMessage?.partId}
                   focusNonce={focusedMessage?.nonce}
@@ -3806,6 +4359,7 @@ export function ChatPanel({
                   programmaticScroll={programmaticScroll}
                   highlightName={embedded ? "side-chat-search" : "chat-search"}
                   assistantLabel={assistantLabel}
+                  checkinFrom={railActiveId === activeSessionId ? null : railActiveId}
                   onLeaveFeed={leaveTranscriptFeed}
                 />
                 </ChatLinksContext>
@@ -3898,6 +4452,7 @@ export function ChatPanel({
               key={activeId}
               sessionId={activeId}
               agent={assistantLabel}
+              members={swarmQuestions?.members}
               onOpenRun={onOpenRun}
               onOpenRunPage={onOpenRunPage}
             />
@@ -3991,7 +4546,7 @@ export function ChatPanel({
                     </>
                   ) : (
                     <>
-                      {canSteerTurn && (q.dispatchState ?? "queued") === "queued" && q.canSteer === true && (
+                      {canSteerTurn && q.dispatchState === "queued" && q.canSteer === true && (
                         <Button
                           type="button"
                           size="compact"
@@ -4039,21 +4594,100 @@ export function ChatPanel({
               </Tooltip>
             </div>
           )}
-          {!embedded && !activeId && !launching && onImportProject && (
-            <ComposerProjectPicker
-              projects={sidebarProjects}
-              activity={projectActivity}
-              projectId={projectId}
-              projectName={projectName}
-              draftProject={draftProject}
-              onNewProject={() => void startScratchChat()}
-              onImport={() => onImportProject(draft)}
-              onOpenSettings={(project) => sidebarActions.current.openProjectSettings(project)}
-              onSelect={(id) => {
-                requestNewChatFocus(id);
-                if (id !== projectId) void navigate({ to: "/projects/$projectId/tasks/new", params: { projectId: id } });
-              }}
-            />
+          {!embedded && !activeId && !launching && onImportProject && (() => {
+            const currentMachineId = runtime.kind === "ssh" ? runtime.session.id : "local";
+            const machineGroups: MachineProjectGroup[] | undefined = machineSelection.canSwitch && machineSelection.hosts.length > 0
+              ? [
+                  (() => {
+                    const localIsCurrent = workspace === machineSelection.owner;
+                    const localOtherIndex = localIsCurrent ? -1 : allOtherMachines.findIndex((entry) => entry.id === "local");
+                    return {
+                      id: "local",
+                      key: "local",
+                      label: machineSelection.machineName("local"),
+                      workspace: machineSelection.owner,
+                      connected: true,
+                      projects: localIsCurrent ? sidebarProjects : (allOtherProjects[localOtherIndex]?.data ?? EMPTY_PROJECTS),
+                      activity: localIsCurrent ? projectActivity : (allOtherActivity[localOtherIndex]?.data ?? []),
+                    };
+                  })(),
+                  ...machineSelection.savedHosts.map((saved): MachineProjectGroup => {
+                    const session = machineSelection.sessions.find((entry) => entry.host === saved.host) ?? null;
+                    const entry = session ? machineSelection.machines.find((candidate) => candidate.id === session.id) ?? null : null;
+                    const isCurrent = entry?.workspace === workspace;
+                    const otherIndex = !isCurrent && entry ? allOtherMachines.findIndex((candidate) => candidate.id === entry.id) : -1;
+                    const connected = Boolean(session && entry && usable(session.status));
+                    return {
+                      id: session?.id ?? `host:${saved.host}`,
+                      key: saved.host,
+                      label: machineSelection.machineName(saved.host),
+                      workspace: entry?.workspace ?? null,
+                      connected,
+                      projects: isCurrent ? sidebarProjects : otherIndex >= 0 ? (allOtherProjects[otherIndex]?.data ?? EMPTY_PROJECTS) : EMPTY_PROJECTS,
+                      activity: isCurrent ? projectActivity : otherIndex >= 0 ? (allOtherActivity[otherIndex]?.data ?? []) : [],
+                    };
+                  }),
+                ]
+              : undefined;
+            return (
+              <ComposerProjectPicker
+                projects={sidebarProjects}
+                activity={projectActivity}
+                projectId={projectId}
+                projectName={projectName}
+                draftName={newProjectDraft?.name}
+                onDraftNameChange={(name) => setNewProject({ projectId, name })}
+                machineGroups={machineGroups}
+                currentMachineId={currentMachineId}
+                onNewProject={startNewProject}
+                onImport={() => onImportProject(draft)}
+                onOpenSettings={(project) => sidebarActions.current.openProjectSettings(project, null)}
+                onOpenMachineProjectSettings={(machineId, project) => showOn(machineId, projectSettingsLocation(project.id))}
+                onSelect={(id) => {
+                  setNewProject(null);
+                  requestNewChatFocus(id);
+                  if (id !== projectId) void navigate({ to: "/projects/$projectId/tasks/new", params: { projectId: id } });
+                }}
+                onSelectMachineProject={(machineId, id) => {
+                  requestNewChatFocus(id);
+                  showOn(machineId, taskLocation(id, null));
+                }}
+                onConnectMachine={async (host) => {
+                  const connected = await machineSelection.connectBackground(host);
+                  if (sessionNeedsSetup(connected)) {
+                    showRemoteHostDialog(workspace.dialogs, { initialHost: host });
+                  }
+                }}
+                onSelectMachineForNewProject={(group) => {
+                  if (group.id === currentMachineId) return;
+                  if (group.connected && group.workspace) {
+                    void mutCreateScratchProject.runAsHeadlessPromise(group.workspace, {}).then((created) => {
+                      requestNewChatFocus(created.id);
+                      showOn(group.id, taskLocation(created.id, null));
+                    }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+                  } else {
+                    showRemoteHostDialog(workspace.dialogs, {
+                      initialHost: group.key,
+                      onConnected: (session, remoteWorkspace) => {
+                        void mutCreateScratchProject.runAsHeadlessPromise(remoteWorkspace, {}).then((created) => {
+                          requestNewChatFocus(created.id);
+                          showOn(session.id, taskLocation(created.id, null));
+                        }).catch((error: unknown) => showAlert(error instanceof Error ? error.message : String(error), "error"));
+                      },
+                    });
+                  }
+                }}
+              />
+            );
+          })()}
+          {savesProject && activeSession && currentProject && !launching && (
+            <div className="relative mb-2 flex w-fit max-w-full items-center gap-1.5">
+              {activeSession.pendingProject ? <PendingProjectMove session={activeSession} /> : (
+                <Button className="gap-2 font-normal" onClick={() => showCreateProject(workspace, currentProject, activeSession)}>
+                  <FolderPlus size={14} aria-hidden="true" />{m.create_project_save()}
+                </Button>
+              )}
+            </div>
           )}
           <RemoteConnectionStrip />
           {agentName && (
@@ -4064,8 +4698,56 @@ export function ChatPanel({
               stopped={limitTimerStopped}
               queued={queued.length}
               plan={usage?.plans?.find(accountOf)}
+              retry={limitRetry && {
+                run: () => void recoverFailedTurn(limitRetry.turnId, limitRetry.action),
+                busy: busy || recoveringTurnId !== null,
+                recovering: recoveringTurnId === limitRetry.turnId,
+              }}
+              clear={!limitRetry && usageLimit && activeHarness ? {
+                run: () => { clearLimit.run(workspace, activeHarness.id, activeHarness.profile?.id); },
+                busy: clearLimit.isPending,
+              } : undefined}
             />
           )}
+          {dockedSwarmProposal && (
+            <SwarmProposalDock
+              key={dockedSwarmProposal.partId}
+              proposalKey={dockedSwarmProposal.key}
+              proposal={dockedSwarmProposal.proposal}
+              projectId={projectId}
+              sourceSessionId={activeId}
+              onOpenAgentSettings={() => onSelectMainView("agents")}
+              onCancel={() => {
+                for (const pending of pendingSwarmProposals) {
+                  void respond({ promptId: pending.id, approve: false });
+                }
+              }}
+              onLaunch={onLaunchSwarm ? (req) => {
+                const promptIds = pendingSwarmProposals.map((pending) => pending.id);
+                const approvedId = dockedSwarmProposal.partId;
+                onLaunchSwarm({
+                  ...req,
+                  onCreated: () => {
+                    for (const promptId of promptIds) {
+                      void respond({ promptId, approve: promptId === approvedId });
+                    }
+                  },
+                });
+              } : undefined}
+              onStarted={async (detail) => {
+                for (const pending of pendingSwarmProposals) {
+                  await respond({ promptId: pending.id, approve: pending.id === dockedSwarmProposal.partId });
+                }
+                if (onSwarmStarted) {
+                  onSwarmStarted(detail);
+                } else {
+                  onActiveSessionChange(detail.swarm.sessionId);
+                  onOpenSideChat?.(detail.swarm.sessionId, "");
+                }
+              }}
+            />
+          )}
+          {composerTop}
           <div inert={connection !== null} className={`composer-frame flex flex-col min-h-0 rounded-xl bg-surface${connection ? " opacity-60" : ""}`} data-onboarding="composer">
             <div className={`composer-box relative flex flex-col min-h-0 rounded-xl border ${bashMode && !asking ? "border-accent-amber" : "border-border"} bg-background shadow-control-subtle`}>
               {draggingFiles && !asking && (
@@ -4074,12 +4756,22 @@ export function ChatPanel({
                   <span className="text-sm font-medium">{m.chat_drop_to_attach()}</span>
                 </div>
               )}
-              {unconfirmedSend !== null && (
+              {(!askingSwarm ? unconfirmedSend : activeSwarmUnconfirmedSend) !== null && (
                 <div id={unconfirmedSendId} role="alert" className="flex items-start gap-2 pt-2 px-3 text-sm text-text">
-                  <span className="flex-1" dir="auto">{m.chat_send_unconfirmed({ error: ltr(unconfirmedSend) })}</span>
+                  <span className="flex-1" dir="auto">{m.chat_send_unconfirmed({ error: ltr((!askingSwarm ? unconfirmedSend : activeSwarmUnconfirmedSend) ?? "") })}</span>
                   <button type="button" className="underline cursor-pointer" onClick={() => {
-                    composerLiveRef.current = { ...composerLiveRef.current, unconfirmedSend: null };
-                    setUnconfirmedSend(null);
+                    if (askingSwarm && activeSwarmDraftKey) {
+                      const key = activeSwarmDraftKey;
+                      setSwarmUnconfirmedSends((prev) => {
+                        if (!(key in prev)) return prev;
+                        const next = { ...prev };
+                        delete next[key];
+                        return next;
+                      });
+                    } else {
+                      composerLiveRef.current = { ...composerLiveRef.current, unconfirmedSend: null };
+                      setUnconfirmedSend(null);
+                    }
                     composerRef.current?.focus();
                   }}>
                     {m.chat_panel_dismiss_demo_hint()}
@@ -4155,7 +4847,7 @@ export function ChatPanel({
                   {settingsError}
                 </div>
               )}
-              {questions.part && (
+              {questions.part ? (
                 <QuestionDock
                   key={questions.part.id}
                   part={questions.part}
@@ -4168,41 +4860,120 @@ export function ChatPanel({
                   searchTarget={focusedMessage?.partId === questions.part.id}
                   onPick={questions.pick}
                 />
-              )}
+              ) : activeSwarmPart && activeSwarmQuestion && (() => {
+                const askerMember = activeSwarmQuestion.askerMemberId
+                  ? swarmMemberById.get(activeSwarmQuestion.askerMemberId)
+                  : undefined;
+                const subscriberCount = activeSwarmQuestion.subscriberMemberIds?.length ?? 0;
+                const showTitleInHeader = activeSwarmQuestion.body.trim() !== activeSwarmQuestion.title.trim();
+                const swarmHeader = (
+                  <>
+                    {askerMember && (
+                      <button
+                        type="button"
+                        onClick={() => swarmQuestions?.onInspectMember?.(askerMember)}
+                        className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-medium hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-focus"
+                      >
+                        <AgentShapeMark shape={asAgentShape(askerMember.shape)} size={11} className={memberToneClasses(askerMember.tone).toneClass} />
+                        <span className={memberToneClasses(askerMember.tone).toneClass}>@{autoDir(askerMember.name)}</span>
+                      </button>
+                    )}
+                    {subscriberCount > 0 && (
+                      <span className="shrink-0 text-xs text-muted">
+                        {pluralMessage(subscriberCount, m.swarm_question_subscribers_one, m.swarm_question_subscribers_other)({ count: subscriberCount })}
+                      </span>
+                    )}
+                    {askerMember && (
+                      <span aria-hidden="true" className="text-muted">·</span>
+                    )}
+                    <span className="shrink-0 font-mono text-xs text-muted">{ltr(activeSwarmQuestion.id)}</span>
+                    {showTitleInHeader && (
+                      <>
+                        <span aria-hidden="true" className="text-muted">·</span>
+                        <span className="min-w-0 truncate">{autoDir(activeSwarmQuestion.title)}</span>
+                      </>
+                    )}
+                  </>
+                );
+                const footnoteLines = [
+                  activeSwarmQuestion.directorNote?.trim() || null,
+                  activeSwarmQuestion.fallbackAction?.trim()
+                    ? `${m.swarm_question_meanwhile()} ${activeSwarmQuestion.fallbackAction.trim()}`
+                    : null,
+                  swarmQuestionsPaused ? m.swarm_question_paused_hint() : null,
+                ].filter((line): line is string => Boolean(line));
+                return (
+                  <QuestionDock
+                    key={activeSwarmPart.id}
+                    part={activeSwarmPart}
+                    index={activeSwarmQuestionIndex}
+                    total={openSwarmQuestions.length}
+                    picked={activeSwarmDraft.picked}
+                    disabled={swarmQuestionBusy || swarmQuestionsPaused}
+                    hotkeys={!contentInert && !contentLoading && !contentError && !historyLoading && connection === null
+                      && (embedded ? searchRegion === "right" : searchRegion !== "right")}
+                    hotkeyScope="dock"
+                    searchTarget={false}
+                    header={swarmHeader}
+                    footnote={footnoteLines.length > 0 ? footnoteLines.join("\n") : undefined}
+                    onPick={pickSwarmOption}
+                  />
+                );
+              })()}
               {/* The answer lines up with the question's text above it. */}
               <div className={`composer-input flex min-w-0 items-end ${asking ? "relative [--composer-pad-x:1rem]" : ""}`}>
                 <ComposerEditor
                   ref={composerRef}
-                  value={questions.part ? questions.answer.note : draft}
-                  describedBy={[demoHintVisible && demoHintId, unconfirmedSend !== null && unconfirmedSendId].filter(Boolean).join(" ") || undefined}
+                  value={askingNative ? questions.answer.note : askingSwarm ? activeSwarmDraft.note : draft}
+                  describedBy={[
+                    demoHintVisible && demoHintId,
+                    (!askingSwarm ? unconfirmedSend : activeSwarmUnconfirmedSend) !== null && unconfirmedSendId,
+                  ].filter(Boolean).join(" ") || undefined}
                   placeholder={
-                    asking
+                    askingNative
                       ? questions.answer.picked.length > 0
                         ? m.chat_question_add_note()
                         : questions.part?.prompt?.options?.length
                           ? m.chat_question_custom_response()
                           : m.chat_question_your_answer()
+                      : askingSwarm
+                        ? m.swarm_question_composer_placeholder()
+                      : dockedSwarmProposal
+                        ? m.swarm_proposal_composer_placeholder()
                       : composerSelection && !activeHarness?.agentReady
                         ? composerSignIn
                           ? m.add_agent_sign_in_title({ name: autoDir(agentName ?? activeHarness?.name ?? "") })
                           : m.chat_harness_unavailable({ harness: ltr(harnessLabel(composerSelection.harness, activeHarness?.name)) })
-                        : draftProject
+                        : newProjectDraft
                           ? m.chat_new_project_placeholder()
                           : activeId
                             ? m.chat_followup_placeholder()
                             : m.chat_new_chat_placeholder()
                   }
+                  inlinePlaceholder={
+                    asking || bashMode
+                      ? undefined
+                      : /^\s*\/swarm\s+$/i.test(draft)
+                        ? m.swarm_composer_placeholder()
+                        : /^\s*\/lit-review\s+$/i.test(draft)
+                          ? m.lit_review_composer_placeholder()
+                          : undefined
+                  }
                   plain={bashMode && !asking}
-                  readOnly={questions.busy}
+                  readOnly={questions.busy || swarmQuestionBusy}
                   chipSource={chipSource}
                   projectId={projectId}
-                  draftKey={questions.part ? `question:${questions.part.id}` : stashKey}
+                  draftKey={askingNative && questions.part ? `question:${questions.part.id}` : askingSwarm && activeSwarmDraftKey ? `swarm-question:${activeSwarmDraftKey}` : stashKey}
                   resizeKey={embedded ? "orx:composer-height:side" : "orx:composer-height"}
                   onFiles={asking ? () => {} : addDropped}
                   onPaste={asking ? () => {} : onComposerPaste}
                   onChange={(v, cursor, typed) => {
-                    if (asking) {
+                    if (askingNative) {
                       if (v !== questions.answer.note) questions.setNote(v);
+                      return;
+                    }
+                    if (askingSwarm) {
+                      if (v !== activeSwarmDraft.note) setSwarmQuestionNote(v);
                       return;
                     }
                     setComposerCursor(cursor);
@@ -4276,7 +5047,8 @@ export function ChatPanel({
                     }
                   }}
                   onSubmit={(e) => {
-                    if (asking) questions.next();
+                    if (askingNative) questions.next();
+                    else if (askingSwarm) void askDirectorFromSwarmQuestion();
                     else if (bashMode) void runShell();
                     else void send({ queue: matchesKeyboardEvent(e, "Mod+Enter") });
                   }}
@@ -4319,7 +5091,7 @@ export function ChatPanel({
                       </IconButton>
                     </Tooltip>
                   )}
-                  {asking ? (
+                  {askingNative ? (
                     <>
                       <Tooltip interactive content={m.chat_question_skip()}>
                         <IconButton type="button" variant="filled" aria-label={m.chat_question_skip()} disabled={questions.busy} onClick={questions.skip}>
@@ -4338,9 +5110,49 @@ export function ChatPanel({
                         {questions.last ? m.chat_panel_submit() : m.chat_question_next()}
                       </Button>
                     </>
+                  ) : askingSwarm ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="default"
+                        className="px-2.5"
+                        disabled={swarmQuestionBusy || swarmQuestionsPaused || (activeSwarmDraft.picked.length === 0 && activeSwarmDraft.note.trim() === "")}
+                        onClick={() => void submitSwarmAnswer(activeSwarmDraft.picked, activeSwarmDraft.note)}
+                      >
+                        {m.swarm_question_submit_to_swarm()}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        className="px-2.5"
+                        disabled={swarmQuestionBusy || activeSwarmDraft.note.trim() === ""}
+                        onClick={() => void askDirectorFromSwarmQuestion()}
+                      >
+                        {m.swarm_question_ask_director()}
+                      </Button>
+                    </>
                   ) : busy ? (
                     <Tooltip interactive content={m.chat_panel_stop()}>
-                      <IconButton className="send-btn" variant="filled" aria-label={m.chat_panel_stop()} onClick={stop}>
+                      <IconButton
+                        className="send-btn"
+                        variant="filled"
+                        aria-label={m.chat_panel_stop()}
+                        onClick={() => {
+                          if (!confirmStop) {
+                            stop();
+                            return;
+                          }
+                          const name = activeSession?.title?.trim() || "agent";
+                          showConfirmDialog({
+                            title: m.swarm_member_stop_confirm_title({ name: autoDir(name) }),
+                            description: m.swarm_member_stop_confirm_description(),
+                            confirmLabel: m.swarm_member_stop_confirm_action(),
+                            destructive: true,
+                            onCancel: "close",
+                            onConfirm: () => stop(),
+                          });
+                        }}
+                      >
                         <X size={16} />
                       </IconButton>
                     </Tooltip>
@@ -4355,7 +5167,7 @@ export function ChatPanel({
                           bashMode
                             ? switchingAgent || !shellCommand || (!activeId && !activeHarness?.agentReady)
                             : switchingAgent || !canRun ||
-                            (!draft.trim() && annotations.length === 0)
+                              ((!draft.trim() || bareLitReview) && annotations.length === 0)
                         }
                       >
                         <CornerDownLeft size={16} />
@@ -4366,6 +5178,11 @@ export function ChatPanel({
               </div>
             </div>
             <div className="composer-actions flex min-w-0 items-center gap-1 px-1.5 py-1">
+              {composerLeading && (
+                <div className="inline-flex shrink-0 items-center pe-1 me-0.5 border-e border-border-variant">
+                  {composerLeading}
+                </div>
+              )}
               <div className="option-picker relative inline-flex shrink-0" ref={dataSources.ref}>
                 <Tooltip interactive content={sourcesLabel}>
                   <IconButton
@@ -4396,6 +5213,63 @@ export function ChatPanel({
                   composerRef.current?.insertToken(papers.map(paperToken).join(" "));
                 })}
               />
+              {!embedded && !activeId && (
+                <>
+                  <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border-variant" />
+                  <Tooltip interactive content={m.swarm_composer_button_tooltip()}>
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="ghost"
+                      active={hasSwarmSkill || Boolean(dockedSwarmProposal)}
+                      aria-pressed={hasSwarmSkill || Boolean(dockedSwarmProposal)}
+                      className={BAR_BUTTON}
+                      onClick={() => {
+                        if (hasSwarmSkill) {
+                          const next = draft.replace(/(^|\s)\/swarm(?=\s|$)\s*/i, "$1").trimStart();
+                          composerRef.current?.setText(next, next.length);
+                        } else if (bareLitReview) {
+                          composerRef.current?.setText("/swarm ", "/swarm ".length);
+                        } else {
+                          const trimmed = draft.trimStart();
+                          const next = trimmed ? `/swarm ${trimmed}` : "/swarm ";
+                          composerRef.current?.setText(next, trimmed ? next.length : "/swarm ".length);
+                        }
+                        composerRef.current?.focus();
+                      }}
+                    >
+                      <SwarmIcon size={15} />
+                      <span>{m.swarm_mode_label()}</span>
+                    </Button>
+                  </Tooltip>
+                  <Tooltip interactive content={m.lit_review_composer_button_tooltip()}>
+                    <Button
+                      type="button"
+                      size="small"
+                      variant="ghost"
+                      active={hasLitReviewSkill}
+                      aria-pressed={hasLitReviewSkill}
+                      className={BAR_BUTTON}
+                      onClick={() => {
+                        if (hasLitReviewSkill) {
+                          const next = draft.replace(/(^|\s)\/lit-review(?=\s|$)\s*/i, "$1").trimStart();
+                          composerRef.current?.setText(next, next.length);
+                        } else if (/^\s*\/swarm\s*$/i.test(draft)) {
+                          composerRef.current?.setText("/lit-review ", "/lit-review ".length);
+                        } else {
+                          const trimmed = draft.trimStart();
+                          const next = trimmed ? `/lit-review ${trimmed}` : "/lit-review ";
+                          composerRef.current?.setText(next, trimmed ? next.length : "/lit-review ".length);
+                        }
+                        composerRef.current?.focus();
+                      }}
+                    >
+                      <BookOpen size={15} strokeWidth={1.75} aria-hidden="true" />
+                      <span>{m.lit_review_mode_label()}</span>
+                    </Button>
+                  </Tooltip>
+                </>
+              )}
               {steeringDelegate && activeSession && (
                 <Tooltip interactive content={m.chat_notify_parent()}>
                   <IconButton
@@ -4478,15 +5352,15 @@ export function ChatPanel({
                   value={composerSelection}
                   onSelect={selectModel}
                   onOpenSettings={() => onSelectMainView("agents")}
-                  permissionChoices={activeHarness?.agentReady ? withAutoReviewer(opts?.permissionModes ?? [], activeHarness, uiState?.opencodeReviewModel, composerSelection?.model) : []}
+                  permissionChoices={hidePermissions ? [] : (activeHarness?.agentReady ? withAutoReviewer(opts?.permissionModes ?? [], activeHarness, uiState?.opencodeReviewModel, composerSelection?.model) : [])}
                   defaultPermissionId={opts?.defaultPermissionMode ?? null}
                   onSelectPermission={setPermissionMode}
                   reasoningChoices={activeHarness?.agentReady ? reasoning.choices : []}
                   defaultReasoningId={reasoning.defaultId}
                   onSelectReasoning={setReasoningLevel}
-                  disabled={switchingAgent}
+                  disabled={switchingAgent || lockAgentSettings}
                   openRequest={modelPickerRequest}
-                  canNudge={!embedded && !contentInert}
+                  canNudge={!embedded && !contentInert && !lockAgentSettings}
                   nativeOptions={openSession?.harness.startsWith("acp:") ? acpOptions.filter((option) => option.category !== "model") : []}
                   onSelectNativeOption={(optionId, value) => {
                     if (!openSession) return;
@@ -4494,7 +5368,7 @@ export function ChatPanel({
                   }}
                 />
                 <UsageMenu
-                  usage={openSession?.contextUsage}
+                  usage={openSession?.contextUsage ?? undefined}
                   busy={busy}
                   harness={composerSelection?.harness}
                   profile={composerSelection?.profile}
@@ -4508,6 +5382,7 @@ export function ChatPanel({
         </div>
       </section>
       <EscapeScope enabled={dataSources.open} onEscape={() => dataSources.setOpen(false)} />
+      <EscapeScope enabled={activeSwarmQuestion !== null && Boolean(swarmQuestions?.onHide)} onEscape={() => swarmQuestions?.onHide?.()} />
       <EscapeScope enabled={!asking && (skillMenuOpen || mentionMenuOpen)} onEscape={() => setSkillMenuDismissed(true)} />
     </>
   );

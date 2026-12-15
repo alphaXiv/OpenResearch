@@ -1,23 +1,14 @@
-use super::*;
-use serde_json::Value;
+use account::telemetry::*;
+use serde_json::{json, Value};
+use system::settings::{load_settings, mutate_settings, InitialSnapshot, Settings};
 
-pub(crate) const IDS: [&str; 5] = ["claude-code", "codex", "opencode", "cursor", "antigravity"];
+pub(crate) use agents::BUILTIN_HARNESSES as IDS;
 
 pub(crate) fn wire_id(id: &str) -> Option<&'static str> {
     if id.starts_with("acp:") {
-        return Some(crate::local::acp::telemetry_id(id).unwrap_or("acp:custom"));
+        return Some(agents::acp::runtime::telemetry_id(id).unwrap_or("acp:custom"));
     }
     IDS.into_iter().find(|known| *known == id)
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(super) struct InitialSnapshot {
-    event_id: String,
-    payload: Value,
-    queued: bool,
-    /// Fields from a newer orx, kept across this version's saves.
-    #[serde(flatten)]
-    unknown: serde_json::Map<String, Value>,
 }
 
 fn state(id: &str, h: &Value) -> Value {
@@ -64,7 +55,7 @@ pub(crate) fn capture_initial(harnesses: &Value) {
     }) {
         return;
     }
-    if !crate::store::Store::open()
+    if !store::Store::open()
         .and_then(|store| store.ui_state())
         .is_ok_and(|ui| !ui.onboarding_completed)
     {
@@ -171,7 +162,6 @@ pub(crate) fn capture_detect(
     first_ready_ms: Option<u64>,
     installed: usize,
     ready: usize,
-    probes: Vec<crate::local::harness::ProbeTiming>,
 ) {
     if !is_enabled(flag()) {
         return;
@@ -179,36 +169,9 @@ pub(crate) fn capture_detect(
     debug_assert!(contract::DETECT_PASSES.contains(&pass), "{pass}");
     let Some(install) = install_id() else { return };
     let event_id = uuid::Uuid::new_v4();
-    let payload = detect_payload(
-        &install,
-        event_id,
-        fill_id,
-        pass,
-        duration_ms,
-        first_ready_ms,
-        installed,
-        ready,
-        probes,
-    );
-    let path = persist_payload(outbox_dir(), event_id, &payload);
-    register_pending(tokio::spawn(deliver_payload(path, payload)));
-}
-
-#[expect(clippy::too_many_arguments)]
-fn detect_payload(
-    install: &str,
-    event_id: uuid::Uuid,
-    fill_id: uuid::Uuid,
-    pass: &str,
-    duration_ms: u64,
-    first_ready_ms: Option<u64>,
-    installed: usize,
-    ready: usize,
-    mut probes: Vec<crate::local::harness::ProbeTiming>,
-) -> Value {
-    let mut payload = build_payload_with_id(
+    let payload = build_payload_with_id(
         "harness_detect",
-        install,
+        &install,
         event_id,
         json!({
             "fillId": fill_id.to_string(),
@@ -219,27 +182,8 @@ fn detect_payload(
             "ready": ready.min(64),
         }),
     );
-    let template = payload["events"][0].clone();
-    if let Some(events) = payload["events"].as_array_mut() {
-        if probes.len() > 24 {
-            probes.sort_by_key(|probe| probe.probe != "total");
-        }
-        for probe in probes.into_iter().take(24) {
-            debug_assert_eq!(wire_id(probe.harness), Some(probe.harness));
-            debug_assert!(probe.probe.len() <= 64, "{}", probe.probe);
-            let mut event = template.clone();
-            event["eventId"] = json!(uuid::Uuid::new_v4().to_string());
-            event["name"] = json!("cli_harness_detect_probe");
-            event["properties"] = json!({
-                "fillId": fill_id.to_string(),
-                "harness": probe.harness,
-                "probe": probe.probe,
-                "durationMs": probe.ms.min(9_007_199_254_740_991),
-            });
-            events.push(event);
-        }
-    }
-    payload
+    let path = persist_payload(outbox_dir(), event_id, &payload);
+    register_pending(tokio::spawn(deliver_payload(path, payload)));
 }
 
 #[derive(Clone, Copy)]
@@ -515,7 +459,9 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
     for phrase in PHRASES
         .iter()
         .copied()
-        .chain(crate::local::harness::cursor::CursorStatusError::ALL.map(|e| e.excerpt()))
+        .chain(
+            agents::cursor::CursorStatusError::ALL.map(agents::cursor::CursorStatusError::excerpt),
+        )
         .filter(|phrase| output.contains(&phrase.to_ascii_lowercase()))
     {
         let separator = if excerpt.is_empty() { "" } else { "; " };
@@ -531,7 +477,7 @@ fn safe_error_excerpt_with_step(output: &str, step: Option<InstallStep>) -> Opti
 #[cfg(test)]
 pub(super) async fn assert_production_contract() {
     let mut settings = Settings::default();
-    let preset = &crate::local::acp::presets()[0].launch;
+    let preset = &agents::acp::runtime::presets()[0].launch;
     ensure_initial(
         &mut settings,
         "cli-release-contract-test",
@@ -558,22 +504,10 @@ pub(super) async fn assert_production_contract() {
             "{harness}"
         );
     }
-    let fill_id = uuid::Uuid::new_v4().to_string();
-    for (name, properties) in [
-        (
-            "harness_detect",
-            json!({"fillId":fill_id,"pass":"full","durationMs":8200,"firstReadyMs":3200,"installed":4,"ready":1}),
-        ),
-        (
-            "harness_detect_probe",
-            json!({"fillId":fill_id,"harness":"opencode","probe":"models","durationMs":6900}),
-        ),
-    ] {
-        let payload = build_payload(name, "cli-release-contract-test", properties);
-        assert_eq!(
-            post_payload(&payload).await,
-            DeliveryOutcome::Acknowledged,
-            "{name}"
-        );
-    }
+    let payload = build_payload(
+        "harness_detect",
+        "cli-release-contract-test",
+        json!({"fillId":uuid::Uuid::new_v4().to_string(),"pass":"full","durationMs":8200,"firstReadyMs":3200,"installed":4,"ready":1}),
+    );
+    assert_eq!(post_payload(&payload).await, DeliveryOutcome::Acknowledged);
 }

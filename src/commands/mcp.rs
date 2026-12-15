@@ -5,7 +5,8 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
-use crate::error::{anyhow, Result};
+use agents::commands::usage::{AntigravityInvocation, RecordAntigravityInvocation};
+use system::error::{anyhow, Result};
 
 struct GateEnv {
     up_port: u16,
@@ -52,7 +53,7 @@ pub(crate) fn approve_tool() -> Value {
 
 pub async fn run() -> Result<()> {
     let env = GateEnv::from_env()?;
-    let http = crate::net::loopback_client()
+    let http = system::net::loopback_client()
         .connect_timeout(std::time::Duration::from_secs(3))
         .build()
         .map_err(|e| anyhow!("http client: {e}"))?;
@@ -260,11 +261,14 @@ pub async fn run_antigravity() -> Result<()> {
     tokio::io::stdin().read_to_string(&mut input).await?;
     let payload = serde_json::from_str::<Value>(&input).unwrap_or(Value::Null);
     let output = if payload.get("initialNumSteps").is_some() {
-        record_post_invocation(
-            &crate::store::Store::open()?,
-            &payload,
-            std::env::var("ORX_USAGE_EXECUTION_ID").ok().as_deref(),
-        )?;
+        crate::plane::local_plane::invoke::<RecordAntigravityInvocation>(
+            &(),
+            &AntigravityInvocation {
+                payload,
+                execution_id: std::env::var("ORX_USAGE_EXECUTION_ID").ok(),
+            },
+        )
+        .await?;
         json!({})
     } else if payload.get("terminationReason").is_some() {
         background_stop(&payload).await
@@ -287,7 +291,7 @@ fn chat_asks_before_tools() -> bool {
     let Ok(session) = std::env::var("ORX_SESSION_ID") else {
         return false;
     };
-    let path = crate::local::harness::antigravity::approvals_path(&session);
+    let path = agents::antigravity::approvals_path(&session);
     path.try_exists().unwrap_or_else(|error| {
         eprintln!(
             "orx antigravity-gate: could not read {}: {error}",
@@ -326,13 +330,13 @@ async fn background_stop(payload: &Value) -> Value {
         let news = inbox
             .as_deref()
             .is_some_and(|dir| read_inbox(dir).is_ok_and(|inbox| inbox.unread));
-        if news || timer_due.is_some_and(|due| crate::store::now_ms() >= due) {
+        if news || timer_due.is_some_and(|due| system::now_ms() >= due) {
             return json!({"decision": "continue", "reason": "[orx] Background work you started has reported back. Continue the request; end your turn once it is complete."});
         }
-        if started.elapsed() >= crate::config::paced(STOP_HOLD_LIMIT) {
+        if started.elapsed() >= system::config::paced(STOP_HOLD_LIMIT) {
             return json!({"decision": "continue", "reason": "[orx] Work you started in the background is still running. Continue with anything else the request needs, or end your turn to keep waiting for it."});
         }
-        tokio::time::sleep(crate::config::paced(std::time::Duration::from_secs(1))).await;
+        tokio::time::sleep(system::config::paced(std::time::Duration::from_secs(1))).await;
     }
 }
 
@@ -349,7 +353,7 @@ fn save_stop_error(payload: &Value) {
     };
     let saved = json!({"conversationId": payload["conversationId"], "error": error});
     if let Err(failure) = std::fs::write(
-        crate::local::harness::antigravity::stop_error_path(&session),
+        agents::antigravity::stop_error_path(&session),
         saved.to_string(),
     ) {
         eprintln!("orx antigravity-gate: could not save agy's turn error: {failure}");
@@ -427,9 +431,7 @@ fn timer_due(transcript: &str, reported: &std::collections::HashSet<String>) -> 
         let task = content
             .split_once("task id: ")
             .and_then(|(_, rest)| rest.split_whitespace().next());
-        let started = row["created_at"]
-            .as_str()
-            .and_then(crate::local::native_chats::parse_iso_ms);
+        let started = row["created_at"].as_str().and_then(system::parse_iso_ms);
         if let (Some(seconds), Some(task), Some(started)) = (seconds, task, started) {
             if !reported.contains(task) {
                 let at = started + seconds * 1000;
@@ -449,7 +451,7 @@ fn invocation_overwrite(input: &str) -> Option<Value> {
         return None;
     }
     let command = payload.pointer("/toolCall/args/CommandLine")?.as_str()?;
-    let identity = crate::store::InvocationIdentity {
+    let identity = store::InvocationIdentity {
         harness: "antigravity".into(),
         model: payload.get("modelName")?.as_str()?.to_string(),
         provider: None,
@@ -457,13 +459,13 @@ fn invocation_overwrite(input: &str) -> Option<Value> {
     identity.validate().ok()?;
     let command = format!(
         "export ORX_INVOCATION_CONTEXT={}; {command}",
-        crate::jobs::ssh::sh_quote(&serde_json::to_string(&identity).ok()?)
+        remote::ssh::sh_quote(&serde_json::to_string(&identity).ok()?)
     );
     Some(json!({ "CommandLine": command }))
 }
 
 pub(crate) fn record_post_invocation(
-    store: &crate::store::Store,
+    store: &store::Store,
     payload: &Value,
     execution: Option<&str>,
 ) -> Result<()> {
@@ -480,7 +482,7 @@ pub(crate) fn record_post_invocation(
         .get("modelName")
         .and_then(Value::as_str)
         .ok_or_else(|| anyhow!("Missing native invocation model"))?;
-    let identity = crate::store::InvocationIdentity {
+    let identity = store::InvocationIdentity {
         harness: "antigravity".into(),
         model: model.to_string(),
         provider: None,
@@ -498,7 +500,7 @@ pub(crate) fn record_post_invocation(
             Some(model),
             None,
             &Default::default(),
-            crate::store::SampleCost::Unreported { one_request: false },
+            store::SampleCost::Unreported { one_request: false },
         )?;
     }
     Ok(())
@@ -515,7 +517,5 @@ fn invocation_key(payload: &Value, conversation: &str, step: i64) -> Option<Stri
                 .filter(|row| row["type"] == "PLANNER_RESPONSE")
                 .find_map(|row| row["step_index"].as_i64().filter(|index| *index >= step))
         });
-    planner.map(|planner| {
-        crate::local::harness::antigravity::invocation_sample_id(conversation, planner)
-    })
+    planner.map(|planner| agents::antigravity::invocation_sample_id(conversation, planner))
 }

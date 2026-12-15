@@ -1,10 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::AtomicBool;
 
-use crate::error::Result;
-use crate::jobs::ssh::cleanup::{self, Outcome, RemoteRun, SourceCache};
-use crate::jobs::BackendDescriptor;
-use crate::store::Store;
+use compute::jobs::ssh::cleanup::{self, Outcome, RemoteRun, SourceCache};
+use compute::jobs::BackendDescriptor;
+use store::Store;
+use system::error::Result;
 
 const BATCH: usize = 50;
 
@@ -24,7 +24,7 @@ pub struct HostResult {
 
 pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
     let ssh = crate::config::ssh_settings()?;
-    let slurm_keeps = crate::jobs::slurm::load_settings()?
+    let slurm_keeps = compute::jobs::slurm::load_settings()?
         .unwrap_or_default()
         .keep_remote_runs;
     let mut hosts: BTreeMap<String, (Vec<RemoteRun>, BTreeSet<SourceCache>)> = BTreeMap::new();
@@ -64,10 +64,10 @@ pub fn plan(store: &Store) -> Result<(Vec<HostBatch>, Failures)> {
 fn active_source_digests(store: &Store, host: &str) -> Result<BTreeSet<String>> {
     let mut digests = BTreeSet::new();
     for run in store.list_engine_runs()? {
-        let Ok(descriptor) = BackendDescriptor::parse(&run.backend_json) else {
+        let Ok(descriptor) = BackendDescriptor::from_value(&run.backend_json) else {
             continue;
         };
-        let target = match crate::engine::is_engine_row(&run) {
+        let target = match compute::handle::is_engine_row(&run) {
             true => store
                 .engine_run_state(&run.id)?
                 .and_then(|state| state.launch)

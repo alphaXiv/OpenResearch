@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use semver::Version;
@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use super::Outcome;
-use crate::error::{anyhow, Context, Result};
+use system::error::{anyhow, Context, Result};
 
 const MANIFEST_ASSET: &str = "linux-app.json";
 
@@ -27,9 +27,9 @@ pub struct AppAsset {
 }
 
 pub async fn fetch_manifest(timeout: Duration) -> Result<Option<AppManifest>> {
-    let channel = crate::telemetry::update_channel();
-    if channel == super::ReleaseChannel::Canary {
-        return Ok(super::fetch_canary_manifest(timeout)
+    let channel = account::updates::update_channel();
+    if channel == system::settings::ReleaseChannel::Canary {
+        return Ok(account::updates::fetch_canary_manifest(timeout)
             .await?
             .and_then(|manifest| {
                 let assets: HashMap<_, _> = manifest
@@ -55,10 +55,11 @@ pub async fn fetch_manifest(timeout: Duration) -> Result<Option<AppManifest>> {
                 })
             }));
     }
-    let manifest: Option<AppManifest> = super::fetch_app_manifest(MANIFEST_ASSET, timeout).await?;
+    let manifest: Option<AppManifest> =
+        account::updates::fetch_app_manifest(MANIFEST_ASSET, timeout).await?;
     if manifest
         .as_ref()
-        .is_some_and(|manifest| !super::valid_desktop_tag(channel, &manifest.tag))
+        .is_some_and(|manifest| !account::updates::valid_desktop_tag(channel, &manifest.tag))
     {
         return Err(anyhow!(
             "The app update belongs to a different release channel."
@@ -71,21 +72,29 @@ const STAGED_DIR: &str = ".OpenResearch-staged";
 const STAGED_APPIMAGE: &str = "OpenResearch.AppImage";
 
 pub async fn update(
+    target: &super::UpdateTarget,
     appimage: &Path,
     current: &Version,
     dry_run: bool,
     background: bool,
-    backend_running: bool,
 ) -> Result<Outcome> {
     let parent = appimage
         .parent()
         .ok_or_else(|| anyhow!("{} has no parent directory", appimage.display()))?;
     let staged = parent.join(STAGED_DIR);
+    let install = || {
+        std::fs::rename(staged.join(STAGED_APPIMAGE), appimage)
+            .map_err(|e| anyhow!("Could not replace {}: {}", appimage.display(), e))
+    };
 
-    if !backend_running && !dry_run {
-        if let Some((version, tag)) = super::staged_release(&staged, current) {
-            ensure_replaceable(appimage, parent)?;
-            return install(appimage, &staged, current, &version, &tag, background);
+    if !dry_run
+        && super::claim_install(target).is_some()
+        && super::staged_release(&staged, current).is_some()
+    {
+        ensure_replaceable(appimage, parent)?;
+        let settled = super::settle_stage(target, &staged, None, current, install)?;
+        if !matches!(settled, super::Settled::Superseded) {
+            return Ok(super::macos_app::report(settled, current, background));
         }
     }
 
@@ -104,20 +113,23 @@ pub async fn update(
         .transpose()?;
 
     if let (Some(manifest), Some(latest)) = (&published, &latest) {
-        let compatible = super::release_is_compatible(
+        let compatible = account::updates::release_is_compatible(
             &manifest.tag,
             &manifest.ancestors,
             Duration::from_secs(10),
         )
         .await?;
-        super::record_checked_release(&super::LatestRelease {
+        super::record_checked_release(&account::updates::LatestRelease {
             version: latest.clone(),
             tag: manifest.tag.clone(),
             compatible,
         });
         if !compatible {
             if !background {
-                println!("{}", super::compatibility_wait_message(&manifest.tag));
+                println!(
+                    "{}",
+                    account::updates::compatibility_wait_message(&manifest.tag)
+                );
             }
             return Ok(Outcome::Done);
         }
@@ -128,15 +140,14 @@ pub async fn update(
         .filter(|(manifest, latest)| super::release_available(current, latest, &manifest.tag))
     else {
         if !background {
-            println!("OpenResearch {} is up to date.", current);
+            println!("OpenResearch {current} is up to date.");
         }
         return Ok(Outcome::Done);
     };
 
     if dry_run {
         println!(
-            "OpenResearch {} → {} is available. Re-run without --dry-run to update.",
-            current, latest
+            "OpenResearch {current} → {latest} is available. Re-run without --dry-run to update."
         );
         return Ok(Outcome::Done);
     }
@@ -144,22 +155,27 @@ pub async fn update(
     ensure_replaceable(appimage, parent)?;
     let staged_already =
         super::staged_release(&staged, current).is_some_and(|(_, tag)| tag == manifest.tag);
-    if !staged_already {
+    let scratch = if staged_already {
+        None
+    } else {
         let arch = std::env::consts::ARCH;
         let asset = manifest.assets.get(arch).ok_or_else(|| {
             anyhow!(
                 "{} has no AppImage for {arch}. Download OpenResearch from {}/releases/latest.",
                 manifest.tag,
-                super::REPO_URL
+                account::updates::REPO_URL
             )
         })?;
         if !background {
-            eprintln!("Updating OpenResearch {} → {} ...", current, latest);
+            eprintln!("Updating OpenResearch {current} → {latest} ...");
         }
 
-        let bytes =
-            super::fetch_release_asset(&manifest.tag, &asset.asset, Duration::from_secs(600))
-                .await?;
+        let bytes = account::updates::fetch_release_asset(
+            &manifest.tag,
+            &asset.asset,
+            Duration::from_secs(600),
+        )
+        .await?;
         let digest = format!("{:x}", Sha256::digest(&bytes));
         if !digest.eq_ignore_ascii_case(asset.sha256.trim()) {
             return Err(anyhow!(
@@ -171,36 +187,19 @@ pub async fn update(
                 digest
             ));
         }
-        stage(parent, appimage, &staged, &bytes, &latest, &manifest.tag)?;
-    }
+        Some(stage(parent, appimage, &bytes, &latest, &manifest.tag)?)
+    };
 
-    if backend_running {
-        super::record_deferred(&latest.to_string(), &manifest.tag);
-        if !background {
-            println!(
-                "OpenResearch {} is ready. The running app installs it when it restarts.",
-                latest
-            );
-        }
-        return Ok(Outcome::Deferred);
-    }
-
-    install(
-        appimage,
-        &staged,
-        current,
-        &latest,
-        &manifest.tag,
-        background,
-    )
+    let settled = super::settle_stage(target, &staged, scratch.as_deref(), current, install)?;
+    Ok(super::macos_app::report(settled, current, background))
 }
 
 fn ensure_replaceable(appimage: &Path, parent: &Path) -> Result<()> {
-    if crate::telemetry::build_channel() != "production" {
+    if account::telemetry::build_channel() != "production" {
         return Err(anyhow!(
             "This OpenResearch AppImage isn't an official build, so it won't update itself.\n\
              Download the released AppImage from {}/releases/latest.",
-            super::REPO_URL
+            account::updates::REPO_URL
         ));
     }
     super::probe_writable(parent).map_err(|e| {
@@ -216,11 +215,10 @@ fn ensure_replaceable(appimage: &Path, parent: &Path) -> Result<()> {
 fn stage(
     parent: &Path,
     appimage: &Path,
-    staged: &Path,
     bytes: &[u8],
     version: &Version,
     tag: &str,
-) -> Result<()> {
+) -> Result<PathBuf> {
     super::macos_app::sweep_leftovers(parent, appimage);
     let scratch = parent.join(format!(".OpenResearch-update-{}", uuid::Uuid::new_v4()));
     let payload = scratch.join(STAGED_APPIMAGE);
@@ -228,36 +226,13 @@ fn stage(
     let written = (|| {
         std::fs::create_dir_all(&scratch)
             .map_err(|e| anyhow!("Could not create {}: {}", scratch.display(), e))?;
-        crate::process::write_executable(&payload, 0o755, |file| file.write_all(bytes))
+        system::process::write_executable(&payload, 0o755, |file| file.write_all(bytes))
             .with_context(|| format!("Could not stage {}", payload.display()))?;
-        super::write_staged_release(&scratch, version, tag)?;
-
-        let _ = std::fs::remove_dir_all(staged);
-        std::fs::rename(&scratch, staged)
-            .map_err(|e| anyhow!("Could not stage {}: {}", staged.display(), e))
+        super::write_staged_release(&scratch, version, tag)
     })();
-    if written.is_err() {
+    if let Err(e) = written {
         let _ = std::fs::remove_dir_all(&scratch);
+        return Err(e);
     }
-    written
-}
-
-fn install(
-    appimage: &Path,
-    staged: &Path,
-    current: &Version,
-    version: &Version,
-    tag: &str,
-    background: bool,
-) -> Result<Outcome> {
-    std::fs::rename(staged.join(STAGED_APPIMAGE), appimage)
-        .map_err(|e| anyhow!("Could not replace {}: {}", appimage.display(), e))?;
-    let _ = std::fs::remove_dir_all(staged);
-
-    super::record_installed(&version.to_string(), tag);
-    if !background {
-        println!("✓ Updated OpenResearch {} → {}.", current, version);
-        println!("Restart the app to run the new version.");
-    }
-    Ok(Outcome::Done)
+    Ok(scratch)
 }

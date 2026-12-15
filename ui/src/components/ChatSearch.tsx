@@ -4,7 +4,8 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { defaultRangeExtractor } from "@tanstack/react-virtual";
 import { ArrowDown, ArrowUp, Search, X } from "lucide-react";
-import { fmtNumber, type ChatSearchHit, type ChatSearchScope, type Project } from "../api";
+import { fmtNumber, type Project } from "../api";
+import type { SearchHit, SearchScope } from "../api.gen";
 import { useWorkspace } from "../workspace";
 import { chatSearchRanges, chatSearchSnippet } from "../chatSearch";
 import { m } from "../paraglide/messages.js";
@@ -15,7 +16,7 @@ import { Button, IconButton, Spinner } from "./ui";
 
 const RESULT_HEIGHT = 76;
 
-const SearchSnippet = memo(({ hit }: { hit: ChatSearchHit }) => {
+const SearchSnippet = memo(({ hit }: { hit: SearchHit }) => {
   return <span className="chat-search-snippet">{chatSearchSnippet(hit.snippet)}</span>;
 });
 
@@ -25,7 +26,7 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
   projects: Project[];
   assistantLabel: string;
   focusRequest: number;
-  onOpen: (hit: ChatSearchHit, query: string) => void;
+  onOpen: (hit: SearchHit, query: string) => void;
   onClose: () => void;
   branchReturn?: () => void;
   pendingMessageId?: string;
@@ -35,7 +36,7 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
   const time = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }), [locale]);
   const [value, setValue] = useState(() => window.getSelection()?.toString().trim().slice(0, 256) ?? "");
   const [query, setQuery] = useState(value.trim());
-  const [scope, setScope] = useState<ChatSearchScope>(sessionId ? "chat" : "project");
+  const [scope, setScope] = useState<SearchScope>(sessionId ? "chat" : "project");
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(true);
   const field = useRef<HTMLInputElement>(null);
@@ -170,7 +171,7 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
         <IconButton size="small" aria-label={m.chat_search_next()} aria-keyshortcuts="F3 Control+g Meta+g" data-tip={m.chat_search_next()} disabled={!hits.length || waiting || results.isFetchingNextPage} onClick={() => { if (expanded) open(selected); else void move(1, true); }}><ArrowDown size={15} /></IconButton>
         <IconButton size="small" aria-label={m.chat_search_close()} data-tip={m.chat_search_close()} onClick={onClose}><X size={15} /></IconButton>
       </div>
-      {(expanded || !statusInField || page?.indexing || branchReturn) && <div className="absolute inset-x-0 top-full mt-1 overflow-hidden rounded-lg border border-border bg-background shadow-popover">
+      {(expanded || !statusInField || branchReturn) && <div className="absolute inset-x-0 top-full mt-1 overflow-hidden rounded-lg border border-border bg-background shadow-popover">
         {(expanded || !statusInField || branchReturn) && <div className="flex flex-wrap items-center gap-1 px-2 py-1.5">
           {expanded && <div role="group" aria-label={m.chat_search_scope()} className="flex gap-0.5">
             {([ ["chat", m.chat_search_chat()], ["project", m.chat_search_project()], ["all", m.chat_search_all()] ] as const).map(([id, label]) => <button key={id} type="button" aria-pressed={currentScope === id} disabled={id === "chat" && !sessionId}
@@ -180,7 +181,6 @@ export const ChatSearch = memo(({ projectId, sessionId, projects, assistantLabel
           {!statusInField && <span aria-hidden="true" className="ms-auto px-1 text-xs text-subtext">{status}</span>}
           {branchReturn && <Button className="ms-auto" size="small" onClick={branchReturn}>{m.chat_search_previous_branch()}</Button>}
         </div>}
-        {page?.indexing && <div className="px-3 pb-2 text-xs text-subtext" role="status">{m.chat_search_indexing()}</div>}
         {results.isError && <div className="flex justify-end px-3 pb-2"><Button size="small" onClick={() => void results.refetch()}>{m.app_retry()}</Button></div>}
         {expanded && hits.length > 0 && <>
           <div ref={list} id={listId} role="listbox" aria-label={m.chat_search_results()} aria-busy={waiting || results.isFetching} className={`overflow-y-auto overscroll-contain border-t border-border ${waiting ? "opacity-60" : ""}`} style={{ height: Math.min(hits.length * RESULT_HEIGHT, 320) }}>

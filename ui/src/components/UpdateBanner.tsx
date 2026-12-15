@@ -8,7 +8,7 @@ import { ltr } from "../i18n";
 import { RefreshCw, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import type { Changes, UpdateStatus } from "../api";
+import type { Changes, UpdateStatus } from "../api.gen";
 import type { Workspace } from "../workspace";
 import { getLocale } from "../paraglide/runtime.js";
 import { mutRestartApp } from "../queries/settings";
@@ -276,7 +276,7 @@ export function UpdateBanner({ status, hasSidebar = false }: { status: UpdateSta
 
   // `installedVersion`, not `latest`: a release can land between the install and
   // the restart, and the banner must name what is actually on disk.
-  const version = status?.restartRequired ? status.installedVersion : null;
+  const version = status?.restartRequired ? status.installedVersion ?? null : null;
   const { restarting, error, restart } = useRestartApp(status);
   const onScreen = shown !== null && dismissed !== shown;
   if (version !== shown && (!version || !held || onScreen)) setShown(version);

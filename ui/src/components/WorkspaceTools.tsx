@@ -1,6 +1,7 @@
 import { useWorkspace } from "../workspace";
 import { EscapeScope } from "./EscapeScope";
-import { type ChatSession, type Experiment, type Run, type WorkspacePane, fmtNumber, timeAgo } from "../api";
+import { type ChatSession, type Run, type WorkspacePane, fmtNumber, timeAgo } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import { runActive, runDisplay } from "../runDisplay";
 import { runTone } from "../runMonitor/model";
 import { Mark } from "./run/Mark";
@@ -9,8 +10,10 @@ import { statusLabel } from "./StatusBadge";
 
 import { TARGET_LABELS } from "../computeTargets";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronDown, ChevronRight, FlaskConical, HelpCircle, FolderOpen, Package, GitBranch, Cpu, MessagesSquare, Plus, Search, Terminal } from "lucide-react";
+import { ChevronDown, ChevronRight, Ellipsis, FlaskConical, HelpCircle, FolderOpen, Package, GitBranch, Cpu, MessagesSquare, Plus, Search, Terminal } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
+import { Menu } from "@base-ui/react/menu";
+import { DirectionProvider } from "@base-ui/react/direction-provider";
 
 import { countChanges, parseDiffFiles } from "./GitDiff";
 import { m } from "../paraglide/messages.js";
@@ -25,9 +28,9 @@ import { formatForDisplay } from "@tanstack/react-hotkeys";
 import { appHotkeys } from "../hotkeys";
 import { navigateKeyboardList, navigateKeyboardRow } from "../keyboardNavigation";
 
-export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, rightOffset, activeView, projectId, onCompute, sessionId, busy, onChanges, onFiles, onTerminal, findOpen, onFind, onArtifacts, onExperiments, onSideChat, sessions, onSelectSideChat, onOpenDelegate }: {
+export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, rightOffset, activeView, projectId, onCompute, sessionId, busy, onChanges, onFiles, onTerminal, findOpen, onFind, onArtifacts, onExperiments, onSideChat, sessions, onSelectSideChat, onRenameSideChat, onDeleteSideChat, onOpenDelegate }: {
   expanded: boolean;
-  experiments: Experiment[];
+  experiments: LocalExperiment[];
   runs: Run[];
   onOpenExperiment: (id: string, runId: string) => void;
   rightOffset?: number;
@@ -46,6 +49,8 @@ export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, 
   onSideChat?: () => void;
   sessions: ChatSession[];
   onSelectSideChat: (sessionId: string) => void;
+  onRenameSideChat: (session: ChatSession, title: string) => void;
+  onDeleteSideChat: (session: ChatSession) => void;
   onOpenDelegate: (sessionId: string) => void;
 }) {
   const { queries: { getComputeSettingsQuery }, api: { captureUiEvent } } = useWorkspace();
@@ -55,6 +60,9 @@ export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, 
   };
   const sideChat = onSideChat && opened("side_chat", onSideChat);
   const selectSideChat = opened("side_chat", onSelectSideChat);
+  const sideChatPicker = sideChat && sessionId
+    ? { parentId: sessionId, sessions, onSelect: selectSideChat, onCreate: sideChat, onRename: onRenameSideChat, onDelete: onDeleteSideChat }
+    : null;
 
   const experimentRows = activeWorkspaceRuns(experiments, runs, sessionId);
   const compute = useQuery({ ...getComputeSettingsQuery(projectId), enabled: expanded });
@@ -81,7 +89,7 @@ export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, 
           <span>{label}</span>
         </button>
       ))}
-      {sideChat && sessionId && <SideChatPicker parentId={sessionId} sessions={sessions} onSelect={selectSideChat} onCreate={sideChat} mobile />}
+      {sideChatPicker && <SideChatPicker {...sideChatPicker} mobile />}
     </nav>
     <div className="workspace-tools absolute end-3.5 top-2 mac-titlebar:top-1.5 z-30" style={{ insetInlineEnd: rightOffset }}>
       {!expanded ? (
@@ -91,7 +99,7 @@ export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, 
               <Icon size={16} />
             </IconButton>
           ))}
-          {sideChat && sessionId && <SideChatPicker parentId={sessionId} sessions={sessions} onSelect={selectSideChat} onCreate={sideChat} />}
+          {sideChatPicker && <SideChatPicker {...sideChatPicker} />}
         </nav>
       ) : (
         <nav data-keyboard-list aria-label={m.workspace_tools_heading()} onKeyDown={navigateKeyboardList} className="workspace-tools-card flex w-60 flex-col gap-0.5 rounded-xl border border-border bg-background px-1.5 py-2 shadow-control-subtle">
@@ -122,9 +130,7 @@ export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, 
                 <span className="flex items-center gap-4"><Icon size={16} />{label}</span>
               </MenuItem>
             ))}
-            {sideChat && sessionId && (
-              <SideChatPicker parentId={sessionId} sessions={sessions} onSelect={selectSideChat} onCreate={sideChat} expanded />
-            )}
+            {sideChatPicker && <SideChatPicker {...sideChatPicker} expanded />}
             {sessionId && <ChatBranch key={sessionId} sessionId={sessionId} busy={busy} onChanges={opened("changes", onChanges)} />}
             {sessionId && <SubagentLineage sessions={sessions} sessionId={sessionId} onOpen={opened("subagent", onOpenDelegate)} />}
             {experimentRows.length > 0 && (
@@ -154,14 +160,18 @@ export function WorkspaceTools({ expanded, experiments, runs, onOpenExperiment, 
   );
 }
 
-function SideChatPicker({ parentId, sessions, onSelect, onCreate, expanded = false, mobile = false }: {
+function SideChatPicker({ parentId, sessions, onSelect, onCreate, onRename, onDelete, expanded = false, mobile = false }: {
   expanded?: boolean;
   mobile?: boolean;
   parentId: string;
   sessions: ChatSession[];
   onSelect: (sessionId: string) => void;
   onCreate: () => void;
+  onRename: (session: ChatSession, title: string) => void;
+  onDelete: (session: ChatSession) => void;
 }) {
+  const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
+  const [menuFor, setMenuFor] = useState<string | null>(null);
   const children = sessions.filter((session) => session.sideParentSessionId === parentId && !session.delegate)
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -288,16 +298,54 @@ function SideChatPicker({ parentId, sessions, onSelect, onCreate, expanded = fal
                 {visible.length === 0 && <div className="px-2 py-2 text-sm text-subtext" role="status">{m.onboarding_not_found()}</div>}
                 {visible.map((session) => {
                   const title = session.title?.trim() || m.side_chat_untitled();
+                  if (renaming?.id === session.id) {
+                    const commit = () => {
+                      const next = renaming.draft.trim();
+                      setRenaming(null);
+                      if (next && next !== (session.title?.trim() || "")) onRename(session, next);
+                    };
+                    return (
+                      <div key={session.id} className="flex min-h-8 items-center gap-2 px-2">
+                        <MessagesSquare size={14} className="shrink-0 text-text" />
+                        <input
+                          autoFocus
+                          onFocus={(event) => event.currentTarget.select()}
+                          aria-label={m.side_chat_title()}
+                          value={renaming.draft}
+                          onChange={(event) => setRenaming({ id: session.id, draft: event.target.value })}
+                          onBlur={commit}
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter" && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                              event.preventDefault();
+                              commit();
+                            }
+                          }}
+                          className="h-6 min-w-0 flex-1 rounded-sm border border-focus-border bg-background px-1.5 text-sm text-text outline-none"
+                        />
+                        <EscapeScope onEscape={() => setRenaming(null)} />
+                      </div>
+                    );
+                  }
                   return (
-                    <Tooltip key={session.id} interactive content={title} side={expanded ? "start" : "top"} className="w-full cursor-default">
-                      <MenuItem type="button" data-side-chat-result onClick={() => { closePicker(); onSelect(session.id); }}>
-                        <span className="flex min-w-0 items-center gap-2">
-                          {session.busy ? <Spinner /> : <MessagesSquare size={14} className="shrink-0" />}
-                          <span className="truncate">{title}</span>
-                        </span>
-                        <span className="shrink-0 text-xs text-muted">{timeAgo(session.updatedAt)}</span>
-                      </MenuItem>
-                    </Tooltip>
+                    <div key={session.id} className={`group flex items-center gap-0.5${menuFor === session.id ? " menu-open" : ""}`}>
+                      <Tooltip interactive content={title} side={expanded ? "start" : "top"} className="min-w-0 flex-1 cursor-default">
+                        <MenuItem type="button" data-side-chat-result onClick={() => { closePicker(); onSelect(session.id); }}>
+                          <span className="flex min-w-0 items-center gap-2">
+                            {session.busy ? <Spinner /> : <MessagesSquare size={14} className="shrink-0" />}
+                            <span className="truncate">{title}</span>
+                          </span>
+                          <span className="shrink-0 text-xs text-muted">{timeAgo(session.updatedAt)}</span>
+                        </MenuItem>
+                      </Tooltip>
+                      <SideChatMenu
+                        title={title}
+                        container={panelRef}
+                        open={menuFor === session.id}
+                        onOpenChange={(next) => setMenuFor(next ? session.id : null)}
+                        onRename={() => setRenaming({ id: session.id, draft: session.title?.trim() || "" })}
+                        onDelete={() => onDelete(session)}
+                      />
+                    </div>
                   );
                 })}
               </div>
@@ -311,6 +359,46 @@ function SideChatPicker({ parentId, sessions, onSelect, onCreate, expanded = fal
       )}
       <EscapeScope enabled={open} onEscape={() => { setOpen(false); triggerRef.current?.focus(); }} />
     </div>
+  );
+}
+
+function SideChatMenu({ title, container, open, onOpenChange, onRename, onDelete }: {
+  title: string;
+  container: React.RefObject<HTMLDivElement | null>;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRename: () => void;
+  onDelete: () => void;
+}) {
+  const item = <MenuItem size="compact" className="data-highlighted:bg-surface" />;
+  const acted = useRef(false);
+  const act = (action: () => void) => () => {
+    acted.current = true;
+    action();
+  };
+  return (
+    <DirectionProvider direction={typeof document !== "undefined" && document.documentElement.dir === "rtl" ? "rtl" : "ltr"}>
+      <Menu.Root open={open} modal={false} onOpenChange={(next) => {
+        if (next) acted.current = false;
+        onOpenChange(next);
+      }}>
+        <Menu.Trigger
+          render={<IconButton type="button" size="small" className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 group-[.menu-open]:opacity-100 [@media(hover:none)]:opacity-100" />}
+          aria-label={m.side_chat_options({ title })}
+        >
+          <Ellipsis size={14} aria-hidden="true" />
+        </Menu.Trigger>
+        <Menu.Portal container={container}>
+          <Menu.Positioner className="z-70" positionMethod="fixed" align="end" sideOffset={4} collisionPadding={8}>
+            <Menu.Popup aria-label={title} finalFocus={() => !acted.current} className="option-menu min-w-36 max-h-(--available-height) overflow-y-auto rounded-md border border-border bg-background p-1 shadow-menu outline-none">
+              <Menu.Item nativeButton render={item} onClick={act(onRename)}>{m.chat_panel_rename()}</Menu.Item>
+              <Menu.Separator className="my-1 border-t border-border" />
+              <Menu.Item nativeButton render={<MenuItem size="compact" danger className="data-highlighted:bg-surface" />} onClick={act(onDelete)}>{m.chat_delete_forever()}</Menu.Item>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+    </DirectionProvider>
   );
 }
 
@@ -368,15 +456,16 @@ function ChatBranch({ sessionId, busy, onChanges }: { sessionId: string; busy: b
     wasBusy.current = busy;
   }, [busy, refetch]);
   const wt = worktree.data;
+  const diff = wt?.exists ? wt.diff : null;
   const counts = useMemo(() => {
-    if (!wt?.diff || wt.diff.truncated) return null;
-    const parsed = parseDiffFiles(wt.diff.diff, false);
+    if (!diff || diff.truncated) return null;
+    const parsed = parseDiffFiles(diff.diff, false);
     if (parsed.failed) return null;
     return parsed.files.map(countChanges).reduce((total, file) => ({
       additions: total.additions + file.additions,
       deletions: total.deletions + file.deletions,
     }), { additions: 0, deletions: 0 });
-  }, [wt?.diff]);
+  }, [diff]);
   if (!wt?.exists) return null;
   const branch = wt.branch ?? m.settings_detached();
   return (
@@ -392,7 +481,7 @@ function ChatBranch({ sessionId, busy, onChanges }: { sessionId: string; busy: b
             <span className="text-accent-red">−{fmtNumber(counts.deletions)}</span>
           </span>
         ) : (
-          <span className="shrink-0 text-xs text-subtext">{wt.files?.length === 1 ? m.git_diff_one_changed_file() : m.git_diff_changed_file_count({ count: fmtNumber(wt.files?.length ?? 0) })}</span>
+          <span className="shrink-0 text-xs text-subtext">{wt.files.length === 1 ? m.git_diff_one_changed_file() : m.git_diff_changed_file_count({ count: fmtNumber(wt.files.length) })}</span>
         )}
       </MenuItem>
     </Tooltip>

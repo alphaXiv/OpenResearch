@@ -1,5 +1,5 @@
-import { spawn, type ChildProcess } from 'node:child_process'
-import { copyFileSync, createWriteStream, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
+import { copyFileSync, createWriteStream, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { createServer, type AddressInfo } from 'node:net'
 import { createInterface } from 'node:readline'
@@ -9,6 +9,10 @@ import type { Outside } from './outside.ts'
 
 const ORX = process.env.ORX_E2E_BINARY!
 export const FAKE_AGENT = path.join(import.meta.dirname, 'fake-agent.ts')
+const FAKE_CODEX = path.join(import.meta.dirname, 'fake-codex.ts')
+const FAKE_CLAUDE = path.join(import.meta.dirname, 'fake-claude.ts')
+const FAKE_CURSOR = path.join(import.meta.dirname, 'fake-cursor.ts')
+const FAKE_SSH = path.join(import.meta.dirname, 'fake-ssh.ts')
 export const SPEEDUP = 20
 
 export type Orx = Awaited<ReturnType<typeof startOrx>>
@@ -28,7 +32,7 @@ async function freePort() {
   return port
 }
 
-export async function startOrx({ agent, outside, claude, env: extra = {}, ownBuild, appWindow, prewarm }: { agent: Agent; outside: Outside; claude?: string; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean }) {
+export async function startOrx({ agent, outside, claude, codex, cursor, env: extra = {}, ownBuild, appWindow, prewarm, seed }: { agent: Agent; outside: Outside; claude?: boolean; codex?: boolean; cursor?: boolean; env?: Record<string, string>; ownBuild?: boolean; appWindow?: boolean; prewarm?: boolean; seed?: (root: string) => void }) {
   // Short and outside the checkout: orx keeps Unix sockets under its data directory.
   const root = realpathSync(mkdtempSync('/tmp/orx-e2e-'))
   const home = path.join(root, 'home')
@@ -41,7 +45,22 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     const auth = status ? `[ "$1" = auth ] && echo '${status}'\n` : ''
     writeFileSync(path.join(bin, name), `#!/bin/sh\n[ "$1" = --version ] && echo "${version}" && exit 0\n${auth}exit 1\n`, { mode: 0o755 })
   }
-  if (claude) writeFileSync(path.join(bin, 'claude'), claude, { mode: 0o755 })
+  if (claude) {
+    const status = `case " $* " in *" auth status "*) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}' && exit 0 ;; esac\n`
+    writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\n[ "$1" = --version ] && echo "2.1.250 (Claude Code)" && exit 0\n${status}exec '${process.execPath}' '${FAKE_CLAUDE}' "$@"\n`, { mode: 0o755 })
+  }
+  if (cursor) {
+    const probes = `case "$1" in\n  --version) echo 2026.01.09-e2e ;;\n  status) echo '{"isAuthenticated":true}' ;;\n  about) echo '{"userEmail":"e2e@example.com"}' ;;\n  models) echo 'cursor-e2e - Cursor E2E (current, default)' ;;\n  *) exec '${process.execPath}' '${FAKE_CURSOR}' "$@" ;;\nesac\n`
+    writeFileSync(path.join(bin, 'cursor-agent'), `#!/bin/sh\n${probes}`, { mode: 0o755 })
+  }
+  if (codex) {
+    const serve = `[ "$1" = app-server ] && exec '${process.execPath}' '${FAKE_CODEX}' "$@"\n`
+    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\n[ "$1" = --version ] && echo "codex-cli 0.150.0" && exit 0\n${serve}exit 1\n`, { mode: 0o755 })
+    mkdirSync(path.join(home, '.codex'))
+    writeFileSync(path.join(home, '.codex', 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-e2e' }))
+  }
+  writeFileSync(path.join(bin, 'ssh'), `#!/bin/sh\nexec '${process.execPath}' '${FAKE_SSH}' "$@"\n`, { mode: 0o755 })
+  const remotes = path.join(root, 'remotes')
   const log = path.join(root, 'orx.log')
   const env = {
     HOME: home,
@@ -60,6 +79,7 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     ...(prewarm ? {} : { ORX_SKIP_DEMO_PREWARM: '1' }),
     ORX_E2E_AGENT: agent.url,
     ORX_E2E_AGENT_LOG: path.join(root, 'agent.log'),
+    ORX_E2E_REMOTES: remotes,
     ...extra,
   }
 
@@ -97,6 +117,7 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     await exited
   }
 
+  seed?.(root)
   await start()
   const url = `http://127.0.0.1:${port}`
 
@@ -118,22 +139,22 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
     config: path.join(env.XDG_CONFIG_HOME, 'openresearch'),
     data: path.join(env.XDG_DATA_HOME, 'openresearch'),
     agentLog: env.ORX_E2E_AGENT_LOG,
-    async onboard() {
+    async onboard(prefix = '', { harness: native }: { harness?: 'codex' | 'claude-code' | 'cursor' } = {}) {
       const agent = { name: 'E2E Agent', executable: process.execPath, arguments: [FAKE_AGENT] }
-      const { id: harness } = await api<{ id: string }>('/api/harnesses/acp', agent)
+      const harness = native ?? (await api<{ id: string }>(`${prefix}/api/harnesses/acp`, agent)).id
       let model: string | undefined
       await expect
         .poll(
           async () => {
-            const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>('/api/harnesses')
+            const { harnesses } = await api<{ harnesses: { id: string; defaultModel?: string }[] }>(`${prefix}/api/harnesses`)
             model = harnesses.find((h) => h.id === harness)?.defaultModel
             return model
           },
-          { message: `${agent.name} reports its default model`, timeout: 30_000 },
+          { message: `${harness} reports its default model`, timeout: 30_000 },
         )
         .toBeTruthy()
-      await api('/api/onboarding/complete', { harness, model })
-      await api('/api/settings/ui-state', { tourCompleted: true })
+      await api(`${prefix}/api/onboarding/complete`, { harness, model })
+      await api(`${prefix}/api/settings/ui-state`, { tourCompleted: true })
     },
     async createProject(name: string): Promise<Project> {
       const path = `${home}/projects/${name}`
@@ -142,11 +163,28 @@ export async function startOrx({ agent, outside, claude, env: extra = {}, ownBui
       return { id: project.id, open: async (page) => void (await page.goto(`${url}/projects/${project.id}`)) }
     },
     stop,
+    async close() {
+      await stop()
+      spawnSync('pkill', ['-f', `${remotes}/`])
+    },
     async restart(signal: NodeJS.Signals = 'SIGTERM', { binary: next, meanwhile }: { binary?: string; meanwhile?: () => Promise<void> } = {}) {
       await stop(signal)
       if (next) binary = next
       await meanwhile?.()
       await start()
+    },
+    addRemote(alias: string, { reports }: { reports?: string } = {}) {
+      const home = path.join(remotes, alias)
+      const bin = path.join(home, '.cargo', 'bin')
+      const orx = copyBuild(ORX, bin)
+      if (reports) {
+        const real = path.join(home, '.real', 'orx')
+        mkdirSync(path.dirname(real), { recursive: true })
+        renameSync(orx, real)
+        const answers = `[ "$*" = --version ] && echo 'orx ${reports}' && exit 0\n[ "$*" = '--no-telemetry version --build-id' ] && echo '${reports}' && exit 0\n`
+        writeFileSync(orx, `#!/bin/sh\n${answers}exec '${real}' "$@"\n`, { mode: 0o755 })
+      }
+      return home
     },
     replaceBuild() {
       if (!ownBuild) throw new Error('replaceBuild needs a server started with ownBuild')

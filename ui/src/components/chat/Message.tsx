@@ -6,23 +6,15 @@ import { m } from "../../paraglide/messages.js";
 import { copyToClipboard } from "../../clipboard";
 import { useLocale } from "../../locale";
 import { ArrowRightLeft, ChevronLeft, ChevronRight, Copy, Link, Pencil, SquareTerminal } from "lucide-react";
-import {
-  fmtNumber,
-  modelLabel,
-  type ChatMessage,
-  type ChatPart,
-  type OrxSource,
-  type HarnessId,
-  type PromptAnswer,
-  type SkillInfo,
-} from "../../api";
+import { fmtNumber, modelLabel, type ChatMessage, type ChatPart, type HarnessId, type SkillInfo } from "../../api";
+import type { OrxSource, RespondReq } from "../../api.gen";
 import { getLocale } from "../../paraglide/runtime.js";
 import {
   splitResponseParts,
   splitResponseTurn,
   partIsVisible,
-  responseText,
   type QuestionReplies,
+  responseText,
 } from "../../chatRendering";
 import { isPictureType, PICTURE_FILE, withoutAttachmentTokens, type ComposerAnnotation } from "../../composerStash";
 import { inputString } from "../../worklog/activity";
@@ -201,6 +193,8 @@ export const Message = memo(({
   expansionState,
   revealNonce,
   revealPartId,
+  checkinAt,
+  latestCheckin,
 }: {
   message: ChatMessage;
   responseMessages?: ChatMessage[];
@@ -213,7 +207,7 @@ export const Message = memo(({
   runExperimentName?: (runId: string) => string;
   onOpenExperiment?: OpenTranscriptTarget;
   experimentName?: (experimentId: string) => string;
-  onRespond?: (answer: PromptAnswer) => Promise<boolean>;
+  onRespond?: (answer: RespondReq) => Promise<boolean>;
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
   onOpenSubagent?: OpenSubagent;
   busy?: boolean;
@@ -233,6 +227,8 @@ export const Message = memo(({
   expansionState?: Map<string, boolean>;
   revealNonce?: number;
   revealPartId?: string;
+  checkinAt?: number;
+  latestCheckin?: boolean;
 }) => {
   const { chatAttachmentUrl } = useWorkspace().api;
   useLocale();
@@ -250,6 +246,7 @@ export const Message = memo(({
             <AgentMessageCard
               key={part.id}
               part={part}
+              messageCreatedAt={message.createdAt}
               runExperimentName={runExperimentName}
               onOpenFile={onOpenFile}
               onOpenRun={onOpenRun}
@@ -382,12 +379,40 @@ export const Message = memo(({
   while (latestResponse > 0 && !startsTurn(sent[latestResponse])) latestResponse--;
   const turns = responseTurns.map((turn) => turn.message);
   const response = splitResponseParts(turns, predictTextTail, replies);
+  const asking = response.answer.some((part) => part.type === "prompt" && !part.prompt?.resolved);
+  const steered = turns.some((turn) => turn.parts.some((part) => part.type === "steer" && !part.orx));
+  const foldAnswer = checkinAt !== undefined && !asking && !steered && response.answer.some((part) => partIsVisible(part, activePermissionId));
   const predictingAnswer = predictTextTail && response.answerMessageId === message.id;
   const copyText = predictingAnswer && !message.completedAt ? "" : responseText({ ...message, parts: response.answer });
   const answerRef = messageRef(response.answerMessageId ?? message.id);
+  const copyRow = copyText && (
+    <div className="mt-2 flex justify-end opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
+      <Tooltip interactive content={m.chat_copy_response()}>
+        <IconButton
+          size="small"
+          aria-label={m.chat_copy_response()}
+          onClick={() => void copyToClipboard(copyText)}
+        >
+          <Copy size={14} />
+        </IconButton>
+      </Tooltip>
+      {answerRef && (
+        <Tooltip interactive content={m.chat_copy_message_link()}>
+          <IconButton
+            size="small"
+            aria-label={m.chat_copy_message_link()}
+            onClick={() => void copyToClipboard(answerRef)}
+          >
+            <Link size={14} />
+          </IconButton>
+        </Tooltip>
+      )}
+    </div>
+  );
+
   return (
     <div className="msg-assistant group/turn text-base leading-relaxed text-text min-w-0">
-      {turns.length > 0 && <AssistantTurn messages={turns} response={response} options={{
+      {turns.length > 0 && <AssistantTurn messages={turns} response={response} checkinAt={checkinAt} latestCheckin={latestCheckin} foldAnswer={foldAnswer} footer={foldAnswer ? copyRow : null} options={{
         replies,
         expansionState,
         revealNonce,
@@ -422,30 +447,7 @@ export const Message = memo(({
           {cleanToolError(turn.parts[0]?.state?.error ?? "")}
         </div>
       ))}
-      {copyText && (
-        <div className="mt-2 flex justify-end opacity-0 transition-opacity duration-80 ease-standard group-hover/turn:opacity-100 group-focus-within/turn:opacity-100">
-          <Tooltip interactive content={m.chat_copy_response()}>
-            <IconButton
-              size="small"
-              aria-label={m.chat_copy_response()}
-              onClick={() => void copyToClipboard(copyText)}
-            >
-              <Copy size={14} />
-            </IconButton>
-          </Tooltip>
-          {answerRef && (
-            <Tooltip interactive content={m.chat_copy_message_link()}>
-              <IconButton
-                size="small"
-                aria-label={m.chat_copy_message_link()}
-                onClick={() => void copyToClipboard(answerRef)}
-              >
-                <Link size={14} />
-              </IconButton>
-            </Tooltip>
-          )}
-        </div>
-      )}
+      {!foldAnswer && copyRow}
     </div>
   );
 });

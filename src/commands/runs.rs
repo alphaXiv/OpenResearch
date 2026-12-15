@@ -1,21 +1,30 @@
-use crate::error::Result;
-use crate::output::{format_duration, print_table};
-use crate::plane::resolve_project;
-use crate::store::Store;
+use crate::commands::up::ProjectIdPath;
+use crate::plane::local_plane::invoke;
+use runs::commands::{ListProjectRuns, ProjectRunsQuery};
+use runs::run::Run;
+use system::error::Result;
+use system::output::{format_duration, print_table};
 
 pub async fn run(args: crate::RunsArgs) -> Result<()> {
-    let store = Store::open_for_reading()?;
-    let plane = resolve_project(store, args.project_id.as_deref())?;
-    let listing = plane.list_runs().await?;
-
-    let filtered: Vec<_> = match &args.experiment {
-        Some(exp_id) => listing
-            .runs
-            .into_iter()
-            .filter(|r| &r.experiment_id == exp_id)
-            .collect(),
-        None => listing.runs,
-    };
+    let project = args
+        .project_id
+        .as_deref()
+        .unwrap_or(crate::local::resolve::CURRENT_PROJECT);
+    let listing = invoke::<ListProjectRuns>(
+        &ProjectIdPath {
+            id: project.to_owned(),
+        },
+        &ProjectRunsQuery {
+            stages: true,
+            experiment: args.experiment.clone(),
+        },
+    )
+    .await?;
+    let filtered: Vec<Run> = listing.runs.into_iter().map(|run| run.run).collect();
+    let stages: std::collections::HashMap<String, Vec<orx_signals::Phase>> =
+        serde_json::from_value(serde_json::Value::Object(
+            listing.stages.unwrap_or_default(),
+        ))?;
 
     if filtered.is_empty() {
         println!("No runs found.");
@@ -34,10 +43,10 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
                 r.id.clone(),
                 r.display_status().into(),
                 listing
-                    .titles
+                    .experiment_titles
                     .get(&r.experiment_id)
-                    .cloned()
-                    .unwrap_or_else(|| r.experiment_id.clone()),
+                    .and_then(serde_json::Value::as_str)
+                    .map_or_else(|| r.experiment_id.clone(), str::to_owned),
                 match &r.commit_sha {
                     Some(sha) => sha.chars().take(7).collect::<String>(),
                     None => "—".to_string(),
@@ -45,9 +54,9 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
                 if r.never_started() {
                     "—".to_string()
                 } else {
-                    format_duration(r.duration_secs)
+                    format_duration(r.duration_secs())
                 },
-                r.updated_display.clone(),
+                crate::local::fmt_ago(r.updated_at),
             ]
         })
         .collect();
@@ -64,11 +73,9 @@ pub async fn run(args: crate::RunsArgs) -> Result<()> {
         &rows,
     );
 
-    let store = Store::open_for_reading()?;
     for run in &filtered {
-        if let Some(snapshot) = crate::engine::monitor::checkpoint(&store, &run.id)? {
-            let stages: Vec<String> = snapshot
-                .phases
+        if let Some(phases) = stages.get(&run.id) {
+            let stages: Vec<String> = phases
                 .iter()
                 .map(|phase| {
                     let duration = match (phase.started_at, phase.ended_at) {

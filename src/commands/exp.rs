@@ -1,131 +1,513 @@
 use std::time::{Duration, Instant};
 
-use crate::error::{anyhow, Result};
-use crate::plane::{resolve_experiment, resolve_project};
-use crate::store::Store;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::commands::up::LaunchSettings;
+use crate::plane::local_plane::{api, invoke, ApiClient};
 use crate::{ExpCommand, ViewCommand};
+use runs::commands::engine as v2;
+use runs::commands::{
+    ArchiveExperiment, ArchiveExperimentRequest, CancelRun, CancelRunReq, CancelledRun,
+    DeleteExperiment, ExperimentPath, GetExperiment, RunPath, UpdateExperiment,
+    UpdateExperimentReq,
+};
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::ExpArgs) -> Result<()> {
-    let args = match args.command {
-        ExpCommand::Run(run) if run.estimate => {
-            return super::exp_estimate::run(&Store::open_for_reading()?, *run).await;
-        }
-        command => crate::ExpArgs { command },
-    };
-    if let ExpCommand::View { command } = args.command {
-        return view(command).await;
-    }
-    if let ExpCommand::Abandon { run } = &args.command {
-        return crate::plane::local_plane::ApiClient::discover()
-            .await?
-            .abandon(run)
-            .await;
-    }
-    if let ExpCommand::Flag {
-        run,
-        flag,
-        keep,
-        stop,
-        reason,
-        ..
-    } = &args.command
-    {
-        let choice = match (keep, stop) {
-            (true, _) => "keep",
-            (_, true) => "stop",
-            _ => "ask",
-        };
-        return crate::plane::local_plane::ApiClient::discover()
-            .await?
-            .flag(run, flag, choice, reason.as_deref())
-            .await;
-    }
-    if let ExpCommand::Wait {
-        exp_id,
-        project,
-        timeout,
-        interval,
-    } = args.command
-    {
-        return wait(exp_id, project, timeout, interval).await;
-    }
-    let mut store = match &args.command {
-        ExpCommand::Status { .. }
-        | ExpCommand::Desc {
-            set: None,
-            stdin: false,
-            ..
-        } => Store::open_for_reading()?,
-        _ => Store::open()?,
+    let direction = |ancestors, only| match (ancestors, only) {
+        (true, _) => "ancestors",
+        (_, true) => "only",
+        _ => "descendants",
     };
     match args.command {
+        ExpCommand::Run(run) if run.estimate => crate::commands::exp_estimate::run(*run).await,
+        ExpCommand::Run(run) => launch(*run).await,
+        ExpCommand::View { command } => view(command).await,
+        ExpCommand::Abandon { run } => {
+            invoke::<v2::Abandon>(&RunPath { id: run.clone() }, &()).await?;
+            println!(
+                "Run {run} abandoned; its cancel stays pending until the job is confirmed gone."
+            );
+            Ok(())
+        }
+        ExpCommand::Flag {
+            run,
+            flag,
+            keep,
+            stop,
+            reason,
+            ..
+        } => {
+            #[derive(Deserialize)]
+            struct Flag {
+                state: String,
+            }
+            let choice = match (keep, stop) {
+                (true, _) => "keep",
+                (_, true) => "stop",
+                _ => "ask",
+            };
+            let chosen = invoke::<v2::ChooseFlag>(
+                &RunPath { id: run.clone() },
+                &v2::FlagRequest {
+                    flag_id: flag.clone(),
+                    choice: choice.to_owned(),
+                    reason,
+                    request_id: Some(uuid::Uuid::new_v4().to_string()),
+                },
+            )
+            .await?;
+            let chosen: Flag = serde_json::from_value(chosen.flag)?;
+            println!("\u{2713} Flag {flag} on run {run}: {}.", chosen.state);
+            Ok(())
+        }
+        ExpCommand::Wait {
+            exp_id,
+            project,
+            timeout,
+            interval: _,
+        } => wait(exp_id, project, timeout).await,
         ExpCommand::Archive {
             exp_id,
             ancestors,
             only,
-            descendants,
             ..
-        } => archive(&mut store, &exp_id, ancestors, only, descendants, true),
+        } => archive(&exp_id, direction(ancestors, only), true).await,
         ExpCommand::Unarchive {
             exp_id,
             ancestors,
             only,
-            descendants,
             ..
-        } => archive(&mut store, &exp_id, ancestors, only, descendants, false),
-        ExpCommand::Delete { exp_id } => delete(&store, &exp_id),
-        ExpCommand::Move { exp_id, parent, .. } => reparent(&store, &exp_id, parent.as_deref()),
+        } => archive(&exp_id, direction(ancestors, only), false).await,
+        ExpCommand::Delete { exp_id } => delete(&exp_id).await,
+        ExpCommand::Move { exp_id, parent, .. } => reparent(&exp_id, parent).await,
         ExpCommand::Status {
             exp_id,
             scheduler,
             run,
             json,
         } => {
-            crate::local::chat::record_chat_target("experiments", &exp_id);
-            resolve_experiment(store, &exp_id)?
-                .experiment_status(scheduler, run.as_deref(), json)
-                .await
+            turns::targets::record_chat_target("experiments", &exp_id);
+            status(&exp_id, scheduler, run.as_deref(), json).await
         }
         ExpCommand::Desc { exp_id, set, stdin } => {
-            crate::local::chat::record_chat_target("experiments", &exp_id);
-            resolve_experiment(store, &exp_id)?
-                .experiment_desc(set, stdin)
-                .await
-        }
-        ExpCommand::Run(run_args) => {
-            let run_args = *run_args;
-            resolve_experiment(store, &run_args.exp_id)?
-                .launch(run_args)
-                .await
+            turns::targets::record_chat_target("experiments", &exp_id);
+            desc(&exp_id, set, stdin).await
         }
         ExpCommand::Cancel {
             exp_id,
             run,
             reason,
-        } => match exp_id {
-            Some(exp_id) => {
-                resolve_experiment(store, &exp_id)?
-                    .cancel(run.as_deref(), reason.as_deref())
-                    .await
-            }
-            None => {
-                crate::plane::local_plane::ApiClient::discover()
-                    .await?
-                    .cancel(None, run.as_deref(), reason.as_deref())
-                    .await
-            }
-        },
-        ExpCommand::Wake { exp_id } => wake(&store, &exp_id),
+        } => cancel(exp_id, run, reason).await,
+        ExpCommand::Wake { exp_id } => wake(&exp_id).await,
         ExpCommand::Revise { exp_id, run } => {
-            resolve_experiment(store, &exp_id)?.revise(&run).await
-        }
-        ExpCommand::Wait { .. }
-        | ExpCommand::Abandon { .. }
-        | ExpCommand::Flag { .. }
-        | ExpCommand::View { .. } => {
-            unreachable!("handled above")
+            invoke::<v2::Revise>(
+                &RunPath { id: run.clone() },
+                &v2::ReviseRequest {
+                    experiment_id: exp_id.clone(),
+                },
+            )
+            .await?;
+            println!(
+                "\u{2713} Run {run} shows as Revising until experiment {exp_id}'s next run starts or this turn ends."
+            );
+            Ok(())
         }
     }
+}
+
+async fn launch(mut args: crate::ExpRunArgs) -> Result<()> {
+    let in_chat = system::session::launching_chat_session().is_some();
+    args.agent_origin = crate::agent_origin();
+    args.caller_config_dir = Some(crate::commands::up::absolute_config_dir());
+    args.caller_python_overrides = compute::jobs::caller_python_overrides();
+    args.caller_compute_settings = Some(if args.backend.is_some() {
+        set_settings(&args).await?.unwrap_or_default()
+    } else {
+        let mut every = LaunchSettings::new();
+        for backend in ["k8s", "slurm", "ray", "openresearch"] {
+            args.backend = Some(backend.into());
+            let settings = set_settings(&args).await;
+            args.backend = None;
+            let settings = match settings {
+                Ok(Some(settings)) => settings,
+                Ok(None) => continue,
+                Err(error) => LaunchSettings::from([(
+                    "unreadable".to_owned(),
+                    Some(format!("Could not read the {backend} settings: {error:#}")),
+                )]),
+            };
+            every.extend(
+                settings
+                    .into_iter()
+                    .map(|(name, value)| (format!("{backend}.{name}"), value)),
+            );
+        }
+        every
+    });
+    args.invocation_context = args
+        .invocation_context
+        .take()
+        .or_else(|| std::env::var("ORX_INVOCATION_CONTEXT").ok());
+    if args.invocation_context.is_none() && in_chat {
+        args.codex_thread_id = std::env::var("CODEX_THREAD_ID").ok();
+    }
+    let launched = invoke::<v2::CreateRun>(&(), &args).await?;
+    for warning in &launched.warnings {
+        eprintln!("{warning}");
+    }
+    let run = launched.run.run;
+    if run.status == "failed" {
+        return Err(anyhow!(
+            "Compute submission failed for run {}: {}",
+            run.id,
+            run.failure_detail()
+                .unwrap_or_else(|| "no reason recorded".into())
+        ));
+    }
+    println!("\u{2713} Run {} submitted ({}).", run.id, run.status);
+    println!(
+        "{}",
+        system::invocation::follow_up(&run.experiment_id, &run.id, in_chat)
+    );
+    if launched.backend != "openresearch" {
+        account::telemetry::capture_experiment_started("run", true, Some(&launched.backend));
+        if let Some(label) = launched.demo_run_label {
+            account::telemetry::capture_demo_experiment_started("run", &label);
+            account::telemetry::capture_first_action("demo", "run_experiment");
+        }
+    }
+    Ok(())
+}
+
+async fn set_settings(
+    args: &crate::ExpRunArgs,
+) -> Result<Option<crate::commands::up::LaunchSettings>> {
+    Ok(crate::commands::up::launch_settings(args)
+        .await?
+        .filter(|(_, set)| *set)
+        .map(|(settings, _)| settings))
+}
+
+async fn status(exp_id: &str, scheduler: bool, run_id: Option<&str>, json: bool) -> Result<()> {
+    use serde_json::json;
+
+    let status = invoke::<v2::ExperimentStatus>(
+        &ExperimentPath {
+            id: exp_id.to_owned(),
+        },
+        &v2::StatusQuery {
+            scheduler,
+            run: run_id.map(str::to_owned),
+        },
+    )
+    .await?;
+    let exp = &status.experiment;
+    let rows = &status.runs;
+    let selected = rows
+        .iter()
+        .map(|row| &row.run)
+        .find(|run| status.selected.as_ref() == Some(&run.id));
+    let monitor = &status.monitor;
+    if let (Some(id), Some(error)) = (&status.selected, &status.monitor_error) {
+        eprintln!(
+            "orx up could not read run {id}'s live monitor ({error}); showing its last recorded state."
+        );
+    }
+    if json {
+        if let Some(run) = selected.filter(|_| monitor["availability"]["state"] == "unavailable") {
+            let reason = monitor["availability"]["reason"]
+                .as_str()
+                .unwrap_or("The monitor is unavailable.");
+            return Err(anyhow!("Run {}: {reason}", run.id));
+        }
+        let progress = &monitor["progress"];
+        let stage =
+            monitor["phases"]
+                .as_array()
+                .and_then(|phases| match progress["phase"].as_u64() {
+                    Some(index) => phases.get(index as usize),
+                    None => phases.last(),
+                });
+        let progress = progress.is_object().then(|| {
+            json!({
+                "done": progress["done"],
+                "of": stage.and_then(|stage| stage.get("of")),
+                "unit": stage.and_then(|stage| stage.get("unit")),
+                "whole": progress["whole"],
+            })
+        });
+        let estimate = &monitor["estimate"];
+        let estimate = estimate.is_object().then(|| {
+            json!({
+                "loMs": estimate["loMs"], "midMs": estimate["midMs"], "hiMs": estimate["hiMs"],
+                "at": estimate["at"], "pending": estimate["pending"], "floor": estimate["floor"],
+                "untimed": estimate["untimed"].as_array().map_or(&[][..], Vec::as_slice),
+            })
+        });
+        let flags: Vec<_> = monitor["flags"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|flag| json!({"id": flag["id"], "state": flag["state"], "text": flag["text"]}))
+            .collect();
+        let status = json!({
+            "experimentId": exp.id,
+            "runId": selected.map(|run| &run.id),
+            "status": selected.map(|run| &run.status),
+            "stage": stage.and_then(|stage| stage["name"].as_str()).filter(|name| !name.is_empty()),
+            "progress": progress,
+            "latest": monitor["latest"].as_object().cloned().unwrap_or_default(),
+            "estimate": estimate,
+            "flags": flags,
+        });
+        println!("{}", serde_json::to_string_pretty(&status)?);
+        return Ok(());
+    }
+    println!("{}  [local]", exp.display_name());
+    println!("  id:       {}", exp.id);
+    println!("  branch:   {}", exp.branch_name);
+    if exp.archived {
+        println!("  archived: yes");
+    }
+    match (&exp.parent_experiment_id, &status.parent_branch) {
+        (Some(parent_id), Some(branch)) => println!("  parent:   {parent_id} (branch {branch})"),
+        (Some(parent_id), None) => println!("  parent:   {parent_id}"),
+        (None, _) => println!("  parent:   — (root experiment)"),
+    }
+    let project_command = status.project_run_command.as_deref();
+    match runs::experiments::effective_run_command(exp, project_command) {
+        Some(cmd) if !exp.run_command.trim().is_empty() => println!("  command:  {cmd}"),
+        Some(cmd) => println!("  command:  {cmd} (project default)"),
+        None => println!(
+            "  command:  — (not set — `orx project edit {} --run-command '<cmd>'`)",
+            exp.project_id
+        ),
+    }
+    let backend = |row: &runs::run::ApiRun| {
+        serde_json::from_value::<compute::jobs::BackendDescriptor>(row.backend.clone())
+    };
+    match rows.first() {
+        Some(row) => {
+            let run = &row.run;
+            let commit = run
+                .commit_sha
+                .as_deref()
+                .map(|s| s.chars().take(7).collect::<String>())
+                .unwrap_or_else(|| "—".to_string());
+            let state_prefix = if selected.is_some_and(|selected| selected.id == run.id) {
+                String::new()
+            } else {
+                format!("{}, ", run.display_status())
+            };
+            let ran = if run.never_started() {
+                "never started".to_owned()
+            } else {
+                format!(
+                    "ran {}",
+                    system::output::format_duration(run.duration_secs())
+                )
+            };
+            println!(
+                "  last run: {} ({}commit {}, {ran}, updated {})",
+                run.id,
+                state_prefix,
+                commit,
+                crate::local::fmt_ago(run.updated_at)
+            );
+            for detail in [run.waiting_detail(), run.contact_detail()]
+                .into_iter()
+                .flatten()
+            {
+                println!("  {detail}");
+            }
+            if let Some(next) = run.next_step() {
+                println!("  {next}");
+            }
+            if let Ok(backend) = backend(row) {
+                if backend.kind == "slurm_job" {
+                    println!(
+                        "  requested time limit: {}",
+                        backend
+                            .timeout_secs
+                            .map(|s| format!("{s}s"))
+                            .unwrap_or_else(|| "unknown (older run or cluster default)".into())
+                    );
+                    if backend.job_id.is_some() {
+                        println!("  {}", compute::prepare::slurm::status_resources(&backend));
+                    }
+                    let scheduler = status.scheduler.as_ref().unwrap_or(&Value::Null);
+                    if let Some(details) = scheduler.get("details") {
+                        println!("  scheduler: {details}");
+                    } else if let Some(unknown) = scheduler["unknown"].as_str() {
+                        println!("  scheduler: unknown ({unknown})");
+                    }
+                }
+            }
+            if let Some(detail) = run.failure_detail() {
+                println!("  {detail}");
+            }
+            if let Some(sha) = &run.commit_sha {
+                println!("  commit:   {sha}");
+            }
+        }
+        None => println!("  last run: — (never run)"),
+    }
+    for row in rows.iter().skip(1) {
+        let run = &row.run;
+        if matches!(run.contact, Some(store::Contact::Stopping { .. }))
+            || run.cancel_unconfirmed.is_some()
+        {
+            println!("  run {}: {}", run.id, run.display_status());
+        } else {
+            for detail in [run.waiting_detail(), run.contact_detail(), run.next_step()]
+                .into_iter()
+                .flatten()
+            {
+                println!("  run {}: {detail}", run.id);
+            }
+        }
+    }
+    if let Some(text) = monitor["statusText"].as_str() {
+        println!("{text}");
+    }
+    Ok(())
+}
+
+async fn cancel(exp_id: Option<String>, run: Option<String>, reason: Option<String>) -> Result<()> {
+    let query = match (&exp_id, &run) {
+        (_, Some(id)) => v2::RunsQuery {
+            run: Some(id.clone()),
+            ..Default::default()
+        },
+        (Some(exp_id), None) => v2::RunsQuery {
+            experiment: Some(exp_id.clone()),
+            ..Default::default()
+        },
+        (None, None) => return Err(anyhow!("Pass an experiment id or --run <id>.")),
+    };
+    let client = ApiClient::discover().await?;
+    let listing = client.invoke::<v2::ListRuns>(&(), &query).await?;
+    if let (Some(id), true) = (&run, listing.runs.is_empty()) {
+        return Err(anyhow!(
+            "Run {id} was not found. `orx runs` lists their ids."
+        ));
+    }
+    if let (Some(id), Some(exp_id)) = (&run, &exp_id) {
+        if listing.runs.iter().any(|run| run.experiment_id != *exp_id) {
+            return Err(anyhow!("Run {id} does not belong to experiment {exp_id}."));
+        }
+    }
+    let in_flight: Vec<&str> = listing
+        .runs
+        .iter()
+        .filter(|run| !store::is_terminal_status(&run.status))
+        .map(|run| run.id.as_str())
+        .collect();
+    if in_flight.is_empty() {
+        return Err(match (run, exp_id) {
+            (Some(id), _) => anyhow!("Run {id} has already finished."),
+            (None, exp_id) => anyhow!(
+                "No run in flight for experiment {}.",
+                exp_id.as_deref().unwrap_or("this experiment")
+            ),
+        });
+    }
+    println!("Cancelling runs:");
+    for id in &in_flight {
+        println!("  {id}");
+    }
+    for id in in_flight {
+        let cancelled = client
+            .invoke::<CancelRun>(
+                &RunPath { id: id.to_owned() },
+                &Some(CancelRunReq {
+                    reason: reason.clone(),
+                }),
+            )
+            .await?;
+        let run = match cancelled {
+            CancelledRun::Cancelled { run, .. } => run.run,
+            CancelledRun::AlreadyTerminal { .. } => {
+                println!("Run {id} has already finished.");
+                continue;
+            }
+        };
+        println!(
+            "\u{2713} Cancel requested for run {id}: {}.",
+            run.display_status()
+        );
+        for line in [run.contact_detail(), run.failure_detail(), run.next_step()]
+            .into_iter()
+            .flatten()
+        {
+            println!("  {line}");
+        }
+    }
+    Ok(())
+}
+
+async fn wake(exp_id: &str) -> Result<()> {
+    let v2::Woken {
+        run_id: run,
+        outcome,
+    } = invoke::<v2::Wake>(&experiment_path(exp_id), &()).await?;
+    match outcome {
+        v2::WakeOutcome::Cancelled => println!("Run {run} was cancelled; no wake-up scheduled."),
+        v2::WakeOutcome::Scheduled => println!("Wake-up scheduled for run {run}."),
+        v2::WakeOutcome::Queued => {
+            println!("Run {run} already finished; its result is queued for this chat.")
+        }
+        v2::WakeOutcome::Delivered => {
+            println!("Run {run} already delivered its result to this chat.")
+        }
+    }
+    Ok(())
+}
+
+fn experiment_path(exp_id: &str) -> ExperimentPath {
+    ExperimentPath {
+        id: exp_id.to_owned(),
+    }
+}
+
+async fn desc(exp_id: &str, set: Option<String>, stdin: bool) -> Result<()> {
+    let set = match (set, stdin) {
+        (Some(_), true) => return Err(anyhow!("Pass either --set or --stdin, not both.")),
+        (None, true) => {
+            use tokio::io::AsyncReadExt as _;
+            let mut buffer = String::new();
+            tokio::io::stdin().read_to_string(&mut buffer).await?;
+            Some(buffer)
+        }
+        (set, false) => set,
+    };
+    let path = experiment_path(exp_id);
+    match set {
+        Some(description) => {
+            invoke::<UpdateExperiment>(
+                &path,
+                &UpdateExperimentReq {
+                    description: Some(description),
+                    parent: None,
+                },
+            )
+            .await?;
+            println!("\u{2713} Description saved.");
+        }
+        None => {
+            let exp = invoke::<GetExperiment>(&path, &()).await?.experiment;
+            match exp.description.as_deref().filter(|d| !d.trim().is_empty()) {
+                Some(d) => println!("{d}"),
+                None => eprintln!(
+                    "No description set. Add one with `orx exp desc {} --set \"…\"`.",
+                    exp.id
+                ),
+            }
+        }
+    }
+    Ok(())
 }
 
 async fn view(command: ViewCommand) -> Result<()> {
@@ -193,7 +575,8 @@ async fn view(command: ViewCommand) -> Result<()> {
                 "config": configured,
                 "configFile": shown(&config),
             });
-            let saved = set_view(&exp_id, body).await?;
+            let path = format!("experiments/{}/view", urlencoding::encode(&exp_id));
+            let saved: Value = api(reqwest::Method::PUT, &path, Some(&body)).await?;
             let given = |key: &str| configured.as_ref().is_some_and(|c| c.get(key).is_some());
             let what: Vec<&str> = [
                 (markup.is_some(), "view"),
@@ -237,16 +620,8 @@ async fn view(command: ViewCommand) -> Result<()> {
             Ok(())
         }
         ViewCommand::Get { exp_id, json } => {
-            let store = Store::open_for_reading()?;
-            let described =
-                crate::engine::view::described(&store, &exp_id).map_err(
-                    |refusal| match refusal {
-                        crate::engine::view::Refusal::Missing(message)
-                        | crate::engine::view::Refusal::Invalid(message)
-                        | crate::engine::view::Refusal::Changed(message)
-                        | crate::engine::view::Refusal::Failed(message) => anyhow!("{message}"),
-                    },
-                )?;
+            let path = format!("experiments/{}/view", urlencoding::encode(&exp_id));
+            let described: Value = api(reqwest::Method::GET, &path, None).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&described)?);
                 return Ok(());
@@ -282,29 +657,16 @@ async fn view(command: ViewCommand) -> Result<()> {
             Ok(())
         }
         ViewCommand::Show { run_id } => {
-            let run_id = match run_id {
-                Some(id) => id,
-                None => {
-                    let chat = crate::local::chat::launching_chat_session().ok_or_else(|| anyhow!(
-                        "Pass a run id: `orx exp view show RUN`. Find run ids with `orx runs <projectId>`."
-                    ))?;
-                    let runs: Vec<_> = Store::open_for_reading()?
-                        .chat_shown_runs()?
-                        .into_iter()
-                        .filter(|shown| shown.session_id == chat)
-                        .collect();
-                    match runs.as_slice() {
-                        [shown] => shown.run.id.clone(),
-                        [] => return Err(anyhow!("No run is shown in this chat. Pass its id with `orx exp view show RUN`.")),
-                        _ => return Err(anyhow!("This chat shows several runs: {}. Choose one with `orx exp view show RUN`.", runs.iter().map(|shown| shown.run.id.as_str()).collect::<Vec<_>>().join(", "))),
-                    }
-                }
-            };
-            let client = crate::plane::local_plane::ApiClient::discover().await?;
-            let path = format!("runs/{}/view/show", urlencoding::encode(&run_id));
-            let report = answer(client.request(reqwest::Method::GET, &path)).await?;
-            let text = report["text"].as_str().ok_or_else(|| anyhow!("Run {run_id}'s view response has no description. Restart `orx up` and retry `orx exp view show {run_id}`."))?;
-            println!("{text}");
+            let run_id = run_id
+                .as_deref()
+                .unwrap_or(crate::local::resolve::SHOWN_RUN);
+            let path = format!("runs/{}/view/show", urlencoding::encode(run_id));
+            #[derive(Deserialize)]
+            struct Shown {
+                text: String,
+            }
+            let shown: Shown = api(reqwest::Method::GET, &path, None).await?;
+            println!("{}", shown.text);
             Ok(())
         }
         ViewCommand::Check {
@@ -330,9 +692,8 @@ async fn view(command: ViewCommand) -> Result<()> {
                 "patterns": list,
                 "patternFile": shown(&pattern),
             });
-            let client = crate::plane::local_plane::ApiClient::discover().await?;
             let path = format!("runs/{}/view/check", urlencoding::encode(&run_id));
-            let report = answer(client.request(reqwest::Method::POST, &path).json(&body)).await?;
+            let report: Value = api(reqwest::Method::POST, &path, Some(&body)).await?;
             if json {
                 println!("{}", serde_json::to_string_pretty(&report)?);
                 return Ok(());
@@ -341,21 +702,6 @@ async fn view(command: ViewCommand) -> Result<()> {
             Ok(())
         }
     }
-}
-
-async fn answer(request: reqwest::RequestBuilder) -> Result<serde_json::Value> {
-    let response = request.send().await?;
-    let status = response.status();
-    let body: serde_json::Value = response.json().await.unwrap_or_default();
-    if status.is_success() {
-        return Ok(body);
-    }
-    Err(anyhow!(
-        "{}",
-        body["error"]
-            .as_str()
-            .map_or_else(|| format!("orx up answered {status}"), str::to_owned)
-    ))
 }
 
 fn checked(report: &serde_json::Value) -> String {
@@ -422,7 +768,7 @@ fn checked(report: &serde_json::Value) -> String {
         lines.push(format!("Stages read from the log: {}.", stages.join(", ")));
     }
     if !report["disagrees"].is_null() {
-        let text = crate::engine::monitor::disagreement(&report["disagrees"]);
+        let text = runs::monitor::disagreement(&report["disagrees"]);
         lines.push(format!("The plan and the run disagree: {text}."));
     }
     let signals = names(&report["seen"]["signals"]);
@@ -455,13 +801,11 @@ fn checked(report: &serde_json::Value) -> String {
         ));
         return lines.join("\n");
     }
-    let active =
-        !crate::engine::Phase::parse(status).is_some_and(crate::engine::Phase::is_terminal);
+    let active = !store::is_terminal_status(status);
     for block in report["tree"]["blocks"].as_array().into_iter().flatten() {
         if let Some(glob) = block["media"].as_str() {
             let last = block["last"].as_u64().unwrap_or_default() as usize;
-            let shown =
-                crate::engine::media::describe(glob, &report["media"][glob], last, active, run);
+            let shown = runs::media::describe(glob, &report["media"][glob], last, active, run);
             lines.push(format!("media {glob}: {shown}"));
         }
     }
@@ -480,55 +824,25 @@ fn checked(report: &serde_json::Value) -> String {
     lines.join("\n")
 }
 
-async fn set_view(exp_id: &str, body: serde_json::Value) -> Result<serde_json::Value> {
-    let client = crate::plane::local_plane::ApiClient::discover().await?;
-    let path = format!("experiments/{}/view", urlencoding::encode(exp_id));
-    let current = client.request(reqwest::Method::HEAD, &path).send().await?;
-    if current.status() == reqwest::StatusCode::NOT_FOUND {
-        return Err(anyhow!("Experiment {exp_id} not found."));
-    }
-    let current = current.error_for_status()?;
-    let etag = current
-        .headers()
-        .get(reqwest::header::ETAG)
-        .ok_or_else(|| {
-            anyhow!("orx up did not return an ETag for experiment {exp_id}'s run view.")
-        })?;
-    let request = client
-        .request(reqwest::Method::PUT, &path)
-        .header(reqwest::header::IF_MATCH, etag)
-        .json(&body);
-    answer(request).await
-}
-
-fn archive(
-    store: &mut Store,
-    id: &str,
-    ancestors: bool,
-    only: bool,
-    descendants: bool,
-    archived: bool,
-) -> Result<()> {
-    let direction = if ancestors {
-        crate::local::experiments::ArchiveDirection::Ancestors
-    } else if only {
-        crate::local::experiments::ArchiveDirection::Only
-    } else if descendants {
-        crate::local::experiments::ArchiveDirection::Descendants
-    } else {
-        unreachable!("clap requires an archive scope")
-    };
-    let ids = crate::local::experiments::set_archived(store, id, direction, archived)?;
+async fn archive(exp_id: &str, direction: &str, archived: bool) -> Result<()> {
+    let changed = invoke::<ArchiveExperiment>(
+        &experiment_path(exp_id),
+        &ArchiveExperimentRequest {
+            direction: direction.to_owned(),
+            archived,
+        },
+    )
+    .await?;
     println!(
         "{} {} experiment(s).",
         if archived { "Archived" } else { "Restored" },
-        ids.len()
+        changed.ids.len()
     );
     Ok(())
 }
 
-fn delete(store: &Store, id: &str) -> Result<()> {
-    let deleted = crate::local::experiments::delete_experiment(store, id)?;
+async fn delete(exp_id: &str) -> Result<()> {
+    let deleted = invoke::<DeleteExperiment>(&experiment_path(exp_id), &()).await?;
     println!(
         "Deleted experiment {} ({}) and {} run(s).",
         deleted.experiment.id,
@@ -542,167 +856,49 @@ fn delete(store: &Store, id: &str) -> Result<()> {
     Ok(())
 }
 
-fn reparent(store: &Store, id: &str, parent: Option<&str>) -> Result<()> {
-    let before = crate::local::experiments::move_experiment(store, id, parent)?;
+async fn reparent(exp_id: &str, parent: Option<String>) -> Result<()> {
+    let moved = invoke::<UpdateExperiment>(
+        &experiment_path(exp_id),
+        &UpdateExperimentReq {
+            description: None,
+            parent: Some(parent.clone()),
+        },
+    )
+    .await?;
+    let before = &moved.experiment;
     println!(
         "Moved {} ({}) from {} to {}.",
         before.id,
         before.display_name(),
-        before.parent_experiment_id.as_deref().unwrap_or("a root"),
-        parent.unwrap_or("a new root")
+        moved.previous_parent_id.as_deref().unwrap_or("a root"),
+        parent.as_deref().unwrap_or("a new root")
     );
     println!("  Git branch {} is unchanged.", before.branch_name);
     Ok(())
 }
 
-fn wake(store: &Store, exp_id: &str) -> Result<()> {
-    if !crate::local::chat::in_local_session() {
-        return Err(anyhow!(
-            "`orx exp wake` is only available inside a local `orx up` agent session."
-        ));
-    }
-    let session_id = crate::local::chat::launching_chat_session()
-        .ok_or_else(|| anyhow!("This agent session has no chat id to wake."))?;
-    if store.get_chat_session(&session_id)?.is_none() {
-        return Err(anyhow!("The current chat session no longer exists."));
-    }
-    let run = store
-        .latest_run_for_experiment(exp_id)?
-        .ok_or_else(|| anyhow!("Experiment {exp_id} has no runs to wake for."))?;
-    if run.status == "cancelled" {
-        println!("Run {} was cancelled; no wake-up scheduled.", run.id);
-        return Ok(());
-    }
-    let now = crate::store::now_ms();
-    store.subscribe_run(&run.id, &session_id, now)?;
-    if !crate::local::is_terminal(&run.status) {
-        println!("Wake-up scheduled for run {}.", run.id);
-        return Ok(());
-    }
-    let body = store.terminal_notice_body(&run)?;
-    let terminal = crate::store::TERMINAL;
-    if store.insert_run_notice(&run.id, &session_id, terminal, terminal, &body, now)? {
-        println!(
-            "Run {} already finished; its result is queued for this chat.",
-            run.id
-        );
-    } else {
-        println!("Run {} already delivered its result to this chat.", run.id);
-    }
-    Ok(())
-}
-
-async fn wait(
-    exp_id: Option<String>,
-    project: Option<String>,
-    timeout: Option<u64>,
-    interval: Option<u64>,
-) -> Result<()> {
-    let interval = Duration::from_secs(interval.unwrap_or(5).max(1));
+async fn wait(exp_id: Option<String>, project: Option<String>, timeout: Option<u64>) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(timeout.unwrap_or(1800));
-
-    match (exp_id, project) {
-        (Some(_), Some(_)) => Err(anyhow!("Pass either <expId> or --project, not both.")),
-        (None, None) => Err(anyhow!(
-            "Specify what to wait on: `orx exp wait <expId>` (one run) or \
-             `orx exp wait --project <projectId>` (any run in a project)."
-        )),
-        (Some(exp_id), None) => {
-            let plane = crate::plane::local_plane::retry_on_db_lock(
-                || {
-                    let store = Store::open_for_reading_within(
-                        crate::plane::local_plane::busy_timeout_left(deadline),
-                    )?;
-                    resolve_experiment(store, &exp_id)
-                },
-                interval,
-                deadline,
-            )
-            .await?;
-            plane.wait(deadline).await
+    let filter = match (exp_id, project) {
+        (Some(_), Some(_)) => return Err(anyhow!("Pass either <expId> or --project, not both.")),
+        (None, None) => {
+            return Err(anyhow!(
+                "Specify what to wait on: `orx exp wait <expId>` (one run) or \
+                 `orx exp wait --project <projectId>` (any run in a project)."
+            ))
         }
-        (None, Some(project_id)) => {
-            let plane = crate::plane::local_plane::retry_on_db_lock(
-                || {
-                    let store = Store::open_for_reading_within(
-                        crate::plane::local_plane::busy_timeout_left(deadline),
-                    )?;
-                    resolve_project(store, Some(&project_id))
-                },
-                interval,
-                deadline,
-            )
-            .await?;
-            plane.wait(deadline).await
-        }
-    }
-}
-
-pub(crate) fn default_hf_image(flavor: &str) -> String {
-    if flavor.starts_with("cpu") {
-        "python:3.12".to_string()
-    } else {
-        "pytorch/pytorch:2.6.0-cuda12.4-cudnn9-runtime".to_string()
-    }
-}
-
-const MAX_REASON: usize = 2048;
-
-pub(crate) fn exp_cancel_stop(
-    chat_session_id: Option<&str>,
-    reason: Option<&str>,
-) -> std::result::Result<(String, crate::store::StopContext), String> {
-    let reason = reason.map(str::trim);
-    if let Some(reason) = reason.filter(|r| r.is_empty() || r.len() > MAX_REASON) {
-        return Err(format!(
-            "--reason must be 1 to {MAX_REASON} bytes of text (got {} bytes).",
-            reason.len()
-        ));
-    }
-    let asked = match chat_session_id {
-        Some(id) => format!("Cancel requested by agent session {id} with `orx exp cancel`"),
-        None => "Cancel requested with `orx exp cancel`".into(),
+        (experiment, project) => runs::commands::engine::Filter {
+            experiment,
+            project,
+            wait: true,
+            ..Default::default()
+        },
     };
-    let words = match reason {
-        Some(reason) => format!("{asked}: {reason}"),
-        None => format!("{asked}."),
-    };
-    let by = match chat_session_id {
-        Some(_) => crate::store::StopBy::Agent,
-        None => crate::store::StopBy::User,
-    };
-    let stop = crate::store::StopContext {
-        reason: reason.map(str::to_owned),
-        ..crate::store::StopContext::by(by)
-    };
-    Ok((words, stop))
-}
-
-pub(crate) fn request_legacy_run_cancel(store: &Store, run_id: &str, reason: &str) -> Result<()> {
-    let lock_path =
-        crate::store::log_path(&crate::store::data_dir(), run_id).with_extension("cancel.lock");
-    request_legacy_run_cancel_at(store, run_id, reason, &lock_path)
-}
-
-fn request_legacy_run_cancel_at(
-    store: &Store,
-    run_id: &str,
-    reason: &str,
-    lock_path: &std::path::Path,
-) -> Result<()> {
-    let lock_file = std::fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .open(lock_path)?;
-    let mut cancel_lock = fd_lock::RwLock::new(lock_file);
-    let _cancel_guard = cancel_lock.write()?;
-    store.get_run(run_id)?.ok_or_else(|| {
-        anyhow!(
-            "Run {run_id} was not found in the orx store at {}.",
-            store.data_dir().display()
-        )
-    })?;
-    store.request_cancel(run_id, reason)?;
-    Ok(())
+    let client = tokio::time::timeout(
+        deadline.saturating_duration_since(Instant::now()),
+        ApiClient::discover(),
+    )
+    .await
+    .map_err(|_| anyhow!("Timed out waiting for the OpenResearch server to start."))??;
+    client.wait(filter, deadline).await
 }

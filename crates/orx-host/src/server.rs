@@ -323,13 +323,6 @@ impl Host {
             Request::Cleanup { run } => Ok(Response::Cleanup {
                 outcome: wrapper::cleanup(&run_dir(&self.root, &run)?)?,
             }),
-            Request::CancelLegacy { dir, container } => Ok(Response::CancelLegacy {
-                outcome: legacy::cancel(
-                    &legacy::directory(&dir)?,
-                    container.as_ref(),
-                    Some(&self.stop),
-                )?,
-            }),
             Request::Exec {
                 command,
                 stdin,
@@ -467,25 +460,7 @@ impl Host {
                 publish_bytes(&dir.join("slurm.job"), job.as_bytes())?;
                 Ok(Response::SlurmSubmit { job })
             }
-            Request::SlurmQueue { names, legacy } => self.slurm_queue(&names, &legacy),
-            Request::SlurmCancelLegacy { job } => {
-                if job.is_empty() || !job.bytes().all(|b| b.is_ascii_digit()) {
-                    return invalid("invalid Slurm job id");
-                }
-                let result = self.scheduler(
-                    "scancel",
-                    std::slice::from_ref(&job),
-                    &[],
-                    Duration::from_secs(10),
-                )?;
-                if result.code != Some(0) || result.timed_out {
-                    return Err(io::Error::other("scancel did not acknowledge cancellation"));
-                }
-                Ok(Response::SlurmCancelLegacy)
-            }
-            Request::InspectLegacy { dir } => Ok(Response::InspectLegacy {
-                inspection: legacy::inspect(&legacy::directory(&dir)?)?,
-            }),
+            Request::SlurmQueue { names } => self.slurm_queue(&names),
         }
     }
 
@@ -513,7 +488,7 @@ impl Host {
             } else {
                 RunState::Starting { reason: None }
             };
-            let mut summary = slurm_summary(&dir, None, fallback);
+            let mut summary = slurm_summary(&dir, fallback);
             if follow {
                 summary.log_len = Some(length(&dir.join("log"))?);
             }
@@ -856,22 +831,12 @@ impl Host {
         Ok(file.metadata()?.len())
     }
 
-    fn slurm_queue(&self, names: &[RunId], legacy: &[SlurmLegacyRun]) -> io::Result<Response> {
-        for run in legacy {
-            run_dir(&self.root, &run.run)?;
-            legacy::directory(&run.dir)?;
-        }
+    fn slurm_queue(&self, names: &[RunId]) -> io::Result<Response> {
         let mut jobs = BTreeMap::new();
         let mut pending = Vec::new();
         for name in names {
             let dir = run_dir(&self.root, name)?;
-            let old = legacy.iter().find(|old| old.run == *name);
-            if old.is_some_and(|old| {
-                old.job.is_empty() || !old.job.bytes().all(|b| b.is_ascii_digit())
-            }) {
-                continue;
-            }
-            let summary = slurm_summary(&dir, old, RunState::Missing);
+            let summary = slurm_summary(&dir, RunState::Missing);
             let survivors = matches!(&summary.state, RunState::Exited { receipt }
                 if receipt.reason == ExitReason::Cancelled
                     && !summary.cleanup.as_ref().map_or(&receipt.processes, |proof| &proof.processes).is_empty());
@@ -880,9 +845,7 @@ impl Host {
                     name.clone(),
                     SlurmJob {
                         run: name.clone(),
-                        job: old.map(|old| old.job.clone()).unwrap_or_else(|| {
-                            fs::read_to_string(dir.join("slurm.job")).unwrap_or_default()
-                        }),
+                        job: fs::read_to_string(dir.join("slurm.job")).unwrap_or_default(),
                         state: "RECEIPT".into(),
                         summary,
                     },
@@ -893,16 +856,13 @@ impl Host {
         }
         let mut known_jobs = BTreeMap::new();
         for run in std::mem::take(&mut pending) {
-            let job = match legacy.iter().find(|old| old.run == run) {
-                Some(old) => old.job.clone(),
-                None => match fs::read_to_string(run_dir(&self.root, &run)?.join("slurm.job")) {
-                    Ok(job) => job.trim().to_owned(),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                        pending.push(run);
-                        continue;
-                    }
-                    Err(error) => return Err(error),
-                },
+            let job = match fs::read_to_string(run_dir(&self.root, &run)?.join("slurm.job")) {
+                Ok(job) => job.trim().to_owned(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    pending.push(run);
+                    continue;
+                }
+                Err(error) => return Err(error),
             };
             if job.is_empty() || !job.bytes().all(|byte| byte.is_ascii_digit()) {
                 continue;
@@ -1044,21 +1004,14 @@ impl Host {
                         run: run.clone(),
                         job: fields[0].into(),
                         state: fields[2].into(),
-                        summary: slurm_summary(
-                            &run_dir(&self.root, &run)?,
-                            legacy.iter().find(|old| old.run == run),
-                            state,
-                        ),
+                        summary: slurm_summary(&run_dir(&self.root, &run)?, state),
                     },
                 );
             }
         }
         let mut start = None;
         for run in &pending {
-            let dir = match legacy.iter().find(|old| old.run == *run) {
-                Some(old) => legacy::directory(&old.dir)?,
-                None => run_dir(&self.root, run)?,
-            };
+            let dir = run_dir(&self.root, run)?;
             for name in ["launch.json", "job.sbatch"] {
                 let modified = match fs::metadata(dir.join(name)) {
                     Ok(metadata) => metadata.modified()?,
@@ -1139,11 +1092,7 @@ impl Host {
                             run: run.clone(),
                             job: fields[0].into(),
                             state: fields[2].into(),
-                            summary: slurm_summary(
-                                &run_dir(&self.root, &run)?,
-                                legacy.iter().find(|old| old.run == run),
-                                state,
-                            ),
+                            summary: slurm_summary(&run_dir(&self.root, &run)?, state),
                         },
                     );
                 }
@@ -1172,11 +1121,7 @@ impl Host {
                         },
                     },
                 };
-                let summary = slurm_summary(
-                    &run_dir(&self.root, &run)?,
-                    legacy.iter().find(|old| old.run == run),
-                    fallback,
-                );
+                let summary = slurm_summary(&run_dir(&self.root, &run)?, fallback);
                 jobs.insert(
                     run.clone(),
                     SlurmJob {
@@ -1310,37 +1255,8 @@ fn file_sha(path: &Path) -> io::Result<String> {
     }
     Ok(format!("{:x}", hash.finalize()))
 }
-fn slurm_summary(dir: &Path, old: Option<&SlurmLegacyRun>, fallback: RunState) -> Summary {
+fn slurm_summary(dir: &Path, fallback: RunState) -> Summary {
     let result = (|| -> io::Result<Summary> {
-        if let Some(old) = old {
-            let dir = legacy::directory(&old.dir)?;
-            let inspection = legacy::inspect(&dir)?;
-            let state = match inspection.exit_code {
-                Some(code) => RunState::Exited {
-                    receipt: ExitReceipt {
-                        finished_at: None,
-                        code: Some(code),
-                        signal: None,
-                        reason: ExitReason::Exited,
-                        processes: vec![],
-                        outcome: CancelOutcome::Unverifiable { unreadable: vec![] },
-                        detail: None,
-                    },
-                },
-                None if inspection.receipt_unreadable => RunState::Unreconciled {
-                    detail: "legacy receipt unreadable".into(),
-                },
-                None => fallback,
-            };
-            return Ok(Summary {
-                signals: None,
-                started_at: None,
-                state,
-                log_len: None,
-                notify_len: length(&dir.join("notify"))?,
-                cleanup: None,
-            });
-        }
         match fs::metadata(dir.join("exit.json")) {
             Ok(_) => {}
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}

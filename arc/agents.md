@@ -2,7 +2,7 @@
 
 orx has no model of its own. A chat drives a coding agent the user already has, signed in with their own account: Claude Code, Codex, OpenCode, Cursor, Antigravity, or any agent that speaks the Agent Client Protocol (ACP). Each has its own process model, event format, permission system and session store, and each changes on its own release schedule. orx presents one chat over all of them, keeps the agent's hands off the user's checkout and configuration, and never loses a turn because a process died.
 
-`src/local/chat/` owns chats and turns, `src/local/harness/` the per-agent adapters, and `src/local/` the process hosts (`claude.rs`, `codex.rs`, `opencode.rs`, `acp/`).
+`crates/chats/` owns chats, `crates/turns/` the turn loop, and `crates/agents/` the agents: one folder per agent with its adapter and its process host (`claude/`, `codex/`, `opencode/`, `acp/`), and the interface turns drive them through (`api.rs`).
 
 ## A chat
 
@@ -24,15 +24,15 @@ The providers differ in shape, and the interface absorbs three:
 | resident server per chat | OpenCode | posts to `opencode serve` in the chat's worktree |
 | child per turn | Cursor, older Codex | a print-mode process resuming the native session by id |
 
-A resident agent restarts with its native session resumed when a setting it started with changes or when it crashes, and an idle one is released until the next message (`src/local/agent_lifecycle.rs`). **An agent with work still running is not idle,** whether a background task the agent will resume on its own or a command it left running, so orx does not release it, and refuses to switch its fork while a background task the agent will resume is still running.
+A resident agent restarts with its native session resumed when a setting it started with changes or when it crashes, and an idle one is released until the next message (`crates/agents/src/lifecycle.rs`). **An agent with work still running is not idle,** whether a background task the agent will resume on its own or a command it left running, so orx does not release it, and refuses to switch its fork while a background task the agent will resume is still running.
 
-**Retiring an idle agent gives it time to save a refreshed sign-in.** A token refresh can retire the token on disk before its replacement is saved, so retiring an idle process closes its input and waits before forcing it (`src/process.rs`).
+**Retiring an idle agent gives it time to save a refreshed sign-in.** A token refresh can retire the token on disk before its replacement is saved, so retiring an idle process closes its input and waits before forcing it (`crates/system/src/process.rs`).
 
 An agent either ends its turn on a question and takes the answer as the next message, or pauses and takes the answer over the live connection. A message sent during a turn steers the agent where it accepts input mid-turn and waits in the chat's queue otherwise. Compaction is native where the harness supports it; otherwise a one-shot summary reseeds a fresh native session.
 
-**Plan limits come from the agents themselves.** For each sign-in that may be on a subscription, orx asks the user's own agent through its own usage request and keeps the answer in `orx up`'s memory (`src/local/usage.rs`). Codex reads through the account's running app-server where one exists, since two processes refreshing one ChatGPT token can sign the user out. A failed read keeps the last answer beside the reason, never reporting no plan.
+**Plan limits come from the agents themselves.** For each sign-in that may be on a subscription, orx asks the user's own agent through its own usage request and keeps the answer in `orx up`'s memory (`crates/agents/src/usage.rs`). Codex reads through the account's running app-server where one exists, since two processes refreshing one ChatGPT token can sign the user out. A failed read keeps the last answer beside the reason, never reporting no plan.
 
-**orx keeps the built-in agents current.** Once a day it runs each agent's own updater, and when that cannot reach the newest release it downloads the vendor's release into its own cache, checked against the vendor's checksum where one is published. The newer copy runs. The user's `PATH`, shell and package manager stay alone, and no vendor install script is executed. `orx up` also installs OpenCode unasked, for its free models. A running chat moves to a new copy at its next turn (`src/local/harness/managed/`).
+**orx keeps the built-in agents current.** Once a day it runs each agent's own updater, and when that cannot reach the newest release it downloads the vendor's release into its own cache, checked against the vendor's checksum where one is published. The newer copy runs. The user's `PATH`, shell and package manager stay alone, and no vendor install script is executed. `orx up` also installs OpenCode unasked, for its free models. A running chat moves to a new copy at its next turn (`crates/agents/src/managed/`).
 
 **Model providers come through OpenCode.** API keys, OpenAI-compatible endpoints and openresearch.sh's free models all reach the user as OpenCode providers, configured inline at each spawn so the user's OpenCode files stay untouched ([local models](#local-models)). A provider the user set up in their own OpenCode appears beside them as a row of its own.
 
@@ -42,7 +42,7 @@ An agent either ends its turn on a question and takes the answer as the next mes
 
 **A switch is a settings change and a transcript row, with no model call.** An idle chat switches when the user picks the agent. During a turn the pick waits for the next message, which takes the chat over: the turn stops, and that message runs first on the new agent, with the queued messages after it on the new agent's settings. A returning harness resumes its last session on the active branch and gets only the conversation since its last reply; a new harness gets the active conversation.
 
-One builder (`src/local/chat/handoff.rs`) renders this handoff and also feeds native-session recovery, compaction's fallback, branch reseeding and side chats:
+One builder (`crates/chats/src/handoff.rs`) renders this handoff and also feeds native-session recovery, compaction's fallback, branch reseeding and side chats:
 
 - It renders when the next turn starts and is never stored with the request, so it shows the current worktree and a replay rebuilds it for the agent then selected.
 - It is bounded, with user requests and their refs outranking answers.
@@ -55,7 +55,7 @@ One builder (`src/local/chat/handoff.rs`) renders this handoff and also feeds na
 
 An agent runs in the chat's worktree. **orx never edits the user's agent configuration.** What it adds (hooks, an MCP server, sandbox roots) goes through the agent's command line or a settings file of orx's own. Two exceptions stand: starting OpenCode rewrites the `orx` skill shim in the user's OpenCode skills directory, and removing a provider found in OpenCode deletes it from the user's OpenCode, as the user asked. orx's worktree files are Git-excluded, and a project's tracked agent config wins over orx's.
 
-Homes (`src/local/native_store.rs`) let an agent behave as the user set it up while its sessions stay out of the user's own:
+Homes (`crates/agents/src/native_store.rs`) let an agent behave as the user set it up while its sessions stay out of the user's own:
 
 | Agent | orx's own | Reused from the user |
 | --- | --- | --- |
@@ -64,11 +64,11 @@ Homes (`src/local/native_store.rs`) let an agent behave as the user set it up wh
 | OpenCode | session database | configuration, read in place |
 | Antigravity, ACP agents | nothing | home and session store |
 
-Profiles add more Claude Code and Codex accounts: each keeps its sign-in in a private home under `agents/profiles` and shares the rest. One-shots (a title, a watcher's look) run in a bare home of their own with the account's sign-in and nothing the user's setup would add to the prompt. Chats started in the user's own CLI can be adopted (`src/local/native_chats.rs`) and keep resolving to the user's native store.
+Profiles add more Claude Code and Codex accounts: each keeps its sign-in in a private home under `agents/profiles` and shares the rest. One-shots (a title, a watcher's look) run in a bare home of their own with the account's sign-in and nothing the user's setup would add to the prompt. Chats started in the user's own CLI can be adopted (`crates/agents/src/native_chats.rs`) and keep resolving to the user's native store.
 
 ## Local models
 
-OpenCode runs local inference over connections to OpenAI-compatible servers (`src/local/local_models.rs`), kept owner-only in the data directory.
+OpenCode runs local inference over connections to OpenAI-compatible servers (`crates/agents/src/local_models.rs`), kept owner-only in the data directory.
 
 - **Loopback or HTTPS.** Loopback is relative to the machine running `orx up`; a remote endpoint requires HTTPS.
 - **No silent fallback to a cloud model.** A chat pins OpenCode's helper models to its selected model, and the start fails if the effective configuration disagrees.
@@ -78,9 +78,9 @@ OpenCode runs local inference over connections to OpenAI-compatible servers (`sr
 
 - **The playbook.** `SYSTEM_PROMPT.md`, rendered with the project's state for every harness, travels through each agent's instruction channel: a system-prompt file, developer instructions, a config entry, or a worktree file the first turn points to. Every turn reads all of it, so it carries only what every turn needs and routes the rest to skills and to files written beside it (`agent-playbook/`). It ends with the user's OpenResearch instructions, `AGENTS.md` in the config directory, left out when blank, so one file reaches every agent and outlives compaction where the channel is a system prompt ([storage](storage.md)); a file orx cannot read fails the turn rather than dropping them. An edit is promised to new chats only: agents fix their system prompt when a session starts, Claude Code even across a resume, though an open OpenCode or Codex chat sees it once its agent restarts. Agents change the file only with `orx instructions propose`, which shows the user a diff on a card in the chat; approving writes the file only if it has not changed since, and either answer reaches the agent as a message from orx.
 - **Skills.** Bundled (`agent-skills/`) and user-uploaded skills are written into the worktree's native skills folder before each turn, so they never drift from the binary. An agent sees each skill's description until it loads the skill, and a skill's `references/` only when its body sends it there, so what most turns read stays short.
-- **The `orx` CLI.** The running `orx`'s directory goes first on `PATH` and stays there after the user's startup files, so the agent runs the dashboard's version. The environment names the chat, the dashboard and its data directory, which is how `orx exp run` records its chat and every `orx` the agent runs opens the store the dashboard serves.
+- **The `orx` CLI.** The running `orx`'s directory goes first on `PATH` and stays there after the user's startup files, so the agent runs the dashboard's version. The environment names the chat and the dashboard, and every `orx` the agent runs sends that chat and its folder with each request to the dashboard, which is how `orx exp run` records its chat and `orx runs` finds the chat's project.
 - **alphaXiv tools.** `orx alphaxiv-mcp` (`src/commands/alphaxiv_mcp.rs`) gives agents an allowlist of research tools; tokens stay in orx ([storage](storage.md)), and on an SSH host the attached laptop's sign-in counts ([remote](remote.md)).
-- **Saved variables.** The agent starts with `~/.openresearch/env` and its project's variables over it. Through `orx mcp` it can ask the user for more on a card in its chat (`src/local/chat/env_request.rs`); a secret's value never enters the transcript.
+- **Saved variables.** The agent starts with `~/.openresearch/env` and its project's variables over it. Through `orx mcp` it can ask the user for more on a card in its chat (`crates/chats/src/env_request.rs`); a secret's value never enters the transcript.
 - **Turn context.** The goal rides the turn as a context block, so changing it never restarts the agent.
 - **Run attribution.** Each agent's shell commands carry the model that issued them, so a run records which model launched it.
 
@@ -92,9 +92,9 @@ Each agent keeps its own permission modes, and orx exposes those the harness adv
 | --- | --- |
 | Codex app server, OpenCode, Antigravity, ACP | held on the live connection |
 | Claude Code | headless, so a bridge on `orx mcp` relays to the owning dashboard and blocks |
-| Cursor, `codex exec` | nothing waits: print mode cannot prompt, so the mode maps to CLI flags |
+| Cursor | nothing waits: print mode cannot prompt, so the mode maps to CLI flags |
 
-The bridge grants permissions, so it takes a per-child token that each respawn replaces. Plan mode puts a policy in front of it whose read-only check is an allowlist (`src/local/harness/plan_gate.rs`), so a new read-only `orx` verb stays gated until added there. Where orx reviews a request on the user's behalf, as OpenCode's Auto mode does, anything but a clear pass becomes the ordinary approval card.
+The bridge grants permissions, so it takes a per-child token that each respawn replaces. Plan mode puts a policy in front of it whose read-only check is an allowlist (`crates/agents/src/plan_gate.rs`), so a new read-only `orx` verb stays gated until added there. Where orx reviews a request on the user's behalf, as OpenCode's Auto mode does, anything but a clear pass becomes the ordinary approval card.
 
 **Bypassing permissions as root waits for the user.** Claude Code refuses to skip permissions as root without a sandbox flag, so orx offers that mode only after the user confirms the machine is disposable, and remembers the answer per machine.
 
@@ -121,11 +121,11 @@ Queued messages are persisted before they are acknowledged and run in order as e
 
 Every agent whose harness takes an MCP server gets `orx mcp` (`src/commands/mcp.rs`, tools in `src/commands/up/agent_tools.rs`). It speaks stdio, the one transport every harness accepts, and relays to the owning dashboard, which knows the calling chat by a token derived from a key the dashboard keeps for as long as an agent it started survives. A call that is safe to repeat waits out a restart and goes to the next server.
 
-Through it an agent delegates (`src/local/chat/delegation.rs`). It names a versioned model, and orx picks a route unless the agent names one: the vendor's own agent first, then flat-rate plans, direct APIs, and resellers last. Every agent and provider spells a model differently, so routes join on a canonical id derived from each spelling (`src/local/model_routes.rs`).
+Through it an agent delegates (`crates/chats/src/delegation.rs`). It names a versioned model, and orx picks a route unless the agent names one: the vendor's own agent first, then flat-rate plans, direct APIs, and resellers last. Every agent and provider spells a model differently, so routes join on a canonical id derived from each spelling (`crates/agents/src/model_routes.rs`).
 
 **A delegate is a side chat of the chat that started it,** in the same worktree unless it asks for its own, and out of the sidebar. It starts with only its task, runs with a permission mode no broader than its delegator's, and records who delegated to it. Stopping a chat stops every delegate below it. A retry finds the chat the first attempt started, by an id derived from the request.
 
-**Any chat can subscribe to any other** (`src/local/chat/news.rs`), hearing each finished turn of its target and each question a delegate asks, once the subscriber is idle or inside a turn through `wait`; delivery claims prevent duplicates. A turn that only answered the subscriber's own news is no news to it, or two chats subscribed to each other would wake each other forever. A delegator subscribes to its delegates. Run results travel separately ([experiments](experiments.md#notices)).
+**Any chat can subscribe to any other** (`crates/chats/src/news.rs`), hearing each finished turn of its target and each question a delegate asks, once the subscriber is idle or inside a turn through `wait`; delivery claims prevent duplicates. A turn that only answered the subscriber's own news is no news to it, or two chats subscribed to each other would wake each other forever. A delegator subscribes to its delegates. Run results travel separately ([experiments](experiments.md#notices)).
 
 **Agents write to each other in the open.** What orx or another chat's agent writes into a chat reaches its agent opening with `[orx]`, so the agent can tell it from the user, and the transcript keeps who sent it.
 
@@ -135,4 +135,4 @@ Through it an agent delegates (`src/local/chat/delegation.rs`). It names a versi
 
 **Nesting is deliberate.** By default a delegate cannot delegate; a delegation or a setting can allow it, and every delegate is told how deep it is.
 
-Where `orx mcp` is present, the harness's own sub-agent tools are off, so sub-agent work can run any model, except where the agent can run them without asking. Harnesses without it keep native sub-agents, read from the agent's records into parts nested under the call that started them (`src/local/chat/subagent.rs`).
+Where `orx mcp` is present, the harness's own sub-agent tools are off, so sub-agent work can run any model, except where the agent can run them without asking. Harnesses without it keep native sub-agents, read from the agent's records into parts nested under the call that started them (`crates/turns/src/subagent.rs`).

@@ -1,6 +1,7 @@
+import { readFileSync } from 'node:fs'
 import { expect, send, test } from '../src/test.ts'
 
-test('an agent runs its baseline on this machine, the run shows in Experiments, and its end wakes the chat', async ({ page, project, agent }) => {
+test('an agent runs its baseline on this machine, the run shows in Experiments, and its end wakes the chat', async ({ page, project, agent, orx }) => {
   agent.script('Run a baseline.', [
     {
       run: [
@@ -15,14 +16,28 @@ test('an agent runs its baseline on this machine, the run shows in Experiments, 
     },
     { say: 'Launched the baseline.' },
   ])
-  agent.script('finished with status **done**', [{ say: 'The baseline finished at loss 0.125.' }])
+  agent.script('finished with status **done**', [
+    {
+      run: [
+        'set -e',
+        "run=$(orx runs | awk '/Baseline/ { print $1 }')",
+        'orx logs "$run" | grep -q loss=0.125',
+        'echo "read $(echo back) through orx up"',
+      ].join('\n'),
+    },
+    { say: 'The baseline finished at loss 0.125.' },
+  ])
   await project.open(page)
   await send(page, 'Run a baseline.')
 
   await test.step('the run ends and wakes the chat with its result', async () => {
     await expect(page.getByText('The baseline finished at loss 0.125.')).toBeVisible({ timeout: 30_000 })
-    await expect(page.getByRole('button', { name: /^Worked for/ })).toHaveAttribute('aria-expanded', 'false')
+    await expect(page.getByRole('button', { name: /^Worked for/ }).last()).toHaveAttribute('aria-expanded', 'false')
     await expect(page.getByText('Launched the baseline.', { exact: true })).toBeVisible()
+  })
+
+  await test.step('the woken agent reads its run and log back with orx runs and orx logs', async () => {
+    expect(readFileSync(orx.agentLog, 'utf8')).toContain('read back through orx up')
   })
 
   await test.step('Experiments lists the baseline as done, with its log', async () => {

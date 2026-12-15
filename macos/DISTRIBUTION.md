@@ -221,9 +221,9 @@ both must be safe to have at once:
 - **Ports** — the app binds loopback port 4792 rather than `orx up`'s 4791,
   falling back to an ephemeral port when 4792 is taken. Keeping it fixed keeps
   the window's origin, and so its localStorage, stable across launches.
-- **Store** — SQLite in WAL with a 5s busy timeout; concurrent readers/writers
-  are expected. Run supervisors hold a per-run exclusive lock, so a second
-  server recovering the same active run exits instead of double-driving it.
+- **Store** — only the server opens `store.db`, and the engine lock keeps a
+  second server for the same data dir from starting, so the app and `orx up`
+  never drive the same runs.
 - **Lifecycle lock** — app mode takes the same read lock `dispatch` takes for
   `orx up`, so `orx delete` refuses to wipe the store under a running app.
 - **`orx` on the agent's PATH** — the bundle ships `Contents/MacOS/orx`, a

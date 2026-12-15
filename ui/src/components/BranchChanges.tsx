@@ -3,14 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
-import type { Experiment } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import { GitDiffExplorer, TruncatedDiffNotice } from "./GitDiff";
 import { CodeTabBody, CodeTabNote } from "./layout/TabBody";
 
 export function BranchChanges({
   experiment,
 }: {
-  experiment: Experiment;
+  experiment: LocalExperiment;
 }) {
   const { getExperimentDiffQuery } = useWorkspace().queries;
 

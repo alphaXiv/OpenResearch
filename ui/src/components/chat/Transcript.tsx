@@ -1,29 +1,15 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useWorkspace } from "../../workspace";
 import { chatSearchRanges } from "../../chatSearch";
-import { ProjectProposalCard } from "../NoProject";
 import { DelegateCard } from "../DelegateCard";
 import type { DelegateStatus } from "../../delegates";
-import {
-  useVirtualizer,
-  defaultRangeExtractor,
-  elementScroll,
-  measureElement as measureVirtualElement,
-  type Range as VirtualRange,
-} from "@tanstack/react-virtual";
+import { useVirtualizer, defaultRangeExtractor, elementScroll, measureElement as measureVirtualElement, type Range as VirtualRange } from "@tanstack/react-virtual";
 import { LOCAL_PREFIX } from "../../queries/chatState";
 import { m } from "../../paraglide/messages.js";
 import { autoDir } from "../../i18n";
 import { useLocale } from "../../locale";
-import {
-  fmtNumber,
-  type ChatMessage,
-  type ChatPart,
-  type ChatSession,
-  type Project,
-  type PromptAnswer,
-  type SkillInfo,
-} from "../../api";
+import { fmtNumber, type ChatMessage, type ChatPart, type ChatSession, type SkillInfo } from "../../api";
+import type { RespondReq } from "../../api.gen";
 import { forkPositions } from "../../transcriptTree";
 import {
   groupResponseMessages,
@@ -206,8 +192,6 @@ export const Transcript = memo(({
   skills,
   delegates,
   onOpenDelegate,
-  project,
-  session,
   focusedMessageId,
   focusedPartId,
   focusNonce,
@@ -216,6 +200,7 @@ export const Transcript = memo(({
   highlightName,
   assistantLabel,
   onLeaveFeed,
+  checkinFrom,
 }: {
   messages: ChatMessage[];
   scrollRef: React.RefObject<HTMLDivElement | null>;
@@ -233,7 +218,7 @@ export const Transcript = memo(({
   runExperimentName?: (runId: string) => string;
   onOpenExperiment?: OpenTranscriptTarget;
   experimentName?: (experimentId: string) => string;
-  onRespond?: (answer: PromptAnswer) => Promise<boolean>;
+  onRespond?: (answer: RespondReq) => Promise<boolean>;
   onOpenPlan?: (plan: string, promptId: string, intent: TabOpenIntent) => void;
   onOpenSubagent?: OpenSubagent;
   recoveringTurnId?: string | null;
@@ -242,8 +227,6 @@ export const Transcript = memo(({
   skills?: SkillInfo[];
   delegates: DelegateRow[];
   onOpenDelegate?: (sessionId: string) => void;
-  project?: Project;
-  session?: ChatSession;
   focusedMessageId?: string | null;
   focusedPartId?: string;
   focusNonce?: number;
@@ -252,6 +235,7 @@ export const Transcript = memo(({
   highlightName: string;
   assistantLabel: string;
   onLeaveFeed: (forward: boolean) => void;
+  checkinFrom?: string | null;
 }) => {
   const { transcriptRowSizes, transcriptDisclosures: disclosures } = useWorkspace();
   useLocale();
@@ -264,13 +248,30 @@ export const Transcript = memo(({
   const replies = useMemo(() => questionReplies(messages), [messages]);
   const activePermissionId = firstPendingPermission(messages)?.id ?? null;
   const responseGroups = useRef<ChatMessage[][]>([]);
-  const visibleMessages = useMemo(
+  const { visibleMessages, rowIds, checkinTimes } = useMemo(
     () => {
       responseGroups.current = groupResponseMessages(messages, responseGroups.current);
-      return responseGroups.current.filter((group) =>
+      const visible = responseGroups.current.filter((group) =>
         group.some((message) => messageHasVisibleContent(message, activePermissionId)));
+      const times = new Map<string, number>();
+      const promptIds = new Map<string, string>();
+      const rows = visible.filter((group, index) => {
+        const prompt = group[0];
+        const isCheckin = Boolean(checkinFrom) && prompt.role === "user"
+          && prompt.parts.some((part) => part.orx?.kind === "task" && part.orx.from === checkinFrom);
+        const reply = index + 1 < visible.length && visible[index + 1][0].role === "assistant" ? visible[index + 1][0] : undefined;
+        if (!isCheckin || !reply || !startsTurn(reply)) return true;
+        times.set(reply.id, prompt.createdAt);
+        promptIds.set(reply.id, prompt.id);
+        return false;
+      });
+      return {
+        visibleMessages: rows,
+        rowIds: rows.map((group) => promptIds.get(group[0].id) ?? group[0].id),
+        checkinTimes: times,
+      };
     },
-    [messages, activePermissionId],
+    [messages, activePermissionId, checkinFrom],
   );
   const delegatesByRow = useMemo(() => {
     const rows = new Map<number, DelegateRow[]>();
@@ -284,13 +285,6 @@ export const Transcript = memo(({
     }
     return rows;
   }, [visibleMessages, delegates]);
-  const proposalsByRow = useMemo(() => new Map(visibleMessages.flatMap((group, row) => {
-    const proposals = group.flatMap((message) => message.parts.flatMap((part) => {
-      const proposal = part.type === "tool" ? toolActivity(part).projectProposal : undefined;
-      return proposal ? [{ id: part.id, proposal }] : [];
-    }));
-    return proposals.length ? [[row, proposals] as const] : [];
-  })), [visibleMessages]);
   const positions = useMemo(() => {
     const bearers = visibleMessages.filter(
       (group) => group[0].role === "user" && !group[0].id.startsWith(LOCAL_PREFIX),
@@ -302,9 +296,10 @@ export const Transcript = memo(({
   const [focusedRow, setFocusedRow] = useState<string | null>(null);
   const [jumping, setJumping] = useState(false);
   const feedRef = useRef<HTMLDivElement>(null);
-  const rowIndexes = useMemo(() => new Map(visibleMessages.flatMap((group, index) => group.map((message) => [message.id, index] as const))), [visibleMessages]);
+  const rowIndexes = useMemo(() => new Map(visibleMessages.flatMap((group, index) =>
+    [rowIds[index], ...group.map((message) => message.id)].map((id) => [id, index] as const))), [visibleMessages, rowIds]);
   const targetIndex = focusedRowId ? rowIndexes.get(focusedRowId) : undefined;
-  const getItemKey = useCallback((index: number) => visibleMessages[index][0].id, [visibleMessages]);
+  const getItemKey = useCallback((index: number) => rowIds[index], [rowIds]);
   const rangeExtractor = useCallback((range: VirtualRange) => {
     const indexes = new Set(defaultRangeExtractor(range));
     for (const id of [...selectedRows, ...(focusedRow ? [focusedRow] : [])]) {
@@ -337,11 +332,11 @@ export const Transcript = memo(({
     estimates.current.set(group, size);
     return size;
   }, [visibleMessages, scrollRef]);
-  const [initialMeasurementsCache] = useState(() => visibleMessages.flatMap((group, index) => {
-    const remembered = transcriptRowSizes.get(group[0].id);
+  const [initialMeasurementsCache] = useState(() => rowIds.flatMap((rowId, index) => {
+    const remembered = transcriptRowSizes.get(rowId);
     if (!remembered || remembered.width !== scrollRef.current?.offsetWidth) return [];
     const { size } = remembered;
-    return [{ key: group[0].id, index, start: 0, end: size, size, lane: 0 }];
+    return [{ key: rowId, index, start: 0, end: size, size, lane: 0 }];
   }));
   const measuredWidths = useRef(new Map<string, number>());
   const transcriptColumn = scrollRef.current?.querySelector(".chat-thread-inner");
@@ -364,7 +359,7 @@ export const Transcript = memo(({
     initialRect: { width: scrollRef.current?.clientWidth ?? 0, height: scrollRef.current?.clientHeight ?? 0 },
     initialOffset: () => {
       const remembered = new Map(initialMeasurementsCache.map((item) => [item.key, item.size]));
-      const estimated = visibleMessages.reduce((total, group, index) => total + (remembered.get(group[0].id) ?? estimateSize(index)), 0);
+      const estimated = rowIds.reduce((total, rowId, index) => total + (remembered.get(rowId) ?? estimateSize(index)), 0);
       return Math.max(0, estimated - (scrollRef.current?.clientHeight ?? 0));
     },
     anchorTo: stickToBottom.current ? "end" : "start",
@@ -504,6 +499,7 @@ export const Transcript = memo(({
   const headingPrefix = useId();
   let latestTurnRow = visibleMessages.length - 1;
   while (latestTurnRow > 0 && !visibleMessages[latestTurnRow].some(startsTurn)) latestTurnRow--;
+  const latestCheckinId = [...checkinTimes.keys()].pop();
   return (
     <>
       <span className="sr-only" role="status" aria-live="polite">
@@ -527,21 +523,23 @@ export const Transcript = memo(({
           }
           const step = event.ctrlKey ? 0 : event.key === "PageDown" ? 1 : event.key === "PageUp" ? -1 : 0;
           const article = target.closest<HTMLElement>("[role=article]");
-          const next = step && article ? visibleMessages[Number(article.dataset.index) + step] : undefined;
+          const nextIndex = Number(article?.dataset.index) + step;
+          const next = step && article && nextIndex >= 0 && nextIndex < rowIds.length ? rowIds[nextIndex] : undefined;
           if (!next) return;
           event.preventDefault();
-          setFocusedRow(next[0].id);
+          setFocusedRow(next);
         }}
       >
       {virtualItems.map((item) => {
         const group = visibleMessages[item.index];
         const m = group[group.length - 1];
-        const rowId = group[0].id;
+        const rowId = rowIds[item.index];
         const headingId = `${headingPrefix}${rowId}`;
         let expansionState = disclosures.get(rowId);
         if (!expansionState) { expansionState = new Map(); disclosures.set(rowId, expansionState); }
-        const isTarget = group.some((message) => message.id === focusedRowId);
-        const answerText = isTarget && searchQuery ? splitResponseParts(group, false).answer.map((part) => part.text ?? "").join("\n").toLowerCase() : "";
+        const isTarget = rowId === focusedRowId || group.some((message) => message.id === focusedRowId);
+        const checkinAt = checkinTimes.get(group[0].id);
+        const answerText = isTarget && searchQuery && checkinAt === undefined ?splitResponseParts(group, false).answer.map((part) => part.text ?? "").join("\n").toLowerCase() : "";
         const revealWork = isTarget && (jumping || handledFocusNonce !== focusNonce) && ((focusedPartId && splitResponseParts(group, false).work.some((turn) => findPartById(turn.parts, focusedPartId)))
           || searchQuery && !searchQuery.toLowerCase().split(/\s+/u).every((term) => answerText.includes(term)));
 
@@ -583,6 +581,8 @@ export const Transcript = memo(({
             expansionState={expansionState}
             revealNonce={revealWork ? focusNonce : undefined}
             revealPartId={focusedPartId}
+            checkinAt={checkinAt}
+            latestCheckin={group[0].id === latestCheckinId}
             responseMessages={group}
             replies={replies}
             forkCount={positions.get(m.id)?.count}
@@ -616,13 +616,6 @@ export const Transcript = memo(({
             <div className="mt-3 flex flex-col gap-2">
               {delegatesByRow.get(item.index)?.map(({ session, status }) => (
                 <DelegateCard key={session.id} session={session} status={status} onOpen={onOpenDelegate} />
-              ))}
-            </div>
-          )}
-          {proposalsByRow.has(item.index) && (
-            <div className="mt-3 flex flex-col gap-2">
-              {proposalsByRow.get(item.index)?.map(({ id, proposal }) => (
-                <ProjectProposalCard key={id} id={id} proposal={proposal} proposedAt={visibleMessages[item.index][0].createdAt} project={project} session={session} />
               ))}
             </div>
           )}

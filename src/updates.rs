@@ -25,7 +25,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{anyhow, Result};
+use account::updates::{
+    current_build_id, current_version, desktop_release_available, fetch_changes, fetch_latest,
+    is_outdated, release_is_compatible, valid_desktop_tag, Changes, LatestRelease, APP_NAME,
+    REPO_URL,
+};
+use system::error::{anyhow, Result};
+use system::settings::ReleaseChannel;
 
 #[cfg(target_os = "linux")]
 pub mod linux_app;
@@ -33,311 +39,7 @@ pub mod macos_app;
 #[cfg(windows)]
 pub(crate) mod windows;
 
-pub const REPO_URL: &str = "https://github.com/alphaXiv/OpenResearch";
-
-pub const APP_NAME: &str = "openresearch-cli";
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ReleaseChannel {
-    Stable,
-    Canary,
-}
-
-pub fn current_release_channel() -> ReleaseChannel {
-    if option_env!("ORX_DESKTOP_CANARY_TAG").is_some() {
-        ReleaseChannel::Canary
-    } else {
-        ReleaseChannel::Stable
-    }
-}
-
-pub(crate) fn current_build_id() -> &'static str {
-    option_env!("ORX_DESKTOP_CANARY_TAG").unwrap_or(env!("CARGO_PKG_VERSION"))
-}
-
-pub(crate) fn build_is_newer(
-    ours: (&Version, &str),
-    version: &str,
-    build_id: Option<&str>,
-) -> bool {
-    let (our_version, our_build) = ours;
-    let canary = |id: &str| id.strip_prefix("canary-").and_then(canary_id);
-    match (canary(our_build), build_id.and_then(canary)) {
-        (Some(ours), Some(theirs)) => ours > theirs,
-        _ => Version::parse(version).is_ok_and(|theirs| is_outdated(&theirs, our_version)),
-    }
-}
-
-fn desktop_release_available(
-    current: &Version,
-    latest: &Version,
-    running: Option<&str>,
-    tag: &str,
-) -> bool {
-    match (running, tag.strip_prefix("canary-")) {
-        (Some(current_tag), Some(latest_id)) => {
-            let current_id = current_tag.strip_prefix("canary-").unwrap_or_default();
-            canary_id(latest_id) > canary_id(current_id)
-        }
-        (Some(_), None) => true,
-        (None, Some(latest_id)) => canary_id(latest_id).is_some(),
-        (None, None) => is_outdated(current, latest),
-    }
-}
-
-fn canary_id(id: &str) -> Option<(u32, u64)> {
-    let (date, sequence) = id.split_once('.')?;
-    if date.len() != 8 || !date.bytes().all(|byte| byte.is_ascii_digit()) {
-        return None;
-    }
-    if sequence.starts_with('0') {
-        return None;
-    }
-    Some((date.parse().ok()?, sequence.parse().ok()?))
-}
-
-fn valid_desktop_tag(channel: ReleaseChannel, tag: &str) -> bool {
-    match channel {
-        ReleaseChannel::Stable => tag
-            .strip_prefix('v')
-            .is_some_and(|version| Version::parse(version).is_ok()),
-        ReleaseChannel::Canary => tag.strip_prefix("canary-").and_then(canary_id).is_some(),
-    }
-}
-
 const CHECK_TTL: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// Sent on requests to GitHub — some CDNs reject the default (empty) UA.
-const UA: &str = concat!("openresearch-cli/", env!("CARGO_PKG_VERSION"));
-
-pub fn desktop_app_download_url() -> String {
-    let asset = match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", _) => "OpenResearch.dmg",
-        ("windows", _) => "OpenResearch-Setup.exe",
-        ("linux", "x86_64") => "OpenResearch-x86_64.AppImage",
-        ("linux", "aarch64") => "OpenResearch-aarch64.AppImage",
-        _ => return format!("{REPO_URL}/releases/latest"),
-    };
-    format!("{REPO_URL}/releases/latest/download/{asset}")
-}
-
-pub fn current_version() -> Version {
-    Version::parse(env!("CARGO_PKG_VERSION")).expect("CARGO_PKG_VERSION is valid semver")
-}
-
-fn http() -> &'static reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT.get_or_init(|| crate::net::remote_client().build().expect("http client"))
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Changes {
-    pub features: u32,
-    pub fixes: u32,
-    pub other: u32,
-}
-
-impl Changes {
-    fn since(self, base: Changes) -> Option<Changes> {
-        Some(Changes {
-            features: self.features.checked_sub(base.features)?,
-            fixes: self.fixes.checked_sub(base.fixes)?,
-            other: self.other.checked_sub(base.other)?,
-        })
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct LatestRelease {
-    pub version: Version,
-    pub tag: String,
-    pub compatible: bool,
-    #[cfg(windows)]
-    pub(crate) canary_asset: Option<ReleaseAsset>,
-}
-
-#[derive(Debug, Deserialize)]
-pub struct SingleAssetManifest {
-    pub version: String,
-    pub tag: String,
-    pub asset: String,
-    pub sha256: String,
-    #[serde(default)]
-    pub ancestors: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct CanaryManifest {
-    version: String,
-    tag: String,
-    commit: String,
-    ancestors: Vec<String>,
-    assets: HashMap<String, ReleaseAsset>,
-    #[serde(default)]
-    changes: Option<Changes>,
-    #[serde(default)]
-    notes: Option<ManifestNotes>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct ReleaseAsset {
-    pub(crate) asset: String,
-    pub(crate) sha256: String,
-}
-
-async fn fetch_canary_manifest(timeout: Duration) -> Result<Option<CanaryManifest>> {
-    let response = http()
-        .get(format!(
-            "{REPO_URL}/releases/download/canary/desktop-canary-v2.json"
-        ))
-        .header("user-agent", UA)
-        .timeout(timeout)
-        .send()
-        .await?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    let manifest: CanaryManifest = response.error_for_status()?.json().await?;
-    if !valid_desktop_tag(ReleaseChannel::Canary, &manifest.tag) {
-        return Err(anyhow!(
-            "The app update belongs to a different release channel."
-        ));
-    }
-    if manifest.ancestors.first() != Some(&manifest.commit)
-        || manifest
-            .ancestors
-            .iter()
-            .any(|sha| sha.len() != 40 || !sha.bytes().all(|byte| byte.is_ascii_hexdigit()))
-    {
-        return Err(anyhow!("The canary update has invalid source ancestry."));
-    }
-    Ok(Some(manifest))
-}
-
-#[derive(Deserialize)]
-struct DistManifest {
-    announcement_tag: String,
-    #[serde(default)]
-    releases: Vec<ManifestRelease>,
-    #[serde(default)]
-    orx_changes: Option<Changes>,
-}
-
-#[derive(Deserialize)]
-struct ManifestRelease {
-    app_name: String,
-    app_version: String,
-}
-
-fn parse_manifest(body: &str) -> Result<LatestRelease> {
-    let manifest: DistManifest = serde_json::from_str(body)?;
-    let release = manifest
-        .releases
-        .iter()
-        .find(|r| r.app_name == APP_NAME)
-        .ok_or_else(|| anyhow!("Release manifest has no entry for {}", APP_NAME))?;
-    let version = Version::parse(&release.app_version)
-        .map_err(|e| anyhow!("Could not parse version {:?}: {}", release.app_version, e))?;
-    Ok(LatestRelease {
-        version,
-        tag: manifest.announcement_tag,
-        compatible: true,
-        #[cfg(windows)]
-        canary_asset: None,
-    })
-}
-
-pub async fn fetch_latest(timeout: Duration) -> Result<LatestRelease> {
-    let url = format!("{}/releases/latest/download/dist-manifest.json", REPO_URL);
-    let res = http()
-        .get(&url)
-        .header("user-agent", UA)
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|e| {
-            anyhow!(
-                "Could not fetch the release manifest from {}: {}",
-                REPO_URL,
-                e
-            )
-        })?;
-    let status = res.status();
-    if !status.is_success() {
-        let reason = status.canonical_reason().unwrap_or("");
-        return Err(anyhow!(
-            "Release manifest request failed ({} {})",
-            status.as_u16(),
-            reason
-        ));
-    }
-    let body = res.text().await?;
-    parse_manifest(&body)
-}
-
-pub async fn fetch_release_asset(tag: &str, asset: &str, timeout: Duration) -> Result<Vec<u8>> {
-    let url = release_asset_url(tag, asset);
-    let res = http()
-        .get(&url)
-        .header("user-agent", UA)
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|e| anyhow!("Could not download {}: {}", url, e))?;
-    let status = res.status();
-    if !status.is_success() {
-        let reason = status.canonical_reason().unwrap_or("");
-        return Err(anyhow!(
-            "Download of {} failed ({} {})",
-            url,
-            status.as_u16(),
-            reason
-        ));
-    }
-    Ok(res.bytes().await?.to_vec())
-}
-
-fn release_asset_url(tag: &str, asset: &str) -> String {
-    let release = if tag.starts_with("canary-") {
-        "canary"
-    } else {
-        tag
-    };
-    format!("{REPO_URL}/releases/download/{release}/{asset}")
-}
-
-pub(crate) fn canary_cli_url(tag: &str, target: &str) -> String {
-    release_asset_url(tag, &format!("{tag}--OpenResearch-cli-{target}.tar.gz"))
-}
-
-pub(crate) async fn published_sha256(url: &str) -> Result<Option<String>> {
-    let url = format!("{url}.sha256");
-    let unreachable = |error: reqwest::Error| {
-        anyhow!("Can't check {url} from this computer: {error}. Check this computer's internet connection, then try again.")
-    };
-    let response = http()
-        .get(&url)
-        .header("user-agent", UA)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .map_err(unreachable)?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    let body = response
-        .error_for_status()
-        .map_err(unreachable)?
-        .text()
-        .await
-        .map_err(unreachable)?;
-    let digest = body.split_whitespace().next().unwrap_or_default();
-    if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(anyhow!("{url} doesn't hold a SHA-256 digest."));
-    }
-    Ok(Some(digest.to_ascii_lowercase()))
-}
 
 #[derive(Debug, Deserialize)]
 pub struct Receipt {
@@ -351,17 +53,16 @@ pub struct Receipt {
 pub fn receipt_path() -> PathBuf {
     // Through `shell_env`, like `config::config_dir()`: in macOS app mode the
     // user's real XDG_CONFIG_HOME lives only in this process.
-    let base = crate::config::env_path("XDG_CONFIG_HOME").unwrap_or_else(|| {
+    let base = system::config::env_path("XDG_CONFIG_HOME").unwrap_or_else(|| {
         #[cfg(windows)]
-        if let Some(local) = crate::config::env_path("LOCALAPPDATA") {
+        if let Some(local) = system::config::env_path("LOCALAPPDATA") {
             return local;
         }
-        crate::config::home_dir()
+        system::config::home_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join(".config")
     });
-    base.join(APP_NAME)
-        .join(format!("{}-receipt.json", APP_NAME))
+    base.join(APP_NAME).join(format!("{APP_NAME}-receipt.json"))
 }
 
 pub fn load_receipt() -> Result<Option<Receipt>> {
@@ -454,7 +155,7 @@ fn appimage_file(
     appimage: Option<&std::ffi::OsStr>,
 ) -> Option<PathBuf> {
     let appimage = appimage?;
-    crate::paths::in_appimage_mount(exe, appdir).then(|| PathBuf::from(appimage))
+    system::paths::in_appimage_mount(exe, appdir).then(|| PathBuf::from(appimage))
 }
 
 #[cfg(all(desktop_app, target_os = "linux"))]
@@ -491,7 +192,7 @@ pub fn detect_channel(exe: &Path) -> Result<InstallChannel> {
     }
     if let Some(receipt) = load_receipt()? {
         let prefix = PathBuf::from(&receipt.install_prefix);
-        let prefix = crate::paths::canonicalize(&prefix).unwrap_or(prefix);
+        let prefix = system::paths::canonicalize(&prefix).unwrap_or(prefix);
         #[cfg(windows)]
         if let Some(dir) = portable_outside_prefix(exe, &prefix) {
             return Ok(InstallChannel::Portable(dir));
@@ -605,8 +306,8 @@ pub fn record_receipt_version(version: &str) -> Result<()> {
 }
 
 fn current_exe() -> Result<PathBuf> {
-    crate::paths::canonicalize(std::env::current_exe()?)
-        .map_err(|e| anyhow!("Could not resolve the running executable: {}", e))
+    system::paths::canonicalize(std::env::current_exe()?)
+        .map_err(|e| anyhow!("Could not resolve the running executable: {e}"))
 }
 
 pub fn current_channel() -> Result<&'static InstallChannel> {
@@ -622,7 +323,7 @@ pub fn auto_update_eligible() -> bool {
     !opted_out()
         && crate::config::auto_update_enabled()
         && current_channel()
-            .map(|channel| channel.self_updates())
+            .map(InstallChannel::self_updates)
             .unwrap_or(false)
 }
 
@@ -643,7 +344,6 @@ fn probe_writable(dir: &Path) -> std::io::Result<()> {
 
 pub(crate) enum Outcome {
     Done,
-    Contended,
     Deferred,
 }
 
@@ -804,70 +504,6 @@ fn cache_checked_release(cache: &mut CheckCache, latest: &LatestRelease, identit
     }
 }
 
-#[derive(Debug, Serialize)]
-pub struct BuildNotes {
-    pub base: String,
-    pub commits: Vec<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ManifestNotes {
-    base: String,
-    commits: Vec<ManifestCommit>,
-}
-
-#[derive(Debug, Deserialize)]
-struct ManifestCommit {
-    sha: String,
-    title: String,
-}
-
-pub async fn fetch_build_notes() -> Result<Option<BuildNotes>> {
-    let Some(head) = option_env!("ORX_DESKTOP_CANARY_SHA") else {
-        return Ok(None);
-    };
-    let Some(notes) = fetch_canary_manifest(Duration::from_secs(15))
-        .await?
-        .and_then(|manifest| manifest.notes)
-    else {
-        return Ok(None);
-    };
-    let Some(start) = notes.commits.iter().position(|commit| commit.sha == head) else {
-        return Ok(None);
-    };
-    Ok(Some(BuildNotes {
-        base: notes.base,
-        commits: notes
-            .commits
-            .into_iter()
-            .skip(start)
-            .map(|commit| commit.title)
-            .collect(),
-    }))
-}
-
-async fn fetch_changes(tag: &str, timeout: Duration) -> Result<Option<Changes>> {
-    if tag.starts_with("canary-") {
-        return Ok(fetch_canary_manifest(timeout)
-            .await?
-            .filter(|manifest| manifest.tag == tag)
-            .and_then(|manifest| manifest.changes));
-    }
-    let res = http()
-        .get(format!(
-            "{REPO_URL}/releases/download/{tag}/dist-manifest.json"
-        ))
-        .header("user-agent", UA)
-        .timeout(timeout)
-        .send()
-        .await?;
-    if res.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    let manifest: DistManifest = res.error_for_status()?.json().await?;
-    Ok(manifest.orx_changes)
-}
-
 fn current_changes(cache: &CheckCache) -> Option<Changes> {
     match option_env!("ORX_DESKTOP_CANARY_CHANGES") {
         Some(json) => serde_json::from_str(json).ok(),
@@ -882,7 +518,7 @@ pub async fn refresh_changes() {
     if opted_out() {
         return;
     }
-    let channel = crate::telemetry::update_channel();
+    let channel = account::updates::update_channel();
     let Some(cache) = read_cache() else {
         return;
     };
@@ -916,7 +552,7 @@ pub async fn refresh_changes() {
 }
 
 pub(crate) fn record_checked_release(latest: &LatestRelease) {
-    record_checked_release_for(latest, crate::telemetry::update_channel());
+    record_checked_release_for(latest, account::updates::update_channel());
 }
 
 fn record_checked_release_for(latest: &LatestRelease, channel: ReleaseChannel) {
@@ -934,7 +570,7 @@ fn record_checked_release_for(latest: &LatestRelease, channel: ReleaseChannel) {
 }
 
 fn cache_path() -> PathBuf {
-    cache_path_for(crate::telemetry::update_channel())
+    cache_path_for(account::updates::update_channel())
 }
 
 fn cache_path_for(release_channel: ReleaseChannel) -> PathBuf {
@@ -955,7 +591,7 @@ fn cache_path_for(release_channel: ReleaseChannel) -> PathBuf {
     } else {
         ""
     };
-    crate::config::config_dir().join(format!("update-check-{channel}{suffix}.json"))
+    system::config::config_dir().join(format!("update-check-{channel}{suffix}.json"))
 }
 
 fn now_unix() -> u64 {
@@ -966,7 +602,7 @@ fn now_unix() -> u64 {
 }
 
 fn legacy_cache_path() -> PathBuf {
-    crate::config::config_dir().join("update-check.json")
+    system::config::config_dir().join("update-check.json")
 }
 
 fn read_cache() -> Option<CheckCache> {
@@ -995,10 +631,6 @@ pub fn record_attempt(succeeded: bool) {
 /// touching `failures`. Recording this as a *success* would reset the counter
 /// the real updater is about to increment — and losing that race is most likely
 /// precisely when the holder is slow because it is failing.
-pub fn record_contended() {
-    mutate_cache(|cache| cache.attempted_at = now_unix());
-}
-
 pub fn record_installed(version: &str, tag: &str) {
     mutate_cache(|cache| {
         cache.checked_at = now_unix();
@@ -1015,18 +647,13 @@ pub fn updater_lock_path() -> PathBuf {
     let channel = current_channel()
         .map(InstallChannel::as_str)
         .unwrap_or("unknown");
-    crate::config::config_dir().join(format!("update-{channel}.lock"))
+    system::config::config_dir().join(format!("update-{channel}.lock"))
 }
 
+static UPDATER: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub fn updater_running() -> bool {
-    std::fs::File::open(updater_lock_path()).is_ok_and(|file| match file.try_lock() {
-        Ok(()) => {
-            drop(crate::file_lock::FileLock::new(file));
-            false
-        }
-        Err(std::fs::TryLockError::WouldBlock) => true,
-        Err(std::fs::TryLockError::Error(_)) => false,
-    })
+    UPDATER.try_lock().is_err()
 }
 
 pub fn failure_count() -> u32 {
@@ -1035,6 +662,7 @@ pub fn failure_count() -> u32 {
 
 pub fn record_deferred(version: &str, tag: &str) {
     mutate_cache(|cache| {
+        cache.attempted_at = now_unix();
         cache.checked_at = now_unix();
         cache.latest = version.to_string();
         cache.latest_tag = tag.to_string();
@@ -1056,7 +684,7 @@ pub(crate) fn staged_release(stage: &Path, current: &Version) -> Option<(Version
         stage,
         &read_cache().unwrap_or_default(),
         current,
-        crate::telemetry::update_channel(),
+        account::updates::update_channel(),
     )
 }
 
@@ -1125,6 +753,9 @@ fn attempt_due(cache: Option<&CheckCache>) -> bool {
 }
 
 fn spawn_background_update() {
+    let Ok(in_flight) = UPDATER.try_lock() else {
+        return;
+    };
     let Ok(mut cmd) = updater_command() else {
         return;
     };
@@ -1132,13 +763,14 @@ fn spawn_background_update() {
         .stderr(std::process::Stdio::null());
     if let Ok(mut child) = cmd.spawn() {
         tokio::spawn(async move {
+            let _in_flight = in_flight;
             let _ = child.wait().await;
         });
     }
 }
 
 fn updater_command() -> Result<tokio::process::Command> {
-    let mut cmd = crate::process::tokio_command(crate::paths::spawnable_exe()?);
+    let mut cmd = system::process::tokio_command(system::paths::spawnable_exe()?);
     cmd.args(["update", "--background"])
         .stdin(std::process::Stdio::null());
     // Own process group, so a Ctrl-C — or an agent killing the group it spawned
@@ -1154,7 +786,7 @@ fn updater_command() -> Result<tokio::process::Command> {
 }
 
 fn mutate_cache(f: impl FnOnce(&mut CheckCache)) {
-    mutate_cache_for(crate::telemetry::update_channel(), f);
+    mutate_cache_for(account::updates::update_channel(), f);
 }
 
 fn mutate_cache_for(channel: ReleaseChannel, f: impl FnOnce(&mut CheckCache)) {
@@ -1177,7 +809,7 @@ fn mutate_cache_at(path: &Path, legacy: &Path, f: impl FnOnce(&mut CheckCache)) 
     if lock.lock().is_err() {
         return;
     }
-    let _lock = crate::file_lock::FileLock::new(lock);
+    let _lock = system::file_lock::FileLock::new(lock);
     let mut cache = read_cache_from(path, legacy).unwrap_or_default();
     f(&mut cache);
     let Ok(body) = serde_json::to_string(&cache) else {
@@ -1202,7 +834,7 @@ pub fn periodic_check_interval() -> Duration {
     });
     let minutes = if team {
         30
-    } else if crate::telemetry::update_channel() == ReleaseChannel::Canary {
+    } else if account::updates::update_channel() == ReleaseChannel::Canary {
         3 * 60
     } else {
         6 * 60
@@ -1210,12 +842,13 @@ pub fn periodic_check_interval() -> Duration {
     Duration::from_secs(minutes * 60)
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateStatus {
     pub current: String,
     pub latest: Option<String>,
     pub latest_tag: Option<String>,
+    #[schemars(extend("enum" = ["installer", "app-bundle", "appimage", "portable", "cargo", "homebrew", "nix", "unknown"]))]
     pub channel: &'static str,
     pub release_channel: ReleaseChannel,
     pub release_channels_available: bool,
@@ -1263,12 +896,12 @@ pub fn status() -> UpdateStatus {
         changes,
         waiting_for_stable: desktop
             && option_env!("ORX_DESKTOP_CANARY_TAG").is_some()
-            && crate::telemetry::update_channel() == ReleaseChannel::Stable
+            && account::updates::update_channel() == ReleaseChannel::Stable
             && !cache
                 .as_ref()
                 .is_some_and(|cache| compatible_with_current(cache, &cache.latest_tag)),
         waiting_for_canary: desktop
-            && crate::telemetry::update_channel() == ReleaseChannel::Canary
+            && account::updates::update_channel() == ReleaseChannel::Canary
             && cache.as_ref().is_some_and(|cache| {
                 cache.latest_tag.starts_with("canary-")
                     && Version::parse(&cache.latest).is_ok_and(|version| {
@@ -1313,7 +946,7 @@ pub fn status() -> UpdateStatus {
             }
         }),
         channel: channel.map(InstallChannel::as_str).unwrap_or("unknown"),
-        release_channel: crate::telemetry::update_channel(),
+        release_channel: account::updates::update_channel(),
         release_channels_available: desktop,
         self_updates: channel.map(InstallChannel::self_updates).unwrap_or(false),
         auto_update: !opted_out() && crate::config::auto_update_enabled(),
@@ -1337,11 +970,11 @@ pub async fn updated_exe_on_disk() -> bool {
             .flatten()
             .is_some_and(|start| file_identity(&appimage) != Some(start));
     }
-    let Ok(exe) = crate::paths::spawnable_exe() else {
+    let Ok(exe) = system::paths::spawnable_exe() else {
         return false;
     };
-    if current_channel().is_ok_and(|channel| channel.has_release_channels()) {
-        let Ok(out) = crate::process::tokio_command(exe)
+    if current_channel().is_ok_and(InstallChannel::has_release_channels) {
+        let Ok(out) = system::process::tokio_command(exe)
             .args(["--no-telemetry", "version", "--build-id"])
             .output()
             .await
@@ -1353,7 +986,7 @@ pub async fn updated_exe_on_disk() -> bool {
             && !on_disk.trim().is_empty()
             && on_disk.trim() != current_build_id();
     }
-    let Ok(out) = crate::process::tokio_command(exe)
+    let Ok(out) = system::process::tokio_command(exe)
         .arg("--version")
         .output()
         .await
@@ -1393,7 +1026,7 @@ pub fn deferred_update_due() -> bool {
     }) && !updater_running()
 }
 
-fn backend_lock_path() -> Option<PathBuf> {
+pub fn backend_lock_path() -> Option<PathBuf> {
     let target = match current_channel().ok()? {
         InstallChannel::AppBundle(root) | InstallChannel::AppImage(root) => root.clone(),
         _ => current_exe().ok()?,
@@ -1430,21 +1063,21 @@ fn open_lock(path: Option<PathBuf>) -> Option<std::fs::File> {
 }
 
 pub struct BackendLock {
-    _file: crate::file_lock::FileLock,
+    _file: system::file_lock::FileLock,
 }
 
 impl BackendLock {
-    pub fn acquire() -> Option<Self> {
-        let file = open_lock(backend_lock_path())?;
+    pub fn acquire(path: Option<PathBuf>) -> Option<Self> {
+        let file = open_lock(path)?;
         file.lock_shared().ok()?;
         Some(Self {
-            _file: crate::file_lock::FileLock::new(file),
+            _file: system::file_lock::FileLock::new(file),
         })
     }
 }
 
 pub struct InstallClaim {
-    _file: Option<crate::file_lock::FileLock>,
+    _file: Option<system::file_lock::FileLock>,
 }
 
 pub fn claim_install(target: &UpdateTarget) -> Option<InstallClaim> {
@@ -1453,10 +1086,125 @@ pub fn claim_install(target: &UpdateTarget) -> Option<InstallClaim> {
     };
     match file.try_lock() {
         Ok(()) => Some(InstallClaim {
-            _file: Some(crate::file_lock::FileLock::new(file)),
+            _file: Some(system::file_lock::FileLock::new(file)),
         }),
         Err(std::fs::TryLockError::WouldBlock) => None,
         Err(std::fs::TryLockError::Error(_)) => Some(InstallClaim { _file: None }),
+    }
+}
+
+pub(crate) fn swap_locked<T>(
+    target: &UpdateTarget,
+    step: impl FnOnce(bool) -> Result<T>,
+) -> Result<T> {
+    let path = updater_lock_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| anyhow!("Could not create {}: {e}", parent.display()))?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| anyhow!("Could not open {}: {e}", path.display()))?;
+    file.lock()
+        .map_err(|e| anyhow!("Could not lock {}: {e}", path.display()))?;
+    let _lock = system::file_lock::FileLock::new(file);
+
+    let claim = claim_install(target);
+    step(claim.is_none())
+}
+
+pub(crate) enum Settled {
+    Installed(Version),
+    Deferred(Version),
+    Superseded,
+}
+
+pub(crate) fn settle_stage(
+    target: &UpdateTarget,
+    staged: &Path,
+    scratch: Option<&Path>,
+    current: &Version,
+    install: impl FnOnce() -> Result<()>,
+) -> Result<Settled> {
+    let settled = swap_locked(target, |backend_running| {
+        if let Some(scratch) = scratch {
+            publish_stage(scratch, staged, current)?;
+        }
+
+        let Some((version, tag)) = staged_release(staged, current) else {
+            return Ok(Settled::Superseded);
+        };
+        if installed_at_least(current, &version, &tag) {
+            let _ = std::fs::remove_dir_all(staged);
+            return Ok(Settled::Superseded);
+        }
+        if backend_running {
+            record_deferred(&version.to_string(), &tag);
+            return Ok(Settled::Deferred(version));
+        }
+
+        install()?;
+        let _ = std::fs::remove_dir_all(staged);
+        record_installed(&version.to_string(), &tag);
+        Ok(Settled::Installed(version))
+    });
+    if let Some(scratch) = scratch {
+        let _ = std::fs::remove_dir_all(scratch);
+    }
+    settled
+}
+
+fn publish_stage(scratch: &Path, staged: &Path, current: &Version) -> Result<()> {
+    let Some((version, tag)) = staged_release(scratch, current) else {
+        return Ok(());
+    };
+    let held = staged_release(staged, current);
+    if held.is_some_and(|(held, held_tag)| !newer_release(&version, &tag, &held, &held_tag)) {
+        return Ok(());
+    }
+    let _ = std::fs::remove_dir_all(staged);
+    std::fs::rename(scratch, staged)
+        .map_err(|e| anyhow!("Could not stage the update at {}: {e}", staged.display()))
+}
+
+pub(crate) fn installed_at_least(current: &Version, version: &Version, tag: &str) -> bool {
+    let cache = read_cache().unwrap_or_default();
+    Version::parse(&cache.installed_version).is_ok_and(|installed| {
+        release_available(current, &installed, &cache.installed_tag)
+            && !newer_release(version, tag, &installed, &cache.installed_tag)
+    })
+}
+
+fn newer_release(version: &Version, tag: &str, than: &Version, than_tag: &str) -> bool {
+    let running = than_tag.starts_with("canary-").then_some(than_tag);
+    desktop_release_available(than, version, running, tag)
+}
+
+pub(crate) fn sweep_stale(dir: &Path, ours: impl Fn(&str) -> bool) {
+    const MIN_AGE: Duration = Duration::from_secs(60 * 60);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if !ours(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|m| m.elapsed().is_ok_and(|age| age >= MIN_AGE));
+        if !stale {
+            continue;
+        }
+        let path = entry.path();
+        let _ = if path.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
     }
 }
 
@@ -1473,17 +1221,17 @@ pub fn relaunch() -> std::io::Error {
     let args = relaunch_args(std::env::args_os().skip(1));
     #[cfg(all(desktop_app, target_os = "linux"))]
     if let Some(appimage) = running_appimage() {
-        let mut server = crate::process::command(appimage);
+        let mut server = system::process::command(appimage);
         // Or the new AppRun would save this image's GTK settings as the session's.
-        crate::local::shell_env::restore_host_gui_env(&mut server);
+        system::shell_env::restore_host_gui_env(&mut server);
         return crate::commands::up::exec(server.arg("server").args(args));
     }
     // Not the canonical helper: the launch path is what the installer swapped
     // under, and canonicalizing a replaced binary would pin the old inode.
-    let Ok(exe) = crate::paths::spawnable_exe() else {
+    let Ok(exe) = system::paths::spawnable_exe() else {
         return std::io::Error::other("could not resolve the running executable");
     };
-    crate::commands::up::exec(crate::process::command(exe).args(args))
+    crate::commands::up::exec(system::process::command(exe).args(args))
 }
 
 #[cfg(windows)]
@@ -1512,9 +1260,9 @@ pub async fn fetch_latest_for_channel(timeout: Duration) -> Result<Option<Latest
             .map(|m| (m.version, m.tag, m.ancestors)),
         #[cfg(windows)]
         Ok(channel) if channel.has_release_channels() => {
-            if crate::telemetry::update_channel() == ReleaseChannel::Canary {
+            if account::updates::update_channel() == ReleaseChannel::Canary {
                 windows::fetch_manifest(timeout).await?.map(|m| {
-                    canary_asset = Some(ReleaseAsset {
+                    canary_asset = Some(account::updates::ReleaseAsset {
                         asset: m.asset,
                         sha256: m.sha256,
                     });
@@ -1539,95 +1287,35 @@ pub async fn fetch_latest_for_channel(timeout: Duration) -> Result<Option<Latest
     }))
 }
 
-async fn release_is_compatible(tag: &str, ancestors: &[String], timeout: Duration) -> Result<bool> {
-    let running_canary = option_env!("ORX_DESKTOP_CANARY_TAG");
-    if !tag.starts_with("canary-") && running_canary.is_none() {
-        return Ok(true);
-    }
-    if tag.starts_with("canary-") {
-        if running_canary.is_some() {
-            return Ok(option_env!("ORX_DESKTOP_CANARY_SHA")
-                .is_some_and(|sha| ancestors.iter().any(|ancestor| ancestor == sha)));
-        }
-        let stable_tag = format!("v{}", current_version());
-        let url = format!("{REPO_URL}/releases/download/{stable_tag}/desktop-ancestry.json");
-        let response = http()
-            .get(url)
-            .header("user-agent", UA)
-            .timeout(timeout)
-            .send()
-            .await?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(false);
-        }
-        let stable_ancestors: Vec<String> = response.error_for_status()?.json().await?;
-        return Ok(canary_includes_stable(ancestors, &stable_ancestors));
-    }
-    let Some(sha) = option_env!("ORX_DESKTOP_CANARY_SHA") else {
-        return Ok(false);
-    };
-    let url = format!("{REPO_URL}/releases/download/{tag}/desktop-ancestry.json");
-    let response = http()
-        .get(url)
-        .header("user-agent", UA)
-        .timeout(timeout)
-        .send()
-        .await?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(false);
-    }
-    let ancestors: Vec<String> = response.error_for_status()?.json().await?;
-    Ok(ancestors.iter().any(|ancestor| ancestor == sha))
-}
-
-fn canary_includes_stable(canary_ancestors: &[String], stable_ancestors: &[String]) -> bool {
-    stable_ancestors
-        .first()
-        .is_some_and(|stable_commit| canary_ancestors.contains(stable_commit))
-}
-
-pub(crate) fn compatibility_wait_message(tag: &str) -> &'static str {
-    if tag.starts_with("canary-") {
-        "Canary will be available after it includes this build."
-    } else {
-        "Stable will be available after it includes this canary build."
-    }
-}
-
-async fn fetch_app_manifest<T: serde::de::DeserializeOwned>(
-    asset: &str,
-    timeout: Duration,
-) -> Result<Option<T>> {
-    let url = format!("{REPO_URL}/releases/latest/download/{asset}");
-    let res = http()
-        .get(&url)
-        .header("user-agent", UA)
-        .timeout(timeout)
-        .send()
-        .await
-        .map_err(|e| anyhow!("Could not fetch {asset}: {e}"))?;
-    if res.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok(None);
-    }
-    let status = res.status();
-    if !status.is_success() {
-        return Err(anyhow!(
-            "{asset} request failed ({} {})",
-            status.as_u16(),
-            status.canonical_reason().unwrap_or("")
-        ));
-    }
-    Ok(Some(serde_json::from_str(&res.text().await?)?))
-}
-
-pub async fn apply_now() -> Result<()> {
+pub async fn apply_now(wait_for_in_flight: bool) -> Result<()> {
     if opted_out() {
         return Err(anyhow!(
             "Updates are switched off for this install (ORX_NO_UPDATE_CHECK / \
              OPENRESEARCH_CLI_DISABLE_UPDATE)."
         ));
     }
-    let out = tokio::time::timeout(APPLY_NOW_TIMEOUT, updater_command()?.output())
+    let mut cmd = updater_command()?;
+    cmd.stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let run = async {
+        let in_flight = if wait_for_in_flight {
+            Some(UPDATER.lock().await)
+        } else {
+            UPDATER.try_lock().ok()
+        };
+        let child = cmd
+            .spawn()
+            .map_err(|e| anyhow!("Could not start the updater: {e}"))?;
+        let (done, out) = tokio::sync::oneshot::channel();
+        tokio::spawn(async move {
+            let _in_flight = in_flight;
+            let _ = done.send(child.wait_with_output().await);
+        });
+        out.await
+            .map_err(|_| anyhow!("The updater's output was lost."))?
+            .map_err(|e| anyhow!("Could not wait for the updater: {e}"))
+    };
+    let out = tokio::time::timeout(APPLY_NOW_TIMEOUT, run)
         .await
         .map_err(|_| {
             anyhow!(
@@ -1635,8 +1323,7 @@ pub async fn apply_now() -> Result<()> {
                  reopen Settings to see the result.",
                 APPLY_NOW_TIMEOUT.as_secs() / 60
             )
-        })?
-        .map_err(|e| anyhow!("Could not start the updater: {}", e))?;
+        })??;
     if !out.status.success() {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let detail = stderr.trim();
@@ -1659,14 +1346,14 @@ pub async fn periodic_update_pass() {
     if opted_out() {
         return;
     }
-    let selected = crate::telemetry::update_channel();
+    let selected = account::updates::update_channel();
     if let Ok(Some(latest)) = fetch_latest_for_channel(Duration::from_secs(10)).await {
-        if selected != crate::telemetry::update_channel() {
+        if selected != account::updates::update_channel() {
             return;
         }
         record_checked_release_for(&latest, selected);
     }
-    if selected != crate::telemetry::update_channel() {
+    if selected != account::updates::update_channel() {
         return;
     }
     refresh_changes().await;
@@ -1721,23 +1408,8 @@ fn render(message: &str, ansi: bool) -> String {
     format!("\n{styled}\n\n")
 }
 
-/// Version-precedence key: everything that orders two releases *except* build
-/// metadata. Per the SemVer spec build metadata is not part of precedence
-/// (`1.0.0+a` and `1.0.0+b` are the same release), but `semver::Version`'s `Ord`
-/// compares it anyway — so two builds of the same release would otherwise read
-/// as "outdated". Comparing this key instead avoids that false positive.
-/// `Prerelease`'s own `Ord` already encodes the spec rule that a release sorts
-/// above its pre-releases (empty pre-release is the greatest).
-fn precedence(v: &Version) -> (u64, u64, u64, &semver::Prerelease) {
-    (v.major, v.minor, v.patch, &v.pre)
-}
-
-pub(crate) fn is_outdated(current: &Version, latest: &Version) -> bool {
-    precedence(latest) > precedence(current)
-}
-
 pub(crate) fn release_available(current: &Version, latest: &Version, tag: &str) -> bool {
-    if current_channel().is_ok_and(|channel| channel.has_release_channels()) {
+    if current_channel().is_ok_and(InstallChannel::has_release_channels) {
         desktop_release_available(current, latest, option_env!("ORX_DESKTOP_CANARY_TAG"), tag)
     } else {
         is_outdated(current, latest)
@@ -1773,9 +1445,9 @@ fn stale_up_warning() -> Option<String> {
         .ok()
         .and_then(|data_dir| crate::commands::remote_host::served_version(&data_dir));
     let up_version = served
-        .or_else(|| std::env::var(crate::local::chat::UP_VERSION_ENV).ok())
+        .or_else(|| std::env::var(system::session::UP_VERSION_ENV).ok())
         .and_then(|version| Version::parse(&version).ok());
-    (matches!(crate::local::chat::trusted_up_port(), Ok(Some(_)))
+    (matches!(system::session::trusted_up_port(), Ok(Some(_)))
         && up_version.is_none_or(|version| is_outdated(&version, &current_version())))
     .then(|| {
         format!(
@@ -1804,7 +1476,7 @@ impl UpdateWarning {
         if opted_out() {
             return UpdateWarning { refresh: None };
         }
-        let in_chat = crate::local::chat::in_local_session();
+        let in_chat = system::session::in_local_session();
 
         let current = current_version();
         let cache = read_cache();
@@ -1824,7 +1496,7 @@ impl UpdateWarning {
                 warning_for(
                     &current,
                     latest,
-                    crate::invocation::orx(),
+                    system::invocation::orx(),
                     automatic,
                     cache
                         .as_ref()
@@ -1856,13 +1528,13 @@ impl UpdateWarning {
         }
 
         let prev_latest = cache.map(|c| (c.latest, c.latest_tag));
-        let selected = crate::telemetry::update_channel();
+        let selected = account::updates::update_channel();
         let handle = tokio::spawn(async move {
             let latest = fetch_latest_for_channel(Duration::from_secs(3))
                 .await
                 .ok()
                 .flatten();
-            if selected != crate::telemetry::update_channel() {
+            if selected != account::updates::update_channel() {
                 return;
             }
             if let Some(latest) = latest {
