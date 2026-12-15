@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "Data sources",
   "chat_panel_delegated_a_task_to_a_new_agent": "Created chat",
   "chat_panel_delete": "Delete",
+  "chat_delete_forever": "Delete Forever",
   "chat_panel_demo_hint_body": "Run the proposed learning-rate comparison and inspect its loss curves.",
   "chat_panel_demo_run_hint_after": "to monitor it.",
   "chat_panel_demo_run_hint_before": "The experiment is now running. Tap",

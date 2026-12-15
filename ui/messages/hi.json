@@ -76,6 +76,7 @@
   "chat_panel_data_sources": "डेटा स्रोत",
   "chat_panel_delegated_a_task_to_a_new_agent": "चैट बनाई गई",
   "chat_panel_delete": "हटाएं",
+  "chat_delete_forever": "हमेशा के लिए हटाएँ",
   "chat_panel_demo_hint_body": "यह प्रॉम्प्ट आपकी मशीन पर एक छोटा 200-स्टेप ट्रेनिंग परीक्षण चलाता है। शुरू करने के लिए एंटर दबाएं।",
   "chat_panel_demo_run_hint_after": "इस पर नज़र रखने के लिए।",
   "chat_panel_demo_run_hint_before": "प्रयोग अब चल रहा है। टैप करें",

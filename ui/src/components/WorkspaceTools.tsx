@@ -393,7 +393,7 @@ function SideChatMenu({ title, container, open, onOpenChange, onRename, onDelete
             <Menu.Popup aria-label={title} finalFocus={() => !acted.current} className="option-menu min-w-36 max-h-(--available-height) overflow-y-auto rounded-md border border-border bg-background p-1 shadow-menu outline-none">
               <Menu.Item nativeButton render={item} onClick={act(onRename)}>{m.chat_panel_rename()}</Menu.Item>
               <Menu.Separator className="my-1 border-t border-border" />
-              <Menu.Item nativeButton render={<MenuItem size="compact" danger className="data-highlighted:bg-surface" />} onClick={act(onDelete)}>{m.chat_panel_delete()}</Menu.Item>
+              <Menu.Item nativeButton render={<MenuItem size="compact" danger className="data-highlighted:bg-surface" />} onClick={act(onDelete)}>{m.chat_delete_forever()}</Menu.Item>
             </Menu.Popup>
           </Menu.Positioner>
         </Menu.Portal>
