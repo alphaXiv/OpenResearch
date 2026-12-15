@@ -542,9 +542,10 @@ diesel::table! {
 }
 
 diesel::table! {
-    usage_limits (harness, profile) {
+    usage_limits (harness, profile, model) {
         harness -> Text,
         profile -> Text,
+        model -> Text,
         reset_at -> BigInt,
         since -> BigInt,
     }

@@ -375,8 +375,7 @@ export const Message = memo(({
   const localErrors = responses.filter((turn) => turn.id.startsWith(`${LOCAL_PREFIX}senderr-`));
   const sent = responses.filter((turn) => !turn.id.startsWith(`${LOCAL_PREFIX}senderr-`));
   const responseTurns = sent.map(splitResponseTurn);
-  let latestResponse = sent.length - 1;
-  while (latestResponse > 0 && !startsTurn(sent[latestResponse])) latestResponse--;
+  const latestResponse = latestTurnIndex(sent);
   const turns = responseTurns.map((turn) => turn.message);
   const response = splitResponseParts(turns, predictTextTail, replies);
   const asking = response.answer.some((part) => part.type === "prompt" && !part.prompt?.resolved);
@@ -453,6 +452,12 @@ export const Message = memo(({
 });
 
 const TURN_MARKER_TOOLS = new Set(["provider_switch", "compacted"]);
+
+export function latestTurnIndex(messages: ChatMessage[]) {
+  let index = messages.length - 1;
+  while (index > 0 && !startsTurn(messages[index])) index--;
+  return index;
+}
 
 export function startsTurn(message: ChatMessage) {
   if (message.id.startsWith(LOCAL_PREFIX)) return false;

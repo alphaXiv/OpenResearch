@@ -70,6 +70,7 @@ impl TurnGuard {
         host: &Arc<Turns>,
         session_id: &str,
         reservation: TurnState,
+        allow_queued: bool,
     ) -> Option<Self> {
         if host.deleting_sessions.lock().unwrap().contains(session_id) {
             return None;
@@ -77,11 +78,12 @@ impl TurnGuard {
         let mut turns = host.slots.lock().await;
         if host.deleting_sessions.lock().unwrap().contains(session_id)
             || turns.contains_key(session_id)
-            || host
-                .observer()
-                .queued_sessions()
-                .iter()
-                .any(|queued| queued == session_id)
+            || !allow_queued
+                && host
+                    .observer()
+                    .queued_sessions()
+                    .iter()
+                    .any(|queued| queued == session_id)
             || (matches!(reservation, TurnState::Reserved { .. })
                 && host.stopped.lock().unwrap().contains(session_id))
         {

@@ -1723,7 +1723,6 @@
   "chat_session_limit_reached": "已达到会话使用限额",
   "chat_try_again": "再试一次",
   "chat_limit_title": "{agent} 的用量已用完",
-  "chat_limit_back_title": "{agent} 已恢复可用",
   "chat_limit_continues": "{time} 重置。届时此对话将继续。",
   "chat_limit_waits": "{time} 重置。此对话会等你操作。",
   "chat_limit_new_chat": "{time} 重置。届时将发送消息。",

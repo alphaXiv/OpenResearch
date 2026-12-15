@@ -445,6 +445,8 @@ pub(super) async fn detected_harnesses(state: &AppState, q: &HarnessQuery) -> Va
             enqueue_claude_catalog(state.clone(), cached_at, catalog);
         }
         emit_auth_announcement(state, announce);
+        agents::usage::PLANS.accounts_changed();
+        state.events.emit(UiEvent::UsageChanged {});
         return payload;
     }
     let mut cache = state.harnesses.lock().await;

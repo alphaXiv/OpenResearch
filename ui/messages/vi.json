@@ -1723,7 +1723,6 @@
   "chat_session_limit_reached": "Đã đạt đến giới hạn phiên",
   "chat_try_again": "Thử lại",
   "chat_limit_title": "{agent} đã hết lượt dùng",
-  "chat_limit_back_title": "{agent} đã có lượt dùng trở lại",
   "chat_limit_continues": "Đặt lại {time}. Khi đó cuộc trò chuyện này sẽ tiếp tục.",
   "chat_limit_waits": "Đặt lại {time}. Cuộc trò chuyện này sẽ chờ bạn.",
   "chat_limit_new_chat": "Đặt lại {time}. Khi đó tin nhắn sẽ được gửi.",

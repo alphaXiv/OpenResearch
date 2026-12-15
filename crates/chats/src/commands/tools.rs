@@ -1476,7 +1476,8 @@ async fn swarm_swap_model(
         harness: route.harness.clone(),
         profile: route.profile.clone(),
     };
-    let (swarm, member) = crate::swarm::check_director_swap(&caller.id, member_name, &target)?;
+    let (swarm, member) =
+        crate::swarm::check_director_swap(&caller.id, member_name, &target, &route.model)?;
     let agent = store::StoredAgentSelection {
         profile: route.profile.clone(),
         harness: route.harness.clone(),

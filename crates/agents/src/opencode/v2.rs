@@ -564,7 +564,7 @@ impl Turn<'_> {
             if let (true, Some(message)) = (delivered, &failure) {
                 ctx.sink.native_retry_exhausted();
                 if let Some(wait) = failure_retry_after {
-                    ctx.sink.usage_reset_at(system::now_ms() + wait);
+                    ctx.sink.usage_resets().model = Some(system::now_ms().saturating_add(wait));
                 }
                 ctx.sink.fail("opencode_terminal", message.clone());
                 return Err(anyhow!("OpenCode V2: {message}"));
@@ -855,7 +855,7 @@ async fn merge_projection(
                 let message = error_text(error);
                 ctx.sink.native_retry_exhausted();
                 if let Some(wait) = error_retry_after_ms(error) {
-                    ctx.sink.usage_reset_at(system::now_ms() + wait);
+                    ctx.sink.usage_resets().model = Some(system::now_ms().saturating_add(wait));
                 }
                 ctx.sink.fail("opencode_terminal", message.clone());
                 return Err(anyhow!("OpenCode V2: {message}"));

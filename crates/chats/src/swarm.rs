@@ -1592,9 +1592,14 @@ fn provider_name(harness_id: &str) -> String {
         .unwrap_or_else(|| harness_id.to_string())
 }
 
-fn usage_reset(store: &Store, provider: &SwarmProvider, now: i64) -> Result<Option<i64>> {
+fn usage_reset(
+    store: &Store,
+    provider: &SwarmProvider,
+    model: Option<&str>,
+    now: i64,
+) -> Result<Option<i64>> {
     Ok(store
-        .usage_limit(&provider.harness, provider.profile.as_deref())?
+        .usage_limit(&provider.harness, provider.profile.as_deref(), model)?
         .map(|limit| limit.reset_at)
         .filter(|&reset_at| reset_at > now))
 }
@@ -1639,7 +1644,7 @@ pub fn member_failure(
     let latest = &turns[0];
     let message = latest.error_message.clone().unwrap_or_default();
     let cause = agents::failure_cause(latest.error_kind.as_deref().unwrap_or_default(), &message);
-    let resets_at = usage_reset(store, &provider_of(member), now)?;
+    let resets_at = usage_reset(store, &provider_of(member), Some(&member.model), now)?;
     let streak_at = if failed(1) {
         turns[1].created_at
     } else if cause == Some(FailureCause::UsageLimit) && resets_at.is_some() {
@@ -1664,7 +1669,7 @@ fn failure_reason(member: &StoredSwarmMember, failure: &MemberFailure) -> String
     let agent = provider_name(&member.harness);
     match failure.cause {
         Some(FailureCause::SignIn) => format!("its {agent} sign-in failed"),
-        Some(FailureCause::UsageLimit) => format!("{agent} is out of usage"),
+        Some(FailureCause::UsageLimit) => format!("{} is out of usage on {agent}", member.model),
         Some(FailureCause::Credits) => format!("its {agent} account is out of credits"),
         Some(FailureCause::ModelUnavailable) => {
             format!("its model `{}` isn't available", member.model)
@@ -1749,7 +1754,7 @@ fn post_provider_back_notices(store: &Store, swarm: &StoredSwarm, now: i64) -> R
             post.created_at > left_at
                 && post.meta.as_ref().and_then(|meta| meta.provider.as_ref()) == Some(&provider)
         });
-        if told || usage_reset(store, &provider, now)?.is_some() {
+        if told || usage_reset(store, &provider, None, now)?.is_some() {
             continue;
         }
         let reset = resets_at.is_some_and(|reset_at| reset_at <= now);
@@ -2053,6 +2058,7 @@ pub fn check_director_swap(
     caller_session_id: &str,
     member_name: &str,
     target: &SwarmProvider,
+    model: &str,
 ) -> Result<(StoredSwarm, StoredSwarmMember)> {
     let store = Store::open()?;
     let swarm = store
@@ -2102,9 +2108,9 @@ pub fn check_director_swap(
             names.join(", ")
         );
     }
-    if let Some(reset_at) = usage_reset(&store, target, now)? {
+    if let Some(reset_at) = usage_reset(&store, target, Some(model), now)? {
         bail!(
-            "{} is out of usage for another {} min. Pick another provider.",
+            "{model} on {} is out of usage for another {} min. Pick another model or provider.",
             provider_name(&target.harness),
             minutes_until(reset_at, now)
         );
@@ -2112,7 +2118,12 @@ pub fn check_director_swap(
     if let Some(peer) = members.iter().find(|peer| {
         peer.id != member.id
             && provider_of(peer) == *target
-            && member_failure(&store, peer, now).ok().flatten().is_some()
+            && member_failure(&store, peer, now)
+                .ok()
+                .flatten()
+                .is_some_and(|failure| {
+                    peer.model == model || failure.cause != Some(FailureCause::UsageLimit)
+                })
     }) {
         bail!(
             "{} is failing @{} too. Pick another provider.",

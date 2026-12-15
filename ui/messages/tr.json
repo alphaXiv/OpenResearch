@@ -1754,7 +1754,6 @@
   "chat_session_limit_reached": "Oturum sınırına ulaşıldı",
   "chat_try_again": "Tekrar dene",
   "chat_limit_title": "{agent} kullanım sınırına ulaştı",
-  "chat_limit_back_title": "{agent} yeniden kullanılabilir",
   "chat_limit_continues": "{time} sıfırlanır. Bu sohbet o zaman devam eder.",
   "chat_limit_waits": "{time} sıfırlanır. Bu sohbet sizi bekler.",
   "chat_limit_new_chat": "{time} sıfırlanır. Mesajlar o zaman gönderilir.",

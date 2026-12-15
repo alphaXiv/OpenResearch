@@ -40,6 +40,14 @@ pub struct TurnOverrides {
 }
 
 impl TurnOverrides {
+    pub fn selected_model<'a>(&'a self, session: &'a StoredChatSession) -> Option<&'a str> {
+        if self.clear_model {
+            None
+        } else {
+            self.model.as_deref().or(session.model.as_deref())
+        }
+    }
+
     pub fn apply_explicit(&mut self, next: &Self) {
         if next.clear_model {
             self.model = None;
@@ -84,7 +92,7 @@ pub struct TurnCtx {
     pub orx_retry_started: Option<Instant>,
     pub orx_retry_count: u32,
     pub terminal_error: Option<(String, String)>,
-    pub usage_reset_at: Option<i64>,
+    pub usage_resets: agents::api::UsageResets,
     pub session_id: String,
     pub harness: String,
     pub native_session_id: Option<String>,
@@ -139,6 +147,7 @@ pub struct CtxCheckpoint {
     pub retry_exhausted: bool,
     pub orx_retry_count: u32,
     pub terminal_error: Option<(String, String)>,
+    pub usage_resets: agents::api::UsageResets,
     pub native_session_id: Option<String>,
     pub native_message_id: Option<String>,
     pub context_usage: Option<ContextUsage>,
@@ -177,7 +186,7 @@ pub fn turn_ctx_from_stored(
         orx_retry_started: None,
         orx_retry_count: 0,
         terminal_error: None,
-        usage_reset_at: None,
+        usage_resets: Default::default(),
         session_id: session.id.clone(),
         harness: session.harness.clone(),
         native_session_id: session.native_session_id.clone(),
@@ -384,10 +393,6 @@ impl TurnCtx {
         })
     }
 
-    pub fn mark_usage_reset_at(&mut self, reset_at: i64) {
-        self.usage_reset_at = Some(reset_at);
-    }
-
     pub fn schedule_orx_retry(&mut self, explicit: Option<Duration>) -> Option<(u32, Duration)> {
         let started = *self.orx_retry_started.get_or_insert_with(Instant::now);
         let retry_number = self.orx_retry_count + 1;
@@ -525,7 +530,7 @@ impl TurnCtx {
                 "harness": self.harness,
                 "profile": self.profile,
             });
-            if let Some(reset_at) = self.usage_reset_at {
+            if let Some(reset_at) = self.usage_resets.account.max(self.usage_resets.model) {
                 input["resetAt"] = json!(reset_at);
             }
             state.input = Some(input);
@@ -909,6 +914,7 @@ impl TurnCtx {
             retry_exhausted: self.retry_exhausted,
             orx_retry_count: self.orx_retry_count,
             terminal_error: self.terminal_error.clone(),
+            usage_resets: self.usage_resets.clone(),
             native_session_id: self.native_session_id.clone(),
             native_message_id: self.native_message_id.clone(),
             context_usage: self.context_usage.clone(),
@@ -941,6 +947,7 @@ impl TurnCtx {
         self.retry_exhausted = ctx.retry_exhausted;
         self.orx_retry_count = ctx.orx_retry_count;
         self.terminal_error = ctx.terminal_error;
+        self.usage_resets = ctx.usage_resets;
         self.native_session_id = ctx.native_session_id.or(self.native_session_id.take());
         self.native_message_id = ctx.native_message_id;
         self.context_usage = ctx.context_usage.or(self.context_usage.take());

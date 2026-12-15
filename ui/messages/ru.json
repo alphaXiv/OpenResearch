@@ -1723,7 +1723,6 @@
   "chat_session_limit_reached": "Достигнут лимит сессии",
   "chat_try_again": "Попробовать снова",
   "chat_limit_title": "У {agent} закончился лимит",
-  "chat_limit_back_title": "У {agent} снова есть лимит",
   "chat_limit_continues": "Сброс {time}. Тогда этот чат продолжится.",
   "chat_limit_waits": "Сброс {time}. Этот чат будет ждать вас.",
   "chat_limit_new_chat": "Сброс {time}. Тогда сообщения отправятся.",

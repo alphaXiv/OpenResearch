@@ -11,8 +11,8 @@ use tokio::sync::{mpsc, oneshot, Mutex, Notify};
 
 use crate::api::{BackgroundTasks, HeldReply, OrxTools, SessionEvents, SteerMessage};
 use crate::claude::{
-    check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
-    write_mcp_config, write_settings, FullAccess, CLAUDE_ENTRYPOINT,
+    chat_settings, check_full_access, claude_permission_mode, full_access, uses_permission_bridge,
+    write_mcp_config, FullAccess, CLAUDE_ENTRYPOINT,
 };
 use crate::lifecycle::{IdlePolicy, REAPER_INTERVAL};
 use crate::native_store::NativeStore;
@@ -939,10 +939,10 @@ async fn spawn_client(
     }
 
     let mut config = spec.config.clone();
-    let settings = write_settings(
-        &spec.repo,
+    let settings = chat_settings(
         spec.config.permission_mode == Some(PermissionMode::Plan),
         &spec.tools,
+        spec.config.profile.is_some(),
     )?;
     cmd.arg("--settings").arg(settings);
     let gate = if uses_permission_bridge(spec.config.permission_mode) {

@@ -19,6 +19,11 @@ pub struct UsageLimit {
         select_expression_type = diesel::expression::SqlLiteral<Nullable<Text>>,
     )]
     pub profile: Option<String>,
+    #[diesel(
+        select_expression = diesel::dsl::sql::<Nullable<Text>>("NULLIF(model, '')"),
+        select_expression_type = diesel::expression::SqlLiteral<Nullable<Text>>,
+    )]
+    pub model: Option<String>,
     pub reset_at: i64,
     #[serde(skip)]
     pub since: i64,
@@ -29,32 +34,40 @@ impl Store {
         &self,
         harness: &str,
         profile: Option<&str>,
+        model: Option<&str>,
         reset_at: i64,
         since: i64,
-    ) -> Result<()> {
-        diesel::insert_into(usage_limits::table)
+    ) -> Result<UsageLimit> {
+        Ok(diesel::insert_into(usage_limits::table)
             .values((
                 usage_limits::harness.eq(harness),
                 usage_limits::profile.eq(profile.unwrap_or_default()),
+                usage_limits::model.eq(model.unwrap_or_default()),
                 usage_limits::reset_at.eq(reset_at),
                 usage_limits::since.eq(since),
             ))
-            .on_conflict((usage_limits::harness, usage_limits::profile))
+            .on_conflict((
+                usage_limits::harness,
+                usage_limits::profile,
+                usage_limits::model,
+            ))
             .do_update()
             .set(usage_limits::reset_at.eq(reset_at))
-            .execute(&mut *self.conn())?;
-        Ok(())
+            .returning(UsageLimit::as_returning())
+            .get_result(&mut *self.conn())?)
     }
 
     pub fn clear_usage_limit(
         &self,
         harness: &str,
         profile: Option<&str>,
+        model: Option<&str>,
         reset_at: Option<i64>,
     ) -> Result<Option<UsageLimit>> {
         let mut limit = diesel::delete(usage_limits::table)
             .filter(usage_limits::harness.eq(harness))
             .filter(usage_limits::profile.eq(profile.unwrap_or_default()))
+            .filter(usage_limits::model.eq(model.unwrap_or_default()))
             .into_boxed();
         if let Some(reset_at) = reset_at {
             limit = limit.filter(usage_limits::reset_at.eq(reset_at));
@@ -67,14 +80,22 @@ impl Store {
 
     pub fn usage_limits(&self) -> Result<Vec<UsageLimit>> {
         Ok(usage_limits::table
-            .order(usage_limits::reset_at)
+            .order(usage_limits::reset_at.desc())
             .select(UsageLimit::as_select())
             .load(&mut *self.conn())?)
     }
 
-    pub fn usage_limit(&self, harness: &str, profile: Option<&str>) -> Result<Option<UsageLimit>> {
+    pub fn usage_limit(
+        &self,
+        harness: &str,
+        profile: Option<&str>,
+        model: Option<&str>,
+    ) -> Result<Option<UsageLimit>> {
         Ok(usage_limits::table
-            .find((harness, profile.unwrap_or_default()))
+            .filter(usage_limits::harness.eq(harness))
+            .filter(usage_limits::profile.eq(profile.unwrap_or_default()))
+            .filter(usage_limits::model.eq_any(["", model.unwrap_or_default()]))
+            .order(usage_limits::reset_at.desc())
             .select(UsageLimit::as_select())
             .first(&mut *self.conn())
             .optional()?)

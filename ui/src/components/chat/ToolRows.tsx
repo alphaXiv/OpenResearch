@@ -164,6 +164,7 @@ const FAILURE_LABEL: Record<FailureCause, (agent?: string) => string> = {
 const FIX_LABEL: Partial<Record<FailureCause, () => string>> = {
   sign_in: () => m.harness_setup_login(),
   model_unavailable: () => m.model_picker_choose_model(),
+  usage_limit: () => m.model_picker_choose_model(),
   context_full: () => m.usage_compact(),
 };
 
@@ -220,7 +221,9 @@ export function TurnStatusRow({
   const agent = input && failure?.agent(input);
   const errorMessage = cleanToolError(part.state?.error || "");
   const errorHeadline = errorMessage.split("\n", 1)[0].trim();
-  const label = cause ? FAILURE_LABEL[cause](agent && (agent.profile?.name ?? harnessDisplayName(agent)))
+  const modelError = input?.errorKind === "claude_model_limit" || input?.errorKind === "claude_model_credits";
+  const label = modelError && errorHeadline ? errorHeadline
+    : cause ? FAILURE_LABEL[cause](agent && (agent.profile?.name ?? harnessDisplayName(agent)))
     : errorHeadline || m.chat_turn_incomplete();
   const Icon = cause === "network" ? WifiOff : cause === "overloaded" ? Hourglass : cause === "sign_in" ? LogIn : cause === "usage_limit" ? Gauge : TriangleAlert;
   const quiet = cause === "network" || cause === "overloaded";
