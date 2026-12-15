@@ -1,0 +1,306 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::forks::active_path;
+use crate::{delegation, ChatHost};
+use store::{Store, StoredChatSession};
+use system::error::{anyhow, Result};
+use turns::ctx::TurnOverrides;
+
+impl ChatHost {
+    pub async fn set_goal(
+        &self,
+        session_id: &str,
+        goal: Option<&str>,
+    ) -> Result<Option<StoredChatSession>> {
+        let store = Store::open()?;
+        store.set_chat_session_goal(session_id, goal)?;
+        Ok(self.emit_session(store.get_chat_session(session_id)?).await)
+    }
+
+    pub async fn set_plan_mode(
+        &self,
+        session_id: &str,
+        plan_mode: bool,
+    ) -> Result<Option<StoredChatSession>> {
+        let store = Store::open()?;
+        let Some(session) = store.get_chat_session(session_id)? else {
+            return Ok(None);
+        };
+        if !agents::supports_command_plan(&session.harness) {
+            return Err(anyhow!("this agent activates Plan through permissions"));
+        }
+        {
+            let mut changes = self.plan_changes.lock().unwrap();
+            let session = store
+                .get_chat_session(session_id)?
+                .ok_or_else(|| anyhow!("chat session not found"))?;
+            let revision = changes
+                .get(session_id)
+                .map_or(1, |(revision, _)| revision + 1);
+            let reset_pending = !plan_mode
+                && session.harness == "codex"
+                && (session.plan_mode || session.plan_reset_pending);
+            store.set_chat_session_plan_state(session_id, plan_mode, reset_pending)?;
+            changes.insert(session_id.to_string(), (revision, plan_mode));
+            if let Some(items) = self.queued.lock().unwrap().get_mut(session_id) {
+                for item in items {
+                    if item
+                        .overrides
+                        .plan_revision
+                        .is_some_and(|queued_revision| queued_revision < revision)
+                    {
+                        item.overrides.plan_mode = None;
+                        item.overrides.plan_revision = None;
+                    }
+                }
+            }
+        }
+        self.emit_queued(session_id);
+        Ok(self.emit_session(store.get_chat_session(session_id)?).await)
+    }
+
+    pub async fn sync_permission_mode(
+        &self,
+        session_id: &str,
+        harness: &str,
+        previous: agents::PermissionMode,
+        mode: agents::PermissionMode,
+    ) -> Result<()> {
+        use agents::{permission_id_for_mode, permission_mode_for, PermissionMode};
+        let updated = {
+            let store = Store::open()?;
+            let mut changes = self.permission_changes.lock().unwrap();
+            let Some(session) = store.get_chat_session(session_id)? else {
+                return Ok(());
+            };
+            let selected = session
+                .permission_mode
+                .as_deref()
+                .and_then(|id| permission_mode_for(&session.harness, id))
+                .unwrap_or(PermissionMode::Auto);
+            if session.harness != harness || selected != previous {
+                return Ok(());
+            }
+            let id = permission_id_for_mode(harness, mode).ok_or_else(|| {
+                anyhow!("{harness} reported a permission mode orx does not offer")
+            })?;
+            store.set_chat_session_permission_mode(session_id, &id)?;
+            let revision = changes
+                .get(session_id)
+                .map_or(1, |(revision, _)| revision + 1);
+            changes.insert(session_id.to_string(), (revision, id));
+            if let Some(gate) = self.turns.gate_tokens.lock().unwrap().get_mut(session_id) {
+                gate.plan_mode = mode == PermissionMode::Plan;
+                gate.bypass = mode == PermissionMode::Bypass;
+            }
+            store.get_chat_session(session_id)?
+        };
+        self.emit_session(updated).await;
+        Ok(())
+    }
+
+    pub async fn set_permission_mode(
+        &self,
+        session_id: &str,
+        permission_mode: &str,
+    ) -> Result<Option<StoredChatSession>> {
+        let store = Store::open()?;
+        let Some(session) = store.get_chat_session(session_id)? else {
+            return Ok(None);
+        };
+        if agents::permission_mode_for(&session.harness, permission_mode).is_none() {
+            return Err(anyhow!("invalid permission mode for the selected agent"));
+        }
+        {
+            let mut changes = self.permission_changes.lock().unwrap();
+            let revision = changes
+                .get(session_id)
+                .map_or(1, |(revision, _)| revision + 1);
+            store.set_chat_session_permission_mode(session_id, permission_mode)?;
+            changes.insert(
+                session_id.to_string(),
+                (revision, permission_mode.to_string()),
+            );
+        }
+        if let Some(gate) = self.turns.gate_tokens.lock().unwrap().get_mut(session_id) {
+            gate.bypass = permission_mode == "bypass";
+        }
+        Ok(self.emit_session(store.get_chat_session(session_id)?).await)
+    }
+
+    pub fn spawn_title_generation(
+        self: &Arc<Self>,
+        session_id: String,
+        harness_id: String,
+        first_message: String,
+        model: Option<String>,
+        profile: Option<String>,
+    ) {
+        let host = self.clone();
+        tokio::spawn(async move {
+            let Some(harness) = agents::chat_harness(&harness_id) else {
+                return;
+            };
+            let Some(title) = harness
+                .generate_name(
+                    &agents::title::title_prompt(&first_message),
+                    model.as_deref(),
+                    profile.as_deref(),
+                )
+                .await
+            else {
+                return;
+            };
+            let Ok(store) = Store::open() else { return };
+            if !matches!(
+                store.set_chat_session_title_if_placeholder(&session_id, &title),
+                Ok(true)
+            ) {
+                return;
+            }
+            let session = store.get_chat_session(&session_id).ok().flatten();
+            host.emit_session(session).await;
+        });
+    }
+
+    pub fn spawn_project_name_suggestion(self: &Arc<Self>, session_id: &str) {
+        let host = self.clone();
+        let session_id = session_id.to_string();
+        tokio::spawn(async move {
+            let Some((harness_id, model, profile, conversation)) = project_name_input(&session_id)
+            else {
+                return;
+            };
+            let Some(harness) = agents::chat_harness(&harness_id) else {
+                return;
+            };
+            let prompt = agents::title::project_name_prompt(&conversation);
+            let Some(name) = harness
+                .generate_name(&prompt, model.as_deref(), profile.as_deref())
+                .await
+            else {
+                return;
+            };
+            let Ok(store) = Store::open() else { return };
+            if let Err(error) = store.set_suggested_project_name(&session_id, &name) {
+                eprintln!("orx up: could not save the project name suggested for chat {session_id}: {error}");
+                return;
+            }
+            let session = store.get_chat_session(&session_id).ok().flatten();
+            host.emit_session(session).await;
+        });
+    }
+
+    pub async fn set_title(
+        &self,
+        session_id: &str,
+        title: &str,
+    ) -> Result<Option<StoredChatSession>> {
+        let store = Store::open()?;
+        store.set_chat_session_title(session_id, title, "user")?;
+        Ok(self.emit_session(store.get_chat_session(session_id)?).await)
+    }
+}
+
+pub fn stamp_turn_revisions(
+    overrides: &mut TurnOverrides,
+    session_id: &str,
+    plan_changes: &mut HashMap<String, (u64, bool)>,
+    permission_changes: &mut HashMap<String, (u64, String)>,
+) {
+    if overrides.plan_revision.is_none() {
+        if let Some(plan_mode) = overrides.plan_mode {
+            let revision = plan_changes
+                .get(session_id)
+                .map_or(1, |(revision, _)| revision + 1);
+            plan_changes.insert(session_id.to_string(), (revision, plan_mode));
+            overrides.plan_revision = Some(revision);
+        }
+    }
+    if overrides.permission_revision.is_none() {
+        if let Some(permission_mode) = overrides.permission_mode.as_ref() {
+            let revision = permission_changes
+                .get(session_id)
+                .map_or(1, |(revision, _)| revision + 1);
+            permission_changes.insert(session_id.to_string(), (revision, permission_mode.clone()));
+            overrides.permission_revision = Some(revision);
+        }
+    }
+}
+
+pub fn resolve_plan_change(
+    changes: &HashMap<String, (u64, bool)>,
+    session_id: &str,
+    requested: bool,
+    revision: Option<u64>,
+) -> (u64, bool) {
+    match (revision, changes.get(session_id).copied()) {
+        (Some(revision), Some((latest, mode))) if latest > revision => (latest, mode),
+        (Some(revision), _) => (revision, requested),
+        (None, latest) => {
+            let revision = latest.map_or(1, |(revision, _)| revision + 1);
+            (revision, requested)
+        }
+    }
+}
+
+pub fn resolve_permission_change(
+    changes: &HashMap<String, (u64, String)>,
+    session_id: &str,
+    requested: String,
+    revision: Option<u64>,
+) -> (u64, String) {
+    match (revision, changes.get(session_id)) {
+        (Some(revision), Some((latest, mode))) if *latest > revision => (*latest, mode.clone()),
+        (Some(revision), _) => (revision, requested),
+        (None, latest) => {
+            let revision = latest.map_or(1, |(revision, _)| revision + 1);
+            (revision, requested)
+        }
+    }
+}
+
+/// The agent and the first two turns of a chat in a new project that has no
+/// name yet, or `None` once the chat is past its second turn or its project is
+/// named.
+pub fn project_name_input(
+    session_id: &str,
+) -> Option<(String, Option<String>, Option<String>, String)> {
+    const MESSAGE_CAP: usize = 600;
+    let store = Store::open().ok()?;
+    let session = store.get_chat_session(session_id).ok().flatten()?;
+    if session.side_parent_session_id.is_some() {
+        return None;
+    }
+    let project = store
+        .get_local_project(&session.project_id)
+        .ok()
+        .flatten()?;
+    if !project.is_unnamed_scratch() || store.suggested_project_name(session_id).ok()?.is_some() {
+        return None;
+    }
+    let messages = store.list_chat_messages(session_id).ok()?;
+    let path = active_path(&messages, session.active_leaf_id.as_deref());
+    let turns = path.iter().filter(|message| message.role == "user").count();
+    if turns == 0 || turns > 2 {
+        return None;
+    }
+    let conversation: Vec<String> = path
+        .iter()
+        .filter(|message| matches!(message.role.as_str(), "user" | "assistant"))
+        .filter_map(|message| {
+            let text: String = delegation::message_text(message)
+                .chars()
+                .take(MESSAGE_CAP)
+                .collect();
+            (!text.is_empty()).then(|| format!("{}: {text}", message.role))
+        })
+        .collect();
+    Some((
+        session.harness,
+        session.model,
+        session.profile_id,
+        conversation.join("\n\n"),
+    ))
+}

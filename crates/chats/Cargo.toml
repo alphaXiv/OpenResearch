@@ -1,0 +1,33 @@
+[package]
+name = "chats"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+account = { path = "../account" }
+agents = { path = "../agents" }
+api = { path = "../api" }
+async-trait.workspace = true
+base64.workspace = true
+compute = { path = "../compute" }
+futures.workspace = true
+projects = { path = "../projects" }
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
+remote = { path = "../remote" }
+runs = { path = "../runs" }
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+store = { path = "../store" }
+system = { path = "../system" }
+tokio.workspace = true
+turns = { path = "../turns" }
+uuid.workspace = true

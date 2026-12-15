@@ -24,8 +24,8 @@ import {
   type Project,
   type UiState,
   AlphaXivNotConnectedError,
-  type OpenResearchAccount as OpenResearchAccountInfo,
 } from "../api";
+import type { CurrentUser } from "../api.gen";
 import type { AddedAgent } from "./AddAgentDialog";
 import { agentFor, agentOffers, pickerAgents, type PickerAgent } from "./pickerAgents";
 import { AgentList } from "./SettingsPage";
@@ -472,7 +472,7 @@ function GitInstallPrompt({
 }
 
 function AlphaXivAccountCard({ user, avatarUrl, connectOnly, disabled, onSignedIn }: {
-  user: OpenResearchAccountInfo["user"];
+  user: CurrentUser | null;
   avatarUrl: string | null;
   connectOnly: boolean;
   disabled: boolean;

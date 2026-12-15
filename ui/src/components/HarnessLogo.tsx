@@ -209,7 +209,7 @@ export const LOGOS: { slug: string; name: string }[] = [
 
 export const squashName = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-export function logoMark(pin: string | undefined): ((size: number) => ReactNode) | undefined {
+export function logoMark(pin: string | null | undefined): ((size: number) => ReactNode) | undefined {
   if (!pin) return undefined;
   const slug = (LOGOS.find((logo) => logo.slug === pin) ?? LOGOS.find((logo) => squashName(logo.slug) === squashName(pin) || squashName(logo.name) === squashName(pin)))?.slug;
   const agent = AGENT_LOGOS.find((entry) => entry.slug === slug);

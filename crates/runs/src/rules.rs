@@ -1,0 +1,750 @@
+use orx_signals::{MetricReport, MAX_RULE_REPORTS};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+const MAX_RULES: usize = 32;
+const MAX_NAME: usize = 64;
+const MAX_TEXT: usize = 280;
+const MAX_SECONDS: u64 = 30 * 24 * 3600;
+const KINDS: &str =
+    "nonFinite, compare, noImprovement, worseThanParent, noProgress, costAbove, projectedFinishPastLimit";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Does {
+    Stop,
+    Ask,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Better {
+    Lower,
+    Higher,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Op {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum When {
+    NonFinite {
+        signal: String,
+        reports: u64,
+    },
+    Compare {
+        signal: String,
+        op: Op,
+        value: f64,
+        reports: u64,
+    },
+    NoImprovement {
+        signal: String,
+        min: f64,
+        reports: u64,
+        better: Better,
+    },
+    WorseThanParent {
+        signal: String,
+        by: f64,
+        better: Better,
+        reports: u64,
+    },
+    NoProgress {
+        seconds: u64,
+    },
+    CostAbove {
+        usd: f64,
+    },
+    FinishPastLimit,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rule {
+    pub name: String,
+    pub text: String,
+    pub does: Does,
+    pub when: When,
+}
+
+impl Rule {
+    pub(crate) fn json(&self) -> Value {
+        let mut when = match &self.when {
+            When::NonFinite { signal, reports } => json!({
+                "kind": "nonFinite", "signal": signal, "reports": reports,
+            }),
+            When::Compare {
+                signal,
+                op,
+                value,
+                reports,
+            } => json!({
+                "kind": "compare",
+                "signal": signal,
+                "op": op_name(*op),
+                "value": value,
+                "reports": reports,
+            }),
+            When::NoImprovement {
+                signal,
+                min,
+                reports,
+                better,
+            } => json!({
+                "kind": "noImprovement",
+                "signal": signal, "min": min, "reports": reports, "better": better_name(*better),
+            }),
+            When::WorseThanParent {
+                signal,
+                by,
+                better,
+                reports,
+            } => json!({
+                "kind": "worseThanParent",
+                "signal": signal,
+                "by": by,
+                "better": better_name(*better),
+                "reports": reports,
+            }),
+            When::NoProgress { seconds } => json!({"kind": "noProgress", "seconds": seconds}),
+            When::CostAbove { usd } => json!({"kind": "costAbove", "usd": usd}),
+            When::FinishPastLimit => json!({"kind": "projectedFinishPastLimit"}),
+        };
+        if let Value::Object(when) = &mut when {
+            when.retain(|key, value| {
+                key != "reports"
+                    || value.as_u64() != Some(1)
+                    || matches!(self.when, When::NoImprovement { .. })
+            });
+        }
+        json!({
+            "name": self.name,
+            "does": match self.does { Does::Stop => "stop", Does::Ask => "ask" },
+            "text": self.text,
+            "when": when,
+        })
+    }
+
+    pub fn shown(&self) -> Value {
+        let mut shown = self.json();
+        shown.as_object_mut().map(|rule| rule.remove("when"));
+        shown
+    }
+}
+
+fn op_name(op: Op) -> &'static str {
+    match op {
+        Op::Lt => "lt",
+        Op::Le => "le",
+        Op::Gt => "gt",
+        Op::Ge => "ge",
+    }
+}
+
+fn better_name(better: Better) -> &'static str {
+    match better {
+        Better::Lower => "lower",
+        Better::Higher => "higher",
+    }
+}
+
+pub(crate) fn parse(value: &Value) -> Result<Vec<Rule>, String> {
+    let rules = value
+        .as_array()
+        .ok_or("\"rules\" must be a list of rules")?;
+    if rules.len() > MAX_RULES {
+        return Err(format!(
+            "\"rules\" has {} rules; a run takes at most {MAX_RULES}",
+            rules.len()
+        ));
+    }
+    let mut parsed: Vec<Rule> = Vec::new();
+    for (index, rule) in rules.iter().enumerate() {
+        let rule = parse_rule(rule).map_err(|why| match rule["name"].as_str() {
+            Some(name) => format!("rules[{index}] ({name}): {why}"),
+            None => format!("rules[{index}]: {why}"),
+        })?;
+        if parsed.iter().any(|seen| seen.name == rule.name) {
+            return Err(format!(
+                "rules[{index}]: another rule is already named \"{}\"",
+                rule.name
+            ));
+        }
+        parsed.push(rule);
+    }
+    Ok(parsed)
+}
+
+pub fn parse_rule(value: &Value) -> Result<Rule, String> {
+    let rule = value
+        .as_object()
+        .ok_or("give {\"name\", \"text\", \"does\", \"when\"}")?;
+    if let Some(key) = rule
+        .keys()
+        .find(|key| !["name", "text", "does", "when"].contains(&key.as_str()))
+    {
+        return Err(format!(
+            "\"{key}\" is not part of a rule; a rule takes name, text, does and when"
+        ));
+    }
+    let name = rule
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && name.chars().count() <= MAX_NAME)
+        .ok_or(format!(
+            "\"name\" must be text of 1 to {MAX_NAME} characters"
+        ))?;
+    let does = match rule.get("does").and_then(Value::as_str) {
+        Some("stop") => Does::Stop,
+        Some("ask") => Does::Ask,
+        _ => return Err("\"does\" must be \"stop\" or \"ask\"".into()),
+    };
+    let when = rule
+        .get("when")
+        .and_then(Value::as_object)
+        .ok_or("\"when\" must be an object with a \"kind\" field")?;
+    let when = parse_when(when)?;
+    let text = match rule.get("text") {
+        Some(Value::String(text))
+            if !text.trim().is_empty() && text.chars().count() <= MAX_TEXT =>
+        {
+            text.trim().to_owned()
+        }
+        _ => {
+            return Err(format!(
+                "\"text\" must say in 1 to {MAX_TEXT} characters what the rule checks"
+            ))
+        }
+    };
+    Ok(Rule {
+        name: name.to_owned(),
+        text,
+        does,
+        when,
+    })
+}
+
+fn parse_when(when: &Map<String, Value>) -> Result<When, String> {
+    let kind = when
+        .get("kind")
+        .ok_or("\"when\" needs a \"kind\" field")?
+        .as_str()
+        .ok_or("\"when.kind\" must be text")?;
+
+    let field = |name: &str| {
+        when.get(name)
+            .ok_or_else(|| format!("\"{kind}\" needs \"{name}\""))
+    };
+    let fields = |allowed: &[&str]| {
+        let unexpected = when
+            .keys()
+            .find(|key| key.as_str() != "kind" && !allowed.contains(&key.as_str()));
+        match unexpected {
+            Some(key) => Err(format!("\"{kind}\" has an unexpected field \"{key}\"")),
+            None => Ok(()),
+        }
+    };
+    let streak = || {
+        when.get("reports")
+            .map_or(Ok(1), |value| count(value, "reports"))
+    };
+    let signal = || {
+        field("signal")?
+            .as_str()
+            .filter(|name| orx_signals::identifier(name))
+            .map(str::to_owned)
+            .ok_or_else(|| format!("\"{kind}\" must name a signal the run reports"))
+    };
+    let finite = |name: &str| {
+        field(name)?
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| format!("\"{name}\" must be a finite number"))
+    };
+    let better = || match field("better")?.as_str() {
+        Some("lower") => Ok(Better::Lower),
+        Some("higher") => Ok(Better::Higher),
+        _ => Err("\"better\" must be \"lower\" or \"higher\"".to_owned()),
+    };
+    Ok(match kind {
+        "nonFinite" => {
+            fields(&["signal", "reports"])?;
+            When::NonFinite {
+                signal: signal()?,
+                reports: streak()?,
+            }
+        }
+        "compare" => {
+            fields(&["signal", "op", "value", "reports"])?;
+            When::Compare {
+                signal: signal()?,
+                op: match field("op")?.as_str() {
+                    Some("lt") => Op::Lt,
+                    Some("le") => Op::Le,
+                    Some("gt") => Op::Gt,
+                    Some("ge") => Op::Ge,
+                    _ => return Err("\"op\" must be \"lt\", \"le\", \"gt\" or \"ge\"".into()),
+                },
+                value: finite("value")?,
+                reports: streak()?,
+            }
+        }
+        "noImprovement" => {
+            fields(&["signal", "min", "reports", "better"])?;
+            When::NoImprovement {
+                signal: signal()?,
+                min: finite("min")?.max(0.0),
+                reports: count(field("reports")?, "reports")?,
+                better: better()?,
+            }
+        }
+        "worseThanParent" => {
+            fields(&["signal", "by", "better", "reports"])?;
+            When::WorseThanParent {
+                signal: signal()?,
+                by: finite("by")?.max(0.0),
+                better: better()?,
+                reports: streak()?,
+            }
+        }
+        "noProgress" => {
+            fields(&["seconds"])?;
+            When::NoProgress {
+                seconds: field("seconds")?
+                    .as_u64()
+                    .filter(|seconds| (1..=MAX_SECONDS).contains(seconds))
+                    .ok_or(format!(
+                        "\"seconds\" must be a whole number from 1 to {MAX_SECONDS}"
+                    ))?,
+            }
+        }
+        "costAbove" => {
+            fields(&["usd"])?;
+            let usd = finite("usd")?;
+            if usd <= 0.0 {
+                return Err("\"usd\" must be greater than zero".into());
+            }
+            When::CostAbove { usd }
+        }
+        "projectedFinishPastLimit" => {
+            fields(&[])?;
+            When::FinishPastLimit
+        }
+        other => return Err(format!("unknown condition \"{other}\". Use one of {KINDS}")),
+    })
+}
+
+fn count(value: &Value, name: &str) -> Result<u64, String> {
+    value
+        .as_u64()
+        .filter(|count| (1..=MAX_RULE_REPORTS).contains(count))
+        .ok_or(format!(
+            "\"{name}\" must be a whole number from 1 to {MAX_RULE_REPORTS}"
+        ))
+}
+
+pub(crate) fn stored(experiment: &str, raw: Option<&Value>) -> system::error::Result<Vec<Rule>> {
+    match raw.and_then(|settings| settings.get("rules")) {
+        None => Ok(Vec::new()),
+        Some(rules) => parse(rules).map_err(|why| {
+            system::error::anyhow!(
+                "Experiment {experiment}'s rules: {why}. Update orx before launching this rule, or set the experiment's rules again with `orx exp view set {experiment} --config PATH`."
+            )
+        }),
+    }
+}
+
+pub(crate) fn freeze(
+    experiment: &str,
+    settings: Option<&Value>,
+    has_time_limit: bool,
+) -> system::error::Result<Option<Value>> {
+    let rules = stored(experiment, settings)?;
+    if let Some(rule) = rules
+        .iter()
+        .find(|rule| !has_time_limit && rule.when == When::FinishPastLimit)
+    {
+        system::error::bail!(
+            "Rule \"{}\" requires a time limit and this run has none. Run on a backend with a time limit or remove the rule with `orx exp view set {experiment} --config PATH`.",
+            rule.name
+        );
+    }
+    Ok((!rules.is_empty())
+        .then(|| json!({"rules": rules.iter().map(Rule::json).collect::<Vec<_>>()})))
+}
+
+pub(crate) fn frozen(run: &str, config: Option<&Value>) -> system::error::Result<Vec<Rule>> {
+    let Some(config) = config else {
+        return Ok(Vec::new());
+    };
+    parse(&config["rules"]).map_err(|why| {
+        system::error::anyhow!("Run {run}'s rules: {why}. Update orx to check them.")
+    })
+}
+
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Count {
+    #[serde(default)]
+    after: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rev: Option<u64>,
+    #[serde(default)]
+    held: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    window: Vec<(Option<f64>, Option<f64>)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    best: Option<f64>,
+    #[serde(default)]
+    tripped: bool,
+    #[serde(flatten)]
+    extra: Map<String, Value>,
+}
+
+pub(crate) struct Facts<'a> {
+    pub snapshot: &'a orx_signals::Snapshot,
+    pub parent: Option<&'a orx_signals::Snapshot>,
+    pub body: &'a Value,
+    pub slices: usize,
+    pub started_at: i64,
+    pub now: i64,
+}
+
+pub(crate) struct Trip {
+    pub rule: Rule,
+    pub evidence: String,
+}
+
+pub(crate) struct Checked {
+    pub counts: Value,
+    pub trips: Vec<Trip>,
+}
+
+const SLICES_BEFORE_PROJECTING: usize = 4;
+const REVISIONS_BEFORE_PROJECTING: u64 = 2;
+
+pub(crate) fn check(rules: &[Rule], state: Option<&Value>, facts: &Facts) -> Option<Checked> {
+    let mut state = match state {
+        Some(state) => state.as_object()?.clone(),
+        None => Map::new(),
+    };
+    let mut kept = match state.remove("counts") {
+        Some(Value::Object(counts)) => counts,
+        Some(_) => return None,
+        None => Map::new(),
+    };
+    let basis = json!([facts.snapshot.generation, facts.snapshot.report_epoch]);
+    let reset = state.get("basis") != Some(&basis);
+    let mut trips = Vec::new();
+    let mut changed = reset;
+    for rule in rules {
+        // A count this orx cannot read is left as it is: acting on it could stop a run twice.
+        let was: Count = match kept.get(&rule.name).map(Count::deserialize) {
+            None => Count::default(),
+            Some(Ok(count)) => count,
+            Some(Err(_)) => continue,
+        };
+        if was.tripped {
+            continue;
+        }
+        let mut count = if reset {
+            Count {
+                extra: was.extra.clone(),
+                ..Count::default()
+            }
+        } else {
+            was.clone()
+        };
+        if let Some(evidence) = step(rule, &mut count, facts) {
+            count.tripped = true;
+            trips.push(Trip {
+                rule: rule.clone(),
+                evidence,
+            });
+        }
+        if count != was {
+            changed = true;
+            kept.insert(rule.name.clone(), json!(count));
+        }
+    }
+    changed.then(|| {
+        state.insert("basis".into(), basis);
+        state.insert("counts".into(), Value::Object(kept));
+        Checked {
+            counts: Value::Object(state),
+            trips,
+        }
+    })
+}
+
+fn step(rule: &Rule, count: &mut Count, facts: &Facts) -> Option<String> {
+    let body = facts.body;
+    let at = |x: f64| match body["x"]["name"].as_str() {
+        Some("step") => format!("step {}", super::monitor::number(x)),
+        _ => format!("{} in", super::monitor::short((x * 1000.0) as i64)),
+    };
+    let span = |count: &Count, last: Option<f64>| {
+        if count.held > 1 {
+            let streak = format!("on {} reports in a row", count.held);
+            return match count.since.zip(last) {
+                Some((first, last)) => {
+                    format!(
+                        "{streak}, {} to {}",
+                        at(first),
+                        at(last).trim_start_matches("step ")
+                    )
+                }
+                None => streak,
+            };
+        }
+        last.map_or_else(
+            || "on its latest report".into(),
+            |last| format!("at {}", at(last)),
+        )
+    };
+    let value = |value: f64| super::monitor::measure(value, &Value::Null);
+    match &rule.when {
+        When::NonFinite { signal, reports } => {
+            let (last, fresh) = fresh(facts, signal, count)?;
+            for report in fresh {
+                held(count, report.x, report.non_finite);
+            }
+            let word = facts.snapshot.latest[signal.as_str()]
+                .as_str()
+                .unwrap_or("not a finite number");
+            (count.held >= *reports).then(|| format!("{signal} was {word} {}", span(count, last.x)))
+        }
+        When::Compare {
+            signal,
+            op,
+            value: bound,
+            reports,
+        } => {
+            let (last, fresh) = fresh(facts, signal, count)?;
+            for report in fresh {
+                let holds = report.value.is_some_and(|y| match op {
+                    Op::Lt => y < *bound,
+                    Op::Le => y <= *bound,
+                    Op::Gt => y > *bound,
+                    Op::Ge => y >= *bound,
+                });
+                held(count, report.x, holds);
+            }
+            let word = match op {
+                Op::Lt => "below",
+                Op::Le => "at or below",
+                Op::Gt => "above",
+                Op::Ge => "at or above",
+            };
+            (count.held >= *reports).then(|| {
+                format!(
+                    "{signal} was {} ({word} {}) {}",
+                    last.value.map_or("not a number".into(), value),
+                    value(*bound),
+                    span(count, last.x)
+                )
+            })
+        }
+        When::WorseThanParent {
+            signal,
+            by,
+            better,
+            reports,
+        } => {
+            let theirs = facts
+                .parent
+                .filter(|parent| super::monitor::same_stage(facts.snapshot, parent, signal))
+                .and_then(|parent| parent.series.get(signal));
+            let (last, fresh) = fresh(facts, signal, count)?;
+            let mut seen = None;
+            for report in fresh {
+                let paired = report
+                    .x
+                    .zip(theirs)
+                    .and_then(|(x, theirs)| report.value.zip(super::monitor::parent_at(theirs, x)));
+                let Some((mine, parent)) = paired else {
+                    seen = None;
+                    continue;
+                };
+                let worse = match better {
+                    Better::Lower => mine - parent,
+                    Better::Higher => parent - mine,
+                };
+                held(count, report.x, worse > *by);
+                seen = Some((mine, parent, worse));
+            }
+            let (mine, parent, worse) = seen?;
+            (count.held >= *reports).then(|| {
+                format!(
+                    "{signal} was {} worse than the parent's at the same step ({} against {}) {}",
+                    value(worse),
+                    value(mine),
+                    value(parent),
+                    span(count, last.x)
+                )
+            })
+        }
+        When::NoImprovement {
+            signal,
+            min,
+            reports,
+            better,
+        } => {
+            let (last, fresh) = fresh(facts, signal, count)?;
+            let best = |values: &mut dyn Iterator<Item = f64>| match better {
+                Better::Lower => values.filter(|v| v.is_finite()).min_by(f64::total_cmp),
+                Better::Higher => values.filter(|v| v.is_finite()).max_by(f64::total_cmp),
+            };
+            for report in fresh {
+                count.window.push((report.x, report.value));
+                if count.window.len() as u64 > *reports {
+                    let (_, left) = count.window.remove(0);
+                    count.best = best(&mut count.best.into_iter().chain(left));
+                }
+            }
+            let before = count.best?;
+            if (count.window.len() as u64) < *reports {
+                return None;
+            }
+            let since = best(&mut count.window.iter().filter_map(|point| point.1));
+            let gained = since.map_or(0.0, |since| match better {
+                Better::Lower => before - since,
+                Better::Higher => since - before,
+            });
+            let range = count.window[0]
+                .0
+                .zip(last.x)
+                .map_or_else(String::new, |(first, last)| {
+                    format!(
+                        ", {} to {}",
+                        at(first),
+                        at(last).trim_start_matches("step ")
+                    )
+                });
+            (gained < *min).then(|| {
+                format!(
+                    "{signal} improved by {} over its last {reports} reports{range}, on its best of {} before them; the rule needs {}",
+                    value(gained.max(0.0)),
+                    value(before),
+                    value(*min)
+                )
+            })
+        }
+        When::NoProgress { seconds } => {
+            let progress = &body["progress"];
+            let last_at = progress["lastAt"].as_i64();
+            let silent = facts.now - last_at.unwrap_or(facts.started_at);
+            (silent >= *seconds as i64 * 1000).then(|| {
+                let from = match last_at.and(progress["done"].as_f64()) {
+                    Some(done) => format!("since {}", at(done)),
+                    _ => "since it started".into(),
+                };
+                format!(
+                    "no progress was reported for {} {from}",
+                    super::monitor::short(silent)
+                )
+            })
+        }
+        When::CostAbove { usd } => {
+            let cost = &body["cost"];
+            let spent = cost["soFar"].as_f64().or(cost["spend"].as_f64());
+            if let Some(spent) = spent.filter(|spent| spent >= usd) {
+                return Some(format!(
+                    "it has cost ${spent:.2} and reached its ${usd:.2} budget"
+                ));
+            }
+            let projected = cost["projected"].as_f64();
+            projecting(count, facts, projected.is_some_and(|p| p > *usd)).then(|| {
+                format!(
+                    "it would cost up to ${:.2} by its end, past its ${usd:.2} budget",
+                    projected.unwrap_or_default()
+                )
+            })
+        }
+        When::FinishPastLimit => {
+            let past = body["estimate"]["pastLimitMs"]
+                .as_i64()
+                .filter(|ms| *ms > 0);
+            projecting(count, facts, past.is_some()).then(|| {
+                format!(
+                    "it would finish up to {} past its time limit",
+                    super::monitor::short(past.unwrap_or_default())
+                )
+            })
+        }
+    }
+}
+
+fn held(count: &mut Count, x: Option<f64>, holds: bool) {
+    if !holds {
+        count.held = 0;
+        count.since = None;
+        return;
+    }
+    if count.held == 0 {
+        count.since = x;
+    }
+    count.held += 1;
+}
+
+fn fresh<'a>(
+    facts: &Facts<'a>,
+    signal: &str,
+    count: &mut Count,
+) -> Option<(&'a MetricReport, impl Iterator<Item = &'a MetricReport>)> {
+    let reports = facts.snapshot.metric_reports.get(signal)?;
+    if count.after >= reports.seen {
+        return None;
+    }
+    let first = reports.seen.checked_sub(reports.tail.len() as u64)?;
+    let skip = count.after.saturating_sub(first) as usize;
+    if count.after < first {
+        count.held = 0;
+        count.since = None;
+        count.window.clear();
+        count.best = None;
+    }
+    count.after = reports.seen;
+    Some((reports.tail.back()?, reports.tail.iter().skip(skip)))
+}
+
+fn projecting(count: &mut Count, facts: &Facts, holds: bool) -> bool {
+    let rev = facts.snapshot.rev;
+    if count.rev.is_some_and(|seen| seen >= rev) {
+        return false;
+    }
+    count.rev = Some(rev);
+    let measured = facts.slices >= SLICES_BEFORE_PROJECTING;
+    count.held = if holds && measured { count.held + 1 } else { 0 };
+    count.held >= REVISIONS_BEFORE_PROJECTING
+}
+
+pub(crate) fn flag(trip: &Trip, whole: Value, now: i64) -> Value {
+    let plain = |text: &str| text.replace(['{', '}', '*'], "");
+    let name = plain(&trip.rule.name);
+    json!({
+        "id": super::flags::new_id(),
+        "source": "rule",
+        "rule": trip.rule.name,
+        "ruleText": trip.rule.text,
+        "fingerprint": format!("rule:{}", trip.rule.name),
+        "at": now,
+        "whole": whole,
+        "template": format!("Rule **{name}** asks: {}.", plain(&trip.evidence)),
+        "text": format!("{}.", trip.evidence),
+        "evidence": null,
+    })
+}
+
+pub(crate) fn stopped(trip: &Trip) -> String {
+    format!(
+        "Stopped by rule {}: {}. No model was involved.",
+        trip.rule.name, trip.evidence
+    )
+}

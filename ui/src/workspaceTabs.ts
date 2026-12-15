@@ -45,7 +45,7 @@ export function rememberWorkspace(state: RightPaneSessionState, scroll: TaskWork
     history: state.tabHistory.map(rightTabKey),
     expanded: Object.fromEntries([["files", [...state.filesToggled]], ...state.codeTabs.map((tab): [string, string[]] => [rightTabKey(tab), [...tab.toggled]])]),
     scroll, sourceModes, filesView: state.filesView, scope: state.scope, panelMax: state.panelMax,
-    treeViewport: state.treeViewport, ...(state.terminalTabOpen && state.terminalId ? { terminalId: state.terminalId } : {}) };
+    ...(state.terminalTabOpen && state.terminalId ? { terminalId: state.terminalId } : {}) };
 }
 
 export function restoreWorkspace(saved: TaskWorkspace | undefined, pane: Pane | undefined): RightPaneSessionState {
@@ -55,7 +55,6 @@ export function restoreWorkspace(saved: TaskWorkspace | undefined, pane: Pane | 
     state.filesToggled = new Set(saved.expanded.files);
     state.scope = saved.scope;
     state.panelMax = saved.panelMax;
-    state.treeViewport = saved.treeViewport ?? null;
   }
   const tabs = [...(saved?.tabs ?? [])];
   if (pane) {
@@ -217,7 +216,6 @@ export interface RightPaneSessionState {
   scope: "agent" | "project";
   panelOpen: boolean;
   panelMax: boolean;
-  treeViewport: { x: number; y: number; zoom: number } | null;
 }
 
 export function initialRightPaneSessionState(
@@ -246,7 +244,6 @@ export function initialRightPaneSessionState(
     scope: "project",
     panelOpen: false,
     panelMax: false,
-    treeViewport: null,
   };
   if (sessionId === DEMO_MAIN_SESSION_ID && firstDemoOpen) {
     const experimentsTab: RightTab = "experiments";

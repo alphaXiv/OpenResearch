@@ -37,3 +37,67 @@ test('a remote is kept on this computer’s build, and a newer one asks to updat
   await expect(refused.getByRole('button', { name: 'Update', exact: true })).toBeHidden()
   expect(readFileSync(path.join(newer, '.cargo', 'bin', 'orx'), 'utf8'), 'nothing was installed over the newer build').toContain('99.0.0')
 })
+
+test('the project sidebar groups remote chats and reconnects without hiding local projects', async ({ page, launchOrx }) => {
+  test.setTimeout(120_000)
+  const orx = await launchOrx()
+  await orx.onboard()
+  const local = await orx.createProject('Local Analysis')
+  const remoteHome = orx.addRemote('gpu-sidebar')
+  await page.addInitScript(() => localStorage.setItem('sidebar-grouping', 'projects'))
+  await local.open(page)
+
+  const dialog = await addRemote(page, 'gpu-sidebar')
+  await expect(dialog.getByRole('heading', { name: /^Set up agents on / })).toBeVisible({ timeout: 60_000 })
+  await dialog.getByRole('button', { name: 'Done' }).click()
+  const sessionsResponse = await page.request.get(`${orx.url}/api/remote/sessions`)
+  await expect(sessionsResponse).toBeOK()
+  const { sessions: [remote] } = await sessionsResponse.json()
+  const prefix = `/_orx/workspaces/${remote.id}`
+  const remoteApi = `${orx.url}${prefix}/api`
+  const headers = { origin: orx.url }
+  await orx.onboard(prefix)
+  const projectResponse = await page.request.post(`${remoteApi}/projects`, {
+    headers,
+    data: { name: 'Cluster Training', path: path.join(remoteHome, 'training'), createFolder: true, requireNewFolder: true, initializeGit: true },
+  })
+  await expect(projectResponse).toBeOK()
+  const { project } = await projectResponse.json()
+  const chatResponse = await page.request.post(`${remoteApi}/chat/sessions`, { headers, data: { projectId: project.id } })
+  await expect(chatResponse).toBeOK()
+  const { session } = await chatResponse.json()
+  const rename = (title: string) => page.request.patch(`${remoteApi}/chat/sessions/${session.id}`, { headers, data: { title } })
+  await expect(await rename('Training on the cluster')).toBeOK()
+
+  const sidebar = page.getByRole('complementary').filter({ has: page.getByRole('button', { name: 'Customize view' }) })
+  const localProject = sidebar.getByRole('button', { name: /^Local Analysis/ }).filter({ hasNotText: 'New Chat' })
+  const remoteProject = sidebar.getByRole('button', { name: /^Cluster Training/ }).filter({ hasNotText: 'New Chat' })
+  const host = sidebar.getByRole('button', { name: 'gpu-sidebar', exact: true })
+  await expect(localProject).toBeVisible()
+  await expect(host).toHaveAttribute('aria-expanded', 'true')
+  await expect(remoteProject).toBeVisible()
+  await host.press('Enter')
+  await expect(host).toHaveAttribute('aria-expanded', 'false')
+  await expect(remoteProject).toHaveCount(0)
+  await expect(localProject).toBeVisible()
+  await host.click()
+
+  const chat = sidebar.getByRole('button', { name: /^Training on the cluster/ })
+  await expect(chat).toBeVisible()
+  await expect(await rename('Training on the GPU')).toBeOK()
+  const renamed = sidebar.getByRole('button', { name: /^Training on the GPU/ })
+  await expect(renamed).toBeVisible()
+  await renamed.click()
+  await expect(page).toHaveURL(new RegExp(`[?&]machine=${remote.id}`))
+  await expect(localProject).toBeVisible()
+  await expect(renamed).toBeVisible()
+
+  await local.open(page)
+  await expect(await page.request.post(`${orx.url}/api/remote/sessions/${remote.id}/disconnect`, { headers })).toBeOK()
+  const reconnect = sidebar.getByRole('button', { name: /Reconnect.*gpu-sidebar/ })
+  await expect(reconnect).toBeVisible()
+  await expect(localProject).toBeVisible()
+  await reconnect.click()
+  await expect(host).toHaveAttribute('aria-expanded', 'true', { timeout: 30_000 })
+  await expect(renamed).toBeVisible()
+})

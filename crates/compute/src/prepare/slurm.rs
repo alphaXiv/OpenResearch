@@ -1,0 +1,163 @@
+use crate::api::{LaunchSpec, RunSpec};
+use crate::jobs::{slurm, BackendDescriptor};
+use std::collections::BTreeMap;
+use system::error::{anyhow, Result};
+
+pub fn requested_resources(backend: &BackendDescriptor) -> Option<String> {
+    if backend.cpus_per_task.is_none() && backend.mem.is_none() {
+        return None;
+    }
+    Some(format!(
+        "cpus {}  mem {}",
+        backend
+            .cpus_per_task
+            .map_or_else(|| "partition default".into(), |c| c.to_string()),
+        backend.mem.as_deref().unwrap_or("partition default")
+    ))
+}
+
+pub fn status_resources(backend: &BackendDescriptor) -> String {
+    match requested_resources(backend) {
+        Some(resources) => format!("requested {resources}"),
+        None => "requested cpus/mem: unknown (older run or partition default)".into(),
+    }
+}
+
+pub fn launch_spec(spec: &RunSpec, command: &str) -> Result<LaunchSpec> {
+    if spec.image.is_some() {
+        return Err(anyhow!(
+            "--image doesn't apply to --backend slurm — the job runs in your cluster \
+             environment (modules/conda), not a container."
+        ));
+    }
+    if spec.manifest.is_some() {
+        return Err(anyhow!("--manifest only applies with --backend k8s."));
+    }
+    if let Some(flavor) = &spec.flavor {
+        let flavor = flavor.trim();
+        if flavor.to_ascii_lowercase().starts_with("cpu") && !flavor.eq_ignore_ascii_case("cpu") {
+            return Err(anyhow!(
+                "--flavor {flavor} isn't a Slurm GPU request. For a CPU-only run pass \
+                 --flavor cpu and ask for cores with --cpus (e.g. --cpus 8); for GPUs name \
+                 them, e.g. --flavor h100:2."
+            ));
+        }
+    }
+
+    let mut settings = slurm::load_settings()?.unwrap_or_default();
+    let own = spec.project.slurm.clone();
+    settings.account = own.account.or(settings.account);
+    settings.partition = own.partition.or(settings.partition);
+    settings.qos = own.qos.or(settings.qos);
+    if let Some(root) = &settings.remote_root {
+        system::settings::validate_remote_root(root)?;
+    }
+    let host = spec
+        .host
+        .clone()
+        .or_else(|| settings.host.clone())
+        .ok_or_else(|| {
+            anyhow!(
+                "--backend slurm needs a login node: pass --host <alias> (an ~/.ssh/config \
+                 alias) or use a configured default Slurm host."
+            )
+        })?;
+
+    let launch = crate::adapters::ssh::LaunchOptions {
+        run_sh: Some(format!(
+            "{} {}",
+            crate::TENSORBOARD_LOGDIR_EXPORT,
+            crate::staged_script(command)
+        )),
+        root: Some(crate::adapters::ssh::engine_root(
+            settings.remote_root.as_deref(),
+        )),
+        ..Default::default()
+    };
+    let mut options = serde_json::to_value(launch)?;
+    options["timeout_seconds"] = serde_json::to_value(slurm::resolve_time_limit(
+        spec.timeout.as_deref(),
+        settings.time_limit.as_deref(),
+    )?)?;
+    let (directives, sbatch_args) = directives(spec, settings)?;
+    options["directives"] = serde_json::to_value(directives)?;
+    options["sbatch_args"] = serde_json::to_value(sbatch_args)?;
+    Ok(LaunchSpec {
+        kind: "slurm_job".into(),
+        target: Some(host),
+        options,
+    })
+}
+
+fn directives(
+    spec: &RunSpec,
+    settings: slurm::SlurmSettings,
+) -> Result<(BTreeMap<String, String>, Vec<String>)> {
+    let time_limit_secs =
+        slurm::resolve_time_limit(spec.timeout.as_deref(), settings.time_limit.as_deref())?;
+    let cpus_per_task = spec.cpus.or(settings.cpus_per_task).filter(|c| *c > 0);
+    let mem = match spec.mem.as_deref().or(settings.mem.as_deref()) {
+        Some(m) => Some(slurm::parse_mem(m)?),
+        None => None,
+    };
+    let mut directives = BTreeMap::new();
+    if settings.request_one_task != Some(false) {
+        directives.insert("ntasks".to_string(), "1".to_string());
+    }
+    let optional = [
+        ("time", time_limit_secs.map(slurm::slurm_time)),
+        ("partition", spec.partition.clone().or(settings.partition)),
+        ("account", settings.account),
+        ("qos", spec.qos.clone().or(settings.qos)),
+        ("gres", spec.flavor.as_deref().and_then(slurm::resolve_gres)),
+        ("cpus-per-task", cpus_per_task.map(|c| c.to_string())),
+        ("mem", mem),
+        ("nodelist", spec.nodelist.clone()),
+        ("constraint", spec.constraint.clone()),
+        ("exclude", spec.exclude.clone()),
+    ];
+    for (name, value) in optional {
+        if let Some(value) = value.filter(|value| !value.trim().is_empty()) {
+            directives.insert(name.to_string(), value);
+        }
+    }
+
+    let sbatch_args = settings
+        .sbatch_args
+        .iter()
+        .chain(&spec.sbatch_args)
+        .map(|arg| slurm::parse_sbatch_arg(arg))
+        .collect::<Result<Vec<_>>>()?;
+    for (index, arg) in sbatch_args.iter().enumerate() {
+        let Some(written) = slurm::repeated_line(arg, directives.keys().map(String::as_str)) else {
+            continue;
+        };
+        if index < settings.sbatch_args.len() {
+            return Err(anyhow!(
+                "The saved sbatch option '{arg}' sets #SBATCH --{written}, which this run also \
+                 sets. Leave that out of the run, or change the saved options with orx compute \
+                 configure slurm --sbatch-arg."
+            ));
+        }
+        let instead = match written {
+            "ntasks" => {
+                "To set your own, first: orx compute configure slurm --request-one-task false"
+            }
+            "time" => "Use --timeout instead",
+            "partition" => "Use --partition instead",
+            "account" => "Use orx compute configure slurm --account instead",
+            "qos" => "Use --qos instead",
+            "gres" => "Use --flavor instead",
+            "cpus-per-task" => "Use --cpus instead",
+            "mem" => "Use --mem instead",
+            "nodelist" => "Use --nodelist instead",
+            "constraint" => "Use --constraint instead",
+            _ => "Use --exclude instead",
+        };
+        return Err(anyhow!(
+            "--sbatch-arg '{arg}' sets #SBATCH --{written}, which orx already writes for this \
+             run. {instead}."
+        ));
+    }
+    Ok((directives, sbatch_args))
+}

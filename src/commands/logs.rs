@@ -1,9 +1,10 @@
 use std::io::{Read as _, SeekFrom, Write as _};
 
-use reqwest::Method;
+use runs::commands::engine::{ListRuns, LogQuery, ReadLog, RunLog, RunRows, RunsQuery};
+use runs::commands::RunPath;
 
-use crate::error::{anyhow, Result};
 use crate::plane::local_plane::ApiClient;
+use system::error::{anyhow, Result};
 
 const PREVIEW_CHARS: usize = 500;
 const PREVIEW_SUFFIX_BYTES: usize = 2048;
@@ -60,25 +61,18 @@ fn print_compact_summary(path: &std::path::Path, total_bytes: u64, preview: &str
 }
 
 pub async fn run(args: crate::LogsArgs) -> Result<()> {
-    crate::local::chat::record_chat_target("runs", &args.run_id);
+    turns::targets::record_chat_target("runs", &args.run_id);
     let client = ApiClient::discover().await?;
     if args.follow {
         return client.logs(&args.run_id).await;
     }
-    #[derive(serde::Deserialize)]
-    struct Listed {
-        id: String,
-        status: String,
-    }
-    #[derive(serde::Deserialize)]
-    struct Listing {
-        runs: Vec<Listed>,
-    }
-    let Listing { runs } = client
-        .call(
-            Method::GET,
-            &format!("runs?run={}", urlencoding::encode(&args.run_id)),
-            None,
+    let RunRows { runs } = client
+        .invoke::<ListRuns>(
+            &(),
+            &RunsQuery {
+                run: Some(args.run_id.clone()),
+                ..RunsQuery::default()
+            },
         )
         .await?;
     let run = runs.into_iter().next().ok_or_else(|| {
@@ -89,18 +83,14 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
     })?;
     let acknowledge = || async {
         std::io::stdout().flush()?;
-        if crate::local::chat::launching_chat_session().is_some() {
+        if system::session::launching_chat_session().is_some() {
             client
-                .call::<serde_json::Value>(
-                    Method::POST,
-                    &format!("runs/{}/log/read", urlencoding::encode(&run.id)),
-                    None,
-                )
+                .relay::<ReadLog>(&RunPath { id: run.id.clone() }, &())
                 .await?;
         }
-        Ok::<_, crate::error::Error>(())
+        Ok::<_, system::error::Error>(())
     };
-    let ranges = crate::commands::up::api_v2::kept_ranges(&crate::store::data_dir(), &run.id)?;
+    let ranges = runs::logs::kept_ranges(&system::data_dir::data_dir(), &run.id)?;
     if let Some(tail) = ranges.iter().max_by_key(|range| range.offset) {
         let total = ranges
             .iter()
@@ -127,15 +117,15 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
         return acknowledge().await;
     }
 
-    let log_path = crate::store::log_path(&crate::store::data_dir(), &run.id);
-    let (mut file, path, total) = match crate::jobs::ssh::service::logs::open_current(log_path) {
+    let log_path = store::log_path(&system::data_dir::data_dir(), &run.id);
+    let (mut file, path, total) = match remote::ssh::service::logs::open_current(log_path) {
         Ok(current) => current,
         Err(error)
             if error
                 .downcast_ref::<std::io::Error>()
                 .is_some_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
         {
-            if !crate::store::is_terminal_status(&run.status) {
+            if !store::is_terminal_status(&run.status) {
                 return host_preview(&client, &run.id).await;
             }
             eprintln!("[local file] no log captured yet for this run.");
@@ -150,24 +140,27 @@ pub async fn run(args: crate::LogsArgs) -> Result<()> {
 
 async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
     let page = |start: u64, end: u64| async move {
-        client
-            .call::<crate::engine::LogPage>(
-                Method::GET,
-                &format!(
-                    "runs/{}/log?start={start}&end={end}",
-                    urlencoding::encode(run_id)
-                ),
-                None,
+        let page = client
+            .invoke::<RunLog>(
+                &RunPath {
+                    id: run_id.to_owned(),
+                },
+                &LogQuery {
+                    start,
+                    end,
+                    ident: None,
+                },
             )
-            .await
+            .await?;
+        Ok::<_, system::error::Error>(page.page)
     };
     let total = match page(u64::MAX - 1, u64::MAX).await? {
-        crate::engine::LogPage::Reset { info: Some(info) } => info.len,
+        compute::api::LogPage::Reset { info: Some(info) } => info.len,
         _ => 0,
     };
     let bytes = match page(total.saturating_sub(PREVIEW_SUFFIX_BYTES as u64), total).await? {
-        crate::engine::LogPage::Data { bytes, .. } => bytes,
-        crate::engine::LogPage::Reset { .. } => Vec::new(),
+        compute::api::LogPage::Data { bytes, .. } => bytes,
+        compute::api::LogPage::Reset { .. } => Vec::new(),
     };
     let preview = trailing_char_preview(&bytes);
     println!(
@@ -182,7 +175,7 @@ async fn host_preview(client: &ApiClient, run_id: &str) -> Result<()> {
     }
     println!(
         "Follow it with `{} logs -f {run_id}`. This preview is not proof of absence.",
-        crate::invocation::orx()
+        system::invocation::orx()
     );
     Ok(())
 }

@@ -7,9 +7,9 @@ import { ltr } from "../i18n";
 import { useCallback, useMemo } from "react";
 import {
   githubBranchUrl,
-  type Experiment,
   type Project,
 } from "../api";
+import type { LocalExperiment } from "../api.gen";
 import { BranchChanges } from "./BranchChanges";
 import { CodeBrowserHeader, type CodeBrowserView } from "./CodeBrowserHeader";
 import { buildTree, TreeLevel } from "./codeTree";
@@ -30,7 +30,7 @@ export function CodeTab({
 }: {
   projectId: string;
   project: Project;
-  experiment: Experiment;
+  experiment: LocalExperiment;
   view: CodeView;
   toggled: ReadonlySet<string>;
   onViewChange: (view: CodeView) => void;

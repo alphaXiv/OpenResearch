@@ -27,8 +27,8 @@ impl ShellKind {
         match self {
             Self::Posix => format!(
                 "cd {} && git checkout {}",
-                crate::jobs::ssh::sh_quote(path),
-                crate::jobs::ssh::sh_quote(branch)
+                remote::ssh::sh_quote(path),
+                remote::ssh::sh_quote(branch)
             ),
             Self::PowerShell => format!(
                 "Set-Location -LiteralPath '{}' -ErrorAction Stop; if ($?) {{ git checkout '{}' }}",
@@ -62,7 +62,7 @@ pub(crate) fn print(path: &str, branch: &str) {
 
 #[cfg(unix)]
 fn parent_shell() -> Option<ShellKind> {
-    let output = crate::process::command("ps")
+    let output = system::process::command("ps")
         // SAFETY: getppid has no preconditions.
         .args(["-p", &unsafe { libc::getppid() }.to_string(), "-o", "comm="])
         .output()

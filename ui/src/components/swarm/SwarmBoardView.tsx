@@ -147,7 +147,7 @@ export function SwarmBoardView({
     [members],
   );
   const questionsById = useMemo(
-    () => new Map((detail.questions ?? []).map((item) => [item.id, item])),
+    () => new Map(detail.questions.map((item) => [item.id, item])),
     [detail.questions],
   );
   const postsById = useMemo(() => new Map(posts.map((item) => [item.id, item])), [posts]);
@@ -1096,7 +1096,7 @@ const SwarmPostRow = memo(({
                 question={question}
                 paused={swarmPaused}
                 ownerId={runOwnerId}
-                ownerName={runOwnerName ?? meta.ownerName}
+                ownerName={runOwnerName ?? meta.ownerName ?? undefined}
                 ownerShape={runOwnerShape}
                 ownerTone={runOwnerTone}
                 onInspectMemberById={onInspectMemberById}
@@ -1242,7 +1242,7 @@ function RunSystemCard({
   const canOpen = Boolean(meta.experimentId);
 
   const openExp = () => {
-    if (meta.experimentId) onOpenExperiment(meta.experimentId, meta.runId);
+    if (meta.experimentId) onOpenExperiment(meta.experimentId, meta.runId ?? undefined);
   };
 
   return (
@@ -1295,7 +1295,7 @@ function RunSystemCard({
             <>
               <span>{m.swarm_card_by()}</span>
               {memberMentionChip({ name: ownerName, shape: ownerShape, tone: ownerTone }, () =>
-                onInspectMemberById(ownerId, { postId: post.id, runId: meta.runId, createdAt: post.createdAt, role: "defined" }))}
+                onInspectMemberById(ownerId, { postId: post.id, runId: meta.runId ?? undefined, createdAt: post.createdAt, role: "defined" }))}
             </>
           )}
           {ownerId && reviewerId && <span aria-hidden="true">·</span>}
@@ -1303,7 +1303,7 @@ function RunSystemCard({
             <>
               <span>{m.swarm_card_sent_to_prefix()}</span>
               {memberMentionChip({ name: reviewerName, shape: reviewerShape, tone: reviewerTone }, () =>
-                onInspectMemberById(reviewerId, { postId: post.id, runId: meta.runId, createdAt: post.createdAt, role: "woken" }))}
+                onInspectMemberById(reviewerId, { postId: post.id, runId: meta.runId ?? undefined, createdAt: post.createdAt, role: "woken" }))}
               <span>{m.swarm_card_sent_to_suffix()}</span>
             </>
           )}

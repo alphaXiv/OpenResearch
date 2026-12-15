@@ -1,5 +1,5 @@
 import picomatch from "picomatch/posix.js";
-import type { ArtifactEntry } from "./api.ts";
+import type { ArtifactEntry } from "./api.gen.ts";
 import { splitLineSuffix } from "./markdownTarget.ts";
 
 export type FileResolution =

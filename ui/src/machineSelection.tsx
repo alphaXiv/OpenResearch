@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { LucideIcon } from "lucide-react";
-import type { RemoteSessionInfo, SshHost } from "./api";
+import type { SshHost } from "./api";
+import type { RemoteSessionInfo } from "./api.gen";
 import type { SettingsSection } from "./workspaceState";
 import type { Workspace } from "./workspace";
 

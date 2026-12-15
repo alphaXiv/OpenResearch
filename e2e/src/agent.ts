@@ -1,9 +1,10 @@
 import { createServer, type ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
 
-export type Step = { say: string } | { think: string } | { hold: string; onCancel?: 'exit' } | { run: string } | { exit: number }
+export type Step = { say: string } | { think: string } | { plan: string } | { hold: string; onCancel?: 'exit' } | { run: string } | { exit: number }
   | { permission: string; kind?: string; grant?: 'allow_once' | 'allow_always' | 'none' }
   | { permissionAfterReply: string }
+  | { usageLimit: 'fable' | 'credits' | 'both' | 'account' | 'weekly' }
 
 type Hold = { reached: PromiseWithResolvers<void>; response?: ServerResponse }
 
@@ -15,6 +16,7 @@ export async function startAgentScripts() {
   const holds = new Map<string, Hold>()
   const unclaimed: string[] = []
   const starts: string[] = []
+  const steers: string[] = []
   const hold = (name: string) => {
     let entry = holds.get(name)
     if (!entry) holds.set(name, (entry = { reached: Promise.withResolvers() }))
@@ -38,6 +40,11 @@ export async function startAgentScripts() {
       response.setHeader('content-type', 'application/json').end(JSON.stringify(index < 0 ? {} : { say: answers.splice(index, 1)[0]!.say }))
       return
     }
+    if (request.url === '/steer') {
+      steers.push((JSON.parse(body) as { text: string }).text)
+      response.end()
+      return
+    }
     if (request.url === '/session') {
       response.setHeader('content-type', 'application/json').end(JSON.stringify({ hold: starts.shift() }))
       return
@@ -56,6 +63,9 @@ export async function startAgentScripts() {
     },
     answerOneShot(match: string | RegExp, say: string) {
       answers.push({ match, say })
+    },
+    steers() {
+      return [...steers]
     },
     holdStart(name: string) {
       starts.push(name)
@@ -80,6 +90,7 @@ export async function startAgentScripts() {
       answers.length = 0
       unclaimed.length = 0
       starts.length = 0
+      steers.length = 0
       for (const entry of holds.values()) entry.response?.end()
       holds.clear()
       return problems

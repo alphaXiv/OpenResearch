@@ -1,0 +1,2737 @@
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+
+pub(crate) const ELEMENTS: &[&str] = &[
+    "signal", "view", "chart", "series", "stats", "table", "text", "cells", "bars", "media",
+];
+
+const MAX_BYTES: usize = 64 * 1024;
+const MAX_BLOCKS: usize = 32;
+const MAX_SIGNALS: usize = 64;
+const MAX_SERIES: usize = 8;
+const MAX_DEPTH: usize = 4;
+const MAX_TEXT: usize = 2048;
+const CELLS_WINDOW: usize = 256;
+
+const SIGNAL: [&str; 11] = [
+    "name", "label", "unit", "digits", "better", "smooth", "as", "scale", "sign", "pick", "vs",
+];
+const LABELS: &str = "labels";
+const BLOCK: [&str; 2] = ["phase", "title"];
+const CHART: [&str; 9] = [
+    "y", "x", "from", "by", "x-scale", "y-scale", "x-range", "mark", "ghost",
+];
+const VS: [&str; 2] = ["step", "final"];
+
+pub(super) fn outcome(value: &Value) -> &str {
+    match value.as_str() {
+        Some(word @ ("correct" | "wrong" | "error")) => word,
+        _ => "unknown",
+    }
+}
+
+fn text_signals(text: &str) -> Result<Vec<String>, String> {
+    use super::watch::reply::{tokens, Token};
+
+    let mut names = Vec::new();
+    let mut end = 0;
+    for (range, token) in tokens(text, false)? {
+        if text[end..range.start].contains('}') {
+            return Err("a closing } needs a matching { in <text>".into());
+        }
+        match token {
+            Token::Signal(None, name) if orx_signals::identifier(&name) => names.push(name),
+            _ => {
+                return Err(format!(
+                    "{} is not a signal token; use {{signal}} in <text>",
+                    &text[range]
+                ))
+            }
+        }
+        end = range.end;
+    }
+    if text[end..].contains('}') {
+        return Err("a closing } needs a matching { in <text>".into());
+    }
+    Ok(names)
+}
+
+#[derive(Debug)]
+pub(crate) struct Problem {
+    pub line: u32,
+    pub column: u32,
+    pub message: String,
+}
+
+impl Problem {
+    pub(crate) fn text(&self, source: &str, fix: &str) -> String {
+        format!(
+            "View {source}:{}:{}: {}. {fix}",
+            self.line, self.column, self.message
+        )
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Kind {
+    Signal,
+    Table,
+    Column(String),
+    Outcome(String),
+}
+
+#[derive(Debug)]
+struct Reference {
+    path: String,
+    line: u32,
+    column: u32,
+    kind: Kind,
+    name: String,
+}
+
+#[derive(Debug)]
+pub(crate) struct Compiled {
+    pub tree: Value,
+    references: Vec<Reference>,
+    declared: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct Seen {
+    pub signals: Vec<String>,
+    pub tables: BTreeMap<String, Vec<String>>,
+}
+
+impl Seen {
+    fn has_signal(&self, name: &str) -> bool {
+        self.signals.iter().any(|signal| signal == name)
+            || self
+                .tables
+                .values()
+                .any(|columns| columns.iter().any(|column| column == name))
+    }
+
+    pub(crate) fn of(snapshot: &orx_signals::Snapshot) -> Self {
+        let columns: Vec<&String> = snapshot.row_columns.values().flatten().collect();
+        Self {
+            signals: snapshot
+                .signal_order
+                .iter()
+                .filter(|name| !columns.contains(name))
+                .cloned()
+                .collect(),
+            tables: snapshot
+                .row_columns
+                .iter()
+                .filter(|(name, _)| snapshot.rows.contains_key(*name))
+                .map(|(name, columns)| (name.clone(), columns.clone()))
+                .collect(),
+        }
+    }
+
+    pub(crate) fn add(&mut self, other: Seen) {
+        for name in other.signals {
+            if !self.signals.contains(&name) {
+                self.signals.push(name);
+            }
+        }
+        for (table, columns) in other.tables {
+            let known = self.tables.entry(table).or_default();
+            for column in columns {
+                if !known.contains(&column) {
+                    known.push(column);
+                }
+            }
+        }
+    }
+}
+
+fn listed<'a>(names: impl IntoIterator<Item = &'a String>) -> String {
+    let names: Vec<&str> = names.into_iter().map(String::as_str).collect();
+    match names.len() {
+        0 => "nothing yet".into(),
+        n if n > 24 => format!("{} and {} more", names[..24].join(", "), n - 24),
+        _ => names.join(", "),
+    }
+}
+
+impl Compiled {
+    pub(crate) fn check(&self, seen: &Seen) -> Result<Vec<String>, Problem> {
+        self.check_with_patterns(seen, &Seen::default())
+    }
+
+    fn check_with_patterns(&self, seen: &Seen, expected: &Seen) -> Result<Vec<String>, Problem> {
+        let mut pending = Vec::new();
+        for reference in &self.references {
+            let problem = |message: String| Problem {
+                line: reference.line,
+                column: reference.column,
+                message: format!("{}: {message}", reference.path),
+            };
+            let name = &reference.name;
+            let found = match &reference.kind {
+                Kind::Signal => seen.has_signal(name),
+                Kind::Table => seen.tables.contains_key(name),
+                Kind::Column(table) | Kind::Outcome(table) => seen
+                    .tables
+                    .get(table)
+                    .is_some_and(|columns| columns.contains(name)),
+            };
+            if found {
+                continue;
+            }
+            let reported = match &reference.kind {
+                Kind::Signal => {
+                    !seen.signals.is_empty()
+                        && !self.declared.contains(name)
+                        && !expected.has_signal(name)
+                }
+                Kind::Table => !seen.tables.is_empty() && !expected.tables.contains_key(name),
+                Kind::Column(table) => {
+                    seen.tables.contains_key(table)
+                        && !expected
+                            .tables
+                            .get(table)
+                            .is_some_and(|columns| columns.contains(name))
+                }
+                Kind::Outcome(_) => false,
+            };
+            if !reported {
+                if !pending.contains(name) {
+                    pending.push(name.clone());
+                }
+                continue;
+            }
+            return Err(problem(match &reference.kind {
+                Kind::Signal => format!("no signal \"{name}\"; seen: {}", listed(&seen.signals)),
+                Kind::Table => format!("no table \"{name}\"; seen: {}", listed(seen.tables.keys())),
+                Kind::Column(table) | Kind::Outcome(table) => format!(
+                    "table \"{table}\" has no column \"{name}\"; seen: {}",
+                    listed(&seen.tables[table])
+                ),
+            }));
+        }
+        Ok(pending)
+    }
+}
+
+struct Parser<'a> {
+    document: &'a roxmltree::Document<'a>,
+    references: Vec<Reference>,
+}
+
+const WRAPPER: &str = "<orx>";
+
+impl Parser<'_> {
+    fn at(&self, position: usize) -> (u32, u32) {
+        let at = self.document.text_pos_at(position);
+        let column = if at.row == 1 {
+            at.col.saturating_sub(WRAPPER.len() as u32)
+        } else {
+            at.col
+        };
+        (at.row, column)
+    }
+
+    fn problem(&self, node: roxmltree::Node, message: impl Into<String>) -> Problem {
+        let (line, column) = self.at(node.range().start);
+        Problem {
+            line,
+            column,
+            message: message.into(),
+        }
+    }
+
+    fn attribute_problem(&self, attribute: &roxmltree::Attribute, message: String) -> Problem {
+        let (line, column) = self.at(attribute.range().start);
+        Problem {
+            line,
+            column,
+            message,
+        }
+    }
+
+    fn refer(&mut self, node: roxmltree::Node, path: String, kind: Kind, name: &str) {
+        let (line, column) = self.at(node.range().start);
+        self.references.push(Reference {
+            path,
+            line,
+            column,
+            kind,
+            name: name.to_owned(),
+        });
+    }
+
+    fn attributes<'n>(
+        &self,
+        node: roxmltree::Node<'n, 'n>,
+        allowed: &[&str],
+    ) -> Result<BTreeMap<&'n str, roxmltree::Attribute<'n, 'n>>, Problem> {
+        let mut found = BTreeMap::new();
+        for attribute in node.attributes() {
+            if attribute.namespace().is_some() || !allowed.contains(&attribute.name()) {
+                return Err(self.attribute_problem(
+                    &attribute,
+                    format!(
+                        "unknown attribute \"{}\" on <{}>; allowed: {}",
+                        attribute.name(),
+                        node.tag_name().name(),
+                        allowed.join(", ")
+                    ),
+                ));
+            }
+            found.insert(attribute.name(), attribute);
+        }
+        Ok(found)
+    }
+
+    fn names(&self, attribute: &roxmltree::Attribute, most: usize) -> Result<Vec<String>, Problem> {
+        let names: Vec<String> = attribute
+            .value()
+            .split_whitespace()
+            .map(str::to_owned)
+            .collect();
+        if names.is_empty() {
+            return Err(self.attribute_problem(
+                attribute,
+                format!("{} is empty; name at least one", attribute.name()),
+            ));
+        }
+        if names.len() > most {
+            return Err(self.attribute_problem(
+                attribute,
+                format!(
+                    "{} names {} signals; at most {most}",
+                    attribute.name(),
+                    names.len()
+                ),
+            ));
+        }
+        self.each_identifier(attribute, &names)?;
+        Ok(names)
+    }
+
+    fn each_identifier(
+        &self,
+        attribute: &roxmltree::Attribute,
+        names: &[String],
+    ) -> Result<(), Problem> {
+        match names.iter().find(|name| !orx_signals::identifier(name)) {
+            Some(bad) => Err(self.attribute_problem(
+                attribute,
+                format!(
+                    "\"{bad}\" in {} is not a name: use letters, digits and _, starting with a letter or _ (at most 64)",
+                    attribute.name()
+                ),
+            )),
+            None => Ok(()),
+        }
+    }
+
+    fn name(&self, attribute: &roxmltree::Attribute) -> Result<String, Problem> {
+        let name = attribute.value().trim().to_owned();
+        self.each_identifier(attribute, std::slice::from_ref(&name))?;
+        Ok(name)
+    }
+
+    fn text(&self, attribute: &roxmltree::Attribute, most: usize) -> Result<String, Problem> {
+        let text = attribute.value().trim();
+        if text.is_empty() || text.chars().count() > most {
+            return Err(self.attribute_problem(
+                attribute,
+                format!("{} must be 1 to {most} characters", attribute.name()),
+            ));
+        }
+        Ok(text.to_owned())
+    }
+
+    fn choice(
+        &self,
+        attribute: &roxmltree::Attribute,
+        choices: &[&str],
+    ) -> Result<String, Problem> {
+        let value = attribute.value();
+        if choices.contains(&value) {
+            return Ok(value.to_owned());
+        }
+        Err(self.attribute_problem(
+            attribute,
+            format!(
+                "{}=\"{value}\" is not one of {}",
+                attribute.name(),
+                choices.join(", ")
+            ),
+        ))
+    }
+
+    fn number(&self, attribute: &roxmltree::Attribute) -> Result<f64, Problem> {
+        let value = attribute.value().trim();
+        let parsed = value
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite() && !value.contains(['i', 'I', 'n', 'N']));
+        parsed.ok_or_else(|| {
+            self.attribute_problem(
+                attribute,
+                format!("{}=\"{value}\" is not a finite number", attribute.name()),
+            )
+        })
+    }
+
+    fn integer(
+        &self,
+        attribute: &roxmltree::Attribute,
+        range: std::ops::RangeInclusive<u64>,
+    ) -> Result<u64, Problem> {
+        let value = attribute.value().trim();
+        value
+            .parse::<u64>()
+            .ok()
+            .filter(|n| range.contains(n))
+            .ok_or_else(|| {
+                self.attribute_problem(
+                    attribute,
+                    format!(
+                        "{}=\"{value}\" must be a whole number from {} to {}",
+                        attribute.name(),
+                        range.start(),
+                        range.end()
+                    ),
+                )
+            })
+    }
+
+    fn object(&self, attribute: &roxmltree::Attribute) -> Result<Map<String, Value>, Problem> {
+        let bad = |why: &str| {
+            self.attribute_problem(
+                attribute,
+                format!(
+                    "{} must be a JSON object of strings, like '{{\"1\":\"valid\"}}' ({why})",
+                    attribute.name()
+                ),
+            )
+        };
+        let object = match serde_json::from_str::<Value>(attribute.value()) {
+            Ok(Value::Object(object)) => object,
+            Ok(_) => return Err(bad("not an object")),
+            Err(error) => return Err(bad(&error.to_string())),
+        };
+        if object.len() > 64 {
+            return Err(bad("more than 64 entries"));
+        }
+        if object.iter().any(|(key, value)| {
+            key.len() > 64 || value.as_str().is_none_or(|v| v.chars().count() > 64)
+        }) {
+            return Err(bad("each key and word at most 64 characters"));
+        }
+        Ok(object)
+    }
+
+    fn signal(&self, node: roxmltree::Node) -> Result<(String, Value), Problem> {
+        let mut allowed = SIGNAL.to_vec();
+        allowed.push(LABELS);
+        let attributes = self.attributes(node, &allowed)?;
+        let Some(name) = attributes.get("name") else {
+            return Err(self.problem(node, "<signal> needs name=\"…\", the name the run reports"));
+        };
+        let name = self.name(name)?;
+        let mut spec = Map::new();
+        spec.insert("label".into(), json!(name));
+        for key in SIGNAL.iter().skip(1).copied().chain([LABELS]) {
+            let Some(attribute) = attributes.get(key) else {
+                continue;
+            };
+            let value = match key {
+                "label" => json!(self.text(attribute, 80)?),
+                "unit" => json!(self.text(attribute, 16)?),
+                "digits" => json!(self.integer(attribute, 0..=12)?),
+                "better" => json!(self.choice(attribute, &["lower", "higher"])?),
+                "smooth" => {
+                    let smooth = self.number(attribute)?;
+                    if !(smooth > 0.0 && smooth <= 1.0) {
+                        return Err(self.attribute_problem(
+                            attribute,
+                            format!(
+                                "smooth=\"{}\" must be above 0 and at most 1",
+                                attribute.value()
+                            ),
+                        ));
+                    }
+                    json!(smooth)
+                }
+                "as" => json!(self.choice(attribute, &["duration", "compact"])?),
+                "scale" => json!(self.number(attribute)?),
+                "sign" => json!(self.choice(attribute, &["true", "false"])? == "true"),
+                "pick" => json!(self.choice(attribute, &["latest", "best"])?),
+                "vs" => json!(self.choice(attribute, &VS)?),
+                _ => Value::Object(self.object(attribute)?),
+            };
+            spec.insert(key.into(), value);
+        }
+        if spec.get("pick").is_some_and(|pick| pick == "best") && !spec.contains_key("better") {
+            return Err(self.problem(
+                node,
+                format!("signal \"{name}\" picks its best value but declares no better=\"lower|higher\""),
+            ));
+        }
+        Ok((name, Value::Object(spec)))
+    }
+
+    fn block(&mut self, node: roxmltree::Node, index: usize) -> Result<Value, Problem> {
+        let kind = node.tag_name().name();
+        let path = format!("blocks[{index}]");
+        let allowed: Vec<&str> = match kind {
+            "chart" => CHART.iter().chain(BLOCK.iter()).copied().collect(),
+            "stats" => ["of", "vs"].iter().chain(BLOCK.iter()).copied().collect(),
+            "text" => BLOCK.to_vec(),
+            "cells" => ["from"].into_iter().chain(BLOCK).collect(),
+            "bars" => ["from", "by"].into_iter().chain(BLOCK).collect(),
+            "table" => ["name", "columns", "last", "vs"]
+                .iter()
+                .chain(BLOCK.iter())
+                .copied()
+                .collect(),
+            "media" => ["glob", "last"]
+                .iter()
+                .chain(BLOCK.iter())
+                .copied()
+                .collect(),
+            "signal" => return Err(self.problem(
+                node,
+                "<signal> goes before <view>, not inside it: move it above <view> and keep it, \
+                     since its label, unit and better reach every block",
+            )),
+            "series" => return Err(self.problem(node, "<series> goes inside a <chart>")),
+            _ => {
+                return Err(self.problem(
+                    node,
+                    format!("<{kind}> is not a block; a view holds chart, stats, table, text, cells, bars or media"),
+                ))
+            }
+        };
+        let attributes = self.attributes(node, &allowed)?;
+        let mut block = Map::new();
+        let children: Vec<roxmltree::Node> = node
+            .children()
+            .filter(roxmltree::Node::is_element)
+            .collect();
+        if kind != "chart" {
+            if let Some(child) = children.first() {
+                return Err(self.problem(
+                    *child,
+                    if kind == "text" {
+                        "<text> holds plain text; remove the nested element".into()
+                    } else {
+                        format!("<{kind}> holds nothing; write it as <{kind} … />")
+                    },
+                ));
+            }
+        }
+        match kind {
+            "chart" => self.chart(node, &attributes, &children, &path, &mut block)?,
+            "stats" => {
+                let Some(of) = attributes.get("of") else {
+                    return Err(self.problem(node, "<stats> needs of=\"…\", the signals it shows"));
+                };
+                let names = self.names(of, 32)?;
+                for (i, name) in names.iter().enumerate() {
+                    self.refer(node, format!("{path}.stats[{i}]"), Kind::Signal, name);
+                }
+                block.insert("stats".into(), json!(names));
+                if let Some(vs) = attributes.get("vs") {
+                    block.insert("vs".into(), json!(self.choice(vs, &VS)?));
+                }
+            }
+            "text" => {
+                let content: String = node
+                    .children()
+                    .filter(roxmltree::Node::is_text)
+                    .filter_map(|child| child.text())
+                    .collect();
+                let text = content.trim();
+                if text.is_empty() || text.len() > MAX_TEXT {
+                    return Err(self.problem(
+                        node,
+                        format!("<text> needs 1 to {MAX_TEXT} bytes of plain text"),
+                    ));
+                }
+                let names = text_signals(text).map_err(|message| self.problem(node, message))?;
+                for name in names {
+                    self.refer(node, format!("{path}.text"), Kind::Signal, &name);
+                }
+                block.insert("text".into(), json!(text));
+            }
+            "cells" | "bars" => {
+                let Some(from) = attributes.get("from") else {
+                    return Err(self.problem(
+                        node,
+                        format!("<{kind}> needs from=\"…\", the row table the run reports"),
+                    ));
+                };
+                let table = self.name(from)?;
+                self.refer(node, format!("{path}.{kind}"), Kind::Table, &table);
+                self.refer(
+                    node,
+                    format!("{path}.outcome"),
+                    Kind::Outcome(table.clone()),
+                    "outcome",
+                );
+                if kind == "bars" {
+                    let Some(by) = attributes.get("by") else {
+                        return Err(self.problem(
+                            node,
+                            "<bars> needs by=\"…\", the column holding its categories",
+                        ));
+                    };
+                    let column = self.name(by)?;
+                    self.refer(
+                        node,
+                        format!("{path}.by"),
+                        Kind::Column(table.clone()),
+                        &column,
+                    );
+                    block.insert("by".into(), json!(column));
+                }
+                block.insert(kind.into(), json!(table));
+            }
+            "media" => {
+                let glob = attributes.get("glob").ok_or_else(|| {
+                    self.problem(
+                        node,
+                        "<media> needs glob=\"samples/*.png\" relative to the run's artifacts",
+                    )
+                })?;
+                if !super::media::valid_glob(glob.value()) {
+                    return Err(self.attribute_problem(
+                        glob,
+                        format!(
+                            "glob needs a run-relative path up to {} bytes with one * in the filename",
+                            super::media::MAX_PATH
+                        ),
+                    ));
+                }
+                let limit = super::media::LAST as u64;
+                let last = attributes
+                    .get("last")
+                    .map(|last| self.integer(last, 1..=limit))
+                    .transpose()?
+                    .unwrap_or(limit);
+                block.insert("media".into(), json!(glob.value()));
+                block.insert("last".into(), json!(last));
+            }
+            _ => {
+                let Some(name) = attributes.get("name") else {
+                    return Err(
+                        self.problem(node, "<table> needs name=\"…\", the row the run reports")
+                    );
+                };
+                let Some(columns) = attributes.get("columns") else {
+                    return Err(
+                        self.problem(node, "<table> needs columns=\"…\", the columns it shows")
+                    );
+                };
+                let name = self.name(name)?;
+                let columns = self.names(columns, 64)?;
+                self.refer(node, format!("{path}.table"), Kind::Table, &name);
+                for (i, column) in columns.iter().enumerate() {
+                    self.refer(
+                        node,
+                        format!("{path}.columns[{i}]"),
+                        Kind::Column(name.clone()),
+                        column,
+                    );
+                }
+                block.insert("table".into(), json!(name));
+                block.insert("columns".into(), json!(columns));
+                if let Some(last) = attributes.get("last") {
+                    block.insert("last".into(), json!(self.integer(last, 1..=2048)?));
+                }
+                if let Some(vs) = attributes.get("vs") {
+                    block.insert(
+                        "vs".into(),
+                        json!(self.choice(vs, &["parent", "step", "final"])?),
+                    );
+                }
+            }
+        }
+        if let Some(phase) = attributes.get("phase") {
+            let name = phase.value();
+            if name.is_empty() || name.len() > 128 {
+                return Err(self.attribute_problem(phase, "phase must be 1 to 128 bytes".into()));
+            }
+            block.insert("phase".into(), json!(name));
+        }
+        if let Some(title) = attributes.get("title") {
+            block.insert("title".into(), json!(self.text(title, 120)?));
+        }
+        Ok(Value::Object(block))
+    }
+
+    fn chart(
+        &mut self,
+        node: roxmltree::Node,
+        attributes: &BTreeMap<&str, roxmltree::Attribute>,
+        children: &[roxmltree::Node],
+        path: &str,
+        block: &mut Map<String, Value>,
+    ) -> Result<(), Problem> {
+        let from = attributes.get("from").map(|a| self.name(a)).transpose()?;
+        let ghost = attributes
+            .get("ghost")
+            .map(|ghost| self.choice(ghost, &["parent", "false"]))
+            .transpose()?
+            .unwrap_or_else(|| "parent".into());
+        let column = |table: &Option<String>| match table {
+            Some(table) => Kind::Column(table.clone()),
+            None => Kind::Signal,
+        };
+        let y = attributes
+            .get("y")
+            .map(|y| self.names(y, MAX_SERIES))
+            .transpose()?;
+        if y.is_some() == !children.is_empty() {
+            return Err(self.problem(
+                node,
+                if y.is_some() {
+                    "a chart takes y=\"…\" or <series> inside it, not both"
+                } else {
+                    "<chart> needs y=\"…\", the signals it draws, or <series x=\"…\" y=\"…\"/> inside it"
+                },
+            ));
+        }
+        if let Some(table) = &from {
+            self.refer(node, format!("{path}.from"), Kind::Table, table);
+        }
+        for (i, name) in y.iter().flatten().enumerate() {
+            self.refer(node, format!("{path}.chart[{i}]"), column(&from), name);
+        }
+        block.insert("chart".into(), json!(y.unwrap_or_default()));
+        if let Some(x) = attributes.get("x") {
+            if from.is_none() {
+                return Err(self.attribute_problem(
+                    x,
+                    "x names a table column: add from=\"TABLE\" or leave x out to use the run's reported steps or elapsed time".into(),
+                ));
+            }
+            if !children.is_empty() {
+                return Err(self.attribute_problem(
+                    x,
+                    "each <series> names its own x, so the chart takes none".into(),
+                ));
+            }
+            let name = self.name(x)?;
+            self.refer(node, format!("{path}.x"), column(&from), &name);
+            block.insert("x".into(), json!(name));
+        } else if from.is_some() && children.is_empty() {
+            return Err(self.problem(
+                node,
+                "a chart from a table needs x=\"COLUMN\", the column across the bottom",
+            ));
+        }
+        if let Some(table) = &from {
+            block.insert("from".into(), json!(table));
+        }
+        if !children.is_empty() {
+            if from.is_none() {
+                return Err(self.problem(
+                    children[0],
+                    "<series> draws columns of a table: add from=\"TABLE\" to the chart",
+                ));
+            }
+            if children.len() > MAX_SERIES {
+                return Err(self.problem(
+                    children[MAX_SERIES],
+                    format!("a chart draws at most {MAX_SERIES} series"),
+                ));
+            }
+            let mut series = Vec::new();
+            for (i, child) in children.iter().enumerate() {
+                if child.tag_name().name() != "series" {
+                    return Err(self.problem(
+                        *child,
+                        format!(
+                            "<{}> cannot go inside <chart>; only <series>",
+                            child.tag_name().name()
+                        ),
+                    ));
+                }
+                if let Some(inner) = child.children().find(roxmltree::Node::is_element) {
+                    return Err(
+                        self.problem(inner, "<series> holds nothing; write it as <series … />")
+                    );
+                }
+                let attributes = self.attributes(*child, &["x", "y", "label", "ghost"])?;
+                let (Some(x), Some(y)) = (attributes.get("x"), attributes.get("y")) else {
+                    return Err(
+                        self.problem(*child, "<series> needs x=\"COLUMN\" and y=\"COLUMN\"")
+                    );
+                };
+                let (x, y) = (self.name(x)?, self.name(y)?);
+                self.refer(*child, format!("{path}.series[{i}].x"), column(&from), &x);
+                self.refer(*child, format!("{path}.series[{i}].y"), column(&from), &y);
+                let mut one = json!({"x": x, "y": y});
+                if let Some(label) = attributes.get("label") {
+                    one["label"] = json!(self.text(label, 80)?);
+                }
+                if let Some(drawn) = attributes.get("ghost") {
+                    one["ghost"] = json!(self.choice(drawn, &["true", "false"])? == "true");
+                }
+                series.push(one);
+            }
+            block.insert("series".into(), json!(series));
+        }
+        if let Some(by) = attributes.get("by") {
+            let Some(table) = &from else {
+                return Err(self.attribute_problem(
+                    by,
+                    "by=\"COLUMN\" splits a table's rows: add from=\"TABLE\"".into(),
+                ));
+            };
+            if !children.is_empty() {
+                return Err(self.attribute_problem(
+                    by,
+                    "a chart splits its rows by a column or names its <series>, not both".into(),
+                ));
+            }
+            let name = self.name(by)?;
+            self.refer(
+                node,
+                format!("{path}.by"),
+                Kind::Column(table.clone()),
+                &name,
+            );
+            block.insert("by".into(), json!(name));
+        }
+        for (attribute, key) in [("x-scale", "xScale"), ("y-scale", "yScale")] {
+            if let Some(scale) = attributes.get(attribute) {
+                if self.choice(scale, &["linear", "log"])? == "log" {
+                    block.insert(key.into(), json!("log"));
+                }
+            }
+        }
+        if let Some(range) = attributes.get("x-range") {
+            if from.is_some() {
+                return Err(self.attribute_problem(
+                    range,
+                    "x-range sets how far a chart over the run's steps reaches; a chart from a table spans its points".into(),
+                ));
+            }
+            if self.choice(range, &["run", "parent"])? == "parent" {
+                block.insert("xRange".into(), json!("parent"));
+            }
+        }
+        if let Some(mark) = attributes.get("mark") {
+            block.insert(
+                "mark".into(),
+                json!(self.choice(mark, &["line", "points", "bars"])?),
+            );
+        }
+        block.insert("ghost".into(), json!(ghost));
+        Ok(())
+    }
+}
+
+pub(crate) fn compile(markup: &str) -> Result<Compiled, Problem> {
+    let first = |message: String| Problem {
+        line: 1,
+        column: 1,
+        message,
+    };
+    if markup.len() > MAX_BYTES {
+        return Err(first(format!(
+            "the view is {} bytes; at most {MAX_BYTES}",
+            markup.len()
+        )));
+    }
+    if let Some(at) = ["<!DOCTYPE", "<!ENTITY", "<?xml"]
+        .iter()
+        .filter_map(|token| markup.find(token))
+        .min()
+    {
+        let line = markup[..at].matches('\n').count() as u32 + 1;
+        let column = markup[..at]
+            .rsplit('\n')
+            .next()
+            .map_or(0, |l| l.chars().count()) as u32
+            + 1;
+        return Err(Problem {
+            line,
+            column,
+            message: "a view has no XML declaration, DTD or entities".into(),
+        });
+    }
+    let text = format!("{WRAPPER}{markup}</orx>");
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: 4096,
+        ..Default::default()
+    };
+    let document = match roxmltree::Document::parse_with_options(&text, options) {
+        Ok(document) => document,
+        Err(error) => {
+            let at = error.pos();
+            let column = if at.row == 1 {
+                at.col.saturating_sub(WRAPPER.len() as u32).max(1)
+            } else {
+                at.col
+            };
+            let message = error.to_string();
+            let message = message
+                .strip_suffix(&format!(" at {at}"))
+                .unwrap_or(&message);
+            return Err(Problem {
+                line: at.row,
+                column,
+                message: format!("the markup is not well formed: {message}"),
+            });
+        }
+    };
+    let mut parser = Parser {
+        document: &document,
+        references: Vec::new(),
+    };
+    for node in document.descendants() {
+        let depth = node.ancestors().filter(roxmltree::Node::is_element).count();
+        if node.is_pi() {
+            return Err(parser.problem(node, "processing instructions are not allowed in a view"));
+        }
+        if node.is_text()
+            && node.text().is_some_and(|t| !t.trim().is_empty())
+            && node
+                .parent_element()
+                .is_none_or(|parent| !parent.has_tag_name("text"))
+        {
+            return Err(parser.problem(
+                node,
+                "text is not allowed in a view; put words in label=\"…\" or title=\"…\"",
+            ));
+        }
+        if !node.is_element() || node == document.root_element() {
+            continue;
+        }
+        let name = node.tag_name().name();
+        if node.tag_name().namespace().is_some() || !ELEMENTS.contains(&name) {
+            return Err(parser.problem(
+                node,
+                format!(
+                    "unknown element \"{name}\"; allowed: {}",
+                    ELEMENTS.join(", ")
+                ),
+            ));
+        }
+        if depth > MAX_DEPTH {
+            return Err(parser.problem(node, format!("a view nests at most {MAX_DEPTH} deep")));
+        }
+    }
+
+    let top: Vec<roxmltree::Node> = document
+        .root_element()
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .collect();
+    let mut signals = Map::new();
+    let mut view = None;
+    for node in &top {
+        match node.tag_name().name() {
+            "signal" => {
+                if let Some(child) = node.children().find(roxmltree::Node::is_element) {
+                    return Err(
+                        parser.problem(child, "<signal> holds nothing; write it as <signal … />")
+                    );
+                }
+                let (name, spec) = parser.signal(*node)?;
+                if signals.contains_key(&name) {
+                    return Err(
+                        parser.problem(*node, format!("signal \"{name}\" is declared twice"))
+                    );
+                }
+                if signals.len() == MAX_SIGNALS {
+                    return Err(parser.problem(
+                        *node,
+                        format!("a view declares at most {MAX_SIGNALS} signals"),
+                    ));
+                }
+                signals.insert(name, spec);
+            }
+            "view" if view.is_some() => {
+                return Err(parser.problem(*node, "a view has exactly one <view>"));
+            }
+            "view" => view = Some(*node),
+            other => {
+                return Err(parser.problem(
+                    *node,
+                    format!("<{other}> goes inside <view>; only <signal> and <view> stand alone"),
+                ))
+            }
+        }
+    }
+    let Some(view) = view else {
+        return Err(first(
+            "a view needs one <view> holding its blocks, after its <signal> declarations".into(),
+        ));
+    };
+    let attributes = parser.attributes(view, &["headline"])?;
+    let headline = match attributes.get("headline") {
+        Some(headline) => parser.names(headline, 8)?,
+        None => Vec::new(),
+    };
+    for (i, name) in headline.iter().enumerate() {
+        parser.refer(view, format!("headline[{i}]"), Kind::Signal, name);
+    }
+    let blocks: Vec<roxmltree::Node> = view
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .collect();
+    if blocks.len() > MAX_BLOCKS {
+        return Err(parser.problem(
+            blocks[MAX_BLOCKS],
+            format!("a view holds at most {MAX_BLOCKS} blocks"),
+        ));
+    }
+    let media_limit = super::media::BLOCKS;
+    if let Some(extra) = blocks
+        .iter()
+        .filter(|node| node.has_tag_name("media"))
+        .nth(media_limit)
+    {
+        return Err(parser.problem(
+            *extra,
+            format!("a view holds at most {media_limit} media blocks"),
+        ));
+    }
+    let blocks = blocks
+        .iter()
+        .enumerate()
+        .map(|(index, node)| parser.block(*node, index))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let declared = signals.keys().cloned().collect();
+    Ok(Compiled {
+        tree: json!({"signals": signals, "headline": headline, "blocks": blocks}),
+        references: parser.references,
+        declared,
+    })
+}
+
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('"', "&quot;")
+        .replace('<', "&lt;")
+}
+
+pub(crate) fn markup(tree: &Value) -> String {
+    let names = |value: &Value| {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut lines = Vec::new();
+    for (name, spec) in tree["signals"].as_object().into_iter().flatten() {
+        let mut line = format!("<signal name=\"{name}\"");
+        for (key, value) in spec.as_object().into_iter().flatten() {
+            if key == "label" && value == name {
+                continue;
+            }
+            let text = match value {
+                Value::String(text) => text.clone(),
+                Value::Object(_) => value.to_string(),
+                other => other.to_string(),
+            };
+            line.push_str(&format!(" {key}=\"{}\"", escape(&text)));
+        }
+        lines.push(format!("{line} />"));
+    }
+    let headline = names(&tree["headline"]);
+    lines.push(if headline.is_empty() {
+        "<view>".into()
+    } else {
+        format!("<view headline=\"{headline}\">")
+    });
+    for block in tree["blocks"].as_array().into_iter().flatten() {
+        let mut line = String::new();
+        let attribute = |line: &mut String, key: &str, value: &Value| {
+            let text = match value {
+                Value::String(text) => escape(text),
+                Value::Array(_) => names(value),
+                other => other.to_string(),
+            };
+            line.push_str(&format!(" {key}=\"{text}\""));
+        };
+        if let Some(chart) = block.get("chart") {
+            line.push_str("  <chart");
+            if chart.as_array().is_some_and(|y| !y.is_empty()) {
+                attribute(&mut line, "y", chart);
+            }
+            for (key, name) in [
+                ("x", "x"),
+                ("from", "from"),
+                ("by", "by"),
+                ("xScale", "x-scale"),
+                ("yScale", "y-scale"),
+                ("xRange", "x-range"),
+                ("mark", "mark"),
+                ("ghost", "ghost"),
+            ] {
+                if let Some(value) = block.get(key) {
+                    attribute(&mut line, name, value);
+                }
+            }
+        } else if let Some(stats) = block.get("stats") {
+            line.push_str("  <stats");
+            attribute(&mut line, "of", stats);
+            if let Some(vs) = block.get("vs") {
+                attribute(&mut line, "vs", vs);
+            }
+        } else if let Some(table) = block.get("table") {
+            line.push_str("  <table");
+            attribute(&mut line, "name", table);
+            for key in ["columns", "last", "vs"] {
+                if let Some(value) = block.get(key) {
+                    attribute(&mut line, key, value);
+                }
+            }
+        }
+        for key in BLOCK {
+            if let Some(value) = block.get(key) {
+                attribute(&mut line, key, value);
+            }
+        }
+        match block["series"].as_array() {
+            Some(series) => {
+                lines.push(format!("{line}>"));
+                for one in series {
+                    let mut child = "    <series".to_owned();
+                    for key in ["x", "y", "label", "ghost"] {
+                        if let Some(value) = one.get(key) {
+                            attribute(&mut child, key, value);
+                        }
+                    }
+                    lines.push(format!("{child} />"));
+                }
+                lines.push("  </chart>".into());
+            }
+            None => lines.push(format!("{line} />")),
+        }
+    }
+    if lines.last().is_some_and(|line| line.starts_with("<view")) {
+        let open = lines.pop().unwrap_or_default();
+        lines.push(open.replace('>', " />"));
+    } else {
+        lines.push("</view>".into());
+    }
+    lines.join("\n") + "\n"
+}
+
+pub fn etag(raw: Option<&Value>) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(raw.map(Value::to_string).unwrap_or_default().as_bytes());
+    format!("\"{}\"", &format!("{digest:x}")[..16])
+}
+
+pub fn stored(raw: Option<&Value>) -> Option<String> {
+    raw?["view"].as_str().map(str::to_owned)
+}
+
+pub fn stored_patterns(
+    experiment: &str,
+    raw: Option<&Value>,
+) -> system::error::Result<orx_signals::Config> {
+    let Some(patterns) = raw.and_then(|settings| settings.get("patterns")) else {
+        return Ok(orx_signals::Config::default());
+    };
+    let patterns = serde_json::from_value(patterns.clone()).map_err(|error| {
+        system::error::anyhow!("Experiment {experiment}'s patterns are unreadable: {error}")
+    })?;
+    Ok(orx_signals::Config {
+        patterns,
+        ..Default::default()
+    })
+}
+
+pub(crate) fn run_patterns(
+    store: &store::Store,
+    run: &str,
+) -> system::error::Result<orx_signals::Config> {
+    match store.run_monitor_settings(run)? {
+        Some((experiment, raw)) => stored_patterns(&experiment, raw.as_ref()),
+        None => Ok(orx_signals::Config::default()),
+    }
+}
+
+pub fn stored_plan(
+    experiment: &str,
+    raw: Option<&Value>,
+) -> system::error::Result<Vec<orx_signals::Stage>> {
+    match raw.and_then(|settings| settings.get("plan")) {
+        None => Ok(Vec::new()),
+        Some(plan) => orx_signals::plan(plan, false).map_err(|error| {
+            system::error::anyhow!("Experiment {experiment}'s plan is unreadable: {error}")
+        }),
+    }
+}
+
+const CONFIG_KEYS: [&str; 4] = ["plan", "rules", "brief", "watch"];
+
+pub(crate) const BRIEF_LABELS: [&str; 6] = [
+    "question",
+    "healthy",
+    "noise",
+    "worth_a_flag",
+    "from_parent",
+    "decided",
+];
+const MAX_BRIEF: usize = 3200;
+const GAPS: [(&str, u64, u64); 2] = [("minGapS", 30, 3600), ("maxGapS", 60, 86_400)];
+
+#[derive(Debug, Default)]
+pub(crate) struct Config {
+    pub plan: Option<Vec<orx_signals::Stage>>,
+    pub rules: Option<Vec<super::rules::Rule>>,
+    pub brief: Option<Map<String, Value>>,
+    pub watch: Option<Map<String, Value>>,
+}
+
+pub(crate) fn config_of(given: &Value, source: &Source, fix: &str) -> Result<Config, Refusal> {
+    let file = source.config.unwrap_or("<config>");
+    let refuse = |why: String| Refusal::Invalid(format!("Config {file}: {why}. {fix}"));
+    let keys = format!("{} and {}", CONFIG_KEYS[..3].join(", "), CONFIG_KEYS[3]);
+    let fields = given
+        .as_object()
+        .filter(|fields| !fields.is_empty())
+        .ok_or_else(|| refuse(format!("give a JSON object with {keys}")))?;
+    if let Some(key) = fields
+        .keys()
+        .find(|key| !CONFIG_KEYS.contains(&key.as_str()))
+    {
+        return Err(refuse(format!(
+            "\"{key}\" is not something this orx reads; a config takes {keys}"
+        )));
+    }
+    let plan = fields
+        .get("plan")
+        .map(|plan| orx_signals::plan(plan, true).map_err(&refuse))
+        .transpose()?;
+    let rules = fields
+        .get("rules")
+        .map(super::rules::parse)
+        .transpose()
+        .map_err(&refuse)?;
+    let brief = fields
+        .get("brief")
+        .map(|brief| {
+            let lines = brief.as_object().ok_or_else(|| {
+                refuse(format!(
+                    "a brief is an object of text by label: {}",
+                    BRIEF_LABELS.join(", ")
+                ))
+            })?;
+            if let Some(label) = lines
+                .keys()
+                .find(|label| !BRIEF_LABELS.contains(&label.as_str()))
+            {
+                return Err(refuse(format!(
+                    "the brief has no label \"{label}\"; it takes {}",
+                    BRIEF_LABELS.join(", ")
+                )));
+            }
+            if let Some((label, _)) = lines.iter().find(|(_, text)| !text.is_string()) {
+                return Err(refuse(format!("the brief's \"{label}\" is text")));
+            }
+            let size: usize = lines.values().filter_map(Value::as_str).map(str::len).sum();
+            if size > MAX_BRIEF {
+                return Err(refuse(format!(
+                    "the brief is {size} bytes; keep it to {MAX_BRIEF}, about 800 tokens"
+                )));
+            }
+            Ok(lines.clone())
+        })
+        .transpose()?;
+    let watch = fields
+        .get("watch")
+        .map(|watch| {
+            let gaps = watch.as_object().ok_or_else(|| {
+                refuse("watch is an object: {\"minGapS\": N, \"maxGapS\": N}".into())
+            })?;
+            for (key, value) in gaps {
+                let (_, low, high) =
+                    GAPS.iter().find(|(name, ..)| name == key).ok_or_else(|| {
+                        refuse(format!(
+                            "watch has no \"{key}\"; it takes minGapS and maxGapS"
+                        ))
+                    })?;
+                if !value.as_u64().is_some_and(|n| (*low..=*high).contains(&n)) {
+                    return Err(refuse(format!(
+                        "watch's {key} is a whole number of seconds from {low} to {high}"
+                    )));
+                }
+            }
+            let (min, max) = super::watch::gap_seconds(watch);
+            if min > max {
+                return Err(refuse("watch's minGapS is longer than its maxGapS".into()));
+            }
+            Ok(gaps.clone())
+        })
+        .transpose()?;
+    Ok(Config {
+        plan,
+        rules,
+        brief,
+        watch,
+    })
+}
+
+pub fn patterns(
+    given: &Value,
+    source: &Source,
+    fix: &str,
+) -> Result<
+    (
+        orx_signals::Config,
+        Option<std::sync::Arc<orx_signals::Patterns>>,
+    ),
+    Refusal,
+> {
+    let file = source.patterns.unwrap_or("<patterns>");
+    let patterns = serde_json::from_value(given.clone()).map_err(|error| {
+        Refusal::Invalid(format!(
+            "Pattern {file}: give a JSON list of {{\"regex\", \"phase\", \"unit\", \"row\"}} objects ({error}). {fix}"
+        ))
+    })?;
+    let config = orx_signals::Config {
+        patterns,
+        ..Default::default()
+    };
+    let compiled = orx_signals::Patterns::compile(&config).map_err(|error| {
+        let at = match error.column {
+            Some(column) => format!("invalid regex at column {column}: "),
+            None => String::new(),
+        };
+        Refusal::Invalid(format!(
+            "Pattern {file}: pattern {}: {at}{}. {fix}",
+            error.index + 1,
+            error.reason
+        ))
+    })?;
+    let compiled = (!compiled.is_empty()).then(|| std::sync::Arc::new(compiled));
+    Ok((config, compiled))
+}
+
+#[derive(Debug)]
+pub enum Refusal {
+    Missing(String),
+    Invalid(String),
+    Changed(String),
+    Failed(String),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ChartEdit {
+    X { log: bool },
+    Y { log: bool },
+    Smooth { signal: String, weight: Option<f64> },
+}
+
+pub fn edit_chart(markup: &str, block: usize, edit: ChartEdit) -> Result<String, Refusal> {
+    let unreadable = || {
+        Refusal::Invalid("This chart's view couldn't be read. Reopen the run and try again.".into())
+    };
+    let wrapped = format!("{WRAPPER}{markup}</orx>");
+    let document = roxmltree::Document::parse(&wrapped).map_err(|_| unreadable())?;
+    let root = document.root_element();
+    let view = root
+        .children()
+        .find(|node| node.has_tag_name("view"))
+        .ok_or_else(unreadable)?;
+    let chart = view
+        .children()
+        .filter(roxmltree::Node::is_element)
+        .nth(block)
+        .filter(|node| node.has_tag_name("chart"))
+        .ok_or_else(|| {
+            Refusal::Invalid("This chart is unavailable. Reopen the run and try again.".into())
+        })?;
+    let (node, attr, value) = match edit {
+        ChartEdit::X { log } => (chart, "x-scale", log.then(|| "log".to_owned())),
+        ChartEdit::Y { log } => (chart, "y-scale", log.then(|| "log".to_owned())),
+        ChartEdit::Smooth { signal, weight } => {
+            if chart.attribute("from").is_some()
+                || !matches!(chart.attribute("mark"), None | Some("line"))
+                || !chart
+                    .attribute("y")
+                    .is_some_and(|names| names.split_whitespace().any(|name| name == signal))
+            {
+                return Err(Refusal::Invalid(
+                    "Smoothing is available for lines drawn from run signals.".into(),
+                ));
+            }
+            let declaration = root.children().find(|node| {
+                node.has_tag_name("signal")
+                    && node
+                        .attribute("name")
+                        .is_some_and(|name| name.trim() == signal)
+            });
+            let Some(node) = declaration else {
+                let mut markup = markup.to_owned();
+                if let Some(weight) = weight {
+                    markup.insert_str(
+                        view.range().start - WRAPPER.len(),
+                        &format!(
+                            "<signal name=\"{}\" smooth=\"{weight}\" />\n",
+                            escape(&signal)
+                        ),
+                    );
+                }
+                return Ok(markup);
+            };
+            (node, "smooth", weight.map(|weight| weight.to_string()))
+        }
+    };
+    let mut markup = markup.to_owned();
+    let at = node.range().start + 1 + node.tag_name().name().len() - WRAPPER.len();
+    if let Some(attribute) = node.attributes().find(|attribute| attribute.name() == attr) {
+        let range = attribute.range();
+        let start = range.start - WRAPPER.len();
+        let end = range.end - WRAPPER.len();
+        if let Some(value) = value {
+            markup.replace_range(start..end, &format!("{attr}=\"{value}\""));
+        } else {
+            let before = markup[at..start]
+                .trim_end_matches([' ', '\t', '\r', '\n'])
+                .len();
+            markup.replace_range(at + before..end, "");
+        }
+    } else if let Some(value) = value {
+        markup.insert_str(at, &format!(" {attr}=\"{value}\""));
+    }
+    Ok(markup)
+}
+
+impl From<system::error::Error> for Refusal {
+    fn from(error: system::error::Error) -> Self {
+        if error.is::<api::NotFound>() {
+            return Self::Missing(error.to_string());
+        }
+        Self::Failed(format!("{error:#}"))
+    }
+}
+
+pub struct Source<'a> {
+    pub file: Option<&'a str>,
+    pub patterns: Option<&'a str>,
+    pub config: Option<&'a str>,
+}
+
+impl Source<'_> {
+    fn name(&self) -> &str {
+        self.file.unwrap_or("<stdin>")
+    }
+
+    fn flag(&self) -> String {
+        match self.file {
+            Some(file) => format!("--file {file}"),
+            None => "--stdin".into(),
+        }
+    }
+}
+
+const NEWEST_RUNS: usize = 16;
+
+fn seen_on(
+    store: &store::Store,
+    experiment: &str,
+) -> system::error::Result<(Seen, Option<String>)> {
+    let mut seen = Seen::default();
+    let mut newest = None;
+    for run in store
+        .list_runs_by_experiment(experiment)?
+        .iter()
+        .take(NEWEST_RUNS)
+    {
+        if let Some(snapshot) = super::monitor::checkpoint(store, &run.id)? {
+            newest.get_or_insert_with(|| run.id.clone());
+            seen.add(Seen::of(&snapshot));
+        }
+    }
+    Ok((seen, newest))
+}
+
+fn experiment_of(store: &store::Store, id: &str) -> Result<store::LocalExperiment, Refusal> {
+    Ok(crate::resolve::resolve_experiment(store, id)?)
+}
+
+pub fn described(store: &store::Store, id: &str) -> Result<Value, Refusal> {
+    experiment_of(store, id)?;
+    let raw = store.experiment_monitor_settings(id)?;
+    let mut described = view_of(store, id, raw.as_ref())?;
+    described["patterns"] = json!(stored_patterns(id, raw.as_ref())?.patterns);
+    described["plan"] = json!(stored_plan(id, raw.as_ref())?);
+    let rules = super::rules::stored(id, raw.as_ref())?;
+    described["rules"] = json!(rules
+        .iter()
+        .map(super::rules::Rule::json)
+        .collect::<Vec<_>>());
+    let settings = raw.unwrap_or(Value::Null);
+    for key in ["brief", "watch"] {
+        if settings[key].is_object() {
+            described[key] = settings[key].clone();
+        }
+    }
+    Ok(described)
+}
+
+fn view_of(store: &store::Store, id: &str, raw: Option<&Value>) -> Result<Value, Refusal> {
+    let etag = etag(raw);
+    if let Some(markup) = stored(raw) {
+        let tree = compile(&markup)
+            .map_err(|problem| {
+                Refusal::Failed(problem.text(
+                    &format!("of {id}"),
+                    &format!("Run `orx exp view set {id} --file PATH` with a view this orx reads."),
+                ))
+            })?
+            .tree;
+        return Ok(
+            json!({"markup": markup, "tree": tree, "etag": etag, "fromExperimentId": id, "isDefault": false}),
+        );
+    }
+    let mut tree = super::monitor::default_view(None);
+    for run in store.list_runs_by_experiment(id)?.iter().take(NEWEST_RUNS) {
+        if let Some(snapshot) = super::monitor::checkpoint(store, &run.id)? {
+            tree = super::monitor::default_view(Some(&snapshot));
+            break;
+        }
+    }
+    Ok(
+        json!({"markup": null, "derived": markup(&tree), "tree": tree, "etag": etag, "fromExperimentId": id, "isDefault": true}),
+    )
+}
+
+pub fn set(
+    store: &store::Store,
+    id: &str,
+    expected: &str,
+    markup: Option<&str>,
+    given: Option<&Value>,
+    configured: Option<&Value>,
+    source: &Source,
+) -> Result<Value, Refusal> {
+    experiment_of(store, id)?;
+    let (seen, newest) = if markup.is_some() || given.is_some() {
+        seen_on(store, id)?
+    } else {
+        (Seen::default(), None)
+    };
+    let check_fix = |flag: String| match &newest {
+        Some(run) => format!("Run `orx exp view check {run} {flag}`."),
+        None => format!("Run `orx exp view set {id} {flag}`."),
+    };
+    let config = match given {
+        Some(given) => {
+            let file = source.patterns.unwrap_or("PATH");
+            Some(patterns(
+                given,
+                source,
+                &check_fix(format!("--pattern {file}")),
+            )?)
+        }
+        None => None,
+    };
+    let mut pending = Vec::new();
+    let tree = if let Some(markup) = markup {
+        let compiled = compile(markup).map_err(|problem| {
+            let fix = match source.file {
+                Some(_) => check_fix(source.flag()),
+                None => format!("Run `orx exp view set {id} --stdin`."),
+            };
+            Refusal::Invalid(problem.text(source.name(), &fix))
+        })?;
+        let mut expected = Seen::default();
+        if let Some((_, Some(patterns))) = &config {
+            for (table, names) in patterns.named_outputs() {
+                let columns = match table {
+                    Some(table) => expected.tables.entry(table.to_owned()).or_default(),
+                    None => &mut expected.signals,
+                };
+                columns.extend(names.into_iter().map(str::to_owned));
+            }
+        }
+        pending = compiled
+            .check_with_patterns(&seen, &expected)
+            .map_err(|problem| {
+                Refusal::Invalid(problem.text(
+                    source.name(),
+                    &format!("Run `orx exp view set {id} {}`.", source.flag()),
+                ))
+            })?;
+        Some(compiled.tree)
+    } else {
+        None
+    };
+    let configured = match configured {
+        Some(given) => {
+            let file = source.config.unwrap_or("PATH");
+            config_of(
+                given,
+                source,
+                &format!("Run `orx exp view set {id} --config {file}`."),
+            )?
+        }
+        None => Config::default(),
+    };
+    let patch = |raw: Option<&Value>| -> system::error::Result<Value> {
+        let mut settings = match raw {
+            Some(Value::Object(settings)) => settings.clone(),
+            None => Map::new(),
+            Some(_) => {
+                return Err(system::error::anyhow!(
+                    "Experiment {id}'s run view settings are unreadable; they are left as they are"
+                ))
+            }
+        };
+        if let Some(markup) = markup {
+            settings.insert("view".into(), json!(markup));
+        }
+        if let Some((config, _)) = &config {
+            settings.insert("patterns".into(), json!(config.patterns));
+        }
+        match &configured.plan {
+            Some(plan) if plan.is_empty() => {
+                settings.remove("plan");
+            }
+            Some(plan) => {
+                settings.insert("plan".into(), json!(plan));
+            }
+            None => {}
+        }
+        match &configured.rules {
+            Some(rules) if rules.is_empty() => {
+                settings.remove("rules");
+            }
+            Some(rules) => {
+                let rules: Vec<Value> = rules.iter().map(super::rules::Rule::json).collect();
+                settings.insert("rules".into(), json!(rules));
+            }
+            None => {}
+        }
+        for (key, value) in [("brief", &configured.brief), ("watch", &configured.watch)] {
+            match value {
+                Some(value) if value.is_empty() => {
+                    settings.remove(key);
+                }
+                Some(value) => {
+                    settings.insert(key.into(), json!(value));
+                }
+                None => {}
+            }
+        }
+        Ok(Value::Object(settings))
+    };
+    let saved = store.patch_experiment_monitor_settings(id, |raw| {
+        if etag(raw) != expected {
+            return Ok(None);
+        }
+        let next = patch(raw)?;
+        let desired = stored_patterns(id, Some(&next))?;
+        let refold = !stored_patterns(id, raw).is_ok_and(|old| old == desired);
+        Ok(Some((next, refold)))
+    })?;
+    let Some(saved) = saved else {
+        return Err(Refusal::Changed(format!(
+            "Experiment {id} changed while saving its view. Run `orx exp view get {id}` and retry."
+        )));
+    };
+    let mut settings = saved.as_object().cloned().unwrap_or_default();
+    let markup = settings.get("view").and_then(Value::as_str);
+    let mut answer = json!({
+        "markup": markup,
+        "isDefault": markup.is_none(),
+        "fromExperimentId": id,
+        "etag": etag(Some(&saved)),
+        "pending": pending,
+    });
+    if let Some(tree) = tree {
+        answer["tree"] = tree;
+    }
+    for key in ["patterns", "plan", "rules"] {
+        answer[key] = settings.remove(key).unwrap_or_else(|| json!([]));
+    }
+    for key in ["brief", "watch"] {
+        if let Some(value) = settings.remove(key).filter(Value::is_object) {
+            answer[key] = value;
+        }
+    }
+    Ok(answer)
+}
+
+pub fn check(
+    store: &store::Store,
+    run: &str,
+    markup: Option<&str>,
+    folded: Option<&orx_signals::Snapshot>,
+    source: &Source,
+) -> Result<Value, Refusal> {
+    let row = crate::resolve::resolve_run(store, run)?;
+    let experiment = &row.experiment_id;
+    let saved = stored(store.experiment_monitor_settings(experiment)?.as_ref());
+    let (markup, name, fix) = match markup {
+        Some(markup) => (
+            Some(markup.to_owned()),
+            source.name().to_owned(),
+            match source.file {
+                Some(_) => format!("Run `orx exp view check {run} {}`.", source.flag()),
+                None => format!("Run `orx exp view set {experiment} --stdin`."),
+            },
+        ),
+        None => (
+            saved,
+            format!("of {experiment}"),
+            format!("Run `orx exp view set {experiment} --file PATH`."),
+        ),
+    };
+    let kept = if folded.is_none() {
+        super::monitor::checkpoint(store, run)?
+    } else {
+        None
+    };
+    let folded = folded.or(kept.as_deref());
+    let seen = folded.map(Seen::of).unwrap_or_default();
+    let mut report = json!({
+        "runId": run,
+        "experimentId": experiment,
+        "status": row.status,
+        "seen": {"signals": seen.signals, "tables": seen.tables},
+        "markup": markup,
+        "tree": null,
+        "pending": [],
+    });
+    if let Some((folded, tally)) = folded.and_then(|f| Some((f, f.tally.as_ref()?))) {
+        let regexes = folded
+            .patterns
+            .as_ref()
+            .map(|p| p.regexes())
+            .unwrap_or_default();
+        report["lines"] = json!(tally.entries);
+        report["read"] =
+            json!({"bytes": folded.cursor.offset, "complete": folded.coverage.complete});
+        report["patterns"] = tally
+            .hits
+            .iter()
+            .zip(regexes)
+            .map(|(hit, regex)| {
+                let first = hit
+                    .first
+                    .as_ref()
+                    .map(|(line, text)| json!({"line": line, "text": text}));
+                json!({"regex": regex, "matched": hit.matched, "first": first})
+            })
+            .collect();
+    }
+    if let Some(folded) = folded {
+        report["stages"] = folded.phases.iter()
+            .map(|p| json!({"name": p.name, "done": p.done, "of": p.of, "unit": p.unit, "source": p.source}))
+            .collect();
+    }
+    let mut monitor = super::monitor::monitor(store, &row)?.1;
+    report["disagrees"] = monitor["disagrees"].take();
+    if let Some(markup) = report["markup"].as_str().map(str::to_owned) {
+        let compiled =
+            compile(&markup).map_err(|problem| Refusal::Invalid(problem.text(&name, &fix)))?;
+        let pending = compiled.check(&seen).map_err(|problem| {
+            let mut message = problem.text(&name, &fix);
+            if report["read"]["complete"] == false {
+                let byte = report["read"]["bytes"].as_u64().unwrap_or_default();
+                message.push_str(&format!(
+                    " Log coverage was incomplete through byte {byte}. The missing names may appear outside the checked bytes."
+                ));
+            }
+            Refusal::Invalid(message)
+        })?;
+        if compiled.tree["blocks"]
+            .as_array()
+            .is_some_and(|blocks| blocks.iter().any(|block| block["media"].is_string()))
+        {
+            report["media"] = if compiled.tree == monitor["view"] {
+                monitor["media"].take()
+            } else {
+                let backend = super::media::backend(store, &row)?;
+                super::media::project(store, &row, &backend, &compiled.tree)
+            };
+        }
+        report["tree"] = compiled.tree;
+        report["pending"] = json!(pending);
+    }
+    Ok(report)
+}
+
+pub fn shown(
+    run: &store::StoredRun,
+    monitor: &Value,
+    summary: &Value,
+    declared: &[orx_signals::Stage],
+    replay: Option<&orx_signals::Snapshot>,
+    pattern_error: Option<&str>,
+) -> String {
+    use super::monitor::value_text;
+
+    fn names(value: &Value) -> Vec<&str> {
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect()
+    }
+
+    fn pairs<'a>(
+        body: &'a Value,
+        from: Option<&str>,
+        x: &str,
+        y: &str,
+    ) -> Vec<(&'a Value, &'a Value)> {
+        if let Some(from) = from {
+            body["rows"][from]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|row| (&row[x], &row[y]))
+                .collect()
+        } else {
+            body["series"][y]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|point| (&point[0], &point[1]))
+                .collect()
+        }
+    }
+
+    fn chart_series<'a>(block: &'a Value, default_x: &'a str) -> Vec<(&'a str, &'a str, bool)> {
+        let mut series: Vec<_> = block["series"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|one| {
+                Some((
+                    one["x"].as_str()?,
+                    one["y"].as_str()?,
+                    one["ghost"] != false,
+                ))
+            })
+            .collect();
+        if series.is_empty() {
+            let x = if block["from"].is_string() {
+                block["x"].as_str().unwrap_or("step")
+            } else {
+                default_x
+            };
+            series = names(&block["chart"])
+                .into_iter()
+                .map(|y| (x, y, true))
+                .collect();
+        }
+        series
+    }
+
+    let number = |value: &Value| {
+        value
+            .as_f64()
+            .or_else(|| {
+                let text = value.as_str()?.trim();
+                let radix = match text.as_bytes() {
+                    [b'0', b'x' | b'X', _, ..] => 16,
+                    [b'0', b'o' | b'O', _, ..] => 8,
+                    [b'0', b'b' | b'B', _, ..] => 2,
+                    _ => return text.parse::<f64>().ok(),
+                };
+                text[2..].chars().try_fold(0.0, |acc, digit| {
+                    Some(acc * f64::from(radix) + f64::from(digit.to_digit(radix)?))
+                })
+            })
+            .filter(|n| n.is_finite())
+    };
+    let points = |pairs: Vec<(&Value, &Value)>, block: &Value| {
+        let mut xs = Vec::new();
+        let mut categories = Vec::new();
+        let mut count = 0;
+        for (x, y) in pairs {
+            if number(y).is_none() {
+                continue;
+            }
+            if block["mark"] == "bars" {
+                if !x.is_null() {
+                    categories.push(value_text(x, &Value::Null));
+                    count += 1;
+                }
+            } else if let Some(x) = number(x) {
+                xs.push(x);
+                count += 1;
+            }
+        }
+        let range = if let (Some(first), Some(last)) = (categories.first(), categories.last()) {
+            format!("{first} .. {last} (categories)")
+        } else if xs.is_empty() {
+            "none".into()
+        } else {
+            let lo = xs.iter().copied().min_by(f64::total_cmp).unwrap();
+            let hi = xs.iter().copied().max_by(f64::total_cmp).unwrap();
+            format!("{lo} .. {hi}")
+        };
+        (count, range)
+    };
+    let signals = &monitor["view"]["signals"];
+    let value = |name: &str, best: bool| {
+        let raw = if best {
+            monitor["best"].get(name)
+        } else {
+            None
+        }
+        .unwrap_or(&monitor["latest"][name]);
+        let mut text = value_text(raw, &signals[name]);
+        if let Some(unit) = signals[name]["unit"].as_str().filter(|unit| *unit != "%") {
+            text.push_str(&format!(" {unit}"));
+        }
+        format!(
+            "{}{} ({name}) = {text}",
+            if best && monitor["best"].get(name).is_some() {
+                "best "
+            } else {
+                ""
+            },
+            signals[name]["label"].as_str().unwrap_or(name)
+        )
+    };
+    let mut lines = vec![format!(
+        "Run {} · {} · experiment {}",
+        run.id, run.status, run.experiment_id
+    )];
+    lines.push(format!(
+        "Data: {}; as of {}.",
+        monitor["availability"]["state"]
+            .as_str()
+            .unwrap_or("unknown"),
+        system::iso8601_utc(monitor["asOf"].as_i64().unwrap_or(run.updated_at))
+    ));
+    if let Some(reason) = monitor["availability"]["reason"].as_str() {
+        lines.push(format!("Availability: {reason}"));
+    }
+    lines.push("Above the chat".into());
+    lines.push(format!("Line parts: lifecycle={}; stage/count, whole-run time, watcher sentence and open flag follow.", run.status));
+    let stage = &summary["stage"];
+    let order = &monitor["stageOrder"];
+    let first = order["first"].as_u64();
+    let index = order["index"].as_u64();
+    let setup = monitor["setup"].is_object();
+    let position = index.zip(first).map(|(index, first)| {
+        if setup || index < first {
+            1
+        } else {
+            index - first + 2
+        }
+    });
+    let count = order["count"]
+        .as_u64()
+        .zip(first)
+        .map(|(count, first)| count.saturating_sub(first) + 1);
+    lines.push(format!(
+        "Line stage: {}; position={}; stages={}.",
+        if setup {
+            "Setup"
+        } else {
+            stage["name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .unwrap_or(&run.status)
+        },
+        position
+            .filter(|_| count.is_some())
+            .map_or_else(|| "unknown".into(), |n| n.to_string()),
+        count.map_or_else(|| "unknown".into(), |n| n.to_string())
+    ));
+
+    if stage.is_object() {
+        let field = |name: &str| {
+            if stage[name].is_null() {
+                "unknown".into()
+            } else {
+                value_text(&stage[name], &Value::Null)
+            }
+        };
+        lines.push(format!(
+            "Stage: {}; done={}; of={}; unit={}.",
+            stage["name"]
+                .as_str()
+                .filter(|name| !name.is_empty())
+                .unwrap_or("(unnamed)"),
+            field("done"),
+            field("of"),
+            field("unit")
+        ));
+    } else {
+        lines.push("Stage: none reported yet.".into());
+    }
+    let eta = &summary["estimate"];
+    let duration = |key: &str| {
+        eta[key]
+            .as_f64()
+            .map(|ms| value_text(&json!(ms / 1000.0), &json!({"as":"duration"})))
+            .unwrap_or_else(|| "unknown".into())
+    };
+    lines.push(if eta["pending"] == true {
+        "Time left: estimating.".into()
+    } else if eta.is_object() {
+        format!(
+            "Time left: {}{} ({} .. {}; estimate at {}).",
+            if eta["floor"] == true {
+                "at least "
+            } else {
+                ""
+            },
+            duration("midMs"),
+            duration("loMs"),
+            duration("hiMs"),
+            eta["at"]
+                .as_i64()
+                .map(system::iso8601_utc)
+                .unwrap_or_else(|| "unknown".into())
+        )
+    } else {
+        "Time left: unknown (summary has no estimate).".into()
+    });
+    if !eta["untimed"].is_null() {
+        lines.push(format!("Untimed work: {}", eta["untimed"]));
+    }
+    if let Some(at) = summary["limitEndsAt"].as_i64() {
+        lines.push(format!("Time limit ends at: {}.", system::iso8601_utc(at)));
+    }
+    let empty = Map::new();
+    let terminal = store::is_terminal_status(&run.status);
+    let comparison = |name: &str, by: Option<&str>| {
+        let by = by
+            .or_else(|| signals[name]["vs"].as_str())
+            .unwrap_or(if terminal { "final" } else { "step" });
+        let comparisons = monitor["versus"][by].as_object().unwrap_or(&empty);
+        let Some(vs) = comparisons.get(name) else {
+            return format!("{name}; vs={by}; unavailable");
+        };
+        let parent = value_text(&vs["parent"], &signals[name]);
+        let step = vs["step"]
+            .as_f64()
+            .map(|step| format!("; step={step}"))
+            .unwrap_or_default();
+        let difference = super::watch::versus_text(Some(vs), &signals[name]);
+        format!("{name}; vs={by}; parent={parent}{step}; difference={difference}")
+    };
+    let fill = |text: &str| {
+        super::watch::fill_values(text, &summary["bindings"], signals).replace("**", "")
+    };
+    lines.push(match summary["sentence"]["template"].as_str() {
+        Some(template) => format!("Watcher: {}", fill(template)),
+        None => "Watcher: no sentence yet.".into(),
+    });
+    let flags = monitor["flags"].as_array().map_or(&[][..], Vec::as_slice);
+    lines.push(match super::flags::open(flags) {
+        Some(flag) => format!("Open {}", super::flags::status_line(flag)),
+        None => "Open flag: none.".into(),
+    });
+    let phase = monitor["progress"]["phase"]
+        .as_u64()
+        .and_then(|index| monitor["phases"].get(index as usize))
+        .and_then(|phase| phase["name"].as_str());
+    let chart = monitor["view"]["blocks"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| {
+            !terminal
+                && block["chart"].is_array()
+                && block["phase"]
+                    .as_str()
+                    .is_none_or(|name| Some(name) == phase)
+        })
+        .find_map(|block| {
+            let from = block["from"].as_str();
+            let axes = chart_series(block, monitor["x"]["name"].as_str().unwrap_or("step"));
+            let table = from.and_then(|from| monitor["rows"][from].as_array());
+            let by = block["by"].as_str().filter(|_| {
+                table.is_some() && block["series"].as_array().is_none_or(Vec::is_empty)
+            });
+            let same_group = |left: &Value, right: &Value| match left.as_f64() {
+                Some(left) => right.as_f64() == Some(left),
+                None => left == right,
+            };
+            let mut groups: Vec<Option<&Value>> = vec![None];
+            if let (Some(by), Some(rows)) = (by, table) {
+                groups.clear();
+                for row in rows {
+                    let group = &row[by];
+                    if !groups
+                        .iter()
+                        .flatten()
+                        .any(|other| same_group(group, other))
+                    {
+                        groups.push(Some(group));
+                        if groups.len() * axes.len() >= MAX_SERIES {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            let bars = block["mark"] == "bars";
+            let mut chart = Vec::new();
+            for (group, (x, y, _)) in groups
+                .into_iter()
+                .flat_map(|group| axes.iter().copied().map(move |axis| (group, axis)))
+                .take(MAX_SERIES)
+            {
+                let pairs = match (group, by, table) {
+                    (Some(group), Some(by), Some(rows)) => rows
+                        .iter()
+                        .filter(|row| same_group(&row[by], group))
+                        .map(|row| (&row[x], &row[y]))
+                        .collect(),
+                    _ => pairs(monitor, from, x, y),
+                };
+                let smooth = signals[y]["smooth"].as_f64().filter(|_| from.is_none());
+                let mut level = None;
+                let retained: Vec<_> = pairs
+                    .into_iter()
+                    .filter(|(raw_x, raw_y)| {
+                        let Some(mut y) = number(raw_y) else {
+                            return false;
+                        };
+                        if let Some(smooth) = smooth {
+                            y = level.map_or(y, |prior| prior + smooth * (y - prior));
+                            level = Some(y);
+                        }
+                        let shows_x = if bars {
+                            !raw_x.is_null()
+                        } else {
+                            number(raw_x).is_some_and(|x| block["xScale"] != "log" || x > 0.0)
+                        };
+                        shows_x && y.is_finite() && (block["yScale"] != "log" || y > 0.0)
+                    })
+                    .collect();
+                chart.push((x, y, group, retained));
+            }
+
+            chart
+                .iter()
+                .any(|(_, _, _, points)| points.len() >= 2)
+                .then_some((block, chart))
+        });
+    let open_flag = super::flags::open(flags);
+    if open_flag.is_some() {
+        lines.push("Open card: flag evidence and actions.".into());
+    } else if let Some((block, chart)) = chart {
+        lines.push("Open card: headline and one chart.".into());
+        lines.push(
+            match monitor["headline"]
+                .as_str()
+                .filter(|name| !monitor["latest"][name].is_null())
+            {
+                Some(name) => format!("Card headline: {}", value(name, false)),
+                None => "Card headline: none.".into(),
+            },
+        );
+        lines.push(format!(
+            "Card chart: {}; parent ghost={}",
+            names(&block["chart"])
+                .iter()
+                .map(|name| format!(
+                    "{} ({name})",
+                    signals[name]["label"].as_str().unwrap_or(name)
+                ))
+                .collect::<Vec<_>>()
+                .join(", "),
+            if block["ghost"] == "parent" {
+                "on"
+            } else {
+                "off"
+            }
+        ));
+        for (x, y, group, retained) in chart {
+            if block["from"].is_null() && !signals[y]["smooth"].is_null() {
+                lines.push(format!(
+                    "  {y}: retained readings before smoothing {}.",
+                    signals[y]["smooth"]
+                ));
+            }
+            let label = match group {
+                Some(group) => format!(
+                    "{y} for {}={}",
+                    block["by"].as_str().unwrap_or_default(),
+                    value_text(group, &Value::Null)
+                ),
+                None => y.to_owned(),
+            };
+            let values = retained
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (at, raw))| {
+                    if retained.len() > 12 && index >= 6 && index < retained.len() - 6 {
+                        return (index == 6)
+                            .then(|| format!("… {} points omitted …", retained.len() - 12));
+                    }
+                    Some(format!(
+                        "{x} {} = {}",
+                        value_text(at, &Value::Null),
+                        value_text(raw, &signals[y])
+                    ))
+                })
+                .collect::<Vec<_>>();
+            lines.push(format!(
+                "  {label}: {} points: {}",
+                retained.len(),
+                values.join(", ")
+            ));
+        }
+    } else {
+        lines.push(
+            if terminal {
+                "Card chart: none (run ended)."
+            } else {
+                "Card chart: none (no active chart has two points)."
+            }
+            .into(),
+        );
+    }
+    lines.push("On the run page".into());
+    let plan: Vec<_> = declared
+        .iter()
+        .enumerate()
+        .map(|(index, phase)| {
+            format!(
+                "{}{} {} (of={})",
+                if monitor["progress"]["phase"] == json!(index) && stage["name"] == phase.phase {
+                    "* "
+                } else {
+                    ""
+                },
+                index + 1,
+                phase.phase,
+                phase
+                    .of
+                    .as_ref()
+                    .map_or_else(|| "unknown".into(), ToString::to_string)
+            )
+        })
+        .collect();
+    lines.push(format!(
+        "Declared plan (* current): {}",
+        if plan.is_empty() {
+            "none".into()
+        } else {
+            plan.join("; ")
+        }
+    ));
+    lines.push(
+        "The UI folds stages before its first real point into Setup and numbers stages from there."
+            .into(),
+    );
+
+    let headline = names(&monitor["view"]["headline"]);
+    if !headline.is_empty() {
+        lines.push(format!(
+            "Headline: {} (selected: {}).",
+            headline
+                .iter()
+                .map(|name| value(name, false))
+                .collect::<Vec<_>>()
+                .join("; "),
+            monitor["headline"].as_str().unwrap_or("none")
+        ));
+    }
+    let mut missing = std::collections::BTreeSet::new();
+    for name in &headline {
+        if monitor["latest"].get(name).is_none() {
+            missing.insert((*name).to_owned());
+        }
+    }
+    let mut chart = 0;
+    for block in monitor["view"]["blocks"].as_array().into_iter().flatten() {
+        let scope = block["phase"]
+            .as_str()
+            .map(|phase| {
+                format!(
+                    "; phase={phase}{}",
+                    if stage["name"] == phase {
+                        ""
+                    } else {
+                        " (inactive)"
+                    }
+                )
+            })
+            .unwrap_or_default();
+        if let Some(glob) = block["media"].as_str() {
+            let last = block["last"].as_u64().unwrap_or_default() as usize;
+            let active = !store::is_terminal_status(&run.status);
+            let shown =
+                super::media::describe(glob, &monitor["media"][glob], last, active, &run.id);
+            lines.push(format!("media{scope} {glob}: {shown}"));
+        }
+        if let Some(table) = block["table"].as_str() {
+            lines.push(format!("table{scope}: {block}"));
+            lines.push(format!("  rows: {}", monitor["rows"][table]));
+        }
+        if let Some(template) = block["text"].as_str() {
+            let text = super::watch::fill_values(template, &monitor["latest"], signals);
+            lines.push(format!("Text{scope}: {}", text.replace("**", "")));
+            for name in text_signals(template).expect("compiled view text") {
+                if monitor["latest"][&name].is_null() {
+                    missing.insert(name);
+                }
+            }
+        }
+        if let Some(table) = block["cells"].as_str() {
+            let rows = monitor["rows"][table]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice);
+            let recent = &rows[rows.len().saturating_sub(CELLS_WINDOW)..];
+            let mut tally = BTreeMap::<&str, usize>::new();
+            for row in recent {
+                *tally.entry(outcome(&row["outcome"])).or_default() += 1;
+            }
+            lines.push(format!("Cells from {table}{scope}: {} retained rows; {} correct, {} wrong, {} errors, {} unknown.",
+                recent.len(), tally.get("correct").unwrap_or(&0), tally.get("wrong").unwrap_or(&0),
+                tally.get("error").unwrap_or(&0), tally.get("unknown").unwrap_or(&0)));
+            if recent.is_empty() {
+                missing.insert(format!("table {table}"));
+            }
+        }
+        if let (Some(table), Some(by)) = (block["bars"].as_str(), block["by"].as_str()) {
+            let groups = monitor["groups"][table][by]
+                .as_array()
+                .map_or(&[][..], Vec::as_slice);
+            let cap = super::monitor::MAX_OUTCOME_GROUPS;
+            lines.push(format!(
+                "Bars from {table} by {by}{scope}: retained rows, up to {cap} categories."
+            ));
+            if groups.is_empty() {
+                missing.insert(format!("{table}.{by}"));
+            }
+            for group in groups {
+                let key = group["key"].as_str().expect("group key");
+                let ok = group["ok"].as_u64().expect("group correct count");
+                let n = group["n"].as_u64().expect("group classified count");
+                let rate = if n == 0 {
+                    "—".into()
+                } else {
+                    format!("{}%", ((ok * 100) as f64 / n as f64).round())
+                };
+                lines.push(format!("  {key}: {rate} ({ok} of {n})"));
+            }
+        }
+        if block["chart"].is_array() {
+            chart += 1;
+            let from = block["from"].as_str();
+            let series = chart_series(block, monitor["x"]["name"].as_str().unwrap_or("step"));
+            for (x, y, ghost) in series {
+                let (count, range) = points(pairs(monitor, from, x, y), block);
+                let (parent_count, parent_range) =
+                    points(pairs(&monitor["parent"], from, x, y), block);
+                let ghost = if block["ghost"] != "parent" || !ghost {
+                    "off".into()
+                } else {
+                    format!("on (finite points={parent_count}; x={parent_range})")
+                };
+                let total = if from.is_some() {
+                    "not a progress axis".into()
+                } else {
+                    value_text(&monitor["x"]["max"], &Value::Null)
+                };
+                let label = signals[y]["label"].as_str().unwrap_or(y);
+                let mode = block["xRange"].as_str().unwrap_or("run");
+                lines.push(format!("Chart {chart}: {label}; {}y={y}; x={x}; observed x={range}; total={total}; range={mode}; finite retained points={count}; parent ghost={ghost}{scope}{}.", from.map(|table| format!("table={table}; ")).unwrap_or_default(), block["by"].as_str().map(|by| format!("; grouped by {by}")).unwrap_or_default()));
+                if from.is_none() && signals[y]["better"].is_string() {
+                    lines.push(format!(
+                        "Chart {chart} comparison: {}.",
+                        comparison(y, None)
+                    ));
+                }
+                for key in ["title", "xScale", "yScale", "mark"] {
+                    if let Some(setting) = block[key].as_str() {
+                        lines.push(format!("  {key}: {setting}"));
+                    }
+                }
+                if !signals[y]["smooth"].is_null() {
+                    lines.push(format!("  smoothing: {}", signals[y]["smooth"]));
+                }
+                let reported = if let Some(from) = from {
+                    monitor["rows"][from]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .any(|row| row.get(y).is_some())
+                } else {
+                    monitor["latest"].get(y).is_some() || monitor["series"].get(y).is_some()
+                };
+                if !reported {
+                    missing
+                        .insert(from.map_or_else(|| y.to_owned(), |table| format!("{table}.{y}")));
+                }
+            }
+        }
+        if block["stats"].is_array() {
+            lines.push(format!(
+                "Stats{scope}: {}",
+                names(&block["stats"])
+                    .into_iter()
+                    .map(|name| value(name, signals[name]["pick"] == "best"))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ));
+            for name in names(&block["stats"]) {
+                if signals[name]["better"].is_string()
+                    && !(signals[name]["pick"] == "best" && monitor["best"].get(name).is_some())
+                {
+                    lines.push(format!(
+                        "Stats comparison: {}.",
+                        comparison(name, block["vs"].as_str())
+                    ));
+                }
+            }
+        }
+    }
+    if chart == 0 {
+        lines.push("Charts: none configured.".into());
+    }
+    lines.push(format!(
+        "Headlined / charted names not observed in collected data: {}.",
+        if missing.is_empty() {
+            "none".into()
+        } else {
+            missing.into_iter().collect::<Vec<_>>().join(", ")
+        }
+    ));
+    if let Some(error) = pattern_error {
+        lines.push(format!("Pattern matches: unknown. {error}"));
+    } else if let Some(replay) = replay {
+        let complete = replay.coverage.reasons.is_empty();
+        lines.push(format!(
+            "Patterns checked through byte {} ({}).",
+            replay.cursor.offset,
+            if complete {
+                "all available log bytes"
+            } else {
+                "incomplete log coverage"
+            }
+        ));
+        if let (Some(tally), Some(patterns)) = (&replay.tally, &replay.patterns) {
+            for (index, (hit, regex)) in tally.hits.iter().zip(patterns.regexes()).enumerate() {
+                lines.push(format!(
+                    "Pattern {} ({regex}): {} matches{}.",
+                    index + 1,
+                    hit.matched,
+                    if hit.matched == 0 && complete {
+                        "; never matched in the checked log"
+                    } else if hit.matched == 0 {
+                        "; matches outside the checked bytes are unknown"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+        }
+    } else {
+        lines.push("Patterns: none configured.".into());
+    }
+    lines.join("\n")
+}
+
+pub(crate) fn instrumentation(
+    monitor: &Value,
+    snapshot: Option<&orx_signals::Snapshot>,
+    patterns: &orx_signals::Config,
+    replay: Option<&orx_signals::Snapshot>,
+    ended: bool,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    let seen = snapshot.map(Seen::of).unwrap_or_default();
+    let phases = snapshot.map_or(&[][..], |s| s.phases.as_slice());
+    let started = |name: &str| phases.iter().any(|phase| phase.name == name);
+    let view = &monitor["view"];
+    let ready = |phase: Option<&str>| {
+        let Some(now) = monitor["asOf"].as_i64() else {
+            return false;
+        };
+        let first_reporting = snapshot.and_then(|s| {
+            s.series_stages
+                .values()
+                .min()
+                .and_then(|occurrence| s.phases.iter().find(|p| p.occurrence == *occurrence))
+                .or_else(|| (!s.rows.is_empty()).then(|| s.phases.last()).flatten())
+        });
+        let phase = phase.or_else(|| first_reporting.map(|p| p.name.as_str()));
+        monitor["phases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|stage| phase.is_some_and(|name| stage["name"] == name))
+            .filter_map(|stage| stage["startedAt"].as_i64())
+            .next_back()
+            .is_some_and(|start| now.saturating_sub(start) >= 120_000)
+    };
+    if let Some(replay) = replay {
+        let complete = replay.coverage.complete
+            || (snapshot.is_some_and(|known| replay.cursor.offset >= known.cursor.offset)
+                && replay
+                    .coverage
+                    .reasons
+                    .iter()
+                    .all(|reason| reason == "check_limit"));
+        if let Some(tally) = replay.tally.as_ref().filter(|_| complete) {
+            for (index, (pattern, hit)) in patterns.patterns.iter().zip(&tally.hits).enumerate() {
+                let regex = regex::Regex::new(&pattern.regex).expect("stored patterns are checked");
+                let captures: Vec<_> = regex.capture_names().flatten().collect();
+                let mut required = Vec::new();
+                if let Some(phase) = pattern.phase.as_deref() {
+                    required.push(phase);
+                } else {
+                    for block in view["blocks"].as_array().into_iter().flatten() {
+                        let used = block["chart"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .chain(block["stats"].as_array().into_iter().flatten())
+                            .filter_map(Value::as_str)
+                            .chain(
+                                block["series"]
+                                    .as_array()
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(|series| series["y"].as_str()),
+                            );
+                        let text = block["text"]
+                            .as_str()
+                            .map(|text| text_signals(text).expect("compiled view text"));
+                        if pattern.row.as_deref().is_some_and(|row| {
+                            ["from", "table", "cells", "bars"]
+                                .iter()
+                                .any(|kind| block[*kind] == row)
+                        }) || used.into_iter().any(|name| captures.contains(&name))
+                            || text
+                                .iter()
+                                .flatten()
+                                .any(|name| captures.contains(&name.as_str()))
+                        {
+                            if let Some(phase) = block["phase"].as_str() {
+                                required.push(phase);
+                            }
+                        }
+                    }
+                    if required.is_empty() {
+                        if let Some(phase) = monitor["phases"]
+                            .as_array()
+                            .and_then(|phases| phases.last())
+                            .and_then(|stage| stage["name"].as_str())
+                        {
+                            required.push(phase);
+                        }
+                    }
+                }
+                let due = ended
+                    || if required.is_empty() {
+                        ready(None)
+                    } else {
+                        required
+                            .into_iter()
+                            .any(|phase| started(phase) && ready(Some(phase)))
+                    };
+                if hit.matched == 0 && due {
+                    problems.push(format!("Pattern {} matched no lines in the checked log. Correct its regex or phase with `orx exp view set EXP --pattern PATH`.", index + 1));
+                }
+            }
+        }
+    }
+    if ended {
+        return problems;
+    }
+    let headline: Vec<&str> = view["headline"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    if (ready(None)
+        || view["blocks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|block| ready(block["phase"].as_str())))
+        && (!seen.signals.is_empty() || !seen.tables.is_empty())
+        && !headline.is_empty()
+        && !headline.iter().any(|name| seen.has_signal(name))
+    {
+        problems.push(format!("No headline signal has appeared ({}). Report one of these names under `m`, or add a reported fallback to `headline` with `orx exp view set EXP --file PATH`.", headline.join(", ")));
+    }
+    let mut missing = std::collections::BTreeSet::new();
+    let mut missing_block = std::collections::BTreeSet::new();
+    for block in view["blocks"].as_array().into_iter().flatten() {
+        if !ready(block["phase"].as_str())
+            || block["phase"].as_str().is_some_and(|name| !started(name))
+        {
+            continue;
+        }
+        if let Some(text) = block["text"].as_str() {
+            missing_block.extend(
+                text_signals(text)
+                    .expect("compiled view text")
+                    .into_iter()
+                    .filter(|name| !seen.has_signal(name)),
+            );
+        } else if let Some(table) = block["cells"].as_str().or(block["bars"].as_str()) {
+            if let Some(columns) = seen.tables.get(table) {
+                for column in ["outcome"].into_iter().chain(block["by"].as_str()) {
+                    if !columns.iter().any(|seen| seen == column) {
+                        missing_block.insert(format!("{table}.{column}"));
+                    }
+                }
+            } else {
+                missing_block.insert(format!("table {table}"));
+            }
+        } else if let Some(table) = block["from"].as_str() {
+            if let Some(columns) = seen.tables.get(table) {
+                let names = block["chart"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .chain(block["x"].as_str())
+                    .chain(block["by"].as_str())
+                    .chain(
+                        block["series"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .flat_map(|series| [series["x"].as_str(), series["y"].as_str()])
+                            .flatten(),
+                    );
+                for name in names {
+                    if !columns.iter().any(|column| column == name) {
+                        missing.insert(format!("{table}.{name}"));
+                    }
+                }
+            } else {
+                missing.insert(format!("table {table}"));
+            }
+        } else {
+            for name in block["chart"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+            {
+                if !seen.has_signal(name) {
+                    missing.insert(name.to_owned());
+                }
+            }
+        }
+    }
+    if !missing.is_empty() {
+        problems.push(format!("Chart data has not appeared: {}. Report these names, or correct the chart with `orx exp view set EXP --file PATH`.", missing.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    if !missing_block.is_empty() {
+        problems.push(format!("Run view data has not appeared: {}. Report these names, or correct the view with `orx exp view set EXP --file PATH`.", missing_block.into_iter().collect::<Vec<_>>().join(", ")));
+    }
+    for (index, phase) in phases.iter().enumerate() {
+        let occurrence = phases[..index]
+            .iter()
+            .filter(|earlier| earlier.name == phase.name)
+            .count();
+        let planned = monitor["phases"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|entry| entry["name"] == phase.name)
+            .nth(occurrence);
+        let has_planned_total = match snapshot.and_then(|snapshot| snapshot.plan.as_ref()) {
+            Some(plan) => plan
+                .iter()
+                .filter(|stage| stage.phase == phase.name)
+                .nth(occurrence)
+                .is_some_and(|stage| stage.of.is_some()),
+            None => planned.is_some_and(|entry| entry["of"].is_number()),
+        };
+        if phase.of.is_none() && !has_planned_total {
+            let name = if phase.name.is_empty() {
+                "(unnamed)"
+            } else {
+                &phase.name
+            };
+            problems.push(format!("Stage {name:?} has no total. Report its actual total with `orx_run.progress(total=...)` or `::orx:: {{\"of\":...}}`; if the total is in a log line, capture it as `of` in the pattern."));
+        }
+    }
+    if phases.is_empty() {
+        problems.push("No stage or progress total has appeared. Add `orx_run.progress(total=..., phase=...)` to the entry point.".into());
+    }
+    problems
+}
+
+pub async fn fold_for_check<F, Fut>(
+    id: &str,
+    patterns: std::sync::Arc<orx_signals::Patterns>,
+    max_bytes: u64,
+    mut read: F,
+) -> system::error::Result<orx_signals::Snapshot>
+where
+    F: FnMut(super::ByteRange, Option<super::FileIdent>) -> Fut,
+    Fut: std::future::Future<Output = system::error::Result<super::LogPage>>,
+{
+    use super::{ByteRange, LogPage};
+    use system::error::anyhow;
+    let mut folded: Option<orx_signals::Snapshot> = None;
+    let mut ident = None;
+    loop {
+        let start = folded.as_ref().map_or(0, |f| f.cursor.offset);
+        let range = ByteRange {
+            start,
+            end: (start + orx_host_proto::MAX_PAGE_LEN).min(max_bytes),
+        };
+        let page = read(range, ident.clone()).await?;
+        let LogPage::Data {
+            ident: page_ident,
+            bytes,
+            eof,
+            start: at,
+            ..
+        } = page
+        else {
+            let reason = if matches!(page, LogPage::Reset { info: None }) {
+                "has no log yet"
+            } else {
+                "changed while it was being checked"
+            };
+            return Err(anyhow!(
+                "Run {id}'s log {reason}. Retry `orx exp view check {id}`."
+            ));
+        };
+        let snapshot = folded.get_or_insert_with(|| {
+            let mut snapshot =
+                orx_signals::Snapshot::new(id, &String::from(page_ident.clone()), "check");
+            snapshot.tally = Some(Default::default());
+            snapshot.configure(Some(patterns.clone()));
+            snapshot
+        });
+        ident = Some(page_ident);
+        if at > start {
+            snapshot.coverage.add_reason("missing_middle");
+            snapshot.cursor.offset = at;
+        }
+        let last = eof || bytes.is_empty() || at + bytes.len() as u64 >= max_bytes;
+        snapshot
+            .feed(&bytes, eof, system::now_ms(), false)
+            .map_err(|error| anyhow!(error))?;
+        if last {
+            if !eof && !bytes.is_empty() {
+                snapshot.coverage.add_reason("check_limit");
+            }
+            return Ok(folded.unwrap());
+        }
+    }
+}
