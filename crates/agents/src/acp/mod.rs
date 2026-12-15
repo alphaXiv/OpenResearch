@@ -1347,15 +1347,15 @@ fn render_tool(ctx: &mut Turn<'_>, id: &str, tool: &Value, terminals: &HashMap<S
             raw_input.cloned(),
         ),
     };
+    let part_id = format!("acp-tool-{id}");
     let questions = match native {
-        Some("ask_question") => match super::antigravity::question_parts(ctx, id, input.as_ref()) {
-            Some(questions) if status != "error" => questions,
-            Some(_) => Vec::new(),
-            None => return,
-        },
+        Some("ask_question") if super::antigravity::question_shown_before(ctx, &part_id) => return,
+        Some("ask_question") => {
+            super::antigravity::question_parts(id, input.as_ref(), ctx.sink.parts())
+        }
         _ => Vec::new(),
     };
-    let mut part = WirePart::tool(format!("acp-tool-{id}"), name, status, None);
+    let mut part = WirePart::tool(part_id, name, status, None);
     if let Some(state) = part.state.as_mut() {
         state.title = tool["title"]
             .as_str()

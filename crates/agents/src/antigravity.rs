@@ -908,75 +908,73 @@ pub fn normalize_tool<'a>(name: &'a str, params: Option<&Value>) -> (Cow<'a, str
     (tool.into(), input)
 }
 
+pub(crate) fn question_shown_before(ctx: &mut Turn<'_>, tool_part: &str) -> bool {
+    if ctx.sink.parts().iter().any(|part| part.id == tool_part) {
+        return false;
+    }
+    ctx.events.saved_parts().map_or_else(
+        |error| {
+            eprintln!(
+                "orx up: could not check whether Antigravity question {tool_part} was already shown: {error:#}"
+            );
+            true
+        },
+        |saved| saved.iter().any(|part| part.id == tool_part),
+    )
+}
+
 pub(crate) fn question_parts(
-    ctx: &mut Turn<'_>,
     tool_id: &str,
     input: Option<&Value>,
-) -> Option<Vec<WirePart>> {
-    let tool_part = format!("acp-tool-{tool_id}");
-    if !ctx.sink.parts().iter().any(|part| part.id == tool_part) {
-        match ctx.events.saved_parts() {
-            Ok(saved) if !saved.iter().any(|part| part.id == tool_part) => {}
-            Ok(_) => return None,
-            Err(error) => {
-                eprintln!(
-                    "orx up: could not check whether Antigravity question {tool_id} was already shown: {error:#}"
-                );
-                return None;
-            }
-        }
-    }
-    let prior: &[WirePart] = ctx.sink.parts();
-    let questions = input.and_then(|input| input["questions"].as_array());
-    Some(
-        questions
-            .into_iter()
-            .flatten()
-            .enumerate()
-            .filter_map(|(index, question)| {
-                let text = question["question"].as_str()?;
-                let id = format!("acp-question-{tool_id}-{index}");
-                let prompt = prior
-                    .iter()
-                    .find(|part| part.id == id)
-                    .and_then(|part| part.prompt.clone())
-                    .filter(|prompt| prompt.resolved)
-                    .unwrap_or_else(|| WirePrompt {
-                        kind: "question".into(),
-                        question: Some(text.to_owned()),
-                        options: question["options"]
-                            .as_array()
-                            .into_iter()
-                            .flatten()
-                            .filter_map(Value::as_str)
-                            .map(|label| WireQuestionOption {
-                                label: match label.strip_prefix("(Recommended)") {
-                                    Some(rest) => format!("{} (Recommended)", rest.trim_start()),
-                                    None => label.to_owned(),
-                                },
-                                description: None,
-                            })
-                            .collect(),
-                        multi_select: question["is_multi_select"].as_bool().unwrap_or(false),
-                        ..Default::default()
-                    });
-                Some(WirePart::prompt(id, prompt))
-            })
-            .collect(),
-    )
+    prior: &[WirePart],
+) -> Vec<WirePart> {
+    input
+        .and_then(|input| input["questions"].as_array())
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, question)| {
+            let text = question["question"].as_str()?;
+            let id = format!("acp-question-{tool_id}-{index}");
+            let prompt = prior
+                .iter()
+                .find(|part| part.id == id)
+                .and_then(|part| part.prompt.clone())
+                .unwrap_or_else(|| WirePrompt {
+                    kind: "question".into(),
+                    question: Some(text.to_owned()),
+                    options: question["options"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(|label| WireQuestionOption {
+                            label: match label.strip_prefix("(Recommended)") {
+                                Some(rest) => format!("{} (Recommended)", rest.trim_start()),
+                                None => label.to_owned(),
+                            },
+                            description: None,
+                        })
+                        .collect(),
+                    multi_select: question["is_multi_select"].as_bool().unwrap_or(false),
+                    ..Default::default()
+                });
+            Some(WirePart::prompt(id, prompt))
+        })
+        .collect()
 }
 
 fn drop_question_fallback(ctx: &mut Turn<'_>) {
     let parts: &[WirePart] = ctx.sink.parts();
     let asks =
-        |part: &&WirePart| part.kind == "tool" && part.tool.as_deref() == Some("AskUserQuestion");
-    let Some(first) = parts.iter().position(|part| asks(&part)) else {
+        |part: &WirePart| part.kind == "tool" && part.tool.as_deref() == Some("AskUserQuestion");
+    let Some(first) = parts.iter().position(asks) else {
         return;
     };
     let after = &parts[first..];
     let asked: Vec<&Value> = after
         .iter()
-        .filter(asks)
+        .filter(|part| asks(part))
         .filter_map(|part| part.state.as_ref()?.input.as_ref()?["questions"].as_array())
         .flatten()
         .collect();
