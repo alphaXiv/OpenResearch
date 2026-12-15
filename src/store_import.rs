@@ -507,7 +507,7 @@ INSERT INTO chat_usage_samples
 SELECT execution_id, sample_id, harness, model, provider, @json(usage_json, '{}'), complete,
     cost_micros, cost_currency, recorded_at
 FROM legacy.chat_usage_samples;
-INSERT INTO usage_limits SELECT harness, profile, reset_at, since FROM legacy.usage_limits;
+INSERT INTO usage_limits (harness, profile, reset_at, since) SELECT harness, profile, reset_at, since FROM legacy.usage_limits;
 INSERT INTO dismissed_announcements SELECT id FROM legacy.dismissed_announcements;
 
 INSERT OR REPLACE INTO ui_state (id, onboarding_completed, tour_completed, preferred_agent,

@@ -108,7 +108,9 @@ impl Command for DeleteAgentProfile {
             if let Some(bin) = bin {
                 let mut command = system::process::tokio_command(bin);
                 if harness == "claude-code" {
-                    command.args(["auth", "logout"]);
+                    command
+                        .args(crate::claude::profile_args())
+                        .args(["auth", "logout"]);
                 } else {
                     command.arg("logout");
                 }
@@ -128,6 +130,8 @@ impl Command for DeleteAgentProfile {
             .map_err(|e| anyhow!("Agent account removal failed: {e}"))?
             .map_err(bad_request)?;
         cx.app.catalog_changed();
+        crate::usage::PLANS.accounts_changed();
+        cx.app.usage_changed();
         Ok(OK)
     }
 }

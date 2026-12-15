@@ -126,6 +126,10 @@ pub(super) async fn connect(
                     agents::claude::host().clear_runtime_rejection();
                 }
                 super::publish_harness(&state, &harness).await;
+                if matches!(request.action, Action::Login) {
+                    agents::usage::PLANS.accounts_changed();
+                    state.events.emit(super::UiEvent::UsageChanged {});
+                }
                 json!({ "type": "complete" })
             }
             Err(error) => {
@@ -271,6 +275,9 @@ async fn run(
             env.extend(MANAGED_ENV.map(|(key, value)| (key, value.into())));
         }
         if let Some(profile) = &request.profile {
+            if request.harness == "claude-code" && matches!(request.action, Action::Login) {
+                args.splice(..0, agents::claude::profile_args());
+            }
             env.extend(
                 agents::profiles::login_env(profile)
                     .map_err(|error| SetupBlock::Profile(error).record(attempt, "detect"))?,

@@ -8094,6 +8094,12 @@
     "ClearLimitRequest": {
       "type": "object",
       "properties": {
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "harness": {
           "type": "string"
         },
@@ -15304,6 +15310,34 @@
             }
           ]
         },
+        "target": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "harness": {
+              "$ref": "#/$defs/HarnessId"
+            },
+            "profile": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "harness",
+            "profile",
+            "model"
+          ]
+        },
         "planMode": {
           "type": [
             "boolean",
@@ -21800,6 +21834,12 @@
           "$ref": "#/$defs/HarnessId"
         },
         "profile": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
           "type": [
             "string",
             "null"

@@ -364,6 +364,7 @@ pub async fn deliver_news(
             &chat.turns,
             &session_id,
             TurnState::Reserved { turn_id: None },
+            false,
         )
         .await
         else {

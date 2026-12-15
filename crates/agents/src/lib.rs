@@ -132,7 +132,8 @@ pub enum FailureCause {
 pub fn failure_cause(kind: &str, message: &str) -> Option<FailureCause> {
     match kind {
         "claude_signed_out" => return Some(FailureCause::SignIn),
-        "claude_usage_limit" => return Some(FailureCause::UsageLimit),
+        "claude_model_credits" => return Some(FailureCause::ModelUnavailable),
+        "claude_usage_limit" | "claude_model_limit" => return Some(FailureCause::UsageLimit),
         "server_overloaded" => return Some(FailureCause::Overloaded),
         _ => {}
     }
@@ -552,7 +553,7 @@ pub fn sign_in_revision(harness: &str, profile: Option<&str>) -> Result<String> 
     use sha2::{Digest, Sha256};
 
     let mut vars: Vec<&str> = match harness {
-        "claude-code" => claude::CLAUDE_CREDENTIAL_VARS.into(),
+        "claude-code" if profile.is_none() => claude::CLAUDE_CREDENTIAL_VARS.into(),
         "codex" => vec!["OPENAI_API_KEY", "CODEX_API_KEY"],
         _ => Vec::new(),
     };

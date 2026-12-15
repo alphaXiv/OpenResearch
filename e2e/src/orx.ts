@@ -46,8 +46,7 @@ export async function startOrx({ agent, outside, claude, codex, cursor, env: ext
     writeFileSync(path.join(bin, name), `#!/bin/sh\n[ "$1" = --version ] && echo "${version}" && exit 0\n${auth}exit 1\n`, { mode: 0o755 })
   }
   if (claude) {
-    const status = `case " $* " in *" auth status "*) echo '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}' && exit 0 ;; esac\n`
-    writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\n[ "$1" = --version ] && echo "2.1.250 (Claude Code)" && exit 0\n${status}exec '${process.execPath}' '${FAKE_CLAUDE}' "$@"\n`, { mode: 0o755 })
+    writeFileSync(path.join(bin, 'claude'), `#!/bin/sh\n[ "$1" = --version ] && echo "2.1.250 (Claude Code)" && exit 0\nexec '${process.execPath}' '${FAKE_CLAUDE}' "$@"\n`, { mode: 0o755 })
   }
   if (cursor) {
     const probes = `case "$1" in\n  --version) echo 2026.01.09-e2e ;;\n  status) echo '{"isAuthenticated":true}' ;;\n  about) echo '{"userEmail":"e2e@example.com"}' ;;\n  models) echo 'cursor-e2e - Cursor E2E (current, default)' ;;\n  *) exec '${process.execPath}' '${FAKE_CURSOR}' "$@" ;;\nesac\n`

@@ -334,10 +334,15 @@ impl ChatHost {
             .unwrap()
             .get(session_id)
             .is_some_and(|q| !q.is_empty());
-        let session = if settings.is_some() && has_queued {
+        let session = if has_queued {
             Store::open()
-                .ok()
-                .and_then(|store| store.get_chat_session(session_id).ok().flatten())
+                .and_then(|store| store.get_chat_session(session_id))
+                .unwrap_or_else(|error| {
+                    eprintln!(
+                        "orx up: could not read the agent for chat {session_id}'s queue: {error:#}"
+                    );
+                    None
+                })
         } else {
             None
         };
@@ -353,9 +358,14 @@ impl ChatHost {
                             cap_tool_text(&mut error);
                             error
                         });
+                        let target = session.as_ref().map(|session| {
+                            let (harness, profile, model) = m.usage_target(session);
+                            json!({ "harness": harness, "profile": profile, "model": model })
+                        });
                         json!({
                             "id": m.id,
                             "text": queued_label(m),
+                            "target": target,
                             "planMode": m.overrides.plan_mode,
                             "canSteer": queued_steer_ineligible_reason(m, session.as_ref(), settings.as_ref()).is_none(),
                             "dispatchState": if error.is_some() {
@@ -943,7 +953,7 @@ impl ChatHost {
                 annotations: item.annotations.clone(),
             }];
             let switched = match item.agent.clone() {
-                Some(agent) => self.take_over_agent(session_id, &item.id, agent).await,
+                Some(agent) => self.take_over_agent(session_id, agent).await,
                 None => Ok(()),
             };
             if let Err(error) = &switched {
