@@ -1,19 +1,21 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::queue::QueuedMessage;
 use crate::ChatEvent;
 use crate::{session_json, ChatHost, RecoveryOverrides};
 use agents::{failure_cause, FailureCause};
-use store::{Store, StoredChatSession, UsageLimit};
+use store::{Store, StoredChatSession, StoredChatTurn, UsageLimit};
 use system::error::{anyhow, Result};
 use system::now_ms;
 
 pub type Account<'a> = (&'a str, Option<&'a str>);
 
+pub(super) type Rejections = HashMap<(String, Option<String>, Option<String>), Instant>;
+
 impl QueuedMessage {
-    fn usage_target<'a>(
+    pub(super) fn usage_target<'a>(
         &'a self,
         session: &'a StoredChatSession,
     ) -> (&'a str, Option<&'a str>, Option<&'a str>) {
@@ -30,6 +32,50 @@ impl QueuedMessage {
             ),
         }
     }
+
+    pub(super) fn held(&self, store: &Store, session: &StoredChatSession) -> Result<bool> {
+        let (harness, profile, model) = self.usage_target(session);
+        if store.usage_limit(harness, profile, model)?.is_some()
+            || store.chat_limit_timer_stopped(&session.id)?
+        {
+            return Ok(true);
+        }
+
+        let Some(turn) = store
+            .latest_chat_turn(&session.id)?
+            .filter(waiting_for_recovery)
+        else {
+            return Ok(false);
+        };
+        let mut leaf = session.active_leaf_id.clone();
+        while let Some(id) = leaf {
+            if id == turn.assistant_message_id {
+                return Ok(true);
+            }
+            let Some(marker) = store.get_chat_message(&id)? else {
+                break;
+            };
+            if !turns::stored_to_wire(&marker)
+                .parts
+                .iter()
+                .any(|part| part.tool.as_deref() == Some(crate::handoff::SWITCH_TOOL))
+            {
+                break;
+            }
+            leaf = marker.parent_id;
+        }
+        Ok(false)
+    }
+}
+
+fn waiting_for_recovery(turn: &StoredChatTurn) -> bool {
+    turn.state == "failed"
+        && turn.recovered_by_turn_id.is_none()
+        && turn.recovery_action.is_some()
+        && failure_cause(
+            turn.error_kind.as_deref().unwrap_or_default(),
+            turn.error_message.as_deref().unwrap_or_default(),
+        ) == Some(FailureCause::UsageLimit)
 }
 
 impl ChatHost {
@@ -41,13 +87,18 @@ impl ChatHost {
         since: i64,
     ) {
         let (harness, profile) = account;
-        let mut checks = self.pending_usage_checks.lock().unwrap();
-        if model.is_none() {
-            checks.remove(&(harness.to_owned(), profile.map(str::to_owned)));
-        }
+        let mut rejections = self.usage_rejections.lock().unwrap();
         let recorded = Store::open()
             .and_then(|store| store.record_usage_limit(harness, profile, model, reset_at, since));
-        drop(checks);
+        if let Ok(limit) = &recorded {
+            let key = (
+                limit.harness.clone(),
+                limit.profile.clone(),
+                limit.model.clone(),
+            );
+            rejections.insert(key, Instant::now());
+        }
+        drop(rejections);
 
         match recorded {
             Ok(limit) => {
@@ -60,7 +111,11 @@ impl ChatHost {
         }
     }
 
-    pub fn reconcile_usage_limit(self: &Arc<Self>, plan: &agents::usage::PlanUsage) {
+    pub fn reconcile_usage_limit(
+        self: &Arc<Self>,
+        plan: &agents::usage::PlanUsage,
+        started: Instant,
+    ) {
         let now = now_ms();
         let mut session = false;
         let mut weekly = None;
@@ -82,14 +137,9 @@ impl ChatHost {
             return;
         };
 
-        let mut checks = self.pending_usage_checks.lock().unwrap();
-        if !checks.remove(&(plan.harness.clone(), plan.profile.clone())) {
-            return;
-        }
-
         let account = (plan.harness.as_str(), plan.profile.as_deref());
         let matching_deadline = (!session).then_some(weekly);
-        if let Err(error) = self.lift(account, None, matching_deadline) {
+        if let Err(error) = self.lift(account, None, matching_deadline, Some(started)) {
             eprintln!(
                 "orx up: could not clear {}'s usage limit after checking the plan: {error:#}",
                 plan.harness
@@ -97,9 +147,14 @@ impl ChatHost {
         }
     }
 
-    pub fn lift_usage_limit(self: &Arc<Self>, account: Account<'_>, model: Option<&str>) {
+    pub fn lift_usage_limit(
+        self: &Arc<Self>,
+        account: Account<'_>,
+        model: Option<&str>,
+        started: Option<Instant>,
+    ) {
         let (harness, _) = account;
-        if let Err(error) = self.clear_usage_limit(account, model) {
+        if let Err(error) = self.lift(account, model, None, started) {
             eprintln!("orx up: could not clear {harness}'s usage limit: {error:#}");
         }
     }
@@ -109,7 +164,7 @@ impl ChatHost {
         account: Account<'_>,
         model: Option<&str>,
     ) -> Result<()> {
-        self.lift(account, model, None)
+        self.lift(account, model, None, None)
     }
 
     fn lift(
@@ -117,11 +172,24 @@ impl ChatHost {
         account: Account<'_>,
         model: Option<&str>,
         reset_at: Option<i64>,
+        started: Option<Instant>,
     ) -> Result<()> {
         let (harness, profile) = account;
-        let lifted = Store::open()
-            .and_then(|store| store.clear_usage_limit(harness, profile, model, reset_at))?;
+        let key = (
+            harness.to_owned(),
+            profile.map(str::to_owned),
+            model.map(str::to_owned),
+        );
+        let mut rejections = self.usage_rejections.lock().unwrap();
+        if let (Some(started), Some(rejected)) = (started, rejections.get(&key)) {
+            if *rejected >= started {
+                return Ok(());
+            }
+        }
+        let lifted = Store::open()?.clear_usage_limit(harness, profile, model, reset_at)?;
         if let Some(limit) = lifted {
+            rejections.remove(&key);
+            drop(rejections);
             self.emit(turns::TurnEvent::UsageChanged {});
             self.release_account(limit);
         }
@@ -156,6 +224,7 @@ impl ChatHost {
                 (limit.harness.as_str(), limit.profile.as_deref()),
                 limit.model.as_deref(),
                 Some(limit.reset_at),
+                None,
             ) {
                 eprintln!(
                     "orx up: could not clear {}'s usage limit: {error:#}",
@@ -226,15 +295,7 @@ impl ChatHost {
                 .filter(|turn| session.active_leaf_id.as_ref() == Some(&turn.assistant_message_id)))
         });
         let turn = match limited {
-            Ok(turn) => turn.filter(|turn| {
-                turn.state == "failed"
-                    && turn.recovered_by_turn_id.is_none()
-                    && turn.updated_at >= since
-                    && failure_cause(
-                        turn.error_kind.as_deref().unwrap_or_default(),
-                        turn.error_message.as_deref().unwrap_or_default(),
-                    ) == Some(FailureCause::UsageLimit)
-            }),
+            Ok(turn) => turn.filter(|turn| turn.updated_at >= since && waiting_for_recovery(turn)),
             Err(error) => {
                 eprintln!("orx up: could not read chat {session_id}'s last turn: {error:#}");
                 return;
@@ -272,9 +333,7 @@ impl ChatHost {
             let Some(next) = queued.get(session_id).and_then(VecDeque::front) else {
                 return Ok(false);
             };
-            let (harness, profile, model) = next.usage_target(&session);
-            Ok(store.usage_limit(harness, profile, model)?.is_some()
-                || store.chat_limit_timer_stopped(session_id)?)
+            next.held(&store, &session)
         };
         held().unwrap_or_else(|error| {
             eprintln!("orx up: could not tell whether chat {session_id} waits for a usage reset, so its queue waits: {error:#}");

@@ -151,7 +151,14 @@ pub trait TurnObserver: Send + Sync {
         self: Arc<Self>,
         account: (&str, Option<&str>),
         model: Option<&str>,
-        hold: Option<(i64, i64)>,
+        reset_at: i64,
+        since: i64,
+    );
+    fn usage_succeeded(
+        self: Arc<Self>,
+        account: (&str, Option<&str>),
+        model: Option<&str>,
+        started: std::time::Instant,
     );
     async fn stopped_by_user(self: Arc<Self>, session_id: &str);
     fn reserved(&self, session_id: &str, overrides: &mut TurnOverrides);

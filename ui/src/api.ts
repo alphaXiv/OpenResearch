@@ -1203,7 +1203,7 @@ export function createApi(
 
   const deleteExperiment = (id: string) =>
     call("experiments.delete", { id }, null);
-  const setExperimentArchived = (id: string, direction: "ancestors" | "descendants" | "only" | "region" | "taskRegion", archived: boolean) =>
+  const setExperimentArchived = (id: string, direction: "ancestors" | "descendants" | "only", archived: boolean) =>
     call("experiments.archive", { id }, { direction, archived });
 
   const listRuns = (projectId: string, signal?: AbortSignal) =>

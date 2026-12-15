@@ -417,6 +417,19 @@ impl PromptAnswer {
         )
     }
 
+    pub fn async_question_text(&self, prompt: &WirePrompt) -> Result<String> {
+        let text = self.contextualized_answer(self.plain_answer_text());
+        if text.trim().is_empty() {
+            return Err(system::error::anyhow!(
+                "choose an option or enter an answer"
+            ));
+        }
+        Ok(match prompt.question.as_deref() {
+            Some(question) => format!("In response to: {question}\n\n{text}"),
+            None => text,
+        })
+    }
+
     pub fn contextualized_answer(&self, text: String) -> String {
         with_selected_chat_context(text, &self.annotations)
     }

@@ -678,7 +678,7 @@ export type QueueRetried = { ok: boolean; retried: boolean };
 
 export type QueueSteered = { ok: boolean; steered: boolean };
 
-export type QueuedMessage = { id: string; text: string; orx?: OrxSource | null; planMode?: boolean | null; canSteer?: boolean; dispatchState: "queued" | "retrying" | "blocked" | "steering"; nextRetryAt?: number | null; error?: string | null };
+export type QueuedMessage = { id: string; text: string; orx?: OrxSource | null; target?: { harness: HarnessId; profile: string | null; model: string | null } | null; planMode?: boolean | null; canSteer?: boolean; dispatchState: "queued" | "retrying" | "blocked" | "steering"; nextRetryAt?: number | null; error?: string | null };
 
 export type RayPreflight = { reachable: boolean; address: string; rayVersion: string | null; error: string | null };
 

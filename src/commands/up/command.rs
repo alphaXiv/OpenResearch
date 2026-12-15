@@ -238,7 +238,7 @@ impl agents::commands::App for AppState {
     }
 
     fn lift_usage_limit(&self, harness: &str, profile: Option<&str>) {
-        self.chat.lift_usage_limit((harness, profile), None);
+        self.chat.lift_usage_limit((harness, profile), None, None);
     }
 
     fn record_antigravity_invocation(

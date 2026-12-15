@@ -37,11 +37,21 @@ impl TurnObserver for ChatHost {
         self: Arc<Self>,
         account: (&str, Option<&str>),
         model: Option<&str>,
-        hold: Option<(i64, i64)>,
+        reset_at: i64,
+        since: i64,
     ) {
-        match hold {
-            Some((reset_at, since)) => self.hold_for_usage_limit(account, model, reset_at, since),
-            None => self.lift_usage_limit(account, model),
+        self.hold_for_usage_limit(account, model, reset_at, since);
+    }
+
+    fn usage_succeeded(
+        self: Arc<Self>,
+        account: (&str, Option<&str>),
+        model: Option<&str>,
+        started: std::time::Instant,
+    ) {
+        self.lift_usage_limit(account, None, Some(started));
+        if model.is_some() {
+            self.lift_usage_limit(account, model, Some(started));
         }
     }
 

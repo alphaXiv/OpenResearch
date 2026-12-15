@@ -24,7 +24,7 @@ use crate::acp::runtime::{
 use crate::api::{
     Agent, AgentCaps, AgentSpec, CompactInput, DetectInput, EndReason, InterruptOutcome,
     PromptAnswer, SessionEvents, SessionRef, TokenCounts, TurnInput, TurnSink, UsageSample,
-    WirePart, WirePrompt,
+    WirePart, WirePrompt, WireQuestionOption,
 };
 use system::error::{anyhow, Context, Result};
 use system::shell_env::installs;
@@ -162,6 +162,13 @@ impl Agent for Antigravity {
                     .ok_or_else(|| anyhow!("Select an agent permission option"))?,
             };
             host().answer(&session.session_id, id, &selected).await?;
+            return Ok(ResumeAction::Handled { plan_mode: None });
+        }
+        if prompt.kind == "question" {
+            if answer.approve {
+                let (text, shown) = answer.as_written(answer.async_question_text(prompt)?);
+                session.events.steer(text, shown).await?;
+            }
             return Ok(ResumeAction::Handled { plan_mode: None });
         }
         if prompt.kind != "plan" {
@@ -543,6 +550,7 @@ async fn turn(ctx: &mut Turn<'_>, log: &Path, logged: u64, prompted: &mut bool) 
             });
         }
     }
+    drop_question_fallback(ctx);
     if take_notices(ctx) {
         let cause = read_stop_error(&ctx.session_id, &native_id)
             .or_else(|| logged_network_failure(log, logged));
@@ -594,13 +602,7 @@ fn take_notices(ctx: &mut Turn<'_>) -> bool {
             edits.push((part.id.clone(), kept.trim().to_string()));
         }
     }
-    for (id, kept) in edits {
-        if kept.is_empty() {
-            ctx.sink.parts().retain(|part| part.id != id);
-        } else {
-            ctx.sink.upsert(WirePart::text(&id, kept));
-        }
-    }
+    apply_text_edits(ctx, edits);
     gave_up
 }
 
@@ -892,6 +894,7 @@ pub fn normalize_tool<'a>(name: &'a str, params: Option<&Value>) -> (Cow<'a, str
         ),
         "read_url_content" => ("WebFetch", &[("Url", "url")]),
         "search_web" => ("WebSearch", &[]),
+        "ask_question" => ("AskUserQuestion", &[]),
         _ => (name, &[]),
     };
     let mut input = params.cloned();
@@ -903,6 +906,119 @@ pub fn normalize_tool<'a>(name: &'a str, params: Option<&Value>) -> (Cow<'a, str
         }
     }
     (tool.into(), input)
+}
+
+pub(crate) fn question_shown_before(ctx: &mut Turn<'_>, tool_part: &str) -> bool {
+    if ctx.sink.parts().iter().any(|part| part.id == tool_part) {
+        return false;
+    }
+    ctx.events.saved_parts().map_or_else(
+        |error| {
+            eprintln!(
+                "orx up: could not check whether Antigravity question {tool_part} was already shown: {error:#}"
+            );
+            true
+        },
+        |saved| saved.iter().any(|part| part.id == tool_part),
+    )
+}
+
+pub(crate) fn question_parts(
+    tool_id: &str,
+    input: Option<&Value>,
+    prior: &[WirePart],
+) -> Vec<WirePart> {
+    input
+        .and_then(|input| input["questions"].as_array())
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(index, question)| {
+            let text = question["question"].as_str()?;
+            let id = format!("acp-question-{tool_id}-{index}");
+            let prompt = prior
+                .iter()
+                .find(|part| part.id == id)
+                .and_then(|part| part.prompt.clone())
+                .unwrap_or_else(|| WirePrompt {
+                    kind: "question".into(),
+                    question: Some(text.to_owned()),
+                    options: question["options"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(|label| WireQuestionOption {
+                            label: match label.strip_prefix("(Recommended)") {
+                                Some(rest) => format!("{} (Recommended)", rest.trim_start()),
+                                None => label.to_owned(),
+                            },
+                            description: None,
+                        })
+                        .collect(),
+                    multi_select: question["is_multi_select"].as_bool().unwrap_or(false),
+                    ..Default::default()
+                });
+            Some(WirePart::prompt(id, prompt))
+        })
+        .collect()
+}
+
+fn drop_question_fallback(ctx: &mut Turn<'_>) {
+    let parts: &[WirePart] = ctx.sink.parts();
+    let asks =
+        |part: &WirePart| part.kind == "tool" && part.tool.as_deref() == Some("AskUserQuestion");
+    let Some(first) = parts.iter().position(asks) else {
+        return;
+    };
+    let after = &parts[first..];
+    let asked: Vec<&Value> = after
+        .iter()
+        .filter(|part| asks(part))
+        .filter_map(|part| part.state.as_ref()?.input.as_ref()?["questions"].as_array())
+        .flatten()
+        .collect();
+    let is_fallback_line = |line: &str| {
+        let line = line.trim();
+        let option = line
+            .strip_prefix("- [")
+            .and_then(|rest| rest.split_once("] "))
+            .filter(|(number, _)| !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+            .map(|(_, option)| option);
+        line.is_empty()
+            || asked.iter().any(|question| {
+                question["question"].as_str() == Some(line)
+                    || option.is_some_and(|option| {
+                        question["options"].as_array().is_some_and(|options| {
+                            options.iter().any(|item| item.as_str() == Some(option))
+                        })
+                    })
+            })
+    };
+    let edits = after
+        .iter()
+        .filter(|part| part.kind == "text")
+        .filter_map(|part| {
+            let text = part.text.as_deref()?;
+            let kept = text
+                .lines()
+                .skip_while(|line| is_fallback_line(line))
+                .collect::<Vec<_>>()
+                .join("\n");
+            (kept.trim() != text.trim()).then(|| (part.id.clone(), kept.trim().to_string()))
+        })
+        .collect();
+    apply_text_edits(ctx, edits);
+}
+
+fn apply_text_edits(ctx: &mut Turn<'_>, edits: Vec<(String, String)>) {
+    for (id, kept) in edits {
+        if kept.is_empty() {
+            ctx.sink.parts().retain(|part| part.id != id);
+        } else {
+            ctx.sink.upsert(WirePart::text(&id, kept));
+        }
+    }
 }
 
 pub fn invocation_sample_id(conversation: &str, step: i64) -> String {

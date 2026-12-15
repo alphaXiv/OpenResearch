@@ -381,7 +381,7 @@ pub struct ChatHost {
     pub permission_changes: std::sync::Mutex<HashMap<String, (u64, String)>>,
     pub queued: std::sync::Mutex<HashMap<String, VecDeque<QueuedMessage>>>,
     pub queue_persistence: std::sync::Mutex<()>,
-    pub pending_usage_checks: std::sync::Mutex<HashSet<(String, Option<String>)>>,
+    usage_rejections: std::sync::Mutex<usage_hold::Rejections>,
     pub pending_client_turns: std::sync::Mutex<HashMap<(String, String), PendingClientTurn>>,
     pub queue_dispatch_suppressed: std::sync::Mutex<HashSet<String>>,
     pub project_moves_waiting: std::sync::atomic::AtomicBool,
@@ -724,7 +724,7 @@ impl ChatHost {
             permission_changes: std::sync::Mutex::new(HashMap::new()),
             queued: std::sync::Mutex::new(restored_queue),
             queue_persistence: std::sync::Mutex::new(()),
-            pending_usage_checks: Default::default(),
+            usage_rejections: Default::default(),
             pending_client_turns: std::sync::Mutex::new(HashMap::new()),
             queue_dispatch_suppressed: std::sync::Mutex::new(HashSet::new()),
             project_moves_waiting: std::sync::atomic::AtomicBool::new(true),
@@ -1179,6 +1179,7 @@ impl ChatHost {
         store: &Store,
         session: &mut StoredChatSession,
         settings: &TurnOverrides,
+        waiting: Option<&QueuedMessage>,
     ) -> Result<()> {
         let plan_state = settings.plan_mode.map(|plan_mode| {
             let reset_pending = !plan_mode
@@ -1196,13 +1197,28 @@ impl ChatHost {
             plan_state,
             settings.reasoning_level.as_deref(),
         )?;
-        if session.model != settings.model {
+        let retarget = waiting.is_some() || session.model != settings.model;
+        if retarget {
+            let previous = waiting.map_or(
+                (
+                    session.harness.as_str(),
+                    session.profile_id.as_deref(),
+                    session.model.as_deref(),
+                ),
+                |item| item.usage_target(session),
+            );
             for row in store.list_queued_chat_messages_for_session(&session.id)? {
                 let mut message = QueuedMessage::deserialize(&row.payload_json)?;
-                let queued = &mut message.overrides;
-                if message.agent.is_some() || queued.clear_model || queued.model != session.model {
+                let follows_takeover =
+                    message.agent.is_none() && waiting.is_some_and(|item| item.agent.is_some());
+                if !follows_takeover && message.usage_target(session) != previous {
                     continue;
                 }
+                if message.agent.take().is_some() {
+                    message.overrides = TurnOverrides::default();
+                }
+                let queued = &mut message.overrides;
+                queued.clear_model = settings.clear_model;
                 queued.model = settings.model.clone();
                 queued.service_tier = settings.service_tier.clone();
                 queued.reasoning_level = settings.reasoning_level.clone();
@@ -1211,7 +1227,7 @@ impl ChatHost {
         }
         tx.commit()?;
 
-        if session.model != settings.model {
+        if retarget {
             self.refresh_persisted_queue_locked(&session.id, store)?;
         }
         session.model = settings.model.clone();
@@ -1373,7 +1389,7 @@ impl ChatHost {
                     return Err(anyhow!("this recovery action is no longer available"));
                 }
                 let persist_retry = self
-                    .persist_recovery_settings(&store, &mut session, &settings)
+                    .persist_recovery_settings(&store, &mut session, &settings, None)
                     .and_then(|()| store.set_chat_turn_settings(turn_id, &settings_json))
                     .and_then(|()| {
                         store.upsert_chat_message(&StoredChatMessage {
@@ -1896,7 +1912,7 @@ impl ChatHost {
             false
         };
         if replace_settings {
-            self.persist_recovery_settings(&store, &mut session, &overrides)?;
+            self.persist_recovery_settings(&store, &mut session, &overrides, None)?;
         }
         if overrides.clear_model && session.model.is_some() {
             store.set_chat_session_model(&session.id, None)?;

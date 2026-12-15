@@ -81,6 +81,7 @@ impl Turns {
                 &ctx.harness,
             )?;
         }
+        let started = std::time::Instant::now();
         let task = tokio::spawn(async move {
             if !resumed {
                 ctx.attempt_count = 1;
@@ -197,22 +198,17 @@ impl Turns {
             let model = ctx.model.as_deref();
             if let Some(since) = limited_at {
                 if let Some(reset) = ctx.usage_resets.account.filter(|at| *at > now_ms()) {
-                    ctx.host
-                        .observer()
-                        .usage_limit(account, None, Some((reset, since)));
+                    ctx.host.observer().usage_limit(account, None, reset, since);
                 }
                 if let (Some(model), Some(reset)) =
                     (model, ctx.usage_resets.model.filter(|at| *at > now_ms()))
                 {
                     ctx.host
                         .observer()
-                        .usage_limit(account, Some(model), Some((reset, since)));
+                        .usage_limit(account, Some(model), reset, since);
                 }
-            } else if _terminal_won && usage_outcome == "done" {
-                ctx.host.observer().usage_limit(account, None, None);
-                if model.is_some() {
-                    ctx.host.observer().usage_limit(account, model, None);
-                }
+            } else if _terminal_won && usage_outcome == "done" && !resumed {
+                ctx.host.observer().usage_succeeded(account, model, started);
             }
             ctx.host
                 .finish_turn(&ctx.session_id, Some(&ctx.assistant.id), true)

@@ -269,17 +269,22 @@ test('switching a waiting first message keeps it paused until Send now', async (
   expect(residents(orx).at(-1)!.argv).toContain('claude-sonnet-4-6')
 })
 
-test('a named Claude subscription shows Fable usage and chats independently of the default API key', async ({ page, agent, launchOrx }) => {
-  const orx = await launchOrx({ claude: true, env: { ANTHROPIC_API_KEY: 'e2e', ANTHROPIC_BASE_URL: 'https://provider.invalid' } })
-  await orx.onboard('', { harness: 'claude-code' })
-  await expect.poll(async () => (await (await page.request.get(orx.url + '/api/usage')).json()).plans).toEqual([])
-
+async function addResearchProfile(orx: Orx, page: Page) {
   const headers = { origin: orx.url }
   const created = await page.request.post(orx.url + '/api/agent-profiles', { headers, data: { harness: 'claude-code', name: 'Research' } })
   await expect(created).toBeOK()
   const { id } = await created.json()
   const catalog = await (await page.request.get(orx.url + '/api/harnesses?refresh=1')).json()
   const claude = catalog.harnesses.filter((entry: { id: string }) => entry.id === 'claude-code')
+  return { id, claude }
+}
+
+test('a named Claude subscription shows Fable usage and chats independently of the default API key', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true, env: { ANTHROPIC_API_KEY: 'e2e', ANTHROPIC_BASE_URL: 'https://provider.invalid' } })
+  await orx.onboard('', { harness: 'claude-code' })
+  await expect.poll(async () => (await (await page.request.get(orx.url + '/api/usage')).json()).plans).toEqual([])
+
+  const { id, claude } = await addResearchProfile(orx, page)
   expect(claude).toMatchObject([{ authMethod: 'apiKey' }, { profile: { id }, authMethod: 'oauth' }])
 
   const project = await orx.createProject('claude-profile')
@@ -297,4 +302,127 @@ test('a named Claude subscription shows Fable usage and chats independently of t
   await expect(page.getByText('They converge.')).toBeVisible()
   const init = messages(orx, '→', 'system').find((message) => message.subtype === 'init')
   expect(init.apiKeySource).toBe('none')
+})
+
+test('a queued Fable prompt can switch back to the running chat’s Sonnet model after reload', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'queued-model')
+  await selectClaudeModel(page, 'Fable 5.2')
+  agent.script('Check the baseline.', [{ usageLimit: 'fable' }])
+  await send(page, 'Check the baseline.')
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'New Chat', exact: true }).first().click()
+  await expect(page.getByRole('textbox', { name: /^Describe / })).toBeVisible()
+  await selectClaudeModel(page, 'Sonnet 4.6')
+  agent.script('Read the logs.', [{ hold: 'logs' }, { say: 'Logs loaded.' }])
+  await send(page, 'Read the logs.')
+  await agent.reached('logs')
+  await selectClaudeModel(page, 'Fable 5.2')
+  const box = page.getByRole('textbox', { name: /^Ask a follow-up/ })
+  await box.fill('Plot the loss.')
+  await box.press('ControlOrMeta+Enter')
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeVisible()
+  agent.release('logs')
+  await expect(page.getByText('Logs loaded.')).toBeVisible()
+  await page.reload()
+  await expect(page.getByText(/Fable 5.2.*is out of usage/)).toBeVisible()
+  await expect(page.getByRole('button', { name: /Agent and model for this chat: Fable 5.2/ })).toBeVisible()
+  agent.script('Plot the loss.', [{ say: 'Loss plotted.' }])
+  await selectClaudeModel(page, 'Sonnet 4.6')
+  await expect(page.getByText('Loss plotted.')).toBeVisible()
+  expect(residents(orx).at(-1)!.argv).toContain('claude-sonnet-4-6')
+})
+
+test('an account switch keeps follow-ups behind the failed prompt', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  await addResearchProfile(orx, page)
+  await (await orx.createProject('switch-profiles')).open(page)
+  await page.getByRole('button', { name: /Agent and model for this chat/ }).click()
+  await page.getByText('Fable 5.2', { exact: true }).click()
+  agent.script('Find the peak.', [{ usageLimit: 'fable' }])
+  await send(page, 'Find the peak.')
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+  await send(page, 'Label that peak.')
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeVisible()
+  agent.script('Label that peak.', [{ say: 'Peak labeled.' }])
+  await page.getByRole('button', { name: /Agent and model for this chat/ }).click()
+  await page.getByRole('button', { name: /Sonnet 4.6 on Research/ }).click()
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeVisible()
+  agent.script('Find the peak.', [{ say: 'Peak found.' }])
+  await page.getByRole('button', { name: 'Try again', exact: true }).click()
+  await expect(page.getByRole('feed')).toContainText(/Peak found\.[\s\S]*Peak labeled\./)
+})
+
+test('a successful older Claude turn cannot clear a newer account or model limit', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await openClaude(orx, page, 'parallel-limits')
+  await selectClaudeModel(page, 'Fable 5.2')
+  agent.script('Read the first run.', [{ hold: 'first-run' }, { say: 'First run read.' }])
+  await send(page, 'Read the first run.')
+  await agent.reached('first-run')
+  const first = page.url()
+  await page.getByRole('button', { name: 'New Chat', exact: true }).first().click()
+  await expect(page.getByRole('textbox', { name: /^Describe / })).toBeVisible()
+  agent.script('Read the second run.', [{ usageLimit: 'both' }])
+  await send(page, 'Read the second run.')
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+  const limits = async () => (await (await page.request.get(orx.url + '/api/usage')).json()).limits
+  await expect.poll(limits).toHaveLength(2)
+  agent.release('first-run')
+  await page.goto(first)
+  await expect(page.getByText('First run read.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeHidden()
+  expect(await limits()).toHaveLength(2)
+})
+
+test('switching back from a limited profile keeps message order and uses the current permissions', async ({ page, agent, launchOrx }) => {
+  const orx = await launchOrx({ claude: true })
+  await orx.onboard('', { harness: 'claude-code' })
+  const { id } = await addResearchProfile(orx, page)
+  await (await orx.createProject('held-profile')).open(page)
+  const picker = page.getByRole('button', { name: /Agent and model for this chat/ })
+  await picker.click()
+  await page.getByRole('button', { name: /Fable 5.2 on Research/ }).click()
+  agent.script('Check the baseline.', [{ usageLimit: 'fable' }])
+  await send(page, 'Check the baseline.')
+  await expect(page.getByRole('button', { name: 'Stop timer' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'New Chat', exact: true }).first().click()
+  await expect(page.getByRole('textbox', { name: /^Describe / })).toBeVisible()
+  await picker.click()
+  await page.getByRole('button', { name: /Fable 5.2 on Claude Code/ }).click()
+  agent.script('Read the logs.', [{ hold: 'logs' }])
+  await send(page, 'Read the logs.')
+  await agent.reached('logs')
+  const box = page.getByRole('textbox', { name: /^Ask a follow-up/ })
+  await box.fill('Summarize the logs.')
+  await box.press('ControlOrMeta+Enter')
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toBeVisible()
+  const session = /\/tasks\/([^/?#]+)/.exec(page.url())![1]
+  const model = 'claude-fable-5-2[1m]'
+  const takeover = await page.request.post(orx.url + '/api/chat/sessions/' + session + '/takeover', {
+    headers: { origin: orx.url },
+    data: {
+      agent: { harness: 'claude-code', profile: id, model, permissionMode: 'plan', reasoningLevel: null },
+      text: 'Plot the loss.', model, permissionMode: 'plan',
+    },
+  })
+  await expect(takeover).toBeOK()
+  agent.release('logs')
+  await page.reload()
+  await expect(page.getByText(/Fable 5.2.*is out of usage/)).toBeVisible()
+  await send(page, 'Label the peak.')
+  await expect(page.getByRole('button', { name: 'Remove queued message' })).toHaveCount(3)
+  agent.script('Summarize the logs.', [{ say: 'Logs summarized.' }])
+  agent.script('Plot the loss.', [{ say: 'Loss plotted.' }])
+  agent.script('Label the peak.', [{ say: 'Peak labeled.' }])
+  await picker.click()
+  await page.getByRole('button', { name: /Sonnet 4.6 on Claude Code/ }).click()
+  await expect(page.getByRole('feed')).toContainText(/Loss plotted\.[\s\S]*Logs summarized\.[\s\S]*Peak labeled\./)
+  const turns = messages(orx, '→', 'system').filter((message) => message.subtype === 'init')
+  expect(turns.slice(-3)).toMatchObject(Array(3).fill({ model: 'claude-sonnet-4-6', permissionMode: 'auto' }))
 })

@@ -40,12 +40,22 @@ impl schemars::JsonSchema for QueuedItem {
 
     fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
         let orx = nullable::<agents::api::OrxSource>(generator);
+        let harness = generator.subschema_for::<system::settings::HarnessId>();
         schemars::json_schema!({
             "type": "object",
             "properties": {
                 "id": { "type": "string" },
                 "text": { "type": "string" },
                 "orx": orx,
+                "target": {
+                    "type": ["object", "null"],
+                    "properties": {
+                        "harness": harness,
+                        "profile": { "type": ["string", "null"] },
+                        "model": { "type": ["string", "null"] },
+                    },
+                    "required": ["harness", "profile", "model"],
+                },
                 "planMode": { "type": ["boolean", "null"] },
                 "canSteer": { "type": "boolean" },
                 "dispatchState": { "enum": ["queued", "retrying", "blocked", "steering"] },
