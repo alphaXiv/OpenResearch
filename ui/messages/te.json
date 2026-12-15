@@ -2294,7 +2294,6 @@
   "close_pending_agents": "మీరు నిష్క్రమించినప్పుడు ఏజెంట్‌లు ఆగిపోతాయి",
   "close_pending_needs_open": "పూర్తయ్యే వరకు OpenResearch తెరిచి ఉండాల్సిన ప్రయోగాలు",
   "close_pending_continues": "రన్ అవుతూనే ఉండి, OpenResearch తదుపరిసారి తెరిచినప్పుడు నివేదించే ప్రయోగాలు",
-  "close_pending_unsent": "ఫలితాలు ఇంకా వాటి చాట్‌కు పంపబడని, పూర్తయిన ప్రయోగాలు",
   "close_pending_reason_local": "ఈ కంప్యూటర్‌లో రన్ అవుతుంది",
   "close_pending_reason_tinker": "ఈ కంప్యూటర్‌లో రన్ అవుతుంది, Tinkerలో ట్రైన్ అవుతుంది",
   "close_pending_reason_vercel": "OpenResearch లేకుంటే, సాండ్‌బాక్స్ దాని సమయ పరిమితి వరకు బిల్ అవుతుంది, లాగ్ పోతుంది",

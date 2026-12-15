@@ -2294,7 +2294,6 @@
   "close_pending_agents": "Los agentes se detienen al salir",
   "close_pending_needs_open": "Experimentos que necesitan OpenResearch abierto hasta terminar",
   "close_pending_continues": "Experimentos que siguen ejecutándose e informan cuando OpenResearch se vuelva a abrir",
-  "close_pending_unsent": "Experimentos terminados cuyos resultados aún no se han enviado a su chat",
   "close_pending_reason_local": "Se ejecuta en este equipo",
   "close_pending_reason_tinker": "Se ejecuta en este equipo y entrena en Tinker",
   "close_pending_reason_vercel": "Sin OpenResearch, el sandbox factura hasta su límite de tiempo y el registro se pierde",

@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Bool, Nullable, Text};
 
-use super::rows::IdRow;
+use super::rows::{Exists, IdRow};
 use super::{schema, Store, WATCH_FLAG};
 use system::error::{anyhow, Result};
 use system::now_ms;
@@ -221,6 +221,14 @@ impl Store {
             &format!("[orx] Run `{run_id}`: {status}. {detail}"),
             now,
         )
+    }
+
+    pub fn has_unsent_run_notices(&self) -> Result<bool> {
+        Ok(diesel::sql_query(format!(
+            "SELECT EXISTS(SELECT 1 FROM run_notices n WHERE {PENDING_NOTICE}) AS found"
+        ))
+        .get_result::<Exists>(&mut *self.conn())?
+        .found)
     }
 
     pub fn pending_run_notice_sessions(&self) -> Result<Vec<String>> {

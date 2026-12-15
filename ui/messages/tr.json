@@ -2294,7 +2294,6 @@
   "close_pending_agents": "Çıktığınızda ajanlar durur",
   "close_pending_needs_open": "Bitene kadar OpenResearch'ün açık kalmasını gerektiren deneyler",
   "close_pending_continues": "Çalışmayı sürdüren ve OpenResearch bir sonraki açılışında bildiren deneyler",
-  "close_pending_unsent": "Sonuçları henüz sohbetine gönderilmemiş tamamlanan deneyler",
   "close_pending_reason_local": "Bu bilgisayarda çalışıyor",
   "close_pending_reason_tinker": "Bu bilgisayarda çalışıyor ve Tinker'da eğitiliyor",
   "close_pending_reason_vercel": "OpenResearch olmadan korumalı alan süre sınırına kadar faturalandırılır ve günlük kaybolur",
