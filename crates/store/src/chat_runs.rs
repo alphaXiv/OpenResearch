@@ -216,21 +216,7 @@ fn shown_runs_sql() -> String {
          ), shown(chat, run) AS (
              SELECT a.chat, r.id FROM candidates a
              JOIN runs r ON r.id = a.run
-             WHERE {UNSETTLED_RUN} OR {kept_in_a}
-         ), together(chat, run) AS (
-             SELECT chat, run FROM shown
-             UNION
-             SELECT s.chat, r.id FROM shown s
-             JOIN runs o ON o.id = s.run AND o.chat_session_id = s.chat
-             JOIN runs r ON r.chat_session_id = s.chat AND r.id != o.id
-                         AND r.created_at >= (SELECT MAX(t.created_at) FROM chat_turns t
-                                              WHERE t.session_id = s.chat
-                                                AND t.created_at <= o.created_at)
-                         AND r.created_at < COALESCE(
-                             (SELECT MIN(t.created_at) FROM chat_turns t
-                              WHERE t.session_id = s.chat AND t.created_at > o.created_at),
-                             9223372036854775807)
-             WHERE {kept_in_s}
+             WHERE {UNSETTLED_RUN} OR {kept}
          )
          SELECT a.chat AS session_id, COALESCE(e.title, e.slug) AS experiment_name,
                 COALESCE(e.slug, r.experiment_id) AS experiment_slug,
@@ -242,12 +228,11 @@ fn shown_runs_sql() -> String {
                 CASE WHEN r.status IN ('failed', 'lost') THEN r.result_markdown END
                     AS result_markdown,
                 r.cancel_requested, r.chat_session_id, r.cancel_reason
-         FROM together a
+         FROM shown a
          JOIN runs r ON r.id = a.run
          LEFT JOIN local_experiments e ON e.id = r.experiment_id
          ORDER BY a.chat, r.id",
-        kept_in_a = kept("r", "a.chat"),
-        kept_in_s = kept("r", "s.chat"),
+        kept = kept("r", "a.chat"),
     )
 }
 
