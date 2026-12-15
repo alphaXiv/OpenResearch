@@ -304,6 +304,8 @@ pub struct HarnessInfo {
     pub supports_compaction: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub catalog_pending: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub catalog_empty: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_model: Option<String>,
     #[serde(skip)]

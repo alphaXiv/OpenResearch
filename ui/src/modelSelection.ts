@@ -38,8 +38,8 @@ export function harnessDisplayName(h: Harness): string {
 }
 
 export function keepsUnlistedModel(harness: Harness | undefined): boolean {
-  if (!harness || harness.id === "opencode") return false;
-  return Boolean(harness.catalogPending) || (harness.agentReady && harness.models.length === 0 && (harness.id.startsWith("acp:") || Boolean(harness.agentNote)));
+  if (!harness || harness.id === "opencode" || harness.catalogEmpty) return false;
+  return Boolean(harness.catalogPending) || (harness.agentReady && harness.models.length === 0);
 }
 
 export function deriveComposerSelection(

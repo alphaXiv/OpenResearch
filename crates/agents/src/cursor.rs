@@ -126,6 +126,7 @@ impl Cursor {
                     .and_then(cursor_configured_model)
                     .or(default);
             info = info.with_models(models);
+            info.catalog_empty = !snapshot && !info.models_failed && info.models.is_empty();
         } else if info.install_broken {
             info.agent_note = Some(info.broken_note(CURSOR_REINSTALL));
         } else if info.installed {

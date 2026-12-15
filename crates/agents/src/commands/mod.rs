@@ -192,6 +192,7 @@ impl schemars::JsonSchema for HarnessEntry {
             "supportsSteering": { "type": "boolean" },
             "supportsCompaction": { "type": "boolean" },
             "catalogPending": { "type": "boolean" },
+            "catalogEmpty": { "type": "boolean" },
             "fullAccessNeedsRootConsent": { "type": "boolean" },
             "models": {
                 "type": "array",

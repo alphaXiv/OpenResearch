@@ -115,6 +115,7 @@ fn merge(previous: Option<&HarnessInfo>, mut fresh: HarnessInfo) -> HarnessInfo 
         fresh.auth_check_failed = false;
         fresh.models_failed = false;
         fresh.catalog_pending = false;
+        fresh.catalog_empty = prev.catalog_empty;
         fresh.supports_steering = prev.supports_steering
             && agents::chat_harness(&fresh.id).is_some_and(|h| h.supports_steering());
         fresh.models = prev.models.clone();

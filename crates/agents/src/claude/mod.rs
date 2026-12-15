@@ -241,6 +241,8 @@ fn apply_claude_models(
             "Could not load Claude Code models. Re-check this agent or update Claude Code."
                 .to_string(),
         );
+    } else if !snapshot && info.models.is_empty() {
+        info.catalog_empty = true;
     }
 }
 

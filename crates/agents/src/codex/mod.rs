@@ -819,6 +819,8 @@ fn apply_codex_catalog(
         info.models_failed = true;
         info.agent_note =
             Some("Could not load Codex models. Re-check this agent or update Codex.".to_string());
+    } else if want_catalog && info.models.is_empty() {
+        info.catalog_empty = true;
     }
     let parsed = info.version.as_deref().and_then(parse_version);
     if parsed.is_some_and(|v| v < MIN_APP_SERVER_VERSION) {

@@ -1372,7 +1372,7 @@ export function ChatPanel({
   const selectedModel = activeHarness?.models.find((model) => model.id === composerSelection?.model);
   const confirmedEmpty = !!activeHarness?.agentReady
     && activeHarness.models.length === 0
-    && !keepsUnlistedModel(activeHarness)
+    && Boolean(activeHarness.catalogEmpty)
     && !acpModel;
   const hasSelectedModel = !!selectedModel || (keepsUnlistedModel(activeHarness) && !!composerSelection?.model);
   const canRun = !!activeHarness?.agentReady && !confirmedEmpty && (!!activeId || !!sideParentSessionId || hasSelectedModel);
