@@ -139,18 +139,20 @@ function connectionPhase(session: RemoteSessionInfo, gatewayError: string | null
   return session.status === "disconnected" && !needsUser ? "lost" : null;
 }
 
-function GatewayUnavailable({ host, secondaryAction }: { host: string; secondaryAction?: ReactNode }) {
+function GatewayUnavailable({ host, retry }: { host: string; retry: () => void }) {
   const { id: elementId } = useContext(WorkspaceDomContext);
 
   return (
-    <div className="app flex h-full items-center justify-center bg-background p-6">
+    <div className="flex h-full items-center justify-center bg-background p-6">
       <section className="w-full max-w-2xl rounded-xl border border-border bg-background p-7 shadow-modal">
         <h1 id={elementId("remote-setup-title")} className="m-0 text-2xl font-semibold text-text">
           {m.remote_disconnected_title({ host: autoDir(host) })}
         </h1>
         <p className="mt-2 mb-0 text-base text-text">{m.offline_banner_disconnected()}</p>
         <p className="mt-2 mb-0 text-sm text-subtext">{m.remote_gateway_unavailable()}</p>
-        {secondaryAction && <div className="mt-6 flex justify-end border-t border-border-variant pt-5">{secondaryAction}</div>}
+        <div className="mt-6 flex justify-end border-t border-border-variant pt-5">
+          <Button variant="primary" onClick={retry}>{m.remote_reconnect()}</Button>
+        </div>
       </section>
     </div>
   );
@@ -472,22 +474,19 @@ function RemoteSetup({
   overlay = false,
   retriedInteractiveError,
   setRetriedInteractiveError,
-  secondaryAction,
 }: {
   runtime: Extract<RuntimeInfo, { kind: "ssh" }>;
   overlay?: boolean;
   retriedInteractiveError: string | null;
   setRetriedInteractiveError: (error: string | null) => void;
-  secondaryAction?: ReactNode;
 }) {
   return (
-    <main className={overlay ? "w-full max-w-2xl" : "app flex h-full items-center justify-center bg-background p-6"}>
+    <main className={overlay ? "w-full max-w-2xl" : "flex h-full items-center justify-center bg-background p-6"}>
       <section className="w-full max-w-2xl rounded-xl border border-border bg-background p-7 shadow-modal">
         <RemoteSetupBody
           session={runtime.session}
           retriedInteractiveError={retriedInteractiveError}
           setRetriedInteractiveError={setRetriedInteractiveError}
-          secondaryAction={secondaryAction}
         />
       </section>
     </main>
@@ -574,9 +573,9 @@ export function RuntimeRoot() {
   if (launchPlaceholder) return <Outlet />;
   if (!runtime) {
     return (
-      <main className="app flex h-full items-center justify-center gap-3 bg-background text-base text-text">
+      <main className="flex h-full items-center justify-center gap-3 bg-background text-base text-text">
         {error
-          ? <><span>{error}</span><Button onClick={() => void runtimeQuery.refetch()}>{m.app_retry()}</Button>{machines.activeId !== "local" && <Button onClick={machines.selectLocal}>{machines.machineName("local")}</Button>}</>
+          ? <><span>{error}</span><Button onClick={() => void runtimeQuery.refetch()}>{m.app_retry()}</Button></>
           : <Spinner />}
       </main>
     );
@@ -586,17 +585,13 @@ export function RuntimeRoot() {
     workspace.queryClient.getQueryData(workspace.queries.listProjectsQuery().queryKey) !== undefined &&
     workspace.queryClient.getQueryData(workspace.queries.getUiStateQuery().queryKey) !== undefined;
   if (!keepWorkspace && (!usable(runtime.session.status) || error !== null)) {
-    const returnLocal = machines.canSwitch ? (
-      <Button onClick={machines.selectLocal}>{m.remote_back_to_local()}</Button>
-    ) : undefined;
     return error
-      ? <><GatewayUnavailable host={machines.machineName(runtime.session.host)} secondaryAction={returnLocal} />{!machines.canSwitch && <WorkspaceConnection runtime={runtime} corner />}</>
+      ? <><GatewayUnavailable host={machines.machineName(runtime.session.host)} retry={() => void runtimeQuery.refetch()} />{machines.oneMachine && <WorkspaceConnection runtime={runtime} />}</>
       : <><RemoteSetup
         runtime={runtime}
         retriedInteractiveError={retriedInteractiveError}
         setRetriedInteractiveError={setRetriedInteractiveError}
-        secondaryAction={returnLocal}
-      />{!machines.canSwitch && <WorkspaceConnection runtime={runtime} corner />}</>;
+      />{machines.oneMachine && <WorkspaceConnection runtime={runtime} />}</>;
   }
   const { session } = runtime;
   const phase = connectionPhase(session, error);
@@ -627,9 +622,8 @@ export function RuntimeRoot() {
             overlay
             retriedInteractiveError={retriedInteractiveError}
             setRetriedInteractiveError={setRetriedInteractiveError}
-            secondaryAction={machines.canSwitch ? <Button onClick={machines.selectLocal}>{m.remote_back_to_local()}</Button> : undefined}
           />
-          {!machines.canSwitch && <WorkspaceConnection runtime={runtime} corner />}
+          {machines.oneMachine && <WorkspaceConnection runtime={runtime} />}
         </RemoteOverlay>
       )}
     </div>

@@ -137,7 +137,6 @@ export function disconnectMachine(
           sessions?.map((entry) => entry.id === disconnected.id ? disconnected : entry),
         );
       }
-      if (machines.activeId === session.id) machines.selectLocal();
     },
     onCancel: "close",
   });

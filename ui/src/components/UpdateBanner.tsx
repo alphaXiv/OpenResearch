@@ -1,7 +1,7 @@
 import { useWorkspace } from "../workspace";
 import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "@tanstack/react-router";
 import { askBeforeRestarting, stoppedByRestart } from "../closeDialog";
+import { useMachines } from "../machineSelection";
 
 import { m } from "../paraglide/messages.js";
 import { ltr } from "../i18n";
@@ -62,7 +62,7 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
   const workspace = useWorkspace();
   const { getUpdateStatusQuery, getPendingWorkQuery } = workspace.queries;
   const { isCurrentScope, queryClient, dialogs } = workspace;
-  const router = useRouter();
+  const machines = useMachines();
 
   const [restarting, setRestarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -84,7 +84,8 @@ export function useRestartApp(status: UpdateStatus | null): RestartState {
     void (async () => {
       const work = await queryClient.fetchQuery({ ...getPendingWorkQuery(), staleTime: 0 }).catch(() => null);
       const agents = stoppedByRestart(work?.agents ?? []);
-      const open = (href: string) => void router.navigate({ href });
+      const machine = machines.machines.find((entry) => entry.workspace === workspace)?.id ?? "local";
+      const open = (href: string) => void machines.open(machine, href);
       const agreed = agents.length === 0 || (await askBeforeRestarting(dialogs, agents, { machine: workspace, open }));
       asking.current = false;
       if (!agreed || retired()) return;

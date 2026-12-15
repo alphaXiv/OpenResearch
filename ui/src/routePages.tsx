@@ -12,11 +12,7 @@ import { globalResumeLocation, needsOnboarding, projectResumeLocation } from "./
 import { m } from "./paraglide/messages.js";
 import { Onboarding } from "./components/Onboarding";
 import { ProjectsEmptyState } from "./components/ProjectsHome";
-import { OfflineBanner } from "./components/OfflineBanner";
 import { WorkspaceConnection } from "./components/WorkspaceConnection";
-import { UpdateBanner, useUpdateStatus } from "./components/UpdateBanner";
-import { DesktopAppBanner } from "./components/DesktopAppBanner";
-import { AnnouncementBanner } from "./components/AnnouncementBanner";
 import { Button, Spinner, showAlert } from "./components/ui";
 
 export function RoutePending() {
@@ -33,16 +29,10 @@ export function RouteNotFound() {
 }
 
 export function RouteFailure({ error, reset }: Pick<ErrorComponentProps, "error" | "reset">) {
-  const machines = useMachines();
   return (
     <div className="flex flex-1 h-full flex-col items-center justify-center gap-3 text-subtext">
       <p role="alert">{error.message}</p>
-      <div className="flex items-center gap-2">
-        <Button onClick={reset}>{m.app_retry()}</Button>
-        {machines.canSwitch && machines.activeId !== "local" && (
-          <Button onClick={machines.selectLocal}>{m.remote_back_to_local()}</Button>
-        )}
-      </div>
+      <Button onClick={reset}>{m.app_retry()}</Button>
       <Link to="/projects">{m.app_projects()}</Link>
     </div>
   );
@@ -67,7 +57,7 @@ function Resume({ projectId }: { projectId?: string }) {
       });
     return () => { current = false; };
   }, [projectId, attempt, navigate, runtime.kind, workspace]);
-  return <>{error ? <RouteFailure error={error} reset={() => setAttempt((value) => value + 1)} /> : <RoutePending />}{error && !machines.canSwitch && <WorkspaceConnection runtime={runtime} corner />}</>;
+  return <>{error ? <RouteFailure error={error} reset={() => setAttempt((value) => value + 1)} /> : <RoutePending />}{error && machines.oneMachine && <WorkspaceConnection runtime={runtime} />}</>;
 }
 
 export function ResumeGlobal() { return <Resume />; }
@@ -87,19 +77,16 @@ export function ProjectsPage() {
   const state = stateQuery.data;
   const noProjects = projects?.length === 0;
   const onboarding = runtime.kind === "local" && state && projects && needsOnboarding(state, projects);
-  const agentSetup = !machines.canSwitch && runtime.kind === "ssh" && noProjects && !state?.preferredAgent;
+  const agentSetup = machines.oneMachine && runtime.kind === "ssh" && noProjects && !state?.preferredAgent;
   const error = projectsQuery.error ?? stateQuery.error;
   const retry = () => { void projectsQuery.refetch(); void stateQuery.refetch(); };
-  const { status } = useUpdateStatus(runtime.kind === "local");
   useEffect(() => {
     document.title = "OpenResearch";
   }, []);
   const openProject = (projectId: string) => void navigate({ to: "/projects/$projectId", params: { projectId } });
 
   return (
-    <div className="app flex flex-col h-full">
-      {runtime.kind === "local" && <><OfflineBanner /><UpdateBanner status={status} /><AnnouncementBanner /></>}
-      <DesktopAppBanner />
+    <div className="flex flex-col h-full">
       {error && (!projects || !state) ? <RouteFailure error={error} reset={retry} />
         : !projects || !state ? <RoutePending />
           : agentSetup ? (
@@ -128,7 +115,7 @@ export function ProjectsPage() {
           ) : (
             <ResumeGlobal />
           )}
-      {!machines.canSwitch && (agentSetup || (error && (!projects || !state))) && <WorkspaceConnection runtime={runtime} corner />}
+      {machines.oneMachine && (agentSetup || (error && (!projects || !state))) && <WorkspaceConnection runtime={runtime} />}
     </div>
   );
 }

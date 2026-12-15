@@ -6,7 +6,7 @@ import { expect, test } from '../src/test.ts'
 test.skip(process.platform === 'win32', 'a persistent remote host needs a Unix socket')
 
 async function addRemote(page: Page, host: string) {
-  await page.getByRole('button', { name: /^Machines:/ }).click()
+  await page.getByRole('button', { name: /^Machines/ }).click()
   await page.getByRole('button', { name: 'Connect to remote' }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('combobox', { name: 'Host or ssh command' }).fill(host)
@@ -88,9 +88,17 @@ test('the project sidebar groups remote chats and reconnects without hiding loca
   const renamed = sidebar.getByRole('button', { name: /^Training on the GPU/ })
   await expect(renamed).toBeVisible()
   await renamed.click()
-  await expect(page).toHaveURL(new RegExp(`[?&]machine=${remote.id}`))
+  await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/tasks/${session.id}$`))
+  await expect(page).toHaveTitle('Training on the GPU')
   await expect(localProject).toBeVisible()
   await expect(renamed).toBeVisible()
+  await expect(sidebar.getByRole('button', { name: 'Settings', exact: true }), 'the shell stays on this computer').toBeVisible()
+
+  await page.reload()
+  await expect(page, 'reload reopens the remote chat').toHaveTitle('Training on the GPU', { timeout: 30_000 })
+  await page.goBack()
+  await expect(page).toHaveURL(new RegExp(`/projects/${local.id}`))
+  await expect(page).toHaveTitle('OpenResearch')
 
   await local.open(page)
   await expect(await page.request.post(`${orx.url}/api/remote/sessions/${remote.id}/disconnect`, { headers })).toBeOK()
