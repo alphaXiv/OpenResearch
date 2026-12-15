@@ -26,7 +26,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  STICKYDISK_COMMIT: ${{ github.ref == 'refs/heads/main' && 'on-change' || 'false' }}
+  STICKYDISK_COMMIT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'on-change' || 'false' }}
 
 jobs:
   changes:
@@ -109,7 +109,8 @@ jobs:
             rm -rf "$tmp_dir"
           fi
 
-          "$actionlint_bin" -color -shellcheck "$(command -v shellcheck)"
+          shellcheck_bin="$(command -v shellcheck)"
+          "$actionlint_bin" -color -shellcheck "$shellcheck_bin"
           "$zizmor_bin" --offline --format github .github
 
   frontend:
@@ -121,6 +122,24 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - *source-checkout
+      - &actions-checkout
+        name: Take CI actions from the workflow revision
+        if: inputs.source-sha != '' && inputs.source-sha != github.workflow_sha
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.workflow_sha }}
+          path: .ci-actions
+          sparse-checkout: |
+            .github/actions
+            e2e/src
+      - &actions-sync
+        name: Use workflow revision CI actions
+        if: inputs.source-sha != '' && inputs.source-sha != github.workflow_sha
+        run: |
+          rm -rf .github/actions/setup-node .github/actions/setup-rust
+          mkdir -p .github/actions
+          cp -R .ci-actions/.github/actions/setup-node .ci-actions/.github/actions/setup-rust .github/actions/
       - name: Style tokens
         run: node ui/scripts/check-styles.mjs
       - name: Setup Node and UI dependencies
@@ -128,23 +147,12 @@ jobs:
         with:
           dirs: ui
           commit: 'false'
-      - name: Build UI
+      - name: Build and typecheck UI
         working-directory: ui
-        run: |
-          pnpm lint:i18n
-          pnpm exec vite build
-      - name: Typecheck and lint UI
+        run: pnpm build
+      - name: UI lint
         working-directory: ui
-        run: |
-          set -euo pipefail
-          pnpm exec tsc &
-          tsc_pid=$!
-          (pnpm exec oxlint --deny-warnings src && pnpm lint:api) &
-          lint_pid=$!
-          status=0
-          wait "$tsc_pid" || status=$?
-          wait "$lint_pid" || status=$?
-          exit "$status"
+        run: pnpm lint
 
   harness:
     name: E2E harness
@@ -153,6 +161,8 @@ jobs:
     runs-on: blacksmith-2vcpu-ubuntu-2404
     steps:
       - *source-checkout
+      - *actions-checkout
+      - *actions-sync
       - name: Setup Node and E2E dependencies
         uses: ./.github/actions/setup-node
         with:
@@ -168,6 +178,8 @@ jobs:
     runs-on: blacksmith-8vcpu-ubuntu-2404
     steps:
       - *source-checkout
+      - *actions-checkout
+      - *actions-sync
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
@@ -191,6 +203,14 @@ jobs:
       NODE_OPTIONS: --max-old-space-size=6144
     steps:
       - *source-checkout
+      - *actions-checkout
+      - *actions-sync
+      - name: Use workflow revision fake-ssh for older sources
+        if: inputs.source-sha != '' && inputs.source-sha != github.workflow_sha
+        run: |
+          if [ -f e2e/src/fake-ssh.ts ]; then
+            cp .ci-actions/e2e/src/fake-ssh.ts e2e/src/fake-ssh.ts
+          fi
       - name: Mount Playwright browsers
         uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
         with:
@@ -301,6 +321,8 @@ jobs:
             sudo apt-get -o APT::Keep-Downloaded-Packages=true install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev libgstreamer1.0-dev
           } > "$RUNNER_TEMP/apt.log" 2>&1 &
       - *source-checkout
+      - *actions-checkout
+      - *actions-sync
       - name: Setup Rust
         uses: ./.github/actions/setup-rust
         with:
