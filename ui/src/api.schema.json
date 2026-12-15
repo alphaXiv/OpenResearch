@@ -11935,6 +11935,28 @@
         "warnings"
       ]
     },
+    "LegacyImageAttachment": {
+      "type": "object",
+      "properties": {
+        "mediaType": {
+          "type": "string"
+        },
+        "dataBase64": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "mediaType",
+        "dataBase64"
+      ]
+    },
     "LimitTimerReq": {
       "type": "object",
       "properties": {
@@ -16789,6 +16811,13 @@
           },
           "default": []
         },
+        "images": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LegacyImageAttachment"
+          },
+          "default": []
+        },
         "annotations": {
           "type": "array",
           "items": {
@@ -20186,6 +20215,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/AttachmentRef"
+          },
+          "default": []
+        },
+        "images": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/LegacyImageAttachment"
           },
           "default": []
         },

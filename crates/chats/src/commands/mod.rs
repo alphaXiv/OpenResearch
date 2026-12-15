@@ -1925,8 +1925,7 @@ pub struct SendChatReq {
     #[serde(default)]
     attachments: Vec<crate::attachments::AttachmentRef>,
     #[serde(default)]
-    #[schemars(skip)]
-    images: Vec<serde_json::Value>,
+    images: Vec<crate::attachments::LegacyImageAttachment>,
     #[serde(default)]
     annotations: Vec<agents::api::TextAnnotation>,
     mode: Option<SendMode>,

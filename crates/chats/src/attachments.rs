@@ -19,7 +19,7 @@ pub struct UploadedAttachment {
     pub size: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct LegacyImageAttachment {
     pub media_type: String,
