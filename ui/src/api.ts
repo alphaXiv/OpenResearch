@@ -1821,6 +1821,7 @@ export function createApi(
     ? call("harnesses.acp.update", { id }, definition)
     : call("harnesses.acp.create", null, definition));
   const removeAcpHarness = (id: string) => call("harnesses.acp.delete", { id }, null);
+  const saveAcpKey = (id: string, apiKey: string) => call("harnesses.acp.saveKey", { id }, { apiKey });
   const removeHarnessInstall = (id: HarnessId) => request("harnesses.install.remove", { id }, null).then(async (response) => {
     if (!response.ok) await json(response);
   });
@@ -2009,9 +2010,12 @@ export function createApi(
   const updateAgent = (key: string, body: { name?: string | null; icon?: AgentIcon | null; logo?: string | null }) => call("agents.edit", { key }, body);
   const removeAgentProfile = (id: string) => call("agentProfiles.delete", { id }, null);
   const setAgentProfileKey = (id: string, apiKey: string) => call("agentProfiles.setKey", { id }, { apiKey });
+  const setAgentProfileKeyFromEnv = (id: string, body: { envKey: string; projectId?: string }) => call("agentProfiles.setKeyFromEnv", { id }, body);
 
   const getOpenCodeProviders = (signal?: AbortSignal) => call("opencode.providers.list", null, null, signal);
   const addOpenCodeProvider = (body: { provider: string; apiKey: string; name: string; icon?: AgentIcon }) => call("opencode.providers.add", null, body);
+  const addOpenCodeProviderFromEnv = (body: { provider: string; envKey: string; projectId?: string; name: string; icon?: AgentIcon }) =>
+    call("opencode.providers.addFromEnv", null, body);
   const replaceOpenCodeProviderKey = (id: string, apiKey: string) => call("opencode.providers.replaceKey", { id }, { apiKey });
   const removeOpenCodeProvider = (id: string) => call("opencode.providers.remove", { id }, null);
   const removeFoundProvider = (id: string) => call("opencode.foundProviders.remove", { id }, null);
@@ -2330,6 +2334,7 @@ export function createApi(
     listAcpPresets,
     saveAcpHarness,
     removeAcpHarness,
+    saveAcpKey,
     removeHarnessInstall,
     testAcpHarness,
     setChatConfiguration,
@@ -2383,11 +2388,13 @@ export function createApi(
     updateAgent,
     removeAgentProfile,
     setAgentProfileKey,
+    setAgentProfileKeyFromEnv,
     getOpenCodeProviders,
     getModelFeed,
     getAnnouncement,
     dismissAnnouncement,
     addOpenCodeProvider,
+    addOpenCodeProviderFromEnv,
     replaceOpenCodeProviderKey,
     removeOpenCodeProvider,
     removeFoundProvider,

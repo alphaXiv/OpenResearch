@@ -846,6 +846,7 @@ pub(super) async fn spawn(
 ) -> Result<Arc<Client>> {
     let (mut command, executable) = command(definition, cwd)?;
     events.prepare_command(&mut command)?;
+    crate::acp::auth::apply_key(&mut command, definition)?;
     let owner = owner(definition, cwd, session_id, skills);
     let stderr = StderrLog::at(stderr_path(definition, session_id), false);
     let kept = remote::keep::spawn(remote::keep::Keep {
@@ -1022,6 +1023,7 @@ fn command(
         crate::managed::command(&executable)
     };
     command.args(&definition.arguments).current_dir(cwd);
+    crate::acp::auth::apply_key(&mut command, definition)?;
     Ok((command, executable))
 }
 

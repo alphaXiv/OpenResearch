@@ -270,7 +270,7 @@ pub async fn integrations(binary: &ResolvedBinary) -> Result<Vec<Integration>> {
                 methods,
                 connected: integration["connections"]
                     .as_array()
-                    .is_some_and(|items| !items.is_empty()),
+                    .is_some_and(|items| items.iter().any(|item| item["type"] != "env")),
             })
         })
         .collect())

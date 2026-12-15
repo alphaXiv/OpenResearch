@@ -16,6 +16,8 @@ export type ActiveRuns = { count: number; runs?: unknown[] };
 
 export type AddProvider = { provider: string; apiKey: string; name: string; icon?: unknown };
 
+export type AddProviderFromEnvReq = { provider: string; envKey: string; projectId?: string | null; name: string; icon?: unknown };
+
 export type AddRemoteHostReq = { command: string; keepMatched: boolean };
 
 export type AddSshHostReq = { command: string };
@@ -772,6 +774,8 @@ export type RunStatus = "submitting" | "starting" | "running" | "done" | "failed
 
 export type RunView = { run: ApiRun };
 
+export type SaveAcpKeyReq = { apiKey: string };
+
 export type SaveFileError = ErrorDetail;
 
 export type SaveInstructionsReq = { content: string; baseVersion: string };
@@ -783,6 +787,8 @@ export type SaveSshConfigReq = { content: string; previousContent: string };
 export type SaveSshDefaultReq = { host?: string | null };
 
 export type SaveSshSettingsReq = { host: string; container?: string | null; remoteRoot?: string | null; keepRemoteRuns?: boolean | null };
+
+export type SavedEnvVar = { envKey: string; projectId?: string | null };
 
 export type SavedLatexTemplate = { template: LatexTemplate };
 
@@ -1140,6 +1146,12 @@ export interface Commands {
   "agentProfiles.setKey": {
     params: EntryPath;
     input: SetAgentProfileKeyReq;
+    output: OkReply;
+    error: ApiError;
+  };
+  "agentProfiles.setKeyFromEnv": {
+    params: EntryPath;
+    input: SavedEnvVar;
     output: OkReply;
     error: ApiError;
   };
@@ -1689,6 +1701,12 @@ export interface Commands {
     output: Preset[];
     error: ApiError;
   };
+  "harnesses.acp.saveKey": {
+    params: EntryPath;
+    input: SaveAcpKeyReq;
+    output: OkReply;
+    error: ApiError;
+  };
   "harnesses.acp.test": {
     params: null;
     input: AcpHarnessInput;
@@ -1836,6 +1854,12 @@ export interface Commands {
   "opencode.providers.add": {
     params: null;
     input: AddProvider;
+    output: CreatedId;
+    error: OpenCodeError;
+  };
+  "opencode.providers.addFromEnv": {
+    params: null;
+    input: AddProviderFromEnvReq;
     output: CreatedId;
     error: OpenCodeError;
   };
@@ -2876,6 +2900,7 @@ export const commands = {
   "agentProfiles.create": { method: "POST", path: "/api/agent-profiles" },
   "agentProfiles.delete": { method: "DELETE", path: "/api/agent-profiles/{id}" },
   "agentProfiles.setKey": { method: "PUT", path: "/api/agent-profiles/{id}/key" },
+  "agentProfiles.setKeyFromEnv": { method: "PUT", path: "/api/agent-profiles/{id}/key/from-env" },
   "agents.edit": { method: "PATCH", path: "/api/agents/{key}" },
   "alphaxiv.folders": { method: "GET", path: "/api/alphaxiv/folders" },
   "alphaxiv.me": { method: "GET", path: "/api/alphaxiv/me" },
@@ -2967,6 +2992,7 @@ export const commands = {
   "harnesses.acp.delete": { method: "DELETE", path: "/api/harnesses/acp/{id}" },
   "harnesses.acp.list": { method: "GET", path: "/api/harnesses/acp" },
   "harnesses.acp.presets": { method: "GET", path: "/api/harnesses/acp/presets" },
+  "harnesses.acp.saveKey": { method: "PUT", path: "/api/harnesses/acp/{id}/key" },
   "harnesses.acp.test": { method: "POST", path: "/api/harnesses/acp/test" },
   "harnesses.acp.update": { method: "PUT", path: "/api/harnesses/acp/{id}" },
   "harnesses.claude.allowRootFullAccess": { method: "POST", path: "/api/harnesses/claude-code/root-full-access" },
@@ -2992,6 +3018,7 @@ export const commands = {
   "opencode.foundProviders.remove": { method: "DELETE", path: "/api/opencode/found-providers/{id}" },
   "opencode.integrations": { method: "GET", path: "/api/opencode/integrations" },
   "opencode.providers.add": { method: "POST", path: "/api/opencode/providers" },
+  "opencode.providers.addFromEnv": { method: "POST", path: "/api/opencode/providers/from-env" },
   "opencode.providers.list": { method: "GET", path: "/api/opencode/providers" },
   "opencode.providers.remove": { method: "DELETE", path: "/api/opencode/providers/{id}" },
   "opencode.providers.replaceKey": { method: "PUT", path: "/api/opencode/providers/{id}/key" },

@@ -499,17 +499,21 @@ fn launch_settings(profile: bool) -> Value {
     }
 
     let mut settings = json!({"apiKeyHelper": "", "env": {}});
-    for key in CLAUDE_CREDENTIAL_VARS.into_iter().chain([
+    for key in sign_in_vars() {
+        settings["env"][key] = json!("");
+    }
+    settings
+}
+
+pub fn sign_in_vars() -> impl Iterator<Item = &'static str> {
+    CLAUDE_CREDENTIAL_VARS.into_iter().chain([
         "ANTHROPIC_BASE_URL",
         "ANTHROPIC_CUSTOM_HEADERS",
         "CLAUDE_CODE_OAUTH_TOKEN",
         "CLAUDE_CODE_USE_BEDROCK",
         "CLAUDE_CODE_USE_VERTEX",
         "CLAUDE_CODE_USE_FOUNDRY",
-    ]) {
-        settings["env"][key] = json!("");
-    }
-    settings
+    ])
 }
 
 pub fn profile_args() -> [String; 2] {

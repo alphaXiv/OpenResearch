@@ -85,10 +85,9 @@ use command_terminal::{
 use compute_settings::*;
 use delete_project::{delete_project_inner, DeleteProjectQuery};
 use harness_catalog::{
-    detected_harnesses, harnesses_payload, payload_is_provisional, prune_opencode_env,
-    prune_opencode_provider, publish_harness, recheck_opencode, refresh_harness,
-    remove_harness_install, spawn_agent_preflight, spawn_agent_updates, AgentHostEvents,
-    HarnessCatalog,
+    detected_harnesses, harnesses_payload, payload_is_provisional, prune_opencode_provider,
+    publish_harness, recheck_opencode, refresh_harness, remove_harness_install,
+    spawn_agent_preflight, spawn_agent_updates, AgentHostEvents, HarnessCatalog,
 };
 use project_terminal::project_terminal_root;
 use projects::commands::files::{

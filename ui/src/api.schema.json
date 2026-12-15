@@ -128,6 +128,27 @@
       }
     },
     {
+      "name": "agentProfiles.setKeyFromEnv",
+      "method": "PUT",
+      "path": "/api/agent-profiles/{id}/key/from-env",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/EntryPath"
+      },
+      "input": {
+        "$ref": "#/$defs/SavedEnvVar"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "agents.edit",
       "method": "PATCH",
       "path": "/api/agents/{key}",
@@ -2091,6 +2112,27 @@
       }
     },
     {
+      "name": "harnesses.acp.saveKey",
+      "method": "PUT",
+      "path": "/api/harnesses/acp/{id}/key",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "$ref": "#/$defs/EntryPath"
+      },
+      "input": {
+        "$ref": "#/$defs/SaveAcpKeyReq"
+      },
+      "output": {
+        "$ref": "#/$defs/OkReply"
+      },
+      "error": {
+        "$ref": "#/$defs/ApiError"
+      }
+    },
+    {
       "name": "harnesses.acp.test",
       "method": "POST",
       "path": "/api/harnesses/acp/test",
@@ -2616,6 +2658,27 @@
       },
       "input": {
         "$ref": "#/$defs/AddProvider"
+      },
+      "output": {
+        "$ref": "#/$defs/CreatedId"
+      },
+      "error": {
+        "$ref": "#/$defs/OpenCodeError"
+      }
+    },
+    {
+      "name": "opencode.providers.addFromEnv",
+      "method": "POST",
+      "path": "/api/opencode/providers/from-env",
+      "agent": {
+        "tool": null,
+        "cli": false
+      },
+      "params": {
+        "type": "null"
+      },
+      "input": {
+        "$ref": "#/$defs/AddProviderFromEnvReq"
       },
       "output": {
         "$ref": "#/$defs/CreatedId"
@@ -6410,6 +6473,32 @@
       "required": [
         "provider",
         "apiKey",
+        "name"
+      ]
+    },
+    "AddProviderFromEnvReq": {
+      "type": "object",
+      "properties": {
+        "provider": {
+          "type": "string"
+        },
+        "envKey": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "icon": true
+      },
+      "required": [
+        "provider",
+        "envKey",
         "name"
       ]
     },
@@ -16471,6 +16560,17 @@
         "run"
       ]
     },
+    "SaveAcpKeyReq": {
+      "type": "object",
+      "properties": {
+        "apiKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "apiKey"
+      ]
+    },
     "SaveFileError": {
       "$ref": "#/$defs/ErrorDetail"
     },
@@ -16554,6 +16654,23 @@
       },
       "required": [
         "host"
+      ]
+    },
+    "SavedEnvVar": {
+      "type": "object",
+      "properties": {
+        "envKey": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "envKey"
       ]
     },
     "SavedLatexTemplate": {

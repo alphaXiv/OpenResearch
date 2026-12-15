@@ -81,22 +81,7 @@ impl OpenCode {
             info.auth_method = Some("oauth");
             info.account = Some(providers.join(", "));
         }
-        const PROVIDER_KEYS: &[(&str, &str)] = &[
-            ("anthropic", "ANTHROPIC_API_KEY"),
-            ("openai", "OPENAI_API_KEY"),
-            ("openrouter", "OPENROUTER_API_KEY"),
-            ("google", "GEMINI_API_KEY"),
-            ("google", "GOOGLE_API_KEY"),
-            ("groq", "GROQ_API_KEY"),
-            ("xai", "XAI_API_KEY"),
-            ("deepseek", "DEEPSEEK_API_KEY"),
-        ];
-        if !info.authenticated
-            && (crate::local_models::configures_remote()
-                || PROVIDER_KEYS.iter().any(|(id, key)| {
-                    provider_enabled(&config, id) && super::detect::api_key(key).is_some()
-                }))
-        {
+        if !info.authenticated && crate::local_models::configures_remote() {
             info.authenticated = true;
             info.auth_method = Some("apiKey");
         }
@@ -534,6 +519,44 @@ fn outside_strings(
     out
 }
 
+pub(super) fn env_only_providers(
+    integrations: &Value,
+    records: &std::collections::BTreeMap<String, crate::local_models::Provider>,
+) -> HashSet<String> {
+    let (layers, _) = user_configs();
+    let endpoints = crate::local_models::read().unwrap_or_default();
+    let mut explicit: HashSet<String> = opencode_providers().into_iter().collect();
+    for layer in &layers {
+        for (group, ..) in CONFIG_GROUPS {
+            if let Some(blocks) = layer.value.get(group).and_then(Value::as_object) {
+                explicit.extend(blocks.keys().cloned());
+            }
+        }
+    }
+    integrations["data"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|integration| {
+            let id = integration["id"].as_str()?;
+            if id == "opencode"
+                || id.starts_with(crate::model_routes::HOSTED_PROVIDER_PREFIX)
+                || records.contains_key(id)
+                || endpoints.contains_key(id)
+                || explicit.contains(id)
+            {
+                return None;
+            }
+            let connections = integration["connections"].as_array()?;
+            let env_only = !connections.is_empty()
+                && connections
+                    .iter()
+                    .all(|connection| connection["type"] == "env");
+            env_only.then(|| id.to_owned())
+        })
+        .collect()
+}
+
 fn found_providers<'a>(
     catalog: impl IntoIterator<Item = &'a str>,
     integrations: &Value,
@@ -591,25 +614,6 @@ fn found_providers<'a>(
                 }
                 entry.removable &= layer.rewritable;
             }
-        }
-    }
-    let env_keys = integrations["data"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|integration| {
-            let id = integration["id"].as_str();
-            let connections = integration["connections"].as_array().into_iter().flatten();
-            connections
-                .filter(|connection| connection["type"] == "env")
-                .filter_map(move |connection| Some((id?, connection["name"].as_str()?)))
-        });
-    for (id, key) in env_keys {
-        if !skip(id) && (found.contains_key(id) || catalog.contains(id)) {
-            let entry = add_source(&mut found, id, "env");
-            entry.removable = false;
-            entry.env.retain(|name| name != key);
-            entry.env.insert(0, key.to_owned());
         }
     }
     for id in catalog {
