@@ -55,8 +55,7 @@ orx up
 
 `orx up` 会打开位于 `http://127.0.0.1:4791` 的本地仪表盘。
 
-在受管理的 Mac 上，设备管理策略可能会阻止通过 `install.sh` 安装的 CLI，因为它尚未签名。
-请使用已签名并经过公证的桌面应用。你也可以在应用的
+你也可以在桌面应用的
 Settings → Updates → **Install the `orx` command** 中为终端安装 `orx`。
 
 </details>

@@ -5,6 +5,7 @@ import { isCommit } from "./invalidation";
 import { mutations } from "./mutations";
 import { queryOptions, type FetchQueryOptions } from "@tanstack/react-query";
 import type * as api from "../api";
+import type { ArtifactEntry } from "../api.gen";
 
 type ArtifactPreviewFile = Omit<api.ProjectFile, "root">;
 export type LoadedFile =
@@ -209,7 +210,7 @@ export function createFileQueries(client: WorkspaceClient, api: Api) {
   };
 }
 
-function editArtifact(entries: api.ArtifactEntry[], path: string, edit: (entry: api.ArtifactEntry) => api.ArtifactEntry | null): api.ArtifactEntry[] {
+function editArtifact(entries: ArtifactEntry[], path: string, edit: (entry: ArtifactEntry) => ArtifactEntry | null): ArtifactEntry[] {
   return entries.flatMap((entry) => {
     if (entry.path === path) return edit(entry) ?? [];
     if (!entry.children || !path.startsWith(`${entry.path}/`)) return [entry];
@@ -217,7 +218,7 @@ function editArtifact(entries: api.ArtifactEntry[], path: string, edit: (entry: 
   });
 }
 
-function movedArtifact(entry: api.ArtifactEntry, from: string, to: string): api.ArtifactEntry {
+function movedArtifact(entry: ArtifactEntry, from: string, to: string): ArtifactEntry {
   const path = to + entry.path.slice(from.length);
   const children = entry.children?.map((child) => movedArtifact(child, from, to));
   return { ...entry, path, ...(children && { children }) };
@@ -247,7 +248,7 @@ export const mutManageArtifactFile = mutations.define({
   optimistic({ helpers, args: [ws, projectId, path, action] }) {
     if (action.action === "duplicate") return;
     const newName = action.action === "rename" ? action.newName : null;
-    const edit = (entry: api.ArtifactEntry) =>
+    const edit = (entry: ArtifactEntry) =>
       newName === null ? null : { ...movedArtifact(entry, path, renamedPath(path, newName)), name: newName };
     helpers(ws.queryClient).updateExisting(ws.queries.getArtifactsQuery(projectId), (artifacts) =>
       ({ ...artifacts, entries: editArtifact(artifacts.entries, path, edit) }));

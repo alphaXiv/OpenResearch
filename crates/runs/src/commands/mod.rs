@@ -1,0 +1,1049 @@
+pub mod engine;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use api::ProjectIdPath;
+use api::{bad_request, blocking_api, not_found, Agent, ApiError, Command, Method, StatusCode};
+use async_trait::async_trait;
+use base64::Engine as _;
+use compute::handle::Handle;
+use compute::jobs::BackendDescriptor;
+use projects::commands::double_option;
+use projects::view::{diff_view, DiffView, ProjectView};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use store::{is_terminal_status, LaunchSpec, LocalExperiment, Store, StoredChatSession, StoredRun};
+use system::error::Result;
+
+use crate::run::ApiRun;
+use crate::runtime::Commands;
+use crate::submit::ExpRunArgs;
+use crate::Engine;
+
+#[async_trait]
+pub trait App: Send + Sync {
+    fn runs(&self) -> Result<Arc<RunHost>>;
+    fn admit_project(&self, project_id: &str) -> std::result::Result<Box<dyn Send>, ApiError>;
+    fn reject_if_moving(&self) -> std::result::Result<(), ApiError>;
+    async fn emit_session(&self, session: Option<StoredChatSession>);
+    async fn launch(
+        &self,
+        experiment: &LocalExperiment,
+        args: ExpRunArgs,
+    ) -> Result<(String, String, Vec<String>)>;
+    fn demo_run_label(&self, experiment: &LocalExperiment) -> Option<&'static str>;
+    fn estimate(&self, args: ExpRunArgs) -> Result<String>;
+    fn resume_chats(&self, chats: &[String]);
+}
+
+pub struct Cx {
+    pub app: Arc<dyn App>,
+    pub chat: std::result::Result<Option<String>, ApiError>,
+}
+
+pub struct RunHost {
+    pub engine: Arc<Engine>,
+    pub commands: Arc<dyn Commands>,
+    pub data_dir: PathBuf,
+    store: Mutex<Store>,
+}
+
+impl RunHost {
+    pub fn new(
+        engine: Arc<Engine>,
+        commands: Arc<dyn Commands>,
+        data_dir: PathBuf,
+    ) -> Result<Self> {
+        let store = Mutex::new(Store::open_at(data_dir.clone())?);
+        Ok(Self {
+            engine,
+            commands,
+            data_dir,
+            store,
+        })
+    }
+
+    pub fn store(&self) -> MutexGuard<'_, Store> {
+        self.store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub fn run(&self, id: &str) -> Result<StoredRun> {
+        crate::resolve::resolve_run(&self.store(), id)
+    }
+
+    pub fn api_run(&self, run: &StoredRun) -> Result<ApiRun> {
+        ApiRun::new(&self.store(), run)
+    }
+}
+
+type Answer<T> = std::result::Result<T, ApiError>;
+
+pub fn refused(err: system::error::Error) -> ApiError {
+    match ApiError::from(err) {
+        ApiError(StatusCode::INTERNAL_SERVER_ERROR, message) => bad_request(message),
+        error => error,
+    }
+}
+
+pub const MAX_REASON: usize = 2048;
+
+pub fn exp_cancel_stop(
+    chat_session_id: Option<&str>,
+    reason: Option<&str>,
+) -> std::result::Result<(String, store::StopContext), String> {
+    let reason = reason.map(str::trim);
+    if let Some(reason) = reason.filter(|r| r.is_empty() || r.len() > MAX_REASON) {
+        return Err(format!(
+            "--reason must be 1 to {MAX_REASON} bytes of text (got {} bytes).",
+            reason.len()
+        ));
+    }
+    let asked = match chat_session_id {
+        Some(id) => format!("Cancel requested by agent session {id} with `orx exp cancel`"),
+        None => "Cancel requested with `orx exp cancel`".into(),
+    };
+    let words = match reason {
+        Some(reason) => format!("{asked}: {reason}"),
+        None => format!("{asked}."),
+    };
+    let by = match chat_session_id {
+        Some(_) => store::StopBy::Agent,
+        None => store::StopBy::User,
+    };
+    let stop = store::StopContext {
+        reason: reason.map(str::to_owned),
+        ..store::StopContext::by(by)
+    };
+    Ok((words, stop))
+}
+
+#[derive(serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+pub struct RunDir {
+    pub host: Option<String>,
+    pub dir: String,
+}
+
+pub fn run_dir(run: &StoredRun, launch: Option<&LaunchSpec>) -> Result<Option<RunDir>> {
+    let containerized = launch.is_some_and(|launch| !launch.options["container"].is_null());
+    let engine_dir = |root: &str| {
+        let root = root.strip_prefix("~/").unwrap_or(root);
+        format!("{root}/runs/{}", run.id)
+    };
+    Ok(match compute::handle::handle_of(run) {
+        Some(Handle::Local { dir } | Handle::Tinker { dir }) => Some(RunDir { host: None, dir }),
+        Some(Handle::Ssh { host, root }) if !containerized => Some(RunDir {
+            host: Some(host),
+            dir: engine_dir(&root),
+        }),
+        Some(Handle::Slurm { host, root, .. }) => Some(RunDir {
+            host: Some(host),
+            dir: engine_dir(&root),
+        }),
+        Some(Handle::Legacy { descriptor }) => legacy_run_dir(&run.id, &descriptor)?,
+        None if !compute::handle::is_engine_row(run) => {
+            legacy_run_dir(&run.id, &BackendDescriptor::from_value(&run.backend_json)?)?
+        }
+        _ => None,
+    })
+}
+
+fn legacy_run_dir(run_id: &str, backend: &BackendDescriptor) -> Result<Option<RunDir>> {
+    Ok(Some(match backend.kind.as_str() {
+        "local_job" | "tinker_job" => RunDir {
+            host: None,
+            dir: compute::jobs::localbox::run_dir(run_id)
+                .to_string_lossy()
+                .into_owned(),
+        },
+        "ssh_job" if backend.ssh_container.is_none() => {
+            let (host, dir) = backend.ssh_ref()?;
+            RunDir {
+                host: Some(host.into()),
+                dir: dir.into(),
+            }
+        }
+        "slurm_job" => RunDir {
+            host: Some(backend.slurm_ref()?.0.into()),
+            dir: compute::jobs::slurm::run_dir(backend.remote_root.as_deref(), run_id),
+        },
+        _ => return Ok(None),
+    }))
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct RunPath {
+    pub id: String,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ExperimentPath {
+    pub id: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct CommitPath {
+    id: String,
+    sha: String,
+}
+
+pub struct ListExperiments;
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ExperimentList {
+    pub experiments: Vec<store::LocalExperiment>,
+    pub project: ProjectView,
+}
+
+impl Command for ListExperiments {
+    const NAME: &'static str = "experiments.list";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/projects/{id}/experiments";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ProjectIdPath;
+    type Input = ();
+    type Output = ExperimentList;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, ProjectIdPath { id }: ProjectIdPath, (): ()) -> Answer<ExperimentList> {
+        let store = Store::open()?;
+        let project = crate::resolve::resolve_project(&store, &id)?;
+        let experiments = store.list_experiments_by_project(&project.id)?;
+        Ok(ExperimentList {
+            experiments,
+            project: ProjectView::of(project),
+        })
+    }
+}
+
+pub struct CreateExperiment;
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateExperimentReq {
+    pub title: String,
+    pub description: Option<String>,
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub baseline: bool,
+    pub run_command: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedExperiment {
+    pub experiment: store::LocalExperiment,
+    pub defaulted_parent: bool,
+    pub warnings: Vec<String>,
+    pub repo: String,
+}
+
+impl Command for CreateExperiment {
+    const NAME: &'static str = "experiments.create";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/projects/{id}/experiments";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ProjectIdPath;
+    type Input = CreateExperimentReq;
+    type Output = CreatedExperiment;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        ProjectIdPath { id }: ProjectIdPath,
+        req: CreateExperimentReq,
+    ) -> Answer<CreatedExperiment> {
+        let chat = cx.chat?;
+        let state = cx.app;
+        blocking_api(move || {
+            let store = Store::open()?;
+            let project = crate::resolve::resolve_project(&store, &id)?;
+            let _admission = state.admit_project(&project.id)?;
+            let parent = match &req.parent {
+                Some(parent_id) => Some(store.get_local_experiment(parent_id)?.ok_or_else(|| {
+                    crate::resolve::not_found(format!(
+                        "Parent experiment {parent_id} was not found. Choose an existing experiment from `orx project view {}`, or omit --parent to branch off the project root.",
+                        project.id
+                    ))
+                })?),
+                None if req.baseline => None,
+                None => crate::experiments::project_root(&store, &project.id)?,
+            };
+            let experiment = crate::experiments::create_experiment(
+                &store,
+                &project,
+                parent.as_ref(),
+                Some(req.title),
+                req.description,
+                req.run_command,
+                chat.clone(),
+            )
+            .map_err(refused)?;
+            let mut warnings = Vec::new();
+            if project.github_enabled() {
+                if let Err(error) = projects::git::spawn_branch_publication(
+                    std::path::Path::new(&project.repo_path),
+                    &experiment.branch_name,
+                    &project.github_owner,
+                    &project.github_repo,
+                ) {
+                    warnings.push(format!(
+                        "warning: experiment created locally, but GitHub sync could not start: {error}"
+                    ));
+                }
+            }
+            warnings.extend(
+                parent
+                    .as_ref()
+                    .and_then(|p| crate::experiments::legacy_root_warning(&project, p)),
+            );
+            Ok(CreatedExperiment {
+                experiment,
+                defaulted_parent: req.parent.is_none() && parent.is_some(),
+                warnings,
+                repo: project.repo_path,
+            })
+        })
+        .await
+    }
+}
+
+pub struct GetExperiment;
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ExperimentDetail {
+    pub experiment: store::LocalExperiment,
+}
+
+impl Command for GetExperiment {
+    const NAME: &'static str = "experiments.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/experiments/{id}";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ExperimentPath;
+    type Input = ();
+    type Output = ExperimentDetail;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        _: Cx,
+        ExperimentPath { id }: ExperimentPath,
+        (): (),
+    ) -> Answer<ExperimentDetail> {
+        blocking_api(move || {
+            let store = Store::open()?;
+            Ok(ExperimentDetail {
+                experiment: crate::resolve::resolve_experiment(&store, &id)?,
+            })
+        })
+        .await
+    }
+}
+
+pub struct UpdateExperiment;
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateExperimentReq {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "double_option",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub parent: Option<Option<String>>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatedExperiment {
+    pub experiment: store::LocalExperiment,
+    pub previous_parent_id: Option<String>,
+}
+
+impl Command for UpdateExperiment {
+    const NAME: &'static str = "experiments.update";
+    const METHOD: Option<Method> = Some(Method::PATCH);
+    const PATH: &'static str = "/api/experiments/{id}";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ExperimentPath;
+    type Input = UpdateExperimentReq;
+    type Output = UpdatedExperiment;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        ExperimentPath { id }: ExperimentPath,
+        req: UpdateExperimentReq,
+    ) -> Answer<UpdatedExperiment> {
+        if req.description.is_none() && req.parent.is_none() {
+            return Err(bad_request("nothing to update: pass description or parent"));
+        }
+        let state = cx.app;
+        blocking_api(move || {
+            let store = Store::open()?;
+            let mut experiment = crate::resolve::resolve_experiment(&store, &id)?;
+            let _admission = state.admit_project(&experiment.project_id)?;
+            let previous_parent = match &req.parent {
+                Some(parent) => {
+                    crate::experiments::move_experiment(&store, &experiment.id, parent.as_deref())
+                        .map_err(refused)?
+                        .parent_experiment_id
+                }
+                None => None,
+            };
+            if let Some(description) = req.description {
+                experiment.description = Some(description);
+                store.update_local_experiment(&experiment)?;
+            }
+            Ok(UpdatedExperiment {
+                experiment: crate::resolve::resolve_experiment(&store, &experiment.id)?,
+                previous_parent_id: previous_parent,
+            })
+        })
+        .await
+    }
+}
+
+pub struct ArchiveExperiment;
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ArchiveExperimentRequest {
+    pub direction: String,
+    pub archived: bool,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ArchivedExperiments {
+    pub ids: Vec<String>,
+}
+
+impl Command for ArchiveExperiment {
+    const NAME: &'static str = "experiments.archive";
+    const METHOD: Option<Method> = Some(Method::PATCH);
+    const PATH: &'static str = "/api/experiments/{id}/archive";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ExperimentPath;
+    type Input = ArchiveExperimentRequest;
+    type Output = ArchivedExperiments;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        ExperimentPath { id }: ExperimentPath,
+        request: ArchiveExperimentRequest,
+    ) -> Answer<ArchivedExperiments> {
+        let direction = match request.direction.as_str() {
+            "ancestors" => crate::experiments::ArchiveDirection::Ancestors,
+            "descendants" => crate::experiments::ArchiveDirection::Descendants,
+            "only" => crate::experiments::ArchiveDirection::Only,
+            "region" => crate::experiments::ArchiveDirection::Region,
+            "taskRegion" => crate::experiments::ArchiveDirection::TaskRegion,
+            _ => {
+                return Err(bad_request(
+                    "direction must be ancestors, descendants, only, region, or taskRegion",
+                ))
+            }
+        };
+        let mut store = Store::open()?;
+        let project_id = crate::resolve::resolve_experiment(&store, &id)?.project_id;
+        let _admission = cx.app.admit_project(&project_id)?;
+        let ids = crate::experiments::set_archived(&mut store, &id, direction, request.archived)?;
+        Ok(ArchivedExperiments { ids })
+    }
+}
+
+pub struct DeleteExperiment;
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct DeletedExperiment {
+    ok: bool,
+    pub branch_commit: Option<String>,
+    pub experiment: store::LocalExperiment,
+    pub runs: usize,
+}
+
+impl Command for DeleteExperiment {
+    const NAME: &'static str = "experiments.delete";
+    const METHOD: Option<Method> = Some(Method::DELETE);
+    const PATH: &'static str = "/api/experiments/{id}";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ExperimentPath;
+    type Input = ();
+    type Output = DeletedExperiment;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        ExperimentPath { id }: ExperimentPath,
+        (): (),
+    ) -> Answer<DeletedExperiment> {
+        let state = cx.app;
+        let chat = state.clone();
+        let (response, chats) = blocking_api(move || {
+            let store = Store::open()?;
+            let experiment = crate::resolve::resolve_experiment(&store, &id)?;
+            let _admission = state.admit_project(&experiment.project_id)?;
+            let mut chats = HashSet::new();
+            for run in store.list_runs_by_experiment(&experiment.id)? {
+                chats.extend(store.run_followers(&run.id)?);
+            }
+            let deleted =
+                crate::experiments::delete_experiment(&store, &experiment.id).map_err(refused)?;
+            Ok((
+                DeletedExperiment {
+                    ok: true,
+                    branch_commit: deleted.branch_commit,
+                    experiment: deleted.experiment,
+                    runs: deleted.runs,
+                },
+                chats,
+            ))
+        })
+        .await?;
+        for id in chats {
+            match Store::open().and_then(|store| store.get_chat_session(&id)) {
+                Ok(session) => {
+                    chat.emit_session(session).await;
+                }
+                Err(error) => eprintln!(
+                    "orx up: could not refresh chat {id}'s sidebar card after deleting its runs: {error:#}"
+                ),
+            }
+        }
+        Ok(response)
+    }
+}
+
+pub struct ListProjectRuns;
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+pub struct ProjectRunsQuery {
+    #[serde(default)]
+    pub stages: bool,
+    pub experiment: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRunList {
+    pub runs: Vec<ApiRun>,
+    pub experiment_titles: serde_json::Map<String, Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stages: Option<serde_json::Map<String, Value>>,
+}
+
+impl Command for ListProjectRuns {
+    const NAME: &'static str = "runs.byProject";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/projects/{id}/runs";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ProjectIdPath;
+    type Input = ProjectRunsQuery;
+    type Output = ProjectRunList;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        _: Cx,
+        ProjectIdPath { id }: ProjectIdPath,
+        query: ProjectRunsQuery,
+    ) -> Answer<ProjectRunList> {
+        blocking_api(move || {
+            let store = Store::open()?;
+            let project = crate::resolve::resolve_project(&store, &id)?;
+            let titles: serde_json::Map<String, Value> = store
+                .list_experiments_by_project(&project.id)?
+                .into_iter()
+                .map(|exp| (exp.id.clone(), json!(exp.display_name())))
+                .collect();
+            let mut runs = Vec::new();
+            let mut stages = serde_json::Map::new();
+            for run in store.list_runs_by_project(&project.id)? {
+                if query
+                    .experiment
+                    .as_deref()
+                    .is_some_and(|experiment| run.experiment_id != experiment)
+                {
+                    continue;
+                }
+                if query.stages {
+                    if let Some(snapshot) = crate::monitor::checkpoint(&store, &run.id)? {
+                        stages.insert(run.id.clone(), json!(snapshot.phases));
+                    }
+                }
+                runs.push(ApiRun::new(&store, &run)?);
+            }
+            Ok(ProjectRunList {
+                runs,
+                experiment_titles: titles,
+                stages: query.stages.then_some(stages),
+            })
+        })
+        .await
+    }
+}
+
+pub struct RunTensorboard;
+
+impl Command for RunTensorboard {
+    const NAME: &'static str = "runs.tensorboard";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/runs/{id}/tensorboard";
+    const AGENT: Agent = Agent::CLI;
+    type Path = RunPath;
+    type Input = ();
+    type Output = RunDir;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> Answer<RunDir> {
+        blocking_api(move || {
+            let store = Store::open()?;
+            let run = crate::resolve::resolve_run(&store, &id)?;
+            let launch = store
+                .engine_run_state(&run.id)?
+                .and_then(|state| state.launch);
+            run_dir(&run, launch.as_ref())?.ok_or_else(|| {
+                bad_request(
+                    "TensorBoard logs are kept only for local, Slurm, and SSH runs outside a container",
+                )
+            })
+        })
+        .await
+    }
+}
+
+pub struct GetRun;
+
+#[derive(Serialize, JsonSchema)]
+pub struct RunView {
+    run: ApiRun,
+}
+
+impl Command for GetRun {
+    const NAME: &'static str = "runs.get";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/runs/{id}";
+    type Path = RunPath;
+    type Input = ();
+    type Output = RunView;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> Answer<RunView> {
+        let store = Store::open()?;
+        let run = crate::resolve::resolve_run(&store, &id)?;
+        if is_terminal_status(&run.status) {
+            if let Err(error) = compute::remove_hf_staging(&run) {
+                eprintln!(
+                    "orx up: could not remove run {id}'s Hugging Face staging folder: {error:#}"
+                );
+            }
+        }
+        Ok(RunView {
+            run: ApiRun::new(&store, &run)?,
+        })
+    }
+}
+
+const INSTANCES_LIMIT: usize = 500;
+
+pub struct ListInstances;
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Instance {
+    #[serde(flatten)]
+    run: ApiRun,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project_name: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct InstanceList {
+    instances: Vec<Instance>,
+}
+
+impl Command for ListInstances {
+    const NAME: &'static str = "instances.list";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/instances";
+    type Path = ();
+    type Input = ();
+    type Output = InstanceList;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, (): (), (): ()) -> Answer<InstanceList> {
+        let store = Store::open()?;
+        let names: HashMap<String, String> = store
+            .list_local_projects()?
+            .into_iter()
+            .map(|p| (p.id, p.name))
+            .collect();
+        let instances = store
+            .list_runs(INSTANCES_LIMIT)?
+            .into_iter()
+            .map(|run| {
+                Ok(Instance {
+                    run: ApiRun::new(&store, &run)?,
+                    project_name: names.get(&run.project_id).cloned(),
+                })
+            })
+            .collect::<Result<_>>()?;
+        Ok(InstanceList { instances })
+    }
+}
+
+pub struct SshServiceActiveRuns;
+
+impl Command for SshServiceActiveRuns {
+    const NAME: &'static str = "sshService.activeRuns";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/ssh-service/active-runs";
+    const AGENT: Agent = Agent::CLI;
+    type Path = ();
+    type Input = ();
+    type Output = remote::ssh::service::ActiveRuns;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, (): (), (): ()) -> Answer<remote::ssh::service::ActiveRuns> {
+        blocking_api(|| Ok(remote::ssh::service::active_runs(&Store::open()?)?)).await
+    }
+}
+
+pub struct CancelRun;
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CancelRunReq {
+    pub reason: Option<String>,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum CancelledRun {
+    AlreadyTerminal { ok: bool, already_terminal: bool },
+    Cancelled { ok: bool, run: Box<ApiRun> },
+}
+
+impl Command for CancelRun {
+    const NAME: &'static str = "runs.cancel";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/runs/{id}/cancel";
+    const AGENT: Agent = Agent::CLI;
+    type Path = RunPath;
+    type Input = Option<CancelRunReq>;
+    type Output = CancelledRun;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(
+        cx: Cx,
+        RunPath { id }: RunPath,
+        req: Option<CancelRunReq>,
+    ) -> Answer<CancelledRun> {
+        let chat = cx.chat?;
+        cx.app.reject_if_moving()?;
+        let store = Store::open()?;
+        let run = crate::resolve::resolve_run(&store, &id)?;
+        if is_terminal_status(&run.status) {
+            return Ok(CancelledRun::AlreadyTerminal {
+                ok: true,
+                already_terminal: true,
+            });
+        }
+        let (reason, stop) = match req {
+            Some(req) => {
+                exp_cancel_stop(chat.as_deref(), req.reason.as_deref()).map_err(bad_request)?
+            }
+            None => (
+                "Cancel requested through orx up (dashboard or an older orx CLI).".into(),
+                store::StopContext::by(store::StopBy::User),
+            ),
+        };
+        cx.app
+            .runs()?
+            .commands
+            .cancel(&run, &reason, Some(&stop))
+            .await?;
+        let run = crate::resolve::resolve_run(&store, &id)?;
+        Ok(CancelledRun::Cancelled {
+            ok: true,
+            run: Box::new(ApiRun::new(&store, &run)?),
+        })
+    }
+}
+
+pub struct RunLogs;
+
+#[derive(Deserialize, JsonSchema)]
+pub struct LogsQuery {
+    cursor: Option<u64>,
+    generation: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct LogChunk {
+    generation: String,
+    offset: u64,
+    data_base64: String,
+    next_cursor: u64,
+    eof: bool,
+}
+
+impl Command for RunLogs {
+    const NAME: &'static str = "runs.logs";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/runs/{id}/logs";
+    type Path = RunPath;
+    type Input = LogsQuery;
+    type Output = LogChunk;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, RunPath { id }: RunPath, q: LogsQuery) -> Answer<LogChunk> {
+        let store = Store::open()?;
+        let run = store.get_run(&id)?.ok_or_else(|| not_found("run"))?;
+        let complete = is_terminal_status(&run.status)
+            && !store.collection_pending(&id, store::CollectionKind::Log)?;
+        let snapshot = remote::ssh::service::logs::read(
+            &run.id,
+            q.cursor.unwrap_or(0),
+            256 * 1024,
+            q.generation.as_deref(),
+        )?;
+        let next = snapshot.offset + snapshot.bytes.len() as u64;
+        Ok(LogChunk {
+            generation: snapshot.generation,
+            offset: snapshot.offset,
+            data_base64: base64::engine::general_purpose::STANDARD.encode(&snapshot.bytes),
+            next_cursor: next,
+            eof: complete && next >= snapshot.size,
+        })
+    }
+}
+
+pub struct RunDiff;
+
+impl Command for RunDiff {
+    const NAME: &'static str = "runs.diff";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/runs/{id}/diff";
+    type Path = RunPath;
+    type Input = ();
+    type Output = DiffView;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, RunPath { id }: RunPath, (): ()) -> Answer<DiffView> {
+        blocking_api(move || {
+            let store = Store::open()?;
+            let run = crate::resolve::resolve_run(&store, &id)?;
+            let sha = run
+                .commit_sha
+                .clone()
+                .ok_or_else(|| bad_request("run has no commit to diff"))?;
+            let exp = crate::resolve::resolve_experiment(&store, &run.experiment_id)?;
+            let project = crate::resolve::resolve_project(&store, &exp.project_id)?;
+            let base = match exp.parent_experiment_id {
+                Some(parent_id) => {
+                    crate::resolve::resolve_experiment(&store, &parent_id)?.branch_name
+                }
+                None => project.baseline_branch.clone(),
+            };
+            let repo = std::path::Path::new(&project.repo_path);
+            Ok(diff_view(projects::git::diff_range(repo, &base, &sha)?))
+        })
+        .await
+    }
+}
+
+pub struct ExperimentDiff;
+
+impl Command for ExperimentDiff {
+    const NAME: &'static str = "experiments.diff";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/experiments/{id}/diff";
+    type Path = ExperimentPath;
+    type Input = ();
+    type Output = DiffView;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, ExperimentPath { id }: ExperimentPath, (): ()) -> Answer<DiffView> {
+        blocking_api(move || {
+            let store = Store::open()?;
+            let exp = crate::resolve::resolve_experiment(&store, &id)?;
+            let project = crate::resolve::resolve_project(&store, &exp.project_id)?;
+            let base = match &exp.parent_experiment_id {
+                Some(parent_id) => {
+                    crate::resolve::resolve_experiment(&store, parent_id)?.branch_name
+                }
+                None => project.baseline_branch.clone(),
+            };
+            let repo = std::path::Path::new(&project.repo_path);
+            Ok(diff_view(projects::git::diff_range(
+                repo,
+                &base,
+                &exp.branch_name,
+            )?))
+        })
+        .await
+    }
+}
+
+pub struct ExperimentCommits;
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct Commit {
+    sha: String,
+    subject: String,
+    committed_at: i64,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct CommitList {
+    commits: Vec<Commit>,
+}
+
+impl Command for ExperimentCommits {
+    const NAME: &'static str = "experiments.commits";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/experiments/{id}/commits";
+    type Path = ExperimentPath;
+    type Input = ();
+    type Output = CommitList;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, ExperimentPath { id }: ExperimentPath, (): ()) -> Answer<CommitList> {
+        blocking_api(move || {
+            let store = Store::open()?;
+            let exp = crate::resolve::resolve_experiment(&store, &id)?;
+            let project = crate::resolve::resolve_project(&store, &exp.project_id)?;
+            let repo = std::path::Path::new(&project.repo_path);
+            let commits = match &exp.parent_experiment_id {
+                Some(pid) => {
+                    let parent = crate::resolve::resolve_experiment(&store, pid)?;
+                    projects::git::list_commits_between(
+                        repo,
+                        &parent.branch_name,
+                        &exp.branch_name,
+                        100,
+                    )?
+                }
+                None if exp.branch_name != project.baseline_branch => {
+                    projects::git::list_commits_between(
+                        repo,
+                        &project.baseline_branch,
+                        &exp.branch_name,
+                        100,
+                    )?
+                }
+                None => projects::git::list_commits(repo, &exp.branch_name, 25)?,
+            };
+            Ok(CommitList {
+                commits: commits
+                    .into_iter()
+                    .map(|c| Commit {
+                        sha: c.sha,
+                        subject: c.subject,
+                        committed_at: c.committed_at,
+                    })
+                    .collect(),
+            })
+        })
+        .await
+    }
+}
+
+pub struct ExperimentCommitDiff;
+
+impl Command for ExperimentCommitDiff {
+    const NAME: &'static str = "experiments.commitDiff";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/experiments/{id}/commits/{sha}/diff";
+    type Path = CommitPath;
+    type Input = ();
+    type Output = DiffView;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, CommitPath { id, sha }: CommitPath, (): ()) -> Answer<DiffView> {
+        if !sha.chars().all(|c| c.is_ascii_hexdigit()) || sha.len() < 7 || sha.len() > 64 {
+            return Err(bad_request("invalid commit sha"));
+        }
+        blocking_api(move || {
+            let store = Store::open()?;
+            let exp = crate::resolve::resolve_experiment(&store, &id)?;
+            let project = crate::resolve::resolve_project(&store, &exp.project_id)?;
+            let repo = std::path::Path::new(&project.repo_path);
+            Ok(diff_view(projects::git::commit_diff(repo, &sha)?))
+        })
+        .await
+    }
+}
+
+pub struct RunEngineSettings;
+
+#[derive(Serialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct RunEngine {
+    enabled: bool,
+    forced_by: Option<String>,
+}
+
+impl Command for RunEngineSettings {
+    const NAME: &'static str = "settings.runEngine";
+    const METHOD: Option<Method> = Some(Method::GET);
+    const PATH: &'static str = "/api/settings/run-engine";
+    type Path = ();
+    type Input = ();
+    type Output = RunEngine;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, (): (), (): ()) -> Answer<RunEngine> {
+        Ok(RunEngine {
+            enabled: true,
+            forced_by: None,
+        })
+    }
+}
+
+pub struct SetRunEngine;
+
+impl Command for SetRunEngine {
+    const NAME: &'static str = "settings.setRunEngine";
+    const METHOD: Option<Method> = Some(Method::POST);
+    const PATH: &'static str = "/api/settings/run-engine";
+    type Path = ();
+    type Input = ();
+    type Output = RunEngine;
+    type Error = ApiError;
+    type Cx = Cx;
+
+    async fn handle(_: Cx, (): (), (): ()) -> Answer<RunEngine> {
+        Err(bad_request(
+            "Every build now uses the new experiment engine; update this app to remove the switch.",
+        ))
+    }
+}

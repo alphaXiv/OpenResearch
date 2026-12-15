@@ -55,9 +55,7 @@ orx up
 
 `orx up` opens the local dashboard at `http://127.0.0.1:4791`.
 
-On a managed Mac, device-management policies may block the CLI installed by
-`install.sh` because it is not yet signed. Use the signed and notarized desktop
-app instead. You can also install `orx` for your terminal from the app's
+You can also install `orx` for your terminal from the desktop app's
 Settings → Updates → **Install the `orx` command**.
 
 </details>

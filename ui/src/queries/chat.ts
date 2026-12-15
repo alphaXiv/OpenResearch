@@ -1,5 +1,6 @@
 import type { WorkspaceEvents } from "../workspace";
-import type { AgentSelection, Api, ChatReportChoice, ChatSession, ChatSessionPatch, HarnessId, NativeChat, PromptAnswer, SidebarCard, SidebarChatPage, SidebarChatTotals, TurnOptions } from "../api";
+import type { AgentSelection, Api, ChatReportChoice, ChatSession, ChatSessionPatch, HarnessId, NativeChat, SidebarCard, SidebarChatPage, TurnOptions } from "../api";
+import type { SidebarTotals, RespondReq } from "../api.gen";
 import type { ChatEvent } from "../events";
 import type { WorkspaceClient } from "./client";
 
@@ -122,7 +123,7 @@ export function createChatQueries(
     if (query && !cardsDuringFetch.has(query.queryHash)) {
       cardsDuringFetch.add(query.queryHash);
       const cards = new Map<string, SidebarCard>();
-      let totals: SidebarChatTotals | undefined;
+      let totals: SidebarTotals | undefined;
       const offCards = onChatEvent((event) => {
         if (event.type !== "sidebar") return;
         for (const card of event.cards) cards.set(card.sessionId, card);
@@ -328,7 +329,7 @@ function putSidebarRow(data: SidebarList, filter: SidebarFilter, id: string, row
 export const sortsAfter = (a: { updatedAt: number; id: string }, b: { updatedAt: number; id: string }) =>
   a.updatedAt < b.updatedAt || a.updatedAt === b.updatedAt && a.id < b.id;
 
-function withPendingMoves(identity: unknown, totals: SidebarChatTotals): SidebarChatTotals {
+function withPendingMoves(identity: unknown, totals: SidebarTotals): SidebarTotals {
   let { active, archived } = totals;
   for (const writes of pendingIn(identity).values()) {
     for (const { fields, moving } of writes) {
@@ -341,7 +342,7 @@ function withPendingMoves(identity: unknown, totals: SidebarChatTotals): Sidebar
   return { active, archived };
 }
 
-function withCounts(data: SidebarList, filter: SidebarFilter, totals: SidebarChatTotals): SidebarList {
+function withCounts(data: SidebarList, filter: SidebarFilter, totals: SidebarTotals): SidebarList {
   const first = data.pages.at(0);
   if (!first) return data;
   const rest = data.pages.slice(1);
@@ -384,7 +385,7 @@ function acknowledge(identity: unknown, { sessionId, session }: SidebarCard) {
 }
 
 const putCard = (identity: unknown, data: SidebarList, filter: SidebarFilter, card: SidebarCard) =>
-  putSidebarRow(data, filter, card.sessionId, card.session && withPending(identity, card.session), card.atWork);
+  putSidebarRow(data, filter, card.sessionId, card.session ? withPending(identity, card.session) : null, card.atWork);
 
 export function applySidebarCards(client: QueryClient, scope: QueryKey, { cards, totals }: Extract<ChatEvent, { type: "sidebar" }>) {
   const identity = scope[1];
@@ -394,7 +395,7 @@ export function applySidebarCards(client: QueryClient, scope: QueryKey, { cards,
     withCounts(cards.reduce((list, card) => putCard(identity, list, filter, card), data), filter, counts));
 }
 
-function replaySidebarCards(client: QueryClient, queryKey: QueryKey, cards: SidebarCard[], cardTotals: SidebarChatTotals | undefined) {
+function replaySidebarCards(client: QueryClient, queryKey: QueryKey, cards: SidebarCard[], cardTotals: SidebarTotals | undefined) {
   const identity = queryKey[1];
   const filter = queryKey.at(-1) as SidebarFilter;
   cards.forEach((card) => acknowledge(identity, card));
@@ -688,7 +689,7 @@ export const mutSteerQueuedMessage = mutations.define({
 
 export const mutRespondChat = mutations.define({
   id: "chat/respond",
-  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, answer: PromptAnswer) =>
+  mutate: (ws: Workspace, session: Pick<ChatSession, "id" | "projectId">, answer: RespondReq) =>
     inChatTurn("chat/respond", ws, session.id, () => ws.api.respondChat(session.id, answer)),
   optimistic({ helpers, args: [ws, session], onRestore }) {
     holdChatTurn("chat/respond", ws, session.id, onRestore);

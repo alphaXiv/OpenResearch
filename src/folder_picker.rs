@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
-use crate::error::{anyhow, Result};
+use system::error::{anyhow, Result};
 
 #[cfg(target_os = "macos")]
 pub fn pick_folder() -> Result<Option<PathBuf>> {
-    let output = crate::process::command("osascript")
+    let output = system::process::command("osascript")
         .args([
             "-e",
             "POSIX path of (choose folder with prompt \"Choose a project folder\")",
@@ -117,11 +117,11 @@ pub fn pick_folder() -> Result<Option<PathBuf>> {
             ][..],
         ),
     ] {
-        let mut picker = crate::process::command(program);
+        let mut picker = system::process::command(program);
         picker.args(args);
-        crate::local::shell_env::restore_host_gui_env(&mut picker);
+        system::shell_env::restore_host_gui_env(&mut picker);
         // `.` is kdialog's start folder; the app's own is inside the read-only image.
-        if let Ok(base) = crate::local::projects::relative_base() {
+        if let Ok(base) = projects::relative_base() {
             picker.current_dir(base);
         }
         let output = match picker.output() {

@@ -98,7 +98,7 @@ export function WorktreeTab({
   const checkedOut =
     liveWorktree?.branch ??
     (liveWorktree?.baselineBranch ? m.worktree_detached_at({ branch: ltr(liveWorktree.baselineBranch) }) : m.settings_detached());
-  const fileCount = liveWorktree?.files?.length ?? 0;
+  const fileCount = liveWorktree?.files.length ?? 0;
   const branchChip = liveWorktree
     ? m.worktree_current({ branch: ltr(`${checkedOut}${fileCount > 0 ? "*" : ""}`) })
     : m.worktree_default_branch({ branch: ltr(project.baselineBranch) });
@@ -145,7 +145,7 @@ export function WorktreeTab({
         </CodeTabBody>
       ) : liveWorktree && view === "changes" ? (
         <CodeTabBody className="wt-changes px-4 pb-6 pt-0 [&_>_:first-child]:mt-3.5">
-          {fileCount === 0 || !liveWorktree.diff ? (
+          {fileCount === 0 ? (
             <div className="changes-note text-sm text-muted">{m.worktree_tab_no_changes_yet()}</div>
           ) : (
             <>

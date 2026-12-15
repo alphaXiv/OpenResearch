@@ -1,0 +1,49 @@
+[package]
+name = "runs"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[package.metadata.dist]
+dist = false
+
+[lints]
+workspace = true
+
+[dependencies]
+api = { path = "../api" }
+account = { path = "../account" }
+agents = { path = "../agents" }
+anyhow.workspace = true
+async-trait = "0.1"
+base64.workspace = true
+clap = { version = "4", features = ["derive"] }
+compute = { path = "../compute" }
+diesel.workspace = true
+fd-lock.workspace = true
+futures.workspace = true
+once_cell = "1"
+orx-host-proto = { path = "../orx-host-proto" }
+orx-signals = { path = "../orx-signals" }
+projects = { path = "../projects" }
+# The watcher's count tokens and its sentence length (src/watch); both already in the tree,
+# regex through orx-signals and unicode-segmentation through the desktop window (tao).
+regex = { version = "1", default-features = false, features = ["std", "unicode-perl", "perf"] }
+unicode-segmentation = "1"
+remote = { path = "../remote" }
+reqwest.workspace = true
+roxmltree = "0.21"
+schemars.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+store = { path = "../store" }
+system = { path = "../system" }
+tokio.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

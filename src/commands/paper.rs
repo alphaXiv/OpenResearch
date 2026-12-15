@@ -1,9 +1,10 @@
-use crate::client::{
-    fetch_biorxiv, fetch_openalex_work, fetch_paper_github, fetch_paper_markdown, fetch_pubmed,
-    versionless_id, BiorxivDetail, OpenAlexWork, PubmedArticle,
-};
-use crate::error::{anyhow, Result};
 use crate::LitSource;
+pub(crate) use account::papers::parse_paper_id;
+use account::papers::{
+    alphaxiv_paper_url, fetch_biorxiv, fetch_openalex_work, fetch_paper_github,
+    fetch_paper_markdown, fetch_pubmed, BiorxivDetail, OpenAlexWork, PubmedArticle,
+};
+use system::error::{anyhow, Result};
 
 pub async fn run(args: crate::PaperArgs) -> Result<()> {
     let source = args.source.unwrap_or_else(|| detect_source(&args.id));
@@ -300,53 +301,4 @@ fn biorxiv_doi(doi: &str) -> String {
         Some((head, tail)) if tail.starts_with(|c: char| c.is_ascii_digit()) => head.to_string(),
         _ => doi.to_string(),
     }
-}
-
-pub(crate) fn parse_paper_id(input: &str) -> String {
-    let s = input.trim();
-    let s = s.split(['?', '#']).next().unwrap_or(s).trim();
-    let s = strip_arxiv_citation_prefix(s);
-    let s = strip_arxiv_category_tag(s);
-    let s = s.trim_end_matches('/');
-    let mut segments = s.rsplit('/');
-    let last = segments.next().unwrap_or(s);
-    let id = strip_arxiv_citation_prefix(
-        last.trim_end_matches(".pdf")
-            .trim_end_matches(".html")
-            .trim_end_matches(".md"),
-    );
-    match segments.next() {
-        Some(archive) if is_old_style_number(id) && is_archive(archive) => {
-            format!("{archive}/{id}")
-        }
-        _ => id.to_string(),
-    }
-}
-
-fn strip_arxiv_citation_prefix(s: &str) -> &str {
-    s.get(..6)
-        .filter(|prefix| prefix.eq_ignore_ascii_case("arxiv:"))
-        .map(|_| s[6..].trim_start())
-        .unwrap_or(s)
-}
-
-fn strip_arxiv_category_tag(s: &str) -> &str {
-    s.split_once('[')
-        .map(|(head, _)| head.trim_end())
-        .unwrap_or(s)
-}
-
-fn is_old_style_number(s: &str) -> bool {
-    let number = versionless_id(s);
-    number.len() == 7 && number.bytes().all(|b| b.is_ascii_digit())
-}
-
-fn is_archive(s: &str) -> bool {
-    s.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
-        && s.bytes()
-            .all(|b| b.is_ascii_alphabetic() || b == b'-' || b == b'.')
-}
-
-pub(crate) fn alphaxiv_paper_url(id: &str) -> String {
-    format!("https://www.alphaxiv.org/abs/{}", versionless_id(id))
 }

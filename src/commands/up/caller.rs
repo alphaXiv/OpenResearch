@@ -7,9 +7,9 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 
 use super::{bad_request, blocking_api, ApiError};
-use crate::error::{anyhow, Result};
 use crate::local::resolve::CURRENT_PROJECT;
-use crate::store::Store;
+use store::Store;
+use system::error::{anyhow, Result};
 
 pub(crate) const VERSION_HEADER: &str = "x-orx-version";
 pub(crate) const CHAT_HEADER: &str = "x-orx-chat";
@@ -25,7 +25,7 @@ impl Caller {
     pub(crate) fn here() -> Self {
         Self {
             cwd: std::env::current_dir().ok(),
-            chat_session_id: crate::local::chat::launching_chat_session(),
+            chat_session_id: system::session::launching_chat_session(),
         }
     }
 
@@ -55,20 +55,16 @@ impl Caller {
         if !trimmed.is_empty() && !trimmed.starts_with('~') && Path::new(trimmed).is_relative() {
             return Ok(self.cwd()?.join(trimmed));
         }
-        crate::local::projects::expand_path(trimmed)
+        projects::expand_path(trimmed)
     }
 }
 
-impl<S: Send + Sync> FromRequestParts<S> for Caller {
-    type Rejection = ApiError;
-
-    async fn from_request_parts(
-        parts: &mut Parts,
-        _: &S,
-    ) -> std::result::Result<Self, Self::Rejection> {
+impl Caller {
+    pub(crate) fn from_headers(
+        headers: &axum::http::HeaderMap,
+    ) -> std::result::Result<Self, ApiError> {
         let header = |name: &str| {
-            parts
-                .headers
+            headers
                 .get(name)
                 .map(|value| {
                     value
@@ -90,6 +86,17 @@ impl<S: Send + Sync> FromRequestParts<S> for Caller {
                 .filter(|chat| !chat.is_empty())
                 .map(str::to_owned),
         })
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for Caller {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        _: &S,
+    ) -> std::result::Result<Self, Self::Rejection> {
+        Self::from_headers(&parts.headers)
     }
 }
 
